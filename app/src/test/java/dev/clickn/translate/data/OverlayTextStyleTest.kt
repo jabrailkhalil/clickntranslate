@@ -5,6 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class OverlayTextStyleTest {
+    @Test fun invalidNumbersCannotReachTextLayout() {
+        val corrupt = OverlayTextStyle(bold = true, letterSpacingEm = Float.NaN, lineSpacingMultiplier = Float.NaN,
+            strokeWidthDp = Float.NaN, shadowRadiusDp = Float.NaN, shadowOffsetXDp = Float.NaN, shadowOffsetYDp = Float.NaN)
+        assertEquals(OverlayTextStyle(bold = true), corrupt.normalized())
+    }
+
 
     @Test
     fun normalizedClampsEveryNumericStyleRange() {

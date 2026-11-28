@@ -425,17 +425,19 @@ class TranslationSettingsUiAuditTest {
             ResourceCase(
                 "English",
                 "src/main/res/values/strings.xml",
-                "OCR source text and on-screen text stay unchanged",
+                "Recognition and on-screen text keep their original form",
             ),
             ResourceCase(
                 "Simplified Chinese",
                 "src/main/res/values-zh-rCN/strings.xml",
-                "OCR 原文和界面显示保持不变",
+                "识别结果和屏幕文字保持原样",
             ),
         ).forEach { case ->
             val xml = sourceFile(case.path).readText()
             assertTrue("${case.locale}: generic title", xml.contains("LLM request parameters") || xml.contains("LLM 请求参数"))
-            assertTrue("${case.locale}: encoding scope", xml.contains(case.scopeText))
+            val unicodeHint = xml.substringAfter("<string name=\"settings_llm_encode_text_unicode_hint\">")
+                .substringBefore("</string>")
+            assertTrue("${case.locale}: encoding scope", unicodeHint.contains(case.scopeText))
         }
     }
 

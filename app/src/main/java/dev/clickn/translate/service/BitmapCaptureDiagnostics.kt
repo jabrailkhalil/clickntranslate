@@ -1,108 +1,67 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.service
 
 import android.graphics.Bitmap
 import java.util.Locale
 
 internal data class BitmapFrameStats(
-    val sampleCount: Int,
-    val transparentCount: Int,
-    val darkCount: Int,
-    val minLuma: Int,
-    val maxLuma: Int,
-    val avgLuma: Float,
-    val blankLike: Boolean
+    val sampleCount: Int, val transparentCount: Int, val darkCount: Int, val minLuma: Int,
+    val maxLuma: Int, val avgLuma: Float, val blankLike: Boolean,
 ) {
-    val transparentRatio: Float =
-        if (sampleCount == 0) 0f else transparentCount.toFloat() / sampleCount
-
-    val darkRatio: Float =
-        if (opaqueSampleCount == 0) 0f else darkCount.toFloat() / opaqueSampleCount
-
-    private val opaqueSampleCount: Int
-        get() = sampleCount - transparentCount
-
-    fun toDiagString(): String =
-        "samples=$sampleCount transparent=${transparentRatio.toDiagRatio()} " +
-            "dark=${darkRatio.toDiagRatio()} luma=${avgLuma.toDiagLuma()} " +
-            "range=$minLuma..$maxLuma blankLike=$blankLike"
+    val transparentRatio = fraction(transparentCount, sampleCount)
+    val darkRatio = fraction(darkCount, sampleCount - transparentCount)
+    fun toDiagString(): String = String.format(Locale.US,
+        "samples=%d transparent=%.3f dark=%.3f luma=%.1f range=%d..%d blankLike=%s",
+        sampleCount, transparentRatio, darkRatio, avgLuma, minLuma, maxLuma, blankLike)
 }
 
-internal fun sampleBitmapFrameStats(bitmap: Bitmap, gridSize: Int = 24): BitmapFrameStats {
-    val width = bitmap.width
-    val height = bitmap.height
-    if (width <= 0 || height <= 0) {
-        return classifyBitmapFrameSamples(emptyList())
+private fun fraction(value: Int, total: Int): Float = if (total == 0) 0f else value.toFloat() / total
+
+private class FrameMeasurements {
+    private var count = 0
+    private var clear = 0
+    private var dark = 0
+    private var low = 255
+    private var high = 0
+    private var sum = 0L
+
+    fun pixel(argb: Int) {
+        val luma = ((argb ushr 16 and 255) * 299 + (argb ushr 8 and 255) * 587 + (argb and 255) * 114 + 500) / 1000
+        if (argb ushr 24 < 8) clear++ else if (luma <= 8) dark++
+        low = minOf(low, luma)
+        high = maxOf(high, luma)
+        sum += luma
+        count++
     }
 
-    val xCount = gridSize.coerceAtLeast(1).coerceAtMost(width)
-    val yCount = gridSize.coerceAtLeast(1).coerceAtMost(height)
-    val samples = ArrayList<Int>(xCount * yCount)
-    for (yi in 0 until yCount) {
-        val y = if (yCount == 1) 0 else yi * (height - 1) / (yCount - 1)
-        for (xi in 0 until xCount) {
-            val x = if (xCount == 1) 0 else xi * (width - 1) / (xCount - 1)
-            samples += bitmap.getPixel(x, y)
-        }
-    }
-    return classifyBitmapFrameSamples(samples)
+    fun result() = BitmapFrameStats(count, clear, dark, if (count == 0) 0 else low, high,
+        if (count == 0) 0f else sum.toFloat() / count,
+        count == 0 || fraction(clear, count) >= 0.98f || fraction(dark, count - clear) >= 0.98f)
 }
 
 internal fun classifyBitmapFrameSamples(argbSamples: List<Int>): BitmapFrameStats {
-    if (argbSamples.isEmpty()) {
-        return BitmapFrameStats(
-            sampleCount = 0,
-            transparentCount = 0,
-            darkCount = 0,
-            minLuma = 0,
-            maxLuma = 0,
-            avgLuma = 0f,
-            blankLike = true
-        )
-    }
-
-    var transparentCount = 0
-    var darkCount = 0
-    var minLuma = 255
-    var maxLuma = 0
-    var lumaSum = 0L
-
-    argbSamples.forEach { color ->
-        val alpha = color ushr 24 and 0xff
-        val red = color ushr 16 and 0xff
-        val green = color ushr 8 and 0xff
-        val blue = color and 0xff
-        val luma = (red * 299 + green * 587 + blue * 114 + 500) / 1000
-
-        if (alpha < 8) {
-            transparentCount += 1
-        } else if (luma <= 8) {
-            darkCount += 1
-        }
-        minLuma = minOf(minLuma, luma)
-        maxLuma = maxOf(maxLuma, luma)
-        lumaSum += luma
-    }
-
-    val sampleCount = argbSamples.size
-    val opaqueCount = sampleCount - transparentCount
-    val transparentRatio = transparentCount.toFloat() / sampleCount
-    val darkRatio = if (opaqueCount == 0) 0f else darkCount.toFloat() / opaqueCount
-    val blankLike = transparentRatio >= 0.98f || darkRatio >= 0.98f
-
-    return BitmapFrameStats(
-        sampleCount = sampleCount,
-        transparentCount = transparentCount,
-        darkCount = darkCount,
-        minLuma = minLuma,
-        maxLuma = maxLuma,
-        avgLuma = lumaSum.toFloat() / sampleCount,
-        blankLike = blankLike
-    )
+    val measurements = FrameMeasurements()
+    for (pixel in argbSamples) measurements.pixel(pixel)
+    return measurements.result()
 }
 
-private fun Float.toDiagRatio(): String =
-    String.format(Locale.US, "%.3f", this)
-
-private fun Float.toDiagLuma(): String =
-    String.format(Locale.US, "%.1f", this)
+internal fun sampleBitmapFrameStats(bitmap: Bitmap, gridSize: Int = 24): BitmapFrameStats {
+    val measurements = FrameMeasurements()
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 1 || h < 1) return measurements.result()
+    val cols = gridSize.coerceIn(1, w)
+    val rows = gridSize.coerceIn(1, h)
+    fun at(i: Int, size: Int, samples: Int) = if (samples == 1) 0 else (i.toLong() * (size - 1) / (samples - 1)).toInt()
+    val x = IntArray(cols) { at(it, w, cols) }
+    val buffer = if (w <= 8192 && w.toLong() <= cols * 128L) IntArray(w) else null
+    repeat(rows) {
+        val y = at(it, h, rows)
+        if (buffer == null) {
+            for (col in x) measurements.pixel(bitmap.getPixel(col, y))
+        } else {
+            bitmap.getPixels(buffer, 0, w, 0, y, w, 1)
+            for (col in x) measurements.pixel(buffer[col])
+        }
+    }
+    return measurements.result()
+}

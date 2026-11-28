@@ -1,13 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.network
 
-/** Screen lifecycle events relevant to restoring cloud translation connectivity. */
-internal enum class ScreenPowerEvent {
-    SCREEN_OFF,
-    SCREEN_ON,
-    USER_PRESENT,
-    OTHER,
-}
+internal enum class ScreenPowerEvent { SCREEN_OFF, SCREEN_ON, USER_PRESENT, OTHER }
 
 internal data class ScreenWakeRecoveryState(
     val screenOffAtElapsedMs: Long? = null,
@@ -20,22 +13,11 @@ internal data class ScreenWakeRecoveryDecision(
     val screenOffDurationMs: Long? = null,
 )
 
-/**
- * Keeps screen broadcasts idempotent. Some ROMs emit SCREEN_ON followed by USER_PRESENT; only the
- * first wake event should clear the idle HTTP connection pool.
- */
 internal object ScreenWakeRecoveryPolicy {
-    fun initialState(
-        isInteractive: Boolean,
-        nowElapsedMs: Long,
-    ): ScreenWakeRecoveryState = if (isInteractive) {
-        ScreenWakeRecoveryState()
-    } else {
-        ScreenWakeRecoveryState(
-            screenOffAtElapsedMs = nowElapsedMs,
-            recoveryPending = true,
-        )
-    }
+    private val awake = ScreenWakeRecoveryState()
+
+    fun initialState(isInteractive: Boolean, nowElapsedMs: Long) =
+        if (isInteractive) awake else ScreenWakeRecoveryState(nowElapsedMs, recoveryPending = true)
 
     fun transition(
         state: ScreenWakeRecoveryState,
@@ -43,33 +25,13 @@ internal object ScreenWakeRecoveryPolicy {
         nowElapsedMs: Long,
     ): ScreenWakeRecoveryDecision = when (event) {
         ScreenPowerEvent.SCREEN_OFF -> ScreenWakeRecoveryDecision(
-            state = if (state.recoveryPending) {
-                state
-            } else {
-                ScreenWakeRecoveryState(
-                    screenOffAtElapsedMs = nowElapsedMs,
-                    recoveryPending = true,
-                )
-            },
-            evictIdleConnections = false,
+            ScreenWakeRecoveryState(state.screenOffAtElapsedMs ?: nowElapsedMs, recoveryPending = true), false,
         )
-
-        ScreenPowerEvent.SCREEN_ON,
-        ScreenPowerEvent.USER_PRESENT -> if (state.recoveryPending) {
-            ScreenWakeRecoveryDecision(
-                state = ScreenWakeRecoveryState(),
-                evictIdleConnections = true,
-                screenOffDurationMs = state.screenOffAtElapsedMs?.let { startedAt ->
-                    (nowElapsedMs - startedAt).coerceAtLeast(0L)
-                },
-            )
-        } else {
-            ScreenWakeRecoveryDecision(state, evictIdleConnections = false)
-        }
-
-        ScreenPowerEvent.OTHER -> ScreenWakeRecoveryDecision(
-            state = state,
-            evictIdleConnections = false,
-        )
+        ScreenPowerEvent.SCREEN_ON, ScreenPowerEvent.USER_PRESENT ->
+            if (state.recoveryPending) {
+                val duration = state.screenOffAtElapsedMs?.let { (nowElapsedMs - it).coerceAtLeast(0) }
+                ScreenWakeRecoveryDecision(awake, true, duration)
+            } else ScreenWakeRecoveryDecision(state, false)
+        ScreenPowerEvent.OTHER -> ScreenWakeRecoveryDecision(state, false)
     }
 }

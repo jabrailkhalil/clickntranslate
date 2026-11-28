@@ -1,31 +1,17 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
-/**
- * Source and target must describe different languages.
- *
- * Automatic source detection remains valid because "auto" is not a concrete target language.
- */
-internal fun translationLanguageCodesConflict(
-    sourceLang: String,
-    targetLang: String,
-): Boolean {
+internal fun translationLanguageCodesConflict(sourceLang: String, targetLang: String): Boolean {
     val source = sourceLang.trim()
-    val target = targetLang.trim()
-    return source.isNotEmpty() &&
-        target.isNotEmpty() &&
-        source.equals(target, ignoreCase = true)
+    return source.isNotEmpty() && source.equals(targetLang.trim(), ignoreCase = true)
 }
 
-internal fun swappedTranslationLanguagePair(
-    sourceLang: String,
-    targetLang: String,
-): Pair<String, String>? {
-    val source = sourceLang.trim()
-    val target = targetLang.trim()
-    if (source.isEmpty() || target.isEmpty()) return null
-    if (source.equals(Languages.AUTO.code, ignoreCase = true)) return null
-    if (target.equals(Languages.AUTO.code, ignoreCase = true)) return null
-    if (translationLanguageCodesConflict(source, target)) return null
-    return target to source
+private fun String.isExplicitLanguage() = isNotEmpty() && !equals("auto", ignoreCase = true)
+
+internal fun swappedTranslationLanguagePair(sourceLang: String, targetLang: String): Pair<String, String>? {
+    val from = sourceLang.trim()
+    val to = targetLang.trim()
+    if (from.isExplicitLanguage() && to.isExplicitLanguage() && !from.equals(to, ignoreCase = true)) {
+        return to to from
+    }
+    return null
 }

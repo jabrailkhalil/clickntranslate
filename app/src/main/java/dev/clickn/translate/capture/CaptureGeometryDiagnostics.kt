@@ -1,14 +1,10 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import java.util.Locale
+import kotlin.math.abs
 
 internal enum class CaptureCoordinateRelation {
-    MATCH,
-    ORIENTATION_MISMATCH,
-    SCALED_SAME_ASPECT,
-    ASPECT_RATIO_MISMATCH,
-    INVALID
+    MATCH, ORIENTATION_MISMATCH, SCALED_SAME_ASPECT, ASPECT_RATIO_MISMATCH, INVALID
 }
 
 internal data class CaptureGeometryDiagnostic(
@@ -18,64 +14,29 @@ internal data class CaptureGeometryDiagnostic(
     val overlayWidth: Int,
     val overlayHeight: Int,
     val scaleX: Float,
-    val scaleY: Float
+    val scaleY: Float,
 ) {
-    fun toDiagString(): String =
-        "frame=${frameWidth}x$frameHeight overlay=${overlayWidth}x$overlayHeight " +
-            "relation=${relation.name} scale=(${scaleX.toDiagScale()},${scaleY.toDiagScale()})"
+    fun toDiagString(): String = String.format(Locale.ROOT,
+        "frame=%dx%d overlay=%dx%d relation=%s scale=(%.4f,%.4f)",
+        frameWidth, frameHeight, overlayWidth, overlayHeight, relation.name, scaleX, scaleY)
 }
 
 internal fun diagnoseCaptureGeometry(
-    frameWidth: Int,
-    frameHeight: Int,
-    overlayWidth: Int,
-    overlayHeight: Int
+    frameWidth: Int, frameHeight: Int, overlayWidth: Int, overlayHeight: Int,
 ): CaptureGeometryDiagnostic {
-    if (frameWidth <= 0 || frameHeight <= 0 || overlayWidth <= 0 || overlayHeight <= 0) {
-        return CaptureGeometryDiagnostic(
-            relation = CaptureCoordinateRelation.INVALID,
-            frameWidth = frameWidth,
-            frameHeight = frameHeight,
-            overlayWidth = overlayWidth,
-            overlayHeight = overlayHeight,
-            scaleX = 0f,
-            scaleY = 0f
-        )
-    }
-
-    val scaleX = overlayWidth.toFloat() / frameWidth
-    val scaleY = overlayHeight.toFloat() / frameHeight
-    val frameOrientation = frameWidth.compareTo(frameHeight)
-    val overlayOrientation = overlayWidth.compareTo(overlayHeight)
+    val hasArea = minOf(frameWidth, frameHeight, overlayWidth, overlayHeight) > 0
+    val x = if (hasArea) overlayWidth.toFloat() / frameWidth else 0f
+    val y = if (hasArea) overlayHeight.toFloat() / frameHeight else 0f
+    val orientation = frameWidth.compareTo(frameHeight) * overlayWidth.compareTo(overlayHeight)
     val relation = when {
-        frameWidth == overlayWidth && frameHeight == overlayHeight ->
-            CaptureCoordinateRelation.MATCH
-        frameOrientation != 0 && overlayOrientation != 0 && frameOrientation != overlayOrientation ->
-            CaptureCoordinateRelation.ORIENTATION_MISMATCH
-        kotlin.math.abs(scaleX - scaleY) <= SAME_ASPECT_SCALE_TOLERANCE ->
-            CaptureCoordinateRelation.SCALED_SAME_ASPECT
+        !hasArea -> CaptureCoordinateRelation.INVALID
+        frameWidth == overlayWidth && frameHeight == overlayHeight -> CaptureCoordinateRelation.MATCH
+        orientation < 0 -> CaptureCoordinateRelation.ORIENTATION_MISMATCH
+        abs(x - y) <= 0.01f -> CaptureCoordinateRelation.SCALED_SAME_ASPECT
         else -> CaptureCoordinateRelation.ASPECT_RATIO_MISMATCH
     }
-    return CaptureGeometryDiagnostic(
-        relation = relation,
-        frameWidth = frameWidth,
-        frameHeight = frameHeight,
-        overlayWidth = overlayWidth,
-        overlayHeight = overlayHeight,
-        scaleX = scaleX,
-        scaleY = scaleY
-    )
+    return CaptureGeometryDiagnostic(relation, frameWidth, frameHeight, overlayWidth, overlayHeight, x, y)
 }
 
-internal fun shouldResizeProjection(
-    currentWidth: Int,
-    currentHeight: Int,
-    targetWidth: Int,
-    targetHeight: Int
-): Boolean =
-    targetWidth > 0 && targetHeight > 0 &&
-        (currentWidth != targetWidth || currentHeight != targetHeight)
-
-private fun Float.toDiagScale(): String = String.format(Locale.US, "%.4f", this)
-
-private const val SAME_ASPECT_SCALE_TOLERANCE = 0.01f
+internal fun shouldResizeProjection(currentWidth: Int, currentHeight: Int, targetWidth: Int, targetHeight: Int) =
+    minOf(targetWidth, targetHeight) > 0 && (currentWidth != targetWidth || currentHeight != targetHeight)

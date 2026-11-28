@@ -1,20 +1,23 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+
+internal class GuideCompletion(private val storageName: String) {
+    val completedKey = "completed_v1"
+    fun preferences(context: Context): SharedPreferences =
+        context.getSharedPreferences(storageName, Context.MODE_PRIVATE)
+    fun isComplete(context: Context): Boolean = preferences(context).getBoolean(completedKey, false)
+    fun update(context: Context, complete: Boolean) {
+        preferences(context).edit {
+            if (complete) putBoolean(completedKey, true) else remove(completedKey)
+        }
+    }
+}
 
 object InputTranslationGuidePrefs {
-    private const val PREFS_NAME = "input_translation_guide"
-    private const val KEY_COMPLETED = "completed_v1"
-
-    fun shouldShow(context: Context): Boolean = !context
-        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getBoolean(KEY_COMPLETED, false)
-
-    fun markCompleted(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_COMPLETED, true)
-            .apply()
-    }
+    private val guide = GuideCompletion("input_translation_guide")
+    fun markCompleted(context: Context) = guide.update(context, true)
+    fun shouldShow(context: Context) = !guide.isComplete(context)
 }

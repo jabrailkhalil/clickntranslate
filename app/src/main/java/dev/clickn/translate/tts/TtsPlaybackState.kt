@@ -1,105 +1,68 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class TtsPlaybackPhase {
-    IDLE,
-    LOADING,
-    PLAYING,
-    PAUSED,
-}
-
-enum class TtsPlaybackBackend {
-    SYSTEM,
-    HTTP,
-}
+enum class TtsPlaybackPhase { IDLE, LOADING, PLAYING, PAUSED }
+enum class TtsPlaybackBackend { SYSTEM, HTTP }
+enum class TtsPlaybackCommand { START, PAUSE, RESUME }
+enum class TtsPlaybackButtonMode { SPEAK, PAUSE, RESUME }
 
 data class TtsPlaybackState(
     val phase: TtsPlaybackPhase = TtsPlaybackPhase.IDLE,
     val playbackId: String? = null,
     val backend: TtsPlaybackBackend? = null,
     val token: Long = 0L,
-)
-
-enum class TtsPlaybackCommand {
-    START,
-    PAUSE,
-    RESUME,
+) {
+    // Legacy callers sometimes use the entire utterance as their identifier.
+    override fun toString(): String = "TtsPlaybackState(phase=$phase, backend=$backend, token=$token)"
 }
 
-enum class TtsPlaybackButtonMode {
-    SPEAK,
-    PAUSE,
-    RESUME,
+internal fun ttsPlaybackCommand(state: TtsPlaybackState, requestedPlaybackId: String): TtsPlaybackCommand {
+    if (requestedPlaybackId != state.playbackId) return TtsPlaybackCommand.START
+    return when (state.phase) {
+        TtsPlaybackPhase.IDLE -> TtsPlaybackCommand.START
+        TtsPlaybackPhase.PAUSED -> TtsPlaybackCommand.RESUME
+        TtsPlaybackPhase.PLAYING, TtsPlaybackPhase.LOADING -> TtsPlaybackCommand.PAUSE
+    }
 }
 
-internal fun ttsPlaybackCommand(
-    state: TtsPlaybackState,
-    requestedPlaybackId: String,
-): TtsPlaybackCommand = when {
-    state.playbackId != requestedPlaybackId -> TtsPlaybackCommand.START
-    state.phase == TtsPlaybackPhase.LOADING -> TtsPlaybackCommand.PAUSE
-    state.phase == TtsPlaybackPhase.PLAYING -> TtsPlaybackCommand.PAUSE
-    state.phase == TtsPlaybackPhase.PAUSED -> TtsPlaybackCommand.RESUME
-    else -> TtsPlaybackCommand.START
-}
+internal fun ttsPlaybackButtonMode(state: TtsPlaybackState, playbackId: String): TtsPlaybackButtonMode =
+    when (ttsPlaybackCommand(state, playbackId)) {
+        TtsPlaybackCommand.START -> TtsPlaybackButtonMode.SPEAK
+        TtsPlaybackCommand.PAUSE -> TtsPlaybackButtonMode.PAUSE
+        TtsPlaybackCommand.RESUME -> TtsPlaybackButtonMode.RESUME
+    }
 
-internal fun ttsPlaybackButtonMode(
-    state: TtsPlaybackState,
-    playbackId: String,
-): TtsPlaybackButtonMode = when {
-    state.playbackId != playbackId -> TtsPlaybackButtonMode.SPEAK
-    state.phase == TtsPlaybackPhase.LOADING -> TtsPlaybackButtonMode.PAUSE
-    state.phase == TtsPlaybackPhase.PLAYING -> TtsPlaybackButtonMode.PAUSE
-    state.phase == TtsPlaybackPhase.PAUSED -> TtsPlaybackButtonMode.RESUME
-    else -> TtsPlaybackButtonMode.SPEAK
+internal fun systemTtsResumeOffset(text: String, lastRangeStart: Int): Int {
+    val index = lastRangeStart.coerceIn(0, text.length)
+    return if (index > 0 && index < text.length && text[index].isLowSurrogate() && text[index - 1].isHighSurrogate()) index - 1 else index
 }
-
-internal fun systemTtsResumeOffset(text: String, lastRangeStart: Int): Int =
-    lastRangeStart.coerceIn(0, text.length)
 
 @Singleton
 class TtsPlaybackCoordinator @Inject constructor() {
-    private val nextToken = AtomicLong(0L)
-    private val mutableState = MutableStateFlow(TtsPlaybackState())
+    private var generation = 0L
+    private val idle = TtsPlaybackState()
+    private val current = MutableStateFlow(idle)
+    val state: StateFlow<TtsPlaybackState> = current.asStateFlow()
 
-    val state: StateFlow<TtsPlaybackState> = mutableState.asStateFlow()
-
-    @Synchronized
-    fun begin(playbackId: String, backend: TtsPlaybackBackend): Long {
-        val token = nextToken.incrementAndGet()
-        mutableState.value = TtsPlaybackState(
-            phase = TtsPlaybackPhase.LOADING,
-            playbackId = playbackId,
-            backend = backend,
-            token = token,
-        )
-        return token
+    @Synchronized fun begin(playbackId: String, backend: TtsPlaybackBackend): Long {
+        generation++
+        if (generation == 0L) generation++
+        current.value = TtsPlaybackState(TtsPlaybackPhase.LOADING, playbackId, backend, generation)
+        return generation
     }
 
-    @Synchronized
-    fun transition(token: Long, phase: TtsPlaybackPhase): Boolean {
-        val current = mutableState.value
-        if (current.token != token || current.phase == TtsPlaybackPhase.IDLE) return false
-        mutableState.value = current.copy(phase = phase)
+    @Synchronized fun transition(token: Long, phase: TtsPlaybackPhase): Boolean {
+        val before = current.value
+        if (token == 0L || token != before.token) return false
+        current.value = if (phase == TtsPlaybackPhase.IDLE) idle else before.copy(phase = phase)
         return true
     }
 
-    @Synchronized
-    fun finish(token: Long): Boolean {
-        if (mutableState.value.token != token) return false
-        mutableState.value = TtsPlaybackState()
-        return true
-    }
-
-    @Synchronized
-    fun clear() {
-        mutableState.value = TtsPlaybackState()
-    }
+    fun finish(token: Long): Boolean = transition(token, TtsPlaybackPhase.IDLE)
+    @Synchronized fun clear() { current.value = idle }
 }

@@ -1,22 +1,25 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.shizuku
 
-/** Keep every other service untouched; recognize both flattened spellings of our component. */
+private val androidPackage = Regex("[A-Za-z0-9_.]+")
+private val androidClass = Regex("[A-Za-z0-9_.$]+")
+
 internal fun withAccessibilityService(existing: String?, packageName: String, className: String): String {
-    require(packageName.matches(Regex("[A-Za-z0-9_.]+")))
-    require(className.matches(Regex("[A-Za-z0-9_.$]+")))
-    val services = existing?.trim()?.takeUnless { it == "null" }.orEmpty()
-        .split(':').filter(String::isNotBlank).toMutableList()
-    val full = "$packageName/$className"
-    val short = if (className.startsWith("$packageName."))
-        "$packageName/${className.removePrefix(packageName)}" else full
-    if (full !in services && short !in services) services += full
-    return services.joinToString(":")
+    require(androidPackage.matches(packageName) && androidClass.matches(className))
+    val component = "$packageName/$className"
+    val alias = if (className.startsWith("$packageName.")) "$packageName/${className.substring(packageName.length)}" else component
+    val saved = existing?.trim().orEmpty()
+    if (saved.isBlank() || saved == "null") return component
+    val fields = saved.splitToSequence(':').filter { it.isNotBlank() }.toMutableList()
+    if (fields.none { it == component || it == alias }) fields.add(component)
+    return fields.joinToString(":")
 }
 
 internal fun accessibilitySettingsCommand(userId: Int, value: String? = null): Array<String> {
     require(userId >= 0)
-    val prefix = arrayOf("settings", "--user", userId.toString())
-    return if (value == null) prefix + arrayOf("get", "secure", "enabled_accessibility_services")
-    else prefix + arrayOf("put", "secure", "enabled_accessibility_services", value)
+    val id = userId.toString()
+    val key = "enabled_accessibility_services"
+    return when (value) {
+        null -> arrayOf("settings", "--user", id, "get", "secure", key)
+        else -> arrayOf("settings", "--user", id, "put", "secure", key, value)
+    }
 }

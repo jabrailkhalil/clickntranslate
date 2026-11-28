@@ -1,181 +1,94 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.util
 
 import java.io.Closeable
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
-import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Small best-fit pool for native-order direct buffers used by ONNX Runtime.
- *
- * A leased buffer is never returned to the pool until [Closeable.close], so overlapping warmup and
- * real OCR calls cannot mutate memory that is still backing an active tensor.
- */
+/** Direct buffers back ONNX tensors. A checked-out buffer belongs exclusively to its lease. */
 internal class ReusableDirectBufferPool(
-    private val maxRetainedFloatBuffers: Int = 4,
-    private val maxRetainedLongBuffers: Int = 2,
+    maxRetainedFloatBuffers: Int = 4,
+    maxRetainedLongBuffers: Int = 2,
 ) {
-    private val lock = Any()
-    private val availableFloatBuffers = mutableListOf<FloatBuffer>()
-    private val availableLongBuffers = mutableListOf<LongBuffer>()
-
-    init {
-        require(maxRetainedFloatBuffers >= 0) { "maxRetainedFloatBuffers must be >= 0" }
-        require(maxRetainedLongBuffers >= 0) { "maxRetainedLongBuffers must be >= 0" }
-    }
+    private val floats = Available<FloatBuffer>(maxRetainedFloatBuffers)
+    private val longs = Available<LongBuffer>(maxRetainedLongBuffers)
 
     fun acquireFloat(requiredElements: Int): FloatLease {
-        requireElementCount(requiredElements, Float.SIZE_BYTES)
-        val acquired = synchronized(lock) {
-            val index = bestFitFloatIndex(requiredElements)
-            if (index >= 0) {
-                AcquiredFloat(availableFloatBuffers.removeAt(index), reused = true)
-            } else {
-                AcquiredFloat(allocateFloat(requiredElements), reused = false)
-            }
-        }
-        acquired.buffer.clear()
-        acquired.buffer.limit(requiredElements)
-        return FloatLease(
-            owner = this,
-            buffer = acquired.buffer,
-            reused = acquired.reused,
-            requiredElements = requiredElements,
-        )
+        val bytes = byteCount(requiredElements, Float.SIZE_BYTES)
+        val cached = floats.take(requiredElements)
+        val buffer = cached ?: allocate(bytes).asFloatBuffer()
+        buffer.clear()
+        buffer.limit(requiredElements)
+        return FloatLease(this, buffer, cached != null, requiredElements)
     }
 
     fun acquireLong(requiredElements: Int): LongLease {
-        requireElementCount(requiredElements, Long.SIZE_BYTES)
-        val acquired = synchronized(lock) {
-            val index = bestFitLongIndex(requiredElements)
-            if (index >= 0) {
-                AcquiredLong(availableLongBuffers.removeAt(index), reused = true)
-            } else {
-                AcquiredLong(allocateLong(requiredElements), reused = false)
-            }
-        }
-        acquired.buffer.clear()
-        acquired.buffer.limit(requiredElements)
-        return LongLease(
-            owner = this,
-            buffer = acquired.buffer,
-            reused = acquired.reused,
-            requiredElements = requiredElements,
-        )
+        val bytes = byteCount(requiredElements, Long.SIZE_BYTES)
+        val cached = longs.take(requiredElements)
+        val buffer = cached ?: allocate(bytes).asLongBuffer()
+        buffer.clear()
+        buffer.limit(requiredElements)
+        return LongLease(this, buffer, cached != null, requiredElements)
     }
 
     fun clear() {
-        synchronized(lock) {
-            availableFloatBuffers.clear()
-            availableLongBuffers.clear()
-        }
+        floats.clear()
+        longs.clear()
     }
 
-    private fun bestFitFloatIndex(requiredElements: Int): Int {
-        var bestIndex = -1
-        var bestCapacity = Int.MAX_VALUE
-        availableFloatBuffers.forEachIndexed { index, buffer ->
-            if (buffer.capacity() >= requiredElements && buffer.capacity() < bestCapacity) {
-                bestIndex = index
-                bestCapacity = buffer.capacity()
-            }
-        }
-        return bestIndex
+    private fun byteCount(elements: Int, stride: Int): Int {
+        require(elements in 1..Int.MAX_VALUE / stride) { "Invalid direct buffer size: $elements elements of $stride bytes" }
+        return elements * stride
     }
 
-    private fun bestFitLongIndex(requiredElements: Int): Int {
-        var bestIndex = -1
-        var bestCapacity = Int.MAX_VALUE
-        availableLongBuffers.forEachIndexed { index, buffer ->
-            if (buffer.capacity() >= requiredElements && buffer.capacity() < bestCapacity) {
-                bestIndex = index
-                bestCapacity = buffer.capacity()
-            }
-        }
-        return bestIndex
-    }
+    private fun allocate(bytes: Int) = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
 
-    private fun release(buffer: FloatBuffer) {
-        buffer.clear()
-        synchronized(lock) {
-            if (availableFloatBuffers.size < maxRetainedFloatBuffers) {
-                availableFloatBuffers += buffer
-            }
-        }
-    }
+    /** Only free buffers enter the size-ordered list. Native allocations happen outside this lock. */
+    private class Available<B : Buffer>(private val limit: Int) {
+        init { require(limit >= 0) }
+        private val free = ArrayList<B>()
 
-    private fun release(buffer: LongBuffer) {
-        buffer.clear()
-        synchronized(lock) {
-            if (availableLongBuffers.size < maxRetainedLongBuffers) {
-                availableLongBuffers += buffer
-            }
+        @Synchronized fun take(size: Int): B? {
+            val index = free.indexOfFirst { it.capacity() >= size }
+            return if (index < 0) null else free.removeAt(index)
         }
+
+        @Synchronized fun offer(buffer: B) {
+            if (free.size >= limit) return
+            val index = free.indexOfFirst { it.capacity() > buffer.capacity() }
+            free.add(if (index < 0) free.size else index, buffer)
+        }
+
+        @Synchronized fun clear() = free.clear()
     }
 
     internal class FloatLease internal constructor(
-        private val owner: ReusableDirectBufferPool,
+        private var owner: ReusableDirectBufferPool?,
         val buffer: FloatBuffer,
         val reused: Boolean,
         val requiredElements: Int,
     ) : Closeable {
-        private val closed = AtomicBoolean(false)
-
         val capacityElements: Int get() = buffer.capacity()
 
-        override fun close() {
-            if (closed.compareAndSet(false, true)) {
-                owner.release(buffer)
-            }
+        @Synchronized override fun close() {
+            owner?.floats?.offer(buffer)
+            owner = null
         }
     }
 
     internal class LongLease internal constructor(
-        private val owner: ReusableDirectBufferPool,
+        private var owner: ReusableDirectBufferPool?,
         val buffer: LongBuffer,
         val reused: Boolean,
         val requiredElements: Int,
     ) : Closeable {
-        private val closed = AtomicBoolean(false)
-
         val capacityElements: Int get() = buffer.capacity()
 
-        override fun close() {
-            if (closed.compareAndSet(false, true)) {
-                owner.release(buffer)
-            }
+        @Synchronized override fun close() {
+            owner?.longs?.offer(buffer)
+            owner = null
         }
-    }
-
-    private data class AcquiredFloat(
-        val buffer: FloatBuffer,
-        val reused: Boolean,
-    )
-
-    private data class AcquiredLong(
-        val buffer: LongBuffer,
-        val reused: Boolean,
-    )
-
-    private companion object {
-        fun requireElementCount(requiredElements: Int, bytesPerElement: Int) {
-            require(requiredElements > 0) { "requiredElements must be > 0" }
-            require(requiredElements <= Int.MAX_VALUE / bytesPerElement) {
-                "requiredElements is too large for a direct ByteBuffer"
-            }
-        }
-
-        fun allocateFloat(elements: Int): FloatBuffer =
-            ByteBuffer.allocateDirect(elements * Float.SIZE_BYTES)
-                .order(ByteOrder.nativeOrder())
-                .asFloatBuffer()
-
-        fun allocateLong(elements: Int): LongBuffer =
-            ByteBuffer.allocateDirect(elements * Long.SIZE_BYTES)
-                .order(ByteOrder.nativeOrder())
-                .asLongBuffer()
     }
 }

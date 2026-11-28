@@ -1,3 +1,4 @@
+// Modified for Click'n'Translate.
 package dev.clickn.translate.capture
 
 import android.graphics.Bitmap

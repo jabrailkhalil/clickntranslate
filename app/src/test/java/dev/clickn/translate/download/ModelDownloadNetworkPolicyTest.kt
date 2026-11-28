@@ -36,7 +36,7 @@ class ModelDownloadNetworkPolicyTest {
         assertFalse(ui.contains("settings_model_network_target_mlkit"))
         listOf(
             "values-zh-rCN" to "检查当前模型下载源是否可用",
-            "values" to "Checks whether the current model download sources are available.",
+            "values" to "Check which of the configured model download sources can be reached from this device.",
         ).forEach { (locale, expected) ->
             val strings = java.io.File("src/main/res/$locale/strings.xml").readText()
             val hints = Regex("<string name=\"settings_model_network_test_hint\">([^<]*)</string>")

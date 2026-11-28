@@ -1,48 +1,28 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.RuntimeTranslationPromptContext
 
-/** Builds only prompt variants documented by SakuraLLM v1.0. */
 internal object SakuraPromptPolicy {
     const val BASIC_INSTRUCTION = "将下面的日文文本翻译成中文："
     const val GLOSSARY_HEADER = "根据以下术语表（可以为空）："
     const val GLOSSARY_INSTRUCTION = "将下面的日文文本根据对应关系和备注翻译成中文："
 
+    private val lineBoundary = Regex("""[^\S\r\n\u0085\u2028\u2029]*[\r\n\u0085\u2028\u2029]\s*""")
+
     fun build(source: String, context: RuntimeTranslationPromptContext): String {
-        val referenceTranslations = linkedMapOf<String, String>()
-        context.glossary.forEach { term ->
-            val sourceTerm = term.source.toInlineText()
-            val targetTerm = term.target.toInlineText()
-            if (sourceTerm.isNotEmpty() && targetTerm.isNotEmpty()) {
-                referenceTranslations[sourceTerm] = targetTerm
-            }
+        val terms = linkedMapOf<String, String>()
+        fun add(original: String, translation: String?, replace: Boolean) {
+            val key = original.trim().replace(lineBoundary, " ")
+            val value = translation?.trim()?.replace(lineBoundary, " ").orEmpty()
+            if (key.isNotEmpty() && value.isNotEmpty() && (replace || key !in terms)) terms[key] = value
         }
-        context.previousFrame.forEach { turn ->
-            val previousSource = turn.source.toInlineText()
-            val previousTranslation = turn.translation.orEmpty().toInlineText()
-            if (
-                previousSource.isNotEmpty() &&
-                previousTranslation.isNotEmpty() &&
-                previousSource !in referenceTranslations
-            ) {
-                referenceTranslations[previousSource] = previousTranslation
-            }
-        }
-        val glossary = referenceTranslations.map { (sourceTerm, targetTerm) ->
-            "$sourceTerm->$targetTerm"
-        }
-        if (glossary.isEmpty()) return BASIC_INSTRUCTION + source
+        for (term in context.glossary) add(term.source, term.target, true)
+        for (turn in context.previousFrame) add(turn.source, turn.translation, false)
+        if (terms.isEmpty()) return BASIC_INSTRUCTION + source
         return buildString {
-            append(GLOSSARY_HEADER)
-            append('\n')
-            append(glossary.joinToString("\n"))
-            append('\n')
-            append(GLOSSARY_INSTRUCTION)
-            append(source)
+            appendLine(GLOSSARY_HEADER)
+            for ((key, value) in terms) append(key).append("->").appendLine(value)
+            append(GLOSSARY_INSTRUCTION).append(source)
         }
     }
-
-    private fun String.toInlineText(): String =
-        trim().replace(Regex("[\\r\\n]+"), " ").replace(Regex("\\s{2,}"), " ")
 }

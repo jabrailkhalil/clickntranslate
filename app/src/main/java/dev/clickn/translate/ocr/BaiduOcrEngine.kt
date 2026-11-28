@@ -1,283 +1,162 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.util.Base64
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.BaiduOcrEndpoint
 import dev.clickn.translate.data.BaiduOcrLanguage
 import dev.clickn.translate.data.OcrEngineKind
+import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.SettingsRepository
 import dev.clickn.translate.data.withApiTimeout
-import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import timber.log.Timber
-import java.io.ByteArrayOutputStream
 
-internal fun baiduLanguageTypeFor(
-    endpoint: BaiduOcrEndpoint,
-    configuredLanguage: BaiduOcrLanguage,
-): String? = when {
-    endpoint == BaiduOcrEndpoint.WEBIMAGE -> null
-    configuredLanguage.supportedOn(endpoint) -> configuredLanguage.code
-    else -> BaiduOcrLanguage.CHN_ENG.code
+internal fun baiduLanguageTypeFor(endpoint: BaiduOcrEndpoint, configuredLanguage: BaiduOcrLanguage): String? =
+    when (endpoint) {
+        BaiduOcrEndpoint.WEBIMAGE -> null
+        else -> if (configuredLanguage.supportedOn(endpoint)) configuredLanguage.code else BaiduOcrLanguage.CHN_ENG.code
+    }
+
+/** Projects both edges, rounding outwards so a narrow annotation survives a change of raster size. */
+internal fun ocrProjectedEdge(value: Long, encodedExtent: Int, originalExtent: Int, end: Boolean): Int {
+    require(encodedExtent > 0 && originalExtent > 0)
+    val scaled = value.coerceIn(0L, encodedExtent.toLong()) * originalExtent
+    return ((scaled + if (end) encodedExtent - 1L else 0L) / encodedExtent).toInt()
 }
 
-/**
- * 百度通用文字识别（云端兜底）。
- *
- * 端点：
- * - OAuth：POST https://aip.baidubce.com/oauth/2.0/token  (client_credentials)
- * - 通用识别：POST https://aip.baidubce.com/rest/2.0/ocr/v1/general_basic?access_token=xxx
- *   body x-www-form-urlencoded: image=<base64 jpg>
- *
- * 复杂背景下识别率比 ML Kit on-device 稳，限频 2 QPS（免费档），按需切换。
- */
+/** Preserve the original 60-pixel line spacing on large captures and fit the stack on short ones. */
+internal fun ocrFallbackBand(index: Int, count: Int, height: Int): IntRange {
+    require(height > 0 && index in 0 until count)
+    if (80L + 60L * count <= height) {
+        val top = 80 + index * 60
+        return top until top + 60
+    }
+    val top = (index.toLong() * height / count).toInt()
+    val bottom = ((index + 1L) * height / count).toInt().coerceAtLeast(top + 1)
+    return top until bottom
+}
+
+private class BaiduImage(val data: String, val width: Int, val height: Int)
+private class BaiduSession(val account: String, val secret: String, val token: String, val validUntil: Long)
+
 @Singleton
 class BaiduOcrEngine @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val client: OkHttpClient,
     private val json: Json,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
 ) : OcrEngine {
+    private val issuer = Mutex()
+    private var generation = 0L
+    private var session: BaiduSession? = null
 
-    private val tokenMutex = Mutex()
-    @Volatile private var cachedToken: String? = null
-    @Volatile private var tokenExpiresAt: Long = 0L
+    override suspend fun recognize(bitmap: Bitmap, kind: OcrEngineKind) = recognize(bitmap, kind, settingsRepository.get())
 
-    override suspend fun recognize(bitmap: Bitmap, kind: OcrEngineKind): List<TextBlock> {
-        return recognize(bitmap, kind, settingsRepository.get())
+    override suspend fun recognize(bitmap: Bitmap, kind: OcrEngineKind, settings: Settings): List<TextBlock> {
+        val account = settings.baiduOcrApiKey
+        val secret = settings.baiduOcrSecretKey
+        check(account.isNotBlank() && secret.isNotBlank()) { appContext.getString(R.string.err_baidu_no_keys) }
+        val timed = client.withApiTimeout(settings.apiTimeoutSeconds)
+        val choice = settings.baiduOcrEndpoint
+        var access = authorize(timed, account, secret)
+        val sent = withContext(Dispatchers.Default) { encode(bitmap) }
+        val form = FormBody.Builder().add("image", sent.data)
+        baiduLanguageTypeFor(choice, settings.baiduOcrLanguage)?.let { form.add("language_type", it) }
+        val body = form.build()
+        val endpoint = "https://aip.baidubce.com/rest/2.0/ocr/v1/".toHttpUrl().newBuilder().addPathSegment(choice.path).build()
+        for (attempt in 0..1) {
+            val url = endpoint.newBuilder().addQueryParameter("access_token", access.token).build()
+            val request = screenOcrRequest().url(url).post(body).build()
+            val reply = timed.newCall(request).readOcrReply("Baidu OCR") { json.ocrObject(it, "Baidu OCR") }
+            val code = (reply["error_code"] as? JsonPrimitive)?.intOrNull ?: 0
+            if (code == 0) return blocks(reply, sent, bitmap.width, bitmap.height)
+            if (code != 110 && code != 111) error("Baidu OCR " + code + ": " + reply["error_msg"].ocrField().orEmpty().take(200))
+            synchronized(this) { if (session === access) session = null }
+            if (attempt == 0) access = authorize(timed, account, secret)
+        }
+        error("Baidu OCR authorization expired")
     }
 
-    override suspend fun recognize(
-        bitmap: Bitmap,
-        kind: OcrEngineKind,
-        settings: dev.clickn.translate.data.Settings,
-    ): List<TextBlock> {
-        if (settings.baiduOcrApiKey.isBlank() || settings.baiduOcrSecretKey.isBlank()) {
-            throw IllegalStateException(appContext.getString(R.string.err_baidu_no_keys))
+    private suspend fun authorize(http: OkHttpClient, account: String, secret: String): BaiduSession = issuer.withLock {
+        val now = TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
+        val epoch = synchronized(this) {
+            session?.takeIf { it.account == account && it.secret == secret && now < it.validUntil }?.let { return@withLock it }
+            generation
         }
-        val endpoint = settings.baiduOcrEndpoint
-        val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        val token = obtainToken(settings.baiduOcrApiKey, settings.baiduOcrSecretKey, timedClient)
-        val encoded = withContext(Dispatchers.Default) { encodeJpeg(bitmap) }
-        val languageType = baiduLanguageTypeFor(endpoint, settings.baiduOcrLanguage)
-        Timber.i(
-            "BaiduOCR request endpoint=%s hasLocation=%s configuredLang=%s languageType=%s image=%dx%d encoded=%dx%d jpegBytes=%d base64Chars=%d quality=%d timeout=%ds",
-            endpoint.name,
-            endpoint.hasLocation,
-            settings.baiduOcrLanguage.name,
-            languageType ?: "none",
-            bitmap.width,
-            bitmap.height,
-            encoded.width,
-            encoded.height,
-            encoded.jpegBytes,
-            encoded.base64.length,
-            encoded.quality,
-            settings.apiTimeoutSeconds,
-        )
-
-        val url = "https://aip.baidubce.com/rest/2.0/ocr/v1/${endpoint.path}".toHttpUrl()
-            .newBuilder().addQueryParameter("access_token", token).build()
-        // language_type 在不同端点支持范围不同：
-        //  - accurate_basic / accurate（高精度系）：全 25 种含 auto_detect
-        //  - general_basic / general（标准系）：10 种主流（CHN_ENG/ENG/JAP/KOR/FRE/SPA/POR/GER/ITA/RUS）
-        //  - webimage：不读 language_type
-        // 兜底：用户选的语种若在当前 endpoint 不支持，降级到 CHN_ENG 避免 216200 error。
-        val form = FormBody.Builder()
-            .add("image", encoded.base64)
-            .apply {
-                if (settings.baiduOcrLanguage.supportedOn(endpoint)) {
-                    add("language_type", settings.baiduOcrLanguage.code)
-                } else if (endpoint != dev.clickn.translate.data.BaiduOcrEndpoint.WEBIMAGE) {
-                    // 该端点本来支持 language_type，只是用户选的具体语种不在子集里 → 兜底
-                    add("language_type", dev.clickn.translate.data.BaiduOcrLanguage.CHN_ENG.code)
-                }
-            }
-            .build()
-        val req = Request.Builder().url(url).post(form).build()
-
-        val requestStart = System.currentTimeMillis()
-        val resp = withContext(Dispatchers.IO) {
-            timedClient.newCall(req).execute().use { r ->
-                val raw = r.body?.string().orEmpty()
-                if (!r.isSuccessful) throw RuntimeException("Baidu OCR HTTP ${r.code}: ${raw.take(200)}")
-                json.decodeFromString<BaiduOcrResponse>(raw)
-            }
-        }
-        val elapsedMs = System.currentTimeMillis() - requestStart
-        if (resp.errorCode != null && resp.errorCode != 0) {
-            Timber.w(
-                "BaiduOCR error endpoint=%s logId=%s elapsed=%dms code=%s message=%s",
-                endpoint.name,
-                resp.logId?.toString() ?: "null",
-                elapsedMs,
-                resp.errorCode,
-                resp.errorMsg.orEmpty().forPaddleOcrLog(),
-            )
-            throw RuntimeException("Baidu OCR err ${resp.errorCode} (${endpoint.name}): ${resp.errorMsg.orEmpty()}")
-        }
-        val words = resp.wordsResult.orEmpty()
-        Timber.i(
-            "BaiduOCR response endpoint=%s logId=%s declaredNum=%s actual=%d elapsed=%dms",
-            endpoint.name,
-            resp.logId?.toString() ?: "null",
-            resp.wordsResultNum?.toString() ?: "null",
-            words.size,
-            elapsedMs,
-        )
-        return words.mapIndexed { i, w ->
-            // 含位置版用真实 boundingBox；无位置版退化为垂直排列的伪 Rect 让叠加层能逐条显示
-            val box = w.location?.let { loc ->
-                val left = loc.left ?: 0
-                val top = loc.top ?: 0
-                val width = loc.width ?: 0
-                val height = loc.height ?: 0
-                Rect(left, top, left + width, top + height)
-            } ?: Rect(0, 80 + i * 60, bitmap.width, 80 + (i + 1) * 60)
-            val text = w.words.orEmpty()
-            Timber.i(
-                "BaiduOCR result[%d] box=(%d,%d,%d,%d %dx%d) hasLocation=%s textStats=%s text='%s'",
-                i,
-                box.left,
-                box.top,
-                box.right,
-                box.bottom,
-                box.width(),
-                box.height(),
-                w.location != null,
-                paddleLogTextStats(text).toLogString(),
-                text.forPaddleOcrLog(),
-            )
-            TextBlock(
-                text = text,
-                boundingBox = box,
-                confidence = 1f,
-                recognizedLanguage = "auto"
-            )
-        }
-    }
-
-    private suspend fun obtainToken(apiKey: String, secret: String, httpClient: OkHttpClient): String = tokenMutex.withLock {
-        val now = System.currentTimeMillis()
-        cachedToken?.takeIf { now < tokenExpiresAt - 60_000 }?.let { return@withLock it }
-
         val url = "https://aip.baidubce.com/oauth/2.0/token".toHttpUrl().newBuilder()
-            .addQueryParameter("grant_type", "client_credentials")
-            .addQueryParameter("client_id", apiKey)
-            .addQueryParameter("client_secret", secret)
-            .build()
-        val req = Request.Builder().url(url).post(FormBody.Builder().build()).build()
-        val token = withContext(Dispatchers.IO) {
-            httpClient.newCall(req).execute().use { r ->
-                val raw = r.body?.string().orEmpty()
-                if (!r.isSuccessful) throw RuntimeException("Baidu token HTTP ${r.code}: ${raw.take(200)}")
-                val parsed = json.decodeFromString<BaiduTokenResponse>(raw)
-                cachedToken = parsed.accessToken
-                tokenExpiresAt = now + parsed.expiresIn * 1000L
-                parsed.accessToken
-            }
-        }
-        Timber.i("Baidu token refreshed, ttl=${(tokenExpiresAt - now) / 1000}s")
-        token
+            .addQueryParameter("grant_type", "client_credentials").addQueryParameter("client_id", account)
+            .addQueryParameter("client_secret", secret).build()
+        val request = screenOcrRequest().url(url).post(FormBody.Builder().build()).build()
+        val data = http.newCall(request).readOcrReply("Baidu authorization") { json.ocrObject(it, "Baidu authorization") }
+        val token = data["access_token"].ocrField()?.takeIf { it.isNotBlank() } ?: error("Baidu authorization failed")
+        val seconds = (data["expires_in"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val lifespan = seconds.coerceIn(0L, 366L * 86400) * 1000L
+        val granted = BaiduSession(account, secret, token, now + lifespan - minOf(60_000L, lifespan / 10))
+        synchronized(this) { if (epoch == generation) session = granted }
+        granted
     }
 
-    private fun encodeJpeg(bitmap: Bitmap): EncodedJpeg {
-        // 百度限制（错误码 216202 image size error）：
-        // - 最长边 ≤ 4096px / 最短边 ≥ 15px
-        // - base64 后 < 4MB
-        // 用户若开启预处理 2x 上采样，截屏会被放大，容易撞这两条。这里在送出前先做安全缩放：
-        // 1) 等比缩到最长边 ≤ 4096
-        // 2) 循环降低 JPEG 质量直到 base64 ≤ ~3.5MB（留 buffer 给 form 编码开销）
-        // 宽高比 1:4 / 4:1 超出的情况只能让用户调整截屏区（这里无法救）。
-        val maxDim = 4096
-        val maxBase64Bytes = 3_500_000
-
-        var bmp = bitmap
-        var recycleBmp = false
-        val longestSide = maxOf(bmp.width, bmp.height)
-        if (longestSide > maxDim) {
-            val scale = maxDim.toDouble() / longestSide
-            val newW = (bmp.width * scale).toInt().coerceAtLeast(15)
-            val newH = (bmp.height * scale).toInt().coerceAtLeast(15)
-            bmp = Bitmap.createScaledBitmap(bmp, newW, newH, true)
-            recycleBmp = true
-        }
-
-        var quality = 85
-        try {
-            while (true) {
-                val out = ByteArrayOutputStream()
-                bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                val jpeg = out.toByteArray()
-                val b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
-                if (b64.length <= maxBase64Bytes || quality <= 30) {
-                    return EncodedJpeg(
-                        base64 = b64,
-                        width = bmp.width,
-                        height = bmp.height,
-                        quality = quality,
-                        jpegBytes = jpeg.size,
-                    )
-                }
-                quality -= 15
-            }
-        } finally {
-            if (recycleBmp) bmp.recycle()
+    private fun blocks(root: JsonObject, sent: BaiduImage, width: Int, height: Int): List<TextBlock> {
+        val rows = (root["words_result"] as? JsonArray).orEmpty()
+        return rows.mapIndexedNotNull { index, element ->
+            val row = element as? JsonObject ?: return@mapIndexedNotNull null
+            val text = row["words"].ocrField()?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+            val loc = row["location"] as? JsonObject
+            fun coord(name: String) = (loc?.get(name) as? JsonPrimitive)?.intOrNull
+            val x = coord("left"); val y = coord("top")
+            val w = coord("width"); val h = coord("height")
+            val rect = if (x != null && y != null && w != null && h != null && w > 0 && h > 0) {
+                Rect(ocrProjectedEdge(x.toLong(), sent.width, width, false),
+                    ocrProjectedEdge(y.toLong(), sent.height, height, false),
+                    ocrProjectedEdge(x.toLong() + w, sent.width, width, true),
+                    ocrProjectedEdge(y.toLong() + h, sent.height, height, true)).takeUnless { it.isEmpty }
+            } else null
+            val onScreen = rect ?: ocrFallbackBand(index, rows.size, height).let { Rect(0, it.first, width, it.last + 1) }
+            TextBlock(text, onScreen, recognizedLanguage = "auto")
         }
     }
 
-    override fun close() { /* OkHttp 共享，不在这里关 */ }
+    private fun encode(input: Bitmap): BaiduImage {
+        check(!input.isRecycled)
+        val scale = minOf(1.0, 4096.0 / maxOf(input.width, input.height))
+        var width = (input.width * scale).toInt().coerceAtLeast(15)
+        var height = (input.height * scale).toInt().coerceAtLeast(15)
+        val stream = ByteArrayOutputStream()
+        while (true) {
+            val resized = if (width == input.width && height == input.height) input else Bitmap.createScaledBitmap(input, width, height, true)
+            try {
+                val image = if (resized.config == Bitmap.Config.HARDWARE) resized.copy(Bitmap.Config.ARGB_8888, false) else resized
+                try {
+                    for (quality in 85 downTo 25 step 15) {
+                        stream.reset()
+                        check(image.compress(Bitmap.CompressFormat.JPEG, quality, stream)) { "Could not encode OCR input" }
+                        if (((stream.size().toLong() + 2) / 3) * 4 <= 3_500_000) {
+                            return BaiduImage(Base64.getEncoder().encodeToString(stream.toByteArray()), width, height)
+                        }
+                    }
+                } finally { if (image !== resized) image.recycle() }
+            } finally { if (resized !== input) resized.recycle() }
+            check(width > 15 || height > 15) { "OCR input exceeds the service limit" }
+            width = maxOf(15, width * 3 / 4)
+            height = maxOf(15, height * 3 / 4)
+        }
+    }
 
-    private data class EncodedJpeg(
-        val base64: String,
-        val width: Int,
-        val height: Int,
-        val quality: Int,
-        val jpegBytes: Int,
-    )
-
-    @Serializable
-    private data class BaiduTokenResponse(
-        @SerialName("access_token") val accessToken: String,
-        @SerialName("expires_in") val expiresIn: Long
-    )
-
-    @Serializable
-    private data class BaiduOcrResponse(
-        @SerialName("words_result") val wordsResult: List<BaiduWords>? = null,
-        @SerialName("words_result_num") val wordsResultNum: Int? = null,
-        @SerialName("log_id") val logId: Long? = null,
-        @SerialName("error_code") val errorCode: Int? = null,
-        @SerialName("error_msg") val errorMsg: String? = null
-    )
-
-    @Serializable
-    private data class BaiduLocation(
-        val top: Int? = null,
-        val left: Int? = null,
-        val width: Int? = null,
-        val height: Int? = null
-    )
-
-    @Serializable
-    private data class BaiduWords(
-        val words: String? = null,
-        val location: BaiduLocation? = null
-    )
+    override fun close() {
+        synchronized(this) { generation++; session = null }
+    }
 }

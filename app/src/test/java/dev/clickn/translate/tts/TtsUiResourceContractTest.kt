@@ -93,7 +93,7 @@ class TtsUiResourceContractTest {
         listOf(
             Case(
                 "src/main/res/values/strings.xml",
-                "Speech tests call the selected TTS service and may incur usage charges.",
+                "A speech test uses your selected provider and may count toward paid usage.",
             ),
             Case(
                 "src/main/res/values-zh-rCN/strings.xml",
@@ -113,7 +113,7 @@ class TtsUiResourceContractTest {
             MarkerCase("all groups rendered in policy order", "TtsProviderGroup.entries.forEach"),
             MarkerCase("providers filtered by group", ".filter { ttsProviderGroup(it) == group }"),
             MarkerCase("group headings use OCR label style", "style = MaterialTheme.typography.labelSmall"),
-            MarkerCase("providers retain responsive chip rows", "ttsProviderLabelRes(option)"),
+            MarkerCase("providers retain responsive chip rows", "stringResource(option.labelResource)"),
         ).forEach { case -> assertTrue(case.name, source.contains(case.marker)) }
 
         data class ResourceCase(
@@ -312,6 +312,7 @@ class TtsUiResourceContractTest {
         data class AudioCase(
             val path: String,
             val expectedLength: Long,
+            val sha256: String,
             val minimumRmsDbfs: Double,
             val maximumRmsDbfs: Double,
             val minimumPeakDbfs: Double,
@@ -320,7 +321,8 @@ class TtsUiResourceContractTest {
         val audioCases = listOf(
             AudioCase(
                 "src/main/res/raw/mimo_voice_reference_1.wav",
-                161_870L,
+                197_222L,
+                "43eb83aa4750edcd6c08b47fa243c917e75e5f8632decc4b406f0513a96fdc81",
                 minimumRmsDbfs = -16.0,
                 maximumRmsDbfs = -15.0,
                 minimumPeakDbfs = -2.0,
@@ -328,7 +330,8 @@ class TtsUiResourceContractTest {
             ),
             AudioCase(
                 "src/main/res/raw/mimo_voice_reference_2.wav",
-                152_108L,
+                174_672L,
+                "b37306748dafe6675d6a1eeacd9970ed75b5c060793781cdf771c799597c6ace",
                 minimumRmsDbfs = -16.0,
                 maximumRmsDbfs = -15.0,
                 minimumPeakDbfs = -2.0,
@@ -338,6 +341,8 @@ class TtsUiResourceContractTest {
         val audioStats = audioCases.associate { case ->
             val bytes = sourceFile(case.path).readBytes()
             assertEquals(case.path, case.expectedLength, bytes.size.toLong())
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            assertEquals(case.path, case.sha256, hash.joinToString("") { "%02x".format(it) })
             assertEquals(case.path, "RIFF", bytes.copyOfRange(0, 4).toString(Charsets.US_ASCII))
             assertEquals(case.path, "WAVE", bytes.copyOfRange(8, 12).toString(Charsets.US_ASCII))
             val stats = pcm16MonoWavStats(bytes)

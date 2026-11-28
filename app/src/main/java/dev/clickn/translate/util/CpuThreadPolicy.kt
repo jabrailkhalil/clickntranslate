@@ -1,18 +1,15 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.util
 
+/** CPU inference shares the device with screen capture, composition and the foreground app. */
 internal object CpuThreadPolicy {
     const val MAX_INFERENCE_THREADS = 6
 
-    fun select(availableProcessors: Int): Int = when (availableProcessors.coerceAtLeast(1)) {
-        1 -> 1
-        2 -> 2
-        in 3..4 -> 2
-        in 5..6 -> 4
-        else -> MAX_INFERENCE_THREADS
-    }
-
     fun availableProcessors(): Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-
     fun current(): Int = select(availableProcessors())
+
+    fun select(availableProcessors: Int): Int = when {
+        availableProcessors >= 7 -> MAX_INFERENCE_THREADS
+        availableProcessors >= 5 -> 4
+        else -> availableProcessors.coerceIn(1, 2)
+    }
 }

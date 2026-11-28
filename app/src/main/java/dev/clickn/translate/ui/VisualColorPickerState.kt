@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import android.graphics.Color
@@ -10,67 +9,43 @@ internal data class VisualColorPickerState(
     val value: Float,
     val alpha: Float,
 ) {
-    fun normalized(): VisualColorPickerState = copy(
+    fun normalized() = copy(
         hue = hue.coerceIn(0f, MAX_HUE),
-        saturation = saturation.coerceIn(0f, 1f),
-        value = value.coerceIn(0f, 1f),
-        alpha = alpha.coerceIn(0f, 1f),
+        saturation = saturation.unitInterval(),
+        value = value.unitInterval(),
+        alpha = alpha.unitInterval(),
     )
 
-    fun toArgb(): Int {
-        val normalized = normalized()
-        return Color.HSVToColor(
-            alphaByte(normalized.alpha),
-            floatArrayOf(normalized.hue, normalized.saturation, normalized.value),
-        )
+    fun toArgb(): Int = normalized().let { color ->
+        Color.HSVToColor(alphaByte(color.alpha), floatArrayOf(color.hue, color.saturation, color.value))
     }
 
     companion object {
         const val MAX_HUE = 359.999f
 
         fun fromArgb(argb: Int): VisualColorPickerState {
-            val hsv = FloatArray(3)
-            Color.colorToHSV(argb, hsv)
-            return VisualColorPickerState(
-                hue = hsv[0],
-                saturation = hsv[1],
-                value = hsv[2],
-                alpha = ((argb ushr 24) and 0xFF) / 255f,
-            ).normalized()
+            val channels = FloatArray(3)
+            Color.colorToHSV(argb, channels)
+            return VisualColorPickerState(channels[0], channels[1], channels[2], Color.alpha(argb) / 255f)
         }
     }
 }
 
-internal data class SaturationValueSelection(
-    val saturation: Float,
-    val value: Float,
-)
+internal data class SaturationValueSelection(val saturation: Float, val value: Float)
 
-internal data class VisualColorDialogBounds(
-    val widthDp: Float,
-    val maxHeightDp: Float,
-)
-
-internal fun visualColorDialogBounds(
-    availableWidthDp: Float,
-    availableHeightDp: Float,
-): VisualColorDialogBounds = VisualColorDialogBounds(
-    widthDp = availableWidthDp.coerceIn(0f, 400f),
-    maxHeightDp = availableHeightDp.coerceIn(0f, 560f),
-)
-
-internal fun saturationValueFromPosition(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-): SaturationValueSelection {
-    if (width <= 0f || height <= 0f) return SaturationValueSelection(0f, 1f)
+internal fun saturationValueFromPosition(x: Float, y: Float, width: Float, height: Float): SaturationValueSelection {
+    if (width <= 0 || height <= 0) return SaturationValueSelection(0f, 1f)
     return SaturationValueSelection(
-        saturation = (x / width).coerceIn(0f, 1f),
-        value = (1f - y / height).coerceIn(0f, 1f),
+        saturation = (x / width).unitInterval(),
+        value = 1f - (y / height).unitInterval(),
     )
 }
 
-internal fun alphaByte(alpha: Float): Int =
-    (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
+internal data class VisualColorDialogBounds(val widthDp: Float, val maxHeightDp: Float)
+
+internal fun visualColorDialogBounds(availableWidthDp: Float, availableHeightDp: Float) =
+    VisualColorDialogBounds(availableWidthDp.coerceIn(0f, 400f), availableHeightDp.coerceIn(0f, 560f))
+
+internal fun alphaByte(alpha: Float): Int = (alpha.unitInterval() * 255f).roundToInt()
+
+private fun Float.unitInterval() = coerceIn(0f, 1f)

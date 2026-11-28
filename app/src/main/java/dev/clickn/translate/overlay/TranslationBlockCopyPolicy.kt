@@ -1,25 +1,12 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
-internal enum class TranslationBlockCopyTextRole {
-    SOURCE,
-    TRANSLATION,
+internal data class TranslationBlockCopyTextSpec(val textSizeSp: Float, val applyTranslationDisplayStyle: Boolean)
+
+internal enum class TranslationBlockCopyTextRole(useDisplayStyle: Boolean) {
+    SOURCE(false),
+    TRANSLATION(true);
+
+    internal val spec = TranslationBlockCopyTextSpec(16f, useDisplayStyle)
 }
 
-internal data class TranslationBlockCopyTextSpec(
-    val textSizeSp: Float,
-    val applyTranslationDisplayStyle: Boolean,
-)
-
-internal fun translationBlockCopyTextSpec(
-    role: TranslationBlockCopyTextRole,
-): TranslationBlockCopyTextSpec = when (role) {
-    TranslationBlockCopyTextRole.SOURCE -> TranslationBlockCopyTextSpec(
-        textSizeSp = 16f,
-        applyTranslationDisplayStyle = false,
-    )
-    TranslationBlockCopyTextRole.TRANSLATION -> TranslationBlockCopyTextSpec(
-        textSizeSp = 16f,
-        applyTranslationDisplayStyle = true,
-    )
-}
+internal fun translationBlockCopyTextSpec(role: TranslationBlockCopyTextRole): TranslationBlockCopyTextSpec = role.spec

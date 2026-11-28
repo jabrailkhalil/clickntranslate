@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.Bubble
@@ -12,18 +11,8 @@ internal data class MangaOcrCropPlan(
     val bubble: Bubble,
 )
 
-/**
- * Keeps each manga-ocr input small enough for the model's fixed 224x224 encoder.
- *
- * DBNet rectangles can form a transitive chain across a dense document. Passing that whole chain
- * through one crop compresses too many text rows or columns into the encoder and encourages the
- * autoregressive decoder to invent plausible Japanese. Normal speech bubbles stay untouched; only
- * clusters with more than [MAX_TEXT_BANDS_PER_CROP] distinct rows or columns are split.
- */
 internal object MangaOcrCropPlanner {
-    // The 224px encoder has 14 ViT patches per axis. Six bands preserve roughly two patches per
-    // text row/column instead of squeezing a dense document into sub-patch glyphs.
-    const val MAX_TEXT_BANDS_PER_CROP: Int = 6
+    const val MAX_TEXT_BANDS_PER_CROP = 6
 
     fun plan(
         bubbles: List<Bubble>,
@@ -32,133 +21,94 @@ internal object MangaOcrCropPlanner {
         imageHeight: Int,
         padding: Int,
         splitByTextBandBubbleIndices: Set<Int> = emptySet(),
-    ): List<MangaOcrCropPlan> = bubbles.flatMapIndexed { bubbleIndex, bubble ->
-        val members = bubble.memberIndices.mapNotNull { memberIndex ->
-            rects.getOrNull(memberIndex)?.let { rect ->
-                IndexedRect(memberIndex, rect)
+    ): List<MangaOcrCropPlan> {
+        val plans = ArrayList<MangaOcrCropPlan>(bubbles.size)
+        for ((index, bubble) in bubbles.withIndex()) {
+            val limit = if (index in splitByTextBandBubbleIndices) 1 else MAX_TEXT_BANDS_PER_CROP
+            if (bubble.memberIndices.size <= limit) {
+                plans.add(MangaOcrCropPlan(index, 0, 1, bubble))
+                continue
+            }
+            val ordered = bubble.memberIndices.filterTo(ArrayList()) { it in rects.indices }
+            val chunks = split(ordered, rects, limit)
+            if (chunks.size < 2) {
+                plans.add(MangaOcrCropPlan(index, 0, 1, bubble))
+                continue
+            }
+            for ((chunk, members) in chunks.withIndex()) {
+                var l = Int.MAX_VALUE
+                var t = Int.MAX_VALUE
+                var r = Int.MIN_VALUE
+                var b = Int.MIN_VALUE
+                for (member in members) {
+                    val rect = rects[member]
+                    l = minOf(l, rect.left)
+                    t = minOf(t, rect.top)
+                    r = maxOf(r, rect.right)
+                    b = maxOf(b, rect.bottom)
+                }
+                val pad = padding.coerceAtLeast(0)
+                val crop = IntRect(
+                    (l - pad).coerceAtLeast(0), (t - pad).coerceAtLeast(0),
+                    (r + pad).coerceAtMost(imageWidth), (b + pad).coerceAtMost(imageHeight),
+                )
+                val content = IntRect(
+                    l.coerceIn(0, imageWidth), t.coerceIn(0, imageHeight),
+                    r.coerceIn(0, imageWidth), b.coerceIn(0, imageHeight),
+                )
+                plans.add(MangaOcrCropPlan(index, chunk, chunks.size, Bubble(crop, content, members)))
             }
         }
-        if (members.isEmpty()) {
-            return@flatMapIndexed listOf(
-                MangaOcrCropPlan(bubbleIndex, cropIndex = 0, cropCount = 1, bubble),
-            )
-        }
-
-        val orientation = inferSourceLayoutOrientation(
-            sourceBoxes = members.map(IndexedRect::rect),
-            blockBounds = bubble.contentRect,
-        )
-        val bands = groupIntoTextBands(members, orientation)
-        val splitEveryBand = bubbleIndex in splitByTextBandBubbleIndices && bands.size > 1
-        if (!splitEveryBand && bands.size <= MAX_TEXT_BANDS_PER_CROP) {
-            return@flatMapIndexed listOf(
-                MangaOcrCropPlan(bubbleIndex, cropIndex = 0, cropCount = 1, bubble),
-            )
-        }
-
-        val chunks = if (splitEveryBand) {
-            bands.map(::listOf)
-        } else {
-            bands.chunked(MAX_TEXT_BANDS_PER_CROP)
-        }
-        chunks.mapIndexed { cropIndex, chunk ->
-            MangaOcrCropPlan(
-                sourceBubbleIndex = bubbleIndex,
-                cropIndex = cropIndex,
-                cropCount = chunks.size,
-                bubble = bubbleForMembers(
-                    members = chunk.flatten(),
-                    imageWidth = imageWidth,
-                    imageHeight = imageHeight,
-                    padding = padding,
-                ),
-            )
-        }
+        return plans
     }
 
-    private fun groupIntoTextBands(
-        members: List<IndexedRect>,
-        orientation: TextOrientation,
-    ): List<List<IndexedRect>> {
-        val horizontal = orientation == TextOrientation.HORIZONTAL_LTR
-        val sorted = if (horizontal) {
-            members.sortedWith(compareBy({ it.rect.centerY2() }, { it.rect.left }))
-        } else {
-            members.sortedWith(
-                compareByDescending<IndexedRect> { it.rect.centerX2() }
-                    .thenBy { it.rect.top },
-            )
+    private fun split(members: ArrayList<Int>, rects: List<IntRect>, limit: Int): List<List<Int>> {
+        if (members.size <= limit) return emptyList()
+        var direction = 0
+        for (index in members) {
+            val rect = rects[index]
+            val width = rect.width.coerceAtLeast(1)
+            val height = rect.height.coerceAtLeast(1)
+            if (width >= 1.2f * height) direction++
+            else if (height >= 1.2f * width) direction--
         }
-        val bands = mutableListOf<MutableList<IndexedRect>>()
-        sorted.forEach { member ->
-            val current = bands.lastOrNull()
-            if (current != null && belongsToSameBand(member, current, horizontal)) {
-                current += member
-            } else {
-                bands.add(mutableListOf(member))
+        val horizontal = direction > 0
+        fun center(rect: IntRect): Float =
+            if (horizontal) (rect.top + rect.bottom) * .5f else (rect.left + rect.right) * .5f
+        members.sortWith { a, b ->
+            val first = rects[a]
+            val second = rects[b]
+            val order = if (horizontal) center(first).compareTo(center(second)) else center(second).compareTo(center(first))
+            if (order != 0) order else if (horizontal) first.left.compareTo(second.left) else first.top.compareTo(second.top)
+        }
+
+        val chunks = ArrayList<List<Int>>()
+        var chunk = ArrayList<Int>()
+        var bandSize = 0
+        var centerSum = 0.0
+        var widest = Int.MIN_VALUE
+        var bandCount = 0
+        for (id in members) {
+            val rect = rects[id]
+            val midpoint = center(rect)
+            val span = if (horizontal) rect.height else rect.width
+            if (bandSize == 0 || abs(midpoint - centerSum / bandSize) > maxOf(widest, span) * .5) {
+                if (bandCount == limit) {
+                    chunks.add(chunk)
+                    chunk = ArrayList()
+                    bandCount = 0
+                }
+                bandCount++
+                centerSum = 0.0
+                bandSize = 0
+                widest = Int.MIN_VALUE
             }
+            chunk.add(id)
+            centerSum += midpoint.toDouble()
+            bandSize++
+            widest = maxOf(widest, span)
         }
-        return bands
+        chunks.add(chunk)
+        return chunks
     }
-
-    private fun belongsToSameBand(
-        candidate: IndexedRect,
-        band: List<IndexedRect>,
-        horizontal: Boolean,
-    ): Boolean {
-        val candidateCenter2 = if (horizontal) {
-            candidate.rect.centerY2()
-        } else {
-            candidate.rect.centerX2()
-        }
-        val bandCenter2 = band.map { member ->
-            if (horizontal) member.rect.centerY2() else member.rect.centerX2()
-        }.average()
-        val candidateThickness = if (horizontal) candidate.rect.height else candidate.rect.width
-        val bandThickness = band.maxOf { member ->
-            if (horizontal) member.rect.height else member.rect.width
-        }
-        val tolerance = maxOf(candidateThickness, bandThickness) * SAME_BAND_CENTER_TOLERANCE
-        return abs(candidateCenter2 - bandCenter2) / 2.0 <= tolerance
-    }
-
-    private fun bubbleForMembers(
-        members: List<IndexedRect>,
-        imageWidth: Int,
-        imageHeight: Int,
-        padding: Int,
-    ): Bubble {
-        val left = members.minOf { it.rect.left }
-        val top = members.minOf { it.rect.top }
-        val right = members.maxOf { it.rect.right }
-        val bottom = members.maxOf { it.rect.bottom }
-        val contentRect = IntRect(
-            left = left.coerceIn(0, imageWidth),
-            top = top.coerceIn(0, imageHeight),
-            right = right.coerceIn(0, imageWidth),
-            bottom = bottom.coerceIn(0, imageHeight),
-        )
-        val safePadding = padding.coerceAtLeast(0)
-        return Bubble(
-            rect = IntRect(
-                left = (left - safePadding).coerceAtLeast(0),
-                top = (top - safePadding).coerceAtLeast(0),
-                right = (right + safePadding).coerceAtMost(imageWidth),
-                bottom = (bottom + safePadding).coerceAtMost(imageHeight),
-            ),
-            contentRect = contentRect,
-            memberIndices = members.map(IndexedRect::index),
-        )
-    }
-
-    private data class IndexedRect(
-        val index: Int,
-        val rect: IntRect,
-    )
-
-    private fun IntRect.centerX2(): Int = left + right
-
-    private fun IntRect.centerY2(): Int = top + bottom
-
-    private const val SAME_BAND_CENTER_TOLERANCE: Double = 0.5
 }

@@ -5,11 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import dev.clickn.translate.data.Languages
 
 class LanguageQuickSwitchOptionsTest {
 
     @Test
-    fun ordered_prioritizesCurrentPinnedThenCommonLanguages() {
+    fun ordered_prioritizesAutomaticCurrentPinnedAndRecentThenKeepsLocalizedOrder() {
         data class Case(
             val name: String,
             val slot: LanguageSlot,
@@ -26,7 +27,7 @@ class LanguageQuickSwitchOptionsTest {
                 pinned = listOf("ko", "ja", "auto"),
                 currentSource = "en",
                 currentTarget = "zh-CN",
-                expectedPrefix = listOf("en", "ko", "ja", "auto", "zh-CN", "zh-TW")
+                expectedPrefix = listOf("auto", "en", "ko", "ja", "fr", "de", "zh-CN", "zh-TW")
             ),
             Case(
                 name = "target-skips-auto-and-keeps-current-first",
@@ -34,7 +35,7 @@ class LanguageQuickSwitchOptionsTest {
                 pinned = listOf("auto", "ja", "ko"),
                 currentSource = "auto",
                 currentTarget = "zh-CN",
-                expectedPrefix = listOf("zh-CN", "ja", "ko", "en", "zh-TW")
+                expectedPrefix = listOf("zh-CN", "ja", "ko", "fr", "de", "en", "zh-TW")
             )
         )
 
@@ -43,7 +44,9 @@ class LanguageQuickSwitchOptionsTest {
                 slot = case.slot,
                 pinned = case.pinned,
                 currentSource = case.currentSource,
-                currentTarget = case.currentTarget
+                currentTarget = case.currentTarget,
+                allLanguages = listOf("auto", "de", "en", "fr", "ja", "ko", "zh-CN", "zh-TW").map(Languages::byCode),
+                recent = listOf("fr", "ko")
             ).map { it.code }
 
             assertEquals(case.name, case.expectedPrefix, codes.take(case.expectedPrefix.size))
@@ -56,7 +59,8 @@ class LanguageQuickSwitchOptionsTest {
             slot = LanguageSlot.TARGET,
             pinned = listOf("auto"),
             currentSource = "ja",
-            currentTarget = "auto"
+            currentTarget = "auto",
+            allLanguages = Languages.ALL
         ).map { it.code }
 
         assertFalse(codes.contains("auto"))

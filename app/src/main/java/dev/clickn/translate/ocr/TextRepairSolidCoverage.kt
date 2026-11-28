@@ -1,22 +1,14 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
-/** Builds an opaque, coverage-first mask for local text-background repair patches. */
 internal object TextRepairSolidCoverage {
-
     data class Plan(
         val repairMask: BooleanArray,
         val existingExpansionPx: Int,
         val solidExpansionPx: Int,
     ) {
-        init {
-            require(existingExpansionPx >= 0)
-            require(solidExpansionPx > 0)
-        }
-
         val repairPixelCount: Int = repairMask.count { it }
     }
 
@@ -27,100 +19,86 @@ internal object TextRepairSolidCoverage {
         coreMask: BooleanArray,
         coordinateScale: Float,
     ): Plan {
-        require(width > 0 && height > 0)
-        require(baseMask.size == width * height)
-        require(coreMask.size == baseMask.size)
-        require(coordinateScale > 0f)
-        require(baseMask.any { it })
-        require(coreMask.any { it })
-        require(coreMask.indices.all { index -> !coreMask[index] || baseMask[index] })
-
-        // Preserve the previous opaque coverage radius. Only the outer translucent band is removed.
-        val existingExpansion = maximumMaskDistance(
-            width = width,
-            height = height,
-            traversableMask = baseMask,
-            seedMask = coreMask,
-        )
-        val displayExpansion = (existingExpansion / coordinateScale).coerceAtLeast(1f)
-        val solidExpansion = ceil(sqrt(displayExpansion.toDouble()))
-            .toInt()
-            .let { ceil(it * coordinateScale).toInt() }
-            .coerceAtLeast(1)
-        return Plan(
-            repairMask = dilateEuclidean(
-                width = width,
-                height = height,
-                sourceMask = baseMask,
-                radius = solidExpansion,
-            ),
-            existingExpansionPx = existingExpansion,
-            solidExpansionPx = solidExpansion,
-        )
-    }
-
-    private fun dilateEuclidean(
-        width: Int,
-        height: Int,
-        sourceMask: BooleanArray,
-        radius: Int,
-    ): BooleanArray {
-        val output = sourceMask.copyOf()
-        val radiusSquared = radius * radius
-        for (index in sourceMask.indices) {
-            if (!sourceMask[index]) continue
-            val x = index % width
-            val y = index / width
-            for (dy in -radius..radius) {
-                val targetY = y + dy
-                if (targetY !in 0 until height) continue
-                for (dx in -radius..radius) {
-                    if (dx * dx + dy * dy > radiusSquared) continue
-                    val targetX = x + dx
-                    if (targetX in 0 until width) output[targetY * width + targetX] = true
-                }
+        require(width > 0 && height > 0 && width.toLong() * height == baseMask.size.toLong())
+        require(coreMask.size == baseMask.size && coordinateScale > 0f)
+        var coreCount = 0
+        var baseCount = 0
+        for (i in coreMask.indices) {
+            if (baseMask[i]) baseCount++
+            if (coreMask[i]) {
+                require(baseMask[i])
+                coreCount++
             }
         }
-        return output
+        require(coreCount > 0)
+        val existing = if (coreCount == baseCount) 0 else depthFromCore(width, height, baseMask, coreMask, baseCount)
+        val steps = ceil(sqrt((existing / coordinateScale).toDouble())).toInt().coerceAtLeast(1)
+        val radius = ceil(steps * coordinateScale).toInt().coerceAtLeast(1)
+        val mask = if (baseCount == baseMask.size) baseMask.copyOf() else expandRuns(baseMask, width, height, radius)
+        return Plan(mask, existing, radius)
     }
 
-    private fun maximumMaskDistance(
-        width: Int,
-        height: Int,
-        traversableMask: BooleanArray,
-        seedMask: BooleanArray,
+    private fun depthFromCore(
+        width: Int, height: Int, base: BooleanArray, core: BooleanArray, baseCount: Int,
     ): Int {
-        val distances = IntArray(traversableMask.size) { -1 }
-        val queue = IntArray(traversableMask.size)
-        var head = 0
+        val visited = core.copyOf()
+        val queue = IntArray(baseCount)
         var tail = 0
-        seedMask.indices.forEach { index ->
-            if (seedMask[index]) {
-                distances[index] = 0
-                queue[tail++] = index
-            }
-        }
-        var maximum = 0
+        for (i in core.indices) if (core[i]) queue[tail++] = i
+        var head = 0
+        var depth = 0
         while (head < tail) {
-            val index = queue[head++]
-            val x = index % width
-            val y = index / width
-            val nextDistance = distances[index] + 1
-            for (dy in -1..1) {
-                val nextY = y + dy
-                if (nextY !in 0 until height) continue
-                for (dx in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val nextX = x + dx
-                    if (nextX !in 0 until width) continue
-                    val next = nextY * width + nextX
-                    if (!traversableMask[next] || distances[next] >= 0) continue
-                    distances[next] = nextDistance
-                    maximum = maxOf(maximum, nextDistance)
-                    queue[tail++] = next
+            val end = tail
+            while (head < end) {
+                val pixel = queue[head++]
+                val y = pixel / width
+                val x = pixel % width
+                val left = maxOf(0, x - 1)
+                val right = minOf(width - 1, x + 1)
+                for (ny in maxOf(0, y - 1)..minOf(height - 1, y + 1)) {
+                    val row = ny * width
+                    for (next in row + left..row + right) {
+                        if (base[next] && !visited[next]) {
+                            visited[next] = true
+                            queue[tail++] = next
+                        }
+                    }
+                }
+            }
+            if (tail > end) depth++
+        }
+        return depth
+    }
+
+    private fun expandRuns(base: BooleanArray, width: Int, height: Int, radius: Int): BooleanArray {
+        val squared = radius.toLong() * radius
+        val w = width - 1L
+        val h = height - 1L
+        if (squared >= w * w + h * h) return BooleanArray(base.size) { true }
+        val reach = IntArray(minOf(height - 1, radius) + 1) { dy ->
+            sqrt((squared - dy.toLong() * dy).toDouble()).toInt().coerceAtMost(width - 1)
+        }
+        val result = BooleanArray(base.size)
+        // The union of adjacent disks on one source row is a single span on each output row.
+        for (y in 0 until height) {
+            val sourceRow = y * width
+            var x = 0
+            while (x < width) {
+                if (!base[sourceRow + x]) {
+                    x++
+                    continue
+                }
+                val start = x
+                do { x++ } while (x < width && base[sourceRow + x])
+                for (dy in -minOf(y, reach.lastIndex)..minOf(height - 1 - y, reach.lastIndex)) {
+                    val margin = reach[kotlin.math.abs(dy)]
+                    val row = (y + dy) * width
+                    val left = (start - margin).coerceAtLeast(0)
+                    val right = x + minOf(margin, width - x)
+                    result.fill(true, row + left, row + right)
                 }
             }
         }
-        return maximum
+        return result
     }
 }

@@ -1,41 +1,27 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 internal object PaddleRecognitionBatchPolicy {
     const val DEFAULT_BATCH_SIZE = 4
-    private const val MAX_WIDTH_RATIO = 2f
 
-    /**
-     * Groups recognition crops with similar widths so a short crop is not padded to an unrelated
-     * very long crop. Returned values are positions in [targetWidths], not OCR result IDs.
-     */
+    /** Keep similarly sized crops together; ONNX pads each batch to its widest image. */
     fun plan(
         targetWidths: List<Int>,
         maxBatchSize: Int = DEFAULT_BATCH_SIZE,
-        maxWidthRatio: Float = MAX_WIDTH_RATIO,
+        maxWidthRatio: Float = 2f,
     ): List<List<Int>> {
         if (targetWidths.isEmpty()) return emptyList()
-        val safeBatchSize = maxBatchSize.coerceAtLeast(1)
-        val safeWidthRatio = maxWidthRatio.takeIf { it.isFinite() && it >= 1f } ?: 1f
-        val sortedPositions = targetWidths.indices.sortedBy { targetWidths[it].coerceAtLeast(1) }
-        val result = mutableListOf<List<Int>>()
-        var current = mutableListOf<Int>()
-        var minimumWidth = 1
-
-        fun flush() {
-            if (current.isNotEmpty()) result += current.toList()
-            current = mutableListOf()
+        val limit = maxBatchSize.coerceAtLeast(1)
+        val ratio = if (maxWidthRatio.isFinite()) maxOf(1f, maxWidthRatio) else 1f
+        val order = targetWidths.indices.sortedBy { targetWidths[it].coerceAtLeast(1) }
+        return buildList {
+            var first = 0
+            while (first < order.size) {
+                val widest = targetWidths[order[first]].coerceAtLeast(1) * ratio
+                var end = first + 1
+                while (end < order.size && end - first < limit && targetWidths[order[end]].coerceAtLeast(1) <= widest) end++
+                add(order.subList(first, end))
+                first = end
+            }
         }
-
-        for (position in sortedPositions) {
-            val width = targetWidths[position].coerceAtLeast(1)
-            val exceedsBatch = current.size >= safeBatchSize
-            val exceedsWidthBucket = current.isNotEmpty() && width > minimumWidth * safeWidthRatio
-            if (exceedsBatch || exceedsWidthBucket) flush()
-            if (current.isEmpty()) minimumWidth = width
-            current += position
-        }
-        flush()
-        return result
     }
 }

@@ -1,16 +1,8 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import java.util.Locale
-import kotlin.math.max
 
-internal enum class LoopOcrTextRelation {
-    FIRST_OBSERVATION,
-    EXACT,
-    GROWING,
-    OCR_JITTER,
-    CHANGED,
-}
+internal enum class LoopOcrTextRelation { FIRST_OBSERVATION, EXACT, GROWING, OCR_JITTER, CHANGED }
 
 internal data class LoopOcrTextObservation(
     val relation: LoopOcrTextRelation,
@@ -21,129 +13,69 @@ internal data class LoopOcrTextObservation(
 
 internal object LoopOcrTextStabilityPolicy {
     const val OCR_JITTER_SIMILARITY_THRESHOLD = 0.95f
-    private const val MAX_COMPARISON_LENGTH = 2000
-    private const val GROWING_PREFIX_RATIO = 0.80f
+    private const val EDGE_LENGTH = 1_000
 
-    fun observe(
-        previousText: String?,
-        currentText: String,
-        maxObservedLength: Int,
-    ): LoopOcrTextObservation {
-        val current = canonicalize(currentText)
-        if (previousText == null) {
-            return observation(
-                relation = LoopOcrTextRelation.FIRST_OBSERVATION,
-                reset = true,
-                currentLength = current.length,
-                maxObservedLength = maxObservedLength,
-                similarity = 0f,
-            )
-        }
+    fun observe(previousText: String?, currentText: String, maxObservedLength: Int): LoopOcrTextObservation =
+        classify(previousText?.let(::normalized), normalized(currentText), maxObservedLength)
 
-        val previous = canonicalize(previousText)
-        if (previous == current) {
-            return observation(
-                relation = LoopOcrTextRelation.EXACT,
-                reset = false,
-                currentLength = current.length,
-                maxObservedLength = maxObservedLength,
-                similarity = 1f,
-            )
-        }
-
-        val similarity = levenshteinSimilarity(previous, current)
-        val exceedsPreviousMaximum = current.length > maxObservedLength
-        val commonPrefixLength = previous.commonPrefixWith(current).length
-        val requiredPrefixLength = (previous.length * GROWING_PREFIX_RATIO).toInt()
-        val looksLikeGrowingText = exceedsPreviousMaximum &&
-            previous.isNotEmpty() &&
-            commonPrefixLength >= requiredPrefixLength
-        if (looksLikeGrowingText) {
-            return observation(
-                relation = LoopOcrTextRelation.GROWING,
-                reset = true,
-                currentLength = current.length,
-                maxObservedLength = maxObservedLength,
-                similarity = similarity,
-            )
-        }
-        if (similarity >= OCR_JITTER_SIMILARITY_THRESHOLD) {
-            return observation(
-                relation = LoopOcrTextRelation.OCR_JITTER,
-                reset = false,
-                currentLength = current.length,
-                maxObservedLength = maxObservedLength,
-                similarity = similarity,
-            )
-        }
-        return observation(
-            relation = LoopOcrTextRelation.CHANGED,
-            reset = true,
-            currentLength = current.length,
-            maxObservedLength = current.length,
-            similarity = similarity,
-        )
+    fun compareToProcessedText(processedText: String, currentText: String): LoopOcrTextObservation {
+        val baseline = normalized(processedText)
+        return classify(baseline, normalized(currentText), baseline.length)
     }
 
-    fun compareToProcessedText(
-        processedText: String,
-        currentText: String,
-    ): LoopOcrTextObservation = observe(
-        previousText = processedText,
-        currentText = currentText,
-        maxObservedLength = canonicalize(processedText).length,
-    )
-
-    fun isLikelySameProcessedText(observation: LoopOcrTextObservation): Boolean =
-        observation.relation == LoopOcrTextRelation.EXACT ||
-            observation.relation == LoopOcrTextRelation.OCR_JITTER
-
-    private fun observation(
-        relation: LoopOcrTextRelation,
-        reset: Boolean,
-        currentLength: Int,
-        maxObservedLength: Int,
-        similarity: Float,
-    ) = LoopOcrTextObservation(
-        relation = relation,
-        shouldResetStableTimer = reset,
-        maxObservedLength = max(maxObservedLength, currentLength),
-        similarity = similarity,
-    )
-
-    private fun canonicalize(text: String): String =
-        text.lowercase(Locale.ROOT).filterNot(Char::isWhitespace)
-
-    private fun levenshteinSimilarity(leftRaw: String, rightRaw: String): Float {
-        val left = leftRaw.forComparison()
-        val right = rightRaw.forComparison()
-        val maxLength = max(left.length, right.length)
-        if (maxLength == 0) return 1f
-        val distance = levenshteinDistance(left, right)
-        return (1f - distance.toFloat() / maxLength.toFloat()).coerceIn(0f, 1f)
+    fun isLikelySameProcessedText(observation: LoopOcrTextObservation): Boolean = when (observation.relation) {
+        LoopOcrTextRelation.EXACT, LoopOcrTextRelation.OCR_JITTER -> true
+        else -> false
     }
 
-    private fun String.forComparison(): String = if (length <= MAX_COMPARISON_LENGTH) {
-        this
-    } else {
-        take(MAX_COMPARISON_LENGTH / 2) + takeLast(MAX_COMPARISON_LENGTH / 2)
+    private fun normalized(text: String): String = text.lowercase(Locale.ROOT).filterNot { it.isWhitespace() }
+
+    private fun classify(old: String?, now: String, longest: Int): LoopOcrTextObservation {
+        val highWater = maxOf(now.length, longest)
+        if (old == null) return LoopOcrTextObservation(LoopOcrTextRelation.FIRST_OBSERVATION, true, highWater, 0f)
+        if (old == now) return LoopOcrTextObservation(LoopOcrTextRelation.EXACT, false, highWater, 1f)
+        val score = similarity(edges(old), edges(now))
+        val growing = now.length > longest && old.isNotEmpty() &&
+            old.commonPrefixWith(now).length >= (old.length * 0.8f).toInt()
+        return when {
+            growing -> LoopOcrTextObservation(LoopOcrTextRelation.GROWING, true, highWater, score)
+            score >= OCR_JITTER_SIMILARITY_THRESHOLD -> LoopOcrTextObservation(LoopOcrTextRelation.OCR_JITTER, false, highWater, score)
+            else -> LoopOcrTextObservation(LoopOcrTextRelation.CHANGED, true, now.length, score)
+        }
     }
 
-    private fun levenshteinDistance(left: String, right: String): Int {
-        if (left.isEmpty()) return right.length
-        if (right.isEmpty()) return left.length
-        val previous = IntArray(right.length + 1) { it }
-        val current = IntArray(right.length + 1)
-        left.forEachIndexed { leftIndex, leftChar ->
-            current[0] = leftIndex + 1
-            right.forEachIndexed { rightIndex, rightChar ->
-                val insertion = current[rightIndex] + 1
-                val deletion = previous[rightIndex + 1] + 1
-                val substitution = previous[rightIndex] + if (leftChar == rightChar) 0 else 1
-                current[rightIndex + 1] = minOf(insertion, deletion, substitution)
+    private fun edges(value: String): String = if (value.length <= 2 * EDGE_LENGTH) value else
+        value.substring(0, EDGE_LENGTH) + value.substring(value.length - EDGE_LENGTH)
+
+    // OCR usually changes only a small span. Exact shared ends contribute zero edit cost.
+    private fun similarity(a: String, b: String): Float {
+        val shorter = if (a.length <= b.length) a else b
+        val longer = if (a.length <= b.length) b else a
+        if (longer.isEmpty()) return 1f
+        var first = 0
+        var end = shorter.length
+        var last = longer.length
+        while (first < end && shorter[first] == longer[first]) first++
+        while (end > first && shorter[end - 1] == longer[last - 1]) {
+            end--
+            last--
+        }
+        val columns = end - first
+        var distance = last - first
+        if (columns != 0) {
+            val row = IntArray(columns + 1) { it }
+            for (index in first until last) {
+                var diagonal = row[0]
+                row[0] = index - first + 1
+                for (j in 1..columns) {
+                    val above = row[j]
+                    val replace = diagonal + if (longer[index] == shorter[first + j - 1]) 0 else 1
+                    row[j] = minOf(replace, above + 1, row[j - 1] + 1)
+                    diagonal = above
+                }
             }
-            current.copyInto(previous)
+            distance = row[columns]
         }
-        return previous[right.length]
+        return 1f - distance.toFloat() / longer.length
     }
 }

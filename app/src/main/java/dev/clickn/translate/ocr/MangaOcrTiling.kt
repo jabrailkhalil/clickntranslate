@@ -1,34 +1,24 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.data.PaddleDetectionProfile
 
-internal data class OcrTile(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int
-) {
-    val width: Int
-        get() = (right - left).coerceAtLeast(1)
-
-    val height: Int
-        get() = (bottom - top).coerceAtLeast(1)
+internal data class OcrTile(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width get() = (right - left).coerceAtLeast(1)
+    val height get() = (bottom - top).coerceAtLeast(1)
 }
 
 internal object MangaOcrTiling {
+    const val DEFAULT_TILE_SIDE = 1800
+    const val DEFAULT_OVERLAP = 360
+
     fun shouldUseTiles(
         width: Int,
         height: Int,
         profile: PaddleDetectionProfile,
         tileSide: Int = DEFAULT_TILE_SIDE,
     ): Boolean {
-        if (!profile.enableMangaTiling) return false
-        val minimumLongSide = maxOf(
-            tileSide,
-            profile.maxSideLen * MIN_DOWNSCALE_NUMERATOR / MIN_DOWNSCALE_DENOMINATOR,
-        )
-        return maxOf(width, height) > minimumLongSide
+        val longest = maxOf(width, height)
+        return profile.enableMangaTiling && longest > tileSide && longest * 0.8 > profile.maxSideLen
     }
 
     fun shouldUseTiles(width: Int, height: Int, tileSide: Int = DEFAULT_TILE_SIDE): Boolean =
@@ -38,48 +28,31 @@ internal object MangaOcrTiling {
         width: Int,
         height: Int,
         tileSide: Int = DEFAULT_TILE_SIDE,
-        overlap: Int = DEFAULT_OVERLAP
+        overlap: Int = DEFAULT_OVERLAP,
     ): List<OcrTile> {
-        val safeWidth = width.coerceAtLeast(1)
-        val safeHeight = height.coerceAtLeast(1)
-        val safeTile = tileSide.coerceAtLeast(1)
-        val safeOverlap = overlap.coerceIn(0, safeTile - 1)
-        val xs = startsFor(safeWidth, safeTile, safeOverlap)
-        val ys = startsFor(safeHeight, safeTile, safeOverlap)
-        return ys.flatMap { y ->
-            xs.map { x ->
-                OcrTile(
-                    left = x,
-                    top = y,
-                    right = (x + safeTile).coerceAtMost(safeWidth),
-                    bottom = (y + safeTile).coerceAtMost(safeHeight)
-                )
-            }
+        val horizontal = Axis(width, tileSide, overlap)
+        val vertical = Axis(height, tileSide, overlap)
+        val total = horizontal.count.toLong() * vertical.count
+        require(total <= Int.MAX_VALUE)
+        return List(total.toInt()) { index ->
+            val left = horizontal.start(index % horizontal.count)
+            val top = vertical.start(index / horizontal.count)
+            OcrTile(left, top, left + horizontal.span, top + vertical.span)
         }
     }
 
     internal fun startsFor(length: Int, tileSide: Int, overlap: Int): List<Int> {
-        val safeLength = length.coerceAtLeast(1)
-        val safeTile = tileSide.coerceAtLeast(1)
-        if (safeLength <= safeTile) return listOf(0)
-        val safeOverlap = overlap.coerceIn(0, safeTile - 1)
-        val step = (safeTile - safeOverlap).coerceAtLeast(1)
-        val starts = mutableListOf<Int>()
-        var start = 0
-        while (start + safeTile < safeLength) {
-            starts += start
-            start += step
-        }
-        val last = safeLength - safeTile
-        if (starts.lastOrNull() != last) starts += last
-        return starts
+        val axis = Axis(length, tileSide, overlap)
+        return List(axis.count, axis::start)
     }
 
-    const val DEFAULT_TILE_SIDE = 1800
-    const val DEFAULT_OVERLAP = 360
+    private class Axis(length: Int, tileSide: Int, overlap: Int) {
+        private val size = length.coerceAtLeast(1)
+        val span = tileSide.coerceIn(1, size)
+        private val last = size - span
+        private val stride = span - overlap.coerceIn(0, span - 1)
+        val count = if (last == 0) 1 else 2 + (last - 1) / stride
 
-    // Tiling only pays off once the full-page pass would shrink the long side by more than 20%.
-    // This also avoids near-total overlap when a page is only slightly larger than one tile.
-    private const val MIN_DOWNSCALE_NUMERATOR = 5
-    private const val MIN_DOWNSCALE_DENOMINATOR = 4
+        fun start(index: Int): Int = if (index == count - 1) last else index * stride
+    }
 }

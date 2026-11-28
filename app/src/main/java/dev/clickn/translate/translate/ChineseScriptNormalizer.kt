@@ -8,24 +8,14 @@ internal object ChineseScriptNormalizer {
     }
 
     fun targetScriptFor(targetLang: String): TargetScript? {
-        val lang = targetLang.trim().lowercase()
-        if (lang.isEmpty()) return null
-        return when {
-            lang == "zh" ||
-                lang == "zh-cn" ||
-                lang == "zh-hans" ||
-                lang == "zh-sg" ||
-                lang == "zh-my" ||
-                lang == "zh-chs" ||
-                lang.startsWith("zh-hans-") -> TargetScript.SIMPLIFIED
-
-            lang == "zh-tw" ||
-                lang == "zh-hant" ||
-                lang == "zh-hk" ||
-                lang == "zh-mo" ||
-                lang == "zh-cht" ||
-                lang.startsWith("zh-hant-") -> TargetScript.TRADITIONAL
-
+        val parts = targetLang.trim().replace('_', '-').lowercase(java.util.Locale.ROOT).split('-')
+        if (parts.first() != "zh") return null
+        if (parts.size == 1) return TargetScript.SIMPLIFIED
+        return when (parts[1]) {
+            "hans", "chs" -> TargetScript.SIMPLIFIED
+            "hant", "cht" -> TargetScript.TRADITIONAL
+            "cn", "sg", "my" -> if (parts.size == 2) TargetScript.SIMPLIFIED else null
+            "hk", "mo", "tw" -> if (parts.size == 2) TargetScript.TRADITIONAL else null
             else -> null
         }
     }

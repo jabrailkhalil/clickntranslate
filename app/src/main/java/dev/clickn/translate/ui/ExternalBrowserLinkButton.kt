@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,25 +15,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** Shared address-style action for opening a verified external page or model URL. */
 @Composable
-internal fun ExternalBrowserLinkButton(
-    url: String,
-    actionLabel: String,
-    modifier: Modifier = Modifier,
-) {
+internal fun ExternalBrowserLinkButton(url: String, actionLabel: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     OutlinedButton(
-        onClick = { openExternalBrowser(context, url) },
         modifier = modifier.fillMaxWidth().semantics { contentDescription = actionLabel },
+        onClick = { openExternalBrowser(context, url) },
     ) {
         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
         Text(
             text = url,
-            modifier = Modifier.padding(start = 8.dp),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp),
         )
     }
 }

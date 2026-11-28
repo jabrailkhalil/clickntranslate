@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import dev.clickn.translate.data.TranslationBlockInteractionMode
@@ -11,33 +10,23 @@ internal data class TranslationBlockInteractionPlan(
     val useDecorViewActionModeHost: Boolean,
 )
 
-internal fun translationBlockInteractionPlan(
-    mode: TranslationBlockInteractionMode,
-): TranslationBlockInteractionPlan = when (mode) {
-    TranslationBlockInteractionMode.COPY_BUTTON -> TranslationBlockInteractionPlan(
-        enableNativeTextSelection = true,
-        enableSelectedTextSpeech = true,
-        openCopyPanelOnBlockTap = false,
-        windowFocusable = true,
-        useDecorViewActionModeHost = true,
-    )
+private val selectInPlace = TranslationBlockInteractionPlan(enableNativeTextSelection = true,
+    enableSelectedTextSpeech = true, openCopyPanelOnBlockTap = false, windowFocusable = true,
+    useDecorViewActionModeHost = true)
+private val openPanel = TranslationBlockInteractionPlan(enableNativeTextSelection = false,
+    enableSelectedTextSpeech = false, openCopyPanelOnBlockTap = true, windowFocusable = false,
+    useDecorViewActionModeHost = false)
 
-    TranslationBlockInteractionMode.OPEN_COPY_PANEL -> TranslationBlockInteractionPlan(
-        enableNativeTextSelection = false,
-        enableSelectedTextSpeech = false,
-        openCopyPanelOnBlockTap = true,
-        windowFocusable = false,
-        useDecorViewActionModeHost = false,
-    )
+internal fun translationBlockInteractionPlan(mode: TranslationBlockInteractionMode): TranslationBlockInteractionPlan =
+    when (mode) {
+        TranslationBlockInteractionMode.COPY_BUTTON -> selectInPlace
+        TranslationBlockInteractionMode.OPEN_COPY_PANEL -> openPanel
+    }
+
+internal fun isTranslationBlockTextActionable(text: String?): Boolean = when (text?.trim()) {
+    null, "", "...", "…" -> false
+    else -> true
 }
 
-internal fun isTranslationBlockTextActionable(text: String?): Boolean =
-    !text.isNullOrBlank() && text != "..." && text != "…"
-
-internal fun canSelectFloatingWindowText(locked: Boolean, text: String?): Boolean =
-    !locked && isTranslationBlockTextActionable(text)
-
-internal fun floatingWindowNeedsKeyFocus(
-    locked: Boolean,
-    selectionActive: Boolean,
-): Boolean = !locked && selectionActive
+internal fun canSelectFloatingWindowText(locked: Boolean, text: String?) = !locked && isTranslationBlockTextActionable(text)
+internal fun floatingWindowNeedsKeyFocus(locked: Boolean, selectionActive: Boolean) = selectionActive && !locked

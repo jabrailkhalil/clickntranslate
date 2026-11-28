@@ -1,12 +1,10 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
+import dev.clickn.translate.ocr.MangaBubbleDetectionPostprocessor.Detection
+import dev.clickn.translate.ocr.MangaBubbleDetectionPostprocessor.Kind
+import dev.clickn.translate.ocr.MangaTextEvidenceMatcher.MemberAction
 
-/**
- * Uses RT-DETR's text-in-bubble class to stop a broad bubble box from absorbing nearby sound
- * effects. A bubble without model text evidence keeps its original assignments.
- */
 internal object MangaBubbleTextAssignmentRefiner {
     data class Result(
         val assignments: List<Int?>,
@@ -18,81 +16,38 @@ internal object MangaBubbleTextAssignmentRefiner {
 
     fun refine(
         memberBounds: List<IntRect>,
-        bubbleDetections: List<MangaBubbleDetectionPostprocessor.Detection>,
-        textDetections: List<MangaBubbleDetectionPostprocessor.Detection>,
+        bubbleDetections: List<Detection>,
+        textDetections: List<Detection>,
         modelByMember: List<Int?>,
     ): Result {
-        require(memberBounds.size == modelByMember.size)
-        val memberDecisions = MangaTextEvidenceMatcher.classifyMembers(
-            memberBounds = memberBounds,
-            bubbleDetections = bubbleDetections,
-            textDetections = textDetections,
-            modelByMember = modelByMember,
-        )
-        val freeTextMemberIndices = memberDecisions
-            .filter { decision ->
-                decision.action == MangaTextEvidenceMatcher.MemberAction.KEEP_FREE_TEXT
+        val decisions = MangaTextEvidenceMatcher.classifyMembers(memberBounds, bubbleDetections, textDetections, modelByMember)
+        val speechByModel = arrayOfNulls<List<Detection>>(bubbleDetections.size)
+        val rejected = linkedSetOf<Int>()
+        val free = linkedSetOf<Int>()
+        val ambiguous = linkedSetOf<Int>()
+        val conflicts = linkedSetOf<Int>()
+        val assignments = decisions.map { decision ->
+            val i = decision.memberIndex
+            val model = modelByMember[i]?.takeIf { it in bubbleDetections.indices }
+            when (decision.action) {
+                MemberAction.KEEP_FREE_TEXT -> free.add(i)
+                MemberAction.KEEP_AMBIGUOUS_INSIDE_BUBBLE -> ambiguous.add(i)
+                MemberAction.KEEP_KIND_CONFLICT -> conflicts.add(i)
+                MemberAction.KEEP -> Unit
             }
-            .mapTo(mutableSetOf(), MangaTextEvidenceMatcher.MemberDecision::memberIndex)
-        val ambiguousFreeTextMemberIndices = memberDecisions
-            .filter { decision ->
-                decision.action ==
-                    MangaTextEvidenceMatcher.MemberAction.KEEP_AMBIGUOUS_INSIDE_BUBBLE
+            if (model == null) return@map null
+            val text = speechByModel[model] ?: run {
+                val box = bubbleDetections[model]
+                textDetections.filter { it.kind == Kind.TEXT_BUBBLE &&
+                    minOf(it.right, box.right) > maxOf(it.left, box.left) &&
+                    minOf(it.bottom, box.bottom) > maxOf(it.top, box.top)
+                }.also { speechByModel[model] = it }
             }
-            .mapTo(mutableSetOf(), MangaTextEvidenceMatcher.MemberDecision::memberIndex)
-        val conflictingTextKindMemberIndices = memberDecisions
-            .filter { decision ->
-                decision.action == MangaTextEvidenceMatcher.MemberAction.KEEP_KIND_CONFLICT
-            }
-            .mapTo(mutableSetOf(), MangaTextEvidenceMatcher.MemberDecision::memberIndex)
-        val evidenceByBubble = bubbleDetections.indices.associateWith { bubbleIndex ->
-            val bubble = bubbleDetections[bubbleIndex]
-            textDetections.filter { text ->
-                text.kind == MangaBubbleDetectionPostprocessor.Kind.TEXT_BUBBLE &&
-                    overlaps(bubble, text)
-            }
+            if (text.isNotEmpty() && text.none { MangaTextEvidenceMatcher.supports(memberBounds[i], it) }) {
+                rejected.add(i)
+                null
+            } else model
         }
-        val excludedMemberIndices = mutableSetOf<Int>()
-        val assignments = modelByMember.mapIndexed { memberIndex, modelIndex ->
-            if (memberIndex in freeTextMemberIndices) {
-                // A positive TEXT_FREE classification removes bubble ownership, not OCR content.
-                // Leaving the assignment null sends the member through the standalone fallback
-                // grouping path while keeping it in the complete member partition.
-                return@mapIndexed null
-            }
-            val usableModelIndex = modelIndex?.takeIf(bubbleDetections.indices::contains)
-                ?: return@mapIndexed null
-            val evidence = evidenceByBubble[usableModelIndex].orEmpty()
-            if (evidence.isEmpty()) {
-                usableModelIndex
-            } else {
-                if (evidence.any { text ->
-                        MangaTextEvidenceMatcher.supports(memberBounds[memberIndex], text)
-                    }
-                ) {
-                    usableModelIndex
-                } else {
-                    // This member was captured only by a broad bubble shape. Treating it as
-                    // unassigned would send it through free-text OCR and reintroduce the exact
-                    // sound-effect/panel fragment that the text evidence rejected.
-                    excludedMemberIndices += memberIndex
-                    null
-                }
-            }
-        }
-        return Result(
-            assignments = assignments,
-            excludedMemberIndices = excludedMemberIndices,
-            freeTextMemberIndices = freeTextMemberIndices,
-            ambiguousFreeTextMemberIndices = ambiguousFreeTextMemberIndices,
-            conflictingTextKindMemberIndices = conflictingTextKindMemberIndices,
-        )
+        return Result(assignments, rejected, free, ambiguous, conflicts)
     }
-
-    private fun overlaps(
-        first: MangaBubbleDetectionPostprocessor.Detection,
-        second: MangaBubbleDetectionPostprocessor.Detection,
-    ): Boolean =
-        minOf(first.right, second.right) > maxOf(first.left, second.left) &&
-            minOf(first.bottom, second.bottom) > maxOf(first.top, second.top)
 }

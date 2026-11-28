@@ -163,12 +163,6 @@ object Languages {
 
     /** 按 code/已解析的 name 子串模糊匹配，大小写不敏感。name 用当前 locale 解析。 */
     fun search(context: Context, query: String): List<Language> {
-        val q = query.trim()
-        if (q.isEmpty()) return ALL
-        val lower = q.lowercase()
-        return ALL.filter {
-            context.getString(it.nameRes).contains(q, ignoreCase = true) ||
-                it.code.lowercase().contains(lower)
-        }
+        return matchingLanguages(LanguageMenu.choices(context), query).map { it.language }
     }
 }

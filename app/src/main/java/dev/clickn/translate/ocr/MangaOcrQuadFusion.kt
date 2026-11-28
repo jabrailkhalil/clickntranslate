@@ -1,43 +1,29 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/**
- * Combines the stable full-page DBNet pass with higher-resolution tiled detections.
- *
- * Full-page boxes are structural anchors. A tiled box that touches an anchor is ambiguous: it may
- * be a duplicate, a partial line, or a false positive that bridges two speech bubbles. The anchor
- * already covers that area, so only spatially independent tiled boxes are allowed as supplements.
- */
 internal fun fuseMangaOcrQuads(
     base: List<DBPostprocessor.Quad>,
     tiled: List<DBPostprocessor.Quad>,
     anchorGuardGap: Int,
 ): List<DBPostprocessor.Quad> {
     val anchors = dedupePaddleQuads(base)
-    val tiledCandidates = dedupePaddleQuads(tiled)
-    val supplements = tiledCandidates.filter { candidate ->
-        anchors.none { anchor ->
-            paddleQuadsWithinAxisGap(anchor, candidate, anchorGuardGap)
-        }
+    val candidates = dedupePaddleQuads(tiled)
+    if (anchors.isEmpty()) return candidates
+    if (candidates.isEmpty()) return anchors
+
+    val occupied = anchors.map { it.axisAlignedBounds() }
+    val combined = ArrayList<DBPostprocessor.Quad>(anchors.size + candidates.size)
+    combined.addAll(anchors)
+    val gap = anchorGuardGap.coerceAtLeast(0).toLong()
+    for (candidate in candidates) {
+        val bounds = candidate.axisAlignedBounds()
+        if (occupied.none { withinGap(it, bounds, gap) }) combined.add(candidate)
     }
-    return dedupePaddleQuads(anchors + supplements)
+    return if (combined.size == anchors.size) anchors else dedupePaddleQuads(combined)
 }
 
-internal fun paddleQuadsWithinAxisGap(
-    first: DBPostprocessor.Quad,
-    second: DBPostprocessor.Quad,
-    gap: Int,
-): Boolean {
-    val a = first.axisAlignedBounds()
-    val b = second.axisAlignedBounds()
-    val safeGap = gap.coerceAtLeast(0)
-    return axisGap(a[0], a[2], b[0], b[2]) <= safeGap &&
-        axisGap(a[1], a[3], b[1], b[3]) <= safeGap
-}
+internal fun paddleQuadsWithinAxisGap(first: DBPostprocessor.Quad, second: DBPostprocessor.Quad, gap: Int): Boolean =
+    withinGap(first.axisAlignedBounds(), second.axisAlignedBounds(), gap.coerceAtLeast(0).toLong())
 
-private fun axisGap(aStart: Int, aEnd: Int, bStart: Int, bEnd: Int): Int =
-    when {
-        aEnd < bStart -> bStart - aEnd
-        bEnd < aStart -> aStart - bEnd
-        else -> 0
-    }
+private fun withinGap(first: IntArray, second: IntArray, gap: Long): Boolean =
+    first[0] <= second[2] + gap && second[0] <= first[2] + gap &&
+        first[1] <= second[3] + gap && second[1] <= first[3] + gap

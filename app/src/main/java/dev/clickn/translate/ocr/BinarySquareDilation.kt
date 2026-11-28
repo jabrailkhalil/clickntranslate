@@ -1,48 +1,35 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Linear-time dilation with the same square structuring element as a naive radius scan. */
+/** A pixel is in the dilation if its clipped square contains at least one source pixel. */
 internal object BinarySquareDilation {
-    fun dilate(
-        input: BooleanArray,
-        width: Int,
-        height: Int,
-        radius: Int,
-    ): BooleanArray {
-        require(width > 0 && height > 0)
-        require(input.size == width * height)
+    fun dilate(input: BooleanArray, width: Int, height: Int, radius: Int): BooleanArray {
+        require(width > 0 && height > 0 && width.toLong() * height == input.size.toLong())
         require(radius >= 0)
         if (radius == 0) return input.copyOf()
 
-        val horizontal = BooleanArray(input.size)
-        for (y in 0 until height) {
-            val rowOffset = y * width
-            var active = 0
-            for (x in 0..minOf(radius, width - 1)) {
-                if (input[rowOffset + x]) active++
-            }
+        val dx = minOf(radius, width - 1)
+        val dy = minOf(radius, height - 1)
+        val columns = IntArray(width)
+        fun addRow(y: Int, delta: Int) {
+            val first = y * width
             for (x in 0 until width) {
-                horizontal[rowOffset + x] = active > 0
-                val leavingX = x - radius
-                if (leavingX >= 0 && input[rowOffset + leavingX]) active--
-                val enteringX = x + radius + 1
-                if (enteringX < width && input[rowOffset + enteringX]) active++
+                if (input[first + x]) columns[x] += delta
             }
         }
 
+        for (y in 0..dy) addRow(y, 1)
         val output = BooleanArray(input.size)
-        for (x in 0 until width) {
-            var active = 0
-            for (y in 0..minOf(radius, height - 1)) {
-                if (horizontal[y * width + x]) active++
+        for (y in 0 until height) {
+            val first = y * width
+            var population = 0
+            for (x in 0..dx) population += columns[x]
+            for (x in 0 until width) {
+                output[first + x] = population != 0
+                if (x >= dx) population -= columns[x - dx]
+                if (x < width - dx - 1) population += columns[x + dx + 1]
             }
-            for (y in 0 until height) {
-                output[y * width + x] = active > 0
-                val leavingY = y - radius
-                if (leavingY >= 0 && horizontal[leavingY * width + x]) active--
-                val enteringY = y + radius + 1
-                if (enteringY < height && horizontal[enteringY * width + x]) active++
-            }
+            if (y >= dy) addRow(y - dy, -1)
+            if (y < height - dy - 1) addRow(y + dy + 1, 1)
         }
         return output
     }

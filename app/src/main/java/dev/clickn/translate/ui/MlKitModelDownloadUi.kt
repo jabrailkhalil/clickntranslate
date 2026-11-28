@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -6,10 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -18,10 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,12 +28,10 @@ import dev.clickn.translate.translate.MlKitModelDownloadSession
 import dev.clickn.translate.translate.MlKitModelDownloadState
 
 @Composable
-internal fun rememberMlKitModelDownloadSession(
-    download: suspend (Pair<String, String>) -> Unit,
-): MlKitModelDownloadSession {
-    val scope = rememberCoroutineScope()
+internal fun rememberMlKitModelDownloadSession(download: suspend (Pair<String, String>) -> Unit): MlKitModelDownloadSession {
     val currentDownload by rememberUpdatedState(download)
-    val session = remember(scope) { MlKitModelDownloadSession(scope) { currentDownload(it) } }
+    val scope = rememberCoroutineScope()
+    val session = remember(scope) { MlKitModelDownloadSession(scope) { pair -> currentDownload(pair) } }
     DisposableEffect(session) { onDispose { session.reset() } }
     return session
 }
@@ -53,17 +47,10 @@ internal fun MlKitModelDownloadActions(
     downloadEnabled: Boolean = true,
     trailingAction: @Composable () -> Unit = {},
 ) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(modifier = Modifier.weight(1f, fill = false), enabled = !running && downloadEnabled, onClick = onDownload) {
-                if (running) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(if (running) stringResource(R.string.settings_mlkit_model_downloading) else downloadLabel)
+            Button(onClick = onDownload, enabled = !running && downloadEnabled, modifier = Modifier.weight(1f, fill = false)) {
+                Text(downloadLabel)
             }
             if (running) {
                 ModelDownloadCancelButton(requestKey = requestId.toString(), onCancel = onCancel)
@@ -80,12 +67,11 @@ internal fun MlKitSourceModelDeleteButton(
     enabled: Boolean,
     onDelete: (Pair<String, String>) -> Unit,
 ) {
-    // Switching language invalidates an open confirmation instead of retargeting its action.
     var showConfirm by remember(pair) { mutableStateOf(false) }
-    OutlinedButton(enabled = enabled, onClick = { showConfirm = true }) {
+    OutlinedButton(onClick = { showConfirm = true }, enabled = enabled) {
         Text(stringResource(R.string.settings_model_delete_confirm_yes))
     }
-    if (showConfirm && enabled) {
+    if (showConfirm) {
         CatalystAlertDialog(
             onDismissRequest = { showConfirm = false },
             title = { Text(stringResource(R.string.settings_model_delete_confirm_title)) },
@@ -95,42 +81,40 @@ internal fun MlKitSourceModelDeleteButton(
                     Text(stringResource(R.string.settings_model_delete_confirm_message))
                 }
             },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) { Text(stringResource(R.string.settings_model_delete_confirm_no)) }
+            },
             confirmButton = {
                 DestructiveTextButton(
                     label = stringResource(R.string.settings_model_delete_confirm_yes),
                     onClick = {
-                        if (showConfirm && enabled) {
                             showConfirm = false
                             onDelete(pair)
-                        }
                     },
                 )
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfirm = false }) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
-                }
             },
         )
     }
 }
 
-/** The timeout advice and browser action are identical at every manual-download entry point. */
 @Composable
 internal fun MlKitModelDownloadFeedback(state: MlKitModelDownloadState) {
     val message = when (state.phase) {
+        MlKitDownloadPhase.IDLE -> return
+        MlKitDownloadPhase.READY -> stringResource(R.string.settings_mlkit_model_ready)
+        MlKitDownloadPhase.CANCELLED -> stringResource(R.string.settings_mlkit_model_waiting_stopped)
+        MlKitDownloadPhase.DOWNLOADING -> stringResource(R.string.settings_mlkit_model_downloading)
         MlKitDownloadPhase.TIMED_OUT -> stringResource(R.string.settings_mlkit_download_timeout_help)
         MlKitDownloadPhase.FAILED -> stringResource(R.string.settings_mlkit_model_download_failed, state.error.orEmpty())
-        MlKitDownloadPhase.CANCELLED -> stringResource(R.string.settings_mlkit_model_waiting_stopped)
-        else -> return
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        val color = when (state.phase) {
+            MlKitDownloadPhase.FAILED, MlKitDownloadPhase.TIMED_OUT -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Text(message, style = MaterialTheme.typography.bodySmall, color = color)
         state.browserUrl?.let { url ->
-            ExternalBrowserLinkButton(
-                url = url,
-                actionLabel = stringResource(R.string.settings_mlkit_download_open_browser),
-            )
+            ExternalBrowserLinkButton(url = url, actionLabel = stringResource(R.string.settings_mlkit_download_open_browser))
         }
     }
 }

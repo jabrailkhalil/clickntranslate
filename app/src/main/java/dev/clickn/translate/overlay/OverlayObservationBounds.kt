@@ -1,19 +1,21 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.graphics.Rect
 import android.view.View
 import kotlin.math.ceil
 
-/** Read-only screen bounds, including transformed children and a margin for window shadows. */
 internal fun View.observationBounds(): Rect? {
-    if (!isShown || alpha <= 0f) return null
-    val result = Rect()
-    if (!getGlobalVisibleRect(result)) return null
-    val origin = IntArray(2)
-    rootView.getLocationOnScreen(origin)
-    result.offset(origin[0], origin[1])
-    val margin = ceil(elevation * 2f + resources.displayMetrics.density * 2f).toInt()
-    result.inset(-margin, -margin)
-    return result
+    if (!isShown) return null
+    var ancestor: View? = this
+    while (ancestor != null) {
+        if (ancestor.alpha <= 0f) return null
+        ancestor = ancestor.parent as? View
+    }
+    val bounds = Rect()
+    if (!getGlobalVisibleRect(bounds) || bounds.isEmpty) return null
+    val screenOrigin = IntArray(2).also { rootView.getLocationOnScreen(it) }
+    bounds.offset(screenOrigin[0], screenOrigin[1])
+    val shadow = ceil(2.0 * (resources.displayMetrics.density + elevation.coerceAtLeast(0f))).toInt()
+    bounds.inset(-shadow, -shadow)
+    return bounds
 }

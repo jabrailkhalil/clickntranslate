@@ -1,36 +1,17 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
-import kotlin.math.ceil
-import kotlin.math.max
+import dev.clickn.translate.ocr.BubbleSegmentationPostprocessor.InstanceMask
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
-/**
- * Builds an erase mask only for OCR members whose translations completed successfully.
- *
- * This is deliberately pure Kotlin and debug-only at the current stage. A rejected block is
- * reported as [Decision.useLegacyFallback] so production rendering can keep its existing safe
- * rectangle path until the mask has been validated on representative captures.
- */
 internal object DelayedTextEraseMaskBuilder {
-
-    data class ConfirmedBlock(
-        val blockIndex: Int,
-        val sourceBoxes: List<IntRect>,
-        val semanticBounds: IntRect? = null,
-    )
-
     enum class Reason {
-        ACCEPTED,
-        NO_SOURCE_BOXES,
-        MEMBER_UNMATCHED,
-        MEMBER_AMBIGUOUS,
-        MODEL_GROUP_UNAVAILABLE,
-        MODEL_MASK_UNAVAILABLE,
-        TEXT_CORE_EMPTY,
-        MODEL_MASK_COVERAGE_LOW,
+        ACCEPTED, NO_SOURCE_BOXES, MEMBER_UNMATCHED, MEMBER_AMBIGUOUS,
+        MODEL_GROUP_UNAVAILABLE, MODEL_MASK_UNAVAILABLE, TEXT_CORE_EMPTY, MODEL_MASK_COVERAGE_LOW,
     }
+
+    data class ConfirmedBlock(val blockIndex: Int, val sourceBoxes: List<IntRect>, val semanticBounds: IntRect? = null)
 
     data class Decision(
         val blockIndex: Int,
@@ -42,19 +23,12 @@ internal object DelayedTextEraseMaskBuilder {
         val outputPixels: Int = 0,
         val minimumModelCoverage: Float = 0f,
     ) {
-        val useLegacyFallback: Boolean
-            get() = !accepted
+        val useLegacyFallback: Boolean get() = !accepted
     }
 
-    data class Result(
-        val mask: BooleanArray,
-        val decisions: List<Decision>,
-    ) {
-        val acceptedBlockCount: Int
-            get() = decisions.count { it.accepted }
-
-        val fallbackBlockCount: Int
-            get() = decisions.count { it.useLegacyFallback }
+    data class Result(val mask: BooleanArray, val decisions: List<Decision>) {
+        val acceptedBlockCount: Int get() = decisions.count { it.accepted }
+        val fallbackBlockCount: Int get() = decisions.count { !it.accepted }
     }
 
     fun build(
@@ -63,453 +37,215 @@ internal object DelayedTextEraseMaskBuilder {
         candidateTextMask: BooleanArray,
         memberBounds: List<IntRect>,
         modelGroups: List<BubbleModelRegrouper.Group>,
-        modelMasks: List<BubbleSegmentationPostprocessor.InstanceMask>,
+        modelMasks: List<InstanceMask>,
         confirmedBlocks: List<ConfirmedBlock>,
     ): Result {
-        require(width > 0 && height > 0)
-        require(candidateTextMask.size == width * height)
-        if (confirmedBlocks.isEmpty()) {
-            return Result(BooleanArray(candidateTextMask.size), emptyList())
-        }
-
-        val components = labelComponents(
-            width = width,
-            height = height,
-            candidate = candidateTextMask,
-        )
-        val memberToModel = buildMemberToModelMap(modelGroups)
+        require(width > 0 && height > 0 && width.toLong() * height == candidateTextMask.size.toLong())
         val output = BooleanArray(candidateTextMask.size)
-        val decisions = confirmedBlocks.map { block ->
-            buildBlock(
-                width = width,
-                height = height,
-                block = block,
-                memberBounds = memberBounds,
-                memberToModel = memberToModel,
-                modelMasks = modelMasks,
-                components = components,
-                output = output,
-            )
+        if (confirmedBlocks.isEmpty()) return Result(output, emptyList())
+
+        val modelByMember = arrayOfNulls<Int>(memberBounds.size)
+        for (group in modelGroups) {
+            if (group.source != BubbleModelRegrouper.Source.MODEL) continue
+            val model = group.modelBubbleIndex ?: continue
+            for (id in group.memberIndices) {
+                if (id in modelByMember.indices && modelByMember[id] == null) modelByMember[id] = model
+            }
         }
-        return Result(mask = output, decisions = decisions)
+        val references = arrayOfNulls<List<Reference>>(confirmedBlocks.size)
+        val decisions = arrayOfNulls<Decision>(confirmedBlocks.size)
+        val requested = linkedMapOf<IntRect, Int>()
+        val matches = HashMap<IntRect, Int>()
+        for ((index, block) in confirmedBlocks.withIndex()) {
+            val members = block.sourceBoxes.map { box -> matches.getOrPut(box) { matchMember(box, memberBounds) } }
+            val invalid = members.firstOrNull { it < 0 }
+            if (members.isEmpty() || invalid != null) {
+                val reason = when {
+                    members.isEmpty() -> Reason.NO_SOURCE_BOXES
+                    invalid == AMBIGUOUS -> Reason.MEMBER_AMBIGUOUS
+                    else -> Reason.MEMBER_UNMATCHED
+                }
+                decisions[index] = Decision(block.blockIndex, false, reason)
+                continue
+            }
+            val uniqueMembers = members.distinct()
+            val models = uniqueMembers.mapNotNull { modelByMember[it] }
+            if (models.size != uniqueMembers.size) {
+                decisions[index] = Decision(block.blockIndex, false, Reason.MODEL_GROUP_UNAVAILABLE, uniqueMembers)
+                continue
+            }
+            val uniqueModels = models.distinct()
+            if (uniqueModels.any { it !in modelMasks.indices }) {
+                decisions[index] = Decision(block.blockIndex, false, Reason.MODEL_MASK_UNAVAILABLE, uniqueMembers, uniqueModels)
+                continue
+            }
+            val refs = ArrayList<Reference>(members.size)
+            for (position in members.indices) {
+                val box = block.sourceBoxes[position]
+                val clipped = IntRect(
+                    box.left.coerceIn(0, width), box.top.coerceIn(0, height),
+                    box.right.coerceIn(0, width), box.bottom.coerceIn(0, height),
+                )
+                if (clipped.width <= 0 || clipped.height <= 0) {
+                    refs.add(Reference(UNMATCHED, members[position], modelByMember[members[position]]!!))
+                    continue
+                }
+                val id = requested.getOrPut(clipped) { requested.size }
+                refs.add(Reference(id, members[position], modelByMember[members[position]]!!))
+            }
+            if (decisions[index] == null) references[index] = refs
+        }
+
+        if (references.any { it != null }) {
+            val sourceBoxes = requested.keys.toList()
+            val components = TextInkComponents(width, candidateTextMask)
+            val idsBySource = Array(sourceBoxes.size) { components.select(sourceBoxes[it], height) }
+            for ((index, refs) in references.withIndex()) {
+                if (refs != null) decisions[index] = paint(
+                    confirmedBlocks[index].blockIndex, refs, sourceBoxes, idsBySource, components,
+                    width, height, modelMasks, output,
+                )
+            }
+        }
+        return Result(output, decisions.map { checkNotNull(it) })
     }
 
-    private fun buildBlock(
-        width: Int,
-        height: Int,
-        block: ConfirmedBlock,
-        memberBounds: List<IntRect>,
-        memberToModel: Map<Int, Int>,
-        modelMasks: List<BubbleSegmentationPostprocessor.InstanceMask>,
-        components: Components,
-        output: BooleanArray,
+    private const val UNMATCHED = -1
+    private const val AMBIGUOUS = -2
+
+    private fun matchMember(box: IntRect, members: List<IntRect>): Int {
+        val area = box.width.toFloat() * box.height
+        var best = UNMATCHED
+        var high = 0f
+        var next = 0f
+        for ((index, member) in members.withIndex()) {
+            val overlapWidth = minOf(box.right, member.right) - maxOf(box.left, member.left)
+            val overlapHeight = minOf(box.bottom, member.bottom) - maxOf(box.top, member.top)
+            if (overlapWidth <= 0 || overlapHeight <= 0) continue
+            val overlap = overlapWidth.toFloat() * overlapHeight
+            val score = overlap / minOf(area, member.width.toFloat() * member.height)
+            if (score < 0.72f) continue
+            if (score > high) {
+                next = high
+                high = score
+                best = index
+            } else if (score > next) {
+                next = score
+            }
+        }
+        return if (best != UNMATCHED && high - next < 0.08f) AMBIGUOUS else best
+    }
+
+    private data class Reference(val source: Int, val member: Int, val model: Int)
+
+    private fun paint(
+        index: Int, refs: List<Reference>, boxes: List<IntRect>, idsBySource: Array<IntArray>,
+        components: TextInkComponents, width: Int, height: Int, masks: List<InstanceMask>, output: BooleanArray,
     ): Decision {
-        if (block.sourceBoxes.isEmpty()) {
-            return rejected(block, Reason.NO_SOURCE_BOXES)
-        }
-
-        val matches = mutableListOf<MemberMatch>()
-        block.sourceBoxes.forEach { sourceBox ->
-            when (val match = matchMember(sourceBox, memberBounds)) {
-                is MemberMatchResult.Matched -> matches += MemberMatch(
-                    sourceBox = clamp(sourceBox, width, height),
-                    memberIndex = match.memberIndex,
-                )
-                MemberMatchResult.Ambiguous -> return rejected(block, Reason.MEMBER_AMBIGUOUS)
-                MemberMatchResult.Unmatched -> return rejected(block, Reason.MEMBER_UNMATCHED)
-            }
-        }
-
-        val modelIndices = matches.map { match ->
-            memberToModel[match.memberIndex]
-                ?: return rejected(
-                    block = block,
-                    reason = Reason.MODEL_GROUP_UNAVAILABLE,
-                    memberIndices = matches.map(MemberMatch::memberIndex),
-                )
-        }
-        if (modelIndices.any { it !in modelMasks.indices }) {
-            return rejected(
-                block = block,
-                reason = Reason.MODEL_MASK_UNAVAILABLE,
-                memberIndices = matches.map(MemberMatch::memberIndex),
-                modelBubbleIndices = modelIndices,
-            )
-        }
-
-        val selections = mutableListOf<ComponentSelection>()
-        var minimumCoverage = 1f
-        matches.zip(modelIndices).forEach { (match, modelIndex) ->
-            val source = match.sourceBox
-            if (source.width <= 0 || source.height <= 0) {
-                return rejected(
-                    block = block,
-                    reason = Reason.MEMBER_UNMATCHED,
-                    memberIndices = matches.map(MemberMatch::memberIndex),
-                    modelBubbleIndices = modelIndices,
-                )
-            }
-            val searchRadius = componentSearchRadius(source)
-            val searchBounds = expand(source, searchRadius, width, height)
-            val labels = collectLabels(
-                labels = components.labels,
-                width = width,
-                bounds = searchBounds,
-            )
-            val selected = labels.mapNotNull { label ->
-                val component = components.items.getOrNull(label) ?: return@mapNotNull null
-                if (!isComponentRelated(component, source, searchRadius)) return@mapNotNull null
-                ComponentSelection(
-                    label = label,
-                    dilationRadius = dilationRadius(source),
-                    modelIndex = modelIndex,
-                )
-            }
-            if (selected.isEmpty()) {
-                return rejected(
-                    block = block,
-                    reason = Reason.TEXT_CORE_EMPTY,
-                    memberIndices = matches.map(MemberMatch::memberIndex),
-                    modelBubbleIndices = modelIndices,
-                )
-            }
-            val modelMask = modelMasks[modelIndex]
-            val selectedCoreCount = selected.sumOf { selection ->
-                components.items[selection.label].pixelCount
-            }
-            val insideModelCount = selected.sumOf { selection ->
-                countComponentInsideModelMask(
-                    component = components.items[selection.label],
-                    componentLabel = selection.label,
-                    labels = components.labels,
-                    width = width,
-                    modelMask = modelMask,
-                )
-            }
-            val coverage = if (selectedCoreCount == 0) {
-                0f
-            } else {
-                insideModelCount.toFloat() / selectedCoreCount
-            }
-            minimumCoverage = minOf(minimumCoverage, coverage)
-            if (coverage < MIN_MODEL_CORE_COVERAGE) {
-                return rejected(
-                    block = block,
-                    reason = Reason.MODEL_MASK_COVERAGE_LOW,
-                    memberIndices = matches.map(MemberMatch::memberIndex),
-                    modelBubbleIndices = modelIndices,
-                    minimumModelCoverage = minimumCoverage,
-                )
-            }
-            selections += selected
-        }
-
-        val uniqueSelections = selections.distinctBy { selection ->
-            selection.label to selection.modelIndex
-        }
-        val beforePixels = output.countTrue()
-        uniqueSelections.forEach { selection ->
-            dilateComponentInto(
-                output = output,
-                width = width,
-                height = height,
-                labels = components.labels,
-                component = components.items[selection.label],
-                componentLabel = selection.label,
-                radius = selection.dilationRadius,
-                modelMask = modelMasks[selection.modelIndex],
-            )
-        }
-        val outputPixels = output.countTrue() - beforePixels
-        return Decision(
-            blockIndex = block.blockIndex,
-            accepted = true,
-            reason = Reason.ACCEPTED,
-            memberIndices = matches.map(MemberMatch::memberIndex).distinct(),
-            modelBubbleIndices = modelIndices.distinct(),
-            selectedCorePixels = uniqueSelections.sumOf { selection ->
-                components.items[selection.label].pixelCount
-            },
-            outputPixels = outputPixels.coerceAtLeast(0),
-            minimumModelCoverage = minimumCoverage,
-        )
-    }
-
-    private fun buildMemberToModelMap(
-        groups: List<BubbleModelRegrouper.Group>,
-    ): Map<Int, Int> {
-        val result = mutableMapOf<Int, Int>()
-        groups.forEach { group ->
-            val modelIndex = group.modelBubbleIndex
-            if (group.source != BubbleModelRegrouper.Source.MODEL || modelIndex == null) {
-                return@forEach
-            }
-            group.memberIndices.forEach { memberIndex ->
-                if (memberIndex !in result) result[memberIndex] = modelIndex
-            }
-        }
-        return result
-    }
-
-    private sealed interface MemberMatchResult {
-        data class Matched(val memberIndex: Int) : MemberMatchResult
-        data object Ambiguous : MemberMatchResult
-        data object Unmatched : MemberMatchResult
-    }
-
-    private fun matchMember(
-        source: IntRect,
-        members: List<IntRect>,
-    ): MemberMatchResult {
-        val scored = members.mapIndexedNotNull { index, member ->
-            val coverage = smallerRectCoverage(source, member)
-            if (coverage < MIN_MEMBER_MATCH_COVERAGE) null else index to coverage
-        }.sortedByDescending { it.second }
-        val best = scored.firstOrNull() ?: return MemberMatchResult.Unmatched
-        val second = scored.getOrNull(1)
-        if (second != null && best.second - second.second < MIN_MEMBER_SCORE_MARGIN) {
-            return MemberMatchResult.Ambiguous
-        }
-        return MemberMatchResult.Matched(best.first)
-    }
-
-    private fun smallerRectCoverage(first: IntRect, second: IntRect): Float {
-        val intersectionWidth = (
-            minOf(first.right, second.right) - maxOf(first.left, second.left)
-            ).coerceAtLeast(0)
-        val intersectionHeight = (
-            minOf(first.bottom, second.bottom) - maxOf(first.top, second.top)
-            ).coerceAtLeast(0)
-        val intersection = intersectionWidth.toLong() * intersectionHeight
-        val denominator = minOf(first.area(), second.area())
-        return if (denominator <= 0L) 0f else intersection.toFloat() / denominator
-    }
-
-    private data class MemberMatch(
-        val sourceBox: IntRect,
-        val memberIndex: Int,
-    )
-
-    private data class ComponentSelection(
-        val label: Int,
-        val dilationRadius: Int,
-        val modelIndex: Int,
-    )
-
-    private data class Component(
-        val bounds: IntRect,
-        val pixelCount: Int,
-    )
-
-    private data class Components(
-        val labels: IntArray,
-        val items: List<Component>,
-    )
-
-    private fun labelComponents(
-        width: Int,
-        height: Int,
-        candidate: BooleanArray,
-    ): Components {
-        val labels = IntArray(candidate.size) { UNLABELED }
-        val queue = IntArray(candidate.size)
-        val items = mutableListOf<Component>()
-        for (start in candidate.indices) {
-            if (!candidate[start] || labels[start] != UNLABELED) continue
-            val label = items.size
-            var head = 0
-            var tail = 0
-            queue[tail++] = start
-            labels[start] = label
-            var left = start % width
-            var right = left + 1
-            var top = start / width
-            var bottom = top + 1
+        val members = refs.map { it.member }.distinct()
+        val models = refs.map { it.model }.distinct()
+        val byModel = linkedMapOf<Int, MutableMap<Int, Int>>()
+        var minimum = 1f
+        for (ref in refs) {
+            if (ref.source == UNMATCHED) return Decision(index, false, Reason.MEMBER_UNMATCHED, members, models)
+            val model = masks[ref.model]
+            val ids = idsBySource[ref.source]
+            if (ids.isEmpty()) return Decision(index, false, Reason.TEXT_CORE_EMPTY, members, models)
+            var hits = 0
             var pixels = 0
-            while (head < tail) {
-                val index = queue[head++]
-                val x = index % width
-                val y = index / width
-                pixels++
-                left = minOf(left, x)
-                right = maxOf(right, x + 1)
-                top = minOf(top, y)
-                bottom = maxOf(bottom, y + 1)
-                if (x > 0) tail = enqueue(index - 1, label, candidate, labels, queue, tail)
-                if (x + 1 < width) tail = enqueue(index + 1, label, candidate, labels, queue, tail)
-                if (y > 0) tail = enqueue(index - width, label, candidate, labels, queue, tail)
-                if (y + 1 < height) tail = enqueue(index + width, label, candidate, labels, queue, tail)
+            val box = boxes[ref.source]
+            val radius = (minOf(box.width, box.height) * .075f).roundToInt().coerceIn(1, 8)
+            val group = byModel.getOrPut(ref.model) { linkedMapOf() }
+            for (id in ids) {
+                group.putIfAbsent(id, radius)
+                pixels += components.size(id)
+                components.forEach(id) { pos -> if (model.contains(pos % width, pos / width)) hits++ }
             }
-            items += Component(
-                bounds = IntRect(left, top, right, bottom),
-                pixelCount = pixels,
-            )
+            val coverage = hits.toFloat() / pixels
+            minimum = minOf(minimum, coverage)
+            if (coverage < .86f) return Decision(index, false, Reason.MODEL_MASK_COVERAGE_LOW, members, models, minimumModelCoverage = coverage)
         }
-        return Components(labels = labels, items = items)
-    }
-
-    private fun enqueue(
-        index: Int,
-        label: Int,
-        candidate: BooleanArray,
-        labels: IntArray,
-        queue: IntArray,
-        tail: Int,
-    ): Int {
-        if (!candidate[index] || labels[index] != UNLABELED) return tail
-        labels[index] = label
-        queue[tail] = index
-        return tail + 1
-    }
-
-    private fun collectLabels(
-        labels: IntArray,
-        width: Int,
-        bounds: IntRect,
-    ): Set<Int> {
-        val result = linkedSetOf<Int>()
-        for (y in bounds.top until bounds.bottom) {
-            val row = y * width
-            for (x in bounds.left until bounds.right) {
-                val label = labels[row + x]
-                if (label != UNLABELED) result += label
-            }
-        }
-        return result
-    }
-
-    private fun isComponentRelated(
-        component: Component,
-        source: IntRect,
-        searchRadius: Int,
-    ): Boolean {
-        val expanded = IntRect(
-            source.left - searchRadius,
-            source.top - searchRadius,
-            source.right + searchRadius,
-            source.bottom + searchRadius,
-        )
-        val intersects = component.bounds.left < expanded.right &&
-            component.bounds.right > expanded.left &&
-            component.bounds.top < expanded.bottom &&
-            component.bounds.bottom > expanded.top
-        if (!intersects) return false
-        return component.pixelCount <= max(
-            MAX_COMPONENT_ABSOLUTE_AREA,
-            ceil(source.area() * MAX_COMPONENT_TO_SOURCE_AREA_RATIO).toInt(),
-        )
-    }
-
-    private fun countComponentInsideModelMask(
-        component: Component,
-        componentLabel: Int,
-        labels: IntArray,
-        width: Int,
-        modelMask: BubbleSegmentationPostprocessor.InstanceMask,
-    ): Int {
-        var count = 0
-        for (y in component.bounds.top until component.bounds.bottom) {
-            val row = y * width
-            for (x in component.bounds.left until component.bounds.right) {
-                if (labels[row + x] == componentLabel && modelMask.contains(x, y)) count++
-            }
-        }
-        return count
-    }
-
-    private fun dilateComponentInto(
-        output: BooleanArray,
-        width: Int,
-        height: Int,
-        labels: IntArray,
-        component: Component,
-        componentLabel: Int,
-        radius: Int,
-        modelMask: BubbleSegmentationPostprocessor.InstanceMask,
-    ) {
-        for (y in component.bounds.top until component.bounds.bottom) {
-            val row = y * width
-            for (x in component.bounds.left until component.bounds.right) {
-                if (labels[row + x] != componentLabel) continue
-                for (dy in -radius..radius) {
-                    val targetY = y + dy
-                    if (targetY !in 0 until height) continue
-                    for (dx in -radius..radius) {
-                        if (dx * dx + dy * dy > radius * radius) continue
-                        val targetX = x + dx
-                        if (targetX !in 0 until width) continue
-                        if (modelMask.contains(targetX, targetY)) {
-                            output[targetY * width + targetX] = true
+        var selected = 0
+        var added = 0
+        for ((model, selectedComponents) in byModel) {
+            val mask = masks[model]
+            for ((id, radius) in selectedComponents) {
+                selected += components.size(id)
+                components.forEach(id) { pos ->
+                    val x = pos % width
+                    val y = pos / width
+                    for (dy in -radius..radius) {
+                        val yy = y + dy
+                        if (yy < 0 || yy >= height) continue
+                        val extent = sqrt((radius * radius - dy * dy).toDouble()).toInt()
+                        for (xx in maxOf(0, x - extent) until minOf(width, x + extent + 1)) {
+                            val at = yy * width + xx
+                            if (!output[at] && mask.contains(xx, yy)) {
+                                output[at] = true
+                                added++
+                            }
                         }
                     }
                 }
             }
         }
+        return Decision(index, true, Reason.ACCEPTED, members, models, selected, added, minimum)
+    }
+}
+
+/** The pixel list doubles as the breadth-first queue. A component is visited at most once per page. */
+internal class TextInkComponents(private val width: Int, private val candidate: BooleanArray) {
+    private val labels = IntArray(candidate.size)
+    private var pixels = IntArray(minOf(candidate.size, 4096))
+    private var count = 0
+    private val offsets = arrayListOf(0)
+
+    fun size(id: Int): Int = offsets[id] - offsets[id - 1]
+
+    inline fun forEach(id: Int, consume: (Int) -> Unit) {
+        for (i in offsets[id - 1] until offsets[id]) consume(pixels[i])
     }
 
-    private fun componentSearchRadius(source: IntRect): Int =
-        (minOf(source.width, source.height) * COMPONENT_SEARCH_RATIO)
-            .roundToInt()
-            .coerceIn(MIN_COMPONENT_SEARCH_PX, MAX_COMPONENT_SEARCH_PX)
-
-    private fun dilationRadius(source: IntRect): Int =
-        (minOf(source.width, source.height) * DILATION_RATIO)
-            .roundToInt()
-            .coerceIn(MIN_DILATION_PX, MAX_DILATION_PX)
-
-    private fun expand(
-        rect: IntRect,
-        margin: Int,
-        width: Int,
-        height: Int,
-    ): IntRect = IntRect(
-        left = (rect.left - margin).coerceIn(0, width),
-        top = (rect.top - margin).coerceIn(0, height),
-        right = (rect.right + margin).coerceIn(0, width),
-        bottom = (rect.bottom + margin).coerceIn(0, height),
-    )
-
-    private fun clamp(rect: IntRect, width: Int, height: Int): IntRect = IntRect(
-        left = rect.left.coerceIn(0, width),
-        top = rect.top.coerceIn(0, height),
-        right = rect.right.coerceIn(0, width),
-        bottom = rect.bottom.coerceIn(0, height),
-    )
-
-    private fun IntRect.area(): Long =
-        width.coerceAtLeast(0).toLong() * height.coerceAtLeast(0)
-
-    private fun BooleanArray.countTrue(): Int {
-        var count = 0
-        forEach { value -> if (value) count++ }
-        return count
+    fun select(box: IntRect, height: Int): IntArray {
+        val margin = (minOf(box.width, box.height) * .08f).roundToInt().coerceIn(1, 12)
+        val maxArea = maxOf(64, (box.width.toFloat() * box.height * 1.5f).roundToInt())
+        val left = (box.left - margin).coerceAtLeast(0)
+        val right = (box.right + margin).coerceAtMost(width)
+        val top = (box.top - margin).coerceAtLeast(0)
+        val bottom = (box.bottom + margin).coerceAtMost(height)
+        val ids = linkedSetOf<Int>()
+        for (y in top until bottom) {
+            val row = y * width
+            for (at in row + left until row + right) {
+                if (candidate[at]) {
+                    val id = label(at)
+                    if (size(id) <= maxArea) ids.add(id)
+                }
+            }
+        }
+        return ids.toIntArray()
     }
 
-    private fun rejected(
-        block: ConfirmedBlock,
-        reason: Reason,
-        memberIndices: List<Int> = emptyList(),
-        modelBubbleIndices: List<Int> = emptyList(),
-        minimumModelCoverage: Float = 0f,
-    ): Decision = Decision(
-        blockIndex = block.blockIndex,
-        accepted = false,
-        reason = reason,
-        memberIndices = memberIndices.distinct(),
-        modelBubbleIndices = modelBubbleIndices.distinct(),
-        minimumModelCoverage = minimumModelCoverage,
-    )
-
-    private const val UNLABELED = -1
-    private const val MIN_MEMBER_MATCH_COVERAGE = 0.72f
-    private const val MIN_MEMBER_SCORE_MARGIN = 0.08f
-    private const val MIN_MODEL_CORE_COVERAGE = 0.86f
-    private const val COMPONENT_SEARCH_RATIO = 0.08f
-    private const val MIN_COMPONENT_SEARCH_PX = 1
-    private const val MAX_COMPONENT_SEARCH_PX = 12
-    private const val DILATION_RATIO = 0.075f
-    private const val MIN_DILATION_PX = 1
-    private const val MAX_DILATION_PX = 8
-    private const val MAX_COMPONENT_ABSOLUTE_AREA = 64
-    private const val MAX_COMPONENT_TO_SOURCE_AREA_RATIO = 1.5f
+    private fun label(seed: Int): Int {
+        if (labels[seed] != 0) return labels[seed]
+        val id = offsets.size
+        var cursor = count
+        fun visit(pixel: Int) {
+            if (!candidate[pixel] || labels[pixel] != 0) return
+            if (count == pixels.size) pixels = pixels.copyOf(minOf(candidate.size, pixels.size * 2))
+            pixels[count++] = pixel
+            labels[pixel] = id
+        }
+        visit(seed)
+        while (cursor < count) {
+            val p = pixels[cursor++]
+            val x = p % width
+            if (x > 0) visit(p - 1)
+            if (x + 1 < width) visit(p + 1)
+            if (p >= width) visit(p - width)
+            if (p < candidate.size - width) visit(p + width)
+        }
+        offsets.add(count)
+        return id
+    }
 }

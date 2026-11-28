@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import android.accessibilityservice.AccessibilityService
@@ -6,104 +5,87 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.view.Display
+import androidx.annotation.RequiresApi
 import dev.clickn.translate.trigger.ClickTranslateAccessibilityService
-import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import kotlin.coroutines.resume
 
-/** Full-display bitmap only: region, rotation and masks remain in CaptureService. */
 class AccessibilityScreenshotter : Screenshotter {
-    private val released = AtomicBoolean(false)
+    private val released = AtomicBoolean()
     override val isReady: Boolean
         get() = !released.get() && ClickTranslateAccessibilityService.isScreenshotReady()
 
     override suspend fun capture(): Bitmap? = requestMutex.withLock {
-        if (!isReady) {
-            Timber.w("[a11y-capture] service disconnected or screenshot capability unavailable")
-            return@withLock null
-        }
+        if (!isReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@withLock null
         delay(pacing.delayBeforeRequest(SystemClock.uptimeMillis()))
-        if (!isReady) return@withLock null
+        val service = ClickTranslateAccessibilityService.screenshotServiceOrNull() ?: return@withLock null
+        if (released.get()) return@withLock null
         pacing.requestStarted(SystemClock.uptimeMillis())
-        val unconsumed = AtomicReference<Bitmap?>(null)
+
+        // The callback, the timeout and the caller can each be the last owner of the buffer.
+        val pending = AtomicReference<Bitmap?>()
         try {
-            val frame = withTimeoutOrNull(5_000L) {
-                withContext(Dispatchers.Default) { capturePlatformScreenshot(unconsumed) }
-            }
-            if (frame == null || released.get()) {
-                Timber.w("[a11y-capture] no frame (failure, disconnect or timeout)")
-                null
-            } else {
-                unconsumed.set(null)
-                frame
-            }
+            val result = withTimeoutOrNull(5_000L) { readFrame(service, pending) }
+            if (result != null && !released.get() && pending.compareAndSet(result, null)) result else null
         } finally {
-            // Also covers cancellation during the withContext/timeout result handoff.
-            unconsumed.getAndSet(null)?.recycle()
+            pending.getAndSet(null)?.recycle()
         }
     }
 
-    private suspend fun capturePlatformScreenshot(unconsumed: AtomicReference<Bitmap?>): Bitmap? {
-        if (Build.VERSION.SDK_INT < 30) return null
-        val service = ClickTranslateAccessibilityService.screenshotServiceOrNull() ?: return null
-        return suspendCancellableCoroutine { continuation ->
-            try {
-                service.takeScreenshot(Display.DEFAULT_DISPLAY, callbackExecutor,
-                    object : AccessibilityService.TakeScreenshotCallback {
-                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                            val buffer = result.hardwareBuffer
-                            var hardwareBitmap: Bitmap? = null
-                            var bitmap: Bitmap? = null
-                            try {
-                                if (continuation.isActive && !released.get() &&
-                                    ClickTranslateAccessibilityService.screenshotServiceOrNull() === service) {
-                                    hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                                    bitmap = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-                                    unconsumed.set(bitmap)
-                                }
-                            } catch (error: Exception) {
-                                Timber.w(error, "[a11y-capture] bitmap conversion failed")
-                            } finally {
-                                hardwareBitmap?.recycle()
-                                buffer.close()
-                            }
-                            if (!continuation.isActive || released.get()) {
-                                bitmap?.recycle()
-                                if (continuation.isActive) continuation.resume(null)
-                            } else {
-                                @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-                                continuation.resume(bitmap, onCancellation = { _, unclaimed, _ -> unclaimed?.recycle() })
-                            }
-                        }
+    @RequiresApi(Build.VERSION_CODES.R)
+    private suspend fun readFrame(service: AccessibilityService, pending: AtomicReference<Bitmap?>): Bitmap? =
+        suspendCancellableCoroutine { reply ->
+            val handler = object : AccessibilityService.TakeScreenshotCallback {
+                override fun onFailure(errorCode: Int) {
+                    Timber.w("Accessibility screenshot error %d", errorCode)
+                    reply.resume(null)
+                }
 
-                        override fun onFailure(errorCode: Int) {
-                            Timber.w("[a11y-capture] platform failure code=%d", errorCode)
-                            if (continuation.isActive) continuation.resume(null)
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    val buffer = result.hardwareBuffer
+                    var hardwareBitmap: Bitmap? = null
+                    val copy = try {
+                        if (!reply.isActive || released.get()) null else {
+                            hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                            hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
                         }
+                    } catch (failure: RuntimeException) {
+                        Timber.w(failure, "Cannot read accessibility frame")
+                        null
+                    } finally {
+                        hardwareBitmap?.recycle()
+                        buffer.close()
+                    }
+                    pending.set(copy)
+                    reply.resume(copy, onCancellation = { _, value, _ ->
+                        if (value != null && pending.compareAndSet(value, null)) value.recycle()
                     })
-            } catch (error: Exception) {
-                Timber.w(error, "[a11y-capture] request failed")
-                if (continuation.isActive) continuation.resume(null)
+                }
+            }
+            try {
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, worker, handler)
+            } catch (failure: RuntimeException) {
+                Timber.w(failure, "Accessibility screenshot request failed")
+                reply.resume(null)
             }
         }
+
+    override fun release() {
+        released.set(true)
     }
 
-    override fun release() { released.set(true) }
-
-    companion object {
-        private val requestMutex = Mutex()
-        private val pacing = AccessibilityScreenshotPacing()
-        private val callbackExecutor = Executor { command ->
-            Dispatchers.Default.dispatch(kotlin.coroutines.EmptyCoroutineContext, command)
-        }
+    private companion object {
+        val worker = Dispatchers.Default.asExecutor()
+        val pacing = AccessibilityScreenshotPacing()
+        val requestMutex = Mutex()
     }
 }

@@ -1,7 +1,5 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Keep unrelated languages and uncovered short text when a language-specific OCR refines a page. */
 internal fun <T> replaceAutoOcrRegions(
     original: List<T>,
     refined: List<T>,
@@ -9,12 +7,33 @@ internal fun <T> replaceAutoOcrRegions(
     languageOf: (T) -> String?,
     overlaps: (T, T) -> Boolean,
 ): List<T> {
-    val targets = original.filter { languageOf(it) == language }
-    val otherLanguages = original.filter { languageOf(it) != null && languageOf(it) != language }
-    val accepted = refined.filter { candidate ->
-        (targets.any { overlaps(candidate, it) } || languageOf(candidate) == language) &&
-            otherLanguages.none { overlaps(candidate, it) }
+    if (refined.isEmpty()) return original
+    val languages = original.map(languageOf)
+    val covered = BooleanArray(original.size)
+    val accepted = ArrayList<T>()
+    val matches = ArrayList<Int>()
+
+    for (candidate in refined) {
+        matches.clear()
+        var sameLanguage = languageOf(candidate) == language
+        var crossesOtherLanguage = false
+        for (index in original.indices) {
+            if (!overlaps(original[index], candidate)) continue
+            when (languages[index]) {
+                null -> Unit
+                language -> sameLanguage = true
+                else -> { crossesOtherLanguage = true; break }
+            }
+            matches.add(index)
+        }
+        if (sameLanguage && !crossesOtherLanguage) {
+            accepted.add(candidate)
+            for (index in matches) covered[index] = true
+        }
     }
     if (accepted.isEmpty()) return original
-    return original.filterNot { old -> accepted.any { overlaps(it, old) } } + accepted
+    return buildList {
+        original.forEachIndexed { index, value -> if (!covered[index]) add(value) }
+        addAll(accepted)
+    }
 }

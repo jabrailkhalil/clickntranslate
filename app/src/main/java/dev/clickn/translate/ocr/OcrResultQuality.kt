@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import java.util.Locale
@@ -8,41 +7,33 @@ internal data class OcrResultQualityIssue(
     val nonWhitespaceChars: Int,
     val averageConfidence: Float,
     val lowConfidenceBlockCount: Int,
-    val lowConfidenceRatio: Float
+    val lowConfidenceRatio: Float,
 ) {
-    fun toLogString(): String =
-        "blocks=$blockCount chars=$nonWhitespaceChars avgConf=${averageConfidence.toFixed3()} " +
-            "lowConf=$lowConfidenceBlockCount ratio=${lowConfidenceRatio.toFixed3()}"
+    fun toLogString(): String = String.format(
+        Locale.US, "blocks=%d chars=%d avgConf=%.3f lowConf=%d ratio=%.3f",
+        blockCount, nonWhitespaceChars, averageConfidence, lowConfidenceBlockCount, lowConfidenceRatio,
+    )
 }
 
 internal fun findOcrResultQualityIssue(blocks: List<TextBlock>): OcrResultQualityIssue? {
     if (blocks.isEmpty()) return null
-
-    val confidences = blocks.map { it.confidence.coerceIn(0f, 1f) }
-    val average = confidences.average().toFloat()
-    val lowCount = confidences.count { it < LOW_CONFIDENCE_BLOCK_THRESHOLD }
+    var sum = 0.0
+    var lowCount = 0
+    for (block in blocks) {
+        val confidence = block.confidence.coerceIn(0f, 1f)
+        sum += confidence
+        if (confidence < 0.45f) lowCount++
+    }
+    val average = (sum / blocks.size).toFloat()
     val lowRatio = lowCount.toFloat() / blocks.size
-    val chars = blocks.sumOf { block -> block.text.count { !it.isWhitespace() } }
-    val issue = OcrResultQualityIssue(
-        blockCount = blocks.size,
-        nonWhitespaceChars = chars,
-        averageConfidence = average,
-        lowConfidenceBlockCount = lowCount,
-        lowConfidenceRatio = lowRatio
-    )
+    val veryLow = average < 0.35f && lowRatio >= 0.5f
+    val mostlyLow = average < 0.45f && lowRatio >= 0.8f
+    if (!veryLow && !mostlyLow) return null
 
-    val veryLowAverage = average < MIN_AVERAGE_CONFIDENCE && lowRatio >= MIN_LOW_CONFIDENCE_RATIO
-    val mostlyLowShortResult = average < SOFT_AVERAGE_CONFIDENCE &&
-        lowRatio >= MOSTLY_LOW_CONFIDENCE_RATIO &&
-        chars <= SHORT_RESULT_CHAR_LIMIT
-    return if (veryLowAverage || mostlyLowShortResult) issue else null
+    var chars = 0
+    for (block in blocks) {
+        chars += block.text.count { !it.isWhitespace() }
+        if (!veryLow && chars > 24) return null
+    }
+    return OcrResultQualityIssue(blocks.size, chars, average, lowCount, lowRatio)
 }
-
-private fun Float.toFixed3(): String = String.format(Locale.US, "%.3f", this)
-
-private const val LOW_CONFIDENCE_BLOCK_THRESHOLD = 0.45f
-private const val MIN_AVERAGE_CONFIDENCE = 0.35f
-private const val SOFT_AVERAGE_CONFIDENCE = 0.45f
-private const val MIN_LOW_CONFIDENCE_RATIO = 0.50f
-private const val MOSTLY_LOW_CONFIDENCE_RATIO = 0.80f
-private const val SHORT_RESULT_CHAR_LIMIT = 24

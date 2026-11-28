@@ -4,7 +4,11 @@ package dev.clickn.translate.translate
 import android.graphics.Bitmap
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.ocr.TextBlock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -83,13 +87,19 @@ interface Translator {
      * 返回值列表长度与 [sources] 一致，索引一一对应；某条失败或空输入用 null 占位，不影响
      * 其它项。
      */
-    suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> {
-        if (sources.isEmpty()) return emptyList()
-        return coroutineScope {
-            sources.map { src ->
-                async { runCatching { translate(src, settings) }.getOrNull() }
-            }.awaitAll()
-        }
+    suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> = coroutineScope {
+        sources.map { source ->
+            async {
+                try {
+                    translate(source, settings)
+                } catch (cancel: CancellationException) {
+                    this@coroutineScope.cancel(cancel)
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }.awaitAll()
     }
 
     /**
@@ -103,19 +113,18 @@ interface Translator {
         settings: Settings,
         onUpdate: (BatchTranslationUpdate) -> Unit,
     ): List<String?> {
-        val startedAtNs = System.nanoTime()
-        val results = translateBatch(sources, settings)
-        val elapsedMs = ((System.nanoTime() - startedAtNs) / 1_000_000L).coerceAtLeast(0L)
-        results.forEachIndexed { index, text ->
-            onUpdate(
-                BatchTranslationUpdate(
-                    index = index,
-                    text = text,
-                    elapsedMs = elapsedMs,
-                )
-            )
+        val request = currentCoroutineContext()
+        request.ensureActive()
+        val started = System.nanoTime()
+        val translated = translateBatch(sources, settings)
+        val result = if (translated.size == sources.size) translated else List(sources.size) { translated.getOrNull(it) }
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+        for ((index, text) in result.withIndex()) {
+            request.ensureActive()
+            onUpdate(BatchTranslationUpdate(index, text, elapsed))
         }
-        return results
+        request.ensureActive()
+        return result
     }
 
     /**

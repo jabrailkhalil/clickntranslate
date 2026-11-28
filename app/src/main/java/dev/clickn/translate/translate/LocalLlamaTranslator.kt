@@ -1173,6 +1173,7 @@ abstract class LocalLlamaTranslator(
 
     private fun cacheKey(source: String, settings: Settings, userPrompt: String): String =
         LocalLlamaTranslationCacheKey.build(
+            installedModelFingerprint = holder.installedModelFingerprint(modelKind),
             cache = cache,
             source = source,
             modelKind = modelKind,

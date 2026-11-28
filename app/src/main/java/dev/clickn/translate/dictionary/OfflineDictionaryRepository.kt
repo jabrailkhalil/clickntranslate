@@ -1,148 +1,103 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.dictionary
 
-import android.database.Cursor
+import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.os.CancellationSignal
-import android.database.sqlite.SQLiteDatabase.NO_LOCALIZED_COLLATORS
-import android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.translate.WordResult
 import dev.clickn.translate.translate.WordSense
-import dagger.hilt.android.qualifiers.ApplicationContext
-import android.content.Context
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.decodeFromString
 import timber.log.Timber
 
 @Singleton
 class OfflineDictionaryRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : OfflineWordDictionary {
-    private val json = Json { ignoreUnknownKeys = true }
-
-    override suspend fun lookup(word: String, languageCode: String): WordResult? =
-        withContext(Dispatchers.IO) {
-            val spec = DictionaryPackCatalog.forLanguage(languageCode) ?: return@withContext null
-            val file = DictionaryPackInstaller.packFile(context, spec.id)
-            if (!file.isFile) {
-                Timber.d("OfflineDictionary lookup pack=%s result=missing_pack", spec.id.wireId)
-                return@withContext null
+    override suspend fun lookup(word: String, languageCode: String): WordResult? {
+        val pack = DictionaryPackCatalog.forLanguage(languageCode) ?: return null
+        val key = normalizeDictionaryHeadword(word)
+        if (key.isEmpty()) return null
+        val file = DictionaryPackInstaller.packFile(context, pack.id)
+        return try {
+            cancellableDictionaryRead { signal ->
+                if (!file.isFile) return@cancellableDictionaryRead null
+                val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                SQLiteDatabase.openDatabase(file.path, null, flags).use { db -> query(db, key, signal) }
             }
-            val normalized = normalizeDictionaryHeadword(word)
-            if (normalized.isBlank()) return@withContext null
-
-            try {
-                cancellableDictionaryRead { signal ->
-                    SQLiteDatabase.openDatabase(
-                        file.absolutePath,
-                        null,
-                        OPEN_READONLY or NO_LOCALIZED_COLLATORS,
-                    ).use { database -> query(database, normalized, signal) }
-                }.also { result ->
-                    Timber.d("OfflineDictionary lookup pack=%s result=%s senses=%d", spec.id.wireId,
-                        if (result == null) "miss" else "hit", result?.senses?.size ?: 0)
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                Timber.e(error, "OfflineDictionary lookup failed pack=%s language=%s termLength=%d",
-                    spec.id.wireId, spec.languageCode, normalized.length)
-                // The caller already separates a database failure from an ordinary miss.
-                throw error
-            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Timber.e(error, "Offline dictionary lookup for %s failed", pack.id.wireId)
+            throw error
         }
+    }
 
-    private fun query(database: SQLiteDatabase, normalized: String, signal: CancellationSignal): WordResult? {
-        val entries = database.rawQuery(
-            """
-            SELECT e.id, e.lemma, e.reading, e.phonetic, e.inflections
-            FROM ${DictionaryPackContract.ENTRIES_TABLE} e
-            WHERE e.id IN (
-                SELECT id FROM ${DictionaryPackContract.ENTRIES_TABLE} WHERE normalized_headword = ?
-                UNION
-                SELECT entry_id FROM ${DictionaryPackContract.FORMS_TABLE} WHERE normalized_form = ?
-            )
-            ORDER BY CASE WHEN e.normalized_headword = ? THEN 0 ELSE 1 END, e.id
-            LIMIT 8
-            """.trimIndent(),
-            arrayOf(normalized, normalized, normalized),
-            signal,
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    add(
-                        EntryRow(
-                            id = cursor.getLong(0),
-                            lemma = cursor.stringOrEmpty(1),
-                            reading = cursor.stringOrEmpty(2),
-                            phonetic = cursor.stringOrEmpty(3),
-                            inflections = decodeStringList(cursor.stringOrEmpty(4)),
-                        )
-                    )
-                }
+    private data class Entry(val id: Long, val lemma: String, val pronunciation: String, val forms: List<String>)
+
+    private fun query(db: SQLiteDatabase, key: String, signal: CancellationSignal): WordResult? {
+        val entries = readEntries(db, key, signal)
+        val primary = entries.firstOrNull() ?: return null
+
+        // One bound parameter per selected homograph, at most eight. Group within each entry
+        // before returning to its original rank; the same grammatical label may have multiple notes.
+        val ids = entries.map { it.id.toString() }.toTypedArray()
+        val parameters = ids.joinToString(",") { "?" }
+        val byEntry = HashMap<Long, LinkedHashMap<Pair<String, String>, LinkedHashSet<String>>>()
+        val statement = "SELECT entry_id, part_of_speech, form_note, definition FROM dictionary_senses " +
+            "WHERE entry_id IN ($parameters) ORDER BY position"
+        db.rawQuery(statement, ids, signal).use { rows ->
+            while (rows.moveToNext()) {
+                val meaning = rows.getString(3).orEmpty().trim()
+                if (meaning.isEmpty()) continue
+                val group = rows.getString(1).orEmpty().trim() to rows.getString(2).orEmpty().trim()
+                val senses = byEntry.getOrPut(rows.getLong(0)) { LinkedHashMap() }
+                senses.getOrPut(group) { LinkedHashSet() }.add(meaning)
             }
         }
-        if (entries.isEmpty()) return null
-
-        val senses = entries.flatMap { entry -> querySenses(database, entry.id, signal) }
-        if (senses.isEmpty() && entries.all { it.phonetic.isBlank() && it.reading.isBlank() }) {
-            return null
+        val senses = entries.flatMap { entry ->
+            byEntry[entry.id].orEmpty().map { (group, meanings) ->
+                WordSense(group.first, meanings.toList(), group.second)
+            }
         }
-        val primary = entries.first()
+        if (senses.isEmpty() && entries.none { it.pronunciation.isNotBlank() }) return null
         return WordResult(
-            phonetic = primary.phonetic.ifBlank { primary.reading },
-            inflections = entries.flatMap(EntryRow::inflections).distinct(),
+            phonetic = primary.pronunciation,
             lemma = primary.lemma,
+            inflections = entries.flatMap(Entry::forms).distinct(),
             senses = senses,
         )
     }
 
-    private fun querySenses(database: SQLiteDatabase, entryId: Long, signal: CancellationSignal): List<WordSense> =
-        database.rawQuery(
-            """
-            SELECT part_of_speech, definition, form_note
-            FROM ${DictionaryPackContract.SENSES_TABLE}
-            WHERE entry_id = ?
-            ORDER BY position
-            """.trimIndent(),
-            arrayOf(entryId.toString()),
-            signal,
-        ).use { cursor ->
-            val grouped = linkedMapOf<Pair<String, String>, MutableList<String>>()
-            while (cursor.moveToNext()) {
-                val pos = cursor.stringOrEmpty(0).trim()
-                val definition = cursor.stringOrEmpty(1).trim()
-                val formNote = cursor.stringOrEmpty(2).trim()
-                if (definition.isNotEmpty()) {
-                    grouped.getOrPut(pos to formNote, ::mutableListOf).add(definition)
+    private fun readEntries(db: SQLiteDatabase, key: String, signal: CancellationSignal): List<Entry> {
+        val sql = """
+            WITH candidates(id) AS (
+                SELECT entry_id FROM dictionary_forms WHERE normalized_form = ?
+                UNION SELECT id FROM dictionary_entries WHERE normalized_headword = ?
+            )
+            SELECT e.id, e.lemma, e.phonetic, e.reading, e.inflections
+            FROM candidates c JOIN dictionary_entries e ON e.id = c.id
+            ORDER BY (e.normalized_headword = ?) DESC, e.id LIMIT 8
+        """.trimIndent()
+        return db.rawQuery(sql, arrayOf(key, key, key), signal).use { rows ->
+            buildList {
+                while (rows.moveToNext()) {
+                    val pronunciation = rows.getString(2).orEmpty().ifBlank { rows.getString(3).orEmpty() }
+                    add(Entry(rows.getLong(0), rows.getString(1).orEmpty(), pronunciation, readForms(rows.getString(4))))
                 }
             }
-            grouped.map { (key, definitions) ->
-                WordSense(
-                    partOfSpeech = key.first,
-                    definitions = definitions.distinct(),
-                    formNote = key.second,
-                )
-            }
         }
+    }
 
-    private fun decodeStringList(raw: String): List<String> = raw
-        .takeIf(String::isNotBlank)
-        ?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }
-        .orEmpty()
-
-    private data class EntryRow(
-        val id: Long,
-        val lemma: String,
-        val reading: String,
-        val phonetic: String,
-        val inflections: List<String>,
-    )
+    private fun readForms(text: String?): List<String> {
+        if (text.isNullOrBlank()) return emptyList()
+        return try {
+            Json.decodeFromString<List<String>>(text)
+        } catch (_: SerializationException) {
+            emptyList()
+        }
+    }
 }
-
-private fun Cursor.stringOrEmpty(index: Int): String = if (isNull(index)) "" else getString(index).orEmpty()

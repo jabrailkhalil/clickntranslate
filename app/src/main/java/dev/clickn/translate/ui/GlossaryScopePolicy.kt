@@ -1,13 +1,8 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import dev.clickn.translate.appcontext.SelectableApp
 
-internal enum class GlossaryScopeMode {
-    GLOBAL,
-    CURRENT_APP,
-    SELECTED_APP,
-}
+internal enum class GlossaryScopeMode { GLOBAL, CURRENT_APP, SELECTED_APP }
 
 internal data class GlossaryScopeSelection(
     val mode: GlossaryScopeMode,
@@ -20,19 +15,15 @@ internal object GlossaryScopePolicy {
         appLabel: String,
         currentApp: SelectableApp?,
     ): GlossaryScopeSelection {
-        if (scopePackage.isBlank()) {
-            return GlossaryScopeSelection(GlossaryScopeMode.GLOBAL)
+        val mode = when {
+            scopePackage.isBlank() -> GlossaryScopeMode.GLOBAL
+            currentApp?.packageName == scopePackage -> GlossaryScopeMode.CURRENT_APP
+            else -> GlossaryScopeMode.SELECTED_APP
         }
-        if (currentApp?.packageName == scopePackage) {
-            return GlossaryScopeSelection(GlossaryScopeMode.CURRENT_APP)
-        }
-        return GlossaryScopeSelection(
-            mode = GlossaryScopeMode.SELECTED_APP,
-            selectedApp = SelectableApp(
-                packageName = scopePackage,
-                displayName = appLabel.ifBlank { scopePackage },
-            ),
-        )
+        val savedApp = if (mode == GlossaryScopeMode.SELECTED_APP) {
+            SelectableApp(scopePackage, appLabel.ifBlank { scopePackage })
+        } else null
+        return GlossaryScopeSelection(mode, savedApp)
     }
 
     fun scopedApp(
@@ -40,9 +31,9 @@ internal object GlossaryScopePolicy {
         currentApp: SelectableApp?,
         selectedApp: SelectableApp?,
     ): SelectableApp? = when (mode) {
-        GlossaryScopeMode.GLOBAL -> null
         GlossaryScopeMode.CURRENT_APP -> currentApp
         GlossaryScopeMode.SELECTED_APP -> selectedApp
+        GlossaryScopeMode.GLOBAL -> null
     }
 
     fun isValid(

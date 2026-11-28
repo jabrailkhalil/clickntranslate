@@ -31,7 +31,7 @@
     <string name="btn_clear_region">清除区域（用整屏）</string>
     <string name="btn_rom_guide">系统兼容引导（自启动/电池白名单）</string>
     <string name="rom_guide_title">%1$s 兼容设置</string>
-    <string name="rom_guide_msg">为避免后台被杀，建议：1) 允许应用自启动；2) 加入电池白名单；3) 允许后台弹出界面。点确定将跳到对应设置页。</string>
+    <string name="rom_guide_msg">悬浮按钮在后台消失时，请在系统中允许应用自启动、关闭对它的电池限制，并允许后台弹出窗口。点“确定”进入设置。</string>
     <string name="rom_guide_ok">跳转设置</string>
     <string name="rom_battery_ok">已加入电池白名单 ✓</string>
     <string name="rom_battery_pending">未在电池白名单</string>
@@ -69,10 +69,10 @@
     <string name="main_hint_shizuku_not_granted">Shizuku 已安装但未授权，启动时会请求授权</string>
     <string name="main_hint_shizuku_not_running">请先在系统中启动 Shizuku 应用</string>
     <string name="main_hint_shizuku_not_installed">未安装 Shizuku</string>
-    <string name="main_hint_shizuku_not_paired">Shizuku 在运行但未通过 ADB 配对（拿不到 shell 特权）。请在 Shizuku 应用里用 ADB / 无线调试 / Root 启动一次。</string>
-    <string name="main_hint_shizuku_compatibility_required">已安装 Shizuku+，但兼容连接尚不可用。请先启动 Shizuku+，并开启 Compat Hub。</string>
+    <string name="main_hint_shizuku_not_paired">请打开 Shizuku，通过无线调试、ADB 或 root 启动服务，授予截屏所需权限。</string>
+    <string name="main_hint_shizuku_compatibility_required">请启动 Shizuku+，打开 Compat Hub，让本应用能够连接。</string>
     <string name="main_snack_shizuku_denied">Shizuku 授权被拒绝，请在 Shizuku 应用内授权后重试</string>
-    <string name="main_snack_shizuku_unavailable">Shizuku 尚未就绪。请在 Shizuku 内授权，并确认已用 ADB / 无线调试 / Root 启动。</string>
+    <string name="main_snack_shizuku_unavailable">请在 Shizuku 中授权本应用，并确认其服务已通过 ADB、无线调试或 root 启动。</string>
     <string name="main_status_title">当前状态</string>
     <string name="main_status_capture_service">截屏服务</string>
     <string name="main_status_running">运行中</string>
@@ -198,10 +198,10 @@
     <string name="settings_loop_interval">循环间隔 (ms)</string>
     <string name="settings_streaming">流式翻译（边译边显示）</string>
     <string name="settings_send_screen_image">随翻译发送画面</string>
-    <string name="settings_send_screen_image_hint">把当前画面和识别文字一起交给 LLM，用于校正阅读顺序、检查识别结果，并结合人物和场景改善翻译。画面会上传到当前翻译服务，并增加流量和等待时间。</string>
+    <string name="settings_send_screen_image_hint">翻译服务会同时收到截图和识别出的文字，可结合画面判断阅读顺序、说话者和文意。上传截图会增加流量和等待时间。</string>
     <string name="settings_image_detail">图片清晰度</string>
     <string name="settings_image_detail_value">图片清晰度：%1$s（%2$s）</string>
-    <string name="settings_image_detail_hint">控制 OpenAI 兼容请求的图片清晰度。清晰度越高，可能越容易看清小字和画面关系，但会增加消耗和等待时间；是否支持取决于服务和模型。</string>
+    <string name="settings_image_detail_hint">为兼容服务设置图像精细度。较高精细度有助于模型阅读小字和版面，也会增加令牌用量和等待时间。可用取值取决于模型。</string>
     <string name="settings_image_detail_omit">不发送</string>
     <string name="settings_image_detail_low">低清</string>
     <string name="settings_image_detail_auto">自动</string>
@@ -210,7 +210,7 @@
     <string name="settings_image_detail_custom_hint">填写服务商要求的清晰度值，只能使用字母、数字、点、下划线和连字符。</string>
     <string name="settings_request_value_omitted">未指定</string>
     <string name="settings_thinking_mode">思考模式</string>
-    <string name="settings_thinking_mode_hint">开启后模型会先进行推理，可能提高复杂内容的准确性，但会增加等待时间和 Token 消耗。翻译场景建议保持关闭。</string>
+    <string name="settings_thinking_mode_hint">遇到难以理解的段落时可开启推理。模型会在作答前花更多时间思考，令牌用量也可能增加；日常翻译通常可保持关闭。</string>
     <string name="settings_reasoning_effort">推理强度</string>
     <string name="settings_reasoning_effort_value">推理强度：%1$s</string>
     <string name="settings_reasoning_effort_value_with_wire">推理强度：%1$s（%2$s）</string>
@@ -247,7 +247,7 @@
     <string name="btn_paddle_download">下载 PaddleOCR 模型</string>
     <string name="btn_paddle_delete">删除已下载模型</string>
     <string name="btn_paddle_import">从手机文件导入</string>
-    <string name="settings_paddle_help">本地导入：分别下载官方检测、识别仓库的 inference.onnx，重命名为 det.onnx、rec.onnx；再下载识别仓库的 inference.yml。然后点下面的「从手机文件导入」一次选三个文件。</string>
+    <string name="settings_paddle_help">从官方模型下载检测和识别用的 inference.onnx，分别改名为 det.onnx 和 rec.onnx。导入时把这两个文件和识别模型的 inference.yml 一起选中。</string>
     <string name="settings_baidu_key">百度 OCR API Key</string>
     <string name="settings_baidu_secret">百度 OCR Secret Key</string>
     <string name="settings_preprocess">图像预处理（OCR 前）</string>
@@ -292,7 +292,7 @@
     <string name="settings_app_lang_zh">简体中文</string>
     <string name="settings_app_lang_en">English</string>
     <string name="settings_app_lang_hint">切换后立即生效；同样可在系统"设置 → 应用 → 语言"中调整。</string>
-    <string name="settings_baidu_image_limit_hint">图片限制：最长边 ≤ 4096px / 最短边 ≥ 15px、宽高比 1:4 ~ 4:1、base64 后 &lt; 4MB。开启 2× 上采样后图片会放大一倍，截屏区域过窄或过大时容易触发 216202 错误。</string>
+    <string name="settings_baidu_image_limit_hint">百度要求短边至少 15 像素、长边最多 4096 像素，宽高比在 1:4 至 4:1 之间，Base64 数据小于 4 MB。遇到 216202 时，请调整选区或关闭 2 倍放大。</string>
     <string name="settings_section_theme_mode">主题模式</string>
     <string name="settings_theme_follow_system">跟随系统</string>
     <string name="settings_theme_light">浅色</string>
@@ -322,7 +322,7 @@
     <string name="settings_section_network">网络</string>
     <string name="settings_cleartext_hosts_label">明文 HTTP 白名单 host</string>
     <string name="settings_cleartext_hosts_placeholder">每行一个 host\n例如 myhost.example.com</string>
-    <string name="settings_cleartext_hosts_hint">这里只填写域名或 IP，不要包含协议、端口和路径。加入后将允许该 host 使用明文 HTTP。⚠ 明文可能被窃听或篡改，仅在链路可信时启用。</string>
+    <string name="settings_cleartext_hosts_hint">每行填写一个允许使用 HTTP 的主机名或 IP 地址，省略协议、端口和路径。HTTP 流量在传输时可能被读取或篡改，请确认网络可信。</string>
     <string name="settings_cleartext_hosts_error_scheme">第 %1$d 行：请移除 http:// 或 https://，只填写 host。</string>
     <string name="settings_cleartext_hosts_error_path">第 %1$d 行：不能包含路径、查询参数或锚点。</string>
     <string name="settings_cleartext_hosts_error_port">第 %1$d 行：请移除端口，只填写 host。</string>
@@ -346,29 +346,29 @@
     <string name="settings_volc_region">区域 (Region)</string>
     <string name="settings_volc_ak_placeholder">火山控制台「访问控制」→ 密钥管理 → AccessKey ID</string>
     <string name="settings_volc_sk_placeholder">同一密钥对的 Secret Access Key</string>
-    <string name="settings_volc_tip">需先在火山控制台开通「机器翻译」并创建访问密钥。Region 目前固定 cn-north-1。支持原生批量（TextList 一次多段）。</string>
+    <string name="settings_volc_tip">请在火山引擎控制台开通机器翻译并创建访问密钥。本应用使用 cn-north-1，可通过 TextList 一次提交多段文字。</string>
     <string name="settings_baidu_fanyi_app_id">百度翻译 APPID</string>
     <string name="settings_baidu_fanyi_secret_key">百度翻译 密钥</string>
     <string name="settings_baidu_fanyi_app_id_placeholder">如 20240101000000000</string>
     <string name="settings_baidu_fanyi_secret_key_placeholder">同 APPID 的密钥</string>
-    <string name="settings_baidu_fanyi_tip">百度翻译开放平台（fanyi-api.baidu.com），**不是**百度智能云 OCR。个人免费档 1 QPS / 5 万字符/月。注册地址：fanyi-api.baidu.com</string>
+    <string name="settings_baidu_fanyi_tip">请在 fanyi-api.baidu.com 申请翻译凭据。翻译开放平台和百度智能云 OCR 分别管理密钥；免费翻译档位每秒可提交一次请求。</string>
     <string name="settings_tencent_region">腾讯云 Region</string>
-    <string name="settings_tencent_trans_tip">与腾讯云 OCR 共用 SecretId / SecretKey / Region —— 此处修改会同步到 OCR 配置。默认 ap-guangzhou。一次调用走 TextTranslateBatch 批量翻译（≤ 2000 字符/次）。首次使用须先到 console.cloud.tencent.com/tmt 开通「机器翻译」。</string>
+    <string name="settings_tencent_trans_tip">请在 console.cloud.tencent.com/tmt 开通机器翻译。翻译与 OCR 共用 SecretId、SecretKey 和地域，默认 ap-guangzhou。TextTranslateBatch 每次最多接收 2000 个字符。</string>
     <string name="settings_google_tip">无需配置，谷歌可能随时限流 / 改端点，仅供学习。国内必须代理。</string>
     <string name="settings_google_mlkit_tip">语言模型下载后，翻译内容完全在设备端处理。需要下载 30 MB 的语言模型。无需 API Key。</string>
-    <string name="settings_mlkit_data_disclosure">ML Kit 可能连接 Google 下载或更新模型及兼容性信息，并发送性能与使用指标；截屏、原文和译文不会发送给 Google。</string>
+    <string name="settings_mlkit_data_disclosure">ML Kit 会联系 Google 获取模型、更新和兼容性数据，也可能发送使用情况与性能指标。截图、识别文字和译文均在设备上处理，不会发送给 Google。</string>
     <string name="settings_mlkit_download_pair">下载 %1$s → %2$s 模型</string>
     <string name="settings_mlkit_model_downloading">正在下载模型…</string>
     <string name="settings_mlkit_model_stop_waiting">停止等待</string>
     <string name="settings_mlkit_model_waiting_stopped">已停止等待。Google 的后台任务可能仍会完成；再次进入时会重新检查。</string>
     <string name="settings_mlkit_model_ready">当前语言模型已就绪，可以离线翻译。</string>
     <string name="settings_mlkit_model_download_failed">模型下载失败：%1$s</string>
-    <string name="settings_mlkit_download_timeout_help">下载超时，可尝试以下方式：\n1. 切换到移动网络后重试。\n2. 找一台能正常下载该模型的设备开启热点，连接热点后重试。</string>
+    <string name="settings_mlkit_download_timeout_help">下载超时。\n请切换到移动数据后重试。\n也可连接一台能够下载此模型的设备所共享的热点，再试一次。</string>
     <string name="settings_mlkit_download_open_browser">打开浏览器</string>
     <string name="settings_mlkit_unsupported_source_language">ML Kit 不支持所选源语言：%1$s</string>
     <string name="settings_mlkit_unsupported_target_language">ML Kit 不支持所选目标语言：%1$s</string>
     <string name="mlkit_missing_models_dialog_title">端侧语言模型未就绪</string>
-    <string name="mlkit_missing_models_dialog_message">「%1$s」→「%2$s」所需的端侧语言模型尚未下载完整。缺少：%3$s。\n\n模型按语言复用，下载后可与其他已就绪语言双向离线翻译。</string>
+    <string name="mlkit_missing_models_dialog_message">要在设备上将 %1$s 译为 %2$s，还需下载这些模型：%3$s。\n\n每种语言只需下载一次，之后即可与已下载的其他语言互译。</string>
     <string name="mlkit_missing_models_dialog_download">下载所需模型</string>
     <string name="mlkit_missing_models_dialog_switch_llm">切换到云端 LLM</string>
     <string name="settings_youdao_app_key">有道 应用 ID（API Key）</string>
@@ -376,34 +376,34 @@
     <string name="settings_youdao_app_key_placeholder">控制台「应用管理」→ 应用 ID</string>
     <string name="settings_youdao_app_secret_placeholder">同一应用的「应用密钥」，妥善保存</string>
     <string name="settings_youdao_tip">通用文字识别 OCR：按字符量计费，控制台可申请试用额度。</string>
-    <string name="settings_youdao_pictrans_tip">图片翻译为端到端引擎，整张图直接出译文 + 位置，会**绕过上方 OCR 引擎设置**。按调用计费。</string>
+    <string name="settings_youdao_pictrans_tip">PicTrans 会把整张图片发给有道，一次请求即可取回带位置的译文。识别也由它完成，无需单独调用 OCR；按请求次数计费。</string>
     <string name="settings_base_url_placeholder">https://api.siliconflow.cn/v1/  /  https://api.deepseek.com/v1/</string>
     <string name="settings_api_key_placeholder">sk-...</string>
     <string name="settings_model_placeholder">deepseek-v4-flash / gpt-4o-mini / glm-4-flash</string>
     <string name="settings_anthropic_base_url_placeholder">https://api.deepseek.com/anthropic</string>
     <string name="settings_anthropic_api_key_placeholder">sk-...</string>
     <string name="settings_anthropic_model_placeholder">deepseek-v4-flash</string>
-    <string name="settings_anthropic_compatibility_hint">使用 Anthropic Messages API（/v1/messages）和 x-api-key；不支持 Bedrock / Vertex 专有鉴权。</string>
+    <string name="settings_anthropic_compatibility_hint">连接通过 x-api-key 向 /v1/messages 发起请求。请选择直接兼容 Anthropic Messages 的服务。Bedrock 和 Vertex 使用不同的认证方式。</string>
     <string name="settings_deepl_api_key">DeepL API Key</string>
     <string name="settings_deepl_key_placeholder">Free 版末尾带 :fx，Pro 版没有</string>
     <string name="settings_deepl_use_pro">使用 Pro 版端点 (api.deepl.com)</string>
-    <string name="settings_deepl_tip">提示：Free 版每月 50 万字符免费，注册见 https://www.deepl.com/pro-api。DeepL 不支持流式，会一次性输出。中文（繁体）需要 Pro 版。</string>
+    <string name="settings_deepl_tip">DeepL 会一次返回整段译文。免费套餐每月包含 50 万字符，繁体中文需要 Pro。套餐信息见 https://www.deepl.com/pro-api。</string>
     <string name="settings_deepl_base_url">DeepL Base URL</string>
     <string name="settings_deepl_base_url_placeholder">填到根即可，如 http://host:port/，不需带 /translate</string>
-    <string name="settings_deepl_base_url_hint">填了自定义 URL 后 Pro 开关不再生效；测试连接改用一次真实翻译探活。http:// 仅允许私有网段 / 回环地址（局域网 / localhost），公网请用 https://。</string>
+    <string name="settings_deepl_base_url_hint">公网服务器请使用 HTTPS；局域网地址和回环地址可以使用 HTTP。测试时将向自定义服务器实际提交一次翻译。</string>
     <string name="settings_deepl_advanced_header">DeepL 高级（自架 / deeplx）</string>
     <string name="settings_deepl_protocol_label">协议</string>
     <string name="settings_deepl_protocol_official">DeepL 官方</string>
     <string name="settings_deepl_protocol_deeplx">deeplx</string>
     <string name="settings_deepl_protocol_auto">自动 fallback</string>
-    <string name="settings_deepl_protocol_official_hint">走 DeepL 官方 v2 端点（free/pro），用上方 API Key。Base URL / Custom Token / Bearer 全部忽略。</string>
-    <string name="settings_deepl_protocol_deeplx_hint">走 deeplx 协议：endpoint = Base URL + /translate，鉴权用 Custom Token + Bearer 开关。需要填 Base URL。</string>
-    <string name="settings_deepl_protocol_auto_hint">优先 deeplx；deeplx 失败或返回为空时自动 fallback 到 DeepL 官方。需要同时填 Base URL（deeplx）和 API Key（官方 fallback）。</string>
+    <string name="settings_deepl_protocol_official_hint">使用 Free 或 Pro API 密钥访问 DeepL 官方 v2 服务。自定义地址、令牌和 Bearer 设置仅供自建服务器使用。</string>
+    <string name="settings_deepl_protocol_deeplx_hint">填写 DeepLX 服务器的根地址。应用会追加 /translate，并按照所选认证方式发送自定义令牌。</string>
+    <string name="settings_deepl_protocol_auto_hint">先向自建 DeepLX 服务器发起请求，失败或结果为空时再使用 DeepL 官方接口。请同时配置自建地址和官方 API 密钥。</string>
     <string name="settings_deepl_custom_token">自定义端点 Token</string>
     <string name="settings_deepl_custom_token_placeholder">留空 = 不发 Authorization（裸 deeplx）</string>
-    <string name="settings_deepl_custom_token_hint">**与上方"DeepL API Key"完全隔离**——切到自定义 URL 时不会把官方 key 发给第三方。这里填你自架服务设置的访问 token；如果服务无鉴权，留空即可。</string>
+    <string name="settings_deepl_custom_token_hint">请填写自建服务器签发的令牌。若服务器无需认证，可留空。DeepL 官方密钥单独保存，不会发送给此服务器。</string>
     <string name="settings_deepl_bearer_label">使用 Bearer 鉴权 (Authorization: Bearer ...)</string>
-    <string name="settings_deepl_bearer_hint">仅自定义 URL 时生效。默认走 DeepL 官方格式 DeepL-Auth-Key；多数 deeplx 部署用 Bearer。鉴权用的是上方"自定义端点 Token"字段，不会触碰 DeepL 官方 Key。</string>
+    <string name="settings_deepl_bearer_hint">此选项控制自定义令牌的认证方式。许多 DeepLX 服务使用 Bearer；关闭后会以 DeepL-Auth-Key 的方式向自定义地址提交令牌。</string>
     <string name="settings_niutrans_mode">翻译版本</string>
     <string name="settings_niutrans_flash">Flash</string>
     <string name="settings_niutrans_pro">Pro</string>
@@ -425,10 +425,10 @@
     <string name="settings_tts_provider_volc">火山引擎</string>
     <string name="settings_tts_provider_minimax">MiniMax</string>
     <string name="settings_tts_provider_mimo">MiMo</string>
-    <string name="settings_tts_system_hint">使用当前 Android TextToSpeech 引擎提供的音色。情绪参数会被忽略；可在系统设置中更换引擎或安装语音数据。</string>
+    <string name="settings_tts_system_hint">可选择 Android 当前语音引擎中的声音。要安装语音数据或更换引擎，请打开系统语音设置。此服务不提供情绪设置。</string>
     <string name="settings_tts_http_hint">向 Base URL + /api/tts 发送 JSON，用于局域网 PC 服务或自定义网关。</string>
-    <string name="settings_tts_volcengine_hint">使用官方单向流式 HTTP 接口。预置音色和复刻音色使用不同 Resource ID；音色管理另走 AK/SK 签名接口。</string>
-    <string name="settings_tts_minimax_hint">使用同步 t2a_v2 HTTP API。请选择 API Key 和套餐所属站点；已创建的复刻或设计音色可填写 voice_id。</string>
+    <string name="settings_tts_volcengine_hint">火山引擎通过单向流式 HTTP 接口传回语音。预置与复刻音色使用不同的资源 ID；管理音色还需要使用 AK 和 SK 签名。</string>
+    <string name="settings_tts_minimax_hint">请选择签发密钥、订购套餐时使用的 MiniMax 站点。合成调用同步 t2a_v2 接口，也可用 voice_id 指定复刻或设计的音色。</string>
     <string name="settings_tts_minimax_voice_search">查询或管理 MiniMax 音色</string>
     <string name="settings_tts_minimax_voice_manager_title">MiniMax 音色</string>
     <string name="settings_tts_minimax_voice_tab_search">查询</string>
@@ -451,7 +451,7 @@
     <string name="settings_tts_minimax_voice_select_hint">点击音色即可填入 Voice ID。</string>
     <string name="settings_tts_minimax_clone_source">复刻原始音频</string>
     <string name="settings_tts_minimax_clone_source_select">选择复刻音频</string>
-    <string name="settings_tts_minimax_clone_source_hint">MP3、M4A 或 WAV；10 秒至 5 分钟；不超过 20 MB。MiniMax 要求账户已完成个人或企业认证。</string>
+    <string name="settings_tts_minimax_clone_source_hint">请选择 10 秒至 5 分钟的 MP3、M4A 或 WAV 录音，文件不得超过 20 MB。使用 MiniMax 复刻音色前，需完成个人或企业认证。</string>
     <string name="settings_tts_minimax_clone_voice_id">新 Voice ID</string>
     <string name="settings_tts_minimax_clone_voice_id_hint">8–256 位；英文字母开头；仅使用字母、数字、- 或 _。</string>
     <string name="settings_tts_minimax_clone_prompt_audio">相似度增强示例音频（可选）</string>
@@ -472,7 +472,7 @@
     <string name="settings_tts_minimax_design_prompt_hint">描述年龄、性别、音色质感、口音和演绎方式。</string>
     <string name="settings_tts_minimax_design_ai_generate">AI 生成</string>
     <string name="settings_tts_minimax_design_ai_generating">生成中…</string>
-    <string name="settings_tts_minimax_design_ai_hint">使用“翻译”中配置的 OpenAI 兼容 Base URL、API Key 和模型，完善当前非空的音色描述；此操作不会创建音色，也不会产生 MiniMax 试听费用。</string>
+    <string name="settings_tts_minimax_design_ai_hint">先写下希望得到的音色，再让 AI 润色。应用会使用翻译设置中的 OpenAI 兼容地址、密钥和模型，为 MiniMax 音色设计整理描述。</string>
     <string name="settings_tts_minimax_design_ai_error">AI 生成失败：%1$s</string>
     <string name="settings_tts_minimax_design_preview_text">试听文本</string>
     <string name="settings_tts_minimax_design_preview_hint">必填，最多 500 字。MiniMax 会对本次试听合成计费。</string>
@@ -517,7 +517,7 @@
     <string name="settings_tts_minimax_error_plan_limit">已达到 MiniMax Token Plan 资源限制，请等待资源额度恢复后重试。</string>
     <string name="settings_tts_minimax_error_unknown">MiniMax 返回错误 %1$d，请检查接口设置或稍后重试。</string>
     <string name="settings_tts_minimax_error_unknown_detail">MiniMax 返回错误 %1$d：%2$s</string>
-    <string name="settings_tts_mimo_hint">使用 MiMo V2.5 Chat Completions API。风格和情绪通过自然语言指令控制。</string>
+    <string name="settings_tts_mimo_hint">MiMo V2.5 通过聊天补全接口合成语音。语气、情绪和朗读方式都可以用自然语言描述。</string>
     <string name="settings_tts_model">TTS 模型</string>
     <string name="settings_tts_api_key">TTS API Key</string>
     <string name="settings_tts_api_key_placeholder">必填；加密保存</string>
@@ -549,7 +549,7 @@
     <string name="settings_tts_endpoint_mimo_token_plan_cn">Token Plan（中国）</string>
     <string name="settings_tts_endpoint_mimo_token_plan_sgp">Token Plan（新加坡）</string>
     <string name="settings_tts_endpoint_mimo_token_plan_eu">Token Plan（欧洲）</string>
-    <string name="settings_tts_mimo_token_plan_restriction">MiMo 官方限制 Token Plan 仅用于编程工具，并禁止非 Coding 应用后端/API 调用。此 TTS 功能应使用按量付费地址，除非 MiMo 已授权你的使用场景。</string>
+    <string name="settings_tts_mimo_token_plan_restriction">MiMo 的 Token Plan 端点限编程工具使用。应用内合成语音请选用按量付费端点，除非 MiMo 已明确授权此用途。</string>
     <string name="settings_tts_endpoint_custom">自定义</string>
     <string name="settings_tts_api_base_url">API Base URL</string>
     <string name="settings_tts_api_base_url_placeholder">https://api.example.com 或完整接口地址</string>
@@ -569,7 +569,7 @@
     <string name="settings_tts_speed_format">语速：%1$.2fx</string>
     <string name="settings_tts_pitch_format">音高：%1$.2fx</string>
     <string name="settings_tts_gain_format">播放增益：%1$d dB</string>
-    <string name="settings_tts_gain_hint">仅增强由本应用播放的联网 TTS 音频（通用 HTTP、火山、MiniMax 和 MiMo）。Android 系统 TTS 不经过应用播放器。增益过高可能产生明显的动态压缩或失真。</string>
+    <string name="settings_tts_gain_hint">增益会改变本应用播放的 HTTP、火山引擎、MiniMax 和 MiMo 在线语音音量。Android 系统语音沿用自身音量。增益过高可能产生失真或明显的压缩感。</string>
     <string name="settings_tts_minimax_pitch_format">音高：%1$d 半音</string>
     <string name="settings_tts_http_base_url">TTS HTTP Base URL</string>
     <string name="settings_tts_http_base_url_placeholder">http://192.168.0.2:2333 或 https://tts.example.com</string>
@@ -587,7 +587,7 @@
     <string name="settings_tts_mimo_style_instruction_placeholder">描述演绎方式、情绪、语速、转场、重音、角色或场景</string>
     <string name="settings_tts_mimo_ai_generate">AI 生成</string>
     <string name="settings_tts_mimo_ai_generating">生成中…</string>
-    <string name="settings_tts_mimo_ai_generate_hint">使用“翻译”中配置的 OpenAI 兼容 Base URL、API Key 和模型，完善当前非空的音色描述。</string>
+    <string name="settings_tts_mimo_ai_generate_hint">先写一段音色描述，再让 AI 润色。它会调用翻译设置里配置的 OpenAI 兼容服务、密钥和模型。</string>
     <string name="settings_tts_mimo_ai_generate_error">AI 生成失败：%1$s</string>
     <string name="settings_tts_mimo_voice_description_required">请先填写音色描述，再使用 AI 生成。</string>
     <string name="settings_tts_mimo_ai_polish">AI 润色</string>
@@ -595,7 +595,7 @@
     <string name="settings_tts_mimo_style_instruction_required">请先填写简略的风格意图，再使用 AI 润色。</string>
     <string name="settings_tts_mimo_style_polish_error">AI 风格润色失败：%1$s</string>
     <string name="settings_tts_mimo_style_help_title">MiMo 风格控制</string>
-    <string name="settings_tts_mimo_style_help">自然语言控制（填写在此输入框）\n此处内容会作为 role=user 发送，不会被朗读。一条指令即可控制多风格转场、复合情绪，以及段落、句子、词或字粒度的演绎。\n\n表演要求较高时可使用导演模式：\n角色：身份、性格底色、外形气质与说话习惯。\n场景：此刻发生的事件、对话对象和情绪位置。\n指导：语速、气息、停顿、重音、共鸣位置、音色质感与情绪起伏。\n\n示例：用轻快上扬的语调向领导报喜，语速稍快，带着查到成绩后压抑不住的激动与小骄傲，声音明亮有活力。\n\n音频标签控制（填写在待合成文本中，不要填在此输入框）\n整体风格标签放在 role=assistant 待合成文本开头，例如：（怅然）这么多年过去了，再走过那条街，心里一下子空了一块。多个标签可放在同一组 ()、（）或 [] 中。待合成文本中间还可插入 [低语]、[叹气]、[哽咽]、[大笑]、[语速加快] 等细粒度音频标签。\n\n常见方向包括开心、悲伤、愤怒、平静、温柔、活泼、严肃、磁性、清亮、沙哑、方言、角色扮演、呼吸、颤抖、哭泣和笑声。唱歌只适用于预置音色模型，必须把（唱歌）放在文本最开头，中文歌词通常效果更好。\n\nAI 润色使用“翻译”中配置的 OpenAI 兼容 Base URL、API Key 和模型。请先输入非空的简略意图；AI 会生成 role=user 使用的自然语言风格指令，不会生成音频标签。</string>
+    <string name="settings_tts_mimo_style_help">朗读指令\n在此处写希望如何朗读。指令以 role=user 发送，只指导表演，不会被念出。\n\n可以先交代人物、听众和情境，再写声音的变化。\n人物——一位即将交班、略感疲倦的车站播音员。\n情境——一位旅客刚找到了走失的孩子。\n读法——开头略慢，念名字前稍停，然后流露出如释重负的语气。\n\n指令可以作用于整段、某句话或单个字词，也可以在一段内切换节奏、混合不同情绪。\n\n音频标签应放在朗读正文（role=assistant）中。整体风格写在开头，局部的[耳语]或[笑]等声音写在要听到的位置。\n多个风格可用圆括号或方括号组合，标签后接实际要朗读的文字。\n\n预置音色还可唱歌，请将唱歌标签放在正文开头。通常中文歌词效果较好。\n\n要使用 AI 润色，请先写一版草稿。翻译设置中的模型会帮你整理成自然语言指令。</string>
     <string name="settings_tts_mimo_sample_source">音色参考</string>
     <string name="settings_tts_mimo_builtin_sample_1">内置男声</string>
     <string name="settings_tts_mimo_builtin_sample_2">内置女声</string>
@@ -639,15 +639,15 @@
     <string name="settings_ocr_group_local_http">本机 HTTP（PC/局域网服务）</string>
     <string name="settings_umi_ocr_url_label">Umi-OCR 接口地址</string>
     <string name="settings_umi_ocr_url_placeholder">http://192.168.0.2:1224/api/ocr</string>
-    <string name="settings_umi_ocr_url_hint">在电脑上运行 Umi-OCR 并开启 HTTP 服务，这里填电脑的局域网 IP。App 会发送 PNG 截图，并要求返回包含 text/score/box 的 dict 结果。</string>
+    <string name="settings_umi_ocr_url_hint">在电脑上启动 Umi-OCR 并开启 HTTP 服务，然后在这里填写电脑的局域网地址。本应用发送 PNG 截图，读取返回的文字、置信度和文本框坐标。</string>
     <string name="settings_luna_ocr_url_label">LunaTranslator OCR 接口地址</string>
     <string name="settings_luna_ocr_url_placeholder">http://192.168.0.2:2333/api/ocr</string>
-    <string name="settings_luna_ocr_url_hint">在电脑上运行 LunaTranslator 并开启 API 服务，这里填电脑的局域网 IP。App 会把 PNG 截图作为 image 字段发送，并读取响应里的 results/text/box。</string>
+    <string name="settings_luna_ocr_url_hint">在电脑上的 LunaTranslator 中开启 API 服务，并填写电脑的局域网地址。本应用通过 image 字段发送 PNG 截图，再从结果中读取文字和文本框坐标。</string>
     <string name="settings_paddle_ai_studio_token">AI Studio Access Token</string>
-    <string name="settings_paddle_ai_studio_description">PP-OCRv6 在线使用 PaddleOCR AI Studio 的异步 OCR 服务。请先在下方页面获取 Access Token，再填入此处。</string>
+    <string name="settings_paddle_ai_studio_description">使用在线 PP-OCRv6 前，请从下方的 PaddleOCR AI Studio 页面取得访问令牌。填入令牌后即可提交图片，等待异步识别结果。</string>
     <string name="settings_paddle_ai_studio_open_page">在外部浏览器打开 PaddleOCR AI Studio</string>
     <string name="settings_external_browser_unavailable">没有可用于打开此链接的浏览器。</string>
-    <string name="settings_ocr_intro">选择 OCR 引擎，决定识别哪种文字：\n• 自动 / 日文 / 韩文 / 中文 / 拉丁：Google ML Kit 端侧（免费；截屏和识别文字不会上传，SDK 可能联网更新并发送性能 / 使用指标）。\"自动\"按谚文 / 假名命中切换识别器；如果你确定原文是某种语言，固定选对应项能略提精度\n• PaddleOCR：端侧多语种识别，复杂排版更稳，首次使用要下载 ~20MB 模型（暂不含韩文字典，韩文请用 ML Kit 或云端）\n• 日漫专用端侧 OCR（约 160 MB；含 encoder / decoder / 分词器共 7 个文件）\n• 百度云 / 腾讯云：云端 OCR，需 API Key 按量计费；展开后可在「识别语种」里切到韩 / 日等小语种作为漏检兜底</string>
+    <string name="settings_ocr_intro">请选择读取屏幕文字的方式。\nML Kit 在设备上运行，自动模式会根据假名或韩文选择文字类型，也可手动选择日文、韩文、中文或拉丁文字。截图和识别文字保留在本地，SDK 可能发送使用情况数据。\nPaddleOCR 适合多语种和复杂版面，需下载约 20 MB 的模型。随附模型没有韩文词典，识别韩文可选 ML Kit 或云端服务。\nManga OCR 在设备上识别日漫，编码器、解码器和分词文件合计约 160 MB。\n百度和腾讯使用你的 API 凭据进行云端识别。如果自动识别漏掉日文、韩文等文字，可自行指定识别语言。</string>
     <string name="settings_baidu_api_key">百度 API Key</string>
     <string name="settings_baidu_secret_key">百度 Secret Key</string>
     <string name="settings_baidu_endpoint_label">接口类型（每个 endpoint 在百度控制台有独立的免费配额）</string>
@@ -667,12 +667,12 @@
     <string name="settings_tencent_endpoint_recognize_agent">Agent 智能</string>
     <string name="settings_tencent_current_format">当前：%1$s %2$s</string>
     <string name="settings_preprocess_upscale">2× 上采样 (提升小字识别率)</string>
-    <string name="settings_preprocess_upscale_help">2× 会先放大截图再送 OCR，端侧小字可能更准。云端 OCR 不建议开启：服务端返回的位置可能按放大后的图片计算，叠回原截图时会有偏差；同时上传图片也会变大。</string>
+    <string name="settings_preprocess_upscale_help">识别前可放大截图，帮助本地引擎读清小字。云端服务可能按放大后的尺寸返回坐标，导致译文在原图上错位。</string>
     <string name="settings_preprocess_upscale_cloud_warning">云端 OCR 不建议开启 2× 上采样，可能导致译文位置偏差。</string>
     <string name="settings_preprocess_invert">颜色反转 (暗底白字时打开)</string>
     <string name="settings_preprocess_binarize">Otsu 二值化 (复杂背景)</string>
     <string name="settings_overlay_style_adaptive">自动适配画面</string>
-    <string name="settings_overlay_style_adaptive_desc">用于紧贴原文的译文块：自动适配配色、背景和字号。使用 PaddleOCR 或日漫 OCR 时，也会对已确认的漫画气泡自动进行形状适配；失败时回退为原有矩形显示。</string>
+    <string name="settings_overlay_style_adaptive_desc">使用 PaddleOCR 或 Manga OCR 时，可根据原图调整译文的颜色、底色和字号。已确认的漫画气泡会按实际形状擦字并排版，其他区域使用矩形文本框。</string>
     <string name="settings_overlay_adaptive_layout_locked">开启后固定为覆盖原文、零偏移、自动换行并关闭避让；关闭后恢复原来的布局设置。</string>
     <string name="settings_overlay_theme_label">译文配色</string>
     <string name="settings_theme_classic_dark">经典深色</string>
@@ -739,7 +739,7 @@
     <string name="settings_translation_block_interaction_label">译文块复制方式</string>
     <string name="settings_translation_block_interaction_copy_button">长按选择复制</string>
     <string name="settings_translation_block_interaction_open_panel">点击块选择复制</string>
-    <string name="settings_translation_block_interaction_vertical_help">竖排译文块不支持直接长按选中复制。需要复制竖排文字时，请使用「点击块选择复制」，在选择文字浮层中复制。</string>
+    <string name="settings_translation_block_interaction_vertical_help">要复制竖排译文，请选择轻点打开面板的模式，再在面板中选择文字。直接长按选字适用于横排文本块。</string>
     <string name="settings_translation_block_interaction_copy_button_hint">长按译文块显示系统选择把手，可自由选择范围后复制；点击仍关闭译文层。</string>
     <string name="settings_translation_block_interaction_open_panel_hint">点击译文块打开浮层，可选择复制部分文字，也可整段复制原文或译文。</string>
     <string name="settings_render_banner_chip">底部横幅</string>
@@ -764,9 +764,9 @@
     <string name="settings_offset_y_format">垂直微调 (Y): %1$d px</string>
     <string name="settings_allow_wrap">允许译文换行（关闭则强制单行）</string>
     <string name="settings_avoid_collision">避免遮挡原文（上下左右碰撞检测）</string>
-    <string name="settings_avoid_collision_hint">碰撞检测开启时：译文不挤进右侧相邻原文 box；换行后高度受下方相邻原文 box 约束，最多行数自动收缩。</string>
+    <string name="settings_avoid_collision_hint">右侧有文字时，译文会在相邻文本框前收住。遇到换行，则会调整高度，给下方一行留出位置。</string>
     <string name="settings_merge_adjacent">合并相邻文字</string>
-    <string name="settings_merge_adjacent_hint">漫画或字幕中的一句话有时会被识别成好几段，导致译文被拆开或互相重叠。开启后，会先合并相邻文字再翻译。</string>
+    <string name="settings_merge_adjacent_hint">字幕或气泡中的一句话有时会被 OCR 拆成数个框。翻译前合并相邻片段，有助于保留完整句意并减少译文重叠。</string>
     <string name="settings_merge_strength_label">合并强度</string>
     <string name="settings_merge_strength_conservative">保守</string>
     <string name="settings_merge_strength_standard">标准</string>
@@ -795,7 +795,7 @@
     <string name="settings_loop_translate_region_only_hint">关闭后仍以报幕区域判断稳定，但会翻译首帧识别到的全部文字。</string>
     <string name="settings_loop_skip_similar_label">跳过相同译文</string>
     <string name="settings_loop_similarity_format">画面相似度阈值：%1$d%%</string>
-    <string name="settings_loop_similarity_hint">数值越高越容易发现小范围变化。完全相同会跳过 OCR 和翻译；相似画面仍会确认 OCR 文字没有变化。</string>
+    <string name="settings_loop_similarity_hint">提高阈值会让检测对细微变化更敏感。画面相同就跳过识别和翻译；画面相近时，会先检查文字是否变了。</string>
     <string name="settings_loop_similarity_resource_saving">更省资源</string>
     <string name="settings_loop_similarity_sensitive">更灵敏</string>
     <string name="settings_search_item_loop_trigger_mode">循环触发方式与文字稳定等待</string>
@@ -820,7 +820,7 @@
     <string name="settings_batch_cumulative_completion_time_label">批次累计完成时间</string>
     <string name="settings_batch_cumulative_completion_time_hint">开启后，翻译日志显示从整批开始到当前条完成的累计时间；关闭时显示单条或单个原生批组耗时。</string>
     <string name="settings_ocr_screenshot_saving_label">保存 OCR 截图</string>
-    <string name="settings_ocr_screenshot_saving_hint">保存 OCR 使用的截图并关联到运行日志；使用日漫 OCR 时还会保存 OCR 四边形、文字擦除蒙版和气泡内部蒙版，供原型验证。每个应用进程最多保存 8 张截图和 4 组三层蒙版。</string>
+    <string name="settings_ocr_screenshot_saving_hint">把 OCR 使用的截图附在诊断日志中。漫画诊断还可保存文字四边形、擦字遮罩和气泡验证遮罩。每个应用进程最多保留 8 张截图和 4 组漫画遮罩。</string>
     <string name="settings_disable_translation_cache_label">禁用翻译缓存</string>
     <string name="settings_disable_translation_cache_hint">性能测试时始终执行真实翻译请求，不读取或写入内存译文缓存。</string>
     <string name="settings_ocr_red_box_mode_label">OCR 红框模式</string>
@@ -833,7 +833,7 @@
     <string name="ocr_debug_translation_label">译文</string>
     <string name="ocr_debug_box_only">OCR 识别框</string>
     <string name="settings_api_timeout_format">API 请求超时: %1$d 秒</string>
-    <string name="settings_api_timeout_hint">作用于所有云端 API：百度 / 腾讯 OCR、OpenAI 兼容翻译、DeepL。流式翻译自动用 2 倍上限。\nPaddleOCR 端侧模型下载不受此限制（用默认 60s）。</string>
+    <string name="settings_api_timeout_hint">设置云端 OCR 和翻译请求的超时时间。流式翻译使用这里设定时间的两倍。\n下载本地 PaddleOCR 模型另用 60 秒超时。</string>
     <string name="settings_custom_color_bg">背景色</string>
     <string name="settings_custom_color_fg">文字色</string>
     <string name="settings_custom_color_border">边框色</string>
@@ -856,7 +856,7 @@
     <string name="paddle_version_v6_full_languages">简体中文、繁体中文、英文、日文、法文、德文、意大利文、西班牙文、葡萄牙文、荷兰文、波兰文、罗马尼亚文、捷克文、瑞典文、挪威文、丹麦文、芬兰文、匈牙利文、土耳其文、越南文、印度尼西亚文、马来文、阿塞拜疆文、南非荷兰文、波斯尼亚文、克罗地亚文、威尔士文、爱沙尼亚文、爱尔兰文、冰岛文、库尔德文、立陶宛文、拉脱维亚文、马耳他文、毛利文、欧西坦文、斯洛伐克文、斯洛文尼亚文、阿尔巴尼亚文、斯瓦希里文、塔加洛文、乌兹别克文、拉丁文、塞尔维亚文（拉丁字母）、加泰罗尼亚文、巴斯克文、加利西亚文、卢森堡文、罗曼什文、克丘亚文</string>
     <string name="settings_paddle_supported_languages_button">查看支持语言（%1$d 种）</string>
     <string name="settings_paddle_supported_languages_title">%1$s 支持的语言</string>
-    <string name="settings_paddle_desc">PaddleOCR 端侧模型。可选 v5 mobile、v6 tiny、v6 small 或 v6 medium。「自动下载」使用 PaddlePaddle 官方 ONNX 仓库；本地导入请选择 det.onnx、rec.onnx 和识别仓库的 inference.yml。</string>
+    <string name="settings_paddle_desc">可选择 PaddleOCR v5 mobile、v6 tiny、v6 small 或 v6 medium。自动下载使用飞桨官方 ONNX 文件；本地导入时请同时选中 det.onnx、rec.onnx 和识别模型的 inference.yml。</string>
     <string name="settings_paddle_btn_processing">处理中…</string>
     <string name="settings_paddle_btn_auto_download">自动下载</string>
     <string name="settings_paddle_btn_local_import">本地导入</string>
@@ -955,7 +955,7 @@
     <string name="settings_ocr_chip_manga_ocr_ja">日漫 OCR</string>
     <string name="ocr_engine_manga_ocr_ja">MANGA_OCR_JA</string>
     <string name="settings_manga_ocr_model_name">manga-ocr 2025 (l0wgear)</string>
-    <string name="settings_manga_ocr_desc">日漫专用端侧 OCR（约 160 MB；含 encoder / decoder / 分词器共 7 个文件）。复用 PaddleOCR DBNet 做检测，请同时下载 PaddleOCR 模型。源 huggingface.co —— 国内必须开代理 / VPN。</string>
+    <string name="settings_manga_ocr_desc">Manga OCR 可在本机识别日漫，模型约 160 MB。文字检测还需要 PaddleOCR 的 DBNet，请一并安装。如果无法访问 huggingface.co，可更换网络或导入已下载的文件。</string>
     <string name="settings_manga_ocr_btn_processing">处理中…</string>
     <string name="settings_manga_ocr_btn_auto_download">自动下载</string>
     <string name="settings_manga_ocr_btn_local_import">本地导入</string>
@@ -1027,9 +1027,9 @@
     <string name="toast_loop_on">自动翻译已开启（每 %1$s 秒一次）</string>
     <string name="toast_loop_on_smart">自动翻译已开启：等待文字稳定 %1$d 毫秒</string>
     <string name="toast_capture_failed">截屏失败：未拿到画面，建议重新启动捕获</string>
-    <string name="toast_shizuku_dry_run_failed">Shizuku 截屏不可用——大概率没通过 ADB 配对。请打开 Shizuku 应用，用 ADB / 无线调试启动，或在主屏切换到 MediaProjection 启动方式。</string>
+    <string name="toast_shizuku_dry_run_failed">Shizuku 未能截取测试画面。请通过 ADB 或无线调试启动后重试，也可以回到首页切换为系统录屏（MediaProjection）。</string>
     <string name="toast_ocr_failed_format">OCR 失败 [%1$s]：%2$s</string>
-    <string name="toast_ocr_unreliable_result">OCR 置信度过低，未识别到有效文字。请调整截取区域；若截屏空白、黑屏或模糊，请检查是否开启了屏幕共享防护。</string>
+    <string name="toast_ocr_unreliable_result">这次识别没有得到可靠的文字，请调整选区。如果截图是空白、黑屏或模糊画面，请检查当前应用是否启用了防截屏保护。</string>
     <!-- 悬浮球弧形菜单（长按弹出） -->
     <string name="menu_loop_translate">自动翻译</string>
     <string name="toast_skill_switched_loop">已切换到循环翻译，点击悬浮球开始</string>
@@ -1102,7 +1102,7 @@
     <!-- OCR 语种参数（百度 language_type / 腾讯 LanguageType） -->
     <string name="settings_baidu_lang_label">识别语种 (language_type)</string>
     <string name="settings_tencent_lang_label">识别语种 (LanguageType)</string>
-    <string name="settings_baidu_lang_loc_warning">「网络图片」端点不读取 language_type（永远按中英混合识别）；要识别韩文 / 日文等小语种请切到「标准版」/「高精度版」/「含位置版」/「高精度+位置」。</string>
+    <string name="settings_baidu_lang_loc_warning">百度网络图片接口固定识别中英文，会忽略 language_type。如需识别日文、韩文等，请改用通用标准或高精度接口，两者都可选择是否返回位置。</string>
     <string name="settings_tencent_lang_accurate_warning">「高精度版」只支持 中文 / 自动；其他选项会自动降级为「自动」。</string>
     <string name="ocr_lang_auto_detect">自动识别</string>
     <string name="ocr_lang_chn_eng">中英文</string>
@@ -1114,9 +1114,9 @@
     <!-- 源语言切换时联动 OCR：当前引擎不支持新源语言时弹出 -->
     <string name="ocr_lang_issue_title">OCR 引擎可能识别不准</string>
     <string name="ocr_lang_issue_msg">源语言为 \"%1$s\"，当前 OCR 引擎可能识别不准。\n建议切换到「%2$s」。</string>
-    <string name="ocr_lang_issue_msg_tune">源语言为 \"%1$s\"，当前的「%2$s」识别语种是「%3$s」，可能识别不准。\n建议改为「%4$s」，点\"应用\"自动调整（不会换引擎）。</string>
-    <string name="ocr_lang_issue_msg_source_tune">「%1$s」识别语种是「%2$s」，但源语言为 \"%3$s\"。\n建议把源语言改为「%4$s」匹配。点\"应用\"自动调整。</string>
-    <string name="ocr_lang_issue_msg_keys_missing">识别 \"%1$s\" 推荐用「%2$s」（云端 OCR）。还没填对应 API Key，去 OCR 设置里填一下。</string>
+    <string name="ocr_lang_issue_msg_tune">要识别 %1$s，当前 %2$s 引擎却设置为 %3$s。\n点“应用”将识别语言调整为 %4$s，继续使用当前引擎。</string>
+    <string name="ocr_lang_issue_msg_source_tune">%1$s 的识别语言为 %2$s，当前原文语言为 %3$s。\n点“应用”将原文语言改为 %4$s。</string>
+    <string name="ocr_lang_issue_msg_keys_missing">建议使用 %2$s 识别 %1$s。切换前，请先在 OCR 设置中填写该服务的 API 凭据。</string>
     <string name="ocr_lang_issue_btn_apply">应用</string>
     <string name="ocr_lang_issue_btn_setup">去设置</string>
     <string name="ocr_lang_issue_btn_keep">保持不变</string>
@@ -1127,7 +1127,7 @@
     <string name="update_dialog_title_uptodate">已是最新版本</string>
     <string name="update_dialog_title_failed">检查失败</string>
     <string name="update_dialog_versions_format">当前 %1$s → 最新 %2$s</string>
-    <string name="update_dialog_failed_format">%1$s\n\n国内访问 api.github.com 可能不稳定，可以点下方按钮手动打开 Release 页。</string>
+    <string name="update_dialog_failed_format">%1$s\n\n如果当前网络无法连接 api.github.com，可点下方按钮直接打开版本发布页。</string>
     <string name="update_dialog_btn_download">下载</string>
     <string name="update_dialog_btn_later">稍后</string>
     <string name="update_dialog_btn_skip">跳过此版本</string>
@@ -1148,7 +1148,7 @@
     <string name="region_picker_btn_cancel">取消</string>
     <string name="region_picker_btn_redo">重画</string>
     <!-- 默认 Prompt -->
-    <string name="default_prompt">你是一名专业的译者，把下面的{source}原文翻译成{target}。要求：\n1. 保留人名、地名等专有名词；\n2. 自然流畅，避免直译腔；\n3. 只输出译文，不加解释、不加引号。\n原文：\n</string>
+    <string name="default_prompt">请将接下来的文字从 {source} 译为 {target}。\n人物、地点等专有名称应前后一致。\n结合语境选用自然流畅的表达。\n仅返回译文，省略说明和包围整段的引号。\n待译原文\n</string>
     <!-- 引擎抛出的异常 message（最终落到 toast / 译文 [!] 标记 / 日志页） -->
     <string name="err_openai_no_api_key">API Key 未配置</string>
     <string name="err_openai_parse_failed_format">解析响应失败: %1$s</string>
@@ -1171,7 +1171,7 @@
     <string name="err_paddle_all_mirrors_failed_format">%1$s 所有镜像都失败: %2$s</string>
     <string name="err_paddle_rename_failed_format">rename %1$s → %2$s 失败</string>
     <string name="err_manga_ocr_not_ready">日漫 OCR 模型未就位，请在设置里点「下载 Manga OCR 模型」。</string>
-    <string name="err_manga_ocr_all_mirrors_failed_format">%1$s 下载失败: %2$s。huggingface.co 当前不可达，请检查代理 / VPN，或使用「从手机文件导入」兜底。</string>
+    <string name="err_manga_ocr_all_mirrors_failed_format">%1$s 下载失败（%2$s）。请检查能否访问 huggingface.co。必要时可使用代理或 VPN，也可以从设备导入模型文件。</string>
     <string name="err_manga_ocr_rename_failed_format">rename %1$s → %2$s 失败</string>
     <!-- 端侧 LLM 翻译 -->
     <string name="err_llm_not_ready">%1$s 模型未就位，请在设置 → 端侧 LLM 翻译里点「下载模型」。</string>
@@ -1179,7 +1179,7 @@
     <string name="err_llm_all_mirrors_failed_format">%1$s 所有镜像都失败: %2$s</string>
     <string name="err_llm_rename_failed_format">rename %1$s → %2$s 失败</string>
     <string name="llm_section_title">端侧 LLM 翻译</string>
-    <string name="llm_section_hint">本地跑 Hy-MT2 / Sakura，无需联网。需要 Android 13+ 且 ≥ 8 GB 内存。模型按需下载，建议 Wi-Fi。</string>
+    <string name="llm_section_hint">Hy-MT2 和 Sakura 在设备上运行，需要 Android 13 或更高版本及至少 8 GB 内存。建议连接 Wi-Fi 后下载模型。</string>
     <string name="llm_download_button">下载模型</string>
     <string name="llm_delete_button">删除</string>
     <!-- 三处离线模型删除按钮共用的二次确认对话框 -->
@@ -1209,8 +1209,8 @@
     <string name="sakura_fallback_dialog_issue_source">当前源语言是「%1$s」。Sakura 仅支持日文源语言，并固定输出简体中文。</string>
     <string name="sakura_fallback_dialog_issue_target">当前目标语言是「%1$s」。Sakura 固定输出简体中文，不支持这个目标语言。</string>
     <string name="sakura_fallback_dialog_issue_pair">当前语言方向是「%1$s」→「%2$s」。Sakura 仅支持日文→简体中文。</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\n这个设置实际翻译时会自动降级到 OpenAI 兼容 LLM，不会调用 Sakura。\n\n降级配置已存在。保存前可以点「测试连接」确认云端 LLM 可用。</string>
-    <string name="sakura_fallback_dialog_message_missing">%1$s\n\n降级配置还不完整，缺少：%2$s。请先配置 OpenAI 兼容 LLM，或改成 Sakura 支持的日文→简体中文。</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\n其他语言组合将交给已配置的 OpenAI 兼容翻译服务。\n\n保存前可以先测试连接。</string>
+    <string name="sakura_fallback_dialog_message_missing">%1$s\n\n备用翻译服务还缺少 %2$s。请补全 OpenAI 兼容服务的设置，或选择 Sakura 支持的语言组合。</string>
     <string name="sakura_fallback_dialog_use_fallback">继续降级</string>
     <string name="sakura_fallback_dialog_configure_fallback">配置云端 LLM</string>
     <string name="sakura_fallback_dialog_set_japanese">改源语言为日语</string>
@@ -1231,12 +1231,12 @@
     <string name="settings_manga_crop_padding_label">Manga 识别裁剪留白（px）：%1$d</string>
     <string name="settings_dbnet_restore_defaults">恢复默认</string>
     <string name="settings_dbnet_restore_defaults_confirm_title">恢复 OCR 高级设置默认值？</string>
-    <string name="settings_dbnet_restore_defaults_confirm_message">这会重置当前 OCR 引擎的 DBNet 阈值、外扩比例、气泡聚类间距和 Manga 裁剪留白，下次截屏开始生效。</string>
-    <string name="settings_dbnet_prob_desc">PaddleOCR 官方称为 `thresh`：输出概率图中高于该分数的像素会被视为文字像素。调低能保留更淡、更小的笔画；过低会把背景噪声也变成检测框。</string>
-    <string name="settings_dbnet_score_desc">PaddleOCR 官方称为 `box_thresh`：候选框内部像素的平均得分高于该值才会保留为文字区域。调低能保留弱响应文字；过低会保留误检框。</string>
-    <string name="settings_dbnet_unclip_desc">PaddleOCR 官方称为 `unclip_ratio`：Vatti clipping 步骤用于外扩文字区域的比例。调大能给识别裁剪留更多边距；过大可能吞进邻近文字。</string>
-    <string name="settings_dbnet_gap_desc">这是本应用的漫画聚类参数，不是 PaddleOCR 官方参数：聚类前把相邻 DBNet 框按这个像素值外扩。调大能更激进合并相邻竖排列；过大可能把独立气泡合在一起。</string>
-    <string name="settings_manga_crop_padding_desc">只给 Manga OCR 的识别裁剪增加四周留白，不扩大红框或译文布局框。DBNet 外扩已经足够时保持 0；发生首尾字符被裁切时再逐步增加。</string>
+    <string name="settings_dbnet_restore_defaults_confirm_message">要恢复当前 OCR 引擎的检测阈值、扩张比例、气泡分组间距和漫画裁切留白吗？下次截屏时将使用默认值。</string>
+    <string name="settings_dbnet_prob_desc">DBNet 的 thresh 决定哪些像素会被当作文字。调低可保留较淡的笔画，过低则可能把背景杂点也框出来。</string>
+    <string name="settings_dbnet_score_desc">box_thresh 是保留候选框所需的框内平均置信度。调低可留下较模糊的文字区域，也可能增加误检框。</string>
+    <string name="settings_dbnet_unclip_desc">unclip_ratio 控制识别前文字轮廓向外扩展的幅度。适量留白能保住边缘笔画，过大会带入相邻文字。</string>
+    <string name="settings_dbnet_gap_desc">漫画分组时，本应用会按此像素数扩展 DBNet 框，再判断它们是否属于同一气泡。增大后较易合并相邻竖栏，过大可能合并两个气泡。</string>
+    <string name="settings_manga_crop_padding_desc">如果裁切边缘的字缺笔画，可增大 Manga OCR 识别图的留白。检测框和译文布局仍使用原有范围。</string>
     <string name="settings_engine_local_sakura">Sakura（日→简中）</string>
     <string name="settings_engine_local_hymt2">Hy-MT2</string>
     <string name="settings_translator_group_on_device">端侧翻译</string>
@@ -1363,12 +1363,12 @@
     <string name="menu_next_page">下一组</string>
     <string name="floating_tour_progress">悬浮球漫游 %1$d / %2$d</string>
     <string name="floating_tour_main_title">请长按蓝色悬浮球</string>
-    <string name="floating_tour_main_body">请按住高亮悬浮球约 1 秒，直到弧形菜单弹出。不是单击；只有真实长按成功后，引导才会继续。完成引导后，单击执行%1$s，拖动可移动位置。</string>
+    <string name="floating_tour_main_body">按住高亮的悬浮按钮约一秒，菜单打开后导览便会继续。轻点会执行“%1$s”，拖动则可移动按钮。</string>
     <string name="floating_tour_hold_cue">按住 1 秒</string>
     <string name="floating_tour_skip">跳过引导</string>
     <string name="floating_tour_skip_confirm_progress">悬浮球漫游</string>
     <string name="floating_tour_skip_confirm_title">确认跳过本次引导？</string>
-    <string name="floating_tour_skip_confirm_body">跳过后将关闭悬浮球漫游。需要重新运行时，请在首页「截屏服务」卡片中点击「帮助」并完成初始化引导；如果截屏服务未运行，漫游会在下次启用服务时开始。</string>
+    <string name="floating_tour_skip_confirm_body">要退出悬浮按钮导览吗？以后可从首页截屏服务卡片打开“帮助”，再走完设置向导。若截屏服务已关闭，下次开启时会开始导览。</string>
     <string name="floating_tour_continue">继续引导</string>
     <string name="floating_tour_confirm_skip">确认跳过</string>
     <string name="floating_tour_next">下一项</string>
@@ -1376,7 +1376,7 @@
     <string name="floating_tour_done">完成</string>
     <string name="floating_tour_complete_progress">悬浮球漫游完成</string>
     <string name="floating_tour_complete_title">全部认识完啦！</string>
-    <string name="floating_tour_complete_body">你已经认识了所有悬浮球功能。之后长按主悬浮球即可再次打开菜单；「下一组」用于菜单翻页，并会在最后一组循环回到第一组。</string>
+    <string name="floating_tour_complete_body">所有操作都已介绍完毕。长按主按钮可再次打开菜单；翻页按钮可逐组浏览，在末页轻点会回到第一组。</string>
     <string name="floating_tour_start_using">开始使用</string>
     <string name="floating_tour_loop_body">选择自动翻译模式后，点按悬浮按钮即可开始或停止。</string>
     <string name="floating_tour_region_body">不离开当前应用，直接重新选择截屏区域。</string>
@@ -1407,7 +1407,7 @@
     <string name="settings_input_translation_permission">需要无障碍权限。仅在点击操作球时读取并替换输入内容，不会读取密码框。</string>
     <string name="settings_search_item_input_translation">输入翻译 / 双击功能</string>
     <string name="input_translation_guide_progress">输入翻译</string>
-    <string name="input_translation_guide_body">在输入翻译模式下：\n单击：翻译当前输入框内的文字。\n双击：执行%1$s。\n可在设置中修改双击功能。</string>
+    <string name="input_translation_guide_body">选择输入翻译后，先点进想翻译的输入框。\n轻点悬浮按钮即可翻译框中内容。\n双击会执行“%1$s”。\n双击操作可随时在设置中更改。</string>
     <string name="input_translation_guide_done">知道了</string>
     <string name="input_translation_translating">正在翻译输入内容…</string>
     <string name="input_translation_cancelled">已取消输入翻译</string>
@@ -1439,11 +1439,11 @@
     <string name="settings_word_select_precise_adjust">精确调整（翻译前可微调选框）</string>
     <string name="settings_word_select_precise_adjust_help">开启后，画框结束进入调整阶段，可拖动 8 个把手微调后再点翻译。关闭后松手即翻译，不进入调整阶段。</string>
     <string name="settings_word_select_card_mode">弹出翻译卡片</string>
-    <string name="settings_word_select_card_mode_help">开启后，翻译结果以浮动卡片展示。关闭后，走全屏叠加显示管线，译文叠加在原文位置，同时将选框设为截图区域。</string>
+    <string name="settings_word_select_card_mode_help">开启后，结果会显示在悬浮卡片中。关闭卡片模式时，选区会成为当前截屏区域，译文直接显示在原文位置。</string>
     <string name="settings_word_select_remember_region">记住上次的选框位置</string>
     <string name="settings_word_select_remember_region_help">打开划词选框时自动预填上次的选区，可随时重画新区域。</string>
     <string name="settings_floating_window_auto_hide">遮挡时自动隐藏悬浮窗</string>
-    <string name="settings_floating_window_auto_hide_help">开启后，截图区域被悬浮窗遮挡时会临时隐藏，截图完成后自动恢复。显示和隐藏悬浮窗可能会产生闪烁，如感到不适，请保持关闭。</string>
+    <string name="settings_floating_window_auto_hide_help">悬浮窗遮住截屏区域时，先隐藏再截屏，随后恢复显示。这个切换可能会短暂闪烁。</string>
     <string name="settings_search_item_word_select_precise">精确调整 / 松手翻译</string>
     <string name="settings_search_item_word_select_card_mode">划词卡片 / 叠加模式</string>
     <string name="settings_search_item_word_select_remember">记住划词选框</string>
@@ -1528,7 +1528,7 @@
     <string name="settings_arc_menu_item_other_modes">全屏翻译 / 划词翻译</string>
     <string name="settings_arc_menu_drag_handle">拖动</string>
     <string name="settings_section_translation_presets">系统预设方案</string>
-    <string name="settings_translation_preset_desc">预设会应用 OCR 引擎、翻译引擎、语言方向、TTS 开关与提供方、译文样式和相关调优；不会保存或覆盖 API Key、Secret、Token。</string>
+    <string name="settings_translation_preset_desc">预设可保存 OCR 引擎、翻译服务、语言方向、语音服务的启用状态与提供商，以及显示样式等设置。API 密钥和令牌不会写入预设。</string>
     <string name="settings_translation_preset_builtin_manga">日漫离线翻译（日→中）</string>
     <string name="settings_translation_preset_apply">应用</string>
     <string name="settings_translation_preset_applied_button">已应用</string>
@@ -1542,7 +1542,7 @@
     <string name="settings_translation_preset_missing_models_format">缺少必要模型：%1$s。请先下载或导入这些模型，才能应用该预设。</string>
     <string name="settings_translation_preset_local_llm_unsupported">当前设备不支持端侧 LLM</string>
     <string name="settings_translation_preset_android_unsupported_title">当前系统版本不支持</string>
-    <string name="settings_translation_preset_android_unsupported_message">此预设包含仅支持 Android 13 及以上版本的本地模型。\n当前设备：Android %1$s\n\n请考虑使用其他可用的翻译引擎或 OCR 引擎。</string>
+    <string name="settings_translation_preset_android_unsupported_message">预设中的本地模型需要 Android 13 或更高版本。\n此设备运行 Android %1$s。\n\n请选择当前设备支持的 OCR 或翻译引擎。</string>
     <string name="settings_translation_preset_android_unsupported_confirm">知道了</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>
@@ -1575,12 +1575,12 @@
     <string name="settings_translation_preset_import_confirm_message">将导入 %1$d 个预设。按名称覆盖的现有预设：%2$s</string>
     <string name="settings_translation_preset_import_none">无</string>
     <string name="settings_translation_preset_imported_format">已导入 %1$d 个预设，覆盖 %2$d 个。</string>
-    <string name="settings_bundle_exported_format">已导出可迁移设置、%1$d 个自定义预设、%2$d 个字体和 %3$d 条术语；不包含凭据、私有连接地址、明文主机白名单和设备几何信息。</string>
+    <string name="settings_bundle_exported_format">已导出 %1$d 个预设、%2$d 个字体和 %3$d 个术语。导出包不含 API 密钥、私有服务器地址、允许访问的主机和屏幕布局位置。</string>
     <string name="settings_bundle_export_failed_format">设置导出失败：%1$s</string>
     <string name="settings_bundle_import_failed_format">设置导入失败：%1$s</string>
     <string name="settings_bundle_import_confirm_title">导入这些设置？</string>
-    <string name="settings_bundle_import_confirm_message">将导入 %1$d 个预设；按名称覆盖的现有预设：%2$s。字体：%3$d 个，术语：%4$d 条，不兼容而跳过的设置字段：%5$d 个。当前设备的 %6$d 个凭据、私有连接、运行时及几何字段会保留。</string>
-    <string name="settings_bundle_imported_format">已导入设置、%1$d 个预设、%3$d 个字体和 %4$d 条术语，覆盖 %2$d 个预设，跳过 %5$d 个不兼容设置字段。</string>
+    <string name="settings_bundle_import_confirm_message">将导入 %1$d 个预设、%3$d 个字体和 %4$d 个术语。同名预设会被替换：%2$s。将跳过 %5$d 个不兼容字段，保留 %6$d 个受保护字段，包括密钥、私有连接、运行状态和本机布局位置。</string>
+    <string name="settings_bundle_imported_format">已导入 %1$d 个预设（其中 %2$d 个替换了旧预设）、%3$d 个字体和 %4$d 个术语。已跳过 %5$d 个不兼容字段。</string>
     <string name="preset_quick_title">切换预设</string>
     <string name="preset_quick_summary_format">OCR：%1$s\n翻译：%2$s\n语言：%3$s → %4$s\nTTS：%5$s</string>
     <string name="preset_quick_applied_format">已应用预设：%1$s</string>
@@ -1588,7 +1588,7 @@
     <string name="language_quick_updated_format">语言：%1$s → %2$s</string>
     <!-- 设置：词典 Prompt -->
     <string name="settings_dictionary_prompt_title">词典 Prompt（划词翻译，适用于 OpenAI / Anthropic 兼容引擎）</string>
-    <string name="settings_dictionary_prompt_desc">选中区域看起来像单词或固定短语时，使用此 Prompt 请求读音、词性、释义、难点和例句的结构化结果；结果无法解析时，划词翻译会回退为普通翻译。</string>
+    <string name="settings_dictionary_prompt_desc">选中的文字为单词或固定短语时，会请服务返回词典条目，包括读音、按词性划分的释义、用法和例句。若无法解析词条，选词模式会显示普通译文。</string>
     <string name="settings_dictionary_prompt_reset">恢复默认</string>
     <string name="settings_prompt_reset_confirm_title">恢复默认翻译 Prompt？</string>
     <string name="settings_dictionary_prompt_reset_confirm_title">恢复默认词典 Prompt？</string>
@@ -1603,7 +1603,7 @@
     <string name="settings_capture_content_orientation_portrait">纵向画面</string>
     <string name="settings_capture_content_orientation_summary">用于画面方向与设备方向不一致的场景。</string>
     <string name="settings_orient_auto_detect_title">自动判别排版方向</string>
-    <string name="settings_orient_auto_detect_summary">这个功能主要用于横排以外文字的增强，例如竖排文字增强。它会根据 OCR 文字框判断排版方向，必要时自动用更合适的引擎重新识别。如不需要，关闭此功能即可提升翻译速度。</string>
+    <string name="settings_orient_auto_detect_summary">应用会根据识别框的形状判断阅读方向，必要时重新识别竖排或旋转文字。若内容始终横排，关闭此项可缩短处理时间。</string>
     <string name="settings_orient_manual_label">手动锁定方向</string>
     <string name="settings_orient_manual_auto">自动</string>
     <string name="settings_orient_horizontal_ltr">横排</string>
@@ -1611,9 +1611,9 @@
     <string name="settings_orient_stacked">纵向堆叠（logo）</string>
     <string name="settings_orient_manual_active_hint">已手动锁定方向，自动判别已被跳过。</string>
     <!-- 默认词典 Prompt -->
-    <string name="default_dictionary_prompt">你是一名{source}→{target}的双语词典助手。请把用户输入当作一个单词或固定短语来处理，**只输出**下面格式的 JSON，不要加 markdown、代码块、解释。\n{\n  \"lemma\": \"{source}原形；无则空串\",\n  \"phonetic\": \"音标或读音（{source}; 无则空串）\",\n  \"senses\": [\n    {\n      \"pos\": \"词性缩写，如 n./v./adj.\",\n      \"definitions\": [\"只属于该词性的{target}释义\"],\n      \"form_note\": \"用{target}说明与原形的关系，如 display 的过去式和过去分词；无则空串\"\n    }\n  ],\n  \"inflections\": [\"词形标签: {source}词形，如过去式、过去分词、复数、比较级或适用的变位；无则空数组\"],\n  \"synonyms\": [\"{source}常用同义词或近义词；无则空数组\"],\n  \"difficulty_notes\": [\"用{target}解释生僻含义、专业领域、缩写全称、文化背景或易混淆用法；普通词为空数组\"],\n  \"examples\": [\n    { \"src\": \"{source}例句\", \"dst\": \"{target}译文\" }\n  ]\n}\n要求：\n1. 必须是合法 JSON，键名与上面完全一致；每条释义必须放在对应词性的 senses 项内；\n2. 没有信息的字段用空串或空数组占位；\n3. 词形变化最多 6 项、同义词最多 5 项、例句最多 2 条；\n4. 生僻词、专业名词、缩写、文化专名或易混淆用法必须给出难点解释，最多 3 条，不要重复释义；普通词用空数组；\n5. 不要把整段当句子翻译，只做词典查询。\n</string>
+    <string name="default_dictionary_prompt">把输入当作一个{source}词或固定短语，为阅读{target}的用户编写词条。\n只返回一个 JSON 对象。字段名和类型按下方示例，不要加 Markdown、开场白或整句翻译。\n如能确定，请填写词典原形和读音。每个义项使用常见的词性缩写。\n用{target}写释义，并按各自的词性归入相应义项。\n如果输入是变形，在 form_note 中用{target}说明它和原形的关系。\n无法确定的单个值使用空字符串，没有适用项目的列表使用空数组。\n最多列出六个变形、五个近义词和两组双语例句。\n生僻义、专业术语、缩写、文化背景或易混用法可写最多三条难点说明；普通词的难点列表留空。\n\n{\n  \"lemma\": \"{source}词典原形\",\n  \"phonetic\": \"{source}词头的读音\",\n  \"senses\": [\n    {\"pos\": \"词性缩写\", \"definitions\": [\"这个词性的释义\"], \"form_note\": \"与原形的关系\"}\n  ],\n  \"inflections\": [\"变形名称和{source}词形\"],\n  \"synonyms\": [\"{source}同义词或近义词\"],\n  \"difficulty_notes\": [\"用{target}写的简短背景说明\"],\n  \"examples\": [\n    {\"src\": \"{source}例句\", \"dst\": \"对应的{target}译句\"}\n  ]\n}\n\n请用本次查词的内容替换示例值。难点说明应补充释义中没有的信息。\n</string>
     <string name="settings_orientation_model_name">ONNX 方向模型包</string>
-    <string name="settings_orientation_model_desc">可选的 PaddleOCR 方向模型包（约 7.5 MB）：整图 0/90/180/270 分类 + 文本行 0/180 分类。安装后可在 OCR 前路由竖向画面，也能对倒置横排文本重跑一次并把框映射回原图。</string>
+    <string name="settings_orientation_model_desc">可选的 PaddleOCR 方向模型约 7.5 MB，可判断整图的 0°、90°、180°、270° 方向以及单行的 0°、180° 方向。遇到倒置横排文字，可重新识别一次并把结果映射回屏幕。</string>
     <string name="settings_orientation_model_status_ready_format">方向模型已就绪 (%1$d KB)</string>
     <string name="settings_orientation_model_status_missing_hint">方向模型包不完整（OCR 后几何兜底仍可用）</string>
     <string name="settings_orientation_model_status_checking">检查中...</string>
@@ -1641,7 +1641,7 @@
     <string name="settings_translation_output_rtl">从右到左</string>
     <string name="settings_glossary_enabled">译名一致性</string>
     <string name="settings_glossary_enabled_summary">LLM 翻译时使用全局及按应用保存的人名与术语</string>
-    <string name="settings_translation_context_unsupported">当前翻译引擎无法接收应用名称或术语上下文；这些功能目前仅支持 OpenAI 兼容和端侧 LLM 翻译。</string>
+    <string name="settings_translation_context_unsupported">此引擎无法接收应用名称或术语上下文。要使用这些信息，请选择 OpenAI 兼容服务或本地语言模型。</string>
     <string name="settings_foreground_app_detection">应用识别方式</string>
     <string name="settings_foreground_app_auto">自动</string>
     <string name="settings_foreground_app_accessibility">无障碍</string>
@@ -1664,7 +1664,7 @@
     <string name="dictionary_mode_online">在线</string>
     <string name="dictionary_mode_offline_summary">只查询已安装的离线词典；没有命中时直接显示未找到。</string>
     <string name="dictionary_mode_online_summary">只使用当前云端 LLM 查询；不会读取离线词典。</string>
-    <string name="dictionary_online_unavailable">当前翻译服务只能使用离线词典。在线查询需要 OpenAI 或 Anthropic 兼容的云端 LLM。</string>
+    <string name="dictionary_online_unavailable">在线查词需要 OpenAI / Anthropic 兼容服务。使用当前提供商时，请改用已安装的本地词典。</string>
     <string name="dictionary_offline_packs">离线词典</string>
     <string name="dictionary_pack_checking">正在检查词典包…</string>
     <string name="dictionary_pack_installed">已安装</string>
@@ -1685,11 +1685,11 @@
     <string name="settings_llm_encode_text_base64">将 {text} 转为 Base64</string>
     <string name="settings_llm_encode_text_base64_hint">仅改变发送给 LLM 的内容；OCR 原文和界面显示保持不变。与 Unicode 转义互斥。</string>
     <string name="settings_llm_encode_text_unicode">将 {text} 转为 Unicode 转义</string>
-    <string name="settings_llm_encode_text_unicode_hint">将每个 UTF-16 字符转为 \\uXXXX，仅用于发送；OCR 原文和界面显示保持不变。与 Base64 互斥。</string>
+    <string name="settings_llm_encode_text_unicode_hint">以 \\uXXXX 的形式向模型发送每个 UTF-16 单元。识别结果和屏幕文字保持原样。每次请求只能使用 Unicode 转义或 Base64 中的一种。</string>
     <string name="settings_openai_system_suffix">系统提示词后缀</string>
     <string name="settings_openai_system_suffix_hint">追加在主提示词之后；服务端要求严格提示词时可留空。</string>
     <string name="settings_thinking_parameter_format">思考参数格式</string>
-    <string name="settings_thinking_parameter_format_hint">只改变思考字段的写法，不会切换 API 地址或请求协议。自动模式只识别官方地址；未知兼容服务不会追加思考字段。</string>
+    <string name="settings_thinking_parameter_format_hint">选择请求中推理字段的写法。自动模式只识别官方端点，遇到其他兼容服务会省略推理字段，API 协议保持不变。</string>
     <string name="settings_thinking_format_auto">自动识别</string>
     <string name="settings_thinking_format_openai_chat">OpenAI Chat Completions</string>
     <string name="settings_thinking_format_openai_responses">OpenAI Responses 字段</string>
@@ -1699,7 +1699,7 @@
     <string name="settings_thinking_format_custom_json">自定义 JSON</string>
     <string name="settings_thinking_custom_enabled_json">开启时附加字段</string>
     <string name="settings_thinking_custom_disabled_json">关闭时附加字段</string>
-    <string name="settings_thinking_custom_json_hint">填写请求体根级 JSON 对象；可用 {effort} 代入所选强度。不能覆盖 model、messages、stream 等核心字段。</string>
+    <string name="settings_thinking_custom_json_hint">请输入 JSON 对象，其中的字段将加到请求顶层。用 {effort} 引用所选推理强度。model、messages、stream 等核心字段不能覆盖。</string>
     <string name="settings_openai_temperature_format">Temperature：%1$.1f</string>
     <string name="settings_openai_top_p">发送 top_p</string>
     <string name="settings_openai_top_p_format">top_p：%1$.1f</string>
@@ -1707,21 +1707,21 @@
     <string name="settings_openai_max_tokens_hint">留空时由服务端决定。</string>
     <string name="settings_openai_request_options_reset">恢复兼容请求默认值</string>
     <string name="settings_openai_request_options_reset_confirm_title">恢复兼容请求默认值？</string>
-    <string name="settings_openai_request_options_reset_confirm_message">这会把文本转码、随翻译发送画面、图片清晰度、思考模式、推理强度、思考参数格式、自定义字段、用户消息模板、系统提示词后缀、temperature、top_p 和 max_tokens 恢复为兼容请求默认值。</string>
+    <string name="settings_openai_request_options_reset_confirm_message">要恢复兼容请求的默认设置吗？会重置文字编码、截图及精细度、推理模式和强度、参数格式与自定义字段、用户消息模板、系统提示后缀，以及 temperature、top_p 和 max_tokens。</string>
     <string name="glossary_title">翻译库</string>
     <string name="translation_library_help">翻译库使用说明</string>
     <string name="translation_library_help_title">翻译库使用说明</string>
     <string name="translation_library_help_terms_title">术语：统一角色名和专有名词</string>
-    <string name="translation_library_help_terms_body">术语适合保存角色名、地名、组织名、物品名等固定说法。\n\n例如，把“セイバー”保存为“阿尔托莉雅”。以后原文中再次出现这个词时，应用会尽量使用你指定的译名。\n\n术语可以设为所有游戏通用，也可以只对某个游戏生效。游戏专用术语和全局术语同时匹配时，优先使用游戏专用术语。部分翻译方式暂时无法使用术语；遇到术语没有生效时，可以检查当前使用的翻译引擎。</string>
+    <string name="translation_library_help_terms_body">可为人名或术语保存固定译法，例如让游戏角色在不同场景中始终使用同一个名字。\n\n可指定只在一个应用使用，也可设为全局术语。\n\n若要在翻译中使用术语，所选引擎需支持术语上下文。</string>
     <string name="translation_library_help_memory_title">翻译记忆：记住你改过的整句话</string>
-    <string name="translation_library_help_memory_body">翻译记忆适合保存完整句子或一整块对话。\n\n当相同或非常相似的原文再次出现时，应用会直接使用你修改后的译文，不再重新翻译。因此，常见台词、人物语气和固定表达会越来越稳定。\n\n识别到当前应用时，翻译记忆按应用保存；未识别到时，保存为全局记忆。翻译时优先使用当前应用的记忆，再查找全局记忆。</string>
+    <string name="translation_library_help_memory_body">在结果卡片中保存校对后的译文，以后遇到相同或相近的段落时可以沿用。\n\n在翻译记忆列表中可查找、编辑或删除已有修正。\n\n能识别当前应用时，修正会存入该应用的记忆；无法识别时则存入全局记忆。查找译文时，先查当前应用，再查全局。</string>
     <string name="translation_library_help_priority_title">优先顺序</string>
-    <string name="translation_library_help_priority_body">应用会先检查原文保留；精确命中的文本会留在画面中，不进入涂抹和翻译。\n\n剩余文本先查找翻译记忆；没有命中时，再查找术语并正常翻译。\n\n拟声词字效需要保留 → 添加到原文保留\n整句话改错了 → 保存到翻译记忆\n角色名或固定词翻错了 → 添加到术语</string>
+    <string name="translation_library_help_priority_body">整块文字与保留原文条目完全匹配时，会留在图中，跳过擦除和翻译。\n\n其余文字先查翻译记忆。若没有命中，再带上适用的术语进行翻译。\n\n要留下画面中的拟声字，请添加保留原文条目。\n要复用校对过的一整句，请存入翻译记忆。\n要统一人名或固定说法，请添加术语。</string>
     <string name="translation_library_help_add_title">如何添加</string>
-    <string name="translation_library_help_add_body">长按已经显示的译文，选择“校对译文”。你可以修改识别出的原文和最终译文，保存到翻译记忆，也可以把其中的固定词语添加到当前游戏术语或全局术语。\n\n保存后会立即更新当前显示的译文，并在以后翻译时使用。</string>
+    <string name="translation_library_help_add_body">长按屏幕上的译文，打开校对功能。可以修正识别原文和译文，将句子存入翻译记忆，或为当前应用或所有应用添加术语。\n\n保存后会立即更新当前译文，下次匹配时也能使用这次修正。</string>
     <string name="translation_library_help_add_image_description">长按译文后选择校对操作的示例。</string>
     <string name="translation_library_help_manage_title">如何管理</string>
-    <string name="translation_library_help_manage_body">在翻译库中切换“术语”和“翻译记忆”标签。点击右上角搜索按钮可以查找内容；每条记录都可以单独编辑或删除。</string>
+    <string name="translation_library_help_manage_body">切换到术语或翻译记忆页，在右上角点搜索即可查找。打开某条记录，可单独修改或删除。</string>
     <string name="translation_library_help_close">知道了</string>
     <string name="translation_library_terms_tab">我的术语</string>
     <string name="translation_library_memory_tab">修正的翻译</string>
@@ -1773,7 +1773,7 @@
     <string name="glossary_delete_confirm_title">删除术语？</string>
     <string name="glossary_delete_confirm_message">确定删除“%1$s -&gt; %2$s”吗？此操作无法撤销。</string>
     <string name="glossary_duplicate_title">发现重复术语</string>
-    <string name="glossary_duplicate_message">已有一条生效范围、语言、原文和大小写规则相同的术语：“%1$s -&gt; %2$s”。是否将译文替换为“%3$s”？</string>
+    <string name="glossary_duplicate_message">相同范围、语言组合、原词和大小写规则下已有“%1$s”→“%2$s”。要把现有译法改成“%3$s”吗？</string>
     <string name="glossary_duplicate_overwrite">覆盖已有术语</string>
     <string name="glossary_category">分类</string>
     <string name="glossary_category_person">人物</string>
@@ -1875,12 +1875,12 @@
     <string name="onboarding_finish">保存并开始使用</string>
     <string name="onboarding_progress">第 %1$d 步，共 %2$d 步</string>
     <string name="onboarding_rail_title">设置你的Click\'n\'Translate体验</string>
-    <string name="onboarding_rail_body">每页只做一个选择。完成后可从主屏“系统兼容”区域随时重新运行。</string>
+    <string name="onboarding_rail_body">每页选一项。以后要重开向导，可在首页的“截屏服务”卡片中点“帮助”。</string>
     <string name="onboarding_welcome_title">欢迎使用 Click\'n\'Translate</string>
-    <string name="onboarding_welcome_body">接下来将通过几个简单步骤，选择你最常翻译的内容，并完成语言、展示方式和翻译服务等基础配置。所有选项之后都可以在设置中修改。</string>
-    <string name="onboarding_open_source_title">完全开源，免费使用</string>
-    <string name="onboarding_open_source_body">本软件完全开源，所有功能均不收取激活费、会员费或授权费。请通过官方发布渠道下载，谨防付费倒卖、冒充官方或以“解锁功能”为名的收费行为。</string>
-    <string name="onboarding_open_source_service_note">云端 LLM、TTS 等第三方服务可能由服务商单独计费，与本软件无关。请妥善保管 API Key，不要提供给他人。</string>
+    <string name="onboarding_welcome_body">先选择常读的内容和语言，再决定译文显示位置与翻译服务。以后都能在设置中调整。</string>
+    <string name="onboarding_open_source_title">应用下载与费用</string>
+    <string name="onboarding_open_source_body">请从官方发布渠道获取应用。安装和启用均免费，使用应用功能无需购买会员或解锁码，请勿向第三方购买所谓激活服务。</string>
+    <string name="onboarding_open_source_service_note">云端翻译、语音合成等第三方服务可能另行向你的服务账号收费。请使用自己的 API 密钥，并妥善保管。</string>
     <string name="onboarding_welcome_action">我已了解，开始设置</string>
     <string name="onboarding_source_title">你正在阅读什么语言？</string>
     <string name="onboarding_source_body">请选择明确的源语言，这样离线翻译才能准备正确的语言包。</string>
@@ -1915,7 +1915,7 @@
     <string name="onboarding_method_body">离线翻译会在设备上处理文字；划词翻译仅云端 LLM 支持。TTS 朗读可与离线或云端翻译搭配使用。</string>
     <string name="onboarding_method_offline">离线翻译</string>
     <string name="onboarding_method_offline_desc">下载所选语言包后在设备上运行，不需要 API Key。</string>
-    <string name="onboarding_method_offline_manga_desc">日文 → 简体中文漫画推荐：日漫 OCR 识别 + Sakura 端侧翻译，所需组件会自动一并下载。</string>
+    <string name="onboarding_method_offline_manga_desc">日漫译为简体中文时，由 Manga OCR 识别、Sakura 在本机翻译。向导会下载两者所需的组件。</string>
     <string name="onboarding_method_offline_manga_multilingual_desc">当前语言推荐使用对应源语言 OCR + 端侧 Hy-MT2 翻译。</string>
     <string name="onboarding_method_offline_mlkit_fallback_desc">当前设备无法运行端侧 LLM，离线翻译将改用 ML Kit；漫画识别仍使用推荐 OCR。</string>
     <string name="onboarding_method_cloud">云端 LLM</string>
@@ -1975,7 +1975,7 @@
     <string name="onboarding_model_ready">已就绪</string>
     <string name="onboarding_model_not_downloaded">未下载</string>
     <string name="onboarding_cloud_title">选择并配置云端 LLM</string>
-    <string name="onboarding_cloud_body">服务商按名称排序，顺序不代表推荐或排名。\n请按照所选服务商官网的说明获取 API Key，并填写到下方。地址和模型名可按需修改。</string>
+    <string name="onboarding_cloud_body">下方服务按名称排列，排列顺序与推荐程度或评级无关。\n请到所选服务的官方网站申请 API 密钥，再填入下方。服务器地址和模型名可按账号配置修改。</string>
     <string name="settings_test_balance_format">余额：%1$s</string>
     <string name="settings_test_balance_failed">余额查询失败</string>
     <string name="onboarding_cloud_custom">自定义</string>
@@ -1992,7 +1992,7 @@
     <string name="onboarding_cloud_error_api_key">请输入 API Key，或点“跳过”稍后再配置。</string>
     <string name="onboarding_cloud_error_model">请输入模型名称。</string>
     <string name="onboarding_tts_title">希望用什么方式朗读译文？</string>
-    <string name="onboarding_tts_body">TTS 与翻译方式相互独立。系统朗读可使用设备上已安装的语音数据；HTTP 和在线服务商需要稍后继续配置。</string>
+    <string name="onboarding_tts_body">朗读和翻译可独立选择。Android 语音引擎可使用设备上的音色；如选 HTTP 服务或在线音色，请在向导结束后补全连接设置。</string>
     <string name="onboarding_tts_disabled">暂不启用 TTS</string>
     <string name="onboarding_tts_disabled_desc">不显示 TTS 朗读控件。</string>
     <string name="onboarding_tts_system">系统朗读（离线推荐）</string>
@@ -2040,7 +2040,7 @@
     <string name="source_preservation_delete_title">删除原文保留词条？</string>
     <string name="source_preservation_delete_message">“%1$s”下次识别时将恢复普通翻译，并可能被涂抹替换。</string>
     <string name="translation_library_help_preserve_title">保留原文字效</string>
-    <string name="translation_library_help_preserve_body">OCR 文本块精确命中后，不翻译、不显示，也不涂抹原图。适合把日漫拟声词字形作为画面的一部分保留。匹配会忽略空白和安全的首尾标点，但不会进行模糊匹配或包含匹配。</string>
+    <string name="translation_library_help_preserve_body">要保留画面上的原字，请保存完整的识别文本块。只有整块完全匹配才会跳过翻译，其余句子照常翻译。日漫拟声词表单独启用，默认关闭。</string>
     <string name="settings_search_item_floating_alpha">悬浮按钮透明度</string>
     <string name="brand_community_label">Telegram 社区</string>
     <string name="brand_join_community">打开 Telegram</string>
@@ -2067,4 +2067,8 @@
     <string name="mobile_provider_save_error">无法保存翻译服务设置。请重试。</string>
     <string name="mobile_provider_save_retry">重新保存</string>
     <string name="settings_secure_storage_unavailable">安全存储暂不可用。请解锁设备，然后重试保存。</string>
+    <plurals name="settings_test_model_count">
+        <item quantity="other">%1$d 个模型</item>
+    </plurals>
+    <string name="region_picker_save_failed">无法保存所选区域，请重试。</string>
 </resources>

@@ -8,6 +8,22 @@ import org.junit.Test
 
 class LogPreviewTest {
 
+    @Test fun clipboardAndShareTitlesIdentifyTheAppActivityLog() {
+        val names = mapOf("ru" to "Журнал Click'n'Translate", "es" to "Registro de Click'n'Translate")
+        for ((lang, expected) in names) {
+            val path = "src/main/res/values-$lang/strings.xml"
+            val file = listOf(java.io.File(path), java.io.File("app", path)).first { it.isFile }
+            val strings = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(file).getElementsByTagName("string")
+            val labels = mutableMapOf("log_share_subject" to expected, "log_clipboard_label" to expected)
+            if (lang == "ru") labels["log_action_share_full"] = "Поделиться всей записью"
+            for ((key, label) in labels) {
+                val node = (0 until strings.length).map(strings::item).single { it.attributes.getNamedItem("name").nodeValue == key }
+                assertEquals("$lang $key", label, node.textContent.replace("\\'", "'"))
+            }
+        }
+    }
+
     @Test
     fun previewLogText_tableDriven() {
         data class Case(

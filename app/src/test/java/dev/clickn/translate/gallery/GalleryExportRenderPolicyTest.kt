@@ -14,6 +14,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GalleryExportRenderPolicyTest {
+    @Test fun anInvalidOpacityStillExportsTheUnmodifiedColor() {
+        val color = 0x92764532.toInt()
+        assertEquals(color, galleryColorWithMultipliedAlpha(color, Float.NaN))
+    }
+
 
     @Test
     fun `render mode table covers all display mode combinations`() {

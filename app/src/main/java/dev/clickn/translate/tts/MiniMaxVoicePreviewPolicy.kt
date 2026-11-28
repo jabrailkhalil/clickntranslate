@@ -1,72 +1,46 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
-private val MINI_MAX_VOICE_PREVIEW_TEXT_BY_LANGUAGE = mapOf(
-    "中文 (普通话)" to "你好，这是当前音色的试听效果。",
-    "中文 (粤语)" to "你好，呢段係而家呢把声嘅试听效果。",
-    "英文" to "Hello, this is a preview of the selected voice.",
-    "日文" to "こんにちは、これは選択した音声のプレビューです。",
-    "韩文" to "안녕하세요, 선택한 음성의 미리 듣기입니다.",
-    "西班牙文" to "Hola, esta es una muestra de la voz seleccionada.",
-    "法文" to "Bonjour, voici un aperçu de la voix sélectionnée.",
-    "德文" to "Hallo, dies ist eine Vorschau der ausgewählten Stimme.",
-    "葡萄牙文" to "Olá, esta é uma prévia da voz selecionada.",
-    "俄文" to "Здравствуйте, это пример выбранного голоса.",
-    "意大利文" to "Ciao, questa è un'anteprima della voce selezionata.",
-    "土耳其文" to "Merhaba, bu seçilen sesin bir ön izlemesidir.",
-    "乌克兰文" to "Вітаю, це приклад вибраного голосу.",
-    "越南文" to "Xin chào, đây là bản nghe thử của giọng nói đã chọn.",
-    "印尼文" to "Halo, ini adalah pratinjau suara yang dipilih.",
-    "泰文" to "สวัสดี นี่คือตัวอย่างเสียงที่เลือก",
-    "阿拉伯文" to "مرحبًا، هذه معاينة للصوت المحدد.",
-    "荷兰文" to "Hallo, dit is een voorbeeld van de geselecteerde stem.",
-    "波兰文" to "Dzień dobry, to jest próbka wybranego głosu.",
-    "罗马尼亚文" to "Bună, aceasta este o previzualizare a vocii selectate.",
-    "希腊文" to "Γεια σας, αυτή είναι μια προεπισκόπηση της επιλεγμένης φωνής.",
-    "捷克文" to "Dobrý den, toto je ukázka vybraného hlasu.",
-    "芬兰文" to "Hei, tämä on valitun äänen esikatselu.",
-    "印地文" to "नमस्ते, यह चुनी गई आवाज़ का पूर्वावलोकन है।",
-)
+import java.util.Locale
 
-internal fun miniMaxVoicePreviewText(
-    language: String,
-    fallbackLanguageTag: String,
-): String {
-    val languageKey = language.trim().takeIf(MINI_MAX_VOICE_PREVIEW_TEXT_BY_LANGUAGE::containsKey)
-        ?: miniMaxPreviewLanguageForTag(fallbackLanguageTag)
-    return MINI_MAX_VOICE_PREVIEW_TEXT_BY_LANGUAGE.getValue(languageKey)
+/** The provider supplies Chinese language names for system voices and tags for some private voices. */
+private class Preview(val tag: String, val providerLabel: String, val line: String)
+private val samples = listOf(
+    Preview("zh", "中文 (普通话)", "现在来听听这段译文的朗读效果。"),
+    Preview("yue", "中文 (粤语)", "聽吓呢把聲點樣讀呢段譯文。"),
+    Preview("en", "英文", "Listen to how this voice reads your translation."),
+    Preview("ja", "日文", "この声で訳文を読み上げます。"),
+    Preview("ko", "韩文", "이 목소리로 번역문을 읽어 드립니다."),
+    Preview("es", "西班牙文", "Así sonará tu traducción con esta voz."),
+    Preview("fr", "法文", "Écoutez votre traduction lue par cette voix."),
+    Preview("de", "德文", "So klingt die Übersetzung mit dieser Stimme."),
+    Preview("pt", "葡萄牙文", "Ouça a tradução lida com esta voz."),
+    Preview("ru", "俄文", "Вот как прозвучит перевод этим голосом."),
+    Preview("it", "意大利文", "Ascolta la traduzione letta con questa voce."),
+    Preview("tr", "土耳其文", "Çevirinin bu sesle nasıl okunduğunu dinleyin."),
+    Preview("uk", "乌克兰文", "Ось як звучатиме переклад цим голосом."),
+    Preview("vi", "越南文", "Hãy nghe giọng này đọc bản dịch."),
+    Preview("id", "印尼文", "Dengarkan terjemahan yang dibacakan dengan suara ini."),
+    Preview("th", "泰文", "ลองฟังเสียงนี้อ่านคำแปล"),
+    Preview("ar", "阿拉伯文", "هكذا ستسمع الترجمة بهذا الصوت."),
+    Preview("nl", "荷兰文", "Zo klinkt je vertaling met deze stem."),
+    Preview("pl", "波兰文", "Posłuchaj, jak ten głos czyta tłumaczenie."),
+    Preview("ro", "罗马尼亚文", "Ascultă traducerea citită cu această voce."),
+    Preview("el", "希腊文", "Ακούστε τη μετάφραση με αυτή τη φωνή."),
+    Preview("cs", "捷克文", "Poslechněte si překlad přečtený tímto hlasem."),
+    Preview("fi", "芬兰文", "Kuuntele, miltä käännös kuulostaa tällä äänellä."),
+    Preview("hi", "印地文", "सुनिए, इस आवाज़ में अनुवाद कैसा लगता है।"),
+)
+private val byLabel = samples.associateBy { it.providerLabel }
+private val byLanguage = samples.associateBy { it.tag }
+
+private fun languageSample(tag: String): Preview? {
+    val locale = Locale.forLanguageTag(tag.trim().replace('_', '-'))
+    val cantonese = locale.language == "zh" && (locale.country == "HK" || locale.country == "MO")
+    return byLanguage[if (cantonese) "yue" else locale.language]
 }
 
-private fun miniMaxPreviewLanguageForTag(rawTag: String): String {
-    val normalized = rawTag.trim().lowercase().replace('_', '-')
-    if (normalized == "yue" || normalized.startsWith("yue-") ||
-        normalized.startsWith("zh-hk") || normalized.startsWith("zh-mo")
-    ) {
-        return "中文 (粤语)"
-    }
-    return when (normalized.substringBefore('-')) {
-        "zh" -> "中文 (普通话)"
-        "ja" -> "日文"
-        "ko" -> "韩文"
-        "es" -> "西班牙文"
-        "fr" -> "法文"
-        "de" -> "德文"
-        "pt" -> "葡萄牙文"
-        "ru" -> "俄文"
-        "it" -> "意大利文"
-        "tr" -> "土耳其文"
-        "uk" -> "乌克兰文"
-        "vi" -> "越南文"
-        "id" -> "印尼文"
-        "th" -> "泰文"
-        "ar" -> "阿拉伯文"
-        "nl" -> "荷兰文"
-        "pl" -> "波兰文"
-        "ro" -> "罗马尼亚文"
-        "el" -> "希腊文"
-        "cs" -> "捷克文"
-        "fi" -> "芬兰文"
-        "hi" -> "印地文"
-        else -> "英文"
-    }
+internal fun miniMaxVoicePreviewText(language: String, fallbackLanguageTag: String): String {
+    val name = language.trim()
+    val sample = byLabel[name] ?: languageSample(name) ?: languageSample(fallbackLanguageTag) ?: byLanguage.getValue("en")
+    return sample.line
 }

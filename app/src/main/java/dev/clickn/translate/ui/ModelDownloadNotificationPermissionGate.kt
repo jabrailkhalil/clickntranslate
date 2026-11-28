@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import android.Manifest
@@ -18,30 +17,21 @@ import dev.clickn.translate.download.shouldRequestModelDownloadNotificationPermi
 @Composable
 internal fun rememberModelDownloadNotificationPermissionGate(): ((() -> Unit) -> Unit) {
     val context = LocalContext.current
-    var pendingDownload by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        val download = pendingDownload
-        pendingDownload = null
-        download?.invoke()
+    val permission = Manifest.permission.POST_NOTIFICATIONS
+    var afterRequest by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val action = afterRequest
+        afterRequest = null
+        action?.invoke()
     }
-
-    return { onConfirmed ->
-        val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        if (shouldRequestModelDownloadNotificationPermission(
-                sdkInt = Build.VERSION.SDK_INT,
-                permissionGranted = permissionGranted,
-            )
-        ) {
-            pendingDownload = onConfirmed
-            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    return { startDownload ->
+        val granted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        if (shouldRequestModelDownloadNotificationPermission(Build.VERSION.SDK_INT, granted)) {
+            val pending = afterRequest != null
+            afterRequest = startDownload
+            if (!pending) launcher.launch(permission)
         } else {
-            onConfirmed()
+            startDownload()
         }
     }
 }

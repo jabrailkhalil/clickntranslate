@@ -260,6 +260,7 @@ import dev.clickn.translate.tts.normalizedTtsPlaybackGainDb
 import dev.clickn.translate.tts.shouldResetTtsTestFeedback
 import dev.clickn.translate.tts.supportsTtsPlaybackGain
 import dev.clickn.translate.tts.volcengineTtsEndpointUrlOrNull
+import dev.clickn.translate.tts.labelResource
 import dev.clickn.translate.tts.ttsPresetSummaryLabelRes
 import dev.clickn.translate.tts.ttsTestMayIncurCharges
 import dev.clickn.translate.tts.ttsFailureMessage
@@ -6803,14 +6804,6 @@ private fun ttsProviderGroupLabelRes(group: TtsProviderGroup): Int = when (group
     TtsProviderGroup.ONLINE -> R.string.settings_tts_group_online
 }
 
-private fun ttsProviderLabelRes(provider: TtsProvider): Int = when (provider) {
-    TtsProvider.SYSTEM -> R.string.settings_tts_provider_system
-    TtsProvider.GENERIC_HTTP -> R.string.settings_tts_provider_generic_http
-    TtsProvider.VOLCENGINE -> R.string.settings_tts_provider_volc
-    TtsProvider.MINIMAX -> R.string.settings_tts_provider_minimax
-    TtsProvider.MIMO -> R.string.settings_tts_provider_mimo
-}
-
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun TtsSettings(
@@ -6947,7 +6940,7 @@ private fun TtsSettings(
                         EngineChip(
                             provider,
                             option,
-                            stringResource(ttsProviderLabelRes(option)),
+                            stringResource(option.labelResource),
                             onSelect = onProviderChange,
                         )
                     }

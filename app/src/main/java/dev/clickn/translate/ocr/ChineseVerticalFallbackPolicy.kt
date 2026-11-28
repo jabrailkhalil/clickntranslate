@@ -1,13 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.data.OcrEngineKind
-import java.util.Locale
-
-private const val MIN_VERTICAL_CROP_ASPECT = 1.25f
-private const val MAX_WEAK_BLOCKS = 3
-private const val MAX_WEAK_CHARS = 12
-private const val MAX_WEAK_AVG_CHARS_PER_BLOCK = 5f
 
 internal fun shouldRerunLowQualityChinesePaddleOcr(
     sourceLangBcp47: String,
@@ -18,23 +11,15 @@ internal fun shouldRerunLowQualityChinesePaddleOcr(
     imageHeight: Int,
     blockCount: Int,
     portraitBlockCount: Int,
-    nonWhitespaceChars: Int
+    nonWhitespaceChars: Int,
 ): Boolean {
-    if (!autoDetect || manualOrientationLocked) return false
-    if (engine != OcrEngineKind.PADDLE_ONNX) return false
-    if (!sourceLangBcp47.isChineseLanguageTag()) return false
-    if (imageWidth <= 0 || imageHeight <= 0) return false
-    if (blockCount < 0 || blockCount > MAX_WEAK_BLOCKS) return false
-    if (portraitBlockCount < 0 || portraitBlockCount > blockCount) return false
-    if (nonWhitespaceChars < 0 || nonWhitespaceChars > MAX_WEAK_CHARS) return false
-    val imageLooksVertical = imageHeight.toFloat() / imageWidth >= MIN_VERTICAL_CROP_ASPECT
-    val blocksLookVertical = blockCount > 0 && portraitBlockCount == blockCount
-    if (!imageLooksVertical && !blocksLookVertical) return false
-    if (blockCount == 0) return true
-    return nonWhitespaceChars.toFloat() / blockCount <= MAX_WEAK_AVG_CHARS_PER_BLOCK
-}
+    if (!autoDetect || manualOrientationLocked || engine != OcrEngineKind.PADDLE_ONNX) return false
+    if (imageWidth <= 0 || imageHeight <= 0 || blockCount !in 0..3 || portraitBlockCount !in 0..blockCount) return false
+    if (nonWhitespaceChars !in 0..12 || blockCount > 0 && nonWhitespaceChars > blockCount * 5) return false
 
-private fun String.isChineseLanguageTag(): Boolean {
-    val lang = trim().lowercase(Locale.ROOT)
-    return lang == "zh" || lang.startsWith("zh-")
+    val portraitPage = imageHeight >= imageWidth * 1.25f
+    val portraitText = blockCount > 0 && portraitBlockCount == blockCount
+    if (!portraitPage && !portraitText) return false
+    val tag = sourceLangBcp47.trim()
+    return tag.equals("zh", ignoreCase = true) || tag.startsWith("zh-", ignoreCase = true)
 }

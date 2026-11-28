@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.Settings
@@ -22,16 +21,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import timber.log.Timber
 
 data class BalanceAmount(val currency: String, val total: BigDecimal)
-
 sealed interface ConnectionBalance {
     data class Available(val amounts: List<BalanceAmount>, val canUseApi: Boolean) : ConnectionBalance
     data class Failed(val reason: String) : ConnectionBalance
@@ -39,51 +35,50 @@ sealed interface ConnectionBalance {
 
 internal fun deepSeekBalanceUrl(settings: Settings): String? {
     if (settings.translatorEngine != TranslatorEngine.OPENAI || settings.apiKey.isBlank()) return null
-    val url = runCatching { URI(settings.baseUrl.trim()) }.getOrNull() ?: return null
-    return "https://api.deepseek.com/user/balance".takeIf {
-        url.scheme.equals("https", true) && url.host.equals("api.deepseek.com", true) &&
-            url.port in setOf(-1, 443) && url.rawUserInfo == null &&
-            url.rawQuery == null && url.rawFragment == null &&
-            url.rawPath.orEmpty().trimEnd('/') in setOf("", "/v1")
-    }
+    val uri = runCatching { URI(settings.baseUrl.trim()) }.getOrNull() ?: return null
+    if (!uri.scheme.equals("https", true) || !uri.host.equals("api.deepseek.com", true)) return null
+    if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    if (uri.port != -1 && uri.port != 443) return null
+    val path = uri.rawPath?.trimEnd('/').orEmpty()
+    return "https://api.deepseek.com/user/balance".takeIf { path.isEmpty() || path == "/v1" }
 }
 
+private val balanceNumber = Regex("-?[0-9]{1,24}(?:\\.[0-9]{1,12})?")
+
 internal fun parseDeepSeekBalance(raw: String, json: Json): ConnectionBalance.Available {
-    val root = json.parseToJsonElement(raw) as? JsonObject ?: error("Invalid balance object")
-    val available = (root["is_available"] as? JsonPrimitive)?.booleanOrNull
-        ?: error("Missing balance availability")
-    val infos = root["balance_infos"] as? JsonArray ?: error("Missing balance entries")
-    require(infos.size in 1..8)
-    val amounts = infos.map { item ->
-        val fields = item as? JsonObject ?: error("Invalid balance entry")
-        val currency = (fields["currency"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-        require(currency.matches(Regex("[A-Z]{3}")))
+    val body = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        ?: error("Invalid balance object")
+    val available = (body["is_available"] as? JsonPrimitive)?.booleanOrNull ?: error("Missing balance availability")
+    val entries = body["balance_infos"] as? JsonArray ?: error("Missing balance info")
+    require(entries.size in 1..8)
+    val amounts = entries.map { value ->
+        val entry = value as? JsonObject ?: error("Invalid balance info")
+        val currency = (entry["currency"] as? JsonPrimitive)?.content ?: error("Missing balance currency")
         Currency.getInstance(currency)
-        val value = (fields["total_balance"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-        require(value.matches(Regex("-?[0-9]{1,24}(\\.[0-9]{1,12})?")))
-        BalanceAmount(currency, BigDecimal(value))
+        val total = (entry["total_balance"] as? JsonPrimitive)?.content ?: error("Missing balance amount")
+        require(balanceNumber.matches(total))
+        BalanceAmount(currency, total.toBigDecimal())
     }
     return ConnectionBalance.Available(amounts, available)
 }
 
 internal fun formatConnectionBalance(balance: ConnectionBalance.Available, locale: Locale): String =
     balance.amounts.joinToString(" / ") { amount ->
-        NumberFormat.getCurrencyInstance(locale).apply {
-            currency = Currency.getInstance(amount.currency)
-            minimumFractionDigits = maxOf(2, amount.total.scale())
-            maximumFractionDigits = minimumFractionDigits
-        }.format(amount.total)
+        val format = NumberFormat.getCurrencyInstance(locale)
+        format.currency = Currency.getInstance(amount.currency)
+        val digits = amount.total.scale().coerceAtLeast(2)
+        format.maximumFractionDigits = digits
+        format.minimumFractionDigits = digits
+        format.format(amount.total)
     }
 
-/** One test pipeline for both settings and onboarding. Balance is optional metadata, not a probe. */
 @Singleton
 class TranslatorConnectionTester @Inject constructor(
     private val translator: RoutingTranslator,
     private val balances: DeepSeekBalanceClient,
 ) {
-    suspend fun test(settings: Settings): TestResult = runConnectionTest(
-        settings, translator::testConnection, balances::query,
-    )
+    suspend fun test(settings: Settings): TestResult =
+        runConnectionTest(settings, translator::testConnection, balances::query)
 }
 
 internal suspend fun runConnectionTest(
@@ -91,65 +86,70 @@ internal suspend fun runConnectionTest(
     testEngine: suspend (Settings) -> TestResult,
     queryBalance: suspend (Settings) -> ConnectionBalance,
 ): TestResult = coroutineScope {
-    val balance = deepSeekBalanceUrl(settings)?.let {
-        async {
-            try {
-                queryBalance(settings)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                ConnectionBalance.Failed(error.javaClass.simpleName)
-            }
+    val wallet = if (deepSeekBalanceUrl(settings) == null) null else async {
+        try {
+            queryBalance(settings)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            ConnectionBalance.Failed(failure.javaClass.simpleName)
         }
     }
-    val result = try {
+    val connection = try {
         testEngine(settings)
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (error: Exception) {
-        // Header/URL validation exceptions may contain the supplied credential or URL.
-        TestResult(false, error.javaClass.simpleName)
+    } catch (failure: Exception) {
+        TestResult(false, failure.javaClass.simpleName)
     }
-    result.copy(balance = balance?.await())
+    if (wallet == null) connection else connection.copy(balance = wallet.await())
 }
 
 @Singleton
-class DeepSeekBalanceClient @Inject constructor(
-    private val client: OkHttpClient,
-    private val json: Json,
-) {
+class DeepSeekBalanceClient @Inject constructor(private val client: OkHttpClient, private val json: Json) {
     suspend fun query(settings: Settings): ConnectionBalance {
-        val url = deepSeekBalanceUrl(settings) ?: return ConnectionBalance.Failed("unsupported_endpoint")
-        val request = Request.Builder().url(url)
-            .header("Authorization", "Bearer ${settings.apiKey.trim()}")
-            .header("Accept", "application/json").get().build()
-        // Do not forward credentials to a redirect target, including provider-controlled redirects.
-        val call = client.withApiTimeout(settings.apiTimeoutSeconds).newBuilder()
-            .followRedirects(false).followSslRedirects(false).build().newCall(request)
-        return suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resume(ConnectionBalance.Failed(e.javaClass.simpleName))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    val result = response.use { resp ->
-                        try {
-                            if (!resp.isSuccessful) return@use ConnectionBalance.Failed("HTTP_${resp.code}")
-                            val source = resp.body?.source() ?: return@use ConnectionBalance.Failed("empty_body")
-                            if (source.request(64 * 1024L + 1L)) return@use ConnectionBalance.Failed("body_too_large")
-                            parseDeepSeekBalance(source.readUtf8(), json)
-                        } catch (error: Exception) {
-                            ConnectionBalance.Failed(error.javaClass.simpleName)
-                        }
-                    }
-                    if (result is ConnectionBalance.Failed) {
-                        Timber.w("DeepSeek balance query failed: %s", result.reason)
-                    }
-                    if (continuation.isActive) continuation.resume(result)
-                }
-            })
+        val endpoint = deepSeekBalanceUrl(settings) ?: return ConnectionBalance.Failed("unsupported_endpoint")
+        return try {
+            val request = Request.Builder().url(endpoint)
+                .header("Authorization", "Bearer " + settings.apiKey.trim())
+                .header("Accept", "application/json")
+                .build()
+            val http = client.withApiTimeout(settings.apiTimeoutSeconds).newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            readBalance(http.newCall(request))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            ConnectionBalance.Failed(failure.javaClass.simpleName)
         }
+    }
+
+    private suspend fun readBalance(call: Call): ConnectionBalance = suspendCancellableCoroutine { result ->
+        result.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                result.resume(ConnectionBalance.Failed(e.javaClass.simpleName))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val balance = try {
+                    response.use { reply ->
+                        if (!reply.isSuccessful) return@use ConnectionBalance.Failed("HTTP_" + reply.code)
+                        val source = reply.body?.source() ?: return@use ConnectionBalance.Failed("empty_body")
+                        if (source.request(MAX_BODY_BYTES + 1)) return@use ConnectionBalance.Failed("body_too_large")
+                        parseDeepSeekBalance(source.readUtf8(), json)
+                    }
+                } catch (failure: Exception) {
+                    ConnectionBalance.Failed(failure.javaClass.simpleName)
+                }
+                result.resume(balance)
+            }
+        })
+    }
+
+    private companion object {
+        const val MAX_BODY_BYTES = 65_536L
     }
 }

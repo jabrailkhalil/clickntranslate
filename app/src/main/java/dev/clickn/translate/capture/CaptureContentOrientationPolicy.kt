@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import android.graphics.Bitmap
@@ -9,264 +8,156 @@ import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 import dev.clickn.translate.ocr.ShapeAwareBubblePatch
 import dev.clickn.translate.ocr.TextBlock
 
-/**
- * Resolves and applies a user-requested orientation for content embedded in a capture.
- *
- * AUTO is deliberately a no-op: genuine vertical manga text must not be mistaken for a sideways
- * game. Forced modes only act on an aspect-ratio mismatch, and the bundled document-orientation
- * model selects the direction of the quarter turn.
- */
 internal object CaptureContentOrientationPolicy {
-    /** Right-angle turns are exact pixel permutations, including the alpha/erase mask. */
-    fun canUseOcrSpacePixelMask(counterClockwiseDegrees: Int): Boolean =
-        normalizeAngle(counterClockwiseDegrees) % 90 == 0
+    private fun normalized(angle: Int): Int = Math.floorMod(angle, 360)
+
+    fun canUseOcrSpacePixelMask(counterClockwiseDegrees: Int): Boolean = counterClockwiseDegrees % 90 == 0
 
     fun resolveRotationDegrees(
-        requested: CaptureContentOrientation,
-        imageWidth: Int,
-        imageHeight: Int,
-        modelAngle: Int,
+        requested: CaptureContentOrientation, imageWidth: Int, imageHeight: Int, modelAngle: Int,
     ): Int {
-        if (requested == CaptureContentOrientation.AUTO || imageWidth <= 0 || imageHeight <= 0) return 0
-        val isLandscape = imageWidth >= imageHeight
-        val targetLandscape = requested == CaptureContentOrientation.LANDSCAPE
-        if (isLandscape == targetLandscape) return 0
-
-        return when (normalizeAngle(modelAngle)) {
-            90 -> 90
-            270 -> 270
-            else -> 0
-        }
+        if (!requested.needsRotationEstimate(imageWidth, imageHeight)) return 0
+        return normalized(modelAngle).takeIf { it == 90 || it == 270 } ?: 0
     }
 
     fun rotateForOcr(bitmap: Bitmap, counterClockwiseDegrees: Int): Bitmap {
-        val angle = normalizeAngle(counterClockwiseDegrees)
+        val angle = normalized(counterClockwiseDegrees)
         if (angle == 0) return bitmap
-        // Android's positive Matrix angle follows screen coordinates (clockwise). Paddle's label
-        // is the counter-clockwise correction angle, hence the sign inversion.
-        val matrix = Matrix().apply { postRotate(-angle.toFloat()) }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-    }
-
-    fun mapBlocksToOriginal(
-        blocks: List<TextBlock>,
-        originalWidth: Int,
-        originalHeight: Int,
-        counterClockwiseDegrees: Int,
-    ): List<TextBlock> {
-        val angle = normalizeAngle(counterClockwiseDegrees)
-        if (angle == 0) return blocks
-        return blocks.map { block ->
-            block.copy(
-                boundingBox = mapRectToOriginal(
-                    block.boundingBox,
-                    originalWidth,
-                    originalHeight,
-                    angle,
-                ),
-                sourceBoxes = block.sourceBoxes.map { box ->
-                    mapRectToOriginal(box, originalWidth, originalHeight, angle)
-                },
-                presentationRotationDegrees = angle,
-            )
-        }
-    }
-
-    /**
-     * Maps display-space blocks back into the bitmap space used by OCR. This is intentionally the
-     * inverse of [mapBlocksToOriginal]: masks are built from the OCR bitmap and must never be
-     * claimed with display-space coordinates.
-     */
-    fun mapBlocksToOcr(
-        blocks: List<TextBlock>,
-        originalWidth: Int,
-        originalHeight: Int,
-        counterClockwiseDegrees: Int,
-    ): List<TextBlock> {
-        val angle = normalizeAngle(counterClockwiseDegrees)
-        if (angle == 0) return blocks
-        return blocks.map { block ->
-            block.copy(
-                boundingBox = mapRectToOcr(
-                    block.boundingBox,
-                    originalWidth,
-                    originalHeight,
-                    angle,
-                ),
-                sourceBoxes = block.sourceBoxes.map { box ->
-                    mapRectToOcr(box, originalWidth, originalHeight, angle)
-                },
-                presentationRotationDegrees = 0,
-            )
-        }
-    }
-
-    /**
-     * Restores a repaired/translated patch produced in OCR bitmap coordinates to the untouched
-     * capture coordinate system. Pixels are only rotated; mask coverage and colors are preserved.
-     */
-    fun mapPatchesToOriginal(
-        patches: List<ShapeAwareBubblePatch>,
-        originalImageWidth: Int,
-        originalImageHeight: Int,
-        counterClockwiseDegrees: Int,
-    ): List<ShapeAwareBubblePatch> {
-        val angle = normalizeAngle(counterClockwiseDegrees)
-        require(originalImageWidth > 0 && originalImageHeight > 0)
-        require(canUseOcrSpacePixelMask(angle))
-        if (angle == 0 && patches.all {
-                it.bounds.left >= 0 && it.bounds.top >= 0 &&
-                    it.bounds.right <= originalImageWidth && it.bounds.bottom <= originalImageHeight
-            }
-        ) return patches
-        return patches.mapNotNull { patch ->
-            val mappedBounds = mapIntRectToOriginal(
-                rect = patch.bounds,
-                originalWidth = originalImageWidth,
-                originalHeight = originalImageHeight,
-                counterClockwiseDegrees = angle,
-            )
-            if (mappedBounds.width <= 0 || mappedBounds.height <= 0) return@mapNotNull null
-            // Pull each visible destination pixel from its OCR coordinate. Clipping only the
-            // rectangle would leave the old pixel stride, shifting the mask or crashing creation.
-            val pixels = IntArray(mappedBounds.width * mappedBounds.height)
-            for (y in 0 until mappedBounds.height) for (x in 0 until mappedBounds.width) {
-                val originalX = mappedBounds.left + x
-                val originalY = mappedBounds.top + y
-                val sourceX = when (angle) {
-                    90 -> originalY
-                    180 -> originalImageWidth - 1 - originalX
-                    270 -> originalImageHeight - 1 - originalY
-                    else -> originalX
-                } - patch.bounds.left
-                val sourceY = when (angle) {
-                    90 -> originalImageWidth - 1 - originalX
-                    180 -> originalImageHeight - 1 - originalY
-                    270 -> originalX
-                    else -> originalY
-                } - patch.bounds.top
-                pixels[y * mappedBounds.width + x] = patch.pixels[sourceY * patch.bounds.width + sourceX]
-            }
-            patch.copy(
-                bounds = mappedBounds,
-                pixels = pixels,
-            )
-        }
+        val transform = Matrix().apply { setRotate(-angle.toFloat()) }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
     }
 
     fun rotatedWidth(originalWidth: Int, originalHeight: Int, counterClockwiseDegrees: Int): Int =
-        if (normalizeAngle(counterClockwiseDegrees) in setOf(90, 270)) originalHeight else originalWidth
+        if (normalized(counterClockwiseDegrees) % 180 == 90) originalHeight else originalWidth
 
     fun rotatedHeight(originalWidth: Int, originalHeight: Int, counterClockwiseDegrees: Int): Int =
-        if (normalizeAngle(counterClockwiseDegrees) in setOf(90, 270)) originalWidth else originalHeight
+        if (normalized(counterClockwiseDegrees) % 180 == 90) originalWidth else originalHeight
 
-    internal fun mapRectToOriginal(
-        rect: Rect,
-        originalWidth: Int,
-        originalHeight: Int,
-        counterClockwiseDegrees: Int,
-    ): Rect {
-        val angle = normalizeAngle(counterClockwiseDegrees)
-        val mapped = when (angle) {
-            90 -> Rect(
-                originalWidth - rect.bottom,
-                rect.left,
-                originalWidth - rect.top,
-                rect.right,
-            )
-            180 -> Rect(
-                originalWidth - rect.right,
-                originalHeight - rect.bottom,
-                originalWidth - rect.left,
-                originalHeight - rect.top,
-            )
-            270 -> Rect(
-                rect.top,
-                originalHeight - rect.right,
-                rect.bottom,
-                originalHeight - rect.left,
-            )
-            else -> Rect(rect)
+    /** A rotation of half-open edges, clipped in the destination frame. */
+    private class Mapping(val width: Int, val height: Int, val clockwise: Int) {
+        fun bounds(left: Int, top: Int, right: Int, bottom: Int): IntRect {
+            fun edge(x: Long, limit: Int) = x.coerceIn(0L, limit.toLong()).toInt()
+            fun box(l: Long, t: Long, r: Long, b: Long) =
+                IntRect(edge(l, width), edge(t, height), edge(r, width), edge(b, height))
+            val w = width.toLong()
+            val h = height.toLong()
+            return when (clockwise) {
+                90 -> box(w - bottom, left.toLong(), w - top, right.toLong())
+                180 -> box(w - right, h - bottom, w - left, h - top)
+                270 -> box(top.toLong(), h - right, bottom.toLong(), h - left)
+                else -> box(left.toLong(), top.toLong(), right.toLong(), bottom.toLong())
+            }
         }
-        mapped.left = mapped.left.coerceIn(0, originalWidth)
-        mapped.right = mapped.right.coerceIn(0, originalWidth)
-        mapped.top = mapped.top.coerceIn(0, originalHeight)
-        mapped.bottom = mapped.bottom.coerceIn(0, originalHeight)
-        if (mapped.left > mapped.right) mapped.sort()
-        return mapped
+
+        fun rect(value: Rect): Rect {
+            val mapped = bounds(value.left, value.top, value.right, value.bottom)
+            return Rect(mapped.left, mapped.top, mapped.right, mapped.bottom)
+        }
+
+        fun patch(value: ShapeAwareBubblePatch): ShapeAwareBubblePatch? {
+            val src = value.bounds
+            val dst = bounds(src.left, src.top, src.right, src.bottom)
+            if (dst.width <= 0 || dst.height <= 0) return null
+            if (clockwise == 0 && dst == src) return value
+
+            // Derive the two source strides once, then copy only visible output pixels.
+            val stepX: Int
+            val stepY: Int
+            val firstX: Int
+            val firstY: Int
+            when (clockwise) {
+                90 -> {
+                    firstX = dst.top
+                    firstY = width - 1 - dst.left
+                    stepX = -src.width
+                    stepY = 1
+                }
+                180 -> {
+                    firstX = width - 1 - dst.left
+                    firstY = height - 1 - dst.top
+                    stepX = -1
+                    stepY = -src.width
+                }
+                270 -> {
+                    firstX = height - 1 - dst.top
+                    firstY = dst.left
+                    stepX = src.width
+                    stepY = -1
+                }
+                else -> {
+                    firstX = dst.left
+                    firstY = dst.top
+                    stepX = 1
+                    stepY = src.width
+                }
+            }
+            val colors = IntArray(dst.width * dst.height)
+            var sourceRow = (firstY - src.top) * src.width + (firstX - src.left)
+            var next = 0
+            repeat(dst.height) {
+                if (stepX == 1) {
+                    value.pixels.copyInto(colors, next, sourceRow, sourceRow + dst.width)
+                    next += dst.width
+                } else {
+                    var source = sourceRow
+                    repeat(dst.width) {
+                        colors[next++] = value.pixels[source]
+                        source += stepX
+                    }
+                }
+                sourceRow += stepY
+            }
+            return value.copy(bounds = dst, pixels = colors)
+        }
     }
 
-    internal fun mapRectToOcr(
-        rect: Rect,
-        originalWidth: Int,
-        originalHeight: Int,
-        counterClockwiseDegrees: Int,
-    ): Rect {
-        val angle = normalizeAngle(counterClockwiseDegrees)
-        val rotatedWidth = rotatedWidth(originalWidth, originalHeight, angle)
-        val rotatedHeight = rotatedHeight(originalWidth, originalHeight, angle)
-        val mapped = when (angle) {
-            90 -> Rect(
-                rect.top,
-                originalWidth - rect.right,
-                rect.bottom,
-                originalWidth - rect.left,
+    private fun toOcr(width: Int, height: Int, angle: Int) = Mapping(
+        rotatedWidth(width, height, angle), rotatedHeight(width, height, angle), (360 - normalized(angle)) % 360,
+    )
+
+    internal fun mapRectToOriginal(rect: Rect, originalWidth: Int, originalHeight: Int, counterClockwiseDegrees: Int): Rect =
+        Mapping(originalWidth, originalHeight, normalized(counterClockwiseDegrees)).rect(rect)
+
+    internal fun mapRectToOcr(rect: Rect, originalWidth: Int, originalHeight: Int, counterClockwiseDegrees: Int): Rect =
+        toOcr(originalWidth, originalHeight, counterClockwiseDegrees).rect(rect)
+
+    private fun remap(blocks: List<TextBlock>, mapping: Mapping, presentationAngle: Int): List<TextBlock> =
+        blocks.map { block ->
+            block.copy(
+                boundingBox = mapping.rect(block.boundingBox),
+                sourceBoxes = block.sourceBoxes.map(mapping::rect),
+                presentationRotationDegrees = presentationAngle,
             )
-            180 -> Rect(
-                originalWidth - rect.right,
-                originalHeight - rect.bottom,
-                originalWidth - rect.left,
-                originalHeight - rect.top,
-            )
-            270 -> Rect(
-                originalHeight - rect.bottom,
-                rect.left,
-                originalHeight - rect.top,
-                rect.right,
-            )
-            else -> Rect(rect)
         }
-        mapped.left = mapped.left.coerceIn(0, rotatedWidth)
-        mapped.right = mapped.right.coerceIn(0, rotatedWidth)
-        mapped.top = mapped.top.coerceIn(0, rotatedHeight)
-        mapped.bottom = mapped.bottom.coerceIn(0, rotatedHeight)
-        if (mapped.left > mapped.right || mapped.top > mapped.bottom) mapped.sort()
-        return mapped
+
+    fun mapBlocksToOriginal(
+        blocks: List<TextBlock>, originalWidth: Int, originalHeight: Int, counterClockwiseDegrees: Int,
+    ): List<TextBlock> {
+        val angle = normalized(counterClockwiseDegrees)
+        if (angle == 0) return blocks
+        return remap(blocks, Mapping(originalWidth, originalHeight, angle), angle)
     }
 
-    private fun mapIntRectToOriginal(
-        rect: IntRect,
-        originalWidth: Int,
-        originalHeight: Int,
-        counterClockwiseDegrees: Int,
-    ): IntRect {
-        val mapped = when (normalizeAngle(counterClockwiseDegrees)) {
-            90 -> IntRect(
-                originalWidth - rect.bottom,
-                rect.left,
-                originalWidth - rect.top,
-                rect.right,
-            )
-            180 -> IntRect(
-                originalWidth - rect.right,
-                originalHeight - rect.bottom,
-                originalWidth - rect.left,
-                originalHeight - rect.top,
-            )
-            270 -> IntRect(
-                rect.top,
-                originalHeight - rect.right,
-                rect.bottom,
-                originalHeight - rect.left,
-            )
-            else -> rect
-        }
-        val left = minOf(mapped.left, mapped.right).coerceIn(0, originalWidth)
-        val right = maxOf(mapped.left, mapped.right).coerceIn(0, originalWidth)
-        val top = minOf(mapped.top, mapped.bottom).coerceIn(0, originalHeight)
-        val bottom = maxOf(mapped.top, mapped.bottom).coerceIn(0, originalHeight)
-        return IntRect(left, top, right, bottom)
+    fun mapBlocksToOcr(
+        blocks: List<TextBlock>, originalWidth: Int, originalHeight: Int, counterClockwiseDegrees: Int,
+    ): List<TextBlock> {
+        val angle = normalized(counterClockwiseDegrees)
+        if (angle == 0) return blocks
+        return remap(blocks, toOcr(originalWidth, originalHeight, angle), 0)
     }
 
-    private fun normalizeAngle(angle: Int): Int = ((angle % 360) + 360) % 360
+    fun mapPatchesToOriginal(
+        patches: List<ShapeAwareBubblePatch>, originalImageWidth: Int, originalImageHeight: Int,
+        counterClockwiseDegrees: Int,
+    ): List<ShapeAwareBubblePatch> {
+        if (patches.isEmpty()) return patches
+        val angle = normalized(counterClockwiseDegrees)
+        require(canUseOcrSpacePixelMask(angle)) { "Pixel masks need a quarter-turn transform" }
+        if (angle == 0 && patches.all { patch ->
+                val b = patch.bounds
+                b.left >= 0 && b.top >= 0 && b.right <= originalImageWidth && b.bottom <= originalImageHeight
+            }) return patches
+        val mapping = Mapping(originalImageWidth, originalImageHeight, angle)
+        return patches.mapNotNull(mapping::patch)
+    }
 }

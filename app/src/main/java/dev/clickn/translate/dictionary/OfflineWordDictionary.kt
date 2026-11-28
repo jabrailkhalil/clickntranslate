@@ -1,9 +1,9 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.dictionary
 
 import dev.clickn.translate.translate.WordResult
 
-interface OfflineWordDictionary {
+/** A lookup can be suspended for storage I/O. A miss lets the caller choose its configured fallback. */
+fun interface OfflineWordDictionary {
     suspend fun lookup(word: String, languageCode: String): WordResult?
 }
 

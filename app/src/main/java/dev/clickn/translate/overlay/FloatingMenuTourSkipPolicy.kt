@@ -1,30 +1,16 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
-internal enum class FloatingMenuTourSkipEvent {
-    REQUEST_SKIP,
-    CONTINUE_TOUR,
-    CONFIRM_SKIP,
-}
-
-internal enum class FloatingMenuTourSkipAction {
-    SHOW_CONFIRMATION,
-    RESUME_TOUR,
-    COMPLETE_TOUR,
-    IGNORE,
+internal enum class FloatingMenuTourSkipAction { SHOW_CONFIRMATION, RESUME_TOUR, COMPLETE_TOUR, IGNORE }
+internal enum class FloatingMenuTourSkipEvent(
+    internal val beforeConfirmation: FloatingMenuTourSkipAction,
+    internal val inConfirmation: FloatingMenuTourSkipAction,
+) {
+    REQUEST_SKIP(FloatingMenuTourSkipAction.SHOW_CONFIRMATION, FloatingMenuTourSkipAction.IGNORE),
+    CONTINUE_TOUR(FloatingMenuTourSkipAction.IGNORE, FloatingMenuTourSkipAction.RESUME_TOUR),
+    CONFIRM_SKIP(FloatingMenuTourSkipAction.IGNORE, FloatingMenuTourSkipAction.COMPLETE_TOUR),
 }
 
 internal object FloatingMenuTourSkipPolicy {
-    fun action(
-        confirmationVisible: Boolean,
-        event: FloatingMenuTourSkipEvent,
-    ): FloatingMenuTourSkipAction = when {
-        !confirmationVisible && event == FloatingMenuTourSkipEvent.REQUEST_SKIP ->
-            FloatingMenuTourSkipAction.SHOW_CONFIRMATION
-        confirmationVisible && event == FloatingMenuTourSkipEvent.CONTINUE_TOUR ->
-            FloatingMenuTourSkipAction.RESUME_TOUR
-        confirmationVisible && event == FloatingMenuTourSkipEvent.CONFIRM_SKIP ->
-            FloatingMenuTourSkipAction.COMPLETE_TOUR
-        else -> FloatingMenuTourSkipAction.IGNORE
-    }
+    fun action(confirmationVisible: Boolean, event: FloatingMenuTourSkipEvent): FloatingMenuTourSkipAction =
+        if (confirmationVisible) event.inConfirmation else event.beforeConfirmation
 }

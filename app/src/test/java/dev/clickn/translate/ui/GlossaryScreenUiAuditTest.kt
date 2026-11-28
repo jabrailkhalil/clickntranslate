@@ -314,13 +314,14 @@ class GlossaryScreenUiAuditTest {
             Case(
                 "Chinese",
                 chineseStrings,
-                "识别到当前应用时，翻译记忆按应用保存；未识别到时，保存为全局记忆。翻译时优先使用当前应用的记忆，再查找全局记忆。",
+                "能识别当前应用时，修正会存入该应用的记忆；无法识别时则存入全局记忆。查找译文时，先查当前应用，再查全局。",
                 "必须先识别出当前游戏",
             ),
             Case(
                 "English",
                 englishStrings,
-                "When the current app is identified, memories are saved for that app; otherwise, they are saved as global memories. During translation, memories for the current app are used first, followed by global memories.",
+                "Corrections belong to the app you are using. If it cannot be identified, the correction is saved globally. " +
+                    "Lookup checks the current app first and global memory second.",
                 "must identify the current game",
             ),
         ).forEach { case ->

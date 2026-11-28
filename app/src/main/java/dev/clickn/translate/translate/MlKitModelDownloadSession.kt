@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import kotlinx.coroutines.CancellationException
@@ -7,6 +6,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -25,76 +25,87 @@ internal data class MlKitModelDownloadState(
         } else null
 }
 
-/** Shared UI operation for settings, quick download and onboarding. The translator owns the deadline. */
 internal class MlKitModelDownloadSession(
     private val scope: CoroutineScope,
     private val download: suspend (Pair<String, String>) -> Unit,
 ) {
-    private val mutableState = MutableStateFlow(MlKitModelDownloadState())
-    val state = mutableState.asStateFlow()
-    private var job: Job? = null
+    private val updates = MutableStateFlow(MlKitModelDownloadState())
+    val state: StateFlow<MlKitModelDownloadState> = updates.asStateFlow()
     private var generation = 0L
+    private var active: Job? = null
 
+    @Synchronized
     fun start(pair: Pair<String, String>, missingLanguages: Set<String>) {
-        if (state.value.phase == MlKitDownloadPhase.DOWNLOADING && state.value.pair == pair) return
-        reset()
-        val request = generation
+        val previous = updates.value
+        if (previous.phase == MlKitDownloadPhase.DOWNLOADING && previous.pair == pair) return
+
         val pending = MlKitModelDownloadState(
-            pair, MlKitDownloadPhase.DOWNLOADING, missingLanguages.toSet(), requestId = request,
+            pair, MlKitDownloadPhase.DOWNLOADING, missingLanguages.toSet(), requestId = ++generation,
         )
-        mutableState.value = pending
-        job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
+        val oldJob = active
+        val next = scope.launch(start = CoroutineStart.LAZY) {
+            val result = try {
                 download(pair)
-                if (generation == request) mutableState.value = pending.copy(phase = MlKitDownloadPhase.READY)
+                pending.copy(phase = MlKitDownloadPhase.READY)
             } catch (error: TimeoutCancellationException) {
-                if (generation == request) mutableState.value = pending.copy(phase = MlKitDownloadPhase.TIMED_OUT)
+                pending.copy(phase = MlKitDownloadPhase.TIMED_OUT)
             } catch (error: CancellationException) {
-                if (generation == request) mutableState.value = pending.copy(phase = MlKitDownloadPhase.CANCELLED)
-                throw error
+                pending.copy(phase = MlKitDownloadPhase.CANCELLED)
             } catch (error: Exception) {
-                if (generation == request) mutableState.value = pending.copy(
-                    phase = MlKitDownloadPhase.FAILED,
-                    error = error.message ?: error.javaClass.simpleName,
-                )
-            } finally {
-                if (generation == request) job = null
+                pending.copy(phase = MlKitDownloadPhase.FAILED, error = error.message ?: error.javaClass.simpleName)
             }
-        }.also { it.start() }
+            finish(pending, result)
+        }
+        active = next
+        updates.value = pending
+        // A cancelled parent may prevent even the first instruction of the download from running.
+        next.invokeOnCompletion { cause ->
+            if (cause is CancellationException) finish(pending, pending.copy(phase = MlKitDownloadPhase.CANCELLED))
+        }
+        oldJob?.cancel()
+        next.start()
     }
 
+    @Synchronized
+    private fun finish(pending: MlKitModelDownloadState, result: MlKitModelDownloadState) {
+        if (updates.value !== pending) return
+        active = null
+        updates.value = result
+    }
+
+    @Synchronized
     fun cancel(expectedRequestId: Long = state.value.requestId) {
-        val previous = state.value
-        if (previous.phase != MlKitDownloadPhase.DOWNLOADING || previous.requestId != expectedRequestId) return
-        reset()
-        mutableState.value = previous.copy(phase = MlKitDownloadPhase.CANCELLED, error = null)
+        val current = updates.value
+        if (current.requestId != expectedRequestId || current.phase != MlKitDownloadPhase.DOWNLOADING) return
+        ++generation
+        val oldJob = active
+        active = null
+        updates.value = current.copy(phase = MlKitDownloadPhase.CANCELLED)
+        oldJob?.cancel()
     }
 
+    @Synchronized
     fun reset() {
-        generation += 1
-        job?.cancel()
-        job = null
-        mutableState.value = MlKitModelDownloadState()
+        ++generation
+        val oldJob = active
+        active = null
+        updates.value = MlKitModelDownloadState()
+        oldJob?.cancel()
     }
 }
 
 internal object MlKitModelDownloadLinks {
-    // Browser diagnostics only; SDK downloads still use the official model manager.
-    // Verified against translate:17.0.3 res/raw/translate_models_metadata.json (PKG_HIGH).
-    // All 58 packages are format v5/revision 29; all returned HTTP 200 via HEAD + redirects
-    // on 2026-09-11. Package names use sorted SDK language codes, not always "en_<language>".
-    // Keep the complete catalog regression in sync and reverify URLs when upgrading the SDK.
+    private const val DIRECTORY = "https://redirector.gvt1.com/edgedl/translate/offline/v5/high/r29/"
 
     fun forPair(pair: Pair<String, String>, missingLanguages: Set<String>): String? {
-        val source = runCatching { MlKitLanguagePolicy.resolveConfiguredSource(pair.first) }.getOrNull() ?: return null
-        val target = runCatching { MlKitLanguagePolicy.resolveTarget(pair.second) }.getOrNull() ?: return null
+        fun supported(tag: String) = runCatching { MlKitLanguagePolicy.resolveTarget(tag) }.getOrNull()
+        val source = supported(pair.first) ?: return null
+        val target = supported(pair.second) ?: return null
+        val missing = missingLanguages.mapNotNull(::supported).toSet()
+        if (source == target) return null
         val required = MlKitLanguagePolicy.requiredDownloadLanguages(source, target)
-        val missing = missingLanguages.mapNotNull {
-            runCatching { MlKitLanguagePolicy.resolveTarget(it) }.getOrNull()
-        }.toSet()
         val language = required.firstOrNull { it in missing } ?: return null
-        val packageLanguage = if (language == "he") "iw" else language
-        val packageName = listOf("en", packageLanguage).sorted().joinToString("_")
-        return "https://redirector.gvt1.com/edgedl/translate/offline/v5/high/r29/$packageName.zip"
+        val fileLanguage = if (language == "he") "iw" else language
+        return DIRECTORY + listOf("en", fileLanguage).sorted().joinToString("_") + ".zip"
     }
 }

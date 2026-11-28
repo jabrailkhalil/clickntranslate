@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import android.content.Context
@@ -7,141 +6,316 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.clickn.translate.R
 import dev.clickn.translate.appcontext.ForegroundApp
 import dev.clickn.translate.appcontext.SelectableApp
-import dev.clickn.translate.glossary.GLOSSARY_IMPORT_MAX_FILE_BYTES
-import dev.clickn.translate.glossary.GlossaryImportCommitResult
-import dev.clickn.translate.glossary.GlossaryImportConflictPolicy
-import dev.clickn.translate.glossary.GlossaryImportDocument
-import dev.clickn.translate.glossary.GlossaryImportFormatException
-import dev.clickn.translate.glossary.GlossaryImportJson
-import dev.clickn.translate.glossary.decodeGlossaryImportUtf8
-import dev.clickn.translate.glossary.GlossaryImportOptions
-import dev.clickn.translate.glossary.GlossaryImportPreview
-import dev.clickn.translate.glossary.GlossaryImportPreviewPolicy
-import dev.clickn.translate.glossary.GlossaryImportPreviewRow
-import dev.clickn.translate.glossary.GlossaryImportRowStatus
-import dev.clickn.translate.glossary.GlossaryTermCategory
-import dev.clickn.translate.glossary.GlossaryTermEntity
+import dev.clickn.translate.glossary.*
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class GlossaryAddConflict(
-    val pending: GlossaryTermEntity,
-    val existing: GlossaryTermEntity,
-)
+internal enum class GlossaryImportPreviewFilter { ALL, IMPORTABLE, OVERWRITE, SKIPPED, PROBLEM }
 
 internal object GlossaryImportPreviewStatusPolicy {
-    fun showsTrailingStatus(status: GlossaryImportRowStatus): Boolean =
-        status != GlossaryImportRowStatus.READY
-}
-
-internal enum class GlossaryImportPreviewFilter {
-    ALL,
-    IMPORTABLE,
-    OVERWRITE,
-    SKIPPED,
-    PROBLEM,
+    fun showsTrailingStatus(status: GlossaryImportRowStatus) = status != GlossaryImportRowStatus.READY
 }
 
 internal object GlossaryImportPreviewFilterPolicy {
-    fun matches(
-        filter: GlossaryImportPreviewFilter,
-        row: GlossaryImportPreviewRow,
-    ): Boolean = when (filter) {
+    fun matches(filter: GlossaryImportPreviewFilter, row: GlossaryImportPreviewRow): Boolean = when (filter) {
         GlossaryImportPreviewFilter.ALL -> true
         GlossaryImportPreviewFilter.IMPORTABLE -> row.willImport
-        GlossaryImportPreviewFilter.OVERWRITE ->
-            row.status == GlossaryImportRowStatus.WILL_OVERWRITE
-        GlossaryImportPreviewFilter.SKIPPED ->
-            row.status == GlossaryImportRowStatus.WILL_SKIP ||
-                row.status == GlossaryImportRowStatus.DUPLICATE ||
-                row.status == GlossaryImportRowStatus.DESELECTED
-        GlossaryImportPreviewFilter.PROBLEM ->
-            row.status == GlossaryImportRowStatus.FILE_CONFLICT ||
-                row.status == GlossaryImportRowStatus.EMPTY_SOURCE ||
-                row.status == GlossaryImportRowStatus.EMPTY_TARGET ||
-                row.status == GlossaryImportRowStatus.SOURCE_TOO_LONG ||
-                row.status == GlossaryImportRowStatus.TARGET_TOO_LONG
+        GlossaryImportPreviewFilter.OVERWRITE -> row.status == GlossaryImportRowStatus.WILL_OVERWRITE
+        GlossaryImportPreviewFilter.SKIPPED -> when (row.status) {
+            GlossaryImportRowStatus.WILL_SKIP, GlossaryImportRowStatus.DUPLICATE, GlossaryImportRowStatus.DESELECTED -> true
+            else -> false
+        }
+        GlossaryImportPreviewFilter.PROBLEM -> when (row.status) {
+            GlossaryImportRowStatus.EMPTY_SOURCE, GlossaryImportRowStatus.EMPTY_TARGET,
+            GlossaryImportRowStatus.SOURCE_TOO_LONG, GlossaryImportRowStatus.TARGET_TOO_LONG,
+            GlossaryImportRowStatus.FILE_CONFLICT -> true
+            else -> false
+        }
     }
 
-    fun rows(
-        preview: GlossaryImportPreview,
-        filter: GlossaryImportPreviewFilter,
-    ): List<GlossaryImportPreviewRow> = preview.rows.filter { matches(filter, it) }
+    fun rows(preview: GlossaryImportPreview, filter: GlossaryImportPreviewFilter): List<GlossaryImportPreviewRow> =
+        if (filter == GlossaryImportPreviewFilter.ALL) preview.rows else preview.rows.filter { matches(filter, it) }
 
-    fun count(
-        preview: GlossaryImportPreview,
-        filter: GlossaryImportPreviewFilter,
-    ): Int = preview.rows.count { matches(filter, it) }
+    fun count(preview: GlossaryImportPreview, filter: GlossaryImportPreviewFilter): Int =
+        if (filter == GlossaryImportPreviewFilter.ALL) preview.rows.size else preview.rows.count { matches(filter, it) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private class GlossaryFileError(val messageId: Int) : IOException()
+
+private suspend fun readGlossaryImportFile(context: Context, uri: Uri): Pair<String, GlossaryImportDocument> =
+    withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val name = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { rows ->
+                if (rows.moveToFirst()) rows.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty()
+        val input = resolver.openInputStream(uri) ?: throw GlossaryFileError(R.string.glossary_import_open_failed)
+        val bytes = input.use { source ->
+            val output = ByteArrayOutputStream()
+            val block = ByteArray(DEFAULT_BUFFER_SIZE)
+            var total = 0
+            while (true) {
+                val length = source.read(block)
+                if (length < 0) break
+                total += length
+                if (total > GLOSSARY_IMPORT_MAX_FILE_BYTES) throw GlossaryFileError(R.string.glossary_import_file_too_large)
+                output.write(block, 0, length)
+            }
+            output.toByteArray()
+        }
+        name to GlossaryImportJson.parse(decodeGlossaryImportUtf8(bytes))
+    }
+
+private class GlossaryFormState(
+    sourceLanguage: String,
+    targetLanguage: String,
+    foreground: SelectableApp?,
+) {
+    var currentApp by mutableStateOf(foreground)
+    var sourceLang by mutableStateOf(sourceLanguage)
+    var targetLang by mutableStateOf(targetLanguage)
+    var category by mutableStateOf(GlossaryTermCategory.TERM)
+    var caseSensitive by mutableStateOf(false)
+    var enabled by mutableStateOf(true)
+    var scopeMode by mutableStateOf(GlossaryScopeMode.GLOBAL)
+    var selectedApp by mutableStateOf<SelectableApp?>(null)
+    var conflicts by mutableStateOf(GlossaryImportConflictPolicy.SKIP)
+
+    val scopedApp: SelectableApp? get() = GlossaryScopePolicy.scopedApp(scopeMode, currentApp, selectedApp)
+    val validScope: Boolean get() = GlossaryScopePolicy.isValid(scopeMode, currentApp, selectedApp)
+
+    fun forImport(): GlossaryImportOptions {
+        val app = scopedApp
+        return GlossaryImportOptions(
+            scopePackage = app?.packageName.orEmpty(), appLabel = app?.displayName.orEmpty(),
+            sourceLang = sourceLang, targetLang = targetLang, category = category,
+            caseSensitive = caseSensitive, enabled = enabled, conflictPolicy = conflicts,
+        )
+    }
+
+    fun newTerm(source: String, translation: String): GlossaryTermEntity {
+        val options = forImport()
+        val sourceTerm = source.trim()
+        return GlossaryTermEntity(
+            scopePackage = options.scopePackage, appLabel = options.appLabel,
+            sourceLang = options.sourceLang, targetLang = options.targetLang,
+            sourceTerm = sourceTerm, normalizedSourceTerm = normalizeGlossaryTerm(sourceTerm, options.caseSensitive),
+            targetTerm = translation.trim(), category = options.category, caseSensitive = options.caseSensitive,
+            enabled = options.enabled,
+        )
+    }
+}
+
+@Composable
+private fun rememberGlossaryForm(source: String, target: String, foreground: ForegroundApp?): GlossaryFormState {
+    val current = remember(foreground?.packageName, foreground?.displayName) {
+        foreground?.let { SelectableApp(it.packageName, it.displayName) }
+    }
+    val saver = remember(current) {
+        listSaver<GlossaryFormState, Any>(
+            save = { state -> listOf(
+                state.sourceLang, state.targetLang, state.category.name, state.caseSensitive, state.enabled,
+                state.scopeMode.name, state.selectedApp?.packageName.orEmpty(), state.selectedApp?.displayName.orEmpty(),
+                state.conflicts.name,
+            ) },
+            restore = { saved ->
+                GlossaryFormState(saved[0] as String, saved[1] as String, current).apply {
+                    category = GlossaryTermCategory.valueOf(saved[2] as String)
+                    caseSensitive = saved[3] as Boolean
+                    enabled = saved[4] as Boolean
+                    scopeMode = GlossaryScopeMode.valueOf(saved[5] as String)
+                    val pkg = saved[6] as String
+                    if (pkg.isNotEmpty()) selectedApp = SelectableApp(pkg, saved[7] as String)
+                    conflicts = GlossaryImportConflictPolicy.valueOf(saved[8] as String)
+                }
+            },
+        )
+    }
+    val state = rememberSaveable(saver = saver) { GlossaryFormState(source, target, current) }
+    SideEffect { state.currentApp = current }
+    return state
+}
+
+@StringRes
+private fun glossaryCategoryName(category: GlossaryTermCategory): Int = when (category) {
+    GlossaryTermCategory.PERSON -> R.string.glossary_category_person
+    GlossaryTermCategory.PLACE -> R.string.glossary_category_place
+    GlossaryTermCategory.ORGANIZATION -> R.string.glossary_category_organization
+    GlossaryTermCategory.TERM -> R.string.glossary_category_term
+    GlossaryTermCategory.PRESERVE_SOURCE -> R.string.source_preservation_category
+}
+
+@StringRes
+private fun glossaryStatusLabel(status: GlossaryImportRowStatus): Int = when (status) {
+    GlossaryImportRowStatus.READY -> R.string.glossary_import_status_ready
+    GlossaryImportRowStatus.WILL_OVERWRITE -> R.string.glossary_import_status_overwrite
+    GlossaryImportRowStatus.WILL_SKIP -> R.string.glossary_import_status_skip
+    GlossaryImportRowStatus.DUPLICATE -> R.string.glossary_import_status_duplicate
+    GlossaryImportRowStatus.FILE_CONFLICT -> R.string.glossary_import_status_file_conflict
+    GlossaryImportRowStatus.DESELECTED -> R.string.glossary_import_status_deselected
+    GlossaryImportRowStatus.EMPTY_SOURCE -> R.string.glossary_import_status_empty_source
+    GlossaryImportRowStatus.EMPTY_TARGET -> R.string.glossary_import_status_empty_target
+    GlossaryImportRowStatus.SOURCE_TOO_LONG, GlossaryImportRowStatus.TARGET_TOO_LONG -> R.string.glossary_import_status_too_long
+}
+
+@StringRes
+private fun glossaryFilterLabel(filter: GlossaryImportPreviewFilter): Int = when (filter) {
+    GlossaryImportPreviewFilter.ALL -> R.string.glossary_import_filter_all
+    GlossaryImportPreviewFilter.IMPORTABLE -> R.string.glossary_import_filter_importable
+    GlossaryImportPreviewFilter.OVERWRITE -> R.string.glossary_import_filter_overwrite
+    GlossaryImportPreviewFilter.SKIPPED -> R.string.glossary_import_filter_skipped
+    GlossaryImportPreviewFilter.PROBLEM -> R.string.glossary_import_filter_problem
+}
+
+@Composable
+private fun GlossaryFormScaffold(
+    title: String,
+    onBack: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+    content: @Composable (Modifier) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(title) }, navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back))
+                }
+            }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding -> content(Modifier.fillMaxSize().padding(padding)) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GlossaryImportOptionsEditor(
+    title: String,
+    form: GlossaryFormState,
+    apps: List<SelectableApp>,
+    appsLoading: Boolean,
+    showConflictOptions: Boolean,
+) {
+    var chooseApp by rememberSaveable { mutableStateOf(false) }
+    val chipsSpacing = Arrangement.spacedBy(8.dp)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            LanguagePicker(stringResource(R.string.glossary_source_language), form.sourceLang, { form.sourceLang = it })
+            LanguagePicker(stringResource(R.string.glossary_target_language), form.targetLang, { form.targetLang = it }, allowAuto = false)
+            Text(stringResource(R.string.glossary_scope), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = chipsSpacing, verticalArrangement = chipsSpacing) {
+                for (mode in GlossaryScopeMode.entries) {
+                    val label = when (mode) {
+                        GlossaryScopeMode.GLOBAL -> stringResource(R.string.glossary_scope_global)
+                        GlossaryScopeMode.CURRENT_APP -> form.currentApp?.displayName ?: stringResource(R.string.glossary_current_app_unknown)
+                        GlossaryScopeMode.SELECTED_APP -> stringResource(R.string.glossary_scope_select_app)
+                    }
+                    FilterChip(
+                        selected = form.scopeMode == mode,
+                        enabled = mode != GlossaryScopeMode.CURRENT_APP || form.currentApp != null,
+                        onClick = {
+                            form.scopeMode = mode
+                            if (mode == GlossaryScopeMode.SELECTED_APP) chooseApp = true
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (form.scopeMode == GlossaryScopeMode.SELECTED_APP) {
+                form.selectedApp?.let { app ->
+                    val palette = MaterialTheme.colorScheme
+                    Surface(onClick = { chooseApp = true }, modifier = Modifier.fillMaxWidth(),
+                        color = palette.surfaceVariant, shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.outlineVariant)) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(app.displayName, style = MaterialTheme.typography.bodyLarge)
+                                Text(app.packageName, style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
+                            }
+                            Icon(Icons.Default.Edit, stringResource(R.string.glossary_scope_select_app), tint = palette.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            Text(stringResource(R.string.glossary_category), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = chipsSpacing, verticalArrangement = chipsSpacing) {
+                for (category in GlossaryTermCategory.entries) {
+                    if (category == GlossaryTermCategory.PRESERVE_SOURCE) continue
+                    FilterChip(selected = form.category == category, onClick = { form.category = category },
+                        label = { Text(stringResource(glossaryCategoryName(category))) })
+                }
+            }
+            SwitchRow(stringResource(R.string.glossary_case_sensitive), form.caseSensitive) { form.caseSensitive = it }
+            SwitchRow(stringResource(R.string.glossary_enabled), form.enabled) { form.enabled = it }
+            if (showConflictOptions) {
+                Text(stringResource(R.string.glossary_import_existing_terms), style = MaterialTheme.typography.labelLarge)
+                GlossaryImportConflictPolicyGroup(form.conflicts) { form.conflicts = it }
+            }
+        }
+    }
+    if (chooseApp) {
+        GlossaryAppPickerDialog(apps = apps, isLoading = appsLoading, selectedPackage = form.scopedApp?.packageName,
+            onDismiss = { chooseApp = false }, onSelect = {
+                form.selectedApp = it
+                form.scopeMode = GlossaryScopeMode.SELECTED_APP
+                chooseApp = false
+            })
+    }
+}
+
+@Composable
+private fun GlossaryImportConflictPolicyGroup(
+    current: GlossaryImportConflictPolicy,
+    onChange: (GlossaryImportConflictPolicy) -> Unit,
+) {
+    val choices = listOf(GlossaryImportConflictPolicy.SKIP to R.string.glossary_import_conflict_skip,
+        GlossaryImportConflictPolicy.OVERWRITE to R.string.glossary_import_conflict_overwrite)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        choices.forEachIndexed { index, (policy, label) ->
+            SegmentedButton(selected = current == policy, onClick = { onChange(policy) },
+                shape = SegmentedButtonDefaults.itemShape(index, choices.size), icon = {}) { Text(stringResource(label)) }
+        }
+    }
+}
+
 @Composable
 internal fun GlossaryAddScreen(
     currentApp: ForegroundApp?,
@@ -152,41 +326,101 @@ internal fun GlossaryAddScreen(
     viewModel: GlossaryViewModel,
     onBack: () -> Unit,
 ) {
+    val options = rememberGlossaryForm(defaultSourceLang, defaultTargetLang, currentApp)
+    var source by rememberSaveable { mutableStateOf("") }
+    var translation by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var duplicate by remember { mutableStateOf<Pair<GlossaryTermEntity, GlossaryTermEntity>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
-    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.glossary_add_page_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        GlossarySingleAddPane(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            currentApp = currentApp,
-            selectableApps = selectableApps,
-            appsLoading = appsLoading,
-            defaultSourceLang = defaultSourceLang,
-            defaultTargetLang = defaultTargetLang,
-            viewModel = viewModel,
-            snackbarHostState = snackbarHostState,
-            onSaved = onBack,
+    fun submit(term: GlossaryTermEntity, replace: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val conflict = if (replace) null else viewModel.findConflict(term)
+                if (conflict != null) {
+                    duplicate = conflict to term
+                } else {
+                    if (replace) viewModel.overwriteConflict(term) else viewModel.upsert(term)
+                    onBack()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                launch { snackbarHostState.showSnackbar(context.getString(R.string.glossary_save_failed)) }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    GlossaryFormScaffold(
+        title = stringResource(R.string.glossary_add_page_title),
+        onBack = onBack,
+        snackbarHostState = snackbarHostState,
+    ) { modifier ->
+        GlossarySingleAddPane(modifier, source, { source = it }, translation, { translation = it },
+            options, selectableApps, appsLoading,
+            canSave = source.isNotBlank() && translation.isNotBlank() && options.validScope && !busy,
+            save = { submit(options.newTerm(source, translation), replace = false) })
+    }
+
+    duplicate?.let { (existing, pending) ->
+        GlossaryConfirmationDialog(
+            title = stringResource(R.string.glossary_duplicate_title),
+            message = stringResource(R.string.glossary_duplicate_message, existing.sourceTerm, existing.targetTerm, pending.targetTerm),
+            confirmLabel = stringResource(R.string.glossary_duplicate_overwrite),
+            destructive = false,
+            onDismiss = { duplicate = null },
+            onConfirm = {
+                duplicate = null
+                submit(pending, replace = true)
+            },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GlossarySingleAddPane(
+    modifier: Modifier,
+    source: String,
+    onSource: (String) -> Unit,
+    translation: String,
+    onTranslation: (String) -> Unit,
+    form: GlossaryFormState,
+    apps: List<SelectableApp>,
+    appsLoading: Boolean,
+    canSave: Boolean,
+    save: () -> Unit,
+) {
+    LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(source, onSource, Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text(stringResource(R.string.glossary_source_term)) })
+                    OutlinedTextField(translation, onTranslation, Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text(stringResource(R.string.glossary_target_term)) })
+                }
+            }
+        }
+        item {
+            GlossaryImportOptionsEditor(title = stringResource(R.string.glossary_term_settings),
+                form = form, apps = apps, appsLoading = appsLoading, showConflictOptions = false)
+        }
+        item {
+            Button(onClick = save, enabled = canSave, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.settings_save))
+            }
+        }
+    }
+}
+
 @Composable
 internal fun GlossaryImportScreen(
     existingTerms: List<GlossaryTermEntity>,
@@ -198,606 +432,148 @@ internal fun GlossaryImportScreen(
     viewModel: GlossaryViewModel,
     onBack: () -> Unit,
 ) {
-    val snackbarHostState = remember { SnackbarHostState() }
-    BackHandler(onBack = onBack)
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.glossary_import_page_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        GlossaryBatchImportPane(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            existingTerms = existingTerms,
-            currentApp = currentApp,
-            selectableApps = selectableApps,
-            appsLoading = appsLoading,
-            defaultSourceLang = defaultSourceLang,
-            defaultTargetLang = defaultTargetLang,
-            viewModel = viewModel,
-            snackbarHostState = snackbarHostState,
-        )
-    }
-}
-
-@Composable
-private fun GlossarySingleAddPane(
-    modifier: Modifier = Modifier,
-    currentApp: ForegroundApp?,
-    selectableApps: List<SelectableApp>,
-    appsLoading: Boolean,
-    defaultSourceLang: String,
-    defaultTargetLang: String,
-    viewModel: GlossaryViewModel,
-    snackbarHostState: SnackbarHostState,
-    onSaved: () -> Unit,
-) {
-    val context = LocalContext.current
+    val form = rememberGlossaryForm(defaultSourceLang, defaultTargetLang, currentApp)
+    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var sourceTerm by remember { mutableStateOf("") }
-    var targetTerm by remember { mutableStateOf("") }
-    var options by rememberGlossaryImportOptions(
-        currentApp = currentApp,
-        defaultSourceLang = defaultSourceLang,
-        defaultTargetLang = defaultTargetLang,
-    )
-    var selectedApp by remember { mutableStateOf<SelectableApp?>(null) }
-    var scopeMode by remember { mutableStateOf(GlossaryScopeMode.GLOBAL) }
-    var showAppPicker by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var pendingConflict by remember { mutableStateOf<GlossaryAddConflict?>(null) }
-    val currentScopeApp = remember(currentApp) { currentApp?.toSelectableApp() }
-    val scopedApp = GlossaryScopePolicy.scopedApp(scopeMode, currentScopeApp, selectedApp)
-    val canSave = sourceTerm.isNotBlank() && targetTerm.isNotBlank() &&
-        GlossaryScopePolicy.isValid(scopeMode, currentScopeApp, selectedApp)
-
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedTextField(
-                        value = sourceTerm,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                        onValueChange = { sourceTerm = it },
-                        label = { Text(stringResource(R.string.glossary_source_term)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = targetTerm,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                        onValueChange = { targetTerm = it },
-                        label = { Text(stringResource(R.string.glossary_target_term)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
+    val context = LocalContext.current
+    var document by remember { mutableStateOf<GlossaryImportDocument?>(null) }
+    var filename by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var filter by rememberSaveable { mutableStateOf(GlossaryImportPreviewFilter.ALL) }
+    var committing by remember { mutableStateOf(false) }
+    var readJob by remember { mutableStateOf<Job?>(null) }
+    val options = form.forImport()
+    val preview = remember(document, existingTerms, options, selected) {
+        document?.let { GlossaryImportPreviewPolicy.preview(it, existingTerms, options, selected) }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        readJob?.cancel()
+        readJob = scope.launch {
+            try {
+                val (name, incoming) = readGlossaryImportFile(context, uri)
+                filename = name
+                document = incoming
+                selected = GlossaryImportPreviewPolicy.defaultSelection(incoming)
+                filter = GlossaryImportPreviewFilter.ALL
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val reason = when (failure) {
+                    is GlossaryFileError -> failure.messageId
+                    is GlossaryImportFormatException -> R.string.glossary_import_invalid_file
+                    else -> R.string.glossary_import_open_failed
                 }
-            }
-        }
-        item {
-            GlossaryImportOptionsEditor(
-                title = stringResource(R.string.glossary_term_settings),
-                options = options,
-                onOptionsChange = { options = it },
-                currentApp = currentScopeApp,
-                selectedApp = selectedApp,
-                scopeMode = scopeMode,
-                onScopeModeChange = { mode ->
-                    scopeMode = mode
-                    if (mode == GlossaryScopeMode.SELECTED_APP) showAppPicker = true
-                },
-                onSelectApp = { showAppPicker = true },
-                showConflictPolicy = false,
-            )
-        }
-        item {
-            Button(
-                enabled = canSave && !saving,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    val term = options.toTerm(sourceTerm, targetTerm, scopedApp)
-                    saving = true
-                    scope.launch {
-                        runCatching {
-                            val conflict = viewModel.findConflict(term)
-                            if (conflict == null) {
-                                viewModel.upsert(term)
-                                onSaved()
-                            } else {
-                                pendingConflict = GlossaryAddConflict(term, conflict)
-                            }
-                        }.onFailure { error ->
-                            snackbarHostState.showSnackbar(
-                                error.message ?: context.getString(R.string.glossary_save_failed)
-                            )
-                        }
-                        saving = false
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.settings_save))
+                snackbar.showSnackbar(context.getString(reason))
             }
         }
     }
-
-    if (showAppPicker) {
-        GlossaryAppPickerDialog(
-            apps = selectableApps,
-            isLoading = appsLoading,
-            selectedPackage = selectedApp?.packageName,
-            onDismiss = { showAppPicker = false },
-            onSelect = { app ->
-                selectedApp = app
-                scopeMode = GlossaryScopeMode.SELECTED_APP
-                showAppPicker = false
-            },
-        )
-    }
-    pendingConflict?.let { conflict ->
-        GlossaryConfirmationDialog(
-            title = stringResource(R.string.glossary_duplicate_title),
-            message = stringResource(
-                R.string.glossary_duplicate_message,
-                conflict.existing.sourceTerm,
-                conflict.existing.targetTerm,
-                conflict.pending.targetTerm,
-            ),
-            confirmLabel = stringResource(R.string.glossary_duplicate_overwrite),
-            destructive = false,
-            onDismiss = { pendingConflict = null },
-            onConfirm = {
-                pendingConflict = null
-                saving = true
-                scope.launch {
-                    runCatching { viewModel.overwriteConflict(conflict.pending) }
-                        .onSuccess { onSaved() }
-                        .onFailure { error ->
-                            snackbarHostState.showSnackbar(
-                                error.message ?: context.getString(R.string.glossary_save_failed)
-                            )
-                        }
-                    saving = false
+    val commit = {
+        val currentPreview = preview
+        if (currentPreview != null && currentPreview.canImport && form.validScope && !committing) {
+            committing = true
+            scope.launch {
+                try {
+                    val terms = GlossaryImportPreviewPolicy.buildTerms(currentPreview, options)
+                    val result = viewModel.importTerms(terms, options.conflictPolicy)
+                    val message = context.getString(R.string.glossary_import_success,
+                        result.inserted, result.overwritten, result.skipped + currentPreview.skipCount)
+                    snackbar.showSnackbar(message)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    snackbar.showSnackbar(context.getString(R.string.glossary_import_failed))
+                } finally {
+                    committing = false
                 }
-            },
+            }
+        }
+        Unit
+    }
+    GlossaryFormScaffold(stringResource(R.string.glossary_import_page_title), onBack, snackbar) { modifier ->
+        GlossaryBatchImportPane(
+            modifier = modifier, document = document, fileName = filename, form = form, apps = selectableApps,
+            appsLoading = appsLoading, preview = preview, filter = filter, onFilter = { filter = it },
+            onFile = { if (!committing) picker.launch(arrayOf("application/json", "text/json", "text/plain")) },
+            onToggle = { index -> selected = if (index in selected) selected - index else selected + index },
+            canImport = preview?.canImport == true && !committing && form.validScope, commit = commit,
         )
     }
 }
 
 @Composable
 private fun GlossaryBatchImportPane(
-    modifier: Modifier = Modifier,
-    existingTerms: List<GlossaryTermEntity>,
-    currentApp: ForegroundApp?,
-    selectableApps: List<SelectableApp>,
+    modifier: Modifier,
+    document: GlossaryImportDocument?,
+    fileName: String,
+    form: GlossaryFormState,
+    apps: List<SelectableApp>,
     appsLoading: Boolean,
-    defaultSourceLang: String,
-    defaultTargetLang: String,
-    viewModel: GlossaryViewModel,
-    snackbarHostState: SnackbarHostState,
+    preview: GlossaryImportPreview?,
+    filter: GlossaryImportPreviewFilter,
+    onFilter: (GlossaryImportPreviewFilter) -> Unit,
+    onFile: () -> Unit,
+    onToggle: (Int) -> Unit,
+    canImport: Boolean,
+    commit: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var document by remember { mutableStateOf<GlossaryImportDocument?>(null) }
-    var fileName by remember { mutableStateOf<String?>(null) }
-    var selectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var selectedPreviewFilter by remember { mutableStateOf(GlossaryImportPreviewFilter.ALL) }
-    var options by rememberGlossaryImportOptions(
-        currentApp = currentApp,
-        defaultSourceLang = defaultSourceLang,
-        defaultTargetLang = defaultTargetLang,
-    )
-    var selectedApp by remember { mutableStateOf<SelectableApp?>(null) }
-    var scopeMode by remember { mutableStateOf(GlossaryScopeMode.GLOBAL) }
-    var showAppPicker by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    val currentScopeApp = remember(currentApp) { currentApp?.toSelectableApp() }
-    val scopedApp = GlossaryScopePolicy.scopedApp(scopeMode, currentScopeApp, selectedApp)
-    val effectiveOptions = options.copy(
-        scopePackage = scopedApp?.packageName.orEmpty(),
-        appLabel = scopedApp?.displayName.orEmpty(),
-    )
-    val preview = document?.let { parsed ->
-        remember(parsed, existingTerms, effectiveOptions, selectedIndices) {
-            GlossaryImportPreviewPolicy.preview(
-                document = parsed,
-                existingTerms = existingTerms,
-                options = effectiveOptions,
-                selectedIndices = selectedIndices,
-            )
-        }
-    }
-    var reading by remember { mutableStateOf(false) }
-    var operation by remember { mutableStateOf<Job?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && !reading && !importing) {
-            reading = true
-            operation = scope.launch {
-                var failureMessage: String? = null
-                try {
-                    val loaded = readGlossaryImportFile(context, uri)
-                    fileName = loaded.first
-                    document = loaded.second
-                    selectedIndices = GlossaryImportPreviewPolicy.defaultSelection(loaded.second)
-                    selectedPreviewFilter = GlossaryImportPreviewFilter.ALL
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    document = null
-                    fileName = null
-                    selectedIndices = emptySet()
-                    selectedPreviewFilter = GlossaryImportPreviewFilter.ALL
-                    failureMessage = if (error is GlossaryImportFormatException) {
-                        context.getString(R.string.glossary_import_invalid_file)
-                    } else {
-                        error.message ?: context.getString(R.string.glossary_import_invalid_file)
-                    }
-                } finally {
-                    reading = false
-                    operation = null
-                }
-                failureMessage?.let { snackbarHostState.showSnackbar(it) }
-            }
-        }
-    }
-
-    val importPreview: (GlossaryImportPreview) -> Unit = { currentPreview ->
-        val requestedOptions = effectiveOptions
-        val terms = GlossaryImportPreviewPolicy.buildTerms(currentPreview, requestedOptions)
-        importing = true
-        operation = scope.launch {
-            var resultMessage: String? = null
-            try {
-                val result = viewModel.importTerms(terms, requestedOptions.conflictPolicy)
-                document = null
-                fileName = null
-                selectedIndices = emptySet()
-                selectedPreviewFilter = GlossaryImportPreviewFilter.ALL
-                resultMessage = context.importResultMessage(result)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                resultMessage = error.message ?: context.getString(R.string.glossary_import_failed)
-            } finally {
-                importing = false
-                operation = null
-            }
-            resultMessage?.let { snackbarHostState.showSnackbar(it) }
-        }
-    }
-
-    Column(modifier = modifier) {
+    val filteredRows = remember(preview, filter) { preview?.let { GlossaryImportPreviewFilterPolicy.rows(it, filter) }.orEmpty() }
+    Column(modifier) {
         LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(16.dp),
+            modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.glossary_import_file_title),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = fileName ?: stringResource(R.string.glossary_import_file_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    OutlinedButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { picker.launch(arrayOf("application/json", "text/json", "text/plain")) },
-                        enabled = !reading && !importing,
-                    ) {
-                        Icon(Icons.Default.Description, contentDescription = null)
-                        Text(
-                            text = stringResource(R.string.glossary_import_choose_file),
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.glossary_import_format_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        item {
-            GlossaryImportOptionsEditor(
-                title = stringResource(R.string.glossary_term_settings),
-                options = options,
-                onOptionsChange = { options = it },
-                currentApp = currentScopeApp,
-                selectedApp = selectedApp,
-                scopeMode = scopeMode,
-                onScopeModeChange = { mode ->
-                    scopeMode = mode
-                    if (mode == GlossaryScopeMode.SELECTED_APP) showAppPicker = true
-                },
-                onSelectApp = { showAppPicker = true },
-                showConflictPolicy = true,
-            )
-        }
-        if (document != null) {
-            preview?.let { currentPreview ->
-                item {
-                    GlossaryImportPreviewTabs(
-                        preview = currentPreview,
-                        selectedFilter = selectedPreviewFilter,
-                        onFilterSelected = { selectedPreviewFilter = it },
-                    )
-                }
-                if (currentPreview.hasFileConflicts) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.glossary_import_resolve_conflicts),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-                val filteredRows = GlossaryImportPreviewFilterPolicy.rows(
-                    preview = currentPreview,
-                    filter = selectedPreviewFilter,
-                )
-                if (filteredRows.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.glossary_import_filter_empty),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                items(filteredRows, key = { row -> row.entry.index }) { row ->
-                    GlossaryImportPreviewCard(
-                        row = row,
-                        onSelectedChange = { checked ->
-                            selectedIndices = if (checked) {
-                                selectedIndices + row.entry.index
-                            } else {
-                                selectedIndices - row.entry.index
-                            }
-                        },
-                    )
-                }
-            }
-        }
-        }
-        if (reading || importing) {
-            TextButton(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { operation?.cancel() },
-            ) {
-                Text(stringResource(android.R.string.cancel))
-            }
-        }
-        preview?.let { currentPreview ->
-            GlossaryImportBottomAction(
-                preview = currentPreview,
-                enabled = currentPreview.canImport && !importing && !reading &&
-                    GlossaryScopePolicy.isValid(scopeMode, currentScopeApp, selectedApp),
-                onImport = { importPreview(currentPreview) },
-            )
-        }
-    }
-
-    if (showAppPicker) {
-        GlossaryAppPickerDialog(
-            apps = selectableApps,
-            isLoading = appsLoading,
-            selectedPackage = selectedApp?.packageName,
-            onDismiss = { showAppPicker = false },
-            onSelect = { app ->
-                selectedApp = app
-                scopeMode = GlossaryScopeMode.SELECTED_APP
-                showAppPicker = false
-            },
-        )
-    }
-}
-
-@Composable
-private fun GlossaryImportBottomAction(
-    preview: GlossaryImportPreview,
-    enabled: Boolean,
-    onImport: () -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
-    ) {
-        Button(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            enabled = enabled,
-            onClick = onImport,
-        ) {
-            Text(
-                stringResource(
-                    R.string.glossary_import_action_count,
-                    preview.importableCount,
-                )
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun GlossaryImportOptionsEditor(
-    title: String,
-    options: GlossaryImportOptions,
-    onOptionsChange: (GlossaryImportOptions) -> Unit,
-    currentApp: SelectableApp?,
-    selectedApp: SelectableApp?,
-    scopeMode: GlossaryScopeMode,
-    onScopeModeChange: (GlossaryScopeMode) -> Unit,
-    onSelectApp: () -> Unit,
-    showConflictPolicy: Boolean,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            LanguagePicker(
-                label = stringResource(R.string.glossary_source_language),
-                currentCode = options.sourceLang,
-                onSelect = { onOptionsChange(options.copy(sourceLang = it)) },
-            )
-            LanguagePicker(
-                label = stringResource(R.string.glossary_target_language),
-                currentCode = options.targetLang,
-                onSelect = { onOptionsChange(options.copy(targetLang = it)) },
-            )
-            Text(stringResource(R.string.glossary_scope), style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EngineChip(
-                    scopeMode,
-                    GlossaryScopeMode.GLOBAL,
-                    stringResource(R.string.glossary_scope_global),
-                    onSelect = onScopeModeChange,
-                )
-                EngineChip(
-                    scopeMode,
-                    GlossaryScopeMode.CURRENT_APP,
-                    currentApp?.displayName ?: stringResource(R.string.glossary_current_app_unknown),
-                    enabled = currentApp != null,
-                    onSelect = onScopeModeChange,
-                )
-                EngineChip(
-                    scopeMode,
-                    GlossaryScopeMode.SELECTED_APP,
-                    stringResource(R.string.glossary_scope_select_app),
-                    onSelect = onScopeModeChange,
-                )
-            }
-            if (scopeMode == GlossaryScopeMode.SELECTED_APP && selectedApp != null) {
-                Surface(
-                    onClick = onSelectApp,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(selectedApp.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                selectedApp.packageName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+            item(key = "file") {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.glossary_import_file_title), style = MaterialTheme.typography.titleMedium)
+                        Text(fileName.ifBlank { stringResource(R.string.glossary_import_file_empty) },
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = onFile, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Description, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.glossary_import_choose_file))
                         }
-                        Icon(Icons.Default.Edit, stringResource(R.string.glossary_scope_select_app))
+                        Text(stringResource(R.string.glossary_import_format_hint), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            Text(stringResource(R.string.glossary_category), style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                GlossaryTermCategory.entries
-                    .filterNot { it == GlossaryTermCategory.PRESERVE_SOURCE }
-                    .forEach { category ->
-                        EngineChip(
-                            options.category,
-                            category,
-                            glossaryImportCategoryLabel(category),
-                        ) { onOptionsChange(options.copy(category = it)) }
+            item(key = "settings") {
+                GlossaryImportOptionsEditor(title = stringResource(R.string.glossary_term_settings), form = form,
+                    apps = apps, appsLoading = appsLoading, showConflictOptions = true)
+            }
+            if (document != null) {
+                val currentPreview = requireNotNull(preview)
+                item(key = "filters") { GlossaryImportPreviewTabs(currentPreview, filter, onFilter) }
+                if (currentPreview.hasFileConflicts) {
+                    item(key = "resolve") {
+                        Text(stringResource(R.string.glossary_import_resolve_conflicts), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error)
                     }
-            }
-            SwitchRow(stringResource(R.string.glossary_case_sensitive), options.caseSensitive) {
-                onOptionsChange(options.copy(caseSensitive = it))
-            }
-            SwitchRow(stringResource(R.string.glossary_enabled), options.enabled) {
-                onOptionsChange(options.copy(enabled = it))
-            }
-            if (showConflictPolicy) {
-                Text(
-                    stringResource(R.string.glossary_import_existing_terms),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                GlossaryImportConflictPolicyGroup(
-                    selected = options.conflictPolicy,
-                    onSelected = { onOptionsChange(options.copy(conflictPolicy = it)) },
-                )
+                }
+                if (filteredRows.isEmpty()) {
+                    item(key = "no-rows") {
+                        Text(stringResource(R.string.glossary_import_filter_empty), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                items(filteredRows, key = { it.entry.index }) { row -> GlossaryPreviewEntry(row) { onToggle(row.entry.index) } }
             }
         }
+        if (preview != null) GlossaryImportBottomAction(preview.importableCount, canImport, commit)
     }
 }
 
 @Composable
-private fun GlossaryImportConflictPolicyGroup(
-    selected: GlossaryImportConflictPolicy,
-    onSelected: (GlossaryImportConflictPolicy) -> Unit,
-) {
-    val options = listOf(
-        GlossaryImportConflictPolicy.SKIP to R.string.glossary_import_conflict_skip,
-        GlossaryImportConflictPolicy.OVERWRITE to R.string.glossary_import_conflict_overwrite,
-    )
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, (policy, labelRes) ->
-            SegmentedButton(
-                selected = selected == policy,
-                onClick = { onSelected(policy) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                icon = {},
-                label = { Text(stringResource(labelRes)) },
-            )
+private fun GlossaryImportBottomAction(count: Int, enabled: Boolean, commit: () -> Unit) {
+    Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Button(onClick = commit, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.glossary_import_action_count, count))
+            }
         }
     }
 }
@@ -805,224 +581,46 @@ private fun GlossaryImportConflictPolicyGroup(
 @Composable
 private fun GlossaryImportPreviewTabs(
     preview: GlossaryImportPreview,
-    selectedFilter: GlossaryImportPreviewFilter,
-    onFilterSelected: (GlossaryImportPreviewFilter) -> Unit,
+    selected: GlossaryImportPreviewFilter,
+    onSelect: (GlossaryImportPreviewFilter) -> Unit,
 ) {
-    val tabs = listOf(
-        GlossaryImportPreviewFilter.ALL to R.string.glossary_import_filter_all,
-        GlossaryImportPreviewFilter.IMPORTABLE to R.string.glossary_import_filter_importable,
-        GlossaryImportPreviewFilter.OVERWRITE to R.string.glossary_import_filter_overwrite,
-        GlossaryImportPreviewFilter.SKIPPED to R.string.glossary_import_filter_skipped,
-        GlossaryImportPreviewFilter.PROBLEM to R.string.glossary_import_filter_problem,
-    )
-    ScrollableTabRow(
-        selectedTabIndex = tabs.indexOfFirst { it.first == selectedFilter },
-        modifier = Modifier.fillMaxWidth(),
-        edgePadding = 0.dp,
-        containerColor = Color.Transparent,
-    ) {
-        tabs.forEach { (filter, labelRes) ->
-            Tab(
-                selected = selectedFilter == filter,
-                onClick = { onFilterSelected(filter) },
-                text = {
-                    Text(
-                        text = stringResource(
-                            labelRes,
-                            GlossaryImportPreviewFilterPolicy.count(preview, filter),
-                        ),
-                        maxLines = 1,
-                    )
-                },
-            )
+    SecondaryScrollableTabRow(selectedTabIndex = selected.ordinal, edgePadding = 0.dp,
+        containerColor = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.primary) {
+        for (filter in GlossaryImportPreviewFilter.entries) {
+            val count = remember(preview, filter) { GlossaryImportPreviewFilterPolicy.count(preview, filter) }
+            Tab(selected = selected == filter, onClick = { onSelect(filter) },
+                text = { Text(stringResource(glossaryFilterLabel(filter), count), maxLines = 1) })
         }
     }
 }
 
 @Composable
-private fun GlossaryImportPreviewCard(
-    row: GlossaryImportPreviewRow,
-    onSelectedChange: (Boolean) -> Unit,
-) {
-    val statusColor = glossaryImportStatusColor(row.status)
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.5f)),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = row.selected,
-                onCheckedChange = if (row.selectable) onSelectedChange else null,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = row.entry.source.ifBlank { stringResource(R.string.glossary_import_empty_value) },
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "→ " + row.entry.target.ifBlank {
-                        stringResource(R.string.glossary_import_empty_value)
-                    },
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                row.existingTarget?.let { existing ->
-                    if (existing.trim() != row.entry.target.trim()) {
-                        Text(
-                            text = stringResource(R.string.glossary_import_existing_value, existing),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+private fun GlossaryPreviewEntry(row: GlossaryImportPreviewRow, toggle: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val error = GlossaryImportPreviewFilterPolicy.matches(GlossaryImportPreviewFilter.PROBLEM, row)
+    val accent = if (error) palette.error else palette.onSurfaceVariant
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = palette.surface),
+        border = BorderStroke(1.dp, if (error) palette.error.copy(alpha = 0.5f) else palette.outlineVariant)) {
+        val modifier = if (row.selectable) Modifier.toggleable(row.selected, role = Role.Checkbox) { toggle() } else Modifier
+        Row(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = row.selected, onCheckedChange = null)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val missing = stringResource(R.string.glossary_import_empty_value)
+                Text(row.entry.source.ifBlank { missing }, style = MaterialTheme.typography.bodyMedium)
+                Text("→ ${row.entry.target.ifBlank { missing }}", style = MaterialTheme.typography.bodyMedium, color = palette.primary)
+                row.existingTarget?.let { previous ->
+                    Text(stringResource(R.string.glossary_import_existing_value, previous),
+                        style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
                 }
             }
             if (GlossaryImportPreviewStatusPolicy.showsTrailingStatus(row.status)) {
-                Icon(
-                    imageVector = when (row.status) {
-                        GlossaryImportRowStatus.READY,
-                        GlossaryImportRowStatus.WILL_OVERWRITE -> Icons.Default.CheckCircle
-                        GlossaryImportRowStatus.WILL_SKIP,
-                        GlossaryImportRowStatus.DUPLICATE,
-                        GlossaryImportRowStatus.DESELECTED -> Icons.Default.Warning
-                        else -> Icons.Default.Error
-                    },
-                    contentDescription = null,
-                    tint = statusColor,
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                )
-                Text(
-                    text = glossaryImportStatusLabel(row.status),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = statusColor,
-                )
+                Spacer(Modifier.width(8.dp))
+                if (error) {
+                    Icon(Icons.Default.Error, null, Modifier.size(20.dp), tint = accent)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(stringResource(glossaryStatusLabel(row.status)), style = MaterialTheme.typography.labelSmall, color = accent)
             }
         }
     }
 }
-
-@Composable
-private fun rememberGlossaryImportOptions(
-    currentApp: ForegroundApp?,
-    defaultSourceLang: String,
-    defaultTargetLang: String,
-) = remember(currentApp, defaultSourceLang, defaultTargetLang) {
-    mutableStateOf(
-        GlossaryImportOptions(
-            scopePackage = "",
-            appLabel = "",
-            sourceLang = defaultSourceLang,
-            targetLang = defaultTargetLang,
-            category = GlossaryTermCategory.TERM,
-            caseSensitive = false,
-            enabled = true,
-            conflictPolicy = GlossaryImportConflictPolicy.SKIP,
-        )
-    )
-}
-
-private fun GlossaryImportOptions.toTerm(
-    source: String,
-    target: String,
-    scopedApp: SelectableApp?,
-) = GlossaryTermEntity(
-    scopePackage = scopedApp?.packageName.orEmpty(),
-    appLabel = scopedApp?.displayName.orEmpty(),
-    sourceLang = sourceLang,
-    targetLang = targetLang,
-    sourceTerm = source,
-    targetTerm = target,
-    category = category,
-    caseSensitive = caseSensitive,
-    enabled = enabled,
-)
-
-private fun ForegroundApp.toSelectableApp() = SelectableApp(
-    packageName = packageName,
-    displayName = displayName,
-)
-
-@Composable
-private fun glossaryImportCategoryLabel(category: GlossaryTermCategory): String = stringResource(
-    when (category) {
-        GlossaryTermCategory.PERSON -> R.string.glossary_category_person
-        GlossaryTermCategory.PLACE -> R.string.glossary_category_place
-        GlossaryTermCategory.ORGANIZATION -> R.string.glossary_category_organization
-        GlossaryTermCategory.TERM -> R.string.glossary_category_term
-        GlossaryTermCategory.PRESERVE_SOURCE -> R.string.source_preservation_category
-    }
-)
-
-@Composable
-private fun glossaryImportStatusLabel(status: GlossaryImportRowStatus): String = stringResource(
-    when (status) {
-        GlossaryImportRowStatus.READY -> R.string.glossary_import_status_ready
-        GlossaryImportRowStatus.WILL_OVERWRITE -> R.string.glossary_import_status_overwrite
-        GlossaryImportRowStatus.WILL_SKIP -> R.string.glossary_import_status_skip
-        GlossaryImportRowStatus.DUPLICATE -> R.string.glossary_import_status_duplicate
-        GlossaryImportRowStatus.FILE_CONFLICT -> R.string.glossary_import_status_file_conflict
-        GlossaryImportRowStatus.DESELECTED -> R.string.glossary_import_status_deselected
-        GlossaryImportRowStatus.EMPTY_SOURCE -> R.string.glossary_import_status_empty_source
-        GlossaryImportRowStatus.EMPTY_TARGET -> R.string.glossary_import_status_empty_target
-        GlossaryImportRowStatus.SOURCE_TOO_LONG,
-        GlossaryImportRowStatus.TARGET_TOO_LONG -> R.string.glossary_import_status_too_long
-    }
-)
-
-@Composable
-private fun glossaryImportStatusColor(status: GlossaryImportRowStatus): Color = when (status) {
-    GlossaryImportRowStatus.READY -> MaterialTheme.colorScheme.primary
-    GlossaryImportRowStatus.WILL_OVERWRITE -> MaterialTheme.colorScheme.tertiary
-    GlossaryImportRowStatus.WILL_SKIP,
-    GlossaryImportRowStatus.DUPLICATE,
-    GlossaryImportRowStatus.DESELECTED -> MaterialTheme.colorScheme.onSurfaceVariant
-    else -> MaterialTheme.colorScheme.error
-}
-
-private suspend fun readGlossaryImportFile(
-    context: Context,
-    uri: Uri,
-): Pair<String, GlossaryImportDocument> = withContext(Dispatchers.IO) {
-    val resolver = context.contentResolver
-    val bytes = resolver.openInputStream(uri)?.use { input ->
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var total = 0
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val read = input.read(buffer)
-            if (read < 0) break
-            total += read
-            if (total > GLOSSARY_IMPORT_MAX_FILE_BYTES) {
-                throw IOException(context.getString(R.string.glossary_import_file_too_large))
-            }
-            output.write(buffer, 0, read)
-        }
-        output.toByteArray()
-    } ?: throw IOException(context.getString(R.string.glossary_import_open_failed))
-    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-        if (it.moveToFirst()) it.getString(0) else null
-    }.orEmpty().ifBlank { "glossary.json" }
-    currentCoroutineContext().ensureActive()
-    name to GlossaryImportJson.parse(decodeGlossaryImportUtf8(bytes))
-}
-
-private fun Context.importResultMessage(result: GlossaryImportCommitResult): String = getString(
-    R.string.glossary_import_success,
-    result.inserted,
-    result.overwritten,
-    result.skipped,
-)

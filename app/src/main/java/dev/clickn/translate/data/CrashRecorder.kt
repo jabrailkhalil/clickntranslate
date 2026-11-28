@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
 import android.app.ActivityManager
@@ -7,259 +6,210 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
 import dev.clickn.translate.BuildConfig
-import timber.log.Timber
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.PrintWriter
-import java.io.StringWriter
 import java.security.MessageDigest
+import timber.log.Timber
 
-/**
- * 闪退记录器：挂全局 [Thread.UncaughtExceptionHandler]，把 stacktrace 写到磁盘；
- * 下次启动 [loadPendingCrashes] 加载到 [LogRepository] 让用户在日志页看 + 导出。
- *
- * - 不联网、不上报；用户复现 → 重启 → 在日志页看到 / 导出后发给维护者
- * - 仅 Java/Kotlin 层未捕获异常能记到；native crash / ANR / OOM kill 由 [loadExitReasons]
- *   通过 [ActivityManager.getHistoricalProcessExitReasons]（API 30+）补
- * - 保留最近 [MAX_FILES] 个 crash，超出删最旧
- *
- * crash 消息统一用 [LogRepository.Category.CAPTURE] + ERROR 级别 + `[CRASH]` 前缀，
- * 这样 LogScreen 的 "Errors" filter 能直接抓到，不引入新 category 避免改 UI。
- */
 object CrashRecorder {
-
-    private const val MAX_FILES = 5
-    private const val MAX_EXIT_TRACE_CHARS = 16 * 1024
-    private const val MAX_EXIT_TRACE_BYTES = 64 * 1024
-    private const val CRASH_DIR_NAME = "crash"
-    private const val PREFS_NAME = "crash_recorder"
-    private const val KEY_LAST_EXIT_CHECK = "last_exit_check"
-
-    /**
-     * 由 [dev.clickn.translate.ClickTranslateApp] collect settings 时持续更新的脱敏快照字符串。
-     * crash handler 直接读这个内存值，避免在异常路径走 DataStore IO 二次 crash。
-     */
+    private const val HISTORY_LIMIT = 5
+    private const val INPUT_LIMIT = 65536
+    private const val TEXT_LIMIT = 16384
+    private const val REPORT_LIMIT = 262144
+    private const val EXIT_TIME = "last_exit_check"
+    private const val EXIT_IDENTITIES = "last_exit_identities"
     @Volatile private var settingsSummary: String? = null
 
-    /** 由 App 层调用：每次 settings 变化把脱敏后的快照塞进来。 */
-    fun updateSettingsSummary(summary: String) {
-        settingsSummary = summary
-    }
+    fun updateSettingsSummary(summary: String) { settingsSummary = summary }
 
-    /**
-     * 把 [dev.clickn.translate.data.Settings] 转成多行 key=value 字符串。**敏感字段**（API key /
-     * Secret / base URL / prompt 全文）替换为 `<set>` / `<unset>` 或截断，避免泄露给反馈接收方。
-     */
     fun formatSettings(s: Settings): String = SettingsFieldPolicy.formatDiagnostics(s)
-    /** 设备 + 屏幕信息（不会变，理论上 install 时算一次就够，简化成每次写文件时取）。 */
-    private fun formatEnvironment(context: Context): String = buildString {
-        val dm = context.resources.displayMetrics
-        append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-        append(" (brand=").append(Build.BRAND)
-        append(", device=").append(Build.DEVICE).append(")\n")
-        append("OS: Android ").append(Build.VERSION.RELEASE)
-        append(" (SDK ").append(Build.VERSION.SDK_INT).append(")")
-        append(" / build ").append(Build.DISPLAY).append('\n')
-        append("Screen: ").append(dm.widthPixels).append('x').append(dm.heightPixels)
-        append(" density=").append(dm.density)
-        append(" densityDpi=").append(dm.densityDpi).append('\n')
-        append("App: ").append(BuildConfig.VERSION_NAME)
-        append(" (versionCode ").append(BuildConfig.VERSION_CODE)
-        append(", debug=").append(BuildConfig.DEBUG).append(")\n")
-    }
 
-    /** 安装全局未捕获异常 handler。在 [android.app.Application.onCreate] 调一次。 */
-    fun install(context: Context) {
+    @Synchronized fun install(context: Context) {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
-        val appContext = context.applicationContext
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        if (previous !is ReportHandler) {
+            Thread.setDefaultUncaughtExceptionHandler(ReportHandler(context.applicationContext, previous))
+        }
+    }
+
+    private class ReportHandler(
+        private val app: Context,
+        private val delegate: Thread.UncaughtExceptionHandler?,
+    ) : Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(thread: Thread, error: Throwable) {
             try {
-                writeCrashFile(appContext, thread, throwable)
-            } catch (t: Throwable) {
-                Timber.e(t, "Failed to write crash file")
-            }
-            // 调用原 handler 让系统继续 crash 流程（保留 logcat / 系统对话框 / 进程退出）
-            previous?.uncaughtException(thread, throwable)
-        }
-    }
-
-    /** 加载磁盘上已有的 crash 文件到 [LogRepository]。 */
-    fun loadPendingCrashes(context: Context, logRepository: LogRepository) {
-        val dir = crashDir(context.applicationContext)
-        if (!dir.exists()) return
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".crash") }
-            ?.sortedByDescending { it.lastModified() }
-            ?: return
-        // 超过 MAX_FILES 的旧文件删掉，避免无限增长
-        files.drop(MAX_FILES).forEach { runCatching { it.delete() } }
-        files.take(MAX_FILES).sortedBy { it.lastModified() }.forEach { f ->
-            val content = runCatching { f.readText() }.getOrNull() ?: return@forEach
-            logRepository.error(
-                category = LogRepository.Category.CRASH,
-                message = "[CRASH] $content",
-                timestamp = crashTimestamp(f.name, f.lastModified()),
-            )
-            if (!runCatching { f.delete() }.getOrDefault(false)) {
-                Timber.w("Failed to consume pending crash file: %s", f.name)
+                persist(app, thread, error)
+            } catch (failure: Throwable) {
+                Timber.e(failure, "Could not record the crash")
+            } finally {
+                delegate?.uncaughtException(thread, error)
             }
         }
     }
 
-    /**
-     * API 30+：补充 native crash / ANR / OOM kill / SIGNALED 等 Java handler 抓不到的退出原因。
-     * 用 SharedPreferences 记上次检查时间戳过滤已读，避免重复展示。
-     */
-    fun loadExitReasons(context: Context, logRepository: LogRepository) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        loadExitReasonsApi30(context.applicationContext, logRepository)
-    }
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    private fun loadExitReasonsApi30(context: Context, logRepository: LogRepository) {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
-        val infos = runCatching {
-            am.getHistoricalProcessExitReasons(context.packageName, 0, 10)
-        }.getOrNull() ?: return
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val lastCheck = prefs.getLong(KEY_LAST_EXIT_CHECK, 0L)
-        val abnormal = setOf(
-            ApplicationExitInfo.REASON_CRASH,
-            ApplicationExitInfo.REASON_CRASH_NATIVE,
-            ApplicationExitInfo.REASON_ANR,
-            ApplicationExitInfo.REASON_LOW_MEMORY,
-            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
-            ApplicationExitInfo.REASON_SIGNALED
-        )
-        infos
-            .filter { it.timestamp > lastCheck && it.reason in abnormal }
-            .sortedBy { it.timestamp }
-            .forEach { info ->
-                val trace = runCatching {
-                    formatExitTraceForLog(info.traceInputStream)
-                }.getOrNull()
-                val msg = buildString {
-                    append("[CRASH-EXIT] ").append(reasonName(info.reason))
-                    append(" status=").append(info.status)
-                    append(" pid=").append(info.pid)
-                    append(" process=").append(info.processName)
-                    append(" importance=").append(info.importance)
-                    append(" pssKb=").append(info.pss)
-                    append(" rssKb=").append(info.rss)
-                    if (!info.description.isNullOrBlank()) {
-                        append('\n').append(info.description)
+    private fun persist(app: Context, thread: Thread, error: Throwable) {
+        val directory = File(app.filesDir, "crash")
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) return
+        val timestamp = System.currentTimeMillis()
+        // The random suffix separates reports from different threads or processes in the same millisecond.
+        val pending = File.createTempFile("$timestamp-", ".pending", directory)
+        try {
+            val display = app.resources.displayMetrics
+            PrintWriter(pending.bufferedWriter()).use { writer ->
+                with(writer) {
+                    println("Time: $timestamp")
+                    println("Device: ${Build.MANUFACTURER} ${Build.MODEL} (brand=${Build.BRAND}, device=${Build.DEVICE})")
+                    println("OS: Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) / build ${Build.DISPLAY}")
+                    println("Screen: ${display.widthPixels}x${display.heightPixels} density=${display.density} densityDpi=${display.densityDpi}")
+                    println("App: ${BuildConfig.VERSION_NAME} (versionCode ${BuildConfig.VERSION_CODE}, debug=${BuildConfig.DEBUG})")
+                    println("Thread: ${thread.name}")
+                    println("Settings:")
+                    val snapshot = settingsSummary
+                    if (snapshot == null) println("  <not captured yet>")
+                    else {
+                        print(snapshot)
+                        if (!snapshot.endsWith('\n')) println()
                     }
-                    if (!trace.isNullOrBlank()) {
-                        append("\nTrace:\n").append(trace)
-                    }
+                    println("Stacktrace:")
+                    error.printStackTrace(this)
+                    if (checkError()) throw IOException("Could not finish the crash report")
                 }
-                logRepository.error(
-                    category = LogRepository.Category.CRASH,
-                    message = msg,
-                    timestamp = info.timestamp,
-                )
             }
-        prefs.edit().putLong(KEY_LAST_EXIT_CHECK, System.currentTimeMillis()).apply()
+            val finished = File(directory, pending.nameWithoutExtension + ".crash")
+            if (!pending.renameTo(finished)) throw IOException("Could not publish the crash report")
+        } finally {
+            pending.delete()
+        }
+    }
+
+    @Synchronized fun loadPendingCrashes(context: Context, logRepository: LogRepository) {
+        val directory = File(context.applicationContext.filesDir, "crash")
+        val saved = directory.listFiles { f -> f.extension == "crash" && f.isFile } ?: return
+        val byTime = saved.sortedWith(compareBy<File>({ crashTimestamp(it.name, it.lastModified(), 0) }, File::getName))
+        val first = (byTime.size - HISTORY_LIMIT).coerceAtLeast(0)
+        for ((index, file) in byTime.withIndex()) {
+            if (index >= first) {
+                val body = try {
+                    file.bufferedReader().use { reader ->
+                        val buffer = CharArray(4096)
+                        buildString {
+                            while (length < REPORT_LIMIT) {
+                                val n = reader.read(buffer, 0, minOf(buffer.size, REPORT_LIMIT - length))
+                                if (n <= 0) break
+                                append(buffer, 0, n)
+                            }
+                            if (length == REPORT_LIMIT && reader.read() != -1) append("\n<crash report truncated>")
+                        }
+                    }
+                } catch (e: IOException) {
+                    Timber.w(e, "Could not read a saved crash report")
+                    continue
+                }
+                logRepository.error(LogRepository.Category.CRASH, "[CRASH] $body", timestamp = crashTimestamp(file.name, file.lastModified()))
+            }
+            if (!file.delete() && file.exists()) Timber.w("Could not retire a saved crash report")
+        }
+    }
+
+    internal fun crashTimestamp(fileName: String, lastModified: Long, fallbackNow: Long = System.currentTimeMillis()): Long {
+        val prefix = fileName.removeSuffix(".crash").substringBefore('-').toLongOrNull()
+        return prefix?.takeIf { it > 0 } ?: lastModified.takeIf { it > 0 } ?: fallbackNow
+    }
+
+    fun loadExitReasons(context: Context, logRepository: LogRepository) {
+        if (Build.VERSION.SDK_INT >= 30) readSystemHistory(context.applicationContext, logRepository)
+    }
+
+    @RequiresApi(30)
+    @Synchronized private fun readSystemHistory(app: Context, log: LogRepository) {
+        val manager = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val exits = runCatching { manager.getHistoricalProcessExitReasons(app.packageName, 0, 10) }.getOrNull().orEmpty()
+        if (exits.isEmpty()) return
+        val prefs = app.getSharedPreferences("crash_recorder", Context.MODE_PRIVATE)
+        val cutoff = prefs.getLong(EXIT_TIME, 0L)
+        val atCutoff = prefs.getStringSet(EXIT_IDENTITIES, null)
+        val latest = exits.maxOf { it.timestamp }.coerceAtLeast(cutoff)
+        val latestKeys = if (latest == cutoff) atCutoff.orEmpty().toMutableSet() else mutableSetOf()
+        for (record in exits.sortedBy { it.timestamp }) {
+            val at = record.timestamp
+            val key = "${record.pid}/${record.reason}/${record.status}/${record.processName}"
+            if (at < cutoff || at == cutoff && (atCutoff == null || key in atCutoff)) {
+                if (at == latest) latestKeys.add(key)
+                continue
+            }
+            if (at == latest && !latestKeys.add(key)) continue
+            val name = when (record.reason) {
+                ApplicationExitInfo.REASON_CRASH -> "CRASH(Java)"
+                ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+                ApplicationExitInfo.REASON_ANR -> "ANR"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+                else -> continue
+            }
+            val trace = runCatching { formatExitTraceForLog(record.traceInputStream) }.getOrNull()
+            val message = buildString {
+                append("[CRASH-EXIT] $name status=${record.status} pid=${record.pid} process=${record.processName}")
+                append(" importance=${record.importance} pssKb=${record.pss} rssKb=${record.rss}")
+                record.description?.takeIf { it.isNotBlank() }?.let { append('\n').append(it) }
+                if (trace != null) append("\nTrace:\n").append(trace)
+            }
+            log.error(LogRepository.Category.CRASH, message, timestamp = at)
+        }
+        if (latest != cutoff || latestKeys != atCutoff) prefs.edit()
+            .putLong(EXIT_TIME, latest).putStringSet(EXIT_IDENTITIES, latestKeys).apply()
     }
 
     internal fun formatExitTraceForLog(input: InputStream?): String? = input?.use { source ->
-        val buffer = ByteArray(8 * 1024)
-        val output = java.io.ByteArrayOutputStream(MAX_EXIT_TRACE_BYTES)
-        var truncated = false
-        while (output.size() < MAX_EXIT_TRACE_BYTES) {
-            val remaining = MAX_EXIT_TRACE_BYTES - output.size()
-            val count = source.read(buffer, 0, minOf(buffer.size, remaining))
-            if (count < 0) break
-            output.write(buffer, 0, count)
-        }
-        if (output.size() == MAX_EXIT_TRACE_BYTES && source.read() >= 0) {
-            truncated = true
-        }
-        formatExitTraceForLog(output.toByteArray())?.let { formatted ->
-            if (truncated) {
-                "$formatted\n<trace input truncated after $MAX_EXIT_TRACE_BYTES bytes>"
-            } else {
-                formatted
+        val bytes = ByteArrayOutputStream(1024)
+        val chunk = ByteArray(4096)
+        while (bytes.size() < INPUT_LIMIT) {
+            val count = source.read(chunk, 0, minOf(chunk.size, INPUT_LIMIT - bytes.size()))
+            when {
+                count < 0 -> break
+                count > 0 -> bytes.write(chunk, 0, count)
+                else -> {
+                    val next = source.read()
+                    if (next < 0) break
+                    bytes.write(next)
+                }
             }
         }
+        val more = bytes.size() == INPUT_LIMIT && source.read() != -1
+        val description = formatExitTraceForLog(bytes.toByteArray()) ?: return@use null
+        if (more) "$description\n<trace input truncated after $INPUT_LIMIT bytes>" else description
     }
-
-    internal fun crashTimestamp(
-        fileName: String,
-        lastModified: Long,
-        fallbackNow: Long = System.currentTimeMillis(),
-    ): Long =
-        fileName.substringBeforeLast(".crash")
-            .toLongOrNull()
-            ?.takeIf { it > 0L }
-            ?: lastModified.takeIf { it > 0L }
-            ?: fallbackNow
 
     internal fun formatExitTraceForLog(bytes: ByteArray): String? {
         if (bytes.isEmpty()) return null
-        if (!isLikelyText(bytes)) {
-            return "<binary trace omitted: ${bytes.size} bytes, sha256=${sha256(bytes)}, head=${headHex(bytes)}. " +
-                "Native tombstone may be protobuf; capture adb logcat -b crash for the C/C++ backtrace.>"
+        var controls = 0
+        val printable = bytes.all {
+            val code = it.toInt() and 255
+            if (code in 1..31 && code != 9 && code != 10 && code != 13) controls++
+            code != 0 && controls <= bytes.size / 20
         }
-
-        val text = bytes.toString(Charsets.UTF_8).trim()
-        if (text.isBlank()) return null
-        return if (text.length <= MAX_EXIT_TRACE_CHARS) {
-            text
-        } else {
-            text.take(MAX_EXIT_TRACE_CHARS) +
-                "\n<truncated ${text.length - MAX_EXIT_TRACE_CHARS} chars>"
+        if (!printable) {
+            val hash = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+            val prefix = hex(bytes, limit = 16, separator = " ")
+            return "<binary trace omitted: ${bytes.size} bytes, sha256=$hash, head=$prefix. " +
+                "For the native stack, capture adb logcat -b crash.>"
         }
+        val text = bytes.decodeToString().trim()
+        if (text.isEmpty()) return null
+        if (text.length <= TEXT_LIMIT) return text
+        val end = if (text[TEXT_LIMIT - 1].isHighSurrogate() && text[TEXT_LIMIT].isLowSurrogate()) TEXT_LIMIT - 1 else TEXT_LIMIT
+        return text.take(end) + "\n<truncated ${text.length - end} chars>"
     }
 
-    private fun isLikelyText(bytes: ByteArray): Boolean {
-        var control = 0
-        bytes.forEach { raw ->
-            val b = raw.toInt() and 0xff
-            if (b == 0) return false
-            if (b < 0x20 && b != '\n'.code && b != '\r'.code && b != '\t'.code) {
-                control++
+    private fun hex(data: ByteArray, limit: Int = data.size, separator: String = ""): String =
+        buildString {
+            val alphabet = "0123456789abcdef"
+            for (i in 0 until minOf(data.size, limit)) {
+                if (i > 0) append(separator)
+                val n = data[i].toInt() and 255
+                append(alphabet[n ushr 4]).append(alphabet[n and 15])
             }
         }
-        return control * 20 <= bytes.size
-    }
-
-    private fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
-    private fun headHex(bytes: ByteArray): String =
-        bytes.take(16).joinToString(" ") { "%02x".format(it.toInt() and 0xff) }
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    private fun reasonName(reason: Int): String = when (reason) {
-        ApplicationExitInfo.REASON_CRASH -> "CRASH(Java)"
-        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
-        ApplicationExitInfo.REASON_ANR -> "ANR"
-        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
-        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
-        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
-        else -> "REASON_$reason"
-    }
-
-    private fun writeCrashFile(context: Context, thread: Thread, throwable: Throwable) {
-        val dir = crashDir(context)
-        if (!dir.exists()) dir.mkdirs()
-        val sw = StringWriter()
-        PrintWriter(sw).use { throwable.printStackTrace(it) }
-        val content = buildString {
-            append("Time: ").append(System.currentTimeMillis()).append('\n')
-            append(formatEnvironment(context))
-            append("Thread: ").append(thread.name).append('\n')
-            // 脱敏后的设置快照。订阅在 App.onCreate 启动，理论上 onCreate 跑完一拍就有值；
-            // 极早期 crash（init 期间）可能还没第一次 emit，那时显示提示。
-            append("Settings:\n")
-            append(settingsSummary ?: "  <not captured yet>\n")
-            append("Stacktrace:\n").append(sw.toString())
-        }
-        File(dir, "${System.currentTimeMillis()}.crash").writeText(content)
-    }
-
-    private fun crashDir(context: Context): File =
-        File(context.filesDir, CRASH_DIR_NAME)
 }

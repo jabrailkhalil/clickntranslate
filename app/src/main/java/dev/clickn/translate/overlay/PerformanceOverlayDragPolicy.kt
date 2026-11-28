@@ -1,14 +1,9 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import kotlin.math.roundToInt
 
-internal data class PerformanceOverlayPosition(
-    val x: Int,
-    val y: Int,
-)
+internal data class PerformanceOverlayPosition(val x: Int, val y: Int)
 
-/** Keeps the small diagnostics window reachable while it is dragged or the display size changes. */
 internal object PerformanceOverlayDragPolicy {
     fun resolve(
         startX: Int,
@@ -20,11 +15,13 @@ internal object PerformanceOverlayDragPolicy {
         screenWidth: Int,
         screenHeight: Int,
     ): PerformanceOverlayPosition {
-        val maximumX = (screenWidth.coerceAtLeast(0) - overlayWidth.coerceAtLeast(0)).coerceAtLeast(0)
-        val maximumY = (screenHeight.coerceAtLeast(0) - overlayHeight.coerceAtLeast(0)).coerceAtLeast(0)
+        fun drag(origin: Int, movement: Float, extent: Int, screen: Int): Int {
+            val travel = (screen.coerceAtLeast(0) - extent.coerceAtLeast(0)).coerceAtLeast(0)
+            return (origin + movement).roundToInt().coerceIn(0, travel)
+        }
         return PerformanceOverlayPosition(
-            x = (startX + deltaX).roundToInt().coerceIn(0, maximumX),
-            y = (startY + deltaY).roundToInt().coerceIn(0, maximumY),
+            x = drag(startX, deltaX, overlayWidth, screenWidth),
+            y = drag(startY, deltaY, overlayHeight, screenHeight),
         )
     }
 }

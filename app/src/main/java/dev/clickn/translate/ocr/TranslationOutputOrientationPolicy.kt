@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.data.TranslationOutputDirection
@@ -12,26 +11,12 @@ internal object TranslationOutputOrientationPolicy {
         direction: TranslationOutputDirection,
     ): TextOrientation {
         if (followRecognition) {
-            return recognized.takeUnless { it == TextOrientation.UNKNOWN }
-                ?: TextOrientation.HORIZONTAL_LTR
+            return if (recognized == TextOrientation.UNKNOWN) TextOrientation.HORIZONTAL_LTR else recognized
         }
-
-        val vertical = when (layout) {
-            TranslationOutputLayout.FOLLOW_RECOGNITION -> false
-            TranslationOutputLayout.HORIZONTAL -> false
-            TranslationOutputLayout.VERTICAL -> true
-        }
-        val leftToRight = when (direction) {
-            TranslationOutputDirection.FOLLOW_RECOGNITION -> true
-            TranslationOutputDirection.LEFT_TO_RIGHT -> true
-            TranslationOutputDirection.RIGHT_TO_LEFT -> false
-        }
-        return when {
-            vertical && leftToRight -> TextOrientation.VERTICAL_LTR
-            vertical -> TextOrientation.VERTICAL_RTL
-            leftToRight -> TextOrientation.HORIZONTAL_LTR
-            else -> TextOrientation.HORIZONTAL_RTL
+        val rtl = direction == TranslationOutputDirection.RIGHT_TO_LEFT
+        return when (layout) {
+            TranslationOutputLayout.VERTICAL -> if (rtl) TextOrientation.VERTICAL_RTL else TextOrientation.VERTICAL_LTR
+            else -> if (rtl) TextOrientation.HORIZONTAL_RTL else TextOrientation.HORIZONTAL_LTR
         }
     }
-
 }

@@ -90,11 +90,12 @@ class CloudConnectionUiContractTest {
                 .single { it.attributes.getNamedItem("name").nodeValue == name }.textContent
             assertTrue(value("settings_test_balance_format").contains("%1\$s"))
             assertTrue(value("settings_test_balance_failed").isNotBlank())
-            assertTrue(value("onboarding_cloud_body").contains("API Key"))
+            val help = value("onboarding_cloud_body")
+            assertTrue(help.contains(if (folder == "values-zh-rCN") "API 密钥" else "API key"))
             assertFalse(value("onboarding_cloud_body").contains("订阅专线"))
-            assertTrue(value("onboarding_cloud_body").contains(
-                if (folder == "values-zh-rCN") "服务商按名称排序，顺序不代表推荐或排名。"
-                else "Providers are sorted by name. The order does not indicate recommendations or rankings.",
+            assertTrue(help.contains(
+                if (folder == "values-zh-rCN") "下方服务按名称排列，排列顺序与推荐程度或评级无关。"
+                else "Providers appear in alphabetical order, independent of recommendation or rating.",
             ))
         }
     }

@@ -10,7 +10,16 @@
     <string name="setup_translation">Langues et traduction</string>
     <string name="setup_translation_body">Choisis les langues et un service de traduction. Google fonctionne sans clé. MyMemory et la traduction hors ligne demandent une langue source précise.</string>
     <string name="setup_overlay">Traduction par-dessus les applications</string>
-    <string name="setup_overlay_body">Ouvre les paramètres Android, trouve %1$s et autorise l’affichage par-dessus les autres applications. Reviens ici : le statut se met à jour automatiquement.</string>
+    <string name="setup_overlay_body">Pour utiliser le bouton flottant de traduction, active « Affichage par-dessus les autres applis ». Si Android affiche une liste, choisis %1$s.</string>
+    <string name="overlay_guide_open_overlay">Ouvrir l’autorisation</string>
+    <string name="overlay_guide_locked">L’interrupteur est bloqué ?</string>
+    <string name="overlay_guide_open_info">Infos sur l’appli</string>
+    <string name="overlay_guide_info_body">Dans les infos sur %1$s, ouvre ⋮ et choisis « Autoriser les paramètres restreints ». Reviens ensuite ici. Sur certains téléphones, cette option apparaît seulement après un appui sur l’interrupteur bloqué et la fermeture de l’avertissement Android.</string>
+    <string name="overlay_guide_still_off">L’affichage par-dessus les autres applis est toujours désactivé. Tu peux réessayer ou continuer à traduire du texte et des photos.</string>
+    <string name="overlay_guide_retry">Rouvre l’autorisation d’affichage par-dessus les autres applis et active-la pour %1$s.</string>
+    <string name="overlay_guide_manual_info">Dans les paramètres Android, ouvre Applications → %1$s → ⋮. Si « Autoriser les paramètres restreints » apparaît, ouvre cette option puis reviens ici.</string>
+    <string name="overlay_guide_manual_overlay">Dans les paramètres Android, ouvre Applications → Accès spécifiques → Affichage par-dessus les autres applis et choisis %1$s.</string>
+    <string name="overlay_guide_later">Plus tard</string>
     <string name="setup_notifications">Notifications</string>
     <string name="setup_notifications_body">Les notifications permettent de suivre le traducteur, d’arrêter la capture et de voir les téléchargements de modèles. La traduction fonctionne aussi sans cette autorisation.</string>
     <string name="setup_enabled">Activé</string>
@@ -18,8 +27,8 @@
     <string name="setup_open">Ouvrir le réglage</string>
     <string name="setup_capture">Capture de l’écran</string>
     <string name="setup_capture_body">Android demandera l’autorisation de partager l’écran au démarrage. Sur Android 14 ou plus récent, choisis l’écran entier pour traduire dans différentes applications. La capture peut être arrêtée à tout moment.</string>
-    <string name="setup_accessibility">Facultatif : accessibilité</string>
-    <string name="setup_accessibility_body">Sur Android 11 ou plus récent, le service Click’n’Translate permet les captures sans demandes répétées de partage. Il sert aussi à traduire les champs de saisie et à utiliser les touches de volume. Active-le si tu veux ces fonctions. Si Android 13 ou plus récent bloque le bouton, ouvre les informations de l’application, puis le menu ⋮ et « Autoriser les paramètres restreints ». Reviens activer le service.</string>
+    <string name="setup_accessibility">Accessibilité</string>
+    <string name="setup_accessibility_body">Ce service facultatif peut lire le contenu de l’écran. Active-le pour traduire la saisie, utiliser les raccourcis de volume ou faire des captures sous Android 11 et versions ultérieures. Sélectionne %1$s dans la liste des services.</string>
     <string name="setup_recognition">Reconnaissance du texte et modèles</string>
     <string name="setup_recognition_body">L’OCR intégré reconnaît les écritures latine, chinoise, japonaise et coréenne. Pour le cyrillique ou d’autres écritures, choisis un moteur adapté. Les modèles hors ligne doivent être téléchargés avant utilisation.</string>
     <string name="setup_ocr">Choisir l’OCR et télécharger les modèles</string>
@@ -33,4 +42,10 @@
     <string name="setup_reopen">Recommencer la configuration</string>
     <string name="setup_settings_unavailable">Ce réglage n’a pas pu être ouvert. Ouvre les paramètres Android et trouve Click’n’Translate manuellement.</string>
     <string name="setup_restricted_settings">Informations de l’application : paramètres restreints</string>
-    </resources>
+    <string name="language_list_pinned">Langues épinglées</string>
+    <string name="language_list_recent">Langues récentes</string>
+    <string name="language_list_all">Toutes les langues</string>
+    <string name="access_guide_open">Ouvrir l’accessibilité</string>
+    <string name="access_guide_still_off">Le service est toujours désactivé. Tu peux continuer à traduire du texte et des photos.</string>
+    <string name="access_guide_retry">Dans les paramètres Android, ouvre Accessibilité, sélectionne %1$s dans les applications installées et active le service.</string>
+</resources>

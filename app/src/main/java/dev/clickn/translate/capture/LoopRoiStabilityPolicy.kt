@@ -1,12 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
-internal enum class LoopRoiStabilityDecision {
-    WAIT,
-    TRANSLATE_CACHED,
-    RUN_FINAL_ROI_OCR,
-    FALLBACK_TO_TEXT_STABILITY,
-}
+internal enum class LoopRoiStabilityDecision { WAIT, TRANSLATE_CACHED, RUN_FINAL_ROI_OCR, FALLBACK_TO_TEXT_STABILITY }
 
 internal data class LoopRoiStabilityState(
     val previous: LoopRoiVisualFingerprint,
@@ -23,93 +17,38 @@ internal data class LoopRoiStabilityResult(
 )
 
 internal object LoopRoiStabilityPolicy {
-    const val DEFAULT_FALLBACK_TIMEOUT_MS = 2000L
-    private const val MIN_CHANGED_OBSERVATIONS_BEFORE_FALLBACK = 3
+    const val DEFAULT_FALLBACK_TIMEOUT_MS = 2_000L
 
-    fun start(
-        fingerprint: LoopRoiVisualFingerprint,
-        nowElapsedMs: Long,
-    ): LoopRoiStabilityState = LoopRoiStabilityState(
-        previous = fingerprint,
-        startedAtElapsedMs = nowElapsedMs,
-        stableSinceElapsedMs = nowElapsedMs,
-    )
+    fun start(fingerprint: LoopRoiVisualFingerprint, nowElapsedMs: Long) =
+        LoopRoiStabilityState(fingerprint, nowElapsedMs, nowElapsedMs)
 
     fun observe(
-        state: LoopRoiStabilityState,
-        current: LoopRoiVisualFingerprint,
-        similarityThreshold: Float,
-        stableDurationMs: Long,
-        nowElapsedMs: Long,
-        fallbackTimeoutMs: Long = DEFAULT_FALLBACK_TIMEOUT_MS,
+        state: LoopRoiStabilityState, current: LoopRoiVisualFingerprint, similarityThreshold: Float,
+        stableDurationMs: Long, nowElapsedMs: Long, fallbackTimeoutMs: Long = DEFAULT_FALLBACK_TIMEOUT_MS,
     ): LoopRoiStabilityResult {
-        val similarity = LoopRoiVisualPolicy.similarity(state.previous, current)
-        val isStable = similarity >= LoopFrameChangePolicy.normalizeThreshold(similarityThreshold)
-        val normalizedStableDuration = LoopFrameStabilityPolicy.normalizeStableDuration(stableDurationMs)
-        if (isStable) {
-            val stableElapsedMs = (nowElapsedMs - state.stableSinceElapsedMs).coerceAtLeast(0L)
-            if (stableElapsedMs >= normalizedStableDuration) {
-                return LoopRoiStabilityResult(
-                    decision = if (state.changedSinceInitialOcr) {
-                        LoopRoiStabilityDecision.RUN_FINAL_ROI_OCR
-                    } else {
-                        LoopRoiStabilityDecision.TRANSLATE_CACHED
-                    },
-                    state = state.copy(previous = current),
-                    similarity = similarity,
-                )
-            }
-            if (shouldFallback(state, nowElapsedMs, fallbackTimeoutMs)) {
-                return LoopRoiStabilityResult(
-                    LoopRoiStabilityDecision.FALLBACK_TO_TEXT_STABILITY,
-                    state.copy(previous = current),
-                    similarity,
-                )
-            }
-            return LoopRoiStabilityResult(
-                LoopRoiStabilityDecision.WAIT,
-                state.copy(previous = current),
-                similarity,
-            )
-        }
-
-        val changedState = state.copy(
-            previous = current,
-            stableSinceElapsedMs = nowElapsedMs,
-            changedSinceInitialOcr = true,
+        val score = LoopRoiVisualPolicy.similarity(state.previous, current)
+        val stable = score >= LoopFrameChangePolicy.normalizeThreshold(similarityThreshold)
+        val observed = if (stable) state.copy(previous = current) else state.copy(
+            previous = current, changedSinceInitialOcr = true, stableSinceElapsedMs = nowElapsedMs,
             changedObservationCount = state.changedObservationCount + 1,
         )
-        return LoopRoiStabilityResult(
-            decision = if (shouldFallback(changedState, nowElapsedMs, fallbackTimeoutMs)) {
+        val ready = stable && (nowElapsedMs - observed.stableSinceElapsedMs).coerceAtLeast(0L) >=
+            LoopFrameStabilityPolicy.normalizeStableDuration(stableDurationMs)
+        val elapsed = nowElapsedMs - observed.startedAtElapsedMs
+        val next = when {
+            ready && observed.changedSinceInitialOcr -> LoopRoiStabilityDecision.RUN_FINAL_ROI_OCR
+            ready -> LoopRoiStabilityDecision.TRANSLATE_CACHED
+            observed.changedObservationCount >= 3 && elapsed >= fallbackTimeoutMs.coerceAtLeast(0L) ->
                 LoopRoiStabilityDecision.FALLBACK_TO_TEXT_STABILITY
-            } else {
-                LoopRoiStabilityDecision.WAIT
-            },
-            state = changedState,
-            similarity = similarity,
-        )
+            else -> LoopRoiStabilityDecision.WAIT
+        }
+        return LoopRoiStabilityResult(next, observed, score)
     }
-
-    private fun shouldFallback(
-        state: LoopRoiStabilityState,
-        nowElapsedMs: Long,
-        fallbackTimeoutMs: Long,
-    ): Boolean = state.changedObservationCount >= MIN_CHANGED_OBSERVATIONS_BEFORE_FALLBACK &&
-        nowElapsedMs - state.startedAtElapsedMs >= fallbackTimeoutMs.coerceAtLeast(0L)
 }
 
-internal enum class LoopRoiFallbackEvent {
-    ENTER,
-    TEXT_STILL_WAITING,
-    TEXT_FINISHED,
-    RESET,
-}
+internal enum class LoopRoiFallbackEvent { ENTER, TEXT_STILL_WAITING, TEXT_FINISHED, RESET }
 
 internal object LoopRoiFallbackPolicy {
-    fun transition(active: Boolean, event: LoopRoiFallbackEvent): Boolean = when (event) {
-        LoopRoiFallbackEvent.ENTER -> true
-        LoopRoiFallbackEvent.TEXT_STILL_WAITING -> active
-        LoopRoiFallbackEvent.TEXT_FINISHED,
-        LoopRoiFallbackEvent.RESET -> false
-    }
+    fun transition(active: Boolean, event: LoopRoiFallbackEvent): Boolean =
+        event == LoopRoiFallbackEvent.ENTER || (active && event == LoopRoiFallbackEvent.TEXT_STILL_WAITING)
 }

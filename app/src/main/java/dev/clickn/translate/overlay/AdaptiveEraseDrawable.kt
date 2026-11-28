@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.graphics.Canvas
@@ -7,35 +6,34 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 
-internal class AdaptiveEraseDrawable(
-    color: Int,
-    private val eraseRects: List<OverlayIntRect>,
-) : Drawable() {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color
-        style = Paint.Style.FILL
-    }
+internal class AdaptiveEraseDrawable(color: Int, private val eraseRects: List<OverlayIntRect>) : Drawable() {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).also { it.color = color }
 
     override fun draw(canvas: Canvas) {
-        eraseRects.forEach { rect ->
-            canvas.drawRect(
-                (bounds.left + rect.left).toFloat(),
-                (bounds.top + rect.top).toFloat(),
-                (bounds.left + rect.right).toFloat(),
-                (bounds.top + rect.bottom).toFloat(),
-                paint,
-            )
-        }
+        if (eraseRects.isEmpty()) return
+        val saved = canvas.save()
+        try {
+            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            for (area in eraseRects) canvas.drawRect(area.left.toFloat(), area.top.toFloat(),
+                area.right.toFloat(), area.bottom.toFloat(), fill)
+        } finally { canvas.restoreToCount(saved) }
     }
 
     override fun setAlpha(alpha: Int) {
-        paint.alpha = alpha.coerceIn(0, 255)
+        val opacity = alpha.coerceIn(0, 255)
+        if (fill.alpha != opacity) {
+            fill.alpha = opacity
+            invalidateSelf()
+        }
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
-        paint.colorFilter = colorFilter
+        if (fill.colorFilter !== colorFilter) {
+            fill.colorFilter = colorFilter
+            invalidateSelf()
+        }
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }

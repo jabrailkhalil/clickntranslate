@@ -1,10 +1,10 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
 import android.content.Context
 import dev.clickn.translate.R
-
-private const val MAX_TTS_FAILURE_DETAIL_LENGTH = 160
+import dev.clickn.translate.data.Languages
+import java.util.Collections
+import java.util.IdentityHashMap
 
 internal sealed interface TtsFailureUiReason {
     data class LanguageUnavailable(val languageTag: String) : TtsFailureUiReason
@@ -12,41 +12,45 @@ internal sealed interface TtsFailureUiReason {
     data class Generic(val detail: String) : TtsFailureUiReason
 }
 
-internal fun ttsFailureUiReason(error: Throwable): TtsFailureUiReason {
-    val causes = generateSequence(error) { current -> current.cause }
-    causes.filterIsInstance<SystemTtsLanguageUnavailableException>()
-        .firstOrNull()
-        ?.let { return TtsFailureUiReason.LanguageUnavailable(it.languageTag) }
-    causes.filterIsInstance<MiniMaxApiException>()
-        .firstOrNull()
-        ?.let { return TtsFailureUiReason.MiniMaxApi(it.statusCode, it.statusMessage) }
-
-    val rawDetail = causes
-        .mapNotNull { cause -> cause.message?.takeIf(String::isNotBlank) }
-        .firstOrNull()
-        ?: error.javaClass.simpleName.takeIf(String::isNotBlank)
-        ?: "Unknown error"
-    val normalized = rawDetail.replace(Regex("\\s+"), " ").trim()
-    val detail = if (normalized.length <= MAX_TTS_FAILURE_DETAIL_LENGTH) {
-        normalized
-    } else {
-        normalized.take(MAX_TTS_FAILURE_DETAIL_LENGTH - 1) + "…"
+internal fun shortSpeechFailureDetail(raw: String): String {
+    val result = StringBuilder(160)
+    var space = false
+    for (c in raw) {
+        if (c.isWhitespace()) { space = result.isNotEmpty(); continue }
+        if (space) result.append(' ')
+        result.append(c)
+        space = false
+        if (result.length > 160) {
+            result.setLength(159)
+            if (result.last().isHighSurrogate()) result.setLength(158)
+            return result.append('…').toString()
+        }
     }
-    return TtsFailureUiReason.Generic(detail)
+    return result.toString()
 }
 
-internal fun Context.ttsFailureMessage(error: Throwable): String =
-    when (val reason = ttsFailureUiReason(error)) {
-        is TtsFailureUiReason.LanguageUnavailable -> getString(
-            R.string.toast_tts_language_unavailable_format,
-            dev.clickn.translate.data.Languages.nameOf(this, reason.languageTag),
-        )
-        is TtsFailureUiReason.MiniMaxApi -> getString(
-            R.string.toast_tts_failed_format,
-            miniMaxApiErrorMessage(reason.statusCode, reason.statusMessage),
-        )
-        is TtsFailureUiReason.Generic -> getString(
-            R.string.toast_tts_failed_format,
-            reason.detail,
-        )
+internal fun ttsFailureUiReason(error: Throwable): TtsFailureUiReason {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    var cause: Throwable? = error
+    var providerFailure: MiniMaxApiException? = null
+    var firstMessage: String? = null
+    while (cause != null && seen.add(cause)) {
+        if (cause is SystemTtsLanguageUnavailableException) return TtsFailureUiReason.LanguageUnavailable(cause.languageTag)
+        if (providerFailure == null && cause is MiniMaxApiException) providerFailure = cause
+        if (firstMessage == null) firstMessage = cause.message?.takeIf { it.isNotBlank() }
+        cause = cause.cause
     }
+    if (providerFailure != null) return TtsFailureUiReason.MiniMaxApi(providerFailure.statusCode, providerFailure.statusMessage)
+    val description = firstMessage ?: error.javaClass.simpleName.ifBlank { "Unknown error" }
+    return TtsFailureUiReason.Generic(shortSpeechFailureDetail(description))
+}
+
+internal fun Context.ttsFailureMessage(error: Throwable): String {
+    val detail = when (val reason = ttsFailureUiReason(error)) {
+        is TtsFailureUiReason.LanguageUnavailable -> return getString(R.string.toast_tts_language_unavailable_format,
+            Languages.nameOf(this, reason.languageTag))
+        is TtsFailureUiReason.MiniMaxApi -> miniMaxApiErrorMessage(reason.statusCode, reason.statusMessage)
+        is TtsFailureUiReason.Generic -> reason.detail
+    }
+    return getString(R.string.toast_tts_failed_format, detail)
+}

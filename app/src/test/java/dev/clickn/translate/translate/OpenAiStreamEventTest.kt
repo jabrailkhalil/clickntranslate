@@ -50,4 +50,32 @@ class OpenAiStreamEventTest {
             assertEquals(case.name, case.expected, parseOpenAiStreamLine(case.line, json))
         }
     }
+
+    @Test
+    fun incompleteProviderResponsesExposeTheSameReasonForStreamingAndCompleteMessages() {
+        for (reason in listOf("length", "content_filter", "tool_calls", "function_call")) {
+            val content = """{"role":"assistant","content":"draft"}"""
+            val reply = """{"choices":[{"message":$content,"finish_reason":"$reason"}]}"""
+            val chunk = """data: {"choices":[{"delta":$content,"finish_reason":"$reason"}]}"""
+            val expected = "Translation incomplete ($reason)"
+            assertEquals(expected, org.junit.Assert.assertThrows(TranslationException::class.java) {
+                json.decodeFromString<ChatResponse>(reply)
+            }.message)
+            assertEquals(expected, org.junit.Assert.assertThrows(TranslationException::class.java) {
+                parseOpenAiStreamLine(chunk, json)
+            }.message)
+        }
+    }
+
+    @Test
+    fun refusalAndErrorEventsAreNotTreatedAsEmptyChunks() {
+        val refusal = """data: {"choices":[{"delta":{"content":"draft","refusal":"denied"}}]}"""
+        val error = """data: {"error":{"message":"busy"}}"""
+        assertEquals("Translation incomplete (refusal)", org.junit.Assert.assertThrows(TranslationException::class.java) {
+            parseOpenAiStreamLine(refusal, json)
+        }.message)
+        assertEquals("busy", org.junit.Assert.assertThrows(TranslationException::class.java) {
+            parseOpenAiStreamLine(error, json)
+        }.message)
+    }
 }

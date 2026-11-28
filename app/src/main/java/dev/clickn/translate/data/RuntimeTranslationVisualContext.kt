@@ -1,7 +1,5 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
-/** Request-scoped image context. It is deliberately excluded from persisted settings. */
 data class RuntimeTranslationVisualContext(
     val mimeType: String,
     val base64Data: String,
@@ -13,12 +11,14 @@ data class RuntimeTranslationVisualContext(
     val combineIntoSingleOutput: Boolean,
     val promptVersion: Int = CURRENT_PROMPT_VERSION,
 ) {
+    override fun toString() = "VisualContext(${width}×${height}, bytes=$byteCount, items=${items.size}, version=$promptVersion)"
+
     companion object {
-        const val CURRENT_PROMPT_VERSION: Int = 3
+        const val CURRENT_PROMPT_VERSION = 3
     }
 }
 
-/** Coordinates are normalized to 0..1000 so they stay valid after image resizing. */
+/** A source label and its coordinates in thousandths of the capture dimensions. */
 data class RuntimeVisualTextItem(
     val id: Int,
     val source: String,
@@ -26,4 +26,6 @@ data class RuntimeVisualTextItem(
     val top: Int,
     val right: Int,
     val bottom: Int,
-)
+) {
+    override fun toString() = "RuntimeVisualTextItem(id=$id, box=[$left,$top,$right,$bottom])"
+}

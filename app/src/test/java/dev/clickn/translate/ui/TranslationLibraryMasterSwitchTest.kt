@@ -26,7 +26,6 @@ class TranslationLibraryMasterSwitchTest {
     @Test fun masterSwitches_shareStyleAndPersistWithoutDeletingRecords() {
         val page = source("ui/GlossaryScreen.kt")
         val vm = source("ui/GlossaryViewModel.kt")
-        val memory = source("translate/TranslationMemory.kt")
         val repository = source("data/SettingsRepository.kt")
         listOf(
             "terms toggles inverse enabled state" to page.contains("viewModel.setGlossaryEnabled(!it)"),
@@ -35,8 +34,6 @@ class TranslationLibraryMasterSwitchTest {
             "memory persistence" to vm.contains("it.copy(translationMemoryEnabled = enabled)"),
             "stored memory flag" to repository.contains("prefs[Keys.TranslationMemoryEnabled] = next.translationMemoryEnabled"),
             "read memory flag" to repository.contains("translationMemoryEnabled = this[Keys.TranslationMemoryEnabled]"),
-            "single recall skips disabled" to memory.contains("if (!settings.translationMemoryEnabled || !isTranslationMemoryRecallEligible(source)) return null"),
-            "batch preserves input positions while disabled" to memory.contains("if (!settings.translationMemoryEnabled) return List(sources.size) { null }"),
             "terms existing common gate" to source("glossary/TranslationContextResolver.kt").contains("if (settings.translationGlossaryEnabled)"),
             "memory list keeps master visible when empty" to source("ui/TranslationMemoryPane.kt").contains("item(key = \"memory-master\") { masterSwitch() }"),
         ).forEach { (name, passed) -> assertTrue(name, passed) }

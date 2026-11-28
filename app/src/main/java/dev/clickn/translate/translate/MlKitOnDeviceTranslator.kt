@@ -1,22 +1,24 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
-import dev.clickn.translate.data.Settings
+import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
+import dev.clickn.translate.data.Settings
 import java.io.Closeable
 import java.util.Locale
+import java.util.concurrent.Executor
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.tasks.await
-import timber.log.Timber
 
 interface MlKitTranslationClient : Closeable {
     suspend fun downloadModelIfNeeded()
@@ -35,13 +37,10 @@ fun interface MlKitLanguageModelDeleter {
     suspend fun deleteDownloadedLanguage(language: String)
 }
 
-class GoogleMlKitDownloadedLanguageProvider @Inject constructor() :
-    MlKitDownloadedLanguageProvider, MlKitLanguageModelDeleter {
+class GoogleMlKitDownloadedLanguageProvider @Inject constructor() : MlKitDownloadedLanguageProvider, MlKitLanguageModelDeleter {
     override suspend fun getDownloadedLanguages(): Set<String> =
-        RemoteModelManager.getInstance()
-            .getDownloadedModels(TranslateRemoteModel::class.java)
-            .await()
-            .mapTo(mutableSetOf()) { it.language }
+        RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel::class.java).await()
+            .mapTo(linkedSetOf()) { it.language }
 
     override suspend fun deleteDownloadedLanguage(language: String) {
         val model = TranslateRemoteModel.Builder(language).build()
@@ -49,38 +48,61 @@ class GoogleMlKitDownloadedLanguageProvider @Inject constructor() :
     }
 }
 
-class GoogleMlKitTranslationClientFactory @Inject constructor() :
-    MlKitTranslationClientFactory {
+/** A cancelled Kotlin waiter can finish while ML Kit still owns its native translator. */
+internal class MlKitTaskLifetime(private val closeClient: () -> Unit) : Closeable {
+    private var activeTasks = 0
+    private var closing = false
+
+    suspend fun <T> await(start: () -> Task<T>): T {
+        currentCoroutineContext().ensureActive()
+        synchronized(this) {
+            check(!closing) { "ML Kit translator is closed" }
+            activeTasks++
+        }
+        val task = try {
+            start()
+        } catch (failure: Throwable) {
+            finished()
+            throw failure
+        }
+        task.addOnCompleteListener(directExecutor) { finished() }
+        return task.await()
+    }
+
+    private fun finished() {
+        val release = synchronized(this) { --activeTasks == 0 && closing }
+        if (release) closeClient()
+    }
+
+    override fun close() {
+        val release = synchronized(this) {
+            if (closing) return
+            closing = true
+            activeTasks == 0
+        }
+        if (release) closeClient()
+    }
+
+    private companion object {
+        val directExecutor = Executor(Runnable::run)
+    }
+}
+
+class GoogleMlKitTranslationClientFactory @Inject constructor() : MlKitTranslationClientFactory {
     override fun create(sourceLanguage: String, targetLanguage: String): MlKitTranslationClient {
-        val options = TranslatorOptions.Builder()
-            .setSourceLanguage(sourceLanguage)
-            .setTargetLanguage(targetLanguage)
-            .build()
-        val translator = Translation.getClient(options)
+        val options = TranslatorOptions.Builder().setSourceLanguage(sourceLanguage).setTargetLanguage(targetLanguage).build()
+        val client = Translation.getClient(options)
+        val lifetime = MlKitTaskLifetime(client::close)
         return object : MlKitTranslationClient {
             override suspend fun downloadModelIfNeeded() {
-                // Allow the user's active network. The settings UI warns that the first use
-                // downloads an approximately 30 MB language model.
-                val conditions = DownloadConditions.Builder().build()
-                translator.downloadModelIfNeeded(conditions).await()
+                lifetime.await { client.downloadModelIfNeeded(DownloadConditions.Builder().build()) }
             }
-
-            override suspend fun translate(text: String): String = translator.translate(text).await()
-
-            override fun close() = translator.close()
+            override suspend fun translate(text: String): String = lifetime.await { client.translate(text) }
+            override fun close() = lifetime.close()
         }
     }
 }
 
-/**
- * Google ML Kit translation running on the device after its language model is downloaded.
- *
- * The Translation API requires an explicit source language. This engine intentionally rejects
- * `sourceLang=auto`; language selection belongs to the user, not to a separate identification
- * model. A client is closed after every uncached request, as required by the ML Kit API contract.
- * Batch requests run sequentially to avoid simultaneous downloads and excessive native clients
- * on a frame containing many OCR blocks.
- */
 @Singleton
 class MlKitOnDeviceTranslator @Inject constructor(
     private val clientFactory: MlKitTranslationClientFactory,
@@ -88,34 +110,30 @@ class MlKitOnDeviceTranslator @Inject constructor(
     private val modelDeleter: MlKitLanguageModelDeleter,
     private val cache: TranslationCache,
 ) : Translator {
-    override val prefersBatch: Boolean = true
+    override val prefersBatch: Boolean get() = true
 
-    override suspend fun translate(source: String, settings: Settings): String? {
+    override suspend fun translate(source: String, settings: Settings): String? = translateOne(source, settings, useCache = true)
+
+    private suspend fun translateOne(source: String, settings: Settings, useCache: Boolean): String? {
+        val owner = currentCoroutineContext()
+        owner.ensureActive()
         val text = source.trim()
         if (text.isEmpty()) return null
+        val from = MlKitLanguagePolicy.resolveConfiguredSource(settings.sourceLang)
+        val to = MlKitLanguagePolicy.resolveTarget(settings.targetLang)
+        if (from == to) return text
 
-        // Resolve both sides before reading the cache so an old cached AUTO result can never make
-        // this explicit-source engine appear to support automatic detection.
-        val sourceLanguage = MlKitLanguagePolicy.resolveConfiguredSource(settings.sourceLang)
-        val targetLanguage = MlKitLanguagePolicy.resolveTarget(settings.targetLang)
-        val cacheKey = cache.key(
-            source = text,
-            model = "google-mlkit",
-            targetLang = targetLanguage,
-            prompt = sourceLanguage,
-        )
-        cache.get(cacheKey, settings)?.let { return it }
-
-        if (sourceLanguage == targetLanguage) {
-            cache.put(cacheKey, text, settings)
-            return text
+        val key = cache.key(text, "mlkit:" + from, to, "")
+        val raw = if (useCache) cache.get(key, settings) else null
+        if (raw != null) return raw
+        val translated = createClient(from, to).use { client ->
+            download(client)
+            owner.ensureActive()
+            withFailureMessage("ML Kit translation failed") { client.translate(text) }
         }
-
-        val translated = translateWithClient(text, sourceLanguage, targetLanguage)
-        if (translated.isBlank()) {
-            throw TranslationException("ML Kit returned an empty translation")
-        }
-        cache.put(cacheKey, translated, settings)
+        owner.ensureActive()
+        if (translated.isBlank()) throw TranslationException("ML Kit returned an empty translation")
+        if (useCache) cache.put(key, translated, settings)
         return translated
     }
 
@@ -123,208 +141,112 @@ class MlKitOnDeviceTranslator @Inject constructor(
         translate(source, settings)?.let { emit(it) }
     }
 
-    override suspend fun translateBatch(
-        sources: List<String>,
-        settings: Settings,
-    ): List<String?> = translateBatchIncremental(sources, settings) { }
+    override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> =
+        translateBatchIncremental(sources, settings) {}
 
     override suspend fun translateBatchIncremental(
         sources: List<String>,
         settings: Settings,
         onUpdate: (BatchTranslationUpdate) -> Unit,
     ): List<String?> {
-        val results = MutableList<String?>(sources.size) { null }
-        sources.forEachIndexed { index, source ->
-            val startedAtNs = System.nanoTime()
-            val result = runCatching { translate(source, settings) }
-                .onFailure {
-                    Timber.tag("MlKitTrans").w(it, "batch item failed: index=%d", index)
-                }
-                .getOrNull()
-            val elapsedMs =
-                ((System.nanoTime() - startedAtNs) / 1_000_000L).coerceAtLeast(0L)
-            results[index] = result
-            onUpdate(
-                BatchTranslationUpdate(
-                    index = index,
-                    text = result,
-                    elapsedMs = elapsedMs,
-                )
-            )
+        val owner = currentCoroutineContext()
+        return sources.mapIndexed { index, text ->
+            owner.ensureActive()
+            val started = System.nanoTime()
+            val value = try {
+                translate(text, settings)
+            } catch (failure: TranslationException) {
+                null
+            }
+            owner.ensureActive()
+            onUpdate(BatchTranslationUpdate(index, value, (System.nanoTime() - started) / 1_000_000))
+            value
         }
-        return results
     }
 
-    override suspend fun testConnection(settings: Settings): TestResult = runCatching {
-        val source = MlKitLanguagePolicy.resolveConfiguredSource(settings.sourceLang)
-        val target = MlKitLanguagePolicy.resolveTarget(settings.targetLang)
-        val probeText = when (source) {
-            TranslateLanguage.JAPANESE -> "こんにちは"
-            TranslateLanguage.KOREAN -> "안녕하세요"
-            TranslateLanguage.CHINESE -> "你好"
-            TranslateLanguage.SPANISH -> "hola"
+    override suspend fun testConnection(settings: Settings): TestResult = try {
+        val text = when (MlKitLanguagePolicy.resolveConfiguredSource(settings.sourceLang)) {
+            "ja" -> "こんにちは"
+            "ko" -> "안녕하세요"
+            "zh" -> "你好"
+            "es" -> "hola"
             else -> "hello"
         }
-        val translated = translate(
-            source = probeText,
-            settings = settings.copy(sourceLang = source, targetLang = target),
-        ).orEmpty()
-        TestResult(true, "OK $probeText → $translated")
-    }.getOrElse { error ->
-        TestResult(false, error.message ?: error.javaClass.simpleName)
+        val result = translateOne(text, settings, useCache = false)
+        TestResult(true, "OK $text → $result")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        TestResult(false, failure.message.orEmpty())
     }
 
-    /** Explicit user action from Settings; downloads models without translating any text. */
-    suspend fun ensureLanguagePairModelsDownloaded(
-        sourceTag: String,
-        targetTag: String,
-        timeoutSeconds: Int,
-    ) {
-        val sourceLanguage = MlKitLanguagePolicy.resolveConfiguredSource(sourceTag)
-        val targetLanguage = MlKitLanguagePolicy.resolveTarget(targetTag)
-        if (sourceLanguage == targetLanguage) return
-
-        MlKitModelDownloadPolicy.awaitDownload(timeoutSeconds) {
-            createTranslationClient(sourceLanguage, targetLanguage).use { client ->
-                downloadModels(client)
-            }
+    suspend fun ensureLanguagePairModelsDownloaded(sourceTag: String, targetTag: String, timeoutSeconds: Int) {
+        val from = MlKitLanguagePolicy.resolveConfiguredSource(sourceTag)
+        val to = MlKitLanguagePolicy.resolveTarget(targetTag)
+        if (from == to) return
+        createClient(from, to).use { client ->
+            MlKitModelDownloadPolicy.awaitDownload(timeoutSeconds) { download(client) }
         }
     }
 
-    /** Returns true when every language-specific model required by this direction is on-device. */
-    suspend fun areLanguagePairModelsDownloaded(
-        sourceTag: String,
-        targetTag: String,
-    ): Boolean = getMissingLanguageModels(sourceTag, targetTag).isEmpty()
+    suspend fun areLanguagePairModelsDownloaded(sourceTag: String, targetTag: String): Boolean =
+        getMissingLanguageModels(sourceTag, targetTag).isEmpty()
 
-    suspend fun getDownloadedLanguageModels(): Set<String> =
-        downloadedLanguageProvider.getDownloadedLanguages()
+    suspend fun getDownloadedLanguageModels(): Set<String> = downloadedLanguageProvider.getDownloadedLanguages()
 
-    /** Delete exactly the selected source model, never the pair's target model. */
     suspend fun deleteSourceLanguageModel(sourceTag: String, targetTag: String) {
-        val source = MlKitSourceModelPolicy.deletableSource(
-            sourceTag, targetTag, getDownloadedLanguageModels(),
-        ) ?: return
+        val source = MlKitSourceModelPolicy.deletableSource(sourceTag, targetTag, getDownloadedLanguageModels()) ?: return
         modelDeleter.deleteDownloadedLanguage(source)
     }
 
-    /** Returns canonical ML Kit language tags for models still missing from this device. */
     suspend fun getMissingLanguageModels(sourceTag: String, targetTag: String): Set<String> {
-        val sourceLanguage = MlKitLanguagePolicy.resolveConfiguredSource(sourceTag)
-        val targetLanguage = MlKitLanguagePolicy.resolveTarget(targetTag)
-        val requiredLanguages = MlKitLanguagePolicy.requiredDownloadLanguages(
-            sourceLanguage = sourceLanguage,
-            targetLanguage = targetLanguage,
-        )
-        if (requiredLanguages.isEmpty()) return emptySet()
-        return requiredLanguages - downloadedLanguageProvider.getDownloadedLanguages()
+        val from = MlKitLanguagePolicy.resolveConfiguredSource(sourceTag)
+        val to = MlKitLanguagePolicy.resolveTarget(targetTag)
+        val required = MlKitLanguagePolicy.requiredDownloadLanguages(from, to)
+        return if (required.isEmpty()) emptySet() else required - getDownloadedLanguageModels()
     }
 
-    private suspend fun translateWithClient(
-        text: String,
-        sourceLanguage: String,
-        targetLanguage: String,
-    ): String {
-        val client = createTranslationClient(sourceLanguage, targetLanguage)
-        return client.use {
-            downloadModels(it)
-            try {
-                it.translate(text)
-            } catch (error: Exception) {
-                throw TranslationException("ML Kit translation failed: ${error.message ?: error.javaClass.simpleName}", error)
-            }
-        }
+    private inline fun <T> withFailureMessage(message: String, action: () -> T): T = try {
+        action()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        throw TranslationException(message + ": " + (failure.message ?: failure.javaClass.simpleName), failure)
     }
 
-    private fun createTranslationClient(
-        sourceLanguage: String,
-        targetLanguage: String,
-    ): MlKitTranslationClient = try {
-        clientFactory.create(sourceLanguage, targetLanguage)
-    } catch (error: Exception) {
-        throw TranslationException(
-            "ML Kit translation client could not be created: ${error.message ?: error.javaClass.simpleName}",
-            error,
-        )
+    private fun createClient(from: String, to: String) = withFailureMessage("ML Kit translation client could not be created") {
+        clientFactory.create(from, to)
     }
 
-    private suspend fun downloadModels(client: MlKitTranslationClient) {
-        try {
-            client.downloadModelIfNeeded()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            throw TranslationException(
-                "ML Kit language model download failed: ${error.message ?: error.javaClass.simpleName}",
-                error,
-            )
-        }
-    }
+    private suspend fun download(client: MlKitTranslationClient) =
+        withFailureMessage("ML Kit language model download failed") { client.downloadModelIfNeeded() }
 }
 
 internal object MlKitLanguagePolicy {
-    val supportedLanguageTags: Set<String> = setOf(
-        "af", "ar", "be", "bg", "bn", "ca", "cs", "cy", "da", "de", "el", "en",
-        "eo", "es", "et", "fa", "fi", "fr", "ga", "gl", "gu", "he", "hi", "hr",
-        "ht", "hu", "id", "is", "it", "ja", "ka", "kn", "ko", "lt", "lv", "mk",
-        "mr", "ms", "mt", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sq",
-        "sv", "sw", "ta", "te", "th", "tl", "tr", "uk", "ur", "vi", "zh",
-    )
+    val supportedLanguageTags: Set<String> = TranslateLanguage.getAllLanguages().toSet()
 
-    fun isSupportedLanguageTag(languageTag: String): Boolean {
-        val normalized = normalize(languageTag)
-        if (normalized.isEmpty() || normalized == "auto") return false
-        val canonicalTag = canonicalize(normalized)
-        return canonicalTag in supportedLanguageTags &&
-            TranslateLanguage.fromLanguageTag(canonicalTag) != null
-    }
+    fun isSupportedLanguageTag(languageTag: String): Boolean = canonical(languageTag) in supportedLanguageTags
 
-    fun resolveConfiguredSource(languageTag: String): String {
-        val normalized = normalize(languageTag)
-        if (normalized.isEmpty() || normalized == "auto") {
-            // Legacy configurations may still contain AUTO. Keep the validation silent so this
-            // internal state is never rendered verbatim inside the translation overlay.
-            throw TranslationException("")
-        }
-        return requireSupported(normalized, role = "source")
-    }
+    fun resolveConfiguredSource(languageTag: String): String = resolve(languageTag, source = true)
+    fun resolveTarget(languageTag: String): String = resolve(languageTag, source = false)
 
-    fun resolveTarget(languageTag: String): String {
-        val normalized = normalize(languageTag)
-        if (normalized.isEmpty() || normalized == "auto") {
-            throw TranslationException("ML Kit requires an explicit target language")
-        }
-        return requireSupported(normalized, role = "target")
-    }
-
-    /** ML Kit ships English in the SDK; every other model is language-specific and reusable. */
     fun requiredDownloadLanguages(sourceLanguage: String, targetLanguage: String): Set<String> =
-        if (sourceLanguage == targetLanguage) {
-            emptySet()
-        } else {
-            setOf(sourceLanguage, targetLanguage) - TranslateLanguage.ENGLISH
-        }
+        if (sourceLanguage == targetLanguage) emptySet() else setOf(sourceLanguage, targetLanguage) - "en"
 
-    private fun requireSupported(normalizedTag: String, role: String): String {
-        val canonicalTag = canonicalize(normalizedTag)
-        if (canonicalTag !in supportedLanguageTags) {
-            throw TranslationException("ML Kit does not support the ${role} language: ${dev.clickn.translate.data.languageDisplayName(normalizedTag)}")
-        }
-        return TranslateLanguage.fromLanguageTag(canonicalTag)
-            ?: throw TranslationException("ML Kit does not support the ${role} language: ${dev.clickn.translate.data.languageDisplayName(normalizedTag)}")
+    private fun canonical(raw: String): String = when (val root = raw.trim().lowercase(Locale.ROOT).replace('_', '-').substringBefore('-')) {
+        "iw" -> "he"
+        "nb", "nn" -> "no"
+        "fil" -> "tl"
+        else -> root
     }
 
-    private fun canonicalize(normalizedTag: String): String =
-        when (normalizedTag) {
-            "nb", "nn" -> "no"
-            "fil" -> "tl"
-            "iw" -> "he"
-            "zh-cn", "zh-tw", "zh-hans", "zh-hant" -> "zh"
-            else -> normalizedTag.substringBefore('-')
-        }
-
-    private fun normalize(languageTag: String): String = languageTag
-        .trim()
-        .replace('_', '-')
-        .lowercase(Locale.ROOT)
+    private fun resolve(raw: String, source: Boolean): String {
+        val tag = raw.trim().lowercase(Locale.ROOT).replace('_', '-')
+        if (tag.isEmpty() || tag == "auto") throw TranslationException(if (source) "" else "ML Kit requires an explicit target language")
+        val code = canonical(tag)
+        if (code in supportedLanguageTags) return code
+        val role = if (source) "source" else "target"
+        val display = Locale.forLanguageTag(tag).displayLanguage.ifBlank { tag }
+        throw TranslationException("ML Kit does not support the $role language: $display")
+    }
 }

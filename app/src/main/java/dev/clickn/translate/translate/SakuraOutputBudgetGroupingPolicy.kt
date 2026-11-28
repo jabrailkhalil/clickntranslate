@@ -1,10 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
-internal data class SakuraOutputBudgetGroupPlan(
-    val originalGroupCount: Int,
-    val groups: List<SakuraContextGroup>,
-) {
+internal data class SakuraOutputBudgetGroupPlan(val originalGroupCount: Int, val groups: List<SakuraContextGroup>) {
     val preSplit: Boolean get() = groups.size > originalGroupCount
 }
 
@@ -14,38 +10,26 @@ internal object SakuraOutputBudgetGroupingPolicy {
         configuredMaxNewTokens: Int,
         sourceTokenCount: (String) -> Int,
     ): SakuraOutputBudgetGroupPlan {
-        val planned = mutableListOf<SakuraContextGroup>()
-
-        fun append(group: SakuraContextGroup) {
-            val shouldSplit = SakuraGenerationBudgetPolicy.requiresPreSplit(
-                configuredMaxNewTokens = configuredMaxNewTokens,
-                sourceTokens = sourceTokenCount(group.joinedSource),
-                lineCount = group.sourceLines.size,
-            )
-            if (!shouldSplit || group.sourceLines.size <= 1) {
-                planned += group
-                return
+        val accepted = mutableListOf<SakuraContextGroup>()
+        val pending = ArrayDeque<SakuraContextGroup>()
+        for (group in groups) {
+            pending.addLast(group)
+            while (pending.isNotEmpty()) {
+                val current = pending.removeLast()
+                val lines = current.sourceLines
+                if (lines.size < 2 || !SakuraGenerationBudgetPolicy.requiresPreSplit(
+                        configuredMaxNewTokens, sourceTokenCount(current.joinedSource), lines.size,
+                    )
+                ) {
+                    accepted += current
+                    continue
+                }
+                val middle = lines.size / 2
+                // Process the left half first to preserve original result and retry indexes.
+                pending.addLast(SakuraContextGroup(current.startIndex + middle, lines.subList(middle, lines.size)))
+                pending.addLast(SakuraContextGroup(current.startIndex, lines.subList(0, middle)))
             }
-
-            val splitAt = group.sourceLines.size / 2
-            append(
-                SakuraContextGroup(
-                    startIndex = group.startIndex,
-                    sourceLines = group.sourceLines.subList(0, splitAt),
-                )
-            )
-            append(
-                SakuraContextGroup(
-                    startIndex = group.startIndex + splitAt,
-                    sourceLines = group.sourceLines.subList(splitAt, group.sourceLines.size),
-                )
-            )
         }
-
-        groups.forEach(::append)
-        return SakuraOutputBudgetGroupPlan(
-            originalGroupCount = groups.size,
-            groups = planned,
-        )
+        return SakuraOutputBudgetGroupPlan(groups.size, accepted)
     }
 }

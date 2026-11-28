@@ -13,6 +13,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DebugHttpWireLoggingInterceptorTest {
+    @Test fun observingSmallTextDoesNotSerializeItTwice() {
+        var writes = 0
+        val content = """{"text":"bonjour","apiKey":"test-credential"}"""
+        val capture = mutableListOf<String>()
+        val outgoing = request.newBuilder().post(object : RequestBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun contentLength() = content.length.toLong()
+            override fun writeTo(sink: BufferedSink) { writes++; sink.writeUtf8(content) }
+        }).build()
+        client(capture::add) {
+            val sink = Buffer()
+            it.body!!.writeTo(sink)
+            assertEquals(content, sink.readUtf8())
+            "ok".toResponseBody()
+        }.newCall(outgoing).execute().close()
+        assertEquals(1, writes)
+        assertTrue(capture.any { "request-body=" in it && "bonjour" in it })
+        assertFalse(capture.any { "test-credential" in it })
+    }
+
     private val request = Request.Builder().url("https://example.com/model").build()
     private fun client(log: (String) -> Unit, response: (Request) -> ResponseBody) = OkHttpClient.Builder()
         .addInterceptor(DebugHttpWireLoggingInterceptor(log))

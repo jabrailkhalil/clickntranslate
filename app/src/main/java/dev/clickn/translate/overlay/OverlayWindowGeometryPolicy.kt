@@ -1,10 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
-internal data class OverlayWindowSize(
-    val widthPx: Int,
-    val heightPx: Int,
-)
+internal data class OverlayWindowSize(val widthPx: Int, val heightPx: Int)
 
 internal fun constrainOverlayWindowSize(
     requestedWidthPx: Int,
@@ -14,12 +10,12 @@ internal fun constrainOverlayWindowSize(
     minimumWidthPx: Int,
     minimumHeightPx: Int,
 ): OverlayWindowSize {
-    val maxWidth = screenWidthPx.coerceAtLeast(1)
-    val maxHeight = screenHeightPx.coerceAtLeast(1)
-    val minWidth = minimumWidthPx.coerceIn(1, maxWidth)
-    val minHeight = minimumHeightPx.coerceIn(1, maxHeight)
+    fun fit(requested: Int, minimum: Int, screen: Int): Int {
+        val available = screen.coerceAtLeast(1)
+        return maxOf(requested, minimum, 1).coerceAtMost(available)
+    }
     return OverlayWindowSize(
-        widthPx = requestedWidthPx.coerceIn(minWidth, maxWidth),
-        heightPx = requestedHeightPx.coerceIn(minHeight, maxHeight),
+        widthPx = fit(requestedWidthPx, minimumWidthPx, screenWidthPx),
+        heightPx = fit(requestedHeightPx, minimumHeightPx, screenHeightPx),
     )
 }

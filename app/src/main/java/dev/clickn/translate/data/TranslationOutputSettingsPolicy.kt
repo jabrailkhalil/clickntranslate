@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
 internal data class ResolvedTranslationOutputSettings(
@@ -7,33 +6,20 @@ internal data class ResolvedTranslationOutputSettings(
     val direction: TranslationOutputDirection,
 )
 
-/**
- * Converts the legacy pair of independently-following options into the current master switch plus
- * explicit manual values. The manual values are retained while following recognition is enabled.
- */
 internal fun resolveTranslationOutputSettings(
     storedFollowRecognition: Boolean?,
     layout: TranslationOutputLayout,
     direction: TranslationOutputDirection,
 ): ResolvedTranslationOutputSettings {
-    val followRecognition = storedFollowRecognition ?: true
-    val manualLayout = when (layout) {
-        TranslationOutputLayout.FOLLOW_RECOGNITION -> TranslationOutputLayout.HORIZONTAL
-        else -> layout
-    }
+    val vertical = layout == TranslationOutputLayout.VERTICAL
     val manualDirection = when (direction) {
-        TranslationOutputDirection.FOLLOW_RECOGNITION -> {
-            if (manualLayout == TranslationOutputLayout.VERTICAL) {
-                TranslationOutputDirection.RIGHT_TO_LEFT
-            } else {
-                TranslationOutputDirection.LEFT_TO_RIGHT
-            }
-        }
+        TranslationOutputDirection.FOLLOW_RECOGNITION ->
+            if (vertical) TranslationOutputDirection.RIGHT_TO_LEFT else TranslationOutputDirection.LEFT_TO_RIGHT
         else -> direction
     }
     return ResolvedTranslationOutputSettings(
-        followRecognition = followRecognition,
-        layout = manualLayout,
+        followRecognition = storedFollowRecognition ?: true,
+        layout = if (vertical) TranslationOutputLayout.VERTICAL else TranslationOutputLayout.HORIZONTAL,
         direction = manualDirection,
     )
 }

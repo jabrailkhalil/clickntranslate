@@ -114,6 +114,24 @@ class FloatingWordLookupCoordinatorTest {
     }
 
     @Test
+    fun fullAndCompactNormalizeDefinitionsAndReuseSeparateCacheEntries() = runBlocking {
+        val translator = TrackingTranslator(
+            compactResult = WordResult(definitions = listOf(" short ", "short", "")),
+            fullResult = WordResult(definitions = listOf(" full ", "", "full", "expanded")),
+        )
+        val coordinator = FloatingWordLookupCoordinator(translator)
+        val settings = onlineSettings()
+        val full = coordinator.executeFull(" Word ", settings)
+        val compact = coordinator.execute("word", settings)
+        assertEquals("full、expanded", full.translation)
+        assertEquals("short", compact.translation)
+        assertEquals(compact, coordinator.execute("WORD", settings))
+        assertEquals(full, coordinator.executeFull("word", settings))
+        assertEquals(1, translator.fullCalls)
+        assertEquals(1, translator.compactCalls)
+    }
+
+    @Test
     fun cancellation_isNeverConvertedIntoLookupFailure() = runBlocking {
         val translator = TrackingTranslator(null, dictionaryCancellation = true)
         val result = runCatching {

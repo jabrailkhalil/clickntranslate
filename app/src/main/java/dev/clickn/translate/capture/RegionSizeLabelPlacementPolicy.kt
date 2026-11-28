@@ -1,56 +1,33 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
-internal data class RegionSizeLabelRect(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int,
-) {
-    val width: Int get() = right - left
-    val height: Int get() = bottom - top
-
+internal data class RegionSizeLabelRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width get() = right - left
+    val height get() = bottom - top
     fun intersects(other: RegionSizeLabelRect): Boolean =
-        left < other.right && right > other.left && top < other.bottom && bottom > other.top
+        maxOf(left, other.left) < minOf(right, other.right) && maxOf(top, other.top) < minOf(bottom, other.bottom)
 }
 
-/** Places the size label outside the selected content, or hides it when no safe slot exists. */
 internal object RegionSizeLabelPlacementPolicy {
     fun place(
         selection: RegionSizeLabelRect,
-        viewportWidth: Int,
-        viewportHeight: Int,
-        labelWidth: Int,
-        labelHeight: Int,
-        gap: Int,
-        margin: Int,
+        viewportWidth: Int, viewportHeight: Int,
+        labelWidth: Int, labelHeight: Int,
+        gap: Int, margin: Int,
     ): RegionSizeLabelRect? {
-        if (viewportWidth <= 0 || viewportHeight <= 0 || labelWidth <= 0 || labelHeight <= 0) {
-            return null
+        if (minOf(viewportWidth, viewportHeight, labelWidth, labelHeight) <= 0) return null
+        val availableX = viewportWidth.toLong() - margin - labelWidth
+        val availableY = viewportHeight.toLong() - margin - labelHeight
+        if (availableX < margin || availableY < margin) return null
+        val x = ((selection.left.toLong() + selection.right - labelWidth) / 2).coerceIn(margin.toLong(), availableX)
+        val y = ((selection.top.toLong() + selection.bottom - labelHeight) / 2).coerceIn(margin.toLong(), availableY)
+        fun fit(left: Long, top: Long): RegionSizeLabelRect? {
+            if (left !in margin.toLong()..availableX || top !in margin.toLong()..availableY) return null
+            return RegionSizeLabelRect(left.toInt(), top.toInt(), (left + labelWidth).toInt(), (top + labelHeight).toInt())
+                .takeUnless { it.intersects(selection) }
         }
-        val minLeft = margin
-        val maxLeft = viewportWidth - margin - labelWidth
-        val minTop = margin
-        val maxTop = viewportHeight - margin - labelHeight
-        if (maxLeft < minLeft || maxTop < minTop) return null
-
-        fun rect(left: Int, top: Int): RegionSizeLabelRect =
-            RegionSizeLabelRect(left, top, left + labelWidth, top + labelHeight)
-
-        val centeredLeft = ((selection.left + selection.right - labelWidth) / 2)
-            .coerceIn(minLeft, maxLeft)
-        val centeredTop = ((selection.top + selection.bottom - labelHeight) / 2)
-            .coerceIn(minTop, maxTop)
-        val candidates = listOf(
-            rect(centeredLeft, selection.top - gap - labelHeight),
-            rect(centeredLeft, selection.bottom + gap),
-            rect(selection.right + gap, centeredTop),
-            rect(selection.left - gap - labelWidth, centeredTop),
-        )
-        return candidates.firstOrNull { candidate ->
-            candidate.left >= minLeft && candidate.right <= viewportWidth - margin &&
-                candidate.top >= minTop && candidate.bottom <= viewportHeight - margin &&
-                !candidate.intersects(selection)
-        }
+        return fit(x, selection.top.toLong() - gap - labelHeight)
+            ?: fit(x, selection.bottom.toLong() + gap)
+            ?: fit(selection.right.toLong() + gap, y)
+            ?: fit(selection.left.toLong() - gap - labelWidth, y)
     }
 }

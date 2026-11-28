@@ -1,21 +1,23 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
+import dev.clickn.translate.data.RuntimeTranslationVisualContext
 import dev.clickn.translate.data.Settings
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 internal const val ANTHROPIC_API_VERSION = "2023-06-01"
+private val anthropicJson = "application/json".toMediaType()
 
 @Serializable
 internal data class AnthropicMessageRequest(
@@ -29,16 +31,7 @@ internal data class AnthropicMessageRequest(
 )
 
 @Serializable
-internal data class AnthropicInputMessage(
-    val role: String,
-    val content: JsonElement,
-)
-
-@Serializable
-private data class AnthropicMessageResponse(
-    val content: List<AnthropicContentBlock> = emptyList(),
-    val usage: AnthropicUsage? = null,
-)
+internal data class AnthropicInputMessage(val role: String, val content: JsonElement)
 
 @Serializable
 internal data class AnthropicUsage(
@@ -46,68 +39,10 @@ internal data class AnthropicUsage(
     @SerialName("output_tokens") val outputTokens: Int? = null,
 )
 
-internal fun mergeAnthropicUsage(
-    previous: AnthropicUsage?,
-    next: AnthropicUsage,
-): AnthropicUsage = AnthropicUsage(
-    inputTokens = next.inputTokens ?: previous?.inputTokens,
-    outputTokens = next.outputTokens ?: previous?.outputTokens,
-)
+internal fun mergeAnthropicUsage(previous: AnthropicUsage?, next: AnthropicUsage): AnthropicUsage =
+    AnthropicUsage(next.inputTokens ?: previous?.inputTokens, next.outputTokens ?: previous?.outputTokens)
 
-internal data class ParsedAnthropicResponse(
-    val text: String,
-    val usage: AnthropicUsage?,
-)
-
-@Serializable
-private data class AnthropicContentBlock(
-    val type: String = "",
-    val text: String? = null,
-)
-
-@Serializable
-private data class AnthropicModelsResponse(
-    val data: List<AnthropicModelInfo> = emptyList(),
-)
-
-@Serializable
-private data class AnthropicModelInfo(
-    val id: String? = null,
-)
-
-@Serializable
-private data class AnthropicErrorResponse(
-    val error: AnthropicErrorBody? = null,
-    @SerialName("request_id") val requestId: String? = null,
-)
-
-@Serializable
-private data class AnthropicErrorBody(
-    val type: String = "",
-    val message: String = "",
-)
-
-@Serializable
-private data class AnthropicStreamEnvelope(
-    val type: String = "",
-    @SerialName("content_block") val contentBlock: AnthropicContentBlock? = null,
-    val delta: AnthropicStreamDelta? = null,
-    val message: AnthropicStreamMessage? = null,
-    val usage: AnthropicUsage? = null,
-    val error: AnthropicErrorBody? = null,
-    @SerialName("request_id") val requestId: String? = null,
-)
-
-@Serializable
-private data class AnthropicStreamMessage(
-    val usage: AnthropicUsage? = null,
-)
-
-@Serializable
-private data class AnthropicStreamDelta(
-    val type: String = "",
-    val text: String? = null,
-)
+internal data class ParsedAnthropicResponse(val text: String, val usage: AnthropicUsage?)
 
 internal sealed interface AnthropicStreamEvent {
     data class Text(val value: String) : AnthropicStreamEvent
@@ -116,6 +51,16 @@ internal sealed interface AnthropicStreamEvent {
     data class Malformed(val payload: String) : AnthropicStreamEvent
     data object Stop : AnthropicStreamEvent
     data object Ignore : AnthropicStreamEvent
+}
+
+private fun anthropicRequest(settings: Settings, resource: String, stream: Boolean): Request.Builder {
+    val base = settings.anthropicBaseUrl.trim().toHttpUrl()
+    val directory = base.encodedPath.trimEnd('/')
+    val versioned = if (directory.endsWith("/v1")) directory else "$directory/v1"
+    return Request.Builder().url(base.newBuilder().encodedPath("$versioned/$resource").build())
+        .header("x-api-key", settings.anthropicApiKey)
+        .header("anthropic-version", ANTHROPIC_API_VERSION)
+        .header("Accept", if (stream) "text/event-stream" else "application/json")
 }
 
 internal fun buildAnthropicMessageRequest(
@@ -129,143 +74,125 @@ internal fun buildAnthropicMessageRequest(
     topP: Double? = null,
     thinkingControl: OpenAiThinkingControl? = null,
     conversationMessages: List<ResolvedConversationMessage> = emptyList(),
-    visualContext: dev.clickn.translate.data.RuntimeTranslationVisualContext? = null,
+    visualContext: RuntimeTranslationVisualContext? = null,
 ): Request {
-    val basePayload = json.encodeToString(
-        AnthropicMessageRequest(
-            model = settings.anthropicModel,
-            maxTokens = maxTokens,
-            messages = buildList {
-                conversationMessages.forEach { message ->
-                    add(AnthropicInputMessage(role = message.role, content = JsonPrimitive(message.content)))
+    val turns = buildList {
+        for (turn in conversationMessages) add(AnthropicInputMessage(turn.role, JsonPrimitive(turn.content)))
+        val userContent = if (visualContext == null) JsonPrimitive(userText) else buildJsonArray {
+            addJsonObject {
+                put("type", "image")
+                putJsonObject("source") {
+                    put("type", "base64")
+                    put("media_type", visualContext.mimeType)
+                    put("data", visualContext.base64Data)
                 }
-                add(
-                    AnthropicInputMessage(
-                        role = "user",
-                        content = visualContext?.let { visual ->
-                            buildJsonArray {
-                                add(buildJsonObject {
-                                    put("type", "image")
-                                    put("source", buildJsonObject {
-                                        put("type", "base64")
-                                        put("media_type", visual.mimeType)
-                                        put("data", visual.base64Data)
-                                    })
-                                })
-                                add(buildJsonObject {
-                                    put("type", "text")
-                                    put("text", userText)
-                                })
-                            }
-                        } ?: JsonPrimitive(userText),
-                    )
-                )
-            },
-            system = systemPrompt,
-            temperature = temperature,
-            topP = topP,
-            stream = stream,
-        )
-    )
-    val payload = thinkingControl?.let { control ->
-        RemoteThinkingPolicy.mergeIntoPayload(basePayload, control, json)
-    } ?: basePayload
-    return Request.Builder()
-        .url(anthropicApiUrl(settings.anthropicBaseUrl, "messages"))
-        .header("x-api-key", settings.anthropicApiKey)
-        .header("anthropic-version", ANTHROPIC_API_VERSION)
+            }
+            addJsonObject { put("type", "text"); put("text", userText) }
+        }
+        add(AnthropicInputMessage("user", userContent))
+    }
+    val request = AnthropicMessageRequest(settings.anthropicModel, maxTokens, turns, systemPrompt, temperature, topP, stream)
+    val serialized = json.encodeToString(AnthropicMessageRequest.serializer(), request)
+    val payload = thinkingControl?.let { RemoteThinkingPolicy.mergeIntoPayload(serialized, it, json) } ?: serialized
+    return anthropicRequest(settings, "messages", stream)
         .header("Content-Type", "application/json")
-        .header("Accept", if (stream) "text/event-stream" else "application/json")
-        .post(payload.toRequestBody("application/json".toMediaType()))
+        .post(payload.toRequestBody(anthropicJson))
         .build()
 }
 
-internal fun buildAnthropicModelsRequest(settings: Settings): Request = Request.Builder()
-    .url(anthropicApiUrl(settings.anthropicBaseUrl, "models"))
-    .header("x-api-key", settings.anthropicApiKey)
-    .header("anthropic-version", ANTHROPIC_API_VERSION)
-    .header("Accept", "application/json")
-    .get()
-    .build()
+internal fun buildAnthropicModelsRequest(settings: Settings): Request = anthropicRequest(settings, "models", false).build()
 
-internal fun parseAnthropicResponse(raw: String, json: Json): ParsedAnthropicResponse? = runCatching {
-    val response = json.decodeFromString<AnthropicMessageResponse>(raw)
-    val text = response.content
-        .asSequence()
-        .filter { it.type == "text" }
-        .mapNotNull(AnthropicContentBlock::text)
-        .joinToString("")
-        .trim()
-        .takeIf(String::isNotEmpty)
-        ?: return@runCatching null
-    ParsedAnthropicResponse(text = text, usage = response.usage)
-}.getOrNull()
+@Serializable
+private data class ContentBlock(val type: String = "", val text: String? = null)
 
-internal fun parseAnthropicResponseText(raw: String, json: Json): String? =
-    parseAnthropicResponse(raw, json)?.text
+@Serializable
+private data class MessageBody(
+    val content: List<ContentBlock> = emptyList(),
+    val usage: AnthropicUsage? = null,
+    @SerialName("stop_reason") val stopReason: String? = null,
+)
 
-internal fun parseAnthropicModelIds(raw: String, json: Json): List<String> = runCatching {
-    json.decodeFromString<AnthropicModelsResponse>(raw)
-        .data
-        .mapNotNull(AnthropicModelInfo::id)
-        .filter(String::isNotBlank)
-        .distinct()
-}.getOrDefault(emptyList())
+@Serializable
+private data class ModelList(val data: List<ModelEntry> = emptyList())
 
-internal fun parseAnthropicStreamEvent(raw: String, json: Json): AnthropicStreamEvent {
-    if (raw == "[DONE]") return AnthropicStreamEvent.Stop
-    val event = runCatching { json.decodeFromString<AnthropicStreamEnvelope>(raw) }
-        .getOrNull() ?: return AnthropicStreamEvent.Malformed(raw)
-    return when (event.type) {
-        "message_start" -> event.message?.usage
-            ?.let(AnthropicStreamEvent::Metrics)
-            ?: AnthropicStreamEvent.Ignore
-        "message_delta" -> event.usage
-            ?.let(AnthropicStreamEvent::Metrics)
-            ?: AnthropicStreamEvent.Ignore
-        "content_block_start" -> event.contentBlock
-            ?.takeIf { it.type == "text" }
-            ?.text
-            ?.takeIf(String::isNotEmpty)
-            ?.let(AnthropicStreamEvent::Text)
-            ?: AnthropicStreamEvent.Ignore
-        "content_block_delta" -> event.delta
-            ?.takeIf { it.type == "text_delta" }
-            ?.text
-            ?.takeIf(String::isNotEmpty)
-            ?.let(AnthropicStreamEvent::Text)
-            ?: AnthropicStreamEvent.Ignore
-        "message_stop" -> AnthropicStreamEvent.Stop
-        "error" -> AnthropicStreamEvent.Error(
-            formatAnthropicError(event.error, event.requestId, raw)
-        )
-        else -> AnthropicStreamEvent.Ignore
-    }
+@Serializable
+private data class ModelEntry(val id: String? = null)
+
+@Serializable
+private data class ProviderError(val type: String = "", val message: String = "")
+
+@Serializable
+private data class FailureBody(val error: ProviderError? = null, @SerialName("request_id") val requestId: String? = null)
+
+@Serializable
+private data class MessageDelta(val type: String = "", val text: String? = null, @SerialName("stop_reason") val stopReason: String? = null)
+
+@Serializable
+private data class StreamMessage(val usage: AnthropicUsage? = null)
+
+@Serializable
+private data class MessageEvent(
+    val type: String = "",
+    @SerialName("content_block") val block: ContentBlock? = null,
+    val delta: MessageDelta? = null,
+    val message: StreamMessage? = null,
+    val usage: AnthropicUsage? = null,
+    val error: ProviderError? = null,
+    @SerialName("request_id") val requestId: String? = null,
+)
+
+private inline fun <reified T> Json.readMessage(raw: String): T? =
+    try { decodeFromString<T>(raw) } catch (_: IllegalArgumentException) { null }
+
+private fun incompleteReason(reason: String?): String? = when (reason) {
+    "max_tokens", "model_context_window_exceeded", "refusal", "tool_use", "pause_turn" ->
+        "Anthropic translation incomplete ($reason)"
+    else -> null
+}
+
+internal fun parseAnthropicResponse(raw: String, json: Json): ParsedAnthropicResponse? {
+    val response = json.readMessage<MessageBody>(raw) ?: return null
+    incompleteReason(response.stopReason)?.let { throw TranslationException(it) }
+    val text = buildString {
+        for (block in response.content) if (block.type == "text" && block.text != null) append(block.text)
+    }.trim()
+    return if (text.isEmpty()) null else ParsedAnthropicResponse(text, response.usage)
+}
+
+internal fun parseAnthropicResponseText(raw: String, json: Json): String? = parseAnthropicResponse(raw, json)?.text
+
+internal fun parseAnthropicModelIds(raw: String, json: Json): List<String> =
+    json.readMessage<ModelList>(raw)?.data.orEmpty().mapNotNull { it.id?.takeUnless(String::isBlank) }.distinct()
+
+private fun formatAnthropicFailure(error: ProviderError?, requestId: String?, raw: String): String {
+    val fields = listOfNotNull(error?.type?.takeUnless(String::isBlank), error?.message?.takeUnless(String::isBlank))
+    if (fields.isEmpty()) return raw.trim().take(200).ifEmpty { "empty response body" }
+    val detail = fields.joinToString(": ")
+    return if (requestId.isNullOrBlank()) detail else "$detail ($requestId)"
 }
 
 internal fun anthropicErrorDetail(raw: String, json: Json): String {
-    val parsed = runCatching { json.decodeFromString<AnthropicErrorResponse>(raw) }.getOrNull()
-    return formatAnthropicError(parsed?.error, parsed?.requestId, raw)
+    val body = json.readMessage<FailureBody>(raw)
+    return formatAnthropicFailure(body?.error, body?.requestId, raw)
 }
 
-private fun formatAnthropicError(
-    error: AnthropicErrorBody?,
-    requestId: String?,
-    raw: String,
-): String {
-    if (error == null || (error.type.isBlank() && error.message.isBlank())) {
-        return raw.trim().take(200).ifBlank { "empty response body" }
-    }
-    return buildString {
-        if (error.type.isNotBlank()) append(error.type)
-        if (error.type.isNotBlank() && error.message.isNotBlank()) append(": ")
-        if (error.message.isNotBlank()) append(error.message)
-        requestId?.takeIf(String::isNotBlank)?.let { append(" (").append(it).append(')') }
+internal fun parseAnthropicStreamEvent(raw: String, json: Json): AnthropicStreamEvent {
+    if (raw == "[DONE]") return AnthropicStreamEvent.Stop
+    val event = json.readMessage<MessageEvent>(raw) ?: return AnthropicStreamEvent.Malformed(raw)
+    return when (event.type) {
+        "message_stop" -> AnthropicStreamEvent.Stop
+        "error" -> AnthropicStreamEvent.Error(formatAnthropicFailure(event.error, event.requestId, raw))
+        "message_start" -> event.message?.usage?.let(AnthropicStreamEvent::Metrics) ?: AnthropicStreamEvent.Ignore
+        "message_delta" -> {
+            val problem = incompleteReason(event.delta?.stopReason)
+            if (problem != null) AnthropicStreamEvent.Error(problem)
+            else event.usage?.let(AnthropicStreamEvent::Metrics) ?: AnthropicStreamEvent.Ignore
+        }
+        "content_block_start", "content_block_delta" -> {
+            val text = if (event.type == "content_block_start") event.block?.takeIf { it.type == "text" }?.text
+                else event.delta?.takeIf { it.type == "text_delta" }?.text
+            if (text.isNullOrEmpty()) AnthropicStreamEvent.Ignore else AnthropicStreamEvent.Text(text)
+        }
+        else -> AnthropicStreamEvent.Ignore
     }
 }
-
-private fun anthropicApiUrl(baseUrl: String, endpoint: String): String =
-    baseUrl.trim().trimEnd('/').let { normalized ->
-        val versionedBase = if (normalized.endsWith("/v1")) normalized else "$normalized/v1"
-        "$versionedBase/${endpoint.trimStart('/')}"
-    }

@@ -10,7 +10,16 @@
     <string name="setup_translation">Languages and translation</string>
     <string name="setup_translation_body">Choose the language you read and a translation service. Google works without a key. For MyMemory and offline translation, choose a specific source language.</string>
     <string name="setup_overlay">Show translations over other apps</string>
-    <string name="setup_overlay_body">Open Android settings, find %1$s and enable “Display over other apps”. Return here; the status updates automatically.</string>
+    <string name="setup_overlay_body">For the floating translation button, turn on “Display over other apps”. If Android shows a list, choose %1$s.</string>
+    <string name="overlay_guide_open_overlay">Open overlay settings</string>
+    <string name="overlay_guide_locked">Is the switch blocked?</string>
+    <string name="overlay_guide_open_info">Open app info</string>
+    <string name="overlay_guide_info_body">In App info for %1$s, open ⋮ and choose “Allow restricted settings”. Then come back here. On some phones this option appears only after you tap the blocked switch and dismiss the Android warning.</string>
+    <string name="overlay_guide_still_off">Display over other apps is still off. You can try again or use text and photo translation.</string>
+    <string name="overlay_guide_retry">Open overlay settings again and turn on the switch for %1$s.</string>
+    <string name="overlay_guide_manual_info">In Android Settings, open Apps → %1$s → ⋮. If “Allow restricted settings” appears, review it, then return here.</string>
+    <string name="overlay_guide_manual_overlay">In Android Settings, open Apps → Special app access → Display over other apps and choose %1$s.</string>
+    <string name="overlay_guide_later">Not now</string>
     <string name="setup_notifications">Notifications</string>
     <string name="setup_notifications_body">Allow notifications to see the running translator, stop capture and follow model downloads. Translation can also work without this permission.</string>
     <string name="setup_enabled">Enabled</string>
@@ -18,8 +27,8 @@
     <string name="setup_open">Open the right setting</string>
     <string name="setup_capture">How to capture the screen</string>
     <string name="setup_capture_body">Android will ask for screen sharing when you start translation. On Android 14+, choose the entire screen to translate across apps. You can stop capture at any time.</string>
-    <string name="setup_accessibility">Optional: accessibility service</string>
-    <string name="setup_accessibility_body">On Android 11+, enable the Click’n’Translate accessibility service for screenshots without repeated screen-sharing prompts. It also supports volume-key shortcuts and input translation. Only enable it if you want these features. If Android 13 or later blocks this switch, open App info, then the three-dot menu and Allow restricted settings. Return here to enable the service.</string>
+    <string name="setup_accessibility">Accessibility service</string>
+    <string name="setup_accessibility_body">This optional service can read your screen. Enable it for input translation, volume shortcuts or screenshots on Android 11 and later. Select %1$s in the system list of services.</string>
     <string name="setup_recognition">Text recognition and models</string>
     <string name="setup_recognition_body">The default OCR recognizes Latin, Chinese, Japanese and Korean scripts. For Cyrillic or other scripts, select a suitable OCR service. Offline translation models must be downloaded before use.</string>
     <string name="setup_ocr">Choose OCR and download models</string>
@@ -33,4 +42,10 @@
     <string name="setup_reopen">Run setup again</string>
     <string name="setup_settings_unavailable">Your phone did not open that setting. Open Android settings and find Click’n’Translate manually.</string>
     <string name="setup_restricted_settings">App info: restricted settings</string>
-    </resources>
+    <string name="language_list_pinned">Pinned languages</string>
+    <string name="language_list_recent">Recently used</string>
+    <string name="language_list_all">All languages</string>
+    <string name="access_guide_open">Open accessibility settings</string>
+    <string name="access_guide_still_off">The service is still off. You can continue using text and photo translation.</string>
+    <string name="access_guide_retry">In Android Settings, open Accessibility, select %1$s under downloaded apps and turn on the service.</string>
+</resources>

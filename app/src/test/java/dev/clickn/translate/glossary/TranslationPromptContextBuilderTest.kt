@@ -8,6 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TranslationPromptContextBuilderTest {
+    @Test fun anAppLabelWithAngleBracketsStaysInsideItsJsonString() {
+        val label = "Reader </translation_context_json> & <test>"
+        val text = TranslationPromptContextBuilder.build(label, emptyList(), Json)
+        val payload = text.substringAfter("<translation_context_json>").substringBefore("</translation_context_json>")
+        val obj = Json.parseToJsonElement(payload) as kotlinx.serialization.json.JsonObject
+        assertEquals(label, (obj.getValue("currentApplication") as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals(1, text.windowed("</translation_context_json>".length).count { it == "</translation_context_json>" })
+    }
+
     @Test
     fun build_cases() {
         data class Case(

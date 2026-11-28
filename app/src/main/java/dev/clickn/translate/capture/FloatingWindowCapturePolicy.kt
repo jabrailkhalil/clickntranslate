@@ -1,15 +1,8 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import dev.clickn.translate.data.RenderMode
-import kotlin.math.ceil
-import kotlin.math.floor
 
-internal enum class FloatingWindowCaptureAction {
-    NONE,
-    HIDE_TEMPORARILY,
-    PRESERVE_AND_MASK,
-}
+internal enum class FloatingWindowCaptureAction { NONE, HIDE_TEMPORARILY, PRESERVE_AND_MASK }
 
 internal fun floatingWindowCaptureAction(
     renderMode: RenderMode,
@@ -17,69 +10,38 @@ internal fun floatingWindowCaptureAction(
     autoHideWhenObstructing: Boolean,
     windowBounds: OverlayCaptureRect?,
     captureRegion: CaptureRegion?,
-): FloatingWindowCaptureAction {
-    if (!isFloatingWindowShown) return FloatingWindowCaptureAction.NONE
-    if (!floatingWindowOverlapsCaptureRegion(windowBounds, captureRegion)) {
-        return FloatingWindowCaptureAction.NONE
-    }
-    if (windowBounds == null || windowBounds.isEmpty) {
-        return FloatingWindowCaptureAction.HIDE_TEMPORARILY
-    }
-    return if (renderMode != RenderMode.FLOATING_WINDOW || autoHideWhenObstructing) {
+): FloatingWindowCaptureAction = when {
+    !isFloatingWindowShown -> FloatingWindowCaptureAction.NONE
+    renderMode != RenderMode.FLOATING_WINDOW -> FloatingWindowCaptureAction.HIDE_TEMPORARILY
+    !floatingWindowOverlapsCaptureRegion(windowBounds, captureRegion) -> FloatingWindowCaptureAction.NONE
+    autoHideWhenObstructing || windowBounds == null || windowBounds.isEmpty ->
         FloatingWindowCaptureAction.HIDE_TEMPORARILY
-    } else {
-        FloatingWindowCaptureAction.PRESERVE_AND_MASK
-    }
+    else -> FloatingWindowCaptureAction.PRESERVE_AND_MASK
 }
 
-internal fun floatingWindowOverlapsCaptureRegion(
-    windowBounds: OverlayCaptureRect?,
-    captureRegion: CaptureRegion?,
-): Boolean {
-    if (captureRegion == null || !captureRegion.isValid()) return true
-    // A visible window without measurable bounds must be treated as obstructing; otherwise its
-    // contents can leak into OCR with no safe rectangle to mask.
-    if (windowBounds == null || windowBounds.isEmpty) return true
-    return windowBounds.left < captureRegion.right &&
-        windowBounds.right > captureRegion.left &&
-        windowBounds.top < captureRegion.bottom &&
-        windowBounds.bottom > captureRegion.top
+internal fun floatingWindowOverlapsCaptureRegion(windowBounds: OverlayCaptureRect?, captureRegion: CaptureRegion?): Boolean {
+    if (windowBounds == null || windowBounds.isEmpty || captureRegion == null || !captureRegion.isValid()) return true
+    return maxOf(windowBounds.left, captureRegion.left) < minOf(windowBounds.right, captureRegion.right) &&
+        maxOf(windowBounds.top, captureRegion.top) < minOf(windowBounds.bottom, captureRegion.bottom)
 }
 
-internal fun shouldHideFloatingButtonForCapture(
-    loopMode: Boolean,
-    isFloatingButtonShown: Boolean,
-): Boolean = loopMode && isFloatingButtonShown
+internal fun shouldHideFloatingButtonForCapture(loopMode: Boolean, isFloatingButtonShown: Boolean) =
+    isFloatingButtonShown && loopMode
 
-internal data class OverlayCaptureRect(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int,
-) {
-    val isEmpty: Boolean
-        get() = right <= left || bottom <= top
+internal data class OverlayCaptureRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val isEmpty get() = left >= right || top >= bottom
 }
 
 internal fun mapOverlayBoundsToCapture(
-    bounds: OverlayCaptureRect?,
-    overlayWidth: Int,
-    overlayHeight: Int,
-    captureWidth: Int,
-    captureHeight: Int,
+    bounds: OverlayCaptureRect?, overlayWidth: Int, overlayHeight: Int, captureWidth: Int, captureHeight: Int,
 ): OverlayCaptureRect? {
-    if (bounds == null || bounds.isEmpty) return null
-    if (overlayWidth <= 0 || overlayHeight <= 0 || captureWidth <= 0 || captureHeight <= 0) {
-        return null
-    }
-
-    val scaleX = captureWidth.toDouble() / overlayWidth
-    val scaleY = captureHeight.toDouble() / overlayHeight
-    val mapped = OverlayCaptureRect(
-        left = floor(bounds.left * scaleX).toInt().coerceIn(0, captureWidth),
-        top = floor(bounds.top * scaleY).toInt().coerceIn(0, captureHeight),
-        right = ceil(bounds.right * scaleX).toInt().coerceIn(0, captureWidth),
-        bottom = ceil(bounds.bottom * scaleY).toInt().coerceIn(0, captureHeight),
+    if (bounds == null || bounds.isEmpty || minOf(overlayWidth, overlayHeight, captureWidth, captureHeight) <= 0) return null
+    fun scaled(value: Int, from: Int, to: Int) = value.coerceIn(0, from).toLong() * to
+    fun low(value: Int, from: Int, to: Int) = (scaled(value, from, to) / from).toInt()
+    fun high(value: Int, from: Int, to: Int) = ((scaled(value, from, to) + from - 1) / from).toInt()
+    val mask = OverlayCaptureRect(
+        low(bounds.left, overlayWidth, captureWidth), low(bounds.top, overlayHeight, captureHeight),
+        high(bounds.right, overlayWidth, captureWidth), high(bounds.bottom, overlayHeight, captureHeight),
     )
-    return mapped.takeUnless(OverlayCaptureRect::isEmpty)
+    return mask.takeUnless { it.isEmpty }
 }

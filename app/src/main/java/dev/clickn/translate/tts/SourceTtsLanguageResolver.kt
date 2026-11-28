@@ -1,24 +1,31 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
 import dev.clickn.translate.ocr.OcrTextLanguageIdentifier
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Text and language from this OCR result only; not persisted with settings or presets. */
 data class TtsLanguageEvidence(val text: String, val language: String?)
 
 internal object SourceTtsLanguagePolicy {
-    private fun compact(text: String) = text.filterNot(Char::isWhitespace)
+    private fun language(tag: String?): String? = tag?.trim()?.replace('_', '-')?.takeUnless {
+        it.isEmpty() || it.equals("auto", ignoreCase = true) || it.equals("und", ignoreCase = true)
+    }
 
     fun reusedLanguage(text: String, evidence: List<TtsLanguageEvidence>): String? {
-        val selected = compact(text)
-        if (selected.isEmpty()) return null
-        val parts = evidence.filter { compact(it.text).let { part -> part.isNotEmpty() && part in selected } }
-        // Never apply a page-wide language to a different substring, corrected text or mixed-language selection.
-        if (parts.joinToString("") { compact(it.text) } != selected) return null
-        val languages = parts.map { spokenTtsLanguageTag(it.language.orEmpty()) }
-        return languages.distinct().singleOrNull()?.takeUnless { it == "auto" || it.equals("und", true) }
+        val spoken = text.filterNot(Char::isWhitespace)
+        if (spoken.isEmpty()) return null
+        var cursor = 0
+        var agreedLanguage: String? = null
+        for (block in evidence) {
+            val fragment = block.text.filterNot(Char::isWhitespace)
+            if (fragment.isEmpty() || fragment !in spoken) continue
+            if (!spoken.startsWith(fragment, cursor)) return null
+            val tag = language(block.language) ?: return null
+            if (agreedLanguage != null && agreedLanguage != tag) return null
+            agreedLanguage = tag
+            cursor += fragment.length
+        }
+        return agreedLanguage.takeIf { cursor == spoken.length }
     }
 
     suspend fun resolve(
@@ -26,9 +33,7 @@ internal object SourceTtsLanguagePolicy {
         evidence: List<TtsLanguageEvidence>,
         fallback: String,
         identify: suspend (String) -> String?,
-    ): String = reusedLanguage(text, evidence)
-        ?: identify(text)?.let(::spokenTtsLanguageTag)?.takeUnless { it == "auto" || it.equals("und", true) }
-        ?: resolvedSpokenTtsLanguageTag(text, fallback)
+    ): String = reusedLanguage(text, evidence) ?: language(identify(text)) ?: resolvedSpokenTtsLanguageTag(text, fallback)
 }
 
 @Singleton

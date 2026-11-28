@@ -1005,14 +1005,14 @@
     <string name="log_snack_copied_full">Скопирован полный log to clipboard</string>
     <string name="log_snack_copied_summary">Лог был слишком большим для буфера обмена, поэтому резюме было скопировано.</string>
     <string name="log_share_chooser">Share/Save logs (Поделиться)</string>
-    <string name="log_share_subject">Click\'n\'Translate бревна</string>
-    <string name="log_clipboard_label">Click\'n\'Translate бревна</string>
+    <string name="log_share_subject">Журнал Click\'n\'Translate</string>
+    <string name="log_clipboard_label">Журнал Click\'n\'Translate</string>
     <string name="log_message_pair">Источник: Перевод</string>
     <string name="log_action_expand_full">Расширяем полный лог</string>
     <string name="log_action_collapse">Свернуть</string>
     <string name="log_action_copy_full">Копировать полный журнал</string>
-    <string name="log_action_share_full">Показать полный log</string>
-    <string name="lang_picker_search_placeholder">Языки поиска</string>
+    <string name="log_action_share_full">Поделиться всей записью</string>
+    <string name="lang_picker_search_placeholder">Найти язык</string>
     <string name="lang_picker_no_match">Нет подходящего языка</string>
     <string name="lang_picker_selected">Выбранный</string>
     <string name="lang_picker_already_target">Выбранная цель</string>
@@ -1239,15 +1239,15 @@
     <string name="lang_ba">Башкирский</string>
     <string name="lang_eu">Баскский</string>
     <string name="lang_be">Белорусский</string>
-    <string name="lang_pag">Пангасина</string>
+    <string name="lang_pag">Пангасинан</string>
     <string name="lang_pam">Капампанган</string>
     <string name="lang_bg">Болгарский</string>
     <string name="lang_is">Исландский</string>
     <string name="lang_pl">Польский</string>
     <string name="lang_bs">Боснийский</string>
     <string name="lang_fa">Персидский</string>
-    <string name="lang_bho">Бхойпури</string>
-    <string name="lang_br">Бретон</string>
+    <string name="lang_bho">Бходжпури</string>
+    <string name="lang_br">Бретонский</string>
     <string name="lang_tn">Тсвана</string>
     <string name="lang_ts">Тсонга</string>
     <string name="lang_prs">Дари</string>
@@ -1264,11 +1264,11 @@
     <string name="lang_kk">Казахский</string>
     <string name="lang_ht">Гаитянский креольский</string>
     <string name="lang_ko">Корейский</string>
-    <string name="lang_ha">Хауза</string>
-    <string name="lang_nl">Голландский</string>
+    <string name="lang_ha">Хауса</string>
+    <string name="lang_nl">Нидерландский</string>
     <string name="lang_ky">Киргизский</string>
     <string name="lang_gl">Галисийский</string>
-    <string name="lang_ca">Каталонский</string>
+    <string name="lang_ca">Каталанский</string>
     <string name="lang_cs">Чешский</string>
     <string name="lang_xh">Коса</string>
     <string name="lang_hr">Хорватский</string>
@@ -1302,7 +1302,7 @@
     <string name="lang_sr">Сербский</string>
     <string name="lang_st">Сесото</string>
     <string name="lang_eo">Эсперанто</string>
-    <string name="lang_nb">Норвежский Бокмол</string>
+    <string name="lang_nb">Норвежский букмол</string>
     <string name="lang_sk">Словацкий</string>
     <string name="lang_sl">Словенский</string>
     <string name="lang_sw">Суахили</string>
@@ -1326,7 +1326,7 @@
     <string name="lang_hu">Венгерский</string>
     <string name="lang_su">Сунданский</string>
     <string name="lang_hy">Армянский</string>
-    <string name="lang_ace">Аченский</string>
+    <string name="lang_ace">Ачехский</string>
     <string name="lang_ig">Игбо</string>
     <string name="lang_it">Итальянский</string>
     <string name="lang_yi">Идиш</string>
@@ -1835,7 +1835,7 @@
     <string name="model_download_failure_downloaded_format">Загружено: %1$s</string>
     <string name="model_download_failure_downloaded_total_format">Загружено: %1$s / %2$s</string>
     <string name="model_download_retry">ретрит</string>
-    <string name="main_help">Помогите</string>
+    <string name="main_help">Помощь</string>
     <string name="onboarding_title">Быстрая настройка</string>
     <string name="onboarding_skip">Пропустить</string>
     <string name="onboarding_skip_confirm_title">Пропустить руководство по настройке?</string>
@@ -1846,11 +1846,11 @@
     <string name="onboarding_finish">Сохранить и начать</string>
     <string name="onboarding_progress">Шаг вперед %1$d из %2$d</string>
     <string name="onboarding_rail_title">Настройте своего переводчика</string>
-    <string name="onboarding_rail_body">Один выбор на страницу. Вы можете перезапустить это руководство из раздела Совместимость с Системой на главном экране.</string>
+    <string name="onboarding_rail_body">На каждой странице выбери один вариант. Чтобы вернуться к настройке, открой на главном экране карточку «Захват экрана» и нажми «Помощь».</string>
     <string name="onboarding_welcome_title">Добро пожаловать Click\'n\'Translate</string>
     <string name="onboarding_welcome_body">Несколько быстрых вариантов настраивают то, что вы переводите чаще всего, ваши языки, поведение дисплея и услуги перевода. Вы можете изменить любой из них позже в Настройках.</string>
-    <string name="onboarding_open_source_title">Открытый исходный код и бесплатный в использовании</string>
-    <string name="onboarding_open_source_body">Это приложение полностью с открытым исходным кодом. Он не взимает плату за активацию, членство или лицензионные сборы. Скачайте только с официальных каналов выпуска и остерегайтесь платных реселлеров, имитаторов или утверждает, что оплата требуется для разблокировки функций.</string>
+    <string name="onboarding_open_source_title">Установка и стоимость</string>
+    <string name="onboarding_open_source_body">Скачай приложение из официального источника. Установка и все функции бесплатны. Для доступа не нужно покупать у посредников код активации, лицензию или подписку.</string>
     <string name="onboarding_open_source_service_note">облако LLM, TTS, и другие сторонние услуги могут взиматься отдельно API Ключи закрыты и никогда не делятся ими.</string>
     <string name="onboarding_welcome_action">Понимаю - стартовая установка</string>
     <string name="onboarding_source_title">На каком языке вы читаете?</string>
@@ -2038,4 +2038,11 @@
     <string name="mobile_provider_save_error">Не удалось сохранить настройки переводчика. Повторите попытку.</string>
     <string name="mobile_provider_save_retry">Повторить</string>
     <string name="settings_secure_storage_unavailable">Защищённое хранилище недоступно. Разблокируйте устройство и попробуйте сохранить ещё раз.</string>
+    <plurals name="settings_test_model_count">
+        <item quantity="one">%1$d модель</item>
+        <item quantity="few">%1$d модели</item>
+        <item quantity="many">%1$d моделей</item>
+        <item quantity="other">%1$d модели</item>
+    </plurals>
+    <string name="region_picker_save_failed">Не удалось сохранить выделенную область. Попробуйте ещё раз.</string>
 </resources>

@@ -1,141 +1,154 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-import kotlin.math.abs
 import kotlin.math.ceil
 
-/**
- * Recognition-only crop refinement. DB support is not a glyph outline: use it to distinguish
- * edge-connected background from ink, never as the final crop. Every interior foreground
- * component (including detached dots/diacritics) is retained, with a scale-relative margin.
- * Ambiguous/low-contrast backgrounds and ink touching the crop edge stay unchanged.
- *
- * References: OpenCV Otsu thresholding; Tesseract ImproveQuality / Borders.
- * No detector/render geometry, model, OCR characters or user unclip settings are changed.
- */
 internal object PaddleRecognitionCropPolicy {
     data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val width: Int get() = right - left
         val height: Int get() = bottom - top
+
         fun contains(x: Int, y: Int) = x >= left && x < right && y >= top && y < bottom
     }
 
+    private const val MAX_CROP_PIXELS = 1_000_000L
+
     class Budget {
-        private var crops = 0
-        private var pixels = 0L
+        private var remainingAttempts = 4
+        private var remainingPixels = MAX_CROP_PIXELS
+
         fun reserve(width: Int, height: Int): Boolean {
-            val count = width.toLong() * height
-            if (width <= 0 || height <= 0 || crops >= 4 || count > MAX_PIXELS - pixels) return false
-            crops++
-            pixels += count
+            if (remainingAttempts == 0 || width <= 0 || height <= 0) return false
+            val pixels = width.toLong() * height
+            if (pixels > remainingPixels) return false
+            remainingPixels -= pixels
+            remainingAttempts--
             return true
         }
     }
 
-    fun shouldRefine(score: Float): Boolean = score.isFinite() && score > 0f && score < .7f
+    fun shouldRefine(score: Float) = score > 0f && score < 0.7f
 
-    fun accept(originalScore: Float, candidateScore: Float): Boolean =
-        shouldRefine(originalScore) && candidateScore.isFinite() &&
-            candidateScore in .75f..1f && candidateScore - originalScore >= .1f
+    fun accept(originalScore: Float, candidateScore: Float) =
+        shouldRefine(originalScore) && candidateScore in 0.75f..1f && candidateScore >= originalScore + 0.1f
 
     fun propose(width: Int, height: Int, argb: IntArray, support: Bounds): Bounds? {
-        val count = width.toLong() * height
-        if (width <= 0 || height <= 0 || count > MAX_PIXELS || count != argb.size.toLong()) return null
-        if (width < height * 1.5f || support.left < 0 || support.top < 0 ||
-            support.right > width || support.bottom > height || support.width <= 0 || support.height <= 0) return null
-        val outsideCount = argb.size - support.width * support.height
-        if (outsideCount < argb.size * .1f) return null
+        val size = width.toLong() * height
+        if (width <= 0 || height <= 0 || width < height * 1.5 || size > MAX_CROP_PIXELS || size != argb.size.toLong() ||
+            support.left < 0 || support.top < 0 || support.right > width || support.bottom > height ||
+            support.left >= support.right || support.top >= support.bottom) return null
 
-        val gray = IntArray(argb.size)
         val histogram = IntArray(256)
+        val outsideHistogram = IntArray(256)
+        val ink = ByteArray(argb.size)
         var sum = 0L
-        argb.indices.forEach { i ->
-            val color = argb[i]
-            val value = ((color ushr 16 and 255) * 299 + (color ushr 8 and 255) * 587 +
-                (color and 255) * 114 + 500) / 1000
-            gray[i] = value
-            histogram[value]++
-            sum += value
-        }
-        var weight = 0L
-        var partialSum = 0L
-        var bestVariance = 0.0
-        var threshold = -1
-        for (value in 0..254) {
-            weight += histogram[value]
-            partialSum += histogram[value].toLong() * value
-            val other = argb.size - weight
-            if (weight == 0L || other == 0L) continue
-            val delta = partialSum.toDouble() / weight - (sum - partialSum).toDouble() / other
-            val variance = weight.toDouble() * other * delta * delta
-            if (variance > bestVariance) { bestVariance = variance; threshold = value }
-        }
-        if (threshold < 0) return null
-        var outsideDark = 0
-        gray.indices.forEach { i ->
-            if (!support.contains(i % width, i / width) && gray[i] <= threshold) outsideDark++
-        }
-        val darkBackground = outsideDark > outsideCount / 2
-        val foreground = BooleanArray(argb.size)
-        var foregroundCount = 0
-        var foregroundSum = 0L
-        gray.indices.forEach { i ->
-            foreground[i] = (gray[i] <= threshold) != darkBackground
-            if (foreground[i]) { foregroundCount++; foregroundSum += gray[i] }
-        }
-        val backgroundCount = argb.size - foregroundCount
-        if (foregroundCount < 16 || backgroundCount < 16 || foregroundCount > argb.size / 2) return null
-        val contrast = abs(foregroundSum.toDouble() / foregroundCount -
-            (sum - foregroundSum).toDouble() / backgroundCount)
-        if (contrast < 64.0) return null
-
-        val visited = BooleanArray(argb.size)
-        val queue = IntArray(argb.size)
-        var left = support.left
-        var top = support.top
-        var right = support.right
-        var bottom = support.bottom
-        var keptPixels = 0
-        for (start in foreground.indices) {
-            if (!foreground[start] || visited[start]) continue
-            var head = 0
-            var tail = 1
-            queue[0] = start
-            visited[start] = true
-            var edge = false
-            var touchesSupport = false
-            var cl = width
-            var ct = height
-            var cr = 0
-            var cb = 0
-            while (head < tail) {
-                val i = queue[head++]
-                val x = i % width
-                val y = i / width
-                edge = edge || x == 0 || y == 0 || x == width - 1 || y == height - 1
-                touchesSupport = touchesSupport || support.contains(x, y)
-                cl = minOf(cl, x); ct = minOf(ct, y); cr = maxOf(cr, x + 1); cb = maxOf(cb, y + 1)
-                for (dy in -1..1) for (dx in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val nx = x + dx; val ny = y + dy
-                    if (nx !in 0 until width || ny !in 0 until height) continue
-                    val next = ny * width + nx
-                    if (foreground[next] && !visited[next]) { visited[next] = true; queue[tail++] = next }
-                }
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                val pixel = row + x
+                val level = luminance(argb[pixel])
+                ink[pixel] = level.toByte()
+                histogram[level]++
+                if (!support.contains(x, y)) outsideHistogram[level]++
+                sum += level
             }
-            // A connected stroke running out of the crop cannot safely be trimmed.
-            if (edge && touchesSupport) return null
-            if (edge) continue
-            keptPixels += tail
-            left = minOf(left, cl); top = minOf(top, ct); right = maxOf(right, cr); bottom = maxOf(bottom, cb)
         }
-        if (keptPixels < 16) return null
-        val margin = ceil((bottom - top) * .05).toInt().coerceAtLeast(1)
-        val bounds = Bounds((left - margin).coerceAtLeast(0), (top - margin).coerceAtLeast(0),
-            (right + margin).coerceAtMost(width), (bottom + margin).coerceAtMost(height))
-        if (bounds.height.toFloat() / height !in .55f.. .9f || bounds.width < width * .75f) return null
-        return bounds
+        // Choose the Otsu split over all pixels, then infer polarity outside OCR support.
+        var lowerCount = 0
+        var lowerSum = 0L
+        var threshold = 0
+        var bestSeparation = -1.0
+        var darkPixels = 0
+        var separation = 0.0
+        for (level in 0 until 255) {
+            if (histogram[level] == 0) continue
+            lowerCount += histogram[level]
+            lowerSum += level.toLong() * histogram[level]
+            val upperCount = argb.size - lowerCount
+            if (upperCount == 0) break
+            val difference = (sum - lowerSum).toDouble() / upperCount - lowerSum.toDouble() / lowerCount
+            val score = lowerCount.toDouble() * upperCount * difference * difference
+            if (score > bestSeparation) {
+                threshold = level
+                bestSeparation = score
+                separation = difference
+                darkPixels = lowerCount
+            }
+        }
+        if (separation < 64.0) return null
+        val outside = argb.size - (support.right - support.left) * (support.bottom - support.top)
+        if (outside == 0) return null
+        var outsideDark = 0
+        for (level in 0..threshold) outsideDark += outsideHistogram[level]
+        val darkInk = outsideDark <= outside - outsideDark
+        val foreground = if (darkInk) darkPixels else argb.size - darkPixels
+        if (foreground < 16 || foreground > argb.size - foreground) return null
+        for (i in ink.indices) {
+            ink[i] = if (((ink[i].toInt() and 255) <= threshold) == darkInk) 1 else 0
+        }
+
+        // Only border-connected ink needs a flood fill. Interior marks all contribute to the crop.
+        var border = IntArray(minOf(foreground, 256))
+        var count = 0
+        fun visit(pixel: Int) {
+            if (ink[pixel].toInt() == 1) {
+                ink[pixel] = 0
+                if (count == border.size) border = border.copyOf(minOf(foreground.toLong(), 2L * count).toInt())
+                border[count++] = pixel
+            }
+        }
+        for (x in 0 until width) {
+            visit(x)
+            visit(argb.size - width + x)
+        }
+        for (y in 1 until height - 1) {
+            visit(y * width)
+            visit(y * width + width - 1)
+        }
+        while (count > 0) {
+            val pixel = border[--count]
+            val x = pixel % width
+            val y = pixel / width
+            if (support.contains(x, y)) return null
+            if (x > 0) visit(pixel - 1)
+            if (x + 1 < width) visit(pixel + 1)
+            if (y > 0) {
+                visit(pixel - width)
+                if (x > 0) visit(pixel - width - 1)
+                if (x + 1 < width) visit(pixel - width + 1)
+            }
+            if (y + 1 < height) {
+                visit(pixel + width)
+                if (x > 0) visit(pixel + width - 1)
+                if (x + 1 < width) visit(pixel + width + 1)
+            }
+        }
+        var left = support.left
+        var right = support.right
+        var top = support.top
+        var bottom = support.bottom
+        var retained = 0
+        for (y in 1 until height - 1) {
+            val start = y * width
+            for (x in 1 until width - 1) {
+                if (ink[start + x].toInt() == 0) continue
+                retained++
+                left = minOf(left, x)
+                right = maxOf(right, x + 1)
+                top = minOf(top, y)
+                bottom = maxOf(bottom, y + 1)
+            }
+        }
+        if (retained < 16) return null
+        val padding = ceil((bottom - top) * 0.05f).toInt()
+        top = maxOf(0, top - padding)
+        bottom = minOf(height, bottom + padding)
+        if (bottom - top < height * 0.55f || bottom - top > height * 0.90f) return null
+        left = maxOf(0, left - padding)
+        right = minOf(width, right + padding)
+        if (right - left < width * 0.75f) return null
+        return Bounds(left, top, right, bottom)
     }
 
-    private const val MAX_PIXELS = 1_000_000L
+    private fun luminance(argb: Int): Int =
+        (((argb ushr 16 and 255) * 299) + ((argb ushr 8 and 255) * 587) + (argb and 255) * 114 + 500) / 1000
 }

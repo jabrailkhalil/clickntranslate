@@ -1,127 +1,171 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.data.PaddleModelVersion
+import dev.clickn.translate.ocr.DBPostprocessor.Quad
 import kotlin.math.hypot
 
-/** Geometry-only reconciliation. Recognition text must never influence detection selection. */
 internal object PaddleMultiScaleDetectionPolicy {
-    data class Selection(
-        val quads: List<DBPostprocessor.Quad>,
-        val recovered: List<DBPostprocessor.Quad>,
-        val replacedCount: Int,
-    )
+    data class Selection(val quads: List<Quad>, val recovered: List<Quad>, val replacedCount: Int)
 
     fun coarseLimit(version: PaddleModelVersion?, normalPlan: PaddleDetectionResizePlan): Int? {
-        // Only this recognizer's real-image cases have been validated. Manga's shared detector
-        // and other model versions retain their existing single-scale behavior.
-        if (version != PaddleModelVersion.V5_KOREAN) return null
-        val normalSide = maxOf(normalPlan.targetWidth, normalPlan.targetHeight)
-        val half = (normalSide / 2 / 32) * 32
-        return half.takeIf { it >= 64 && minOf(normalPlan.targetWidth, normalPlan.targetHeight) >= 64 }
+        if (version != PaddleModelVersion.V5_KOREAN || minOf(normalPlan.targetWidth, normalPlan.targetHeight) < 64) return null
+        val limit = maxOf(normalPlan.targetWidth, normalPlan.targetHeight) / 64 * 32
+        return limit.takeIf { it >= 64 }
     }
 
-    fun select(normal: List<DBPostprocessor.Quad>, coarse: List<DBPostprocessor.Quad>): Selection {
-        if (normal.isEmpty() || coarse.isEmpty()) return Selection(normal, emptyList(), 0)
-        val removed = mutableSetOf<Int>()
-        val recovered = mutableListOf<DBPostprocessor.Quad>()
-        // Smallest supported parent wins; never grow a region by transitively merging parents.
-        for (candidate in coarse.filter(::valid).sortedWith(compareBy({ it.width * it.height }, { it.centerY }, { it.centerX }))) {
-            val frame = Frame(candidate)
-            val parent = frame.bounds(candidate)
-            if (recovered.any { overlapFraction(candidate, it) > 0.1f }) continue
-            val members = mutableListOf<Pair<Int, Bounds>>()
-            var conflict = false
-            normal.forEachIndexed { index, child ->
-                if (!valid(child)) return@forEachIndexed
-                val bounds = frame.bounds(child)
-                val support = frame.bounds(child.support?.takeIf(::valid) ?: child)
-                val overlap = parent.intersection(support) / support.area
-                if (overlap <= 0.1f) return@forEachIndexed
-                // Test actual detector support, not unclip padding. Padding may extend outside
-                // a complete coarse crop without any text being cut. Real partial text remains
-                // a conflict; never relax containment just because the recognizer likes a word.
-                if (overlap < 0.9f || index in removed) {
-                    conflict = true
-                } else {
-                    members += index to bounds
-                }
-            }
-            // A single enlarged detection is not evidence of fragmented text (icons and
-            // decorations also grow at coarse scales). Require multiple supported fragments.
-            if (conflict || members.size < 2) continue
-            val boxes = members.map { it.second }
-            val maxHeight = boxes.maxOf { it.height }
-            // Similar boxes are ordinary duplicate detections, not missing-character recovery.
-            if (parent.height < maxHeight * 1.6f || parent.height > maxHeight * 4f) continue
-            // Separate full-width rows must not collapse. Narrow upper/lower stroke fragments
-            // may sit at different heights inside ONE large glyph, so center spread alone is
-            // insufficient. Test horizontal coverage of each vertical band in the parent frame.
-            if (hasMultipleTextRows(boxes, parent.width)) continue
-            val coveredWidth = boxes.maxOf { it.right } - boxes.minOf { it.left }
-            if (parent.width > coveredWidth * 2f) continue
-            // A candidate may complete strokes across a line, but must not bridge large gaps.
-            val ordered = boxes.sortedBy { it.left }
-            if (ordered.zipWithNext().any { (a, b) -> b.left - a.right > maxHeight * 1.5f }) continue
-            removed += members.map { it.first }
-            recovered += candidate
-        }
-        val selected = normal.filterIndexed { index, _ -> index !in removed } + recovered
-        return Selection(selected, recovered, removed.size)
-    }
-
-    private fun valid(q: DBPostprocessor.Quad): Boolean =
-        listOf(q.p0, q.p1, q.p2, q.p3).all { it.x.isFinite() && it.y.isFinite() } &&
-            q.width > 0f && q.height > 0f
-
-    private fun hasMultipleTextRows(boxes: List<Bounds>, parentWidth: Float): Boolean {
-        val bands = mutableListOf<MutableList<Bounds>>()
-        for (box in boxes.sortedBy { it.centerY }) {
-            val band = bands.lastOrNull()?.takeIf { members ->
-                members.all { kotlin.math.abs(it.centerY - box.centerY) <= minOf(it.height, box.height) * 0.65f }
-            }
-            if (band == null) bands += mutableListOf(box) else band += box
-        }
-        return bands.count { band ->
-            // Count union coverage, not a bounding span across empty inter-column gaps.
-            var end = Float.NEGATIVE_INFINITY
-            var coverage = 0f
-            for (box in band.sortedBy { it.left }) {
-                coverage += (box.right - maxOf(box.left, end)).coerceAtLeast(0f)
-                end = maxOf(end, box.right)
-            }
-            coverage >= parentWidth * 0.5f
-        } > 1
-    }
-
-    private fun overlapFraction(a: DBPostprocessor.Quad, b: DBPostprocessor.Quad): Float {
-        val frame = Frame(a)
-        val ar = frame.bounds(a)
-        val br = frame.bounds(b)
-        return ar.intersection(br) / minOf(ar.area, br.area).coerceAtLeast(1e-6f)
-    }
-
-    private data class Bounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    private class Bounds(var left: Float = 0f, var top: Float = 0f, var right: Float = 0f, var bottom: Float = 0f) {
         val width get() = right - left
         val height get() = bottom - top
-        val centerY get() = (top + bottom) / 2f
-        val area get() = (width * height).coerceAtLeast(1e-6f)
-        fun intersection(other: Bounds): Float =
-            (minOf(right, other.right) - maxOf(left, other.left)).coerceAtLeast(0f) *
-                (minOf(bottom, other.bottom) - maxOf(top, other.top)).coerceAtLeast(0f)
+        val centerY get() = (top + bottom) * 0.5f
+        val valid get() = left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() && width > 0f && height > 0f
+        fun overlapFraction(other: Bounds, includeOtherArea: Boolean = false): Float {
+            val w = (minOf(right, other.right) - maxOf(left, other.left)).coerceAtLeast(0f)
+            val h = (minOf(bottom, other.bottom) - maxOf(top, other.top)).coerceAtLeast(0f)
+            val area = width * height
+            val denominator = if (includeOtherArea) minOf(area, other.width * other.height) else area
+            return w * h / denominator.coerceAtLeast(1e-6f)
+        }
     }
 
-    private class Frame(q: DBPostprocessor.Quad) {
-        private val origin = q.p0
-        private val end = if (q.width >= q.height) q.p1 else q.p3
-        private val length = hypot(end.x - origin.x, end.y - origin.y)
-        private val ux = (end.x - origin.x) / length
-        private val uy = (end.y - origin.y) / length
-        fun bounds(q: DBPostprocessor.Quad): Bounds {
-            val points = listOf(q.p0, q.p1, q.p2, q.p3)
-            val x = points.map { (it.x - origin.x) * ux + (it.y - origin.y) * uy }
-            val y = points.map { -(it.x - origin.x) * uy + (it.y - origin.y) * ux }
-            return Bounds(x.min(), y.min(), x.max(), y.max())
+    // Measure fragments along the long edge of the proposed text region, including rotated captions.
+    private class Frame(q: Quad) {
+        private val x0 = q.p0.x
+        private val y0 = q.p0.y
+        private val ux: Float
+        private val uy: Float
+        val bounds: Bounds
+
+        init {
+            val ax = q.p1.x - x0
+            val ay = q.p1.y - y0
+            val bx = q.p3.x - x0
+            val by = q.p3.y - y0
+            val a = hypot(ax, ay)
+            val b = hypot(bx, by)
+            if (a >= b) {
+                ux = ax / a
+                uy = ay / a
+            } else {
+                ux = bx / b
+                uy = by / b
+            }
+            bounds = project(q)
         }
+
+        fun project(q: Quad, result: Bounds = Bounds()): Bounds {
+            val x = q.p0.x - x0
+            val y = q.p0.y - y0
+            val u = x * ux + y * uy
+            val v = y * ux - x * uy
+            result.left = u
+            result.right = u
+            result.top = v
+            result.bottom = v
+            for (i in 1..3) {
+                val p = when (i) { 1 -> q.p1; 2 -> q.p2; else -> q.p3 }
+                val dx = p.x - x0
+                val dy = p.y - y0
+                val along = dx * ux + dy * uy
+                val across = dy * ux - dx * uy
+                result.left = minOf(result.left, along)
+                result.top = minOf(result.top, across)
+                result.right = maxOf(result.right, along)
+                result.bottom = maxOf(result.bottom, across)
+            }
+            return result
+        }
+    }
+
+    private class Member(val index: Int, val crop: Bounds)
+    private val leftOrder = compareBy<Member> { it.crop.left }
+    private val lineOrder = compareBy<Member> { it.crop.centerY }.thenBy { it.index }
+    private val candidateOrder = compareBy<Quad> { it.width * it.height }.thenBy { it.centerY }.thenBy { it.centerX }
+
+    fun select(normal: List<Quad>, coarse: List<Quad>): Selection {
+        if (normal.size < 2 || coarse.isEmpty()) return Selection(normal, emptyList(), 0)
+        val used = BooleanArray(normal.size)
+        val recovered = ArrayList<Quad>()
+        val candidates = if (coarse.size == 1) coarse else coarse.sortedWith(candidateOrder)
+        val members = ArrayList<Member>()
+        val crop = Bounds()
+        val supportBounds = Bounds()
+        val geometricallyValid = BooleanArray(normal.size) { normal[it].width > 0f && normal[it].height > 0f }
+        var count = 0
+        for (candidate in candidates) {
+            val frame = Frame(candidate)
+            val parent = frame.bounds
+            if (!parent.valid) continue
+            // Earlier, smaller proposals own their accepted recognition crops.
+            if (recovered.any { frame.project(it, crop).overlapFraction(parent, includeOtherArea = true) > 0.10f }) continue
+            members.clear()
+            var ambiguous = false
+            for (i in normal.indices) {
+                val quad = normal[i]
+                if (!geometricallyValid[i]) continue
+                frame.project(quad, crop)
+                if (!crop.valid) continue
+                val support = quad.support?.let { frame.project(it, supportBounds) }?.takeIf { it.valid } ?: crop
+                val coverage = support.overlapFraction(parent)
+                if (coverage <= 0.10f) continue
+                if (coverage < 0.90f || used[i]) {
+                    ambiguous = true
+                    break
+                }
+                members.add(Member(i, Bounds(crop.left, crop.top, crop.right, crop.bottom)))
+            }
+            if (ambiguous || members.size < 2 || !fragmented(members, parent)) continue
+            for (member in members) used[member.index] = true
+            count += members.size
+            recovered.add(candidate)
+        }
+        if (count == 0) return Selection(normal, emptyList(), 0)
+        val output = ArrayList<Quad>(normal.size - count + recovered.size)
+        for (i in normal.indices) if (!used[i]) output.add(normal[i])
+        output.addAll(recovered)
+        return Selection(output, recovered, count)
+    }
+
+    private fun fragmented(members: ArrayList<Member>, parent: Bounds): Boolean {
+        var tallest = 0f
+        var right = Float.NEGATIVE_INFINITY
+        for (member in members) {
+            tallest = maxOf(tallest, member.crop.height)
+            right = maxOf(right, member.crop.right)
+        }
+        if (parent.height < 1.6f * tallest || parent.height > 4f * tallest) return false
+        members.sortWith(leftOrder)
+        if (right - members[0].crop.left < parent.width * 0.5f) return false
+        for (i in 1 until members.size) {
+            if (members[i].crop.left - members[i - 1].crop.right > tallest * 1.5f) return false
+        }
+
+        // A row must fit every member vertically. Two full rows indicate separate lines of text.
+        members.sortWith(lineOrder)
+        val line = ArrayList<Member>()
+        var completeLines = 0
+        for (member in members) {
+            val center = member.crop.centerY
+            val startsNewLine = line.any { prior ->
+                center - prior.crop.centerY > 0.65f * minOf(member.crop.height, prior.crop.height)
+            }
+            if (startsNewLine) {
+                if (coveredWidth(line) >= parent.width * 0.5f && ++completeLines == 2) return false
+                line.clear()
+            }
+            line.add(member)
+        }
+        return completeLines == 0 || coveredWidth(line) < parent.width * 0.5f
+    }
+
+    private fun coveredWidth(line: ArrayList<Member>): Float {
+        line.sortWith(leftOrder)
+        var edge = Float.NEGATIVE_INFINITY
+        var covered = 0f
+        for (member in line) {
+            val crop = member.crop
+            covered += (crop.right - maxOf(crop.left, edge)).coerceAtLeast(0f)
+            edge = maxOf(edge, crop.right)
+        }
+        return covered
     }
 }

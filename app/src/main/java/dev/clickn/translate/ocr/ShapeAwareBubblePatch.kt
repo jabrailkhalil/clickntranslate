@@ -1,16 +1,9 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/**
- * A local, transparent overlay patch in the segmentation image coordinate system.
- *
- * Depending on [role], non-transparent pixels contain either a complete translated bubble or only
- * confirmed background repairs. The rest stays transparent so unrelated screen content is live.
- */
 internal data class ShapeAwareBubblePatch(
     val modelBubbleIndex: Int?,
     val bounds: IntRect,
@@ -19,33 +12,19 @@ internal data class ShapeAwareBubblePatch(
     val blockIndices: List<Int>,
     val role: Role = Role.SHAPE_TRANSLATION,
 ) {
-    enum class Role {
-        SHAPE_TRANSLATION,
-        TEXT_BACKGROUND,
-    }
+    enum class Role { SHAPE_TRANSLATION, TEXT_BACKGROUND }
 
     init {
-        require(bounds.width > 0 && bounds.height > 0)
-        require(pixels.size == bounds.width * bounds.height)
-        require(coordinateScale > 0f)
-        require(blockIndices.isNotEmpty())
-        if (role == Role.SHAPE_TRANSLATION) requireNotNull(modelBubbleIndex)
+        require(bounds.width > 0 && bounds.height > 0 && bounds.width.toLong() * bounds.height == pixels.size.toLong())
+        require(coordinateScale > 0f && blockIndices.isNotEmpty())
+        require(role == Role.TEXT_BACKGROUND || modelBubbleIndex != null)
     }
 
-    val replacesBlockViews: Boolean
-        get() = role == Role.SHAPE_TRANSLATION
-
-    fun displayBounds(): IntRect = scaledPatchBounds(
-        bounds = bounds,
-        coordinateScale = coordinateScale,
-    )
+    val replacesBlockViews: Boolean get() = role == Role.SHAPE_TRANSLATION
+    fun displayBounds(): IntRect = scaledPatchBounds(bounds, coordinateScale)
 }
 
 internal object ShapeAwareBubblePatchComposer {
-
-    /**
-     * Copies only confirmed repair pixels inside the model mask into a transparent local image.
-     */
     fun composeBackground(
         imageWidth: Int,
         imageHeight: Int,
@@ -54,38 +33,32 @@ internal object ShapeAwareBubblePatchComposer {
         modelMask: BubbleSegmentationPostprocessor.InstanceMask,
     ): IntArray {
         require(imageWidth > 0 && imageHeight > 0)
-        require(repairedPixels.size == imageWidth * imageHeight)
-        require(repairedMask.size == imageWidth * imageHeight)
-        require(modelMask.pixels.size == modelMask.width * modelMask.height)
-
-        val output = IntArray(modelMask.width * modelMask.height)
-        for (localY in 0 until modelMask.height) {
-            val imageY = modelMask.top + localY
-            if (imageY !in 0 until imageHeight) continue
-            for (localX in 0 until modelMask.width) {
-                val localIndex = localY * modelMask.width + localX
-                if (!modelMask.pixels[localIndex]) continue
-                val imageX = modelMask.left + localX
-                if (imageX !in 0 until imageWidth) continue
-                val imageIndex = imageY * imageWidth + imageX
-                if (repairedMask[imageIndex]) {
-                    output[localIndex] = repairedPixels[imageIndex]
-                }
+        require(imageWidth.toLong() * imageHeight == repairedPixels.size.toLong() && repairedPixels.size == repairedMask.size)
+        val patch = IntArray(modelMask.pixels.size)
+        val left = maxOf(0, modelMask.left)
+        val top = maxOf(0, modelMask.top)
+        val right = minOf(imageWidth, modelMask.right)
+        val bottom = minOf(imageHeight, modelMask.bottom)
+        if (left >= right || top >= bottom) return patch
+        for (y in top until bottom) {
+            var local = (y - modelMask.top) * modelMask.width + (left - modelMask.left)
+            var source = y * imageWidth + left
+            val end = source + (right - left)
+            while (source < end) {
+                if (modelMask.pixels[local] && repairedMask[source]) patch[local] = repairedPixels[source]
+                local++
+                source++
             }
         }
-        return output
+        return patch
     }
 }
 
-internal fun scaledPatchBounds(
-    bounds: IntRect,
-    coordinateScale: Float,
-): IntRect {
-    require(bounds.width > 0 && bounds.height > 0)
-    require(coordinateScale > 0f)
+internal fun scaledPatchBounds(bounds: IntRect, coordinateScale: Float): IntRect {
+    require(coordinateScale > 0f && bounds.width > 0 && bounds.height > 0)
     val left = floor(bounds.left / coordinateScale).toInt()
     val top = floor(bounds.top / coordinateScale).toInt()
-    val right = ceil(bounds.right / coordinateScale).toInt().coerceAtLeast(left + 1)
-    val bottom = ceil(bounds.bottom / coordinateScale).toInt().coerceAtLeast(top + 1)
+    val right = maxOf(left + 1, ceil(bounds.right / coordinateScale).toInt())
+    val bottom = maxOf(top + 1, ceil(bounds.bottom / coordinateScale).toInt())
     return IntRect(left, top, right, bottom)
 }

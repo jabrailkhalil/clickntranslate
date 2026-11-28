@@ -1,473 +1,367 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.DeeplProtocol
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.withApiTimeout
-import dagger.hilt.android.qualifiers.ApplicationContext
+import java.text.NumberFormat
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
 import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/**
- * DeepL 翻译 API。
- *
- * 三种协议（[Settings.deeplProtocol]）独立切换、与 base URL 解耦：
- * - **OFFICIAL**：DeepL 官方 v2/translate；form-urlencoded；`DeepL-Auth-Key`；走 free/pro 端点。
- *   忽略 [Settings.deeplBaseUrl]。
- * - **DEEPLX**：OwO-Network/DeepLX 协议；JSON body；endpoint 用 [Settings.deeplBaseUrl] + `translate`；
- *   鉴权用 [Settings.deeplCustomToken]（可空 = 裸 deeplx）+ 可选 Bearer。
- * - **AUTO**：先 deeplx，失败 / 返回空时 fallback 到 OFFICIAL。需要同时配 deeplx URL 与 DeepL 官方 key。
- *
- * **token 隔离**：OFFICIAL 用 [Settings.deeplApiKey]，DEEPLX 用 [Settings.deeplCustomToken]，
- * 切换协议时官方 key 不会被发到第三方。
- */
+private const val MAX_TRANSLATE_BODY = 128 * 1024L
+private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+private val sourceLanguages = "BG CS DA DE EL EN ES ET FI FR HU ID IT JA KO LT LV NL PL PT RO RU SK SL SV TR UK ZH".split(' ').toSet()
+
+private data class DeepLLanguages(val source: String?, val target: String) {
+    constructor(settings: Settings) : this(
+        settings.sourceLang.substringBefore('-').uppercase().takeIf { it in sourceLanguages },
+        when (val target = settings.targetLang.trim().uppercase()) {
+            "ZH-CN" -> "ZH"
+            "ZH-TW" -> "ZH-HANT"
+            "EN" -> "EN-US"
+            else -> target
+        },
+    )
+}
+
+private class DeepLHttpError(val status: Int, val detail: String, url: HttpUrl) :
+    Exception("DeepL HTTP $status ($url): $detail")
+
 @Singleton
 class DeepLTranslator @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val client: OkHttpClient,
     private val json: Json,
-    private val cache: TranslationCache
+    private val cache: TranslationCache,
 ) : Translator {
+    override val prefersBatch: Boolean get() = true
 
-    override suspend fun translate(source: String, settings: Settings): String? {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty()) return null
-
-        val targetCode = mapTargetLang(settings.targetLang)
-        val cacheKey = cache.key(trimmed, "deepl-$targetCode", targetCode, "")
-        cache.get(cacheKey, settings)?.let { return it }
-
-        val translated = when (settings.deeplProtocol) {
-            DeeplProtocol.OFFICIAL -> {
-                requireOfficialKey(settings)
-                translateOnce(trimmed, settings, DeeplProtocol.OFFICIAL, targetCode)
+    private fun cacheScope(pair: DeepLLanguages, settings: Settings): String {
+        val mode = settings.deeplProtocol
+        val route = buildList {
+            add(mode.name)
+            if (mode != DeeplProtocol.DEEPLX) {
+                add(settings.deeplPro.toString())
+                add(settings.deeplApiKey)
             }
-            DeeplProtocol.DEEPLX -> {
-                requireDeeplxUrl(settings)
-                translateOnce(trimmed, settings, DeeplProtocol.DEEPLX, targetCode)
-            }
-            DeeplProtocol.AUTO -> {
-                requireDeeplxUrl(settings)
-                requireOfficialKey(settings)
-                val primary = runCatching {
-                    translateOnce(trimmed, settings, DeeplProtocol.DEEPLX, targetCode)
-                }
-                primary.getOrNull() ?: runCatching {
-                    translateOnce(trimmed, settings, DeeplProtocol.OFFICIAL, targetCode)
-                }.getOrElse { officialErr ->
-                    throw TranslationException(
-                        "Both AUTO endpoints failed: deeplx=${primary.exceptionOrNull()?.message}; official=${officialErr.message}"
-                    )
-                }
+            if (mode != DeeplProtocol.OFFICIAL) {
+                add(settings.deeplBaseUrl.trim())
+                add(settings.deeplBearerAuth.toString())
+                add(settings.deeplCustomToken)
             }
         }
-        cache.put(cacheKey, translated, settings)
+        // TranslationCache returns a fingerprint. A credential is never kept in a cache entry.
+        return cache.key(pair.source.orEmpty(), "deepl", pair.target, route.joinToString("\u0000"))
+    }
+
+    override suspend fun translate(source: String, settings: Settings): String? {
+        val text = source.trim()
+        if (text.isEmpty()) return null
+        val pair = DeepLLanguages(settings)
+        val key = cache.key(text, "deepl", pair.target, cacheScope(pair, settings))
+        cache.get(key, settings)?.let { return it }
+        val translated = try {
+            when (settings.deeplProtocol) {
+                DeeplProtocol.OFFICIAL -> officialOne(text, pair, settings)
+                DeeplProtocol.DEEPLX -> proxyTranslation(text, pair, settings)
+                DeeplProtocol.AUTO -> {
+                    requireProxy(settings)
+                    requireOfficial(settings)
+                    try {
+                        proxyTranslation(text, pair, settings)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (proxyError: Exception) {
+                        try {
+                            officialOne(text, pair, settings)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (officialError: Exception) {
+                            throw TranslationException("Both AUTO endpoints failed: deeplx=" + proxyError.message +
+                                "; official=" + officialError.message, officialError)
+                        }
+                    }
+                }
+            }
+        } catch (failure: DeepLHttpError) {
+            throw TranslationException(failure.message.orEmpty(), failure)
+        }
+        cache.put(key, translated, settings)
         return translated
     }
 
-    /** 单段翻译（不查/不写 cache，由调用方负责）。protocol 决定 endpoint + body + parse。 */
-    private suspend fun translateOnce(
-        text: String,
-        settings: Settings,
-        protocol: DeeplProtocol,
-        targetCode: String
-    ): String {
-        val (endpoint, request) = buildSingleRequest(settings, text, targetCode, protocol)
-        val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        return withContext(Dispatchers.IO) {
-            timedClient.newCall(request).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val message = parseError(raw) ?: raw.take(200)
-                    throw TranslationException("DeepL HTTP ${resp.code} ($endpoint): $message")
-                }
-                if (protocol == DeeplProtocol.DEEPLX) parseDeeplxBody(raw)
-                else parseOfficialFirst(raw)
-            }
-        }
+    override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
+        translate(source, settings)?.let { emit(it) }
     }
-
-    /** 按协议构建单段请求。返回 endpoint 字符串 + Request 用于错误信息追踪。 */
-    private fun buildSingleRequest(
-        settings: Settings,
-        text: String,
-        targetCode: String,
-        protocol: DeeplProtocol
-    ): Pair<String, Request> {
-        val sourceCode = mapSourceLang(settings.sourceLang)
-        val endpoint = endpointFor(settings, protocol, path = "translate")
-        val builder = Request.Builder().url(endpoint).header("Accept", "application/json")
-        authHeader(settings, protocol)?.let { (k, v) -> builder.header(k, v) }
-
-        val body = if (protocol == DeeplProtocol.DEEPLX) {
-            val payload = buildJsonObject {
-                put("text", JsonPrimitive(text))
-                put("source_lang", JsonPrimitive(sourceCode ?: "auto"))
-                put("target_lang", JsonPrimitive(targetCode))
-            }
-            json.encodeToString(JsonObject.serializer(), payload)
-                .toRequestBody("application/json; charset=utf-8".toMediaType())
-        } else {
-            val form = FormBody.Builder()
-                .add("text", text)
-                .add("target_lang", targetCode)
-            if (sourceCode != null) form.add("source_lang", sourceCode)
-            form.build()
-        }
-        return endpoint to builder.post(body).build()
-    }
-
-    /**
-     * DeepL 免费档限频严格（429 容易触发），开启批处理可让 CaptureService 把一帧 OCR
-     * 出的 N 段合并成 1 次 HTTP 请求，N 段计 1 次配额。OFFICIAL 协议下走真 batch；
-     * DEEPLX / AUTO 退化为逐条 translate（带各自 fallback）。
-     */
-    override val prefersBatch: Boolean get() = true
 
     override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> {
-        if (sources.isEmpty()) return emptyList()
         if (settings.deeplProtocol != DeeplProtocol.OFFICIAL) {
-            // deeplx 协议每次只翻一段；AUTO 也走逐条，让每段独立 fallback
-            return sources.map { runCatching { translate(it, settings) }.getOrNull() }
-        }
-        requireOfficialKey(settings)
-
-        val targetCode = mapTargetLang(settings.targetLang)
-        val sourceCode = mapSourceLang(settings.sourceLang)
-
-        // 先按 cache 命中拆分
-        val result = arrayOfNulls<String>(sources.size)
-        val pending = mutableListOf<Int>()
-        for ((i, raw) in sources.withIndex()) {
-            val t = raw.trim()
-            if (t.isEmpty()) {
-                result[i] = null
-                continue
-            }
-            val key = cache.key(t, "deepl-$targetCode", targetCode, "")
-            val hit = cache.get(key, settings)
-            if (hit != null) result[i] = hit
-            else pending.add(i)
-        }
-        if (pending.isEmpty()) return result.toList()
-
-        val endpoint = endpointFor(settings, DeeplProtocol.OFFICIAL, path = "translate")
-
-        val formBuilder = FormBody.Builder()
-        pending.forEach { idx -> formBuilder.add("text", sources[idx].trim()) }
-        formBuilder.add("target_lang", targetCode)
-        if (sourceCode != null) formBuilder.add("source_lang", sourceCode)
-
-        val request = Request.Builder()
-            .url(endpoint)
-            .apply { authHeader(settings, DeeplProtocol.OFFICIAL)?.let { (k, v) -> header(k, v) } }
-            .header("Accept", "application/json")
-            .post(formBuilder.build())
-            .build()
-
-        val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        val parsed = withContext(Dispatchers.IO) {
-            timedClient.newCall(request).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val message = parseError(raw) ?: raw.take(200)
-                    throw TranslationException("DeepL HTTP ${resp.code}: $message")
+            return sources.map { source ->
+                try {
+                    translate(source, settings)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
                 }
-                runCatching { json.decodeFromString<DeepLResponse>(raw) }
-                    .getOrElse {
-                        throw TranslationException(
-                            appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)),
-                            it
-                        )
-                    }
             }
         }
-        for ((order, idx) in pending.withIndex()) {
-            val translated = parsed.translations.getOrNull(order)?.text?.trim() ?: continue
-            result[idx] = translated
-            val key = cache.key(sources[idx].trim(), "deepl-$targetCode", targetCode, "")
-            cache.put(key, translated, settings)
+
+        val pair = DeepLLanguages(settings)
+        val scope = cacheScope(pair, settings)
+        val output = arrayOfNulls<String>(sources.size)
+        val waiting = mutableListOf<IndexedValue<String>>()
+        sources.forEachIndexed { index, raw ->
+            val text = raw.trim()
+            if (text.isNotEmpty()) {
+                val hit = cache.get(cache.key(text, "deepl", pair.target, scope), settings)
+                if (hit == null) waiting += IndexedValue(index, text) else output[index] = hit
+            }
         }
-        return result.toList()
+        if (waiting.isEmpty()) return output.asList()
+        val authorization = requireOfficial(settings)
+        val languageBytes = appendLanguages(FormBody.Builder(), pair).build().contentLength()
+        val fieldBudget = MAX_TRANSLATE_BODY - languageBytes
+        var used = languageBytes
+        val batch = mutableListOf<IndexedValue<String>>()
+
+        suspend fun flush() {
+            if (batch.isEmpty()) return
+            val response = officialTranslation(batch.map { it.value }, pair, settings, authorization)
+            for ((position, entry) in batch.withIndex()) {
+                val translated = response.getOrNull(position) ?: continue
+                output[entry.index] = translated
+                cache.put(cache.key(entry.value, "deepl", pair.target, scope), translated, settings)
+            }
+            batch.clear()
+            used = languageBytes
+        }
+
+        try {
+            for (entry in waiting) {
+                // Include the '&' separating each encoded text field from the language fields.
+                val bytes = encodedTextBytes(entry.value)
+                if (bytes > MAX_TRANSLATE_BODY - used) flush()
+                if (bytes > fieldBudget) {
+                    val value = translateOversize(entry.value, pair, settings, authorization, fieldBudget) ?: continue
+                    output[entry.index] = value
+                    cache.put(cache.key(entry.value, "deepl", pair.target, scope), value, settings)
+                } else {
+                    batch += entry
+                    used += bytes
+                }
+            }
+            flush()
+        } catch (failure: DeepLHttpError) {
+            throw TranslationException(failure.message.orEmpty(), failure)
+        }
+        return output.asList()
     }
 
-    override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
-        val full = translate(source, settings) ?: return@flow
-        emit(full)
-    }.flowOn(Dispatchers.IO)
+    private fun requireOfficial(settings: Settings): String {
+        if (settings.deeplApiKey.isBlank()) throw TranslationException(appContext.getString(R.string.err_deepl_no_api_key))
+        return "DeepL-Auth-Key " + settings.deeplApiKey
+    }
+
+    private fun requireProxy(settings: Settings) {
+        if (settings.deeplBaseUrl.isBlank()) throw TranslationException("Configure a Base URL in settings for deeplx")
+    }
+
+    private fun officialUrl(settings: Settings, method: String): HttpUrl {
+        val host = if (settings.deeplPro) "api.deepl.com" else "api-free.deepl.com"
+        return "https://$host/v2/$method".toHttpUrl()
+    }
+
+    private fun proxyUrl(settings: Settings): HttpUrl {
+        requireProxy(settings)
+        val base = settings.deeplBaseUrl.trim().toHttpUrl()
+        val path = base.encodedPath.trimEnd('/')
+        val finalPath = if (path.endsWith("/translate")) path else "$path/translate"
+        return base.newBuilder().encodedPath(finalPath).build()
+    }
+
+    private fun appendLanguages(form: FormBody.Builder, pair: DeepLLanguages): FormBody.Builder {
+        form.add("target_lang", pair.target)
+        pair.source?.let { form.add("source_lang", it) }
+        return form
+    }
+
+    private suspend fun officialTranslation(
+        texts: List<String>,
+        pair: DeepLLanguages,
+        settings: Settings,
+        authorization: String,
+    ): List<String?> {
+        val fields = FormBody.Builder()
+        texts.forEach { fields.add("text", it) }
+        return exchange(officialUrl(settings, "translate"), appendLanguages(fields, pair).build(), authorization, settings) { reply ->
+            reply["translations"]?.jsonArray.orEmpty().map { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull?.trim() }
+        }
+    }
+
+    private fun encodedTextBytes(text: String): Long =
+        FormBody.Builder().add("text", text).build().contentLength() + 1L
+
+    private suspend fun officialOne(text: String, pair: DeepLLanguages, settings: Settings): String {
+        val authorization = requireOfficial(settings)
+        val fieldBudget = MAX_TRANSLATE_BODY - appendLanguages(FormBody.Builder(), pair).build().contentLength()
+        val value = if (encodedTextBytes(text) <= fieldBudget) {
+            officialTranslation(listOf(text), pair, settings, authorization).firstOrNull()
+        } else {
+            translateOversize(text, pair, settings, authorization, fieldBudget)
+        }
+        return value ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
+    }
+
+    private suspend fun translateOversize(
+        text: String,
+        pair: DeepLLanguages,
+        settings: Settings,
+        authorization: String,
+        fieldBudget: Long,
+    ): String? {
+        val translated = StringBuilder()
+        var start = 0
+        while (start < text.length) {
+            var low = start
+            var high = start + minOf(text.length - start, MAX_TRANSLATE_BODY.toInt())
+            while (low < high) {
+                val middle = low + (high - low + 1) / 2
+                if (encodedTextBytes(text.substring(start, middle)) <= fieldBudget) low = middle else high = middle - 1
+            }
+            var end = low
+            if (end in start + 1 until text.length) {
+                if (text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
+                val candidates = end downTo start + maxOf(1, (end - start) / 2)
+                end = candidates.firstOrNull { text[it - 1] in ".!?。！？\n" }
+                    ?: candidates.firstOrNull { text[it - 1].isWhitespace() }
+                    ?: end
+            }
+            if (end == start) throw TranslationException("DeepL language fields leave too little room for text in the request")
+            val part = text.substring(start, end)
+            val trimmed = part.trim()
+            if (trimmed.isEmpty()) {
+                translated.append(part)
+            } else {
+                val value = officialTranslation(listOf(trimmed), pair, settings, authorization).firstOrNull() ?: return null
+                translated.append(part.takeWhile(Char::isWhitespace)).append(value).append(part.takeLastWhile(Char::isWhitespace))
+            }
+            start = end
+        }
+        return translated.toString()
+    }
+
+    private suspend fun proxyTranslation(text: String, pair: DeepLLanguages, settings: Settings): String {
+        val url = proxyUrl(settings)
+        val token = settings.deeplCustomToken
+        val auth = token.takeIf { it.isNotBlank() }?.let {
+            (if (settings.deeplBearerAuth) "Bearer " else "DeepL-Auth-Key ") + it
+        }
+        val body = buildJsonObject {
+            put("text", text)
+            put("source_lang", pair.source ?: "auto")
+            put("target_lang", pair.target)
+        }.toString().toRequestBody(jsonMediaType)
+        return exchange(url, body, auth, settings) { reply ->
+            val code = reply["code"]?.jsonPrimitive?.int ?: 200
+            val translated = reply["data"]?.jsonPrimitive?.contentOrNull
+            if (code != 200) {
+                val reason = reply["message"]?.jsonPrimitive?.contentOrNull ?: translated ?: reply.toString()
+                throw TranslationException("DeepLX code $code: $reason")
+            }
+            translated?.trim() ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
+        }
+    }
+
+    private suspend fun <T> exchange(
+        url: HttpUrl,
+        body: RequestBody?,
+        authorization: String?,
+        settings: Settings,
+        decode: (JsonObject) -> T,
+    ): T {
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+        authorization?.let { request.header("Authorization", it) }
+        if (body != null) request.post(body)
+        return client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request.build()).awaitTranslationPayload(
+            onHttpError = { code, raw ->
+                val message = runCatching { json.parseToJsonElement(raw).jsonObject["message"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                DeepLHttpError(code, message ?: raw.take(200), url)
+            },
+        ) { raw ->
+            try {
+                decode(json.parseToJsonElement(raw).jsonObject)
+            } catch (failure: TranslationException) {
+                throw failure
+            } catch (failure: IllegalArgumentException) {
+                throw TranslationException(appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)), failure)
+            }
+        }
+    }
 
     override suspend fun testConnection(settings: Settings): TestResult {
+        suspend fun check(official: Boolean): TestResult = try {
+            val message = if (official) {
+                val auth = requireOfficial(settings)
+                exchange(officialUrl(settings, "usage"), null, auth, settings) { reply ->
+                    val used = reply["character_count"]?.jsonPrimitive?.long ?: 0
+                    val limit = reply["character_limit"]?.jsonPrimitive?.long ?: 0
+                    val percent = if (limit > 0) ((limit - used).toDouble() * 100 / limit).toInt() else 0
+                    val format = NumberFormat.getIntegerInstance()
+                    appContext.getString(R.string.settings_test_ok_deepl_format, format.format(used), format.format(limit), percent)
+                }
+            } else {
+                val sample = proxyTranslation("Hello", DeepLLanguages(settings), settings)
+                appContext.getString(R.string.settings_test_ok_deepl_custom_format, sample.take(100))
+            }
+            TestResult(true, message)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: DeepLHttpError) {
+            val suffix = if (official && failure.status == 403) {
+                " (" + appContext.getString(R.string.settings_test_deepl_403_hint) + ")"
+            } else ""
+            TestResult(false, "HTTP " + failure.status + ": " + failure.detail + suffix)
+        } catch (failure: Exception) {
+            TestResult(false, failure.message ?: failure.javaClass.simpleName)
+        }
         return when (settings.deeplProtocol) {
-            DeeplProtocol.OFFICIAL -> {
-                if (settings.deeplApiKey.isBlank()) {
-                    TestResult(false, appContext.getString(R.string.err_deepl_no_api_key))
-                } else testOfficialUsage(settings)
-            }
-            DeeplProtocol.DEEPLX -> {
-                if (settings.deeplBaseUrl.isBlank()) {
-                    TestResult(false, "Configure a Base URL for deeplx")
-                } else testTranslateProbe(settings, DeeplProtocol.DEEPLX)
-            }
+            DeeplProtocol.OFFICIAL -> check(official = true)
+            DeeplProtocol.DEEPLX -> if (settings.deeplBaseUrl.isBlank()) {
+                TestResult(false, "Configure a Base URL for deeplx")
+            } else check(official = false)
             DeeplProtocol.AUTO -> {
                 if (settings.deeplBaseUrl.isBlank() || settings.deeplApiKey.isBlank()) {
                     TestResult(false, "AUTO mode requires both a deeplx Base URL and a DeepL API key")
                 } else {
-                    val deeplxResult = testTranslateProbe(settings, DeeplProtocol.DEEPLX)
-                    val officialResult = testOfficialUsage(settings)
-                    val overallOk = deeplxResult.success || officialResult.success
-                    TestResult(
-                        overallOk,
-                        "[deeplx] ${deeplxResult.message} [official] ${officialResult.message}"
-                    )
+                    val proxy = check(official = false)
+                    val service = check(official = true)
+                    TestResult(proxy.success || service.success, "[deeplx] " + proxy.message + " [official] " + service.message)
                 }
             }
         }
     }
-
-    private suspend fun testOfficialUsage(settings: Settings): TestResult {
-        return runCatching {
-            val endpoint = endpointFor(settings, DeeplProtocol.OFFICIAL, path = "usage")
-            val request = Request.Builder()
-                .url(endpoint)
-                .apply { authHeader(settings, DeeplProtocol.OFFICIAL)?.let { (k, v) -> header(k, v) } }
-                .header("Accept", "application/json")
-                .get()
-                .build()
-            val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-            withContext(Dispatchers.IO) {
-                timedClient.newCall(request).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val hint = if (resp.code == 403) {
-                            " (" + appContext.getString(R.string.settings_test_deepl_403_hint) + ")"
-                        } else ""
-                        val msg = parseError(raw) ?: raw.take(200)
-                        return@use TestResult(false, "HTTP ${resp.code}: $msg$hint")
-                    }
-                    val usage = runCatching { json.decodeFromString<DeepLUsage>(raw) }
-                        .getOrElse {
-                            return@use TestResult(
-                                false,
-                                appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200))
-                            )
-                        }
-                    val used = usage.characterCount
-                    val limit = usage.characterLimit
-                    val remainPct = if (limit > 0) ((limit - used) * 100 / limit).toInt() else 0
-                    TestResult(
-                        true,
-                        appContext.getString(
-                            R.string.settings_test_ok_deepl_format,
-                            formatNumber(used),
-                            formatNumber(limit),
-                            remainPct
-                        )
-                    )
-                }
-            }
-        }.getOrElse { e ->
-            TestResult(false, e.message ?: e.javaClass.simpleName)
-        }
-    }
-
-    /** 用指定 protocol 发一次真实翻译 "Hello"，成功 → OK + 样例译文。用于 deeplx / AUTO 探活。 */
-    private suspend fun testTranslateProbe(settings: Settings, protocol: DeeplProtocol): TestResult {
-        return runCatching {
-            val targetCode = mapTargetLang(settings.targetLang)
-            val (_, request) = buildSingleRequest(settings, "Hello", targetCode, protocol)
-            val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-            withContext(Dispatchers.IO) {
-                timedClient.newCall(request).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val msg = parseError(raw) ?: raw.take(200)
-                        return@use TestResult(false, "HTTP ${resp.code}: $msg")
-                    }
-                    val sample = runCatching {
-                        if (protocol == DeeplProtocol.DEEPLX) parseDeeplxBody(raw)
-                        else parseOfficialFirst(raw)
-                    }.getOrElse {
-                        return@use TestResult(false, it.message ?: raw.take(200))
-                    }
-                    TestResult(
-                        true,
-                        appContext.getString(R.string.settings_test_ok_deepl_custom_format, sample.take(40))
-                    )
-                }
-            }
-        }.getOrElse { e ->
-            TestResult(false, e.message ?: e.javaClass.simpleName)
-        }
-    }
-
-    /**
-     * 按 protocol 决定 endpoint：
-     * - OFFICIAL：固定走 DeepL 官方 free/pro 端点（**不读** [Settings.deeplBaseUrl]）。
-     * - DEEPLX：走 [Settings.deeplBaseUrl]（trim + 补尾斜杠）+ path。
-     */
-    private fun endpointFor(settings: Settings, protocol: DeeplProtocol, path: String): String {
-        val base = when (protocol) {
-            DeeplProtocol.OFFICIAL -> if (settings.deeplPro) "https://api.deepl.com/v2/"
-            else "https://api-free.deepl.com/v2/"
-            DeeplProtocol.DEEPLX -> {
-                // 容错：用户可能填了完整 endpoint (`http://host/translate`) 或裸 base (`http://host/`)。
-                // 统一剥掉尾部 `/` 和 `/translate`，再补 `/`，调用方再拼 path 不会重复。
-                var raw = settings.deeplBaseUrl.trim().trimEnd('/')
-                if (raw.endsWith("/translate", ignoreCase = true)) {
-                    raw = raw.removeSuffix("/translate").removeSuffix("/TRANSLATE")
-                }
-                "$raw/"
-            }
-            DeeplProtocol.AUTO -> error("AUTO 不应直接到 endpointFor，由上层拆成两次单 protocol 调用")
-        }
-        return base + path
-    }
-
-    /**
-     * 返回 Authorization header (name, value) 或 null（无 token 时跳过——裸 deeplx 部署）。
-     * **token 源严格隔离**：OFFICIAL 用 [Settings.deeplApiKey]，DEEPLX 用 [Settings.deeplCustomToken]；
-     * AUTO 不该走这里（已被上层拆开）。
-     */
-    private fun authHeader(settings: Settings, protocol: DeeplProtocol): Pair<String, String>? {
-        return when (protocol) {
-            DeeplProtocol.OFFICIAL -> {
-                if (settings.deeplApiKey.isBlank()) null
-                else "Authorization" to "DeepL-Auth-Key ${settings.deeplApiKey}"
-            }
-            DeeplProtocol.DEEPLX -> {
-                val token = settings.deeplCustomToken
-                if (token.isBlank()) return null
-                val value = if (settings.deeplBearerAuth) "Bearer $token"
-                else "DeepL-Auth-Key $token"
-                "Authorization" to value
-            }
-            DeeplProtocol.AUTO -> error("AUTO 应已被拆分")
-        }
-    }
-
-    private fun requireOfficialKey(settings: Settings) {
-        if (settings.deeplApiKey.isBlank()) {
-            throw TranslationException(appContext.getString(R.string.err_deepl_no_api_key))
-        }
-    }
-
-    private fun requireDeeplxUrl(settings: Settings) {
-        if (settings.deeplBaseUrl.isBlank()) {
-            throw TranslationException("Configure a Base URL in settings for deeplx")
-        }
-    }
-
-    private fun parseOfficialFirst(raw: String): String {
-        val parsed = runCatching { json.decodeFromString<DeepLResponse>(raw) }
-            .getOrElse {
-                throw TranslationException(
-                    appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)),
-                    it
-                )
-            }
-        return parsed.translations.firstOrNull()?.text?.trim()
-            ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
-    }
-
-    private fun parseDeeplxBody(raw: String): String {
-        val parsed = runCatching { json.decodeFromString<DeeplxResponse>(raw) }
-            .getOrElse {
-                throw TranslationException(
-                    appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)),
-                    it
-                )
-            }
-        if (parsed.code != null && parsed.code != 200) {
-            throw TranslationException(
-                "DeepLX code ${parsed.code}: ${parsed.message ?: parsed.data ?: raw.take(120)}"
-            )
-        }
-        return parsed.data?.trim()
-            ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
-    }
-
-    private fun formatNumber(n: Long): String = "%,d".format(n)
-
-    private fun mapTargetLang(code: String): String = when (code.trim().lowercase()) {
-        "zh-cn", "zh", "chinese" -> "ZH"
-        "zh-tw", "zh-hant" -> "ZH-HANT"
-        "en", "en-us" -> "EN-US"
-        "en-gb" -> "EN-GB"
-        "ja", "japanese" -> "JA"
-        "ko", "korean" -> "KO"
-        "fr" -> "FR"
-        "de" -> "DE"
-        "es" -> "ES"
-        "ru" -> "RU"
-        else -> code.uppercase()
-    }
-
-    private fun mapSourceLang(s: String): String? {
-        val core = s.substringBefore('-').lowercase()
-        return when (core) {
-            "auto" -> null
-            "ja", "zh", "en", "ko", "de", "fr", "es", "ru", "it", "pt", "pl",
-            "nl", "tr", "uk", "id", "bg", "cs", "da", "el", "et", "fi", "hu",
-            "lt", "lv", "ro", "sk", "sl", "sv" -> core.uppercase()
-            else -> null
-        }
-    }
-
-    private fun parseError(body: String): String? = runCatching {
-        json.decodeFromString<DeepLError>(body).message
-    }.getOrNull()
-
-    @Serializable
-    private data class DeepLResponse(
-        val translations: List<Translation> = emptyList()
-    )
-
-    @Serializable
-    private data class Translation(
-        val text: String? = null,
-        @SerialName("detected_source_language") val detectedSourceLanguage: String? = null
-    )
-
-    @Serializable
-    private data class DeepLError(val message: String? = null)
-
-    /**
-     * deeplx 协议响应。code != 200 视为失败；data 是译文字符串。
-     * 所有字段都设 nullable —— OwO-Network/DeepLX 实际响应里 `alternatives` 可能直接是 `null`
-     * （而非缺失或空数组），非 null 类型反序列化会抛 MissingFieldException。
-     */
-    @Serializable
-    private data class DeeplxResponse(
-        val code: Int? = null,
-        val data: String? = null,
-        val message: String? = null,
-        @SerialName("source_lang") val sourceLang: String? = null,
-        @SerialName("target_lang") val targetLang: String? = null,
-        val alternatives: List<String>? = null
-    )
-
-    /** `GET /v2/usage` 响应 schema。 */
-    @Serializable
-    private data class DeepLUsage(
-        @SerialName("character_count") val characterCount: Long = 0,
-        @SerialName("character_limit") val characterLimit: Long = 0
-    )
 }

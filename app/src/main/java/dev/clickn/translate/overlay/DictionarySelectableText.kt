@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import dev.clickn.translate.translate.WordResult
@@ -13,127 +12,88 @@ internal data class DictionaryTextLabels(
     val examples: String,
 )
 
-internal enum class DictionaryTextRole {
-    LABEL,
-    BODY,
-    MUTED,
-    MONOSPACE,
-}
+internal enum class DictionaryTextRole { LABEL, BODY, MUTED, MONOSPACE }
 
-internal data class DictionaryTextSegment(
-    val text: String,
-    val role: DictionaryTextRole,
-)
+internal data class DictionaryTextSegment(val text: String, val role: DictionaryTextRole)
 
-internal fun dictionaryTextSegments(
-    wordResult: WordResult,
-    labels: DictionaryTextLabels,
-): List<DictionaryTextSegment> {
-    val blocks = mutableListOf<List<DictionaryTextSegment>>()
-    val groupedSenses = wordResult.effectiveSenses()
+internal fun dictionaryTextSegments(wordResult: WordResult, labels: DictionaryTextLabels) =
+    buildList {
+        wordResult.writeDictionary(labels) { text, role -> add(DictionaryTextSegment(text, role)) }
+    }
 
-    val metadata = buildList {
-        if (wordResult.phonetic.isNotBlank()) {
-            add(DictionaryTextSegment("${labels.phonetic}  ", DictionaryTextRole.LABEL))
-            add(DictionaryTextSegment(wordResult.phonetic, DictionaryTextRole.MONOSPACE))
+internal fun dictionaryPlainText(wordResult: WordResult, labels: DictionaryTextLabels): String =
+    buildString {
+        wordResult.writeDictionary(labels) { text, _ -> append(text) }
+    }
+
+private fun WordResult.writeDictionary(labels: DictionaryTextLabels, emit: (String, DictionaryTextRole) -> Unit) {
+    val body = DictionaryTextRole.BODY
+    val label = DictionaryTextRole.LABEL
+    var atStart = true
+    fun startSection() {
+        if (!atStart) emit("\n\n", body)
+        atStart = false
+    }
+    fun bullets(title: String, values: List<String>) {
+        if (values.isEmpty()) return
+        startSection()
+        emit(title, label)
+        emit(values.joinToString(separator = "\n・", prefix = "\n・"), body)
+    }
+
+    val sensesToShow = effectiveSenses()
+    val showParts = sensesToShow.isEmpty() && pos.isNotEmpty()
+    if (phonetic.isNotBlank() || showParts) {
+        startSection()
+        if (phonetic.isNotBlank()) {
+            emit("${labels.phonetic}  ", label)
+            emit(phonetic, DictionaryTextRole.MONOSPACE)
+            if (showParts) emit("\n", body)
         }
-        if (groupedSenses.isEmpty() && wordResult.pos.isNotEmpty()) {
-            if (isNotEmpty()) add(DictionaryTextSegment("\n", DictionaryTextRole.BODY))
-            add(DictionaryTextSegment("${labels.partOfSpeech}  ", DictionaryTextRole.LABEL))
-            add(DictionaryTextSegment(wordResult.pos.joinToString(" / "), DictionaryTextRole.BODY))
+        if (showParts) {
+            emit("${labels.partOfSpeech}  ", label)
+            emit(pos.joinToString(" / "), body)
         }
     }
-    if (metadata.isNotEmpty()) blocks.add(metadata)
 
-    if (groupedSenses.isNotEmpty()) {
-        groupedSenses.forEach { sense ->
-            blocks.add(buildList {
-                if (sense.partOfSpeech.isNotBlank()) {
-                    add(DictionaryTextSegment(sense.partOfSpeech, DictionaryTextRole.LABEL))
-                }
-                add(DictionaryTextSegment(
-                    sense.definitions.mapIndexed { index, definition ->
-                        "${index + 1}. $definition"
-                    }.joinToString(separator = "\n", prefix = "\n"),
-                    DictionaryTextRole.BODY,
-                ))
-                if (sense.formNote.isNotBlank()) {
-                    add(DictionaryTextSegment(
-                        "\n${labels.inflections}  ${sense.formNote}",
-                        DictionaryTextRole.MUTED,
-                    ))
-                }
-            })
-        }
-    } else if (wordResult.definitions.isNotEmpty()) {
-        blocks.add(listOf(
-            DictionaryTextSegment(labels.definitions, DictionaryTextRole.LABEL),
-            DictionaryTextSegment(
-                wordResult.definitions.mapIndexed { index, definition ->
-                    "${index + 1}. $definition"
-                }.joinToString(separator = "\n", prefix = "\n"),
-                DictionaryTextRole.BODY,
-            ),
-        ))
-    }
-
-    if (wordResult.inflections.isNotEmpty()) {
-        blocks.add(listOf(
-            DictionaryTextSegment(labels.inflections, DictionaryTextRole.LABEL),
-            DictionaryTextSegment(
-                wordResult.inflections.joinToString(separator = "\n", prefix = "\n") { "・$it" },
-                DictionaryTextRole.BODY,
-            ),
-        ))
-    }
-
-    if (wordResult.synonyms.isNotEmpty()) {
-        blocks.add(listOf(
-            DictionaryTextSegment(labels.synonyms, DictionaryTextRole.LABEL),
-            DictionaryTextSegment(
-                wordResult.synonyms.joinToString(separator = " / ", prefix = "\n"),
-                DictionaryTextRole.BODY,
-            ),
-        ))
-    }
-
-    if (wordResult.difficultyNotes.isNotEmpty()) {
-        blocks.add(listOf(
-            DictionaryTextSegment(labels.difficultyNotes, DictionaryTextRole.LABEL),
-            DictionaryTextSegment(
-                wordResult.difficultyNotes.joinToString(separator = "\n", prefix = "\n") { "・$it" },
-                DictionaryTextRole.BODY,
-            ),
-        ))
-    }
-
-    if (wordResult.examples.isNotEmpty()) {
-        blocks.add(buildList<DictionaryTextSegment> {
-            add(DictionaryTextSegment(labels.examples, DictionaryTextRole.LABEL))
-            wordResult.examples.forEach { example ->
-                add(DictionaryTextSegment("\n・${example.src}", DictionaryTextRole.MUTED))
-                add(DictionaryTextSegment("\n  ${example.dst}", DictionaryTextRole.BODY))
+    if (sensesToShow.isNotEmpty()) {
+        startSection()
+        sensesToShow.forEachIndexed { index, sense ->
+            var prefix = if (index == 0) "" else "\n\n"
+            if (sense.partOfSpeech.isNotBlank()) {
+                if (prefix.isNotEmpty()) emit(prefix, body)
+                emit(sense.partOfSpeech, label)
+                prefix = ""
             }
-        })
+            emit(numberedMeanings(sense.definitions, prefix), body)
+            if (sense.formNote.isNotBlank()) emit("\n${labels.inflections}  ${sense.formNote}", DictionaryTextRole.MUTED)
+        }
+    } else if (definitions.isNotEmpty()) {
+        startSection()
+        emit(labels.definitions, label)
+        emit(numberedMeanings(definitions), body)
     }
 
-    return buildList {
-        blocks.forEachIndexed { index, block ->
-            if (index > 0) add(DictionaryTextSegment("\n\n", DictionaryTextRole.BODY))
-            block.forEach { segment ->
-                val previous = lastOrNull()
-                if (previous?.role == segment.role) {
-                    removeAt(lastIndex)
-                    add(previous.copy(text = previous.text + segment.text))
-                } else {
-                    add(segment)
-                }
-            }
+    bullets(labels.inflections, inflections)
+    if (synonyms.isNotEmpty()) {
+        startSection()
+        emit(labels.synonyms, label)
+        emit(synonyms.joinToString(separator = " / ", prefix = "\n"), body)
+    }
+    bullets(labels.difficultyNotes, difficultyNotes)
+    if (examples.isNotEmpty()) {
+        startSection()
+        emit(labels.examples, label)
+        for (example in examples) {
+            emit("\n・${example.src}", DictionaryTextRole.MUTED)
+            emit("\n  ${example.dst}", body)
         }
     }
 }
 
-internal fun dictionaryPlainText(
-    wordResult: WordResult,
-    labels: DictionaryTextLabels,
-): String = dictionaryTextSegments(wordResult, labels).joinToString(separator = "") { it.text }
+private fun numberedMeanings(values: List<String>, prefix: String = ""): String = buildString {
+    append(prefix)
+    values.forEachIndexed { index, value ->
+        append('\n').append(index + 1).append(". ").append(value)
+    }
+}

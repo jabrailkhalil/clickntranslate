@@ -1,10 +1,10 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.llm.LlmModelKind
+import java.util.Locale
 
 internal object LocalLlamaTranslationCacheKey {
-
+    @JvmOverloads
     fun build(
         cache: TranslationCache,
         source: String,
@@ -14,17 +14,12 @@ internal object LocalLlamaTranslationCacheKey {
         maxNewTokens: Int,
         systemPrompt: String?,
         userPrompt: String,
+        installedModelFingerprint: String? = null,
     ): String = cache.key(
-        source = source.trim(),
-        model = modelKind.name,
-        targetLang = targetLang.trim().lowercase(),
-        prompt = promptFingerprint(
-            sourceLang = sourceLang,
-            targetLang = targetLang,
-            maxNewTokens = maxNewTokens,
-            systemPrompt = systemPrompt,
-            userPrompt = userPrompt,
-        )
+        source.trim(),
+        fields(modelKind.name, installedModelFingerprint.orEmpty()),
+        normalize(targetLang),
+        promptFingerprint(sourceLang, targetLang, maxNewTokens, systemPrompt, userPrompt),
     )
 
     internal fun promptFingerprint(
@@ -33,16 +28,12 @@ internal object LocalLlamaTranslationCacheKey {
         maxNewTokens: Int,
         systemPrompt: String?,
         userPrompt: String,
-    ): String = buildString {
-        append("sourceLang=")
-        append(sourceLang.trim().lowercase())
-        append("|targetLang=")
-        append(targetLang.trim().lowercase())
-        append("|maxNewTokens=")
-        append(maxNewTokens)
-        append("|system=")
-        append(systemPrompt.orEmpty())
-        append("|user=")
-        append(userPrompt)
+    ): String = fields(normalize(sourceLang), normalize(targetLang), maxNewTokens.toString(), systemPrompt.orEmpty(), userPrompt)
+
+    private fun normalize(language: String): String = language.trim().lowercase(Locale.ROOT)
+
+    // A source or a system instruction can itself contain any separator.
+    private fun fields(vararg values: String): String = buildString {
+        for (value in values) append(value.length).append(':').append(value)
     }
 }

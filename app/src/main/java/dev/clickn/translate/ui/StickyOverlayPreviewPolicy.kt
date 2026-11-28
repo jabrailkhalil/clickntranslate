@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 internal object StickyOverlayPreviewPolicy {
@@ -8,12 +7,11 @@ internal object StickyOverlayPreviewPolicy {
         viewportTopInWindow: Float,
         previewHeightPx: Int,
     ): Boolean {
-        if (!previewTopInWindow.isFinite() || !sectionBottomInWindow.isFinite() ||
-            !viewportTopInWindow.isFinite() || previewHeightPx <= 0
-        ) {
-            return false
-        }
-        return previewTopInWindow <= viewportTopInWindow &&
-            sectionBottomInWindow > viewportTopInWindow + previewHeightPx
+        if (previewHeightPx <= 0 || !previewTopInWindow.isFinite() ||
+            !sectionBottomInWindow.isFinite() || !viewportTopInWindow.isFinite()
+        ) return false
+
+        val pinnedBottom = viewportTopInWindow + previewHeightPx
+        return previewTopInWindow <= viewportTopInWindow && pinnedBottom < sectionBottomInWindow
     }
 }

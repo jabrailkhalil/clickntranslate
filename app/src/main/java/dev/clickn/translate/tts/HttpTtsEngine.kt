@@ -1,45 +1,106 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
 import android.content.Context
-import android.database.Cursor
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.MimoTtsModel
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TtsHttpResponseMode
 import dev.clickn.translate.data.TtsProvider
 import dev.clickn.translate.data.withApiTimeout
-import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
+import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okhttp3.Response
 import okhttp3.ResponseBody
+import okio.BufferedSink
+import okio.buffer
+import okio.source
 import timber.log.Timber
 
-private const val MAX_TTS_AUDIO_BYTES = 20L * 1024L * 1024L
-private const val MAX_TTS_JSON_BYTES = 48L * 1024L * 1024L
-private const val MAX_MIMO_SAMPLE_RAW_BYTES = (MIMO_VOICE_SAMPLE_MAX_BASE64_BYTES / 4) * 3
+private const val AUDIO_LIMIT = 20L * 1024 * 1024
+private const val JSON_LIMIT = 48L * 1024 * 1024
+private const val SAMPLE_LIMIT = (MIMO_VOICE_SAMPLE_MAX_BASE64_BYTES / 4) * 3
+
+internal enum class SpeechWireFormat { AUDIO, GENERIC, VOLCENGINE, MINIMAX, MIMO }
+
+internal class SpeechHttpRequest(private val url: String, private val body: String, val format: SpeechWireFormat,
+                                 private val key: String = "", private val headers: Map<String, String> = emptyMap()) {
+    fun request(): Request {
+        val bytes = body.encodeToByteArray()
+        val payload = object : RequestBody() {
+            override fun contentType() = "application/json; charset=utf-8".toMediaType()
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }
+        return Request.Builder().url(url).post(payload).apply {
+            header("Accept", if (format == SpeechWireFormat.AUDIO) "audio/*" else "application/json")
+            if (key.isNotBlank()) header("Authorization", "Bearer " + key.trim())
+            headers.forEach { (name, value) -> header(name, value) }
+        }.build()
+    }
+}
+
+private fun ResponseBody.boundedAudioBytes(limit: Long): ByteArray {
+    if (contentLength() > limit || source().request(limit + 1)) throw IOException("Speech response exceeds its size limit")
+    return source().readByteArray()
+}
+
+internal suspend fun Call.awaitSpeechAudio(format: SpeechWireFormat, json: Json): TtsAudioPayload =
+    suspendCancellableCoroutine { awaiting ->
+        awaiting.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { awaiting.resumeWith(Result.failure(e)) }
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching {
+                    response.use {
+                        if (!it.isSuccessful) throw IOException("Speech HTTP " + it.code + ": " + it.peekBody(1024).string().take(200))
+                        val body = it.body ?: throw IOException("Empty speech response")
+                        val decoded = if (format == SpeechWireFormat.AUDIO) {
+                            val type = it.header("Content-Type")
+                            require(isSupportedBinaryTtsContentType(type)) { "Unexpected speech content type: $type" }
+                            TtsAudioPayload(body.boundedAudioBytes(AUDIO_LIMIT), type)
+                        } else {
+                            val data = body.boundedAudioBytes(JSON_LIMIT).decodeToString()
+                            when (format) {
+                                SpeechWireFormat.GENERIC -> decodeTtsJsonAudioPayload(data, json)
+                                SpeechWireFormat.VOLCENGINE -> decodeVolcengineTtsPayload(data, json)
+                                SpeechWireFormat.MINIMAX -> decodeMiniMaxTtsPayload(data, json)
+                                SpeechWireFormat.MIMO -> decodeMimoTtsPayload(data, json)
+                                SpeechWireFormat.AUDIO -> error("Unexpected binary decoder")
+                            }
+                        }
+                        require(decoded.bytes.isNotEmpty() && decoded.bytes.size <= AUDIO_LIMIT) { "Invalid speech audio length" }
+                        decoded
+                    }
+                }
+                awaiting.resumeWith(result)
+            }
+        })
+    }
 
 @Singleton
 class HttpTtsEngine @Inject constructor(
@@ -48,436 +109,223 @@ class HttpTtsEngine @Inject constructor(
     private val json: Json,
     private val playbackCoordinator: TtsPlaybackCoordinator,
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val playerMutex = Mutex()
-    private val requestGeneration = AtomicLong(0L)
-    private val activeCall = AtomicReference<Call?>()
-    private val activeToken = AtomicReference<Long?>()
-    private var player: MediaPlayer? = null
-    private var playerLoudnessEnhancer: LoudnessEnhancer? = null
-    private var playerFile: File? = null
-    private var playerToken: Long? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    private var sequence = 0L
+    private var owner = 0L
+    private var network: Call? = null
+    // A clip is created, configured, played and released on Android's main looper.
+    private class Clip(val token: Long, val file: File, val player: MediaPlayer) {
+        val prepared = CompletableDeferred<Boolean>()
+        var enhancer: LoudnessEnhancer? = null
+    }
+    private var clip: Clip? = null
+
+    private fun onMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else handler.post(action)
+    }
+    private fun owns(generation: Long, token: Long) = synchronized(lock) {
+        owner == token && sequence == generation && playbackCoordinator.state.value.token == token
+    }
+
+    private fun reserve(token: Long): Long? = synchronized(lock) {
+        if (playbackCoordinator.state.value.token != token) return@synchronized null
+        network?.cancel()
+        network = null
+        owner = token
+        ++sequence
+    }
 
     suspend fun speak(text: String, settings: Settings, token: Long) {
         val normalized = normalizedTtsTextOrNull(text) ?: return
-        activeToken.getAndSet(token)?.let(playbackCoordinator::finish)
-        val generation = requestGeneration.incrementAndGet()
+        val generation = reserve(token) ?: return
         try {
-            withContext(Dispatchers.Main.immediate) {
-                if (generation == requestGeneration.get()) stopPlayerOnMain()
+            val spec = withContext(Dispatchers.IO) { prepareRequest(normalized, settings) }
+            val call = client.withApiTimeout(settings.apiTimeoutSeconds).newCall(spec.request())
+            synchronized(lock) {
+                if (!owns(generation, token)) return
+                network = call
             }
-            val requestSpec = withContext(Dispatchers.IO) { requestSpec(normalized, settings) }
-            if (generation != requestGeneration.get()) return
-            val requestBody = requestSpec.body
-                .toRequestBody("application/json; charset=utf-8".toMediaType())
-            val requestBuilder = Request.Builder()
-                .url(requestSpec.endpoint)
-                .post(requestBody)
-                .header("Accept", requestSpec.accept)
-            requestSpec.bearerToken.takeIf(String::isNotBlank)?.let { bearerToken ->
-                requestBuilder.header("Authorization", "Bearer $bearerToken")
-            }
-            requestSpec.headers.forEach { (name, value) -> requestBuilder.header(name, value) }
-
-            val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-            val call = timedClient.newCall(requestBuilder.build())
-            activeCall.getAndSet(call)?.cancel()
-            val responsePayload = withContext(Dispatchers.IO) {
-                try {
-                    runCatching { execute(call, requestSpec) }.fold(
-                        onSuccess = { it },
-                        onFailure = { error ->
-                            if (generation != requestGeneration.get()) null else throw error
-                        },
-                    )
-                } finally {
-                    activeCall.compareAndSet(call, null)
-                }
-            } ?: return
-            if (generation != requestGeneration.get()) return
-            play(responsePayload, generation, token, settings.ttsGainDb)
-        } catch (error: Throwable) {
-            activeToken.compareAndSet(token, null)
-            playbackCoordinator.finish(token)
-            throw error
+            val payload = try { call.awaitSpeechAudio(spec.format, json) }
+                finally { synchronized(lock) { if (network === call) network = null } }
+            if (owns(generation, token)) play(payload, generation, token, settings.ttsGainDb)
+        } catch (e: CancellationException) {
+            abandon(token, generation)
+            throw e
+        } catch (failure: Throwable) {
+            if (abandon(token, generation)) throw failure
         }
     }
 
-    fun pause() {
-        val token = activeToken.get() ?: return
-        val state = playbackCoordinator.state.value
-        if (
-            state.token != token ||
-            state.phase !in setOf(TtsPlaybackPhase.LOADING, TtsPlaybackPhase.PLAYING)
-        ) {
-            return
+    private fun prepareRequest(text: String, s: Settings): SpeechHttpRequest {
+        return when (s.ttsProvider) {
+            TtsProvider.SYSTEM -> error("Android speech does not use HTTP")
+            TtsProvider.GENERIC_HTTP -> {
+                val format = if (s.ttsHttpResponseMode == TtsHttpResponseMode.JSON_BASE64) SpeechWireFormat.GENERIC else SpeechWireFormat.AUDIO
+                SpeechHttpRequest(requireNotNull(ttsEndpointUrlOrNull(s.ttsHttpBaseUrl)) { "Speech HTTP URL is required" },
+                    buildTtsHttpPayload(text, s), format, s.ttsHttpBearerToken)
+            }
+            TtsProvider.VOLCENGINE -> SpeechHttpRequest(
+                requireNotNull(volcengineTtsEndpointUrlOrNull(s.ttsVolcengineBaseUrl)) { "Invalid Volcengine service address" },
+                buildVolcengineTtsPayload(text, s), SpeechWireFormat.VOLCENGINE, headers = volcengineTtsHeaders(
+                    s.ttsVolcengineApiKey, s.ttsVolcengineResource, UUID.randomUUID().toString()))
+            TtsProvider.MINIMAX -> SpeechHttpRequest(
+                requireNotNull(miniMaxTtsEndpointUrlOrNull(s.ttsMiniMaxBaseUrl)) { "Invalid MiniMax service address" },
+                buildMiniMaxTtsPayload(text, s), SpeechWireFormat.MINIMAX, s.ttsMiniMaxApiKey.trim().ifEmpty { error("MiniMax API key is required") })
+            TtsProvider.MIMO -> {
+                val key = s.ttsMimoApiKey.trim().ifEmpty { error("MiMo API key is required") }
+                val endpoint = requireNotNull(mimoTtsEndpointUrlOrNull(s.ttsMimoBaseUrl)) { "Invalid MiMo service address" }
+                val reference = if (s.ttsMimoModel == MimoTtsModel.VOICE_CLONE) readSample(s.ttsMimoVoiceSampleUri) else null
+                SpeechHttpRequest(endpoint, buildMimoTtsPayload(text, s, reference), SpeechWireFormat.MIMO, key)
+            }
         }
-        if (!playbackCoordinator.transition(token, TtsPlaybackPhase.PAUSED)) return
-        runOnMain {
-            if (activeToken.get() != token || playerToken != token) return@runOnMain
-            runCatching { if (player?.isPlaying == true) player?.pause() }
+    }
+
+    private fun readSample(path: String): String {
+        val name = path.trim().ifEmpty { MIMO_BUILTIN_VOICE_REFERENCE_1 }
+        val rawId = when (name) {
+            MIMO_BUILTIN_VOICE_REFERENCE_1 -> R.raw.mimo_voice_reference_1
+            MIMO_BUILTIN_VOICE_REFERENCE_2 -> R.raw.mimo_voice_reference_2
+            else -> 0
+        }
+        val type: String
+        val stream = if (rawId != 0) {
+            type = "audio/wav"
+            appContext.resources.openRawResource(rawId)
+        } else {
+            val resolver = appContext.contentResolver
+            val uri = Uri.parse(name)
+            val display = runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull() ?: uri.lastPathSegment
+            type = requireNotNull(mimoVoiceSampleMimeType(resolver.getType(uri), display)) { "Select a WAV or MP3 voice sample" }
+            requireNotNull(resolver.openInputStream(uri)) { "Cannot open voice sample" }
+        }
+        val bytes = stream.source().buffer().use {
+            require(!it.request(SAMPLE_LIMIT.toLong() + 1)) { "MiMo voice sample exceeds the 10 MB base64 limit" }
+            it.readByteArray()
+        }
+        return mimoVoiceSampleDataUrl(bytes, type)
+    }
+
+    internal suspend fun playAudio(payload: TtsAudioPayload, playbackId: String, gainDb: Int) {
+        require(payload.bytes.isNotEmpty() && payload.bytes.size <= AUDIO_LIMIT) { "Invalid preview audio size" }
+        val token = playbackCoordinator.begin(playbackId, TtsPlaybackBackend.HTTP)
+        val generation = reserve(token) ?: return
+        try { play(payload, generation, token, gainDb) }
+        catch (failure: Throwable) { abandon(token, generation); throw failure }
+    }
+
+    private suspend fun play(payload: TtsAudioPayload, generation: Long, token: Long, gainDb: Int) {
+        var pending: File? = null
+        try {
+            withContext(Dispatchers.IO) {
+                if (!owns(generation, token)) return@withContext
+                val dir = File(appContext.cacheDir, "tts")
+                check(dir.isDirectory || dir.mkdirs() || dir.isDirectory)
+                val file = File.createTempFile("tts-", "." + ttsAudioExtension(payload.mimeType), dir)
+                pending = file
+                file.writeBytes(payload.bytes)
+            }
+            val file = pending ?: return
+            withContext(Dispatchers.Main.immediate) {
+                if (!owns(generation, token)) return@withContext
+                clip?.let(::dispose)
+                val session = Clip(token, file, MediaPlayer())
+                clip = session
+                pending = null
+                try {
+                    val p = session.player
+                    p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    p.setDataSource(file.path)
+                    p.setOnPreparedListener { session.prepared.complete(true) }
+                    p.setOnCompletionListener { dispose(session) }
+                    p.setOnErrorListener { _, what, extra ->
+                        session.prepared.completeExceptionally(IOException("Audio decoder error ($what, $extra)"))
+                        dispose(session)
+                        true
+                    }
+                    p.prepareAsync()
+                    if (!withTimeout(20000L) { session.prepared.await() } || !owns(generation, token) || clip !== session) {
+                        dispose(session)
+                        return@withContext
+                    }
+                    val gain = normalizedTtsPlaybackGainDb(gainDb)
+                    if (gain != 0) {
+                        try {
+                            session.enhancer = LoudnessEnhancer(p.audioSessionId)
+                            session.enhancer?.setTargetGain(ttsPlaybackGainMillibels(gain))
+                            session.enhancer?.enabled = true
+                        } catch (unavailable: RuntimeException) {
+                            runCatching { session.enhancer?.release() }
+                            session.enhancer = null
+                            Timber.d(unavailable, "Playback gain is unavailable for this audio session")
+                        }
+                    }
+                    if (playbackCoordinator.state.value.phase != TtsPlaybackPhase.PAUSED) {
+                        p.start()
+                        playbackCoordinator.transition(token, TtsPlaybackPhase.PLAYING)
+                    }
+                } catch (failure: Throwable) {
+                    dispose(session)
+                    throw failure
+                }
+            }
+        } finally { pending?.delete() }
+    }
+
+    private fun dispose(s: Clip) {
+        if (clip !== s) return
+        clip = null
+        s.prepared.complete(false)
+        s.player.setOnPreparedListener(null)
+        s.player.setOnCompletionListener(null)
+        s.player.setOnErrorListener(null)
+        runCatching { s.enhancer?.release() }
+        s.player.release()
+        s.file.delete()
+        playbackCoordinator.finish(s.token)
+    }
+
+    private fun abandon(token: Long, generation: Long): Boolean {
+        synchronized(lock) {
+            if (token != owner || generation != sequence) return false
+            sequence++
+            owner = 0L
+            network?.cancel()
+            network = null
+        }
+        playbackCoordinator.finish(token)
+        onMain { clip?.takeIf { it.token == token }?.let(::dispose) }
+        return true
+    }
+
+    fun pause() {
+        val active = playbackCoordinator.state.value
+        if (active.backend != TtsPlaybackBackend.HTTP || !playbackCoordinator.transition(active.token, TtsPlaybackPhase.PAUSED)) return
+        onMain {
+            val s = clip?.takeIf { it.token == active.token && it.prepared.isCompleted } ?: return@onMain
+            if (playbackCoordinator.state.value.phase == TtsPlaybackPhase.PAUSED && s.player.isPlaying) s.player.pause()
         }
     }
 
     fun resume() {
-        val token = activeToken.get() ?: return
-        val state = playbackCoordinator.state.value
-        if (state.token != token || state.phase != TtsPlaybackPhase.PAUSED) return
-        runOnMain {
-            if (activeToken.get() != token) return@runOnMain
-            val currentPlayer = player.takeIf { playerToken == token }
-            if (currentPlayer == null) {
-                playbackCoordinator.transition(token, TtsPlaybackPhase.LOADING)
-                return@runOnMain
-            }
-            runCatching { currentPlayer.start() }
-                .onSuccess {
-                    playbackCoordinator.transition(token, TtsPlaybackPhase.PLAYING)
-                }
-                .onFailure {
-                    activeToken.compareAndSet(token, null)
-                    stopPlayerOnMain()
-                    playbackCoordinator.finish(token)
-                }
+        val active = playbackCoordinator.state.value
+        if (active.backend != TtsPlaybackBackend.HTTP || active.phase != TtsPlaybackPhase.PAUSED) return
+        playbackCoordinator.transition(active.token, TtsPlaybackPhase.LOADING)
+        onMain {
+            val s = clip?.takeIf { it.token == active.token && it.prepared.isCompleted } ?: return@onMain
+            if (playbackCoordinator.state.value.token != active.token || playbackCoordinator.state.value.phase != TtsPlaybackPhase.LOADING) return@onMain
+            try {
+                s.player.start()
+                playbackCoordinator.transition(active.token, TtsPlaybackPhase.PLAYING)
+            } catch (failed: IllegalStateException) { dispose(s) }
         }
     }
 
     fun stop() {
-        val stopGeneration = requestGeneration.incrementAndGet()
-        activeCall.getAndSet(null)?.cancel()
-        activeToken.getAndSet(null)?.let(playbackCoordinator::finish)
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            stopPlayerOnMain()
-        } else {
-            mainHandler.post {
-                if (stopGeneration == requestGeneration.get()) stopPlayerOnMain()
-            }
-        }
-    }
-
-    private fun execute(call: Call, spec: TtsRequestSpec): TtsAudioPayload =
-        call.execute().use { response ->
-            val body = response.body ?: throw RuntimeException("TTS HTTP ${response.code}: empty body")
-            if (!response.isSuccessful) {
-                val errorBody = readBodyBytes(body, 16_384L).toString(Charsets.UTF_8)
-                throw RuntimeException("TTS HTTP ${response.code}: ${errorBody.take(200)}")
-            }
-            val payload = when (spec.responseKind) {
-                TtsResponseKind.BINARY -> {
-                    val contentType = response.header("Content-Type")
-                    if (!isSupportedBinaryTtsContentType(contentType)) {
-                        throw RuntimeException("TTS binary response has unsupported Content-Type: $contentType")
-                    }
-                    TtsAudioPayload(
-                        bytes = readBodyBytes(body, MAX_TTS_AUDIO_BYTES),
-                        mimeType = contentType,
-                    )
-                }
-                TtsResponseKind.GENERIC_JSON_BASE64 -> decodeTtsJsonAudioPayload(
-                    readBodyBytes(body, MAX_TTS_JSON_BYTES).toString(Charsets.UTF_8),
-                    json,
-                )
-                TtsResponseKind.VOLCENGINE_JSON_CHUNKS -> decodeVolcengineTtsPayload(
-                    readBodyBytes(body, MAX_TTS_JSON_BYTES).toString(Charsets.UTF_8),
-                    json,
-                )
-                TtsResponseKind.MINIMAX_JSON_HEX -> decodeMiniMaxTtsPayload(
-                    readBodyBytes(body, MAX_TTS_JSON_BYTES).toString(Charsets.UTF_8),
-                    json,
-                )
-                TtsResponseKind.MIMO_JSON_BASE64 -> decodeMimoTtsPayload(
-                    readBodyBytes(body, MAX_TTS_JSON_BYTES).toString(Charsets.UTF_8),
-                    json,
-                )
-            }
-            if (payload.bytes.isEmpty()) throw RuntimeException("TTS audio response is empty")
-            if (payload.bytes.size > MAX_TTS_AUDIO_BYTES) {
-                throw RuntimeException("TTS audio response exceeds 20 MB")
-            }
-            payload
-        }
-
-    private fun requestSpec(text: String, settings: Settings): TtsRequestSpec = when (settings.ttsProvider) {
-        TtsProvider.GENERIC_HTTP -> TtsRequestSpec(
-            endpoint = ttsEndpointUrlOrNull(settings.ttsHttpBaseUrl)
-                ?: throw IllegalStateException("TTS HTTP URL is required"),
-            bearerToken = settings.ttsHttpBearerToken.trim(),
-            body = buildTtsHttpPayload(text, settings),
-            accept = if (settings.ttsHttpResponseMode == TtsHttpResponseMode.JSON_BASE64) {
-                "application/json"
-            } else {
-                "audio/*"
-            },
-            responseKind = if (settings.ttsHttpResponseMode == TtsHttpResponseMode.JSON_BASE64) {
-                TtsResponseKind.GENERIC_JSON_BASE64
-            } else {
-                TtsResponseKind.BINARY
-            },
-        )
-        TtsProvider.VOLCENGINE -> TtsRequestSpec(
-            endpoint = volcengineTtsEndpointUrlOrNull(settings.ttsVolcengineBaseUrl)
-                ?: throw IllegalStateException("Volcengine Base URL is invalid"),
-            bearerToken = "",
-            headers = volcengineTtsHeaders(
-                apiKey = settings.ttsVolcengineApiKey,
-                resource = settings.ttsVolcengineResource,
-                requestId = UUID.randomUUID().toString(),
-            ),
-            body = buildVolcengineTtsPayload(text, settings),
-            accept = "application/json",
-            responseKind = TtsResponseKind.VOLCENGINE_JSON_CHUNKS,
-        )
-        TtsProvider.MINIMAX -> TtsRequestSpec(
-            endpoint = miniMaxTtsEndpointUrlOrNull(settings.ttsMiniMaxBaseUrl)
-                ?: throw IllegalStateException("MiniMax Base URL is invalid"),
-            bearerToken = settings.ttsMiniMaxApiKey.trim().ifBlank {
-                throw IllegalStateException("MiniMax API Key is required")
-            },
-            body = buildMiniMaxTtsPayload(text, settings),
-            accept = "application/json",
-            responseKind = TtsResponseKind.MINIMAX_JSON_HEX,
-        )
-        TtsProvider.MIMO -> TtsRequestSpec(
-            endpoint = mimoTtsEndpointUrlOrNull(settings.ttsMimoBaseUrl)
-                ?: throw IllegalStateException("MiMo Base URL is invalid"),
-            bearerToken = settings.ttsMimoApiKey.trim().ifBlank {
-                throw IllegalStateException("MiMo API Key is required")
-            },
-            body = buildMimoTtsPayload(
-                text = text,
-                settings = settings,
-                voiceSampleDataUrl = if (settings.ttsMimoModel == MimoTtsModel.VOICE_CLONE) {
-                    readMimoVoiceSample(settings.ttsMimoVoiceSampleUri)
-                } else {
-                    null
-                },
-            ),
-            accept = "application/json",
-            responseKind = TtsResponseKind.MIMO_JSON_BASE64,
-        )
-        TtsProvider.SYSTEM -> throw IllegalArgumentException("System TTS is not an HTTP provider")
-    }
-
-    private fun readMimoVoiceSample(rawUri: String): String {
-        val normalized = rawUri.trim().ifBlank { MIMO_BUILTIN_VOICE_REFERENCE_1 }
-        val builtInResource = when (normalized) {
-            MIMO_BUILTIN_VOICE_REFERENCE_1 -> R.raw.mimo_voice_reference_1
-            MIMO_BUILTIN_VOICE_REFERENCE_2 -> R.raw.mimo_voice_reference_2
-            else -> null
-        }
-        if (builtInResource != null) {
-            val bytes = appContext.resources.openRawResource(builtInResource).use { input ->
-                readInputAtMost(input, MAX_MIMO_SAMPLE_RAW_BYTES + 1)
-            }
-            if (bytes.size > MAX_MIMO_SAMPLE_RAW_BYTES) {
-                throw IllegalStateException("MiMo voice sample exceeds the 10 MB base64 limit")
-            }
-            return mimoVoiceSampleDataUrl(bytes, "audio/wav")
-        }
-        val uri = normalized.takeIf(String::isNotEmpty)?.let(Uri::parse)
-            ?: throw IllegalStateException("MiMo voice clone requires an MP3 or WAV sample")
-        val resolver = appContext.contentResolver
-        val displayName = resolver.queryDisplayName(uri) ?: uri.lastPathSegment
-        val mimeType = mimoVoiceSampleMimeType(resolver.getType(uri), displayName)
-            ?: throw IllegalStateException("MiMo voice sample must be MP3 or WAV")
-        val bytes = resolver.openInputStream(uri)?.use { input ->
-            readInputAtMost(input, MAX_MIMO_SAMPLE_RAW_BYTES + 1)
-        } ?: throw IllegalStateException("Unable to open MiMo voice sample")
-        if (bytes.size > MAX_MIMO_SAMPLE_RAW_BYTES) {
-            throw IllegalStateException("MiMo voice sample exceeds the 10 MB base64 limit")
-        }
-        return mimoVoiceSampleDataUrl(bytes, mimeType)
-    }
-
-    private suspend fun play(
-        payload: TtsAudioPayload,
-        generation: Long,
-        token: Long,
-        gainDb: Int,
-    ) {
-        val extension = ttsAudioExtension(payload.mimeType)
-        val file = withContext(Dispatchers.IO) {
-            val dir = File(appContext.cacheDir, "tts").apply { mkdirs() }
-            File.createTempFile("tts-", ".$extension", dir).also { it.writeBytes(payload.bytes) }
-        }
-        if (generation != requestGeneration.get()) {
-            file.delete()
-            return
-        }
-        playerMutex.withLock {
-            withContext(Dispatchers.Main.immediate) {
-                if (generation != requestGeneration.get()) {
-                    file.delete()
-                    return@withContext
-                }
-                if (activeToken.get() != token || playbackCoordinator.state.value.token != token) {
-                    file.delete()
-                    return@withContext
-                }
-                stopPlayerOnMain()
-                val nextPlayer = MediaPlayer()
-                try {
-                    nextPlayer.setDataSource(file.absolutePath)
-                    nextPlayer.setOnCompletionListener { completed ->
-                        if (player === completed) {
-                            runCatching { playerLoudnessEnhancer?.release() }
-                            playerLoudnessEnhancer = null
-                            player = null
-                        }
-                        completed.release()
-                        if (playerFile == file) playerFile = null
-                        if (playerToken == token) playerToken = null
-                        activeToken.compareAndSet(token, null)
-                        playbackCoordinator.finish(token)
-                        file.delete()
-                    }
-                    nextPlayer.setOnErrorListener { failed, _, _ ->
-                        if (player === failed) {
-                            runCatching { playerLoudnessEnhancer?.release() }
-                            playerLoudnessEnhancer = null
-                            player = null
-                        }
-                        failed.release()
-                        if (playerFile == file) playerFile = null
-                        if (playerToken == token) playerToken = null
-                        activeToken.compareAndSet(token, null)
-                        playbackCoordinator.finish(token)
-                        file.delete()
-                        true
-                    }
-                    nextPlayer.prepare()
-                    val nextEnhancer = createPlaybackGain(nextPlayer, gainDb)
-                    player = nextPlayer
-                    playerLoudnessEnhancer = nextEnhancer
-                    playerFile = file
-                    playerToken = token
-                    if (playbackCoordinator.state.value.phase != TtsPlaybackPhase.PAUSED) {
-                        nextPlayer.start()
-                        playbackCoordinator.transition(token, TtsPlaybackPhase.PLAYING)
-                    }
-                } catch (error: Throwable) {
-                    if (player === nextPlayer) {
-                        stopPlayerOnMain()
-                    } else {
-                        runCatching { nextPlayer.release() }
-                    }
-                    file.delete()
-                    throw error
-                }
-            }
-        }
-    }
-
-    private fun stopPlayerOnMain() {
-        val current = player
-        val currentEnhancer = playerLoudnessEnhancer
-        val currentFile = playerFile
-        val currentToken = playerToken
-        player = null
-        playerLoudnessEnhancer = null
-        playerFile = null
-        playerToken = null
-        runCatching { currentEnhancer?.release() }
-        runCatching { current?.stop() }
-        runCatching { current?.release() }
-        currentFile?.delete()
-        currentToken?.let(playbackCoordinator::finish)
-    }
-
-    private fun createPlaybackGain(player: MediaPlayer, gainDb: Int): LoudnessEnhancer? {
-        val normalizedGainDb = normalizedTtsPlaybackGainDb(gainDb)
-        if (normalizedGainDb == 0) {
-            Timber.i("TTS HTTP playback gain=0dB effect=disabled")
-            return null
-        }
-        val enhancer = LoudnessEnhancer(player.audioSessionId)
-        return try {
-            enhancer.setTargetGain(ttsPlaybackGainMillibels(normalizedGainDb))
-            enhancer.enabled = true
-            Timber.i(
-                "TTS HTTP playback gain=%ddB sessionId=%d",
-                normalizedGainDb,
-                player.audioSessionId,
-            )
-            enhancer
-        } catch (error: Throwable) {
-            runCatching { enhancer.release() }
-            throw error
-        }
-    }
-
-    internal suspend fun playAudio(
-        payload: TtsAudioPayload,
-        playbackId: String,
-        gainDb: Int,
-    ) {
-        require(payload.bytes.isNotEmpty()) { "TTS preview audio is empty" }
-        require(payload.bytes.size <= MAX_TTS_AUDIO_BYTES) { "TTS preview audio exceeds 20 MB" }
-        val generation = requestGeneration.incrementAndGet()
-        activeCall.getAndSet(null)?.cancel()
-        activeToken.getAndSet(null)?.let(playbackCoordinator::finish)
-        withContext(Dispatchers.Main.immediate) { stopPlayerOnMain() }
-        if (generation != requestGeneration.get()) return
-        val token = playbackCoordinator.begin(playbackId, TtsPlaybackBackend.HTTP)
-        activeToken.set(token)
-        try {
-            play(payload, generation, token, gainDb)
-        } catch (error: Throwable) {
-            activeToken.compareAndSet(token, null)
-            playbackCoordinator.finish(token)
-            throw error
-        }
-    }
-
-    private fun runOnMain(action: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
-    }
-}
-
-private data class TtsRequestSpec(
-    val endpoint: String,
-    val bearerToken: String,
-    val body: String,
-    val accept: String,
-    val responseKind: TtsResponseKind,
-    val headers: Map<String, String> = emptyMap(),
-)
-
-private enum class TtsResponseKind {
-    BINARY,
-    GENERIC_JSON_BASE64,
-    VOLCENGINE_JSON_CHUNKS,
-    MINIMAX_JSON_HEX,
-    MIMO_JSON_BASE64,
-}
-
-private fun readBodyBytes(body: ResponseBody, maxBytes: Long): ByteArray {
-    val contentLength = body.contentLength()
-    if (contentLength > maxBytes) throw RuntimeException("TTS response is too large")
-    val source = body.source()
-    source.request(maxBytes + 1)
-    if (source.buffer.size > maxBytes) throw RuntimeException("TTS response is too large")
-    return source.readByteArray()
-}
-
-private fun readInputAtMost(input: InputStream, maxBytes: Int): ByteArray {
-    val output = ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
-    val buffer = ByteArray(16 * 1024)
-    while (output.size() < maxBytes) {
-        val remaining = maxBytes - output.size()
-        val read = input.read(buffer, 0, minOf(buffer.size, remaining))
-        if (read < 0) break
-        output.write(buffer, 0, read)
-    }
-    return output.toByteArray()
-}
-
-private fun android.content.ContentResolver.queryDisplayName(uri: Uri): String? {
-    var cursor: Cursor? = null
-    return try {
-        cursor = query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        if (cursor?.moveToFirst() == true) cursor.getString(0) else null
-    } finally {
-        cursor?.close()
+        val reservation = synchronized(lock) { owner to sequence }
+        if (reservation.first != 0L) abandon(reservation.first, reservation.second)
     }
 }

@@ -20,7 +20,7 @@ class CaptureRegionBorderWiringTest {
             Case("settings_capture_region_border_enabled", "Show capture region border", "显示截屏区域边框"),
             Case("settings_capture_region_hide_on_capture", "Hide automatically during capture", "截屏时自动隐藏"),
             Case("settings_capture_region_move_enabled", "Allow capture region adjustment", "允许调整截屏区域"),
-            Case("settings_capture_region_move_help", "Drag the center handle to move the region, or drag a corner to resize it.", "拖动中间图标可移动区域，拖动四角可调整大小。"),
+            Case("settings_capture_region_move_help", "Drag the center handle to reposition the capture area. Drag a corner to resize it.", "拖动中间图标可移动区域，拖动四角可调整大小。"),
             Case("capture_region_move_handle", "Move capture region", "移动截屏区域"),
             Case("capture_region_resize_handle", "Resize capture region", "调整截屏区域大小"),
             Case("settings_capture_region_style_customization", "Customize region style", "区域样式自定义"),

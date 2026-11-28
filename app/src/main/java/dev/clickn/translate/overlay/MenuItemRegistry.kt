@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import androidx.annotation.DrawableRes
@@ -12,143 +11,10 @@ data class MenuItem(
     @DrawableRes val iconRes: Int,
     @DrawableRes val bgRes: Int,
     @StringRes val labelRes: Int,
-    val onTap: () -> Unit
+    val onTap: () -> Unit,
 )
 
 object MenuItemRegistry {
-
-    fun targetSkill(id: MenuItemId, currentSkill: FloatingSkill): FloatingSkill? = when (id) {
-        MenuItemId.LOOP -> if (currentSkill == FloatingSkill.LOOP) {
-            FloatingSkill.FULL_SCREEN
-        } else {
-            FloatingSkill.LOOP
-        }
-        MenuItemId.FULL_SCREEN_SKILL -> when (currentSkill) {
-            FloatingSkill.FULL_SCREEN -> FloatingSkill.WORD_SELECT
-            FloatingSkill.WORD_SELECT -> FloatingSkill.FULL_SCREEN
-            FloatingSkill.LOOP -> FloatingSkill.WORD_SELECT
-            FloatingSkill.INPUT_TRANSLATE -> FloatingSkill.FULL_SCREEN
-        }
-        MenuItemId.INPUT_TRANSLATE_SKILL -> when (currentSkill) {
-            FloatingSkill.INPUT_TRANSLATE -> FloatingSkill.WORD_SELECT
-            FloatingSkill.FULL_SCREEN,
-            FloatingSkill.WORD_SELECT,
-            FloatingSkill.LOOP -> FloatingSkill.INPUT_TRANSLATE
-        }
-        else -> null
-    }
-
-    fun buildNextPageItem(onTap: () -> Unit): MenuItem = MenuItem(
-        iconRes = R.drawable.ic_menu_next_page,
-        bgRes = R.drawable.bg_arc_menu_item,
-        labelRes = R.string.menu_next_page,
-        onTap = onTap
-    )
-
-    fun build(
-        ids: List<MenuItemId>,
-        currentSkill: FloatingSkill,
-        callbacks: Callbacks
-    ): List<MenuItem> = ids.flatMap { id ->
-        when (id) {
-            MenuItemId.LOOP,
-            MenuItemId.FULL_SCREEN_SKILL,
-            MenuItemId.INPUT_TRANSLATE_SKILL -> listOf(
-                buildSkillItem(
-                    targetSkill = checkNotNull(targetSkill(id, currentSkill)),
-                    callbacks = callbacks,
-                )
-            )
-            MenuItemId.REGION -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_region,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_pick_region,
-                onTap = callbacks.onRegion
-            ))
-            MenuItemId.LANGUAGE_PAIR -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_language_pair,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_language_pair,
-                onTap = callbacks.onLanguagePair
-            ))
-            MenuItemId.PRESET_SWITCH -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_preset,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_preset_switch,
-                onTap = callbacks.onPresetSwitch
-            ))
-            MenuItemId.SETTINGS -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_settings,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_open_settings,
-                onTap = callbacks.onOpenSettings
-            ))
-            MenuItemId.HOME -> listOf(MenuItem(
-                iconRes = R.drawable.ic_menu_home,
-                bgRes = R.drawable.bg_arc_menu_item,
-                labelRes = R.string.menu_open_main,
-                onTap = callbacks.onOpenMain
-            ))
-        }
-    }
-
-    private fun buildSkillItem(
-        targetSkill: FloatingSkill,
-        callbacks: Callbacks,
-    ): MenuItem = when (targetSkill) {
-        FloatingSkill.FULL_SCREEN -> MenuItem(
-            iconRes = R.drawable.ic_menu_full_screen,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_full_screen_skill,
-            onTap = callbacks.onSwitchToFullScreen,
-        )
-        FloatingSkill.WORD_SELECT -> MenuItem(
-            iconRes = R.drawable.ic_menu_word_select,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_word_select,
-            onTap = callbacks.onSwitchToWordSelect,
-        )
-        FloatingSkill.LOOP -> MenuItem(
-            iconRes = R.drawable.ic_menu_loop,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_loop_translate,
-            onTap = callbacks.onSwitchToLoop,
-        )
-        FloatingSkill.INPUT_TRANSLATE -> MenuItem(
-            iconRes = R.drawable.ic_menu_input_translate,
-            bgRes = R.drawable.bg_arc_menu_item,
-            labelRes = R.string.menu_input_translate,
-            onTap = callbacks.onSwitchToInputTranslate,
-        )
-    }
-
-    /**
-     * pageSize is the total number of visible buttons, including the Next page button.
-     * For example, pageSize=6 means up to 5 real actions plus 1 Next page button.
-     * When pagination is needed, every page includes Next; the last page loops back to page 0.
-     */
-    fun paginate(
-        items: List<MenuItem>,
-        pageSize: Int = FloatingMenu.DEFAULT_PAGE_SIZE,
-        onNextPage: (Int) -> Unit
-    ): List<List<MenuItem>> {
-        val normalizedPageSize = FloatingMenu.coercePageSize(pageSize)
-        if (items.size <= normalizedPageSize) return listOf(items)
-
-        val realItemsPerPage = normalizedPageSize - 1
-        val pageCount = (items.size + realItemsPerPage - 1) / realItemsPerPage
-        val pages = mutableListOf<List<MenuItem>>()
-        for (pageIndex in 0 until pageCount) {
-            val start = pageIndex * realItemsPerPage
-            val end = minOf(start + realItemsPerPage, items.size)
-            val chunk = items.subList(start, end).toMutableList()
-            val targetPage = (pageIndex + 1) % pageCount
-            chunk.add(buildNextPageItem { onNextPage(targetPage) })
-            pages.add(chunk)
-        }
-        return pages
-    }
-
     data class Callbacks(
         val onSwitchToLoop: () -> Unit,
         val onRegion: () -> Unit,
@@ -160,4 +26,65 @@ object MenuItemRegistry {
         val onSwitchToWordSelect: () -> Unit,
         val onSwitchToInputTranslate: () -> Unit,
     )
+
+    private enum class Action(
+        @DrawableRes val icon: Int,
+        @StringRes val label: Int,
+        val callback: (Callbacks) -> (() -> Unit),
+        val skill: FloatingSkill? = null,
+    ) {
+        REGION(R.drawable.ic_menu_region, R.string.menu_pick_region, Callbacks::onRegion),
+        LANGUAGE(R.drawable.ic_menu_language_pair, R.string.menu_language_pair, Callbacks::onLanguagePair),
+        PRESET(R.drawable.ic_menu_preset, R.string.menu_preset_switch, Callbacks::onPresetSwitch),
+        SETTINGS(R.drawable.ic_menu_settings, R.string.menu_open_settings, Callbacks::onOpenSettings),
+        HOME(R.drawable.ic_menu_home, R.string.menu_open_main, Callbacks::onOpenMain),
+        LOOP(R.drawable.ic_menu_loop, R.string.menu_loop_translate, Callbacks::onSwitchToLoop, FloatingSkill.LOOP),
+        FULL_SCREEN(R.drawable.ic_menu_full_screen, R.string.menu_full_screen_skill,
+            Callbacks::onSwitchToFullScreen, FloatingSkill.FULL_SCREEN),
+        WORD_SELECT(R.drawable.ic_menu_word_select, R.string.menu_word_select,
+            Callbacks::onSwitchToWordSelect, FloatingSkill.WORD_SELECT),
+        INPUT(R.drawable.ic_menu_input_translate, R.string.menu_input_translate,
+            Callbacks::onSwitchToInputTranslate, FloatingSkill.INPUT_TRANSLATE),
+    }
+
+    // A mode slot switches away from the active mode, even in an order with only one such slot.
+    private fun action(id: MenuItemId, current: FloatingSkill): Action = when (id) {
+        MenuItemId.REGION -> Action.REGION
+        MenuItemId.LANGUAGE_PAIR -> Action.LANGUAGE
+        MenuItemId.PRESET_SWITCH -> Action.PRESET
+        MenuItemId.SETTINGS -> Action.SETTINGS
+        MenuItemId.HOME -> Action.HOME
+        MenuItemId.LOOP -> if (current == FloatingSkill.LOOP) Action.FULL_SCREEN else Action.LOOP
+        MenuItemId.INPUT_TRANSLATE_SKILL -> if (current == FloatingSkill.INPUT_TRANSLATE) Action.WORD_SELECT else Action.INPUT
+        MenuItemId.FULL_SCREEN_SKILL -> when (current) {
+            FloatingSkill.FULL_SCREEN, FloatingSkill.LOOP -> Action.WORD_SELECT
+            FloatingSkill.WORD_SELECT, FloatingSkill.INPUT_TRANSLATE -> Action.FULL_SCREEN
+        }
+    }
+
+    fun targetSkill(id: MenuItemId, currentSkill: FloatingSkill): FloatingSkill? = action(id, currentSkill).skill
+
+    fun build(ids: List<MenuItemId>, currentSkill: FloatingSkill, callbacks: Callbacks): List<MenuItem> =
+        ids.map { id ->
+            val resolved = action(id, currentSkill)
+            MenuItem(resolved.icon, R.drawable.bg_arc_menu_item, resolved.label, resolved.callback(callbacks))
+        }
+
+    fun buildNextPageItem(onTap: () -> Unit): MenuItem =
+        MenuItem(R.drawable.ic_menu_next_page, R.drawable.bg_arc_menu_item, R.string.menu_next_page, onTap)
+
+    fun paginate(
+        items: List<MenuItem>,
+        pageSize: Int = FloatingMenu.DEFAULT_PAGE_SIZE,
+        onNextPage: (Int) -> Unit,
+    ): List<List<MenuItem>> {
+        val capacity = FloatingMenu.coercePageSize(pageSize)
+        if (items.size <= capacity) return listOf(items)
+
+        val groups = items.chunked(capacity - 1)
+        return groups.mapIndexed { page, buttons ->
+            val next = (page + 1) % groups.size
+            buttons + buildNextPageItem { onNextPage(next) }
+        }
+    }
 }

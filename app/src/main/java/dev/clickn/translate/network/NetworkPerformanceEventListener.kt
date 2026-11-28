@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.network
 
 import dev.clickn.translate.util.RuntimePerformanceDiagnostics
@@ -11,157 +10,93 @@ import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.Handshake
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import timber.log.Timber
 
 internal data class NetworkPhaseTiming(
-    val host: String,
-    val outcome: String,
-    val headersMs: Long,
-    val dnsMs: Long,
-    val connectMs: Long,
-    val tlsMs: Long,
-    val serverWaitMs: Long,
-    val reusedConnection: Boolean,
-    val connectAttempts: Int,
-    val firstRequestAfterWake: Boolean = false,
-    val wakeAgeMs: Long? = null,
-    val screenOffDurationMs: Long? = null,
-    val idleConnectionsCleared: Int? = null,
+    val host: String, val outcome: String, val headersMs: Long, val dnsMs: Long, val connectMs: Long,
+    val tlsMs: Long, val serverWaitMs: Long, val reusedConnection: Boolean, val connectAttempts: Int,
+    val firstRequestAfterWake: Boolean = false, val wakeAgeMs: Long? = null,
+    val screenOffDurationMs: Long? = null, val idleConnectionsCleared: Int? = null,
 ) {
-    fun logMessage(): String = buildString {
-        append("[network] host=$host outcome=$outcome headersMs=$headersMs dnsMs=$dnsMs ")
-        append("connectMs=$connectMs tlsMs=$tlsMs serverWaitMs=$serverWaitMs ")
-        append("reused=$reusedConnection attempts=$connectAttempts")
-        if (firstRequestAfterWake) {
-            append(" firstAfterWake=true")
-            wakeAgeMs?.let { append(" wakeAgeMs=$it") }
-            screenOffDurationMs?.let { append(" screenOffMs=$it") }
-            idleConnectionsCleared?.let { append(" evictedIdle=$it") }
+    fun logMessage(): String {
+        val core = "[network] host=$host outcome=$outcome headersMs=$headersMs dnsMs=$dnsMs connectMs=$connectMs " +
+            "tlsMs=$tlsMs serverWaitMs=$serverWaitMs reused=$reusedConnection attempts=$connectAttempts"
+        if (!firstRequestAfterWake) return core
+        return buildString {
+            append(core).append(" firstAfterWake=true")
+            wakeAgeMs?.let { append(" wakeAgeMs=").append(it) }
+            screenOffDurationMs?.let { append(" screenOffMs=").append(it) }
+            idleConnectionsCleared?.let { append(" evictedIdle=").append(it) }
         }
     }
 }
 
-/** Per-call DNS/TCP/TLS/header timing. The URL path, query, headers, and body are never logged. */
 internal class NetworkPerformanceEventListener(
     private val host: String,
-    private val performanceDiagnostics: RuntimePerformanceDiagnostics,
+    @Suppress("UNUSED_PARAMETER") performanceDiagnostics: RuntimePerformanceDiagnostics,
     private val wakeContext: ScreenWakePerformanceContext? = null,
     private val nowNanos: () -> Long = System::nanoTime,
 ) : EventListener() {
-    private val callStartedAt = nowNanos()
-    private var dnsStartedAt: Long? = null
-    private var connectStartedAt: Long? = null
-    private var tlsStartedAt: Long? = null
-    private var requestFinishedAt: Long? = null
-    private var dnsNanos = 0L
-    private var connectNanos = 0L
-    private var tlsNanos = 0L
-    private var connectAttempts = 0
-    private var summaryLogged = false
+    private class Stopwatch {
+        private var running = false
+        private var start = 0L
+        private var total = 0L
+        val milliseconds get() = total / 1_000_000L
 
-    override fun dnsStart(call: Call, domainName: String) {
-        dnsStartedAt = nowNanos()
+        fun begin(at: Long) { start = at; running = true }
+        fun end(at: Long) {
+            if (running) total += (at - start).coerceAtLeast(0L)
+            running = false
+        }
     }
 
-    override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
-        dnsStartedAt?.let { dnsNanos += elapsedNanos(it, nowNanos()) }
-        dnsStartedAt = null
-    }
+    private val launched = nowNanos()
+    private val dns = Stopwatch()
+    private val tcp = Stopwatch()
+    private val tls = Stopwatch()
+    private var requestSent: Long? = null
+    private var attempts = 0
+    private var logged = false
 
+    override fun dnsStart(call: Call, domainName: String) = dns.begin(nowNanos())
+    override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) = dns.end(nowNanos())
     override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
-        connectAttempts++
-        connectStartedAt = nowNanos()
+        attempts++
+        tcp.begin(nowNanos())
+    }
+    override fun secureConnectStart(call: Call) = tls.begin(nowNanos())
+    override fun secureConnectEnd(call: Call, handshake: Handshake?) = tls.end(nowNanos())
+
+    private fun socketFinished() {
+        val at = nowNanos()
+        tcp.end(at)
+        tls.end(at)
     }
 
-    override fun secureConnectStart(call: Call) {
-        tlsStartedAt = nowNanos()
+    override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) = socketFinished()
+    override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) = socketFinished()
+    override fun requestHeadersEnd(call: Call, request: Request) { requestSent = nowNanos() }
+    override fun requestBodyEnd(call: Call, byteCount: Long) { requestSent = nowNanos() }
+    override fun responseHeadersEnd(call: Call, response: Response) = finish("http_${response.code}")
+    override fun callFailed(call: Call, ioe: IOException) = finish("failed_${ioe.javaClass.simpleName}")
+
+    @Synchronized private fun finish(outcome: String) {
+        if (logged) return
+        logged = true
+        val end = nowNanos()
+        fun duration(start: Long) = (end - start).coerceAtLeast(0L) / 1_000_000L
+        val timing = NetworkPhaseTiming(host, outcome, duration(launched), dns.milliseconds, tcp.milliseconds,
+            tls.milliseconds, requestSent?.let(::duration) ?: 0L, attempts == 0, attempts, wakeContext != null,
+            wakeContext?.wakeAgeMs, wakeContext?.screenOffDurationMs, wakeContext?.idleConnectionsCleared)
+        Timber.tag(NETWORK_PERF_TAG).i(timing.logMessage())
     }
 
-    override fun secureConnectEnd(call: Call, handshake: Handshake?) {
-        tlsStartedAt?.let { tlsNanos += elapsedNanos(it, nowNanos()) }
-        tlsStartedAt = null
-    }
-
-    override fun connectEnd(
-        call: Call,
-        inetSocketAddress: InetSocketAddress,
-        proxy: Proxy,
-        protocol: Protocol?,
-    ) {
-        finishConnectAttempt()
-    }
-
-    override fun connectFailed(
-        call: Call,
-        inetSocketAddress: InetSocketAddress,
-        proxy: Proxy,
-        protocol: Protocol?,
-        ioe: IOException,
-    ) {
-        finishConnectAttempt()
-    }
-
-    override fun requestHeadersEnd(call: Call, request: okhttp3.Request) {
-        requestFinishedAt = nowNanos()
-    }
-
-    override fun requestBodyEnd(call: Call, byteCount: Long) {
-        requestFinishedAt = nowNanos()
-    }
-
-    override fun responseHeadersEnd(call: Call, response: Response) {
-        logSummary(outcome = "http_${response.code}", finishedAt = nowNanos())
-    }
-
-    override fun callFailed(call: Call, ioe: IOException) {
-        logSummary(
-            outcome = "failed_${ioe.javaClass.simpleName}",
-            finishedAt = nowNanos(),
-        )
-    }
-
-    private fun finishConnectAttempt() {
-        val finishedAt = nowNanos()
-        tlsStartedAt?.let { tlsNanos += elapsedNanos(it, finishedAt) }
-        tlsStartedAt = null
-        connectStartedAt?.let { connectNanos += elapsedNanos(it, finishedAt) }
-        connectStartedAt = null
-    }
-
-    private fun logSummary(outcome: String, finishedAt: Long) {
-        if (summaryLogged) return
-        summaryLogged = true
-        val timing = NetworkPhaseTiming(
-            host = host,
-            outcome = outcome,
-            headersMs = toMillis(elapsedNanos(callStartedAt, finishedAt)),
-            dnsMs = toMillis(dnsNanos),
-            connectMs = toMillis(connectNanos),
-            tlsMs = toMillis(tlsNanos),
-            serverWaitMs = requestFinishedAt?.let { toMillis(elapsedNanos(it, finishedAt)) } ?: 0L,
-            reusedConnection = connectAttempts == 0,
-            connectAttempts = connectAttempts,
-            firstRequestAfterWake = wakeContext != null,
-            wakeAgeMs = wakeContext?.wakeAgeMs,
-            screenOffDurationMs = wakeContext?.screenOffDurationMs,
-            idleConnectionsCleared = wakeContext?.idleConnectionsCleared,
-        )
-        val message = timing.logMessage()
-        Timber.tag(NETWORK_PERF_TAG).i(message)
-    }
-
-    private fun elapsedNanos(start: Long, end: Long): Long = (end - start).coerceAtLeast(0L)
-
-    private fun toMillis(nanos: Long): Long = nanos / 1_000_000L
-
-    class Factory(
-        private val performanceDiagnostics: RuntimePerformanceDiagnostics,
-    ) : EventListener.Factory {
-        override fun create(call: Call): EventListener = NetworkPerformanceEventListener(
-            host = call.request().url.host,
-            performanceDiagnostics = performanceDiagnostics,
-            wakeContext = performanceDiagnostics.claimFirstNetworkRequestAfterWake(),
-        )
+    class Factory(private val performanceDiagnostics: RuntimePerformanceDiagnostics) : EventListener.Factory {
+        override fun create(call: Call): EventListener {
+            val wake = performanceDiagnostics.claimFirstNetworkRequestAfterWake()
+            return NetworkPerformanceEventListener(call.request().url.host, performanceDiagnostics, wake)
+        }
     }
 }

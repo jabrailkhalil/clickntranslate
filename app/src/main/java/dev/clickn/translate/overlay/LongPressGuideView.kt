@@ -1,7 +1,5 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -11,64 +9,49 @@ import android.view.View
 
 internal class LongPressGuideView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
-    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFFFFF
+    private val oval = RectF()
+    private val ring = OverlayRingClock(this, linear = false)
+    private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = 3f * density
     }
-    private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = 4f * density
-    }
-    private var progress = 0f
-    private var animator: ValueAnimator? = null
 
-    init {
-        visibility = GONE
-        isClickable = false
-        isFocusable = false
-    }
+    init { visibility = GONE }
 
     fun start() {
-        animate(durationMs = 1_000L, repeat = true)
+        visibility = VISIBLE
+        ring.start(1000, repeat = true, restart = false)
     }
 
     fun beginPress(durationMs: Long) {
-        animate(durationMs = durationMs, repeat = false)
-    }
-
-    private fun animate(durationMs: Long, repeat: Boolean) {
-        animator?.cancel()
         visibility = VISIBLE
-        progress = 0f
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = durationMs
-            repeatCount = if (repeat) ValueAnimator.INFINITE else 0
-            repeatMode = ValueAnimator.RESTART
-            addUpdateListener {
-                progress = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
+        ring.start(durationMs, repeat = false, restart = true)
     }
 
     fun stop() {
-        animator?.cancel()
-        animator = null
-        progress = 0f
+        ring.stop()
         visibility = GONE
-        invalidate()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isAttachedToWindow) ring.refresh(isVisible)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val border = density * 3.5f
+        oval.set(border, border, w - border, h - border)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val inset = 3.5f * density
-        val oval = RectF(inset, inset, width - inset, height - inset)
-        canvas.drawOval(oval, trackPaint)
-        canvas.drawArc(oval, -90f, 360f * progress, false, progressPaint)
+        if (oval.isEmpty) return
+        brush.color = 0x66ffffff
+        brush.strokeWidth = 3f * density
+        canvas.drawOval(oval, brush)
+        brush.color = Color.WHITE
+        brush.strokeWidth = 4f * density
+        canvas.drawArc(oval, -90f, ring.fraction * 360f, false, brush)
     }
 }

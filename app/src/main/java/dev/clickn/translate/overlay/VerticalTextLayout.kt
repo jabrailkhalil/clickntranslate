@@ -1,44 +1,26 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import dev.clickn.translate.ocr.TextOrientation
 
 internal fun resolveOverlayBlockOrientation(
-    pageOrientation: TextOrientation,
-    blockOrientation: TextOrientation?,
-    followRecognition: Boolean,
-): TextOrientation =
-    blockOrientation
-        ?.takeIf { followRecognition && it != TextOrientation.UNKNOWN }
-        ?: pageOrientation
+    pageOrientation: TextOrientation, blockOrientation: TextOrientation?, followRecognition: Boolean,
+): TextOrientation = if (followRecognition && blockOrientation != null && blockOrientation != TextOrientation.UNKNOWN)
+    blockOrientation else pageOrientation
+
+private fun Char.isAsciiWordCharacter(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 
 internal fun normalizeVerticalOverlayText(raw: String): String {
-    val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
-    if ('\n' !in normalized) return normalized
-
-    val out = StringBuilder(normalized.length)
-    normalized.split('\n').forEach { line ->
-        val part = line.trim()
-        if (part.isEmpty()) return@forEach
-        if (out.isNotEmpty() && needsAsciiWordSeparator(out.last(), part.first())) {
-            out.append(' ')
+    if ('\n' !in raw && '\r' !in raw) return raw
+    return buildString(raw.length) {
+        for (line in raw.lineSequence()) {
+            val part = line.trim()
+            if (part.isEmpty()) continue
+            if (lastOrNull()?.isAsciiWordCharacter() == true && part.first().isAsciiWordCharacter()) append(' ')
+            append(part)
         }
-        out.append(part)
     }
-    return out.toString()
 }
 
 internal fun verticalTextReadableMinSizePx(
-    originalTextSizePx: Float,
-    minReadableTextSizePx: Float,
-    minimumOriginalSizeRatio: Float = 0.86f,
-): Float {
-    val ratioFloor = originalTextSizePx * minimumOriginalSizeRatio.coerceIn(0f, 1f)
-    return minOf(originalTextSizePx, maxOf(ratioFloor, minReadableTextSizePx))
-}
-
-private fun needsAsciiWordSeparator(left: Char, right: Char): Boolean =
-    left.isAsciiWordChar() && right.isAsciiWordChar()
-
-private fun Char.isAsciiWordChar(): Boolean =
-    this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
+    originalTextSizePx: Float, minReadableTextSizePx: Float, minimumOriginalSizeRatio: Float = 0.86f,
+): Float = minOf(originalTextSizePx, maxOf(minReadableTextSizePx, originalTextSizePx * minimumOriginalSizeRatio.coerceIn(0f, 1f)))

@@ -458,4 +458,31 @@ class DialogueTranslationContextPolicyTest {
             )
         }
     }
+
+    @Test
+    fun continuousHistoryFollowsTheActiveProviderAccountAndForegroundApplication() {
+        for (engine in listOf(TranslatorEngine.OPENAI, TranslatorEngine.ANTHROPIC)) {
+            val base = Settings(translatorEngine = engine, translationContextMode = TranslationContextMode.CONTINUOUS_CONTEXT,
+                baseUrl = "https://one.invalid/v1", anthropicBaseUrl = "https://one.invalid/v1",
+                apiKey = "private-profile", anthropicApiKey = "private-profile", runtimeTranslationScopePackage = "reader.one")
+            fun previous(settings: Settings): List<String> {
+                val history = DialogueHistorySession()
+                history.commit(DialogueTranslationContextPolicy.contextKey(base), listOf("old page"), mapOf(0 to "old translation"))
+                return DialogueTranslationContextPolicy.contextualize(settings, listOf("next"), history)
+                    .runtimeTranslationPromptContext.previousFrame.map { it.source }
+            }
+            val endpoint = if (engine == TranslatorEngine.OPENAI) base.copy(baseUrl = "https://two.invalid/v1")
+                else base.copy(anthropicBaseUrl = "https://two.invalid/v1")
+            val account = if (engine == TranslatorEngine.OPENAI) base.copy(apiKey = "new-account")
+                else base.copy(anthropicApiKey = "new-account")
+            val unrelated = if (engine == TranslatorEngine.OPENAI) base.copy(anthropicApiKey = "other-provider")
+                else base.copy(apiKey = "other-provider")
+            for (change in listOf(endpoint, account, base.copy(runtimeTranslationScopePackage = "reader.two"),
+                base.copy(promptTemplate = "different translator instructions"))) assertTrue(previous(change).isEmpty())
+            assertEquals(listOf("old page"), previous(unrelated))
+            assertEquals(listOf("old page"), previous(base.copy(runtimeTranslationPromptContext =
+                RuntimeTranslationPromptContext(currentPage = listOf("another line")))))
+            assertFalse(DialogueTranslationContextPolicy.contextKey(base).contains("private-profile"))
+        }
+    }
 }

@@ -1,564 +1,268 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.util
 
 import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
 import dev.clickn.translate.data.LogRepository
-import java.util.ArrayDeque
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
+import kotlin.math.round
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal enum class RuntimePerformanceStage(
-    val displayName: String,
-    val category: LogRepository.Category,
-    val minimumSlowdownMs: Long,
-) {
-    CAPTURE("截屏", LogRepository.Category.CAPTURE, 750L),
-    OCR("OCR", LogRepository.Category.OCR, 1_500L),
-    TRANSLATION("翻译", LogRepository.Category.TRANSLATE, 3_000L),
+internal enum class RuntimePerformanceStage(val displayName: String, val category: LogRepository.Category, val minimumSlowdownMs: Long) {
+    CAPTURE("截屏", LogRepository.Category.CAPTURE, 750),
+    OCR("OCR", LogRepository.Category.OCR, 1500),
+    TRANSLATION("翻译", LogRepository.Category.TRANSLATE, 3000),
 }
 
-internal data class RuntimePerformanceAnomalyDecision(
-    val anomalous: Boolean,
-    val baselineMs: Long?,
-    val ratio: Double?,
-)
+internal data class RuntimePerformanceAnomalyDecision(val anomalous: Boolean, val baselineMs: Long?, val ratio: Double?)
 
 internal data class RuntimePerformanceSnapshot(
-    val ocrElapsedMs: Long? = null,
-    val translationElapsedMs: Long? = null,
-    val translationInferenceTotalMs: Double? = null,
-    val translationInitMs: Double? = null,
-    val translationPrefillMs: Double? = null,
-    val translationDecodeMs: Double? = null,
-    val translationInputTokens: Int? = null,
-    val translationOutputTokens: Int? = null,
-    val translationPrefillTokensPerSecond: Double? = null,
-    val translationDecodeTokensPerSecond: Double? = null,
-    val memoryMb: Int? = null,
-    val cpuCoreUsage: Float? = null,
+    val ocrElapsedMs: Long? = null, val translationElapsedMs: Long? = null,
+    val translationInferenceTotalMs: Double? = null, val translationInitMs: Double? = null,
+    val translationPrefillMs: Double? = null, val translationDecodeMs: Double? = null,
+    val translationInputTokens: Int? = null, val translationOutputTokens: Int? = null,
+    val translationPrefillTokensPerSecond: Double? = null, val translationDecodeTokensPerSecond: Double? = null,
+    val memoryMb: Int? = null, val cpuCoreUsage: Float? = null,
 )
 
 internal data class RuntimeLlmInferenceMetrics(
-    val initMs: Double?,
-    val prefillMs: Double?,
-    val decodeMs: Double?,
-    val totalMs: Double,
-    val inputTokens: Int?,
-    val outputTokens: Int?,
-    val prefillTokensPerSecond: Double?,
-    val decodeTokensPerSecond: Double?,
+    val initMs: Double?, val prefillMs: Double?, val decodeMs: Double?, val totalMs: Double,
+    val inputTokens: Int?, val outputTokens: Int?,
+    val prefillTokensPerSecond: Double?, val decodeTokensPerSecond: Double?,
 )
 
-internal data class RuntimeResourceSample(
-    val memoryMb: Int,
-    val cpuCoreUsage: Float?,
-)
+internal data class RuntimeResourceSample(val memoryMb: Int, val cpuCoreUsage: Float?)
 
-private data class RuntimeCpuInterval(
-    val startWallMs: Long,
-    val endWallMs: Long,
-    val cpuMs: Long,
-)
-
-/** Process-wide PSS and CPU time sampled only while the developer overlay is enabled. */
 internal class RuntimeResourceSampler(
     private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
     private val processCpuTimeMs: () -> Long = Process::getElapsedCpuTime,
     private val totalPssKb: () -> Long = Debug::getPss,
 ) {
-    private var previousWallMs: Long? = null
-    private var previousCpuMs: Long? = null
-    private val cpuIntervals = ArrayDeque<RuntimeCpuInterval>()
+    private data class Reading(val wall: Long, val cpu: Long)
+    private val readings = ArrayDeque<Reading>()
+
+    fun reset() = readings.clear()
 
     fun sample(): RuntimeResourceSample {
-        val wallMs = elapsedRealtimeMs()
-        val cpuMs = processCpuTimeMs()
-        val previousWall = previousWallMs
-        val previousCpu = previousCpuMs
-        val cpuCoreUsage = if (previousWall != null && previousCpu != null) {
-            val wallDelta = wallMs - previousWall
-            val cpuDelta = cpuMs - previousCpu
-            if (wallDelta > 0L && cpuDelta >= 0L) {
-                cpuIntervals.addLast(
-                    RuntimeCpuInterval(
-                        startWallMs = previousWall,
-                        endWallMs = wallMs,
-                        cpuMs = cpuDelta,
-                    )
-                )
-                rollingCpuCoreUsage(wallMs)
-            } else {
-                cpuIntervals.clear()
-                null
+        val latest = Reading(elapsedRealtimeMs(), processCpuTimeMs())
+        val last = readings.lastOrNull()
+        if (last != null && (latest.wall <= last.wall || latest.cpu < last.cpu)) reset()
+        readings.addLast(latest)
+        val cutoff = latest.wall - 2000
+        while (readings.size > 1 && readings[1].wall <= cutoff) readings.removeFirst()
+        val usage = if (readings.size < 2) null else {
+            val first = readings.first()
+            val duration = latest.wall - maxOf(cutoff, first.wall)
+            var used = (latest.cpu - first.cpu).toDouble()
+            if (first.wall < cutoff) {
+                val following = readings[1]
+                val fraction = (cutoff - first.wall).toDouble() / (following.wall - first.wall)
+                used -= fraction * (following.cpu - first.cpu)
             }
-        } else {
-            null
+            (used / duration).coerceAtLeast(0.0).toFloat()
         }
-        previousWallMs = wallMs
-        previousCpuMs = cpuMs
-        return RuntimeResourceSample(
-            memoryMb = ((totalPssKb().coerceAtLeast(0L) + 512L) / 1024L)
-                .coerceAtMost(Int.MAX_VALUE.toLong())
-                .toInt(),
-            cpuCoreUsage = cpuCoreUsage,
-        )
-    }
-
-    private fun rollingCpuCoreUsage(nowWallMs: Long): Float? {
-        val windowStartMs = nowWallMs - CPU_ROLLING_WINDOW_MS
-        while (cpuIntervals.isNotEmpty() && cpuIntervals.first().endWallMs <= windowStartMs) {
-            cpuIntervals.removeFirst()
-        }
-        var coveredWallMs = 0.0
-        var coveredCpuMs = 0.0
-        cpuIntervals.forEach { interval ->
-            val intervalWallMs = interval.endWallMs - interval.startWallMs
-            val overlapStartMs = maxOf(interval.startWallMs, windowStartMs)
-            val overlapWallMs = interval.endWallMs - overlapStartMs
-            if (intervalWallMs > 0L && overlapWallMs > 0L) {
-                coveredWallMs += overlapWallMs
-                coveredCpuMs += interval.cpuMs * (overlapWallMs.toDouble() / intervalWallMs)
-            }
-        }
-        return if (coveredWallMs > 0.0) {
-            (coveredCpuMs / coveredWallMs).toFloat().coerceAtLeast(0f)
-        } else {
-            null
-        }
-    }
-
-    fun reset() {
-        previousWallMs = null
-        previousCpuMs = null
-        cpuIntervals.clear()
-    }
-
-    private companion object {
-        const val CPU_ROLLING_WINDOW_MS = 2_000L
+        val kb = totalPssKb().coerceAtLeast(0)
+        val mb = kb / 1024 + if (kb % 1024 >= 512) 1 else 0
+        return RuntimeResourceSample(mb.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), usage)
     }
 }
+
+private fun Double?.measurement() = this?.takeIf { it.isFinite() && it >= 0 }
+private fun Int?.count() = this?.takeIf { it >= 0 }
+private fun rate(tokens: Int?, milliseconds: Double?): Double? =
+    if (tokens == null || milliseconds == null || milliseconds <= 0) null else tokens * 1000.0 / milliseconds
 
 internal object RuntimePerformanceValueFormatter {
+    private const val MISSING = "—"
+    private fun decimal(value: Double, digits: Int) = String.format(Locale.US, "%.${digits}f", value)
     fun duration(elapsedMs: Number?): String {
-        val value = elapsedMs?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 } ?: return "—"
-        return when {
-            value < 1_000.0 && kotlin.math.abs(value - kotlin.math.round(value)) >= 0.05 ->
-                String.format(Locale.US, "%.1f ms", value)
-            value < 1_000.0 -> "${value.toLong()} ms"
-            else -> String.format(Locale.US, "%.2f s", value / 1_000.0)
-        }
+        val ms = elapsedMs?.toDouble().measurement() ?: return MISSING
+        if (ms >= 1000) return "${decimal(ms / 1000, 2)} s"
+        return if (abs(ms - round(ms)) < 0.05) "${ms.toLong()} ms" else "${decimal(ms, 1)} ms"
     }
-
-    fun cpuCores(cores: Float?): String = cores?.let {
-        String.format(Locale.US, "%.1f", it.coerceAtLeast(0f))
-    } ?: "—"
-
-    fun memory(memoryMb: Int?): String = memoryMb?.let { "$it MB" } ?: "—"
-
-    fun tokens(count: Int?): String = count?.let { "$it tokens" } ?: "—"
-
-    fun estimatedTokens(count: Int?): String = count?.let { "~$it tokens" } ?: "—"
-
-    fun tokensPerSecond(rate: Double?): String = rate
-        ?.takeIf { it.isFinite() && it >= 0.0 }
-        ?.let { "${String.format(Locale.US, "%.1f", it)} tok/s" }
-        ?: "—"
-
-    fun estimatedTokensPerSecond(rate: Double?): String = rate
-        ?.takeIf { it.isFinite() && it >= 0.0 }
-        ?.let { "~${String.format(Locale.US, "%.1f", it)} tok/s" }
-        ?: "—"
+    fun cpuCores(cores: Float?) = cores?.let { decimal(it.coerceAtLeast(0f).toDouble(), 1) } ?: MISSING
+    fun memory(memoryMb: Int?) = memoryMb?.let { "$it MB" } ?: MISSING
+    fun tokens(count: Int?) = count?.let { "$it tokens" } ?: MISSING
+    fun estimatedTokens(count: Int?) = count?.let { "~$it tokens" } ?: MISSING
+    private fun speed(value: Double?, prefix: String): String =
+        value.measurement()?.let { "$prefix${decimal(it, 1)} tok/s" } ?: MISSING
+    fun tokensPerSecond(rate: Double?) = speed(rate, "")
+    fun estimatedTokensPerSecond(rate: Double?) = speed(rate, "~")
 }
 
-/** Normalizes provider/native metrics and derives decode throughput without inventing token data. */
 internal object RuntimeLlmInferenceMetricsPolicy {
-    fun resolve(
-        initMs: Double? = null,
-        firstTokenMs: Long?,
-        totalMs: Long,
-        inputTokens: Int?,
-        outputTokens: Int?,
-        reportedTokensPerSecond: Double? = null,
-    ): RuntimeLlmInferenceMetrics {
-        val safeTotalMs = totalMs.coerceAtLeast(0L).toDouble()
-        val safeInitMs = initMs?.takeIf { it.isFinite() && it >= 0.0 }
-        val safeFirstTokenMs = firstTokenMs
-            ?.takeIf { it >= 0L }
-            ?.toDouble()
-            ?.coerceAtMost(safeTotalMs)
-        val safeInputTokens = inputTokens?.takeIf { it >= 0 }
-        val safeOutputTokens = outputTokens?.takeIf { it >= 0 }
-        val safeReportedRate = reportedTokensPerSecond
-            ?.takeIf { it.isFinite() && it >= 0.0 }
-        val decodeMs = safeFirstTokenMs?.let { (safeTotalMs - it).coerceAtLeast(0.0) }
-        val prefillRate = when {
-            safeInputTokens == null || safeInputTokens <= 0 || safeFirstTokenMs == null -> null
-            safeFirstTokenMs > 0.0 -> safeInputTokens * 1_000.0 / safeFirstTokenMs
-            else -> null
-        }
-        val decodeRate = when {
-            safeReportedRate != null -> safeReportedRate
-            safeOutputTokens == null || safeOutputTokens <= 0 -> null
-            decodeMs != null && safeOutputTokens > 1 && decodeMs > 0.0 ->
-                (safeOutputTokens - 1) * 1_000.0 / decodeMs
-            else -> null
-        }
-        return RuntimeLlmInferenceMetrics(
-            initMs = safeInitMs,
-            prefillMs = safeFirstTokenMs,
-            decodeMs = decodeMs,
-            totalMs = safeTotalMs,
-            inputTokens = safeInputTokens,
-            outputTokens = safeOutputTokens,
-            prefillTokensPerSecond = prefillRate,
-            decodeTokensPerSecond = decodeRate,
-        )
+    fun resolve(initMs: Double? = null, firstTokenMs: Long?, totalMs: Long, inputTokens: Int?,
+                outputTokens: Int?, reportedTokensPerSecond: Double? = null): RuntimeLlmInferenceMetrics {
+        val total = totalMs.coerceAtLeast(0L).toDouble()
+        val first = firstTokenMs?.takeIf { it >= 0 }?.toDouble()?.coerceAtMost(total)
+        val decode = first?.let { total - it }
+        val input = inputTokens.count()
+        val output = outputTokens.count()
+        val prefillRate = rate(input?.takeIf { it > 0 }, first)
+        val laterTokens = output?.takeIf { it > 1 }?.minus(1)
+        return RuntimeLlmInferenceMetrics(initMs.measurement(), first, decode, total, input, output,
+            prefillRate, reportedTokensPerSecond.measurement() ?: rate(laterTokens, decode))
     }
 }
 
-/**
- * Uses a recent median instead of a fixed duration. OCR and translation time depends heavily on
- * the selected model and input size, so an absolute global threshold would create false alarms.
- */
 internal object RuntimePerformanceAnomalyPolicy {
     const val MIN_BASELINE_SAMPLES = 3
     const val MAX_BASELINE_SAMPLES = 9
     const val SLOWDOWN_RATIO_PERCENT = 180
 
-    fun evaluate(
-        recentSamplesMs: List<Long>,
-        elapsedMs: Long,
-        minimumSlowdownMs: Long,
-    ): RuntimePerformanceAnomalyDecision {
-        val valid = recentSamplesMs.filter { it >= 0L }
-        if (elapsedMs < 0L || valid.size < MIN_BASELINE_SAMPLES) {
-            return RuntimePerformanceAnomalyDecision(false, null, null)
-        }
-        val sorted = valid.sorted()
-        val baselineMs = sorted[sorted.size / 2]
-        if (baselineMs <= 0L) {
-            return RuntimePerformanceAnomalyDecision(false, baselineMs, null)
-        }
-        val ratio = elapsedMs.toDouble() / baselineMs.toDouble()
-        val relativeSlowdown = elapsedMs * 100L >= baselineMs * SLOWDOWN_RATIO_PERCENT
-        val meaningfulDelta = elapsedMs - baselineMs >= minimumSlowdownMs
-        return RuntimePerformanceAnomalyDecision(
-            anomalous = relativeSlowdown && meaningfulDelta,
-            baselineMs = baselineMs,
-            ratio = ratio,
-        )
+    fun evaluate(recentSamplesMs: List<Long>, elapsedMs: Long, minimumSlowdownMs: Long): RuntimePerformanceAnomalyDecision {
+        val unknown = RuntimePerformanceAnomalyDecision(false, null, null)
+        if (elapsedMs < 0 || recentSamplesMs.size < MIN_BASELINE_SAMPLES) return unknown
+        val ordered = LongArray(recentSamplesMs.size)
+        var count = 0
+        for (ms in recentSamplesMs) if (ms >= 0) ordered[count++] = ms
+        if (count < MIN_BASELINE_SAMPLES) return unknown
+        ordered.sort(0, count)
+        val median = ordered[count / 2]
+        if (median == 0L) return RuntimePerformanceAnomalyDecision(false, median, null)
+        // Compare five times elapsed with nine times median without overflowing either product.
+        val high = elapsedMs / 9 - median / 5
+        val slower = high > 0 || high == 0L && 5 * (elapsedMs % 9) >= 9 * (median % 5)
+        return RuntimePerformanceAnomalyDecision(slower && elapsedMs - median >= minimumSlowdownMs, median, elapsedMs.toDouble() / median)
     }
 }
 
-internal data class ScreenWakePerformanceContext(
-    val wakeAgeMs: Long,
-    val screenOffDurationMs: Long?,
-    val idleConnectionsCleared: Int,
-)
+internal data class ScreenWakePerformanceContext(val wakeAgeMs: Long, val screenOffDurationMs: Long?, val idleConnectionsCleared: Int)
 
-private data class ScreenWakePerformanceState(
-    val wakeAtElapsedMs: Long,
-    val screenOffDurationMs: Long?,
-    val idleConnectionsCleared: Int,
-    val firstNetworkRequestPending: Boolean = true,
-)
-
-/** Stable keys keep unlike workloads out of the same baseline without storing user content. */
 internal object RuntimePerformanceKeyPolicy {
-    fun bitmap(operation: String, width: Int, height: Int): String {
-        val pixels = width.toLong().coerceAtLeast(0L) * height.toLong().coerceAtLeast(0L)
-        return "$operation/pixels-2^${magnitudeBucket(pixels)}"
-    }
-
-    fun text(operation: String, itemCount: Int, characterCount: Int): String =
-        "$operation/items-2^${magnitudeBucket(itemCount.toLong())}/chars-2^${magnitudeBucket(characterCount.toLong())}"
-
-    private fun magnitudeBucket(value: Long): Int = when {
-        value <= 0L -> 0
-        else -> 63 - java.lang.Long.numberOfLeadingZeros(value)
-    }
+    private fun exponent(n: Long) = 63 - n.coerceAtLeast(1).countLeadingZeroBits()
+    fun bitmap(operation: String, width: Int, height: Int) =
+        "$operation/pixels-2^${exponent(width.coerceAtLeast(0).toLong() * height.coerceAtLeast(0))}"
+    fun text(operation: String, itemCount: Int, characterCount: Int) =
+        "$operation/items-2^${exponent(itemCount.toLong())}/chars-2^${exponent(characterCount.toLong())}"
 }
 
-/**
- * In-memory runtime diagnostics. It never records OCR text, request bodies, URL paths, or secrets.
- * Baselines intentionally reset with the process because comparisons across app versions and
- * device thermal states are less useful than recent same-session behavior.
- */
 @Singleton
-class RuntimePerformanceDiagnostics @Inject constructor(
-    private val logRepository: LogRepository,
-) {
+class RuntimePerformanceDiagnostics @Inject constructor(private val logRepository: LogRepository) {
+    private data class Workload(val durations: ArrayDeque<Long> = ArrayDeque(), var lastWarning: Long? = null)
+    private data class Wake(val at: Long, val offMs: Long?, val cleared: Int, var claimed: Boolean = false)
     private val lock = Any()
-    private val samples = mutableMapOf<String, ArrayDeque<Long>>()
-    private val lastWarningAtMs = mutableMapOf<String, Long>()
-    private var wakeState: ScreenWakePerformanceState? = null
-    private var resourceSampler = RuntimeResourceSampler()
-    private val _performanceSnapshot = MutableStateFlow(RuntimePerformanceSnapshot())
-    private var performanceOverlayEnabled = false
+    private val histories = LinkedHashMap<Pair<RuntimePerformanceStage, String>, Workload>(32, 0.75f, true)
+    private val published = MutableStateFlow(RuntimePerformanceSnapshot())
+    internal val performanceSnapshot = published.asStateFlow()
+    private var sampler = RuntimeResourceSampler()
+    private var enabled = false
+    private var wake: Wake? = null
 
-    internal val performanceSnapshot: StateFlow<RuntimePerformanceSnapshot> =
-        _performanceSnapshot.asStateFlow()
-
-    internal constructor(
-        logRepository: LogRepository,
-        resourceSampler: RuntimeResourceSampler,
-    ) : this(logRepository) {
-        this.resourceSampler = resourceSampler
+    internal constructor(logRepository: LogRepository, resourceSampler: RuntimeResourceSampler) : this(logRepository) {
+        sampler = resourceSampler
     }
 
-    fun setPerformanceOverlayEnabled(enabled: Boolean) {
-        val next = synchronized(lock) {
-            if (performanceOverlayEnabled == enabled) return
-            performanceOverlayEnabled = enabled
-            resourceSampler.reset()
-            if (!enabled) RuntimePerformanceSnapshot() else {
-                val resource = resourceSampler.sample()
-                _performanceSnapshot.value.copy(
-                    memoryMb = resource.memoryMb,
-                    cpuCoreUsage = resource.cpuCoreUsage,
-                )
-            }
+    fun setPerformanceOverlayEnabled(enabled: Boolean) = synchronized(lock) {
+        if (this.enabled == enabled) return@synchronized
+        this.enabled = enabled
+        sampler.reset()
+        published.value = if (enabled) sampled(published.value) else RuntimePerformanceSnapshot()
+    }
+
+    fun isPerformanceOverlayEnabled() = synchronized(lock) { enabled }
+
+    private fun sampled(snapshot: RuntimePerformanceSnapshot): RuntimePerformanceSnapshot {
+        val resource = sampler.sample()
+        return snapshot.copy(memoryMb = resource.memoryMb, cpuCoreUsage = resource.cpuCoreUsage)
+    }
+
+    fun beginTranslation() = synchronized(lock) {
+        if (enabled) {
+            val previous = published.value
+            published.value = RuntimePerformanceSnapshot(ocrElapsedMs = previous.ocrElapsedMs,
+                memoryMb = previous.memoryMb, cpuCoreUsage = previous.cpuCoreUsage)
         }
-        _performanceSnapshot.value = next
     }
 
-    fun isPerformanceOverlayEnabled(): Boolean = synchronized(lock) {
-        performanceOverlayEnabled
-    }
-
-    /** Clears request-specific values while preserving the most recent OCR and resource sample. */
-    fun beginTranslation() {
-        val next = synchronized(lock) {
-            if (!performanceOverlayEnabled) return
-            _performanceSnapshot.value.copy(
-                translationElapsedMs = null,
-                translationInferenceTotalMs = null,
-                translationInitMs = null,
-                translationPrefillMs = null,
-                translationDecodeMs = null,
-                translationInputTokens = null,
-                translationOutputTokens = null,
-                translationPrefillTokensPerSecond = null,
-                translationDecodeTokensPerSecond = null,
-            )
+    fun recordLlmInference(firstTokenMs: Long?, totalMs: Long, inputTokens: Int?, outputTokens: Int?,
+                           reportedTokensPerSecond: Double? = null, initMs: Double? = null) {
+        synchronized(lock) {
+            if (enabled) record(RuntimeLlmInferenceMetricsPolicy.resolve(initMs, firstTokenMs, totalMs,
+                inputTokens, outputTokens, reportedTokensPerSecond))
         }
-        _performanceSnapshot.value = next
     }
 
-    /** Records only real provider/native token metrics; null fields stay visibly unavailable. */
-    fun recordLlmInference(
-        firstTokenMs: Long?,
-        totalMs: Long,
-        inputTokens: Int?,
-        outputTokens: Int?,
-        reportedTokensPerSecond: Double? = null,
-        initMs: Double? = null,
-    ) {
-        recordResolvedLlmMetrics(
-            RuntimeLlmInferenceMetricsPolicy.resolve(
-                initMs = initMs,
-                firstTokenMs = firstTokenMs,
-                totalMs = totalMs,
-                inputTokens = inputTokens,
-                outputTokens = outputTokens,
-                reportedTokensPerSecond = reportedTokensPerSecond,
-            )
-        )
-    }
-
-    /** Records native phase timings when the runtime exposes the phase boundaries directly. */
-    fun recordLlmInferencePhases(
-        initMs: Double,
-        prefillMs: Double,
-        decodeMs: Double,
-        totalMs: Double,
-        inputTokens: Int,
-        outputTokens: Int,
-    ) {
-        val safeInit = initMs.takeIf { it.isFinite() && it >= 0.0 }
-        val safePrefill = prefillMs.takeIf { it.isFinite() && it >= 0.0 }
-        val safeDecode = decodeMs.takeIf { it.isFinite() && it >= 0.0 }
-        val safeTotal = totalMs.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-        val safeInput = inputTokens.takeIf { it >= 0 }
-        val safeOutput = outputTokens.takeIf { it >= 0 }
-        recordResolvedLlmMetrics(
-            RuntimeLlmInferenceMetrics(
-                initMs = safeInit,
-                prefillMs = safePrefill,
-                decodeMs = safeDecode,
-                totalMs = safeTotal,
-                inputTokens = safeInput,
-                outputTokens = safeOutput,
-                prefillTokensPerSecond = if (safePrefill != null && safePrefill > 0.0 && safeInput != null) {
-                    safeInput * 1_000.0 / safePrefill
-                } else {
-                    null
-                },
-                decodeTokensPerSecond = if (safeDecode != null && safeDecode > 0.0 && safeOutput != null) {
-                    safeOutput * 1_000.0 / safeDecode
-                } else {
-                    null
-                },
-            )
-        )
-    }
-
-    private fun recordResolvedLlmMetrics(metrics: RuntimeLlmInferenceMetrics) {
-        val next = synchronized(lock) {
-            if (!performanceOverlayEnabled) return
-            val resource = resourceSampler.sample()
-            _performanceSnapshot.value.copy(
-                translationInferenceTotalMs = metrics.totalMs,
-                translationInitMs = metrics.initMs,
-                translationPrefillMs = metrics.prefillMs,
-                translationDecodeMs = metrics.decodeMs,
-                translationInputTokens = metrics.inputTokens,
-                translationOutputTokens = metrics.outputTokens,
-                translationPrefillTokensPerSecond = metrics.prefillTokensPerSecond,
-                translationDecodeTokensPerSecond = metrics.decodeTokensPerSecond,
-                memoryMb = resource.memoryMb,
-                cpuCoreUsage = resource.cpuCoreUsage,
-            )
+    fun recordLlmInferencePhases(initMs: Double, prefillMs: Double, decodeMs: Double, totalMs: Double, inputTokens: Int, outputTokens: Int) {
+        synchronized(lock) {
+            if (!enabled) return
+            val prefill = prefillMs.measurement()
+            val decode = decodeMs.measurement()
+            val input = inputTokens.count()
+            val output = outputTokens.count()
+            record(RuntimeLlmInferenceMetrics(initMs.measurement(), prefill, decode, totalMs.measurement() ?: 0.0,
+                input, output, rate(input, prefill), rate(output, decode)))
         }
-        _performanceSnapshot.value = next
     }
 
-    internal fun onScreenOff() = synchronized(lock) {
-        wakeState = null
+    private fun record(metrics: RuntimeLlmInferenceMetrics) {
+        published.value = sampled(published.value.copy(translationInferenceTotalMs = metrics.totalMs,
+            translationInitMs = metrics.initMs, translationPrefillMs = metrics.prefillMs, translationDecodeMs = metrics.decodeMs,
+            translationInputTokens = metrics.inputTokens, translationOutputTokens = metrics.outputTokens,
+            translationPrefillTokensPerSecond = metrics.prefillTokensPerSecond, translationDecodeTokensPerSecond = metrics.decodeTokensPerSecond))
     }
 
-    internal fun onScreenWake(
-        screenOffDurationMs: Long?,
-        idleConnectionsCleared: Int,
-        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
-    ) = synchronized(lock) {
-        wakeState = ScreenWakePerformanceState(
-            wakeAtElapsedMs = nowElapsedMs,
-            screenOffDurationMs = screenOffDurationMs,
-            idleConnectionsCleared = idleConnectionsCleared.coerceAtLeast(0),
-        )
+    internal fun resetWakeContext() = synchronized(lock) { wake = null }
+    internal fun onScreenOff() = resetWakeContext()
+    internal fun onScreenWake(screenOffDurationMs: Long?, idleConnectionsCleared: Int, nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+        synchronized(lock) { wake = Wake(nowElapsedMs, screenOffDurationMs, idleConnectionsCleared.coerceAtLeast(0)) }
     }
 
-    internal fun resetWakeContext() = synchronized(lock) {
-        wakeState = null
-    }
-
-    internal fun currentWakeContext(
-        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
-    ): ScreenWakePerformanceContext? = synchronized(lock) {
-        wakeContextLocked(nowElapsedMs)
-    }
-
-    internal fun claimFirstNetworkRequestAfterWake(
-        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
-    ): ScreenWakePerformanceContext? = synchronized(lock) {
-        val state = wakeState ?: return@synchronized null
-        val context = wakeContextLocked(nowElapsedMs) ?: return@synchronized null
-        if (!state.firstNetworkRequestPending) return@synchronized null
-        wakeState = state.copy(firstNetworkRequestPending = false)
-        context
-    }
-
-    internal fun observe(
-        stage: RuntimePerformanceStage,
-        operationKey: String,
-        elapsedMs: Long,
-        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
-    ) {
-        if (elapsedMs < 0L) return
-        var performanceUpdate: RuntimePerformanceSnapshot? = null
-        val warning = synchronized(lock) {
-            if (
-                performanceOverlayEnabled &&
-                (stage == RuntimePerformanceStage.OCR || stage == RuntimePerformanceStage.TRANSLATION)
-            ) {
-                val resource = resourceSampler.sample()
-                performanceUpdate = _performanceSnapshot.value.copy(
-                    ocrElapsedMs = if (stage == RuntimePerformanceStage.OCR) {
-                        elapsedMs
-                    } else {
-                        _performanceSnapshot.value.ocrElapsedMs
-                    },
-                    translationElapsedMs = if (stage == RuntimePerformanceStage.TRANSLATION) {
-                        elapsedMs
-                    } else {
-                        _performanceSnapshot.value.translationElapsedMs
-                    },
-                    memoryMb = resource.memoryMb,
-                    cpuCoreUsage = resource.cpuCoreUsage,
-                )
-            }
-            val key = "${stage.name}:$operationKey"
-            val series = samples.getOrPut(key) { ArrayDeque() }
-            val decision = RuntimePerformanceAnomalyPolicy.evaluate(
-                recentSamplesMs = series.toList(),
-                elapsedMs = elapsedMs,
-                minimumSlowdownMs = stage.minimumSlowdownMs,
-            )
-            series.addLast(elapsedMs)
-            while (series.size > RuntimePerformanceAnomalyPolicy.MAX_BASELINE_SAMPLES) {
-                series.removeFirst()
-            }
-            if (!decision.anomalous) return@synchronized null
-            val lastWarning = lastWarningAtMs[key]
-            if (lastWarning != null && nowElapsedMs - lastWarning in 0 until WARNING_COOLDOWN_MS) {
-                return@synchronized null
-            }
-            lastWarningAtMs[key] = nowElapsedMs
-            val wake = wakeContextLocked(nowElapsedMs)
-            buildString {
-                append("性能异常 ")
-                append(stage.displayName)
-                append("本次 ")
-                append(elapsedMs)
-                append("ms，近期中位数 ")
-                append(decision.baselineMs)
-                append("ms")
-                decision.ratio?.let {
-                    append("（")
-                    append(String.format(Locale.US, "%.1f", it))
-                    append(" 倍）")
-                }
-                append(" ")
-                append(operationKey)
-                wake?.let {
-                    append(" 亮屏后 ")
-                    append(it.wakeAgeMs)
-                    append("ms")
-                    it.screenOffDurationMs?.let { duration ->
-                        append("（熄屏 ")
-                        append(duration)
-                        append("ms）")
-                    }
-                }
-            }
-        }
-        performanceUpdate?.let { _performanceSnapshot.value = it }
-        warning?.let { logRepository.warn(stage.category, it, elapsedMs = elapsedMs) }
-    }
-
-    private fun wakeContextLocked(nowElapsedMs: Long): ScreenWakePerformanceContext? {
-        val state = wakeState ?: return null
-        val age = (nowElapsedMs - state.wakeAtElapsedMs).coerceAtLeast(0L)
-        if (age > WAKE_CORRELATION_WINDOW_MS) {
-            wakeState = null
+    private fun wakeContext(now: Long): ScreenWakePerformanceContext? {
+        val event = wake ?: return null
+        val age = (now - event.at).coerceAtLeast(0)
+        if (age > 60_000) {
+            wake = null
             return null
         }
-        return ScreenWakePerformanceContext(
-            wakeAgeMs = age,
-            screenOffDurationMs = state.screenOffDurationMs,
-            idleConnectionsCleared = state.idleConnectionsCleared,
-        )
+        return ScreenWakePerformanceContext(age, event.offMs, event.cleared)
     }
 
-    private companion object {
-        const val WAKE_CORRELATION_WINDOW_MS = 60_000L
-        const val WARNING_COOLDOWN_MS = 60_000L
+    internal fun currentWakeContext(nowElapsedMs: Long = SystemClock.elapsedRealtime()) = synchronized(lock) { wakeContext(nowElapsedMs) }
+    internal fun claimFirstNetworkRequestAfterWake(nowElapsedMs: Long = SystemClock.elapsedRealtime()) = synchronized(lock) {
+        val context = wakeContext(nowElapsedMs)
+        val event = wake
+        if (context == null || event == null || event.claimed) null else {
+            event.claimed = true
+            context
+        }
+    }
+
+    internal fun observe(stage: RuntimePerformanceStage, operationKey: String, elapsedMs: Long,
+                         nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+        if (elapsedMs < 0) return
+        val message = synchronized(lock) {
+            if (enabled && stage != RuntimePerformanceStage.CAPTURE) {
+                val previous = published.value
+                val timed = if (stage == RuntimePerformanceStage.OCR) previous.copy(ocrElapsedMs = elapsedMs)
+                    else previous.copy(translationElapsedMs = elapsedMs)
+                published.value = sampled(timed)
+            }
+            val history = histories.getOrPut(stage to operationKey) { Workload() }
+            if (histories.size > 256) {
+                val oldest = histories.entries.iterator()
+                oldest.next()
+                oldest.remove()
+            }
+            val verdict = RuntimePerformanceAnomalyPolicy.evaluate(history.durations, elapsedMs, stage.minimumSlowdownMs)
+            if (history.durations.size >= RuntimePerformanceAnomalyPolicy.MAX_BASELINE_SAMPLES) history.durations.removeFirst()
+            history.durations.addLast(elapsedMs)
+            if (!verdict.anomalous || history.lastWarning?.let { nowElapsedMs - it in 0L until 60_000L } == true) return@synchronized null
+            history.lastWarning = nowElapsedMs
+            buildString {
+                append("性能异常 ${stage.displayName}本次 ${elapsedMs}ms，近期中位数 ${verdict.baselineMs}ms")
+                verdict.ratio?.let { append(String.format(Locale.US, "（%.1f 倍）", it)) }
+                append(" $operationKey")
+                wakeContext(nowElapsedMs)?.let {
+                    append(" 亮屏后 ${it.wakeAgeMs}ms")
+                    it.screenOffDurationMs?.let { duration -> append("（熄屏 ${duration}ms）") }
+                }
+            }
+        }
+        if (message != null) logRepository.warn(stage.category, message, elapsedMs = elapsedMs)
     }
 }

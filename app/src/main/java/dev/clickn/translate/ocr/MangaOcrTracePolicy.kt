@@ -1,31 +1,20 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-internal enum class MangaOcrTraceStage(
-    val label: String,
-    val requiresBubbleIndex: Boolean,
-) {
+internal enum class MangaOcrTraceStage(val label: String, val requiresBubbleIndex: Boolean) {
     RUN("run", false),
     DETECT("detect", false),
     CLUSTER("cluster", false),
     BUBBLE("bubble", true),
     ENCODER("encoder", true),
-    DECODER("decoder", true),
+    DECODER("decoder", true);
+
+    internal val sectionPrefix = "MangaOCR/" + label
 }
 
 internal object MangaOcrTracePolicy {
-    private const val PREFIX = "MangaOCR/"
-
-    fun sectionName(
-        stage: MangaOcrTraceStage,
-        bubbleIndex: Int? = null,
-    ): String {
-        val safeIndex = bubbleIndex?.coerceAtLeast(0)
-        val suffix = if (stage.requiresBubbleIndex) {
-            "[${safeIndex ?: 0}]"
-        } else {
-            ""
-        }
-        return "$PREFIX${stage.label}$suffix"
+    fun sectionName(stage: MangaOcrTraceStage, bubbleIndex: Int? = null): String {
+        if (!stage.requiresBubbleIndex) return stage.sectionPrefix
+        val index = (bubbleIndex ?: 0).coerceAtLeast(0)
+        return stage.sectionPrefix + "[" + index + "]"
     }
 }

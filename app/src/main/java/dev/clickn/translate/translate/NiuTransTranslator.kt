@@ -1,13 +1,13 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
-import dev.clickn.translate.BuildConfig
 import dev.clickn.translate.data.NiuTransMode
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.withApiTimeout
 import java.security.MessageDigest
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -15,106 +15,96 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.job
-import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import timber.log.Timber
+import okhttp3.RequestBody
+import okio.BufferedSink
+import okhttp3.Response
 
 internal object NiuTransAuthPolicy {
     fun authString(apiKey: String, parameters: Map<String, String>): String {
-        val entries = buildMap {
-            parameters.forEach { (key, value) ->
-                if (key != "authStr" && value.isNotEmpty()) put(key, value)
-            }
-            put("apikey", apiKey)
+        val fields = parameters.filter { (name, value) -> name != "authStr" && value.isNotEmpty() }.toSortedMap()
+        fields["apikey"] = apiKey
+        val signed = fields.entries.joinToString("&") { it.key + "=" + it.value }
+        return MessageDigest.getInstance("MD5").digest(signed.toByteArray(Charsets.UTF_8)).joinToString("") {
+            (it.toInt() and 255).toString(16).padStart(2, '0')
         }
-        val plain = entries.toSortedMap().entries.joinToString("&") { (key, value) -> "$key=$value" }
-        return MessageDigest.getInstance("MD5")
-            .digest(plain.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
     }
 }
 
 internal object NiuTransBatchPolicy {
     const val MAX_ITEMS = 50
-    const val MAX_CHARACTERS = 5_000
-
+    const val MAX_CHARACTERS = 5000
     data class Entry(val index: Int, val text: String)
     data class Plan(val chunks: List<List<Entry>>, val rejectedIndexes: Set<Int>)
 
-    fun accepts(text: String): Boolean = text.codePointCount() <= MAX_CHARACTERS
+    fun accepts(text: String): Boolean = text.codePointCount(0, text.length) <= MAX_CHARACTERS
 
     fun plan(entries: List<Entry>): Plan {
-        val chunks = mutableListOf<List<Entry>>()
+        val groups = mutableListOf<List<Entry>>()
         val rejected = linkedSetOf<Int>()
         var current = mutableListOf<Entry>()
-        var currentCharacters = 0
-
-        fun flush() {
-            if (current.isNotEmpty()) chunks += current.toList()
-            current = mutableListOf()
-            currentCharacters = 0
-        }
-
-        entries.forEach { entry ->
-            val characters = entry.text.codePointCount()
-            if (!accepts(entry.text)) {
-                rejected += entry.index
-                return@forEach
+        var characters = 0
+        for (entry in entries) {
+            val length = entry.text.codePointCount(0, entry.text.length)
+            if (length > MAX_CHARACTERS) {
+                rejected.add(entry.index)
+                continue
             }
-            if (current.size >= MAX_ITEMS || currentCharacters + characters > MAX_CHARACTERS) {
-                flush()
+            if (current.size == MAX_ITEMS || characters + length > MAX_CHARACTERS) {
+                groups.add(current)
+                current = mutableListOf()
+                characters = 0
             }
-            current += entry
-            currentCharacters += characters
+            current.add(entry)
+            characters += length
         }
-        flush()
-        return Plan(chunks = chunks, rejectedIndexes = rejected)
+        if (current.isNotEmpty()) groups.add(current)
+        return Plan(groups, rejected)
     }
-
-    private fun String.codePointCount(): Int = codePointCount(0, length)
 }
 
 internal object NiuTransExecutionPolicy {
     fun prefersBatch(mode: NiuTransMode): Boolean = mode == NiuTransMode.FLASH
-
     fun canUseNativeBatch(mode: NiuTransMode, sourceLanguage: String): Boolean =
-        mode == NiuTransMode.FLASH && sourceLanguage != "auto"
+        prefersBatch(mode) && !sourceLanguage.equals("auto", ignoreCase = true)
 }
+
+private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+private fun niuFailure(code: String?, message: String?): TranslationException =
+    TranslationException("NiuTrans " + (code ?: "error") + ": " + NiuTransDiagnosticPolicy.sanitize(message ?: "Unknown error"))
+
+private fun JsonObject.checkStatus() {
+    for ((codeName, detail) in listOf("errorCode" to "errorMsg", "resultCode" to "resultMsg")) {
+        val code = string(codeName)
+        if (code != null && code != "200") throw niuFailure(code, string(detail) ?: string("message"))
+    }
+}
+private fun JsonObject.translation(): String = string("tgtText")?.trim()?.takeIf(String::isNotEmpty)
+    ?: throw TranslationException("NiuTrans returned an empty translation")
 
 internal object NiuTransBatchResponsePolicy {
     fun parse(body: JsonObject, expectedSources: List<String>): List<String?> {
-        val items = body["tgtList"] as? JsonArray
-            ?: throw TranslationException("NiuTrans batch response is missing tgtList")
-        if (items.size != expectedSources.size) {
-            throw TranslationException(
-                "NiuTrans batch result count mismatch: expected=${expectedSources.size}, actual=${items.size}",
-            )
-        }
+        val items = body["tgtList"] as? JsonArray ?: throw TranslationException("NiuTrans batch response is missing tgtList")
+        if (items.size != expectedSources.size) throw TranslationException(
+            "NiuTrans batch result count mismatch: expected=" + expectedSources.size + ", actual=" + items.size)
         return items.mapIndexed { index, element ->
-            val item = element as? JsonObject
-                ?: throw TranslationException("Invalid NiuTrans batch result format: index=$index")
-            fun value(key: String): String? = (item[key] as? JsonPrimitive)?.contentOrNull
-            val returnedSource = value("srcText")
-            if (returnedSource != null && returnedSource != expectedSources[index]) {
-                throw TranslationException("NiuTrans batch result order mismatch: index=$index")
-            }
-            val errorCode = value("errorCode")
-            if (!errorCode.isNullOrBlank() && errorCode != "200") null
-            else value("tgtText")?.trim()?.takeIf(String::isNotEmpty)
+            val item = element as? JsonObject ?: throw TranslationException("Invalid NiuTrans batch result format: index=$index")
+            val source = item.string("srcText")
+            if (source != null && source != expectedSources[index]) throw TranslationException("NiuTrans batch result order mismatch: index=$index")
+            val code = item.string("errorCode")
+            if (code != null && code != "200") null else item.string("tgtText")?.trim()?.takeIf(String::isNotEmpty)
         }
     }
 }
@@ -126,121 +116,78 @@ internal sealed interface NiuTransSseUpdate {
     data class Error(val code: String?, val message: String) : NiuTransSseUpdate
 }
 
+private fun niuObject(raw: String, json: Json, kind: String): JsonObject {
+    val result = try { json.parseToJsonElement(raw) as? JsonObject } catch (_: IllegalArgumentException) { null }
+    return result ?: throw TranslationException("NiuTrans $kind could not be parsed: " + NiuTransDiagnosticPolicy.sanitize(raw))
+}
+
+private fun requireCompleteReason(reason: String?) {
+    when (reason?.trim()?.lowercase(Locale.ROOT)) {
+        "length", "max_tokens", "content_filter", "refusal", "error" -> throw TranslationException("NiuTrans translation incomplete ($reason)")
+    }
+}
+
 internal object NiuTransSsePolicy {
     fun parse(data: String, json: Json): NiuTransSseUpdate {
-        val body = runCatching { json.parseToJsonElement(data).jsonObject }
-            .getOrElse { throw TranslationException("NiuTrans stream response could not be parsed: ${data.take(200)}", it) }
-        fun value(key: String): String? = (body[key] as? JsonPrimitive)?.contentOrNull
-        return when (value("type")) {
+        val event = niuObject(data, json, "stream response")
+        return when (event.string("type")) {
             "start" -> NiuTransSseUpdate.Start
-            "delta" -> NiuTransSseUpdate.Delta(
-                sequence = value("seq")?.toLongOrNull(),
-                text = value("delta").orEmpty(),
-            )
-            "done" -> NiuTransSseUpdate.Done(
-                result = value("result").orEmpty(),
-                finishReason = value("finishReason"),
-            )
-            "error" -> NiuTransSseUpdate.Error(
-                code = value("errorCode"),
-                message = value("message") ?: "Unknown error",
-            )
-            else -> throw TranslationException("Unknown NiuTrans stream event: ${data.take(200)}")
+            "delta" -> NiuTransSseUpdate.Delta(event.string("seq")?.toLongOrNull(), event.string("delta").orEmpty())
+            "done" -> NiuTransSseUpdate.Done(event.string("result").orEmpty(), event.string("finishReason"))
+            "error" -> NiuTransSseUpdate.Error(event.string("errorCode"), event.string("message") ?: "Unknown error")
+            else -> throw TranslationException("Unknown NiuTrans stream event: " + NiuTransDiagnosticPolicy.sanitize(data))
         }
     }
 }
 
-/**
- * NiuTrans Pro limits the default account to one request per second. The cooldown starts when a
- * request leaves the gate so connection setup differences cannot make two requests arrive inside
- * the same server-side QPS window. Keep this next to the HTTP call so every caller shares it.
- */
 internal class NiuTransProRequestGate(
     private val cooldownAfterCompletionMs: Long = DEFAULT_COOLDOWN_AFTER_COMPLETION_MS,
-    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val waitMs: suspend (Long) -> Unit = { delay(it) },
 ) {
-    private val semaphore = Semaphore(permits = 1)
-    private var lastCompletionMs: Long? = null
+    private val serial = Mutex()
+    private var lastCompletion: Long? = null
 
-    suspend fun <T> run(block: suspend () -> T): T {
-        semaphore.acquire()
-        return try {
-            awaitCooldown()
+    suspend fun <T> run(block: suspend () -> T): T = serial.withLock {
+        lastCompletion?.let { last ->
+            val wait = cooldownAfterCompletionMs - (nowMs() - last)
+            if (wait > 0L) waitMs(wait)
+        }
+        try {
             block()
         } finally {
-            lastCompletionMs = nowMs()
-            semaphore.release()
+            lastCompletion = nowMs()
         }
     }
 
-    private suspend fun awaitCooldown() {
-        while (true) {
-            val previous = lastCompletionMs ?: return
-            val remaining = cooldownAfterCompletionMs - (nowMs() - previous)
-            if (remaining <= 0L) return
-            waitMs(remaining)
-        }
-    }
-
-    private companion object {
-        const val DEFAULT_COOLDOWN_AFTER_COMPLETION_MS = 1_000L
-    }
+    companion object { const val DEFAULT_COOLDOWN_AFTER_COMPLETION_MS = 1000L }
 }
 
 internal object NiuTransProJsonResponsePolicy {
     fun parse(raw: String, json: Json): String {
-        val body = runCatching { json.parseToJsonElement(raw).jsonObject }
-            .getOrElse {
-                throw TranslationException("NiuTrans response could not be parsed: ${raw.take(MAX_DIAGNOSTIC_LENGTH)}", it)
-            }
-        fun value(key: String): String? = (body[key] as? JsonPrimitive)?.contentOrNull
-
-        val streamType = value("type")
-        if (streamType == "error") {
-            throw TranslationException(
-                "NiuTrans ${value("errorCode") ?: "error"}: " +
-                    (value("message") ?: value("errorMsg") ?: "Unknown error"),
-            )
-        }
-        val errorCode = value("errorCode")
-        if (!errorCode.isNullOrBlank() && errorCode != "200") {
-            throw TranslationException(
-                "NiuTrans $errorCode: ${value("errorMsg") ?: value("message") ?: "Unknown error"}",
-            )
-        }
-        val resultCode = value("resultCode")
-        if (!resultCode.isNullOrBlank() && resultCode != "200") {
-            throw TranslationException(
-                "NiuTrans $resultCode: ${value("resultMsg") ?: value("message") ?: "Request failed"}",
-            )
-        }
-
-        return when (streamType) {
-            "done" -> value("result")
-            else -> value("tgtText")
-        }?.trim()?.takeIf(String::isNotEmpty)
+        val obj = niuObject(raw, json, "response")
+        if (obj.string("type") == "error") throw niuFailure(obj.string("errorCode"), obj.string("message") ?: obj.string("errorMsg"))
+        obj.checkStatus()
+        requireCompleteReason(obj.string("finishReason"))
+        if (obj.string("type") == "done") return obj.string("result")?.trim()?.takeIf(String::isNotEmpty)
             ?: throw TranslationException("NiuTrans returned an empty translation")
+        return obj.translation()
     }
 
-    fun isJsonContentType(contentType: String?): Boolean =
-        contentType?.substringBefore(';')?.trim()?.endsWith("/json", ignoreCase = true) == true ||
-            contentType?.substringBefore(';')?.trim()?.endsWith("+json", ignoreCase = true) == true
-
-    private const val MAX_DIAGNOSTIC_LENGTH = 200
+    fun isJsonContentType(contentType: String?): Boolean {
+        val media = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return media == "application/json" || media.endsWith("+json")
+    }
 }
 
 internal object NiuTransDiagnosticPolicy {
-    private val sensitiveJsonValue = Regex(
-        pattern = "(?i)(\\\"(?:apikey|authStr|authorization|token)\\\"\\s*:\\s*\\\")[^\\\"]*",
-    )
+    private const val names = "apikey|api_key|authstr|authorization|token|access_token|secret"
+    private val jsonField = Regex("""("(?i:$names)"\s*:\s*)"(?:\\.|[^"\\])*("|$)""")
+    private val parameter = Regex("""(?i)(\b(?:$names)\s*=\s*)[^&\s]+""")
 
-    fun sanitize(raw: String): String = raw
-        .replace(sensitiveJsonValue, "$1***")
-        .replace(Regex("[\\r\\n]+"), " ")
-        .take(MAX_LENGTH)
-
-    private const val MAX_LENGTH = 500
+    fun sanitize(raw: String): String = parameter.replace(jsonField.replace(raw) { it.groupValues[1] + "\"***\"" }) {
+        it.groupValues[1] + "***"
+    }.replace('\r', ' ').replace('\n', ' ').take(500)
 }
 
 internal sealed interface NiuTransStreamEndResolution {
@@ -250,511 +197,264 @@ internal sealed interface NiuTransStreamEndResolution {
 }
 
 internal object NiuTransStreamEndPolicy {
-    fun resolve(
-        completed: Boolean,
-        eventCount: Int,
-        deltaCount: Int,
-        nonSseBody: String,
-    ): NiuTransStreamEndResolution = when {
+    fun resolve(completed: Boolean, eventCount: Int, deltaCount: Int, nonSseBody: String): NiuTransStreamEndResolution = when {
         completed -> NiuTransStreamEndResolution.Complete
-        eventCount == 0 && nonSseBody.isNotBlank() ->
-            NiuTransStreamEndResolution.JsonFallback(nonSseBody)
-        else -> NiuTransStreamEndResolution.Incomplete(
-            "NiuTrans stream ended unexpectedly (events=$eventCount, deltas=$deltaCount)",
-        )
+        eventCount == 0 && nonSseBody.isNotBlank() -> NiuTransStreamEndResolution.JsonFallback(nonSseBody)
+        else -> NiuTransStreamEndResolution.Incomplete("NiuTrans stream ended unexpectedly (events=$eventCount, deltas=$deltaCount)")
     }
 }
 
-/** Official NiuTrans v2 text translation integration. */
 @Singleton
 class NiuTransTranslator @Inject constructor(
     private val client: OkHttpClient,
     private val json: Json,
     private val cache: TranslationCache,
 ) : Translator {
-    private val proRequestGate = NiuTransProRequestGate()
+    private val pro = NiuTransProRequestGate()
 
-    fun prefersBatch(settings: Settings): Boolean =
-        NiuTransExecutionPolicy.prefersBatch(settings.niuTransMode)
+    fun prefersBatch(settings: Settings): Boolean = NiuTransExecutionPolicy.prefersBatch(settings.niuTransMode)
 
-    override suspend fun translate(source: String, settings: Settings): String? {
-        val text = source.trim()
-        if (text.isEmpty()) return null
-        requireTextLength(text)
-        val from = requireSource(settings)
-        val to = requireTarget(settings)
-        val cacheKey = cacheKey(text, settings, to)
-        cache.get(cacheKey, settings)?.let { return it }
-
-        val translated = when (settings.niuTransMode) {
-            NiuTransMode.FLASH -> translateFlash(text, from, to, settings)
-            NiuTransMode.PRO -> translatePro(text, from, to, settings, stream = false)
-        }
-        cache.put(cacheKey, translated, settings)
-        return translated
+    private data class Profile(
+        val mode: NiuTransMode, val key: String, val app: String, val from: String, val to: String,
+        val terms: String, val memory: String, val timeoutSeconds: Int,
+    ) {
+        val namespace = remoteTranslationModelFingerprint("NiuTrans-" + mode, ROOT, key, if (mode == NiuTransMode.FLASH) app else "")
+        val context = JsonArray(listOf(from, terms, memory).map(::JsonPrimitive)).toString()
     }
 
-    override fun translateStream(source: String, settings: Settings): Flow<String> {
-        if (settings.niuTransMode != NiuTransMode.PRO) {
-            return flow {
-                translate(source, settings)?.let { emit(it) }
-            }.flowOn(Dispatchers.IO)
+    private fun profile(settings: Settings): Profile {
+        val mode = settings.niuTransMode
+        val key = settings.niuTransApiKey.trim()
+        if (key.isEmpty()) throw TranslationException("NiuTrans API key is missing")
+        val app = settings.niuTransAppId.trim()
+        if (mode == NiuTransMode.FLASH && app.isEmpty()) throw TranslationException("NiuTrans Flash requires an App ID")
+        fun unsupported(raw: String, role: String): Nothing {
+            val tag = raw.trim().replace('_', '-')
+            val label = Locale.forLanguageTag(tag).displayLanguage.ifBlank { tag }
+            throw TranslationException("NiuTrans does not support the $role language: $label")
         }
-        return flow {
-            val text = source.trim()
-            if (text.isEmpty()) return@flow
-            requireTextLength(text)
-            validateCredentials(settings)
-            val from = requireSource(settings)
-            val to = requireTarget(settings)
-            val cacheKey = cacheKey(text, settings, to)
-            cache.get(cacheKey, settings)?.let {
-                emit(it)
-                return@flow
+        return Profile(mode, key, app, NiuTransLanguageCatalog.mapSource(settings.sourceLang, mode) ?: unsupported(settings.sourceLang, "source"),
+            NiuTransLanguageCatalog.mapTarget(settings.targetLang, mode) ?: unsupported(settings.targetLang, "target"),
+            settings.niuTransTermLibraryId.trim(), settings.niuTransMemoryLibraryId.trim(), settings.apiTimeoutSeconds)
+    }
+
+    private fun key(text: String, profile: Profile) = cache.key(text, profile.namespace, profile.to, profile.context)
+
+    override suspend fun translate(source: String, settings: Settings): String? = withContext(Dispatchers.IO) {
+        val text = source.trim()
+        if (text.isEmpty()) return@withContext null
+        checkSize(text)
+        val profile = profile(settings)
+        val key = key(text, profile)
+        cache.get(key, settings)?.let { return@withContext it }
+        val out = single(text, profile)
+        currentCoroutineContext().ensureActive()
+        cache.put(key, out, settings)
+        out
+    }
+
+    private suspend fun single(text: String, profile: Profile): String {
+        val request = request(profile, listOf(text))
+        suspend fun execute(): String {
+            val body = exchange(profile, request) { it.body?.string().orEmpty() }
+            val parsed = niuObject(body, json, "response")
+            parsed.checkStatus()
+            requireCompleteReason(parsed.string("finishReason"))
+            return parsed.translation()
+        }
+        return if (profile.mode == NiuTransMode.PRO) pro.run { execute() } else execute()
+    }
+
+    override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
+        val text = source.trim()
+        if (text.isEmpty()) return@flow
+        if (settings.niuTransMode == NiuTransMode.FLASH) {
+            translate(text, settings)?.let { emit(it) }
+            return@flow
+        }
+        checkSize(text)
+        val profile = profile(settings)
+        val key = key(text, profile)
+        cache.get(key, settings)?.let { emit(it); return@flow }
+        val result = pro.run {
+            exchange(profile, request(profile, listOf(text), stream = true)) { response ->
+                readStream(response) { emit(it) }
             }
+        }
+        currentCoroutineContext().ensureActive()
+        cache.put(key, result, settings)
+    }.flowOn(Dispatchers.IO)
 
-            proRequestGate.run {
-            val request = Request.Builder()
-                .url(PRO_ENDPOINT)
-                .header("Accept", "text/event-stream")
-                .post(proPayload(text, from, to, settings, stream = true).asRequestBody())
-                .build()
-            val call = client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request)
-            val cancellation = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
-            val startedAt = System.nanoTime()
-            var completionOutcome = "exception"
-            var responseSample = ""
-            var contentType: String? = null
-            var eventCount = 0
-            var deltaCount = 0
-            var keepAliveCount = 0
-            try {
-                call.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val raw = response.body?.string().orEmpty()
-                        responseSample = raw
-                        completionOutcome = "http_${response.code}"
-                        throw TranslationException("NiuTrans HTTP ${response.code}: ${raw.take(200)}")
-                    }
-                    val responseBody = response.body
-                        ?: throw TranslationException("NiuTrans returned an empty response")
-                    contentType = responseBody.contentType()?.toString()
-                    if (NiuTransProJsonResponsePolicy.isJsonContentType(contentType)) {
-                        val raw = responseBody.string()
-                        responseSample = raw
-                        val finalText = NiuTransProJsonResponsePolicy.parse(raw, json)
-                        emit(finalText)
-                        cache.put(cacheKey, finalText, settings)
-                        completionOutcome = "json"
-                        return@use
-                    }
-
-                    val sourceBuffer = responseBody.source()
-                    var eventName: String? = null
-                    val dataLines = mutableListOf<String>()
-                    val nonSseBody = StringBuilder()
-                    val completedSequences = linkedSetOf<Long>()
-                    val accumulated = StringBuilder()
-                    var completed = false
-
-                    suspend fun dispatch() {
-                        if (dataLines.isEmpty()) return
-                        eventCount++
-                        if (eventName == "ping" || eventName == "keepalive") {
-                            keepAliveCount++
-                            dataLines.clear()
-                            return
-                        }
-                        val rawEvent = dataLines.joinToString("\n")
-                        val update = runCatching { NiuTransSsePolicy.parse(rawEvent, json) }
-                            .getOrElse { error ->
-                                completionOutcome = "sse_parse_error"
-                                responseSample = rawEvent
-                                throw error
-                            }
-                        when (update) {
-                            NiuTransSseUpdate.Start -> Unit
-                            is NiuTransSseUpdate.Delta -> {
-                                deltaCount++
-                                if (update.sequence == null || completedSequences.add(update.sequence)) {
-                                    accumulated.append(update.text)
-                                    if (accumulated.isNotEmpty()) emit(accumulated.toString())
-                                }
-                            }
-                            is NiuTransSseUpdate.Done -> {
-                                val finalText = update.result.trim().ifEmpty { accumulated.toString().trim() }
-                                if (finalText.isEmpty()) throw TranslationException("NiuTrans returned an empty translation")
-                                if (finalText != accumulated.toString()) emit(finalText)
-                                cache.put(cacheKey, finalText, settings)
-                                completed = true
-                                completionOutcome = "sse_done"
-                            }
-                            is NiuTransSseUpdate.Error -> {
-                                completionOutcome = "sse_error"
-                                responseSample = dataLines.joinToString("\n")
-                                throw TranslationException(
-                                    "NiuTrans ${update.code ?: "error"}: ${update.message}",
-                                )
-                            }
-                        }
-                        dataLines.clear()
-                    }
-
-                    while (!sourceBuffer.exhausted()) {
-                        currentCoroutineContext().ensureActive()
-                        val line = sourceBuffer.readUtf8Line() ?: break
-                        when {
-                            line.isEmpty() -> {
-                                dispatch()
-                                eventName = null
-                            }
-                            line.startsWith(":") -> keepAliveCount++
-                            line.startsWith("event:") -> eventName = line.substringAfter(':').trim()
-                            line.startsWith("data:") -> dataLines += line.substringAfter(':').trimStart()
-                            else -> if (nonSseBody.length < MAX_FALLBACK_BODY_LENGTH) {
-                                if (nonSseBody.isNotEmpty()) nonSseBody.append('\n')
-                                nonSseBody.append(line.take(MAX_FALLBACK_BODY_LENGTH - nonSseBody.length))
-                            }
-                        }
-                        if (completed) break
-                    }
-                    if (!completed && dataLines.isNotEmpty()) dispatch()
-                    when (val end = NiuTransStreamEndPolicy.resolve(
-                        completed = completed,
-                        eventCount = eventCount,
-                        deltaCount = deltaCount,
-                        nonSseBody = nonSseBody.toString(),
-                    )) {
-                        NiuTransStreamEndResolution.Complete -> Unit
-                        is NiuTransStreamEndResolution.JsonFallback -> {
-                            responseSample = end.raw
-                            val finalText = NiuTransProJsonResponsePolicy.parse(end.raw, json)
-                            emit(finalText)
-                            cache.put(cacheKey, finalText, settings)
-                            completionOutcome = "json_fallback"
-                        }
-                        is NiuTransStreamEndResolution.Incomplete -> {
-                            completionOutcome = "sse_incomplete"
-                            responseSample = nonSseBody.toString()
-                            throw TranslationException(end.message)
-                        }
+    private suspend fun readStream(response: Response, publish: suspend (String) -> Unit): String {
+        val body = response.body ?: throw TranslationException("NiuTrans returned an empty translation")
+        if (NiuTransProJsonResponsePolicy.isJsonContentType(body.contentType()?.toString())) {
+            return NiuTransProJsonResponsePolicy.parse(body.string(), json).also { publish(it) }
+        }
+        val lines = body.source()
+        val sequences = hashSetOf<Long>()
+        val interim = StringBuilder()
+        val other = StringBuilder()
+        var events = 0
+        var deltas = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val line = lines.readUtf8Line() ?: break
+            if (!line.startsWith("data:")) {
+                if (events == 0 && line.isNotBlank() && !line.startsWith(':') && !line.startsWith("event:")) other.appendLine(line)
+                continue
+            }
+            val data = line.substring(5).trim()
+            if (data.isEmpty()) continue
+            events++
+            when (val event = NiuTransSsePolicy.parse(data, json)) {
+                NiuTransSseUpdate.Start -> Unit
+                is NiuTransSseUpdate.Error -> throw niuFailure(event.code, event.message)
+                is NiuTransSseUpdate.Delta -> {
+                    if ((event.sequence == null || sequences.add(event.sequence)) && event.text.isNotEmpty()) {
+                        deltas++
+                        interim.append(event.text)
+                        publish(interim.toString())
                     }
                 }
-            } finally {
-                cancellation.dispose()
-                logProStreamDiagnostic(
-                    outcome = completionOutcome,
-                    contentType = contentType,
-                    eventCount = eventCount,
-                    deltaCount = deltaCount,
-                    keepAliveCount = keepAliveCount,
-                    elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L,
-                    responseSample = responseSample,
-                )
+                is NiuTransSseUpdate.Done -> {
+                    requireCompleteReason(event.finishReason)
+                    val result = event.result.trim().ifEmpty { interim.toString().trim() }
+                    if (result.isEmpty()) throw TranslationException("NiuTrans returned an empty translation")
+                    if (result != interim.toString()) publish(result)
+                    return result
+                }
             }
-            }
-        }.flowOn(Dispatchers.IO)
+        }
+        return when (val end = NiuTransStreamEndPolicy.resolve(false, events, deltas, other.toString())) {
+            is NiuTransStreamEndResolution.JsonFallback -> NiuTransProJsonResponsePolicy.parse(end.raw, json).also { publish(it) }
+            is NiuTransStreamEndResolution.Incomplete -> throw TranslationException(end.message)
+            NiuTransStreamEndResolution.Complete -> interim.toString()
+        }
     }
 
     override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> =
-        translateBatchIncremental(sources, settings) { }
+        translateBatchIncremental(sources, settings) {}
 
     override suspend fun translateBatchIncremental(
         sources: List<String>,
         settings: Settings,
         onUpdate: (BatchTranslationUpdate) -> Unit,
     ): List<String?> {
-        if (sources.isEmpty()) return emptyList()
-        validateCredentials(settings)
-        val result = MutableList<String?>(sources.size) { null }
-        val from = requireSource(settings)
-        val to = requireTarget(settings)
+        val owner = currentCoroutineContext()
+        val values = MutableList<String?>(sources.size) { null }
         val pending = mutableListOf<NiuTransBatchPolicy.Entry>()
-        sources.forEachIndexed { index, raw ->
-            val text = raw.trim()
-            if (text.isEmpty()) return@forEachIndexed
-            if (!NiuTransBatchPolicy.accepts(text)) {
-                onUpdate(BatchTranslationUpdate(index, null, 0L))
-                return@forEachIndexed
-            }
-            val key = cacheKey(text, settings, to)
-            val cached = cache.get(key, settings)
-            if (cached != null) {
-                result[index] = cached
-                onUpdate(BatchTranslationUpdate(index, cached, 0L))
-            } else {
-                pending += NiuTransBatchPolicy.Entry(index, text)
-            }
+        val active = sources.mapIndexedNotNull { index, source ->
+            source.trim().takeIf(String::isNotEmpty)?.let { NiuTransBatchPolicy.Entry(index, it) }
         }
-        if (pending.isEmpty()) return result
-
-        if (!NiuTransExecutionPolicy.canUseNativeBatch(settings.niuTransMode, from)) {
-            // Pro's documented default concurrency is 1. Flash array does not document `auto`, so
-            // both cases stay inside this translator and execute sequentially.
-            pending.forEach { entry ->
-                val started = System.nanoTime()
-                val translated = runCatching {
-                    when (settings.niuTransMode) {
-                        NiuTransMode.FLASH -> translateFlash(entry.text, from, to, settings)
-                        NiuTransMode.PRO -> translatePro(entry.text, from, to, settings, stream = false)
-                    }
-                }.getOrNull()
-                result[entry.index] = translated
-                if (translated != null) {
-                    cache.put(cacheKey(entry.text, settings, to), translated, settings)
-                }
-                onUpdate(
-                    BatchTranslationUpdate(
-                        entry.index,
-                        translated,
-                        (System.nanoTime() - started) / 1_000_000L,
-                    )
-                )
-            }
-            return result
+        if (active.isEmpty()) return values
+        val profile = profile(settings)
+        fun publish(index: Int, text: String?, elapsedMs: Long = 0) {
+            owner.ensureActive()
+            values[index] = text
+            onUpdate(BatchTranslationUpdate(index, text, elapsedMs))
         }
-
+        for (entry in active) {
+            val found = cache.get(key(entry.text, profile), settings)
+            if (found == null) pending += entry else publish(entry.index, found)
+        }
         val plan = NiuTransBatchPolicy.plan(pending)
-        plan.rejectedIndexes.forEach { index -> onUpdate(BatchTranslationUpdate(index, null, 0L)) }
-        plan.chunks.forEach { chunk ->
-            val started = System.nanoTime()
-            val translated = translateFlashBatch(chunk.map(NiuTransBatchPolicy.Entry::text), from, to, settings)
-            translated.forEachIndexed { order, text ->
-                val entry = chunk[order]
-                result[entry.index] = text
-                if (text != null) cache.put(cacheKey(entry.text, settings, to), text, settings)
-                onUpdate(
-                    BatchTranslationUpdate(
-                        entry.index,
-                        text,
-                        (System.nanoTime() - started) / 1_000_000L,
-                    )
-                )
-            }
-        }
-        return result
-    }
-
-    override suspend fun testConnection(settings: Settings): TestResult {
-        return runCatching {
-            validateCredentials(settings)
-            val started = System.nanoTime()
-            val translated = when (settings.niuTransMode) {
-                NiuTransMode.FLASH -> translateFlash("hello", "en", "zh", settings)
-                NiuTransMode.PRO -> translatePro("hello", "en", "zh", settings, stream = false)
-            }
-            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
-            if (translated.isNullOrBlank()) TestResult(false, "Empty translation")
-            else TestResult(true, "OK ${elapsedMs}ms")
-        }.getOrElse { TestResult(false, it.message ?: it.javaClass.simpleName) }
-    }
-
-    private suspend fun translateFlash(
-        text: String,
-        from: String,
-        to: String,
-        settings: Settings,
-    ): String {
-        validateCredentials(settings)
-        val timestamp = System.currentTimeMillis().toString()
-        val signing = linkedMapOf(
-            "appId" to settings.niuTransAppId.trim(),
-            "from" to from,
-            "srcText" to text,
-            "timestamp" to timestamp,
-            "to" to to,
-            "termLibraryId" to settings.niuTransTermLibraryId.trim(),
-            "memoryLibraryId" to settings.niuTransMemoryLibraryId.trim(),
-        ).filterValues(String::isNotEmpty)
-        val payload = buildJsonObject {
-            signing.forEach { (key, value) -> put(key, JsonPrimitive(value)) }
-            put("authStr", JsonPrimitive(NiuTransAuthPolicy.authString(settings.niuTransApiKey, signing)))
-        }
-        return executeTextRequest(FLASH_ENDPOINT, payload, settings)
-    }
-
-    private suspend fun translatePro(
-        text: String,
-        from: String,
-        to: String,
-        settings: Settings,
-        stream: Boolean,
-    ): String = proRequestGate.run {
-        executeTextRequest(
-            PRO_ENDPOINT,
-            proPayload(text, from, to, settings, stream),
-            settings,
-        )
-    }
-
-    private fun logProStreamDiagnostic(
-        outcome: String,
-        contentType: String?,
-        eventCount: Int,
-        deltaCount: Int,
-        keepAliveCount: Int,
-        elapsedMs: Long,
-        responseSample: String,
-    ) {
-        if (!BuildConfig.DEBUG) return
-        val summary = buildString {
-            append("outcome=").append(outcome)
-            append(" contentType=").append(contentType ?: "unknown")
-            append(" events=").append(eventCount)
-            append(" deltas=").append(deltaCount)
-            append(" keepAlive=").append(keepAliveCount)
-            append(" elapsedMs=").append(elapsedMs)
-        }
-        if (outcome == "sse_done" || outcome == "json" || outcome == "json_fallback") {
-            Timber.tag(PRO_STREAM_LOG_TAG).i(summary)
-        } else {
-            Timber.tag(PRO_STREAM_LOG_TAG).w(
-                "%s response=%s",
-                summary,
-                NiuTransDiagnosticPolicy.sanitize(responseSample).ifBlank { "<empty>" },
-            )
-        }
-    }
-
-    private fun proPayload(
-        text: String,
-        from: String,
-        to: String,
-        settings: Settings,
-        stream: Boolean,
-    ): JsonObject = buildJsonObject {
-        put("from", JsonPrimitive(from))
-        put("to", JsonPrimitive(to))
-        put("apikey", JsonPrimitive(settings.niuTransApiKey.trim()))
-        put("srcText", JsonPrimitive(text))
-        put("stream", JsonPrimitive(stream))
-        settings.niuTransTermLibraryId.trim().takeIf(String::isNotEmpty)?.let {
-            put("termLibraryId", JsonPrimitive(it))
-        }
-        settings.niuTransMemoryLibraryId.trim().takeIf(String::isNotEmpty)?.let {
-            put("memoryLibraryId", JsonPrimitive(it))
-        }
-    }
-
-    private suspend fun translateFlashBatch(
-        texts: List<String>,
-        from: String,
-        to: String,
-        settings: Settings,
-    ): List<String?> {
-        val timestamp = System.currentTimeMillis().toString()
-        // Official array/json signing rules explicitly exclude srcText.
-        val signing = linkedMapOf(
-            "appId" to settings.niuTransAppId.trim(),
-            "from" to from,
-            "timestamp" to timestamp,
-            "to" to to,
-            "termLibraryId" to settings.niuTransTermLibraryId.trim(),
-            "memoryLibraryId" to settings.niuTransMemoryLibraryId.trim(),
-        ).filterValues(String::isNotEmpty)
-        val payload = buildJsonObject {
-            signing.forEach { (key, value) -> put(key, JsonPrimitive(value)) }
-            put("srcText", buildJsonArray { texts.forEach { add(JsonPrimitive(it)) } })
-            put("authStr", JsonPrimitive(NiuTransAuthPolicy.authString(settings.niuTransApiKey, signing)))
-        }
-        val raw = executeRaw(BATCH_ENDPOINT, payload, settings)
-        val body = parseObject(raw)
-        body.throwIfError()
-        return NiuTransBatchResponsePolicy.parse(body, texts)
-    }
-
-    private suspend fun executeTextRequest(
-        endpoint: String,
-        payload: JsonObject,
-        settings: Settings,
-    ): String {
-        val body = parseObject(executeRaw(endpoint, payload, settings))
-        body.throwIfError()
-        return body.string("tgtText")?.trim()?.takeIf(String::isNotEmpty)
-            ?: throw TranslationException("NiuTrans returned an empty translation")
-    }
-
-    private suspend fun executeRaw(
-        endpoint: String,
-        payload: JsonObject,
-        settings: Settings,
-    ): String {
-        val request = Request.Builder()
-            .url(endpoint)
-            .header("Accept", "application/json")
-            .post(payload.asRequestBody())
-            .build()
-        return kotlinx.coroutines.withContext(Dispatchers.IO) {
-            client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw TranslationException("NiuTrans HTTP ${response.code}: ${raw.take(200)}")
+        for (index in plan.rejectedIndexes) publish(index, null)
+        for (chunk in plan.chunks) {
+            owner.ensureActive()
+            if (NiuTransExecutionPolicy.canUseNativeBatch(profile.mode, profile.from)) {
+                val started = System.nanoTime()
+                val texts = chunk.map { it.text }
+                val translated = withContext(Dispatchers.IO) {
+                    val raw = exchange(profile, request(profile, texts, array = true)) { it.body?.string().orEmpty() }
+                    val body = niuObject(raw, json, "batch response")
+                    body.checkStatus()
+                    NiuTransBatchResponsePolicy.parse(body, texts)
                 }
-                raw
+                val elapsed = (System.nanoTime() - started) / 1_000_000L
+                for ((index, entry) in chunk.withIndex()) {
+                    owner.ensureActive()
+                    val value = translated[index]
+                    if (value != null) cache.put(key(entry.text, profile), value, settings)
+                    publish(entry.index, value, elapsed)
+                }
+            } else for (entry in chunk) {
+                val started = System.nanoTime()
+                val value = try {
+                    translate(entry.text, settings)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                publish(entry.index, value, (System.nanoTime() - started) / 1_000_000L)
             }
         }
+        return values
     }
 
-    private fun parseObject(raw: String): JsonObject =
-        runCatching { json.parseToJsonElement(raw).jsonObject }
-            .getOrElse { throw TranslationException("NiuTrans response could not be parsed: ${raw.take(200)}", it) }
-
-    private fun JsonObject.throwIfError() {
-        val errorCode = string("errorCode")
-        if (!errorCode.isNullOrBlank() && errorCode != "200") {
-            throw TranslationException("NiuTrans $errorCode: ${string("errorMsg") ?: "Unknown error"}")
-        }
-        val resultCode = string("resultCode")
-        if (!resultCode.isNullOrBlank() && resultCode != "200" && this["tgtList"] == null) {
-            throw TranslationException("NiuTrans $resultCode: ${string("resultMsg") ?: "Request failed"}")
+    override suspend fun testConnection(settings: Settings): TestResult = withContext(Dispatchers.IO) {
+        val started = System.nanoTime()
+        try {
+            single("hello", profile(settings.copy(sourceLang = "en", targetLang = "zh")))
+            TestResult(true, "OK " + (System.nanoTime() - started) / 1_000_000 + "ms")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            TestResult(false, failure.message.orEmpty())
         }
     }
 
-    private fun JsonObject.string(key: String): String? =
-        (get(key) as? JsonPrimitive)?.contentOrNull
-
-    private fun JsonObject.asRequestBody() =
-        json.encodeToString(JsonElement.serializer(), this)
-            .toRequestBody(JSON_MEDIA_TYPE)
-
-    private fun validateCredentials(settings: Settings) {
-        if (settings.niuTransApiKey.isBlank()) throw TranslationException("NiuTrans API key is missing")
-        if (settings.niuTransMode == NiuTransMode.FLASH && settings.niuTransAppId.isBlank()) {
-            throw TranslationException("NiuTrans Flash requires an App ID")
-        }
+    private fun checkSize(text: String) {
+        if (!NiuTransBatchPolicy.accepts(text)) throw TranslationException("NiuTrans request exceeds 5000 characters")
     }
 
-    private fun requireSource(settings: Settings): String =
-        NiuTransLanguageCatalog.mapSource(settings.sourceLang, settings.niuTransMode)
-            ?: throw TranslationException("NiuTrans does not support the source language: ${dev.clickn.translate.data.languageDisplayName(settings.sourceLang)}")
-
-    private fun requireTarget(settings: Settings): String =
-        NiuTransLanguageCatalog.mapTarget(settings.targetLang, settings.niuTransMode)
-            ?: throw TranslationException("NiuTrans does not support the target language: ${dev.clickn.translate.data.languageDisplayName(settings.targetLang)}")
-
-    private fun requireTextLength(text: String) {
-        if (text.codePointCount(0, text.length) > NiuTransBatchPolicy.MAX_CHARACTERS) {
-            throw TranslationException("NiuTrans request exceeds 5000 characters")
+    private fun request(p: Profile, texts: List<String>, array: Boolean = false, stream: Boolean = false): Request {
+        val isFlash = p.mode == NiuTransMode.FLASH
+        val path = if (!isFlash) "/llm" else if (array) "/array" else ""
+        val payload = buildJsonObject {
+            if (isFlash) {
+                val fields = linkedMapOf("appId" to p.app, "from" to p.from)
+                if (!array) fields["srcText"] = texts.single()
+                fields["timestamp"] = System.currentTimeMillis().toString()
+                fields["to"] = p.to
+                if (p.terms.isNotEmpty()) fields["termLibraryId"] = p.terms
+                if (p.memory.isNotEmpty()) fields["memoryLibraryId"] = p.memory
+                fields.forEach { (name, value) -> put(name, value) }
+                if (array) put("srcText", JsonArray(texts.map(::JsonPrimitive)))
+                put("authStr", NiuTransAuthPolicy.authString(p.key, fields))
+            } else {
+                put("from", p.from)
+                put("to", p.to)
+                put("apikey", p.key)
+                put("srcText", texts.single())
+                put("stream", stream)
+                if (p.terms.isNotEmpty()) put("termLibraryId", p.terms)
+                if (p.memory.isNotEmpty()) put("memoryLibraryId", p.memory)
+            }
         }
+        val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+        // A translation POST consumes provider quota and has no idempotency key.
+        val body = object : RequestBody() {
+            override fun contentType() = JSON_CONTENT_TYPE
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }
+        return Request.Builder().url(ROOT + path)
+            .header("Accept", if (stream) "text/event-stream" else "application/json")
+            .post(body)
+            .build()
     }
 
-    private fun cacheKey(source: String, settings: Settings, target: String): String {
-        val model = buildString {
-            append("niutrans-")
-            append(settings.niuTransMode.name.lowercase())
-            append("-from=").append(settings.sourceLang.trim().lowercase())
-            append("-term=").append(settings.niuTransTermLibraryId.trim())
-            append("-memory=").append(settings.niuTransMemoryLibraryId.trim())
+    private suspend inline fun <T> exchange(profile: Profile, request: Request, read: (Response) -> T): T =
+        client.withApiTimeout(profile.timeoutSeconds).newCall(request).executeForTranslation().use { response ->
+            if (!response.isSuccessful) throw TranslationException("NiuTrans HTTP " + response.code + ": " +
+                NiuTransDiagnosticPolicy.sanitize(response.peekBody(2048).string()))
+            read(response)
         }
-        return cache.key(source, model, target, "")
-    }
 
-    companion object {
-        private const val FLASH_ENDPOINT = "https://api.niutrans.com/v2/text/translate"
-        private const val PRO_ENDPOINT = "https://api.niutrans.com/v2/text/translate/llm"
-        private const val BATCH_ENDPOINT = "https://api.niutrans.com/v2/text/translate/array"
-        private const val PRO_STREAM_LOG_TAG = "NiuTransSse"
-        private const val MAX_FALLBACK_BODY_LENGTH = 4_096
-        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private companion object {
+        val JSON_CONTENT_TYPE = "application/json; charset=utf-8".toMediaType()
+        const val ROOT = "https://api.niutrans.com/v2/text/translate"
     }
 }

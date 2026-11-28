@@ -1,7 +1,8 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
+import dev.clickn.translate.tts.TtsPlaybackButtonMode
 import dev.clickn.translate.tts.TtsPlaybackState
+import dev.clickn.translate.tts.ttsPlaybackButtonMode
 import kotlinx.coroutines.flow.StateFlow
 
 data class TtsPlaybackAction(
@@ -9,4 +10,6 @@ data class TtsPlaybackAction(
     val playbackState: StateFlow<TtsPlaybackState>,
     val onToggle: (String) -> Unit,
     val onStart: (String) -> Unit,
-)
+) {
+    internal fun mode(state: TtsPlaybackState): TtsPlaybackButtonMode = ttsPlaybackButtonMode(state, playbackId)
+}

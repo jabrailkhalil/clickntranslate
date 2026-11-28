@@ -70,7 +70,6 @@ import dev.clickn.translate.capture.shouldHideFloatingButtonForCapture
 import dev.clickn.translate.shizuku.ShizukuCapabilities
 import dev.clickn.translate.data.LogRepository
 import dev.clickn.translate.data.LoopTriggerMode
-import dev.clickn.translate.data.CaptureContentOrientation
 import dev.clickn.translate.data.LoopTextRegionMode
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.OverlayFontManager
@@ -3254,9 +3253,7 @@ class CaptureService : Service() {
             // 需要保留灰阶/颜色细节的 OCR 跳过 invert / binarize。upscale2x 仍保留：Manga
             // OCR 的 DBNet 用它改善小字检测，日文 ML Kit 会在内部限制最终输入尺寸并回映坐标。
             val contentOrientationModelHint = if (
-                settings.captureContentOrientation != CaptureContentOrientation.AUTO &&
-                ((settings.captureContentOrientation == CaptureContentOrientation.LANDSCAPE) !=
-                    (workBitmap.width >= workBitmap.height))
+                settings.captureContentOrientation.needsRotationEstimate(workBitmap.width, workBitmap.height)
             ) {
                 orientationCoordinator.classifyPreOcr(workBitmap)
             } else {

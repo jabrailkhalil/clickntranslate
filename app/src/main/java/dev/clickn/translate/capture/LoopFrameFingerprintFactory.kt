@@ -1,108 +1,73 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import android.graphics.Bitmap
 import android.graphics.Rect
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.min
 
 internal object LoopFrameFingerprintFactory {
-    private const val SAMPLE_SIZE = 96
-    private const val HASH_STRIP_ROWS = 32
-    private const val FNV_OFFSET_BASIS = -3750763034362895579L
-    private const val FNV_PRIME = 1099511628211L
+    private const val GRID = 96
+    private const val FNV_PRIME = 0x100000001b3L
 
-    /** Observation only needs a small sample, not a full-resolution pixel hash on every poll. */
-    fun createObservation(
-        bitmap: Bitmap,
-        contextId: Int,
-        excludedRects: List<Rect>,
-    ): SettledPageFrame {
-        val visible = SettledPageVisualPolicy.visibility(
-            bitmap.width, bitmap.height, SAMPLE_SIZE,
-            excludedRects.map { OverlayCaptureRect(it.left, it.top, it.right, it.bottom) },
-        )
-        return SettledPageFrame(bitmap.width, bitmap.height, contextId, luminanceSample(bitmap, null), visible)
-    }
-
-    fun create(
-        bitmap: Bitmap,
-        contextId: Int,
-        excludedRect: Rect? = null,
-    ): LoopFrameFingerprint {
-        val mask = excludedRect
-            ?.let(::Rect)
-            ?.takeIf { it.intersect(0, 0, bitmap.width, bitmap.height) }
-        return LoopFrameFingerprint(
-            width = bitmap.width,
-            height = bitmap.height,
-            contextId = contextId,
-            exactHash = exactPixelHash(bitmap, mask),
-            luminanceSample = luminanceSample(bitmap, mask),
+    fun createObservation(bitmap: Bitmap, contextId: Int, excludedRects: List<Rect>): SettledPageFrame {
+        val exclusions = excludedRects.map { OverlayCaptureRect(it.left, it.top, it.right, it.bottom) }
+        return SettledPageFrame(
+            bitmap.width, bitmap.height, contextId,
+            sample(bitmap, null), SettledPageVisualPolicy.visibility(bitmap.width, bitmap.height, GRID, exclusions),
         )
     }
 
-    private fun exactPixelHash(bitmap: Bitmap, mask: Rect?): Long {
-        var hash = FNV_OFFSET_BASIS
-        hash = (hash xor bitmap.width.toLong()) * FNV_PRIME
-        hash = (hash xor bitmap.height.toLong()) * FNV_PRIME
-        val rowsPerStrip = min(HASH_STRIP_ROWS, bitmap.height).coerceAtLeast(1)
-        val pixels = IntArray(bitmap.width * rowsPerStrip)
-        var top = 0
-        while (top < bitmap.height) {
-            val rows = min(rowsPerStrip, bitmap.height - top)
-            bitmap.getPixels(pixels, 0, bitmap.width, 0, top, bitmap.width, rows)
-            var offset = 0
-            repeat(rows) { row ->
-                val y = top + row
-                repeat(bitmap.width) { x ->
-                    val pixel = if (mask != null && x >= mask.left && x < mask.right &&
-                        y >= mask.top && y < mask.bottom
-                    ) {
-                        0
-                    } else {
-                        pixels[offset]
-                    }
-                    hash = (hash xor (pixel.toLong() and 0xFFFFFFFFL)) * FNV_PRIME
-                    offset++
+    fun create(bitmap: Bitmap, contextId: Int, excludedRect: Rect? = null): LoopFrameFingerprint {
+        val bounds = excludedRect?.takeUnless { it.isEmpty }?.let { exclusion ->
+            Rect(0, 0, bitmap.width, bitmap.height).takeIf { it.intersect(exclusion) }
+        }
+        return LoopFrameFingerprint(bitmap.width, bitmap.height, contextId, contentHash(bitmap, bounds), sample(bitmap, bounds))
+    }
+
+    private fun mix(hash: Long, argb: Int): Long = (hash xor (argb.toLong() and 0xffffffffL)) * FNV_PRIME
+
+    private fun contentHash(bitmap: Bitmap, exclusion: Rect?): Long {
+        val width = bitmap.width
+        val height = bitmap.height
+        val stripHeight = minOf(32, height)
+        val strip = IntArray(width * stripHeight)
+        var hash = mix(mix(0xcbf29ce484222325uL.toLong(), width), height)
+        for (start in 0 until height step stripHeight) {
+            val rows = minOf(height - start, stripHeight)
+            bitmap.getPixels(strip, 0, width, 0, start, width, rows)
+            if (exclusion != null) {
+                for (y in maxOf(start, exclusion.top) until minOf(start + rows, exclusion.bottom)) {
+                    val row = (y - start) * width
+                    strip.fill(0, row + exclusion.left, row + exclusion.right)
                 }
             }
-            top += rows
+            for (i in 0 until rows * width) hash = mix(hash, strip[i])
         }
         return hash
     }
 
-    private fun luminanceSample(bitmap: Bitmap, mask: Rect?): ByteArray {
-        val scaled = Bitmap.createScaledBitmap(bitmap, SAMPLE_SIZE, SAMPLE_SIZE, true)
-        return try {
-            val pixels = IntArray(SAMPLE_SIZE * SAMPLE_SIZE)
-            scaled.getPixels(pixels, 0, SAMPLE_SIZE, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
-            val sampleMask = mask?.let { sourceMask ->
-                Rect(
-                    floor(sourceMask.left * SAMPLE_SIZE.toDouble() / bitmap.width).toInt(),
-                    floor(sourceMask.top * SAMPLE_SIZE.toDouble() / bitmap.height).toInt(),
-                    ceil(sourceMask.right * SAMPLE_SIZE.toDouble() / bitmap.width).toInt(),
-                    ceil(sourceMask.bottom * SAMPLE_SIZE.toDouble() / bitmap.height).toInt(),
-                )
-            }
-            ByteArray(pixels.size) { index ->
-                val x = index % SAMPLE_SIZE
-                val y = index / SAMPLE_SIZE
-                if (sampleMask != null && x >= sampleMask.left && x < sampleMask.right &&
-                    y >= sampleMask.top && y < sampleMask.bottom
-                ) {
-                    0
-                } else {
-                    val color = pixels[index]
-                    val red = color shr 16 and 0xFF
-                    val green = color shr 8 and 0xFF
-                    val blue = color and 0xFF
-                    ((77 * red + 150 * green + 29 * blue) shr 8).toByte()
-                }
-            }
+    private fun sample(source: Bitmap, exclusion: Rect?): ByteArray {
+        val buffer = IntArray(GRID * GRID)
+        val thumbnail = Bitmap.createScaledBitmap(source, GRID, GRID, true)
+        try {
+            thumbnail.getPixels(buffer, 0, GRID, 0, 0, GRID, GRID)
         } finally {
-            if (scaled !== bitmap) scaled.recycle()
+            if (thumbnail !== source) thumbnail.recycle()
         }
+        val luma = ByteArray(buffer.size) { index ->
+            val p = buffer[index]
+            val r = p ushr 16 and 255
+            val g = p ushr 8 and 255
+            val b = p and 255
+            ((r * 77 + g * 150 + b * 29) ushr 8).toByte()
+        }
+        if (exclusion != null) {
+            fun start(pixel: Int, size: Int) = (pixel.toLong() * GRID / size).toInt()
+            fun end(pixel: Int, size: Int) = ((pixel.toLong() * GRID + size - 1) / size).toInt()
+            val left = start(exclusion.left, source.width)
+            val right = end(exclusion.right, source.width)
+            for (row in start(exclusion.top, source.height) until end(exclusion.bottom, source.height)) {
+                luma.fill(0, row * GRID + left, row * GRID + right)
+            }
+        }
+        return luma
     }
 }

@@ -1,24 +1,16 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import dev.clickn.translate.glossary.GlossaryTermCategory
 import dev.clickn.translate.glossary.GlossaryTermEntity
-import java.text.Normalizer
-import java.util.Locale
 
-internal enum class GlossaryStatusFilter {
-    ALL,
-    ENABLED,
-    DISABLED,
-}
+internal enum class GlossaryStatusFilter { ALL, ENABLED, DISABLED }
 
 internal data class GlossaryListFilter(
     val query: String = "",
     val categories: Set<GlossaryTermCategory> = emptySet(),
     val status: GlossaryStatusFilter = GlossaryStatusFilter.ALL,
 ) {
-    val isActive: Boolean
-        get() = query.isNotBlank() || categories.isNotEmpty() || status != GlossaryStatusFilter.ALL
+    val isActive get() = query.isNotBlank() || categories.isNotEmpty() || status != GlossaryStatusFilter.ALL
 }
 
 internal object GlossaryListFilterPolicy {
@@ -28,36 +20,20 @@ internal object GlossaryListFilterPolicy {
         categoryLabels: Map<GlossaryTermCategory, String>,
         globalScopeLabel: String,
     ): List<GlossaryTermEntity> {
-        val tokens = normalized(filter.query)
-            .split(Regex("\\s+"))
-            .filter(String::isNotEmpty)
-
+        if (!filter.isActive) return terms
+        val search = LibrarySearch(filter.query)
         return terms.filter { term ->
-            val categoryMatches = filter.categories.isEmpty() || term.category in filter.categories
-            val statusMatches = when (filter.status) {
-                GlossaryStatusFilter.ALL -> true
-                GlossaryStatusFilter.ENABLED -> term.enabled
-                GlossaryStatusFilter.DISABLED -> !term.enabled
+            val categories = filter.categories
+            if (categories.isNotEmpty() && term.category !in categories) return@filter false
+            when (filter.status) {
+                GlossaryStatusFilter.ENABLED -> if (!term.enabled) return@filter false
+                GlossaryStatusFilter.DISABLED -> if (term.enabled) return@filter false
+                GlossaryStatusFilter.ALL -> Unit
             }
-            val scopeText = if (term.scopePackage.isBlank()) {
-                globalScopeLabel
-            } else {
-                "${term.appLabel} ${term.scopePackage}"
-            }
-            val searchable = normalized(
-                listOf(
-                    term.sourceTerm,
-                    term.targetTerm,
-                    scopeText,
-                    term.category.name,
-                    categoryLabels[term.category].orEmpty(),
-                ).joinToString("\n")
+            search.isEmpty || search.matches(
+                term.sourceTerm, term.targetTerm, term.category.name, categoryLabels[term.category].orEmpty(),
+                term.scopePackage, if (term.scopePackage.isBlank()) globalScopeLabel else term.appLabel,
             )
-            categoryMatches && statusMatches && tokens.all(searchable::contains)
         }
     }
-
-    private fun normalized(value: String): String = Normalizer
-        .normalize(value.trim(), Normalizer.Form.NFC)
-        .lowercase(Locale.ROOT)
 }

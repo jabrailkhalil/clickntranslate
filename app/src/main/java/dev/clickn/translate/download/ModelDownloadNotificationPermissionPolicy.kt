@@ -1,9 +1,9 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.download
 
-import android.os.Build
+import android.os.Build.VERSION_CODES.TIRAMISU
 
-internal fun shouldRequestModelDownloadNotificationPermission(
-    sdkInt: Int,
-    permissionGranted: Boolean,
-): Boolean = sdkInt >= Build.VERSION_CODES.TIRAMISU && !permissionGranted
+/** Android 13 introduced the runtime permission for posting download notifications. */
+internal fun shouldRequestModelDownloadNotificationPermission(sdkInt: Int, permissionGranted: Boolean): Boolean {
+    if (permissionGranted) return false
+    return sdkInt >= TIRAMISU
+}

@@ -1,49 +1,67 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
 import android.content.Context
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.Settings
-import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.clickn.translate.data.languageDisplayName
 import java.util.Locale
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import timber.log.Timber
 
-private const val SYSTEM_TTS_START_WATCHDOG_MS = 1_500L
-private const val SYSTEM_TTS_RETRY_DELAY_MS = 180L
 internal const val SYSTEM_TTS_MAX_START_ATTEMPTS = 2
+internal enum class SystemTtsTerminalAction { RETRY, FINISH }
+internal class SystemTtsLanguageUnavailableException(val languageTag: String, languageName: String = languageDisplayName(languageTag)) :
+    IllegalStateException("System TTS language is not supported: $languageName")
 
-internal enum class SystemTtsTerminalAction {
-    RETRY,
-    FINISH,
-}
+internal fun systemTtsTerminalAction(utteranceStarted: Boolean, startAttempt: Int, maxStartAttempts: Int = SYSTEM_TTS_MAX_START_ATTEMPTS) =
+    if (utteranceStarted || startAttempt >= maxStartAttempts) SystemTtsTerminalAction.FINISH else SystemTtsTerminalAction.RETRY
 
-internal class SystemTtsLanguageUnavailableException(
-    val languageTag: String,
-    languageName: String = dev.clickn.translate.data.languageDisplayName(languageTag),
-) : IllegalStateException("System TTS language is not supported: $languageName")
+/** Accessed on Android's main looper, including callbacks originally delivered on binder threads. */
+internal class NativeSpeechTurn(val token: Long, val text: String) {
+    var configured = false
+    var activeId: String? = null
+        private set
+    var hasStarted = false
+    var attempts = 0
+        private set
+    private var cursor = 0
+    private var submittedAt = 0
+    private var serial = 0L
 
-internal fun systemTtsTerminalAction(
-    utteranceStarted: Boolean,
-    startAttempt: Int,
-    maxStartAttempts: Int = SYSTEM_TTS_MAX_START_ATTEMPTS,
-): SystemTtsTerminalAction = if (!utteranceStarted && startAttempt < maxStartAttempts) {
-    SystemTtsTerminalAction.RETRY
-} else {
-    SystemTtsTerminalAction.FINISH
+    fun nextId(): String? {
+        if (!configured || activeId != null || cursor >= text.length) return null
+        submittedAt = cursor
+        attempts++
+        hasStarted = false
+        return "cnt-tts-$token-${++serial}".also { activeId = it }
+    }
+
+    fun remaining() = text.substring(submittedAt)
+    fun position(relative: Int) {
+        val absolute = (submittedAt.toLong() + relative).coerceIn(0, text.length.toLong()).toInt()
+        cursor = systemTtsResumeOffset(text, absolute)
+    }
+    fun releaseUtterance() { activeId = null }
+
+    fun restartAfterPause() {
+        activeId = null
+        attempts = 0
+        hasStarted = false
+    }
 }
 
 @Singleton
@@ -51,434 +69,164 @@ class SystemTtsEngine @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val playbackCoordinator: TtsPlaybackCoordinator,
 ) {
-    private val initMutex = Mutex()
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val sessionLock = Any()
-    private var tts: TextToSpeech? = null
-    private var session: SystemTtsSession? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val initializing = Mutex()
+    private var engine: TextToSpeech? = null
+    private var turn: NativeSpeechTurn? = null
 
-    private val progressListener = object : UtteranceProgressListener() {
-        override fun onStart(utteranceId: String) {
-            markSessionStarted(utteranceId)?.let { current ->
-                Timber.i(
-                    "System TTS started token=%d attempt=%d",
-                    current.token,
-                    current.startAttempt,
-                )
-                playbackCoordinator.transition(current.token, TtsPlaybackPhase.PLAYING)
+    private fun onMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else main.post(action)
+    }
+
+    private fun current(id: String?): NativeSpeechTurn? =
+        turn?.takeIf { id != null && it.activeId == id && playbackCoordinator.state.value.token == it.token }
+
+    private val listener = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) = onMain {
+            val s = current(utteranceId) ?: return@onMain
+            if (playbackCoordinator.state.value.phase != TtsPlaybackPhase.PAUSED) {
+                s.hasStarted = true
+                main.removeCallbacksAndMessages(s)
+                playbackCoordinator.transition(s.token, TtsPlaybackPhase.PLAYING)
             }
         }
 
-        override fun onRangeStart(
-            utteranceId: String,
-            start: Int,
-            end: Int,
-            frame: Int,
-        ) {
-            synchronized(sessionLock) {
-                val current = session ?: return
-                if (current.utteranceId != utteranceId) return
-                session = current.copy(
-                    lastRangeStart = systemTtsResumeOffset(
-                        current.fullText,
-                        current.startOffset + start,
-                    ),
-                )
-            }
-        }
+        override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) =
+            onMain { current(utteranceId)?.position(start) }
 
-        override fun onDone(utteranceId: String) {
-            handleTerminalCallback(utteranceId, "done")
-        }
+        override fun onDone(utteranceId: String?) = completed(utteranceId)
+        @Deprecated("Android callback") override fun onError(utteranceId: String?) = completed(utteranceId)
+        override fun onError(utteranceId: String?, errorCode: Int) = completed(utteranceId)
+        override fun onStop(utteranceId: String?, interrupted: Boolean) = completed(utteranceId)
+    }
 
-        @Deprecated("Deprecated by Android")
-        override fun onError(utteranceId: String) {
-            handleTerminalCallback(utteranceId, "error")
-        }
+    private fun completed(id: String?) = onMain {
+        val s = current(id) ?: return@onMain
+        if (playbackCoordinator.state.value.phase != TtsPlaybackPhase.PAUSED) endAttempt(s, timeout = false)
+    }
 
-        override fun onError(utteranceId: String, errorCode: Int) {
-            handleTerminalCallback(utteranceId, "error:$errorCode")
+    private suspend fun ready(): TextToSpeech = initializing.withLock {
+        engine?.let { return@withLock it }
+        val initialized = CompletableDeferred<Int>()
+        val candidate = TextToSpeech(appContext) { initialized.complete(it) }
+        try {
+            check(withTimeoutOrNull(5000L) { initialized.await() } == TextToSpeech.SUCCESS) { "System speech initialization failed" }
+            candidate.setOnUtteranceProgressListener(listener)
+            engine = candidate
+            candidate
+        } finally {
+            if (engine !== candidate) candidate.shutdown()
         }
+    }
 
-        override fun onStop(utteranceId: String, interrupted: Boolean) {
-            val current = activeSession(utteranceId) ?: return
-            if (
-                playbackCoordinator.state.value.token == current.token &&
-                playbackCoordinator.state.value.phase == TtsPlaybackPhase.PAUSED
-            ) {
-                return
-            }
-            handleTerminalCallback(utteranceId, "stopped")
+    suspend fun availableVoices(preferredLanguageTag: String): List<SystemTtsVoiceOption> = withContext(Dispatchers.Main.immediate) {
+        orderedSystemTtsVoiceOptions(ready().voices.orEmpty().map { it.option() }, preferredLanguageTag)
+    }
+
+    private fun Voice.option() = SystemTtsVoiceOption(name, locale.toLanguageTag(), isNetworkConnectionRequired)
+
+    private fun configure(tts: TextToSpeech, settings: Settings) {
+        val tag = if (settings.targetLang == Languages.AUTO.code) Locale.getDefault().toLanguageTag() else settings.targetLang
+        val language = tts.setLanguage(Locale.forLanguageTag(tag))
+        if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+            throw SystemTtsLanguageUnavailableException(tag, Languages.nameOf(appContext, tag))
         }
+        if (settings.ttsVoice.isNotBlank()) {
+            val voices = tts.voices.orEmpty()
+            val name = selectSystemTtsVoiceForLanguage(voices.map { it.option() }, settings.ttsVoice, tag)
+            voices.firstOrNull { it.name == name }?.let { tts.voice = it }
+        }
+        tts.setSpeechRate(ttsSpeechRate(settings.ttsSpeed))
+        tts.setPitch(ttsPitch(settings.ttsPitch))
     }
 
     suspend fun speak(text: String, settings: Settings, token: Long) {
-        val normalized = normalizedTtsTextOrNull(text) ?: return
-        synchronized(sessionLock) {
-            session = SystemTtsSession(
-                token = token,
-                fullText = normalized,
-            )
-        }
+        val value = normalizedTtsTextOrNull(text) ?: return
         try {
-            val engine = ensureEngineReady()
             withContext(Dispatchers.Main.immediate) {
-                if (!isCurrentSession(token)) return@withContext
-                configureEngine(engine, settings)
-                synchronized(sessionLock) {
-                    val current = session ?: return@synchronized
-                    if (current.token == token) session = current.copy(configured = true)
-                }
-                if (
-                    playbackCoordinator.state.value.token == token &&
-                    playbackCoordinator.state.value.phase != TtsPlaybackPhase.PAUSED
-                ) {
-                    val result = startRemainingOnMain(engine, token)
-                    if (result == TextToSpeech.ERROR) {
-                        throw RuntimeException("System TTS rejected utterance")
-                    }
-                }
+                if (playbackCoordinator.state.value.token != token) return@withContext
+                turn?.let { retire(it, stopEngine = true) }
+                val s = NativeSpeechTurn(token, value)
+                turn = s
+                val tts = ready()
+                if (turn !== s || playbackCoordinator.state.value.token != token) return@withContext
+                configure(tts, settings)
+                s.configured = true
+                if (playbackCoordinator.state.value.phase != TtsPlaybackPhase.PAUSED) submit(s, tts, notifyCaller = true)
             }
-        } catch (error: Throwable) {
-            clearSession(token)
-            playbackCoordinator.finish(token)
-            throw error
+        } catch (failure: Throwable) {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                turn?.takeIf { it.token == token }?.let { retire(it, stopEngine = true) }
+            }
+            throw failure
         }
     }
 
-    suspend fun availableVoices(preferredLanguageTag: String): List<SystemTtsVoiceOption> {
-        val engine = ensureEngineReady()
-        return withContext(Dispatchers.Main.immediate) {
-            orderedSystemTtsVoiceOptions(
-                voices = engine.voices.orEmpty().map { voice ->
-                    SystemTtsVoiceOption(
-                        name = voice.name,
-                        localeTag = voice.locale.toLanguageTag(),
-                        networkConnectionRequired = voice.isNetworkConnectionRequired,
-                    )
-                },
-                preferredLanguageTag = preferredLanguageTag,
-            )
-        }
+    private fun submit(s: NativeSpeechTurn, tts: TextToSpeech, notifyCaller: Boolean = false) {
+        if (turn !== s || s.activeId != null || !s.configured || playbackCoordinator.state.value.token != s.token) return
+        val id = s.nextId()
+        if (id == null) { retire(s, stopEngine = false); return }
+        val result = tts.speak(s.remaining(), TextToSpeech.QUEUE_FLUSH, null, id)
+        if (result == TextToSpeech.ERROR) {
+            retire(s, stopEngine = false)
+            if (notifyCaller) error("System speech rejected the utterance")
+        } else main.postAtTime({
+            if (current(id) === s && !s.hasStarted && playbackCoordinator.state.value.phase == TtsPlaybackPhase.LOADING) {
+                endAttempt(s, timeout = true)
+            }
+        }, s, SystemClock.uptimeMillis() + 1500L)
+    }
+
+    private fun endAttempt(s: NativeSpeechTurn, timeout: Boolean) {
+        main.removeCallbacksAndMessages(s)
+        s.releaseUtterance()
+        if (timeout) engine?.stop()
+        if (systemTtsTerminalAction(s.hasStarted, s.attempts) == SystemTtsTerminalAction.FINISH) {
+            retire(s, stopEngine = false)
+        } else main.postAtTime({
+            val state = playbackCoordinator.state.value
+            if (turn === s && state.token == s.token && state.phase == TtsPlaybackPhase.LOADING) {
+                engine?.let { submit(s, it) }
+            }
+        }, s, SystemClock.uptimeMillis() + 180L)
     }
 
     fun pause() {
-        val token = synchronized(sessionLock) {
-            val current = session ?: return
-            if (playbackCoordinator.state.value.token != current.token) return
-            session = current.copy(
-                utteranceId = null,
-                lastRangeStart = systemTtsResumeOffset(current.fullText, current.lastRangeStart),
-            )
-            current.token
+        val state = playbackCoordinator.state.value
+        if (state.backend != TtsPlaybackBackend.SYSTEM || !playbackCoordinator.transition(state.token, TtsPlaybackPhase.PAUSED)) return
+        onMain {
+            val s = turn?.takeIf { it.token == state.token } ?: return@onMain
+            if (playbackCoordinator.state.value.phase != TtsPlaybackPhase.PAUSED) return@onMain
+            main.removeCallbacksAndMessages(s)
+            s.restartAfterPause()
+            engine?.stop()
         }
-        if (!playbackCoordinator.transition(token, TtsPlaybackPhase.PAUSED)) return
-        runOnMain { runCatching { tts?.stop() } }
     }
 
     fun resume() {
-        val current = synchronized(sessionLock) { session } ?: return
         val state = playbackCoordinator.state.value
-        if (state.token != current.token || state.phase != TtsPlaybackPhase.PAUSED) return
-        if (!playbackCoordinator.transition(current.token, TtsPlaybackPhase.LOADING)) return
-        runOnMain {
-            val engine = tts ?: return@runOnMain
-            val ready = synchronized(sessionLock) {
-                session?.takeIf { it.token == current.token }?.configured == true
-            }
-            if (ready) startRemainingOnMain(engine, current.token)
+        if (state.backend != TtsPlaybackBackend.SYSTEM || state.phase != TtsPlaybackPhase.PAUSED) return
+        if (!playbackCoordinator.transition(state.token, TtsPlaybackPhase.LOADING)) return
+        onMain {
+            val s = turn?.takeIf { it.token == state.token } ?: return@onMain
+            if (s.activeId != null && s.hasStarted) {
+                playbackCoordinator.transition(s.token, TtsPlaybackPhase.PLAYING)
+            } else engine?.let { submit(s, it) }
         }
     }
 
     fun stop() {
-        val token = synchronized(sessionLock) {
-            val currentToken = session?.token
-            session = null
-            currentToken
-        }
-        token?.let(playbackCoordinator::finish)
-        runOnMain { runCatching { tts?.stop() } }
+        val active = playbackCoordinator.state.value
+        if (active.backend != TtsPlaybackBackend.SYSTEM) return
+        playbackCoordinator.finish(active.token)
+        onMain { turn?.takeIf { it.token == active.token }?.let { retire(it, stopEngine = true) } }
     }
 
-    private fun configureEngine(engine: TextToSpeech, settings: Settings) {
-        val languageTag = settings.targetLang.takeUnless { it == Languages.AUTO.code }
-            ?: Locale.getDefault().toLanguageTag()
-        val languageResult = engine.setLanguage(Locale.forLanguageTag(languageTag))
-        if (
-            languageResult == TextToSpeech.LANG_MISSING_DATA ||
-            languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            throw SystemTtsLanguageUnavailableException(languageTag, Languages.nameOf(appContext, languageTag))
-        }
-        val requestedVoiceName = selectSystemTtsVoiceForLanguage(
-            voices = engine.voices.orEmpty().map { voice ->
-                SystemTtsVoiceOption(
-                    name = voice.name,
-                    localeTag = voice.locale.toLanguageTag(),
-                    networkConnectionRequired = voice.isNetworkConnectionRequired,
-                )
-            },
-            requested = settings.ttsVoice,
-            languageTag = languageTag,
-        )
-        requestedVoiceName?.let { name ->
-            engine.voices.orEmpty().firstOrNull { it.name == name }?.let { voice ->
-                engine.voice = voice
-            }
-        }
-        engine.setSpeechRate(ttsSpeechRate(settings.ttsSpeed))
-        engine.setPitch(ttsPitch(settings.ttsPitch))
+    private fun retire(s: NativeSpeechTurn, stopEngine: Boolean) {
+        if (turn !== s) return
+        turn = null
+        main.removeCallbacksAndMessages(s)
+        if (stopEngine) engine?.stop()
+        playbackCoordinator.finish(s.token)
     }
-
-    private fun startRemainingOnMain(engine: TextToSpeech, token: Long): Int {
-        val next = synchronized(sessionLock) {
-            val current = session ?: return TextToSpeech.ERROR
-            if (current.token != token || !current.configured || current.utteranceId != null) {
-                return TextToSpeech.ERROR
-            }
-            val offset = systemTtsResumeOffset(current.fullText, current.lastRangeStart)
-            if (offset >= current.fullText.length) {
-                session = null
-                playbackCoordinator.finish(token)
-                return TextToSpeech.SUCCESS
-            }
-            val utteranceId = "overlay-tts-${UUID.randomUUID()}"
-            val attempt = current.startAttempt + 1
-            session = current.copy(
-                utteranceId = utteranceId,
-                startOffset = offset,
-                lastRangeStart = offset,
-                startAttempt = attempt,
-                utteranceStarted = false,
-            )
-            SystemTtsSubmission(
-                text = current.fullText.substring(offset),
-                utteranceId = utteranceId,
-                attempt = attempt,
-            )
-        }
-        val result = engine.speak(
-            next.text,
-            TextToSpeech.QUEUE_FLUSH,
-            Bundle(),
-            next.utteranceId,
-        )
-        Timber.i(
-            "System TTS submitted token=%d attempt=%d result=%d textLength=%d",
-            token,
-            next.attempt,
-            result,
-            next.text.length,
-        )
-        if (result == TextToSpeech.ERROR) {
-            clearSession(token)
-            playbackCoordinator.finish(token)
-        } else {
-            scheduleStartWatchdog(
-                engine = engine,
-                token = token,
-                utteranceId = next.utteranceId,
-                attempt = next.attempt,
-            )
-        }
-        return result
-    }
-
-    private fun activeSession(utteranceId: String): SystemTtsSession? =
-        synchronized(sessionLock) { session?.takeIf { it.utteranceId == utteranceId } }
-
-    private fun markSessionStarted(utteranceId: String): SystemTtsSession? =
-        synchronized(sessionLock) {
-            val current = session ?: return null
-            if (current.utteranceId != utteranceId) return null
-            current.copy(utteranceStarted = true).also { session = it }
-        }
-
-    private fun handleTerminalCallback(utteranceId: String, reason: String) {
-        val outcome = synchronized(sessionLock) {
-            val current = session ?: return
-            if (current.utteranceId != utteranceId) return
-            if (
-                systemTtsTerminalAction(
-                    utteranceStarted = current.utteranceStarted,
-                    startAttempt = current.startAttempt,
-                ) == SystemTtsTerminalAction.RETRY
-            ) {
-                session = current.copy(
-                    utteranceId = null,
-                    utteranceStarted = false,
-                )
-                SystemTtsTerminalOutcome.Retry(current.token, current.startAttempt)
-            } else {
-                session = null
-                SystemTtsTerminalOutcome.Finish(
-                    token = current.token,
-                    started = current.utteranceStarted,
-                    attempt = current.startAttempt,
-                )
-            }
-        }
-        when (outcome) {
-            is SystemTtsTerminalOutcome.Retry -> {
-                Timber.w(
-                    "System TTS ended before start token=%d attempt=%d reason=%s; retrying",
-                    outcome.token,
-                    outcome.attempt,
-                    reason,
-                )
-                scheduleRetry(outcome.token, outcome.attempt)
-            }
-            is SystemTtsTerminalOutcome.Finish -> {
-                Timber.i(
-                    "System TTS finished token=%d attempt=%d started=%s reason=%s",
-                    outcome.token,
-                    outcome.attempt,
-                    outcome.started,
-                    reason,
-                )
-                playbackCoordinator.finish(outcome.token)
-            }
-        }
-    }
-
-    private fun scheduleStartWatchdog(
-        engine: TextToSpeech,
-        token: Long,
-        utteranceId: String,
-        attempt: Int,
-    ) {
-        mainHandler.postDelayed({
-            val outcome = synchronized(sessionLock) {
-                val current = session ?: return@postDelayed
-                if (
-                    current.token != token ||
-                    current.utteranceId != utteranceId ||
-                    current.startAttempt != attempt ||
-                    current.utteranceStarted
-                ) {
-                    return@postDelayed
-                }
-                if (
-                    systemTtsTerminalAction(
-                        utteranceStarted = false,
-                        startAttempt = attempt,
-                    ) == SystemTtsTerminalAction.RETRY
-                ) {
-                    session = current.copy(
-                        utteranceId = null,
-                        utteranceStarted = false,
-                    )
-                    SystemTtsTerminalAction.RETRY
-                } else {
-                    session = null
-                    SystemTtsTerminalAction.FINISH
-                }
-            }
-            runCatching { engine.stop() }
-            when (outcome) {
-                SystemTtsTerminalAction.RETRY -> {
-                    Timber.w(
-                        "System TTS start timeout token=%d attempt=%d; retrying",
-                        token,
-                        attempt,
-                    )
-                    scheduleRetry(token, attempt)
-                }
-                SystemTtsTerminalAction.FINISH -> {
-                    Timber.w(
-                        "System TTS start timeout token=%d attempt=%d; giving up",
-                        token,
-                        attempt,
-                    )
-                    playbackCoordinator.finish(token)
-                }
-            }
-        }, SYSTEM_TTS_START_WATCHDOG_MS)
-    }
-
-    private fun scheduleRetry(token: Long, previousAttempt: Int) {
-        mainHandler.postDelayed({
-            val state = playbackCoordinator.state.value
-            val canRetry = synchronized(sessionLock) {
-                val current = session
-                current != null &&
-                    current.token == token &&
-                    current.utteranceId == null &&
-                    current.startAttempt == previousAttempt
-            }
-            if (
-                !canRetry ||
-                state.token != token ||
-                state.phase != TtsPlaybackPhase.LOADING
-            ) {
-                return@postDelayed
-            }
-            val engine = tts
-            if (engine == null) {
-                clearSession(token)
-                playbackCoordinator.finish(token)
-                return@postDelayed
-            }
-            startRemainingOnMain(engine, token)
-        }, SYSTEM_TTS_RETRY_DELAY_MS)
-    }
-
-    private fun clearSession(token: Long) {
-        synchronized(sessionLock) {
-            if (session?.token == token) session = null
-        }
-    }
-
-    private fun isCurrentSession(token: Long): Boolean =
-        synchronized(sessionLock) { session?.token == token }
-
-    private fun runOnMain(action: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
-    }
-
-    private suspend fun ensureEngineReady(): TextToSpeech {
-        tts?.let { return it }
-        return initMutex.withLock {
-            tts?.let { return@withLock it }
-            withContext(Dispatchers.Main.immediate) {
-                val ready = CompletableDeferred<Int>()
-                val engine = TextToSpeech(appContext) { status -> ready.complete(status) }
-                val status = withTimeoutOrNull(5_000L) { ready.await() } ?: TextToSpeech.ERROR
-                if (status != TextToSpeech.SUCCESS) {
-                    runCatching { engine.shutdown() }
-                    throw RuntimeException("System TTS init failed: status=$status")
-                }
-                engine.setOnUtteranceProgressListener(progressListener)
-                tts = engine
-                engine
-            }
-        }
-    }
-}
-
-private data class SystemTtsSession(
-    val token: Long,
-    val fullText: String,
-    val configured: Boolean = false,
-    val utteranceId: String? = null,
-    val startOffset: Int = 0,
-    val lastRangeStart: Int = 0,
-    val startAttempt: Int = 0,
-    val utteranceStarted: Boolean = false,
-)
-
-private data class SystemTtsSubmission(
-    val text: String,
-    val utteranceId: String,
-    val attempt: Int,
-)
-
-private sealed interface SystemTtsTerminalOutcome {
-    data class Retry(val token: Long, val attempt: Int) : SystemTtsTerminalOutcome
-
-    data class Finish(
-        val token: Long,
-        val started: Boolean,
-        val attempt: Int,
-    ) : SystemTtsTerminalOutcome
 }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -53,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Language
 import dev.clickn.translate.data.Languages
+import dev.clickn.translate.data.prioritizeLanguages
+import java.text.Collator
 import kotlinx.coroutines.launch
 
 internal enum class LanguagePickerRowTapAction {
@@ -95,7 +98,7 @@ fun LanguagePicker(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val currentName = remember(currentCode) { Languages.nameOf(context, currentCode) }
+    val currentName = Languages.nameOf(context, currentCode)
 
     // 收起状态：触发按钮
     Row(
@@ -188,8 +191,9 @@ internal fun LanguagePickerSheet(
         disabledLanguageCodes.mapTo(mutableSetOf()) { it.trim().lowercase() }
     }
 
-    // 搜索后拆成两段：pinned 命中的按收藏顺序排前；其余按 Languages.ALL 顺序排后。
-    val (pinnedResults, otherResults) = remember(
+    val results = remember(
+        context,
+        context.resources.configuration.locales.toLanguageTags(),
         query,
         pinned,
         allowAuto,
@@ -200,20 +204,10 @@ internal fun LanguagePickerSheet(
             (allowAuto || !language.code.equals(Languages.AUTO.code, ignoreCase = true)) &&
                 (allowedLanguageCodes == null || language.code in allowedLanguageCodes)
         }
-        val matchedCodes = matched.map { it.code }.toSet()
-        val pinnedHit = pinned
-            .filter { it in matchedCodes }
-            .mapNotNull { code -> matched.firstOrNull { it.code == code } }
-        val priorityHit = priorityCodes
-            .distinct()
-            .filter { it in matchedCodes && it !in pinned }
-            .mapNotNull { code -> matched.firstOrNull { it.code == code } }
-        val priorityHitCodes = priorityHit.mapTo(mutableSetOf()) { it.code }
-        val others = matched.filter { it.code !in pinned && it.code !in priorityHitCodes }
-        pinnedHit to (priorityHit + others)
+        if (query.isBlank()) prioritizeLanguages(matched, pinned + priorityCodes) else matched
     }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(query) { listState.scrollToItem(0) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -235,14 +229,14 @@ internal fun LanguagePickerSheet(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester),
+                    .focusSearchOnPlacement(focusRequester),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surface,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surface
                 )
             )
             HorizontalDivider()
-            if (pinnedResults.isEmpty() && otherResults.isEmpty()) {
+            if (results.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxWidth().height(80.dp),
                     contentAlignment = Alignment.Center
@@ -254,49 +248,7 @@ internal fun LanguagePickerSheet(
                 }
             } else {
                 LazyColumn(state = listState) {
-                    // 收藏区：按收藏顺序排，置顶
-                    if (pinnedResults.isNotEmpty()) {
-                        items(pinnedResults, key = { "p_${it.code}" }) { lang ->
-                            val disabled = lang.code.lowercase() in disabledCodes
-                            val tapAction = languagePickerRowTapAction(
-                                disabled = disabled,
-                                hasDisabledAction = onDisabledSelect != null,
-                            )
-                            LanguageRow(
-                                lang = lang,
-                                isPinned = true,
-                                isSelected = lang.code.equals(currentCode, ignoreCase = true),
-                                enabled = !disabled,
-                                clickEnabled = tapAction != LanguagePickerRowTapAction.NONE,
-                                statusLabel = if (disabled) {
-                                    disabledStatusLabel
-                                } else if (lang.code in badgedLanguageCodes) {
-                                    badgeLabel
-                                } else {
-                                    unbadgedStatusLabel
-                                },
-                                onClick = {
-                                    scope.launch {
-                                        sheetState.hide()
-                                        when (tapAction) {
-                                            LanguagePickerRowTapAction.SELECT -> onSelect(lang.code)
-                                            LanguagePickerRowTapAction.DISABLED_ACTION ->
-                                                onDisabledSelect?.invoke(lang.code)
-                                            LanguagePickerRowTapAction.NONE -> Unit
-                                        }
-                                    }
-                                },
-                                onTogglePin = onTogglePin?.let { cb -> { cb(lang.code) } }
-                            )
-                        }
-                        item(key = "divider") {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                        }
-                    }
-                    items(otherResults, key = { it.code }) { lang ->
+                    items(results, key = { it.code }) { lang ->
                         val disabled = lang.code.lowercase() in disabledCodes
                         val tapAction = languagePickerRowTapAction(
                             disabled = disabled,
@@ -304,7 +256,7 @@ internal fun LanguagePickerSheet(
                         )
                         LanguageRow(
                             lang = lang,
-                            isPinned = false,
+                            isPinned = lang.code in pinned,
                             isSelected = lang.code.equals(currentCode, ignoreCase = true),
                             enabled = !disabled,
                             clickEnabled = tapAction != LanguagePickerRowTapAction.NONE,
@@ -433,7 +385,8 @@ private fun <T : Enum<T>> EnumLanguagePickerSheet(
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    val (pinnedResults, otherResults) = remember(query, pinnedBcp47, options) {
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val results = remember(query, pinnedBcp47, options, locale) {
         val q = query.trim()
         val filtered = options.filter {
             if (q.isEmpty()) return@filter true
@@ -441,14 +394,17 @@ private fun <T : Enum<T>> EnumLanguagePickerSheet(
             val code = bcp47Of(it) ?: it.name
             name.contains(q, ignoreCase = true) || code.contains(q, ignoreCase = true)
         }
-        val pinnedSet = pinnedBcp47.toSet()
-        val pinned = filtered.filter { bcp47Of(it) in pinnedSet }
-            .sortedBy { pinnedBcp47.indexOf(bcp47Of(it)) }
-        val others = filtered.filter { bcp47Of(it) !in pinnedSet }
-        pinned to others
+        val pinOrder = if (q.isEmpty()) pinnedBcp47.withIndex().associate { it.value to it.index } else emptyMap()
+        val collator = Collator.getInstance(locale)
+        filtered.sortedWith(
+            compareBy<T> { q.isNotEmpty() && !bcp47Of(it).equals(q, ignoreCase = true) }
+                .thenBy { labelResOf(it) != R.string.ocr_lang_auto_detect }
+                .thenBy { pinOrder[bcp47Of(it)] ?: Int.MAX_VALUE }
+                .thenBy(collator) { context.getString(labelResOf(it)) }
+                .thenBy { it.name })
     }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(query) { listState.scrollToItem(0) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -470,14 +426,14 @@ private fun <T : Enum<T>> EnumLanguagePickerSheet(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester),
+                    .focusSearchOnPlacement(focusRequester),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surface,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surface
                 )
             )
             HorizontalDivider()
-            if (pinnedResults.isEmpty() && otherResults.isEmpty()) {
+            if (results.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxWidth().height(80.dp),
                     contentAlignment = Alignment.Center
@@ -489,38 +445,12 @@ private fun <T : Enum<T>> EnumLanguagePickerSheet(
                 }
             } else {
                 LazyColumn(state = listState) {
-                    if (pinnedResults.isNotEmpty()) {
-                        items(pinnedResults, key = { "p_${it.name}" }) { item ->
-                            EnumLanguageRow(
-                                item = item,
-                                labelResOf = labelResOf,
-                                bcp47Of = bcp47Of,
-                                isPinned = true,
-                                isSelected = item == current,
-                                onClick = {
-                                    scope.launch {
-                                        sheetState.hide()
-                                        onSelect(item)
-                                    }
-                                },
-                                onTogglePin = onTogglePin?.let { cb ->
-                                    bcp47Of(item)?.let { code -> { cb(code) } }
-                                }
-                            )
-                        }
-                        item(key = "divider") {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                        }
-                    }
-                    items(otherResults, key = { it.name }) { item ->
+                    items(results, key = { it.name }) { item ->
                         EnumLanguageRow(
                             item = item,
                             labelResOf = labelResOf,
                             bcp47Of = bcp47Of,
-                            isPinned = false,
+                            isPinned = bcp47Of(item) in pinnedBcp47,
                             isSelected = item == current,
                             onClick = {
                                 scope.launch {
@@ -700,6 +630,17 @@ private fun LanguageRow(
                     else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.focusSearchOnPlacement(requester: FocusRequester): Modifier {
+    var requested by remember(requester) { mutableStateOf(false) }
+    return focusRequester(requester).onGloballyPositioned { field ->
+        if (!requested && field.isAttached && field.size.width > 0 && field.size.height > 0) {
+            requested = true
+            requester.requestFocus()
         }
     }
 }

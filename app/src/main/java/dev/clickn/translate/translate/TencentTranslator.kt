@@ -1,287 +1,247 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.data.Settings
+import dev.clickn.translate.data.defaultTranslationTarget
 import dev.clickn.translate.data.withApiTimeout
 import dev.clickn.translate.util.TencentSigner
-import dagger.hilt.android.qualifiers.ApplicationContext
+import java.math.BigDecimal
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.add
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/**
- * 腾讯云机器翻译 TMT（tmt.tencentcloudapi.com）。
- *
- * 协议：POST JSON，`Action=TextTranslateBatch`（单段也走批接口，少一份代码），
- *      `Version=2018-03-21`。
- * 鉴权：TC3-HMAC-SHA256，复用 [TencentSigner.signTc3]。
- *
- * **账号复用**：`Settings.tencentSecretId / Key / Region` 与 [dev.clickn.translate.ocr.TencentOcrEngine]
- * 共用——属于同一个腾讯云账号体系，让用户填两遍只会困惑。Region 翻译服务支持
- * ap-beijing / ap-shanghai / ap-guangzhou / ap-hongkong / ap-seoul / na-siliconvalley / eu-frankfurt
- * 等；用户填的 OCR region 一般都能直接用。
- *
- * 批量限制：单次 TextTranslateBatch 最多 2000 字符。
- */
 @Singleton
 class TencentTranslator @Inject constructor(
-    @ApplicationContext private val appContext: Context,
+    @ApplicationContext @Suppress("UNUSED_PARAMETER") appContext: Context,
     private val client: OkHttpClient,
     private val json: Json,
-    private val cache: TranslationCache
+    private val cache: TranslationCache,
 ) : Translator {
-
     override val prefersBatch: Boolean get() = true
 
-    override suspend fun translate(source: String, settings: Settings): String? {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty()) return null
-        return translateBatch(listOf(trimmed), settings).firstOrNull()
+    private data class Route(val source: String, val target: String, val region: String) {
+        constructor(settings: Settings) : this(
+            languageCode(settings.sourceLang, "auto"),
+            languageCode(settings.targetLang, defaultTranslationTarget()),
+            settings.tencentRegion.trim().ifEmpty { "ap-guangzhou" },
+        )
+    }
+
+    override suspend fun translate(source: String, settings: Settings): String? =
+        if (source.isBlank()) null else translateBatch(listOf(source), settings).single()
+
+    override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
+        translate(source, settings)?.let { emit(it) }
     }
 
     override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> {
         if (sources.isEmpty()) return emptyList()
-        validate(settings)
+        if (!hasCredentials(settings)) throw TranslationException("Tencent SecretId / SecretKey is not configured (shared with OCR settings)")
 
-        val targetCode = mapLang(settings.targetLang) ?: (mapLang(dev.clickn.translate.data.defaultTranslationTarget()) ?: "en")
-        val sourceCode = mapLang(settings.sourceLang) ?: "auto"
+        val route = Route(settings)
+        val profile = cache.key(route.source, "tencent", route.target,
+            listOf(route.region, settings.tencentSecretId, settings.tencentSecretKey).joinToString("\u0000"))
+        fun key(text: String) = cache.key(text, "tencent", route.target, profile)
 
-        val result = arrayOfNulls<String>(sources.size)
-        val pending = mutableListOf<Int>()
-        for ((i, raw) in sources.withIndex()) {
-            val t = raw.trim()
-            if (t.isEmpty()) {
-                result[i] = null
-                continue
-            }
-            val key = cache.key(t, "tencent-tmt-$targetCode", targetCode, "")
-            val hit = cache.get(key, settings)
-            if (hit != null) result[i] = hit
-            else pending.add(i)
+        val results = MutableList<String?>(sources.size) { null }
+        val missing = linkedMapOf<String, MutableList<Int>>()
+        for ((index, input) in sources.withIndex()) {
+            val text = input.trim()
+            if (text.isEmpty()) continue
+            val hit = cache.get(key(text), settings)
+            if (hit != null) results[index] = hit else missing.getOrPut(text) { mutableListOf() }.add(index)
         }
-        if (pending.isEmpty()) return result.toList()
 
-        val payload = json.encodeToString(JsonObject.serializer(), buildJsonObject {
-            put("Source", sourceCode)
-            put("Target", targetCode)
-            put("ProjectId", 0)
-            put("SourceTextList", JsonArray(pending.map { JsonPrimitive(sources[it].trim()) }))
-        })
+        fun store(text: String, translated: String) {
+            cache.put(key(text), translated, settings)
+            for (position in missing.getValue(text)) results[position] = translated
+        }
 
-        val region = settings.tencentRegion.ifBlank { "ap-guangzhou" }
-        val headers = TencentSigner.signTc3(
-            secretId = settings.tencentSecretId,
-            secretKey = settings.tencentSecretKey,
-            service = SERVICE,
-            host = HOST,
-            region = region,
-            action = ACTION,
-            version = VERSION,
-            payload = payload
-        )
-
-        val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
-        val builder = Request.Builder().url("https://$HOST/").post(body)
-        headers.forEach { (k, v) -> builder.header(k, v) }
-        val request = builder.build()
-
-        val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        val parsed = withContext(Dispatchers.IO) {
-            timedClient.newCall(request).execute().use { r ->
-                val raw = r.body?.string().orEmpty()
-                if (!r.isSuccessful) {
-                    throw TranslationException("Tencent TMT HTTP ${r.code}: ${raw.take(200)}")
-                }
-                runCatching { json.decodeFromString<TmtEnvelope>(raw) }
-                    .getOrElse {
-                        throw TranslationException("Tencent TMT response could not be parsed: ${raw.take(200)}", it)
-                    }
+        val group = mutableListOf<String>()
+        var characters = 0
+        suspend fun sendGroup() {
+            val translations = translateGroup(group, route, settings)
+            for ((index, text) in group.withIndex()) {
+                val value = translations.getOrNull(index) ?: continue
+                store(text, value)
+            }
+            group.clear()
+            characters = 0
+        }
+        for (text in missing.keys) {
+            if (group.isNotEmpty() && text.length > MAX_BATCH_CHARACTERS - characters) sendGroup()
+            if (text.length > MAX_BATCH_CHARACTERS) {
+                translateLong(text, route, settings)?.let { store(text, it) }
+            } else {
+                group.add(text)
+                characters += text.length
             }
         }
-        val response = parsed.response
-            ?: throw TranslationException("Tencent TMT returned an empty response")
-        if (response.error != null) {
-            throw TranslationException(friendlyError(response.error))
-        }
-        val targets = response.targetTextList.orEmpty()
-        for ((order, idx) in pending.withIndex()) {
-            val text = targets.getOrNull(order)?.trim() ?: continue
-            result[idx] = text
-            val key = cache.key(sources[idx].trim(), "tencent-tmt-$targetCode", targetCode, "")
-            cache.put(key, text, settings)
-        }
-        return result.toList()
+        if (group.isNotEmpty()) sendGroup()
+        return results
     }
 
-    override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
-        val full = translate(source, settings) ?: return@flow
-        emit(full)
-    }.flowOn(Dispatchers.IO)
+    private suspend fun translateLong(text: String, route: Route, settings: Settings): String? {
+        val translated = StringBuilder()
+        var start = 0
+        while (start < text.length) {
+            var end = start + minOf(MAX_BATCH_CHARACTERS, text.length - start)
+            if (end < text.length) {
+                if (text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
+                val candidates = end downTo start + MAX_BATCH_CHARACTERS / 2
+                end = candidates.firstOrNull { text[it - 1] in ".?!。！？\n" }
+                    ?: candidates.firstOrNull { text[it - 1].isWhitespace() }
+                    ?: end
+            }
+            val part = text.substring(start, end)
+            val words = part.trim()
+            if (words.isEmpty()) {
+                translated.append(part)
+            } else {
+                val value = translateGroup(listOf(words), route, settings).firstOrNull() ?: return null
+                translated.append(part.takeWhile(Char::isWhitespace)).append(value)
+                    .append(part.takeLastWhile(Char::isWhitespace))
+            }
+            start = end
+        }
+        return translated.toString()
+    }
+
+    private suspend fun translateGroup(texts: List<String>, route: Route, settings: Settings): List<String> {
+        val payload = buildJsonObject {
+            put("Source", route.source)
+            put("Target", route.target)
+            put("ProjectId", 0)
+            putJsonArray("SourceTextList") { texts.forEach { add(it) } }
+        }.toString()
+        return request("tmt", "TextTranslateBatch", "2018-03-21", route.region, payload, settings) { raw ->
+            val reply = try {
+                json.decodeFromString<TmtEnvelope>(raw).response
+            } catch (malformed: SerializationException) {
+                throw TranslationException("Tencent TMT response could not be parsed: " + raw.take(200), malformed)
+            } ?: throw TranslationException("Tencent TMT returned an empty response")
+            reply.error?.let { throw it.asException() }
+            reply.translations.orEmpty().map(String::trim)
+        }
+    }
 
     override suspend fun testConnection(settings: Settings): TestResult {
-        if (settings.tencentSecretId.isBlank() || settings.tencentSecretKey.isBlank()) {
-            return TestResult(false, "Tencent SecretId / SecretKey is missing (configure it in OCR settings)")
-        }
-        // 先翻一段 hello 验证翻译功能；再额外查一次账户余额作为顺带反馈。余额查询失败
-        // **不**导致整体失败——子账号通常缺财务读权限（finance:DescribeAccountBalance），
-        // 没必要让用户因为这个被拒登就以为翻译不可用。
-        val translateResult = runCatching {
-            val out = translate("hello", settings)
-            if (out.isNullOrBlank()) Result.failure<String>(TranslationException("Empty response"))
-            else Result.success(out)
-        }.getOrElse { Result.failure(it) }
-
-        if (translateResult.isFailure) {
-            val e = translateResult.exceptionOrNull()
-            return TestResult(false, e?.message ?: e?.javaClass?.simpleName ?: "Unknown error")
-        }
-        val sample = translateResult.getOrThrow().take(40)
-        val balance = runCatching { queryBalance(settings) }.getOrNull()
-        val msg = if (balance != null) {
-            "OK balance: ¥%.2f; sample: %s".format(balance, sample)
-        } else {
-            "OK sample: $sample (balance access is optional)"
-        }
-        return TestResult(true, msg)
-    }
-
-    /**
-     * 调腾讯云 billing.DescribeAccountBalance 拿账户人民币余额（单位：元）。
-     * 需要子账号有 `finance:DescribeAccountBalance` 或预付费 / 后付费财务权限——
-     * 默认主账号有，被精细化授权的子账号常常没有，这种情况下应当吞掉错误而不是抛。
-     */
-    private suspend fun queryBalance(settings: Settings): Double? {
-        val payload = "{}"
-        val headers = TencentSigner.signTc3(
-            secretId = settings.tencentSecretId,
-            secretKey = settings.tencentSecretKey,
-            service = BILLING_SERVICE,
-            host = BILLING_HOST,
-            region = "",  // billing 不分 region，X-TC-Region 填空即可
-            action = BILLING_ACTION,
-            version = BILLING_VERSION,
-            payload = payload
-        )
-        val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
-        val builder = Request.Builder().url("https://$BILLING_HOST/").post(body)
-        headers.forEach { (k, v) -> builder.header(k, v) }
-        val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        return withContext(Dispatchers.IO) {
-            timedClient.newCall(builder.build()).execute().use { r ->
-                val raw = r.body?.string().orEmpty()
-                if (!r.isSuccessful) return@use null
-                val parsed = runCatching { json.decodeFromString<BalanceEnvelope>(raw) }.getOrNull()
-                val resp = parsed?.response ?: return@use null
-                if (resp.error != null) return@use null
-                // Balance 字段是分；RealBalance 是元（Double）。两者都返回，优先 RealBalance。
-                resp.realBalance ?: resp.balance?.let { it / 100.0 }
+        if (!hasCredentials(settings)) return TestResult(false, "Tencent SecretId / SecretKey is missing (configure it in OCR settings)")
+        return try {
+            // A previously successful sample cannot establish that the current key still works.
+            val sample = translateGroup(listOf("hello"), Route(settings), settings).firstOrNull()
+            if (sample.isNullOrBlank()) return TestResult(false, "Empty response")
+            val balance = try {
+                balance(settings)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
+            val preview = sample.take(40)
+            TestResult(true, if (balance == null) "OK sample: $preview (balance access is optional)"
+                else "OK balance: ¥" + "%.2f".format(balance) + "; sample: $preview")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            TestResult(false, failure.message ?: failure.javaClass.simpleName)
         }
     }
 
-    private fun validate(settings: Settings) {
-        if (settings.tencentSecretId.isBlank() || settings.tencentSecretKey.isBlank()) {
-            throw TranslationException("Tencent SecretId / SecretKey is not configured (shared with OCR settings)")
+    private suspend fun balance(settings: Settings): BigDecimal? =
+        request("billing", "DescribeAccountBalance", "2018-07-09", "", "{}", settings) { raw ->
+            val reply = json.parseToJsonElement(raw).jsonObject["Response"]?.jsonObject ?: return@request null
+            if (reply["Error"] != null) return@request null
+            // Tencent Billing returns both fields in fen (one hundredth of a yuan).
+            val cents = sequenceOf("RealBalance", "Balance")
+                .mapNotNull { reply[it]?.jsonPrimitive?.contentOrNull }
+                .filter { it.length <= 36 }
+                .mapNotNull(String::toBigDecimalOrNull)
+                .firstOrNull { it.scale() in -12..18 }
+            cents?.movePointLeft(2)
         }
-    }
 
-    /**
-     * 把腾讯 TMT 的常见错误码翻译成对用户更有用的提示。重点：
-     * - `FailedOperation.UserNotRegistered` 表示账号还没在控制台开通 TMT 服务（最常见的首次使用错误）
-     * - `FailedOperation.ServiceIsolate` 表示账号欠费 / 服务已隔离
-     * - `AuthFailure.*` 表示 SecretId/Key 或权限策略问题
-     */
-    private fun friendlyError(error: ErrorBody): String {
-        val code = error.code ?: "UnknownError"
-        val raw = error.message ?: "No message"
-        val hint = when {
-            code == "FailedOperation.UserNotRegistered" ->
-                "Enable the translation service at https://console.cloud.tencent.com/tmt and retry."
-            code == "FailedOperation.ServiceIsolate" ->
-                "Check your account balance and TMT service status in the Tencent console."
-            code.startsWith("AuthFailure") ->
-                "Check your SecretId / SecretKey and the QcloudTMTFullAccess policy."
-            code == "RequestLimitExceeded" ->
-                "Request rate limit exceeded. Retry later."
-            else -> null
-        }
-        return if (hint != null) "Tencent translation $code: $raw\n→ $hint"
-        else "Tencent translation $code: $raw"
-    }
-
-    /**
-     * BCP-47 → 腾讯云 TMT 语言码（见 https://cloud.tencent.com/document/product/551/15619）。
-     * 腾讯码绝大多数与 BCP-47 主码一致；繁中是 `zh-TW`。"auto" 返回 null（调用方填 "auto"）。
-     */
-    private fun mapLang(code: String): String? {
-        val raw = code.trim()
-        if (raw.isEmpty() || raw.equals("auto", true)) return null
-        val lower = raw.lowercase()
-        return when (lower) {
-            "zh", "zh-cn", "zh-hans" -> "zh"
-            "zh-tw", "zh-hant", "zh-hk" -> "zh-TW"
-            "en", "en-us", "en-gb" -> "en"
-            "pt", "pt-br", "pt-pt" -> "pt"
-            else -> lower.substringBefore('-')
-        }
+    private suspend fun <T> request(
+        service: String,
+        action: String,
+        version: String,
+        region: String,
+        payload: String,
+        settings: Settings,
+        decode: (String) -> T,
+    ): T {
+        val host = "$service.tencentcloudapi.com"
+        val headers = TencentSigner.signTc3(settings.tencentSecretId.trim(), settings.tencentSecretKey.trim(),
+            service, host, region, action, version, payload)
+        val request = Request.Builder().url("https://$host/").post(payload.toRequestBody(JSON_MEDIA_TYPE))
+        headers.forEach { (name, value) -> request.header(name, value) }
+        return client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request.build())
+            .awaitTranslationPayload(onHttpError = { status, raw ->
+                TranslationException("Tencent TMT HTTP $status: " + raw.take(200))
+            }, parse = decode)
     }
 
     companion object {
-        private const val HOST = "tmt.tencentcloudapi.com"
-        private const val SERVICE = "tmt"
-        private const val VERSION = "2018-03-21"
-        private const val ACTION = "TextTranslateBatch"
-        // 账户余额查询（计费 API）：与 TMT 完全不同的服务域。
-        private const val BILLING_HOST = "billing.tencentcloudapi.com"
-        private const val BILLING_SERVICE = "billing"
-        private const val BILLING_VERSION = "2018-07-09"
-        private const val BILLING_ACTION = "DescribeAccountBalance"
+        private const val MAX_BATCH_CHARACTERS = 2_000
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        private fun hasCredentials(settings: Settings) =
+            settings.tencentSecretId.isNotBlank() && settings.tencentSecretKey.isNotBlank()
+
+        private fun languageCode(tag: String, fallback: String): String {
+            val value = tag.trim().lowercase().takeUnless { it.isEmpty() || it == "auto" } ?: fallback.lowercase()
+            return when (value) {
+                "zh-tw", "zh-hk", "zh-hant" -> "zh-TW"
+                else -> value.substringBefore('-')
+            }
+        }
     }
+}
 
-    @Serializable
-    private data class TmtEnvelope(@SerialName("Response") val response: TmtResponse? = null)
+@Serializable
+private data class TmtEnvelope(@SerialName("Response") val response: TmtReply? = null)
 
-    @Serializable
-    private data class TmtResponse(
-        @SerialName("Source") val source: String? = null,
-        @SerialName("Target") val target: String? = null,
-        @SerialName("TargetTextList") val targetTextList: List<String>? = null,
-        @SerialName("RequestId") val requestId: String? = null,
-        @SerialName("Error") val error: ErrorBody? = null
-    )
+@Serializable
+private data class TmtReply(
+    @SerialName("Source") val source: String? = null,
+    @SerialName("Target") val target: String? = null,
+    @SerialName("TargetTextList") val translations: List<String>? = null,
+    @SerialName("RequestId") val requestId: String? = null,
+    @SerialName("Error") val error: TmtError? = null,
+)
 
-    @Serializable
-    private data class ErrorBody(
-        @SerialName("Code") val code: String? = null,
-        @SerialName("Message") val message: String? = null
-    )
-
-    @Serializable
-    private data class BalanceEnvelope(@SerialName("Response") val response: BalanceResponse? = null)
-
-    @Serializable
-    private data class BalanceResponse(
-        @SerialName("Balance") val balance: Long? = null,
-        @SerialName("RealBalance") val realBalance: Double? = null,
-        @SerialName("Uin") val uin: Long? = null,
-        @SerialName("RequestId") val requestId: String? = null,
-        @SerialName("Error") val error: ErrorBody? = null
-    )
+@Serializable
+private data class TmtError(
+    @SerialName("Code") val code: String? = null,
+    @SerialName("Message") val message: String? = null,
+) {
+    fun asException(): TranslationException {
+        val hint = when {
+            code?.startsWith("AuthFailure") == true -> "Check your SecretId / SecretKey and the QcloudTMTFullAccess policy."
+            code == "FailedOperation.UserNotRegistered" -> "Enable the translation service at https://console.cloud.tencent.com/tmt and retry."
+            code == "FailedOperation.ServiceIsolate" -> "Check your account balance and TMT service status in the Tencent console."
+            code == "RequestLimitExceeded" -> "Request rate limit exceeded. Retry later."
+            else -> null
+        }
+        val reason = "Tencent translation " + (code ?: "UnknownError") + ": " + (message ?: "No message")
+        return TranslationException(if (hint == null) reason else reason + "\n→ " + hint)
+    }
 }

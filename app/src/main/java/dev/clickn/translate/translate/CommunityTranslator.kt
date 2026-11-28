@@ -124,7 +124,13 @@ internal fun splitProviderText(value: String, byteLimit: Int): List<String> {
         while (end < value.length) {
             val codePoint = value.codePointAt(end)
             val next = end + Character.charCount(codePoint)
-            val size = value.substring(end, next).toByteArray(Charsets.UTF_8).size
+            // UTF-8 uses one replacement byte for an unpaired UTF-16 surrogate on Android.
+            val size = when {
+                codePoint <= 0x7f || codePoint in 0xd800..0xdfff -> 1
+                codePoint <= 0x7ff -> 2
+                codePoint <= 0xffff -> 3
+                else -> 4
+            }
             if (bytes + size > byteLimit) break
             bytes += size
             end = next

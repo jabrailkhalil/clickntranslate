@@ -6,6 +6,27 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LogRepositoryTest {
+    @Test fun concurrentWritersPublishEveryEntryInIdOrder() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        try {
+            repeat(4) {
+                val repo = LogRepository()
+                val start = java.util.concurrent.CountDownLatch(1)
+                val writes = (0 until 8).map { worker ->
+                    pool.submit {
+                        start.await()
+                        repeat(20) { n -> repo.warn(LogRepository.Category.CAPTURE, "$worker/$n") }
+                    }
+                }
+                start.countDown()
+                writes.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+                val items = repo.entries.value
+                assertEquals((1L..160L).toList(), items.map { it.id })
+                assertEquals(160, items.map { it.message }.toSet().size)
+            }
+        } finally { pool.shutdownNow() }
+    }
+
 
     @Test
     fun releaseAndDebug_tableDriven_keepOcrTranslationTimingsAndFailureDetails() {

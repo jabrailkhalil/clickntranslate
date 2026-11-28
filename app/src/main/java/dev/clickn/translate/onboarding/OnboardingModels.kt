@@ -1,617 +1,264 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.onboarding
 
-import dev.clickn.translate.data.Languages
-import dev.clickn.translate.data.MergeStrength
-import dev.clickn.translate.data.OcrEngineKind
-import dev.clickn.translate.data.OverlayPlacement
-import dev.clickn.translate.data.OverlayStyleMode
-import dev.clickn.translate.data.PaddleModelVersion
-import dev.clickn.translate.data.RenderMode
-import dev.clickn.translate.data.Settings
-import dev.clickn.translate.data.TranslationOutputDirection
-import dev.clickn.translate.data.TranslationOutputLayout
-import dev.clickn.translate.data.TranslationContextMode
-import dev.clickn.translate.data.TranslatorEngine
-import dev.clickn.translate.data.TtsProvider
+import dev.clickn.translate.data.*
 import dev.clickn.translate.ocr.OcrLanguageCapability
 import dev.clickn.translate.translate.MlKitLanguagePolicy
 import java.net.URI
+import java.net.URISyntaxException
 import java.util.Locale
 
 enum class OnboardingStep {
-    WELCOME,
-    SOURCE_LANGUAGE,
-    TARGET_LANGUAGE,
-    DISPLAY_MODE,
-    USAGE,
-    MANGA_DIRECTION,
-    TRANSLATION_METHOD,
-    RECOMMENDED_MODELS_DOWNLOAD,
-    OFFLINE_LANGUAGE_DOWNLOAD,
-    MANGA_OFFLINE_DOWNLOAD,
-    CLOUD_CONFIG,
-    TTS,
-    SUMMARY,
+    WELCOME, SOURCE_LANGUAGE, TARGET_LANGUAGE, DISPLAY_MODE, USAGE, MANGA_DIRECTION, TRANSLATION_METHOD,
+    RECOMMENDED_MODELS_DOWNLOAD, OFFLINE_LANGUAGE_DOWNLOAD, MANGA_OFFLINE_DOWNLOAD, CLOUD_CONFIG, TTS, SUMMARY
 }
-
-enum class OnboardingUsage {
-    DAILY,
-    MANGA,
-}
-
-enum class OnboardingDisplayMode {
-    ADAPTIVE_OVERLAY,
-    BELOW_SOURCE,
-    FLOATING_WINDOW,
-}
-
-enum class OnboardingMangaDirection {
-    FOLLOW_RECOGNITION,
-    HORIZONTAL_LEFT_TO_RIGHT,
-    VERTICAL_RIGHT_TO_LEFT,
-}
-
-enum class OnboardingTranslationMethod {
-    OFFLINE,
-    CLOUD_LLM,
-}
-
+enum class OnboardingUsage { DAILY, MANGA }
+enum class OnboardingDisplayMode { ADAPTIVE_OVERLAY, BELOW_SOURCE, FLOATING_WINDOW }
+enum class OnboardingMangaDirection { FOLLOW_RECOGNITION, HORIZONTAL_LEFT_TO_RIGHT, VERTICAL_RIGHT_TO_LEFT }
+enum class OnboardingTranslationMethod { OFFLINE, CLOUD_LLM }
 enum class OnboardingTtsChoice(val provider: TtsProvider?) {
-    DISABLED(null),
-    SYSTEM(TtsProvider.SYSTEM),
-    GENERIC_HTTP(TtsProvider.GENERIC_HTTP),
-    VOLCENGINE(TtsProvider.VOLCENGINE),
-    MINIMAX(TtsProvider.MINIMAX),
-    MIMO(TtsProvider.MIMO),
+    DISABLED(null), SYSTEM(TtsProvider.SYSTEM), GENERIC_HTTP(TtsProvider.GENERIC_HTTP), VOLCENGINE(TtsProvider.VOLCENGINE),
+    MINIMAX(TtsProvider.MINIMAX), MIMO(TtsProvider.MIMO)
 }
-
-enum class CloudApiProtocol {
-    OPENAI,
-    ANTHROPIC,
-}
-
-enum class CloudApiRegion {
-    MAINLAND_CHINA,
-    INTERNATIONAL,
-}
+enum class CloudApiProtocol { OPENAI, ANTHROPIC }
+enum class CloudApiRegion { MAINLAND_CHINA, INTERNATIONAL }
+enum class CloudConfigError { BASE_URL_REQUIRED, BASE_URL_INVALID, API_KEY_REQUIRED, MODEL_REQUIRED }
 
 enum class CloudProvider(
-    val displayName: String,
-    val baseUrl: String,
-    val protocol: CloudApiProtocol = CloudApiProtocol.OPENAI,
-    val internationalBaseUrl: String? = null,
-    val sortName: String = displayName,
+    val displayName: String, val baseUrl: String, val protocol: CloudApiProtocol = CloudApiProtocol.OPENAI,
+    val internationalBaseUrl: String? = null, val sortName: String = displayName, internal val guide: String? = null,
 ) {
-    DEEPSEEK(
-        displayName = "DeepSeek",
-        baseUrl = "https://api.deepseek.com/v1/",
-    ),
-    KIMI(
-        displayName = "Kimi",
-        baseUrl = "https://api.moonshot.cn/v1/",
-        internationalBaseUrl = "https://api.moonshot.ai/v1/",
-    ),
-    MINIMAX(
-        displayName = "MiniMax",
-        baseUrl = "https://api.minimaxi.com/v1/",
-        internationalBaseUrl = "https://api.minimax.io/v1/",
-    ),
-    GLM(
-        displayName = "GLM",
-        baseUrl = "https://open.bigmodel.cn/api/paas/v4/",
-        internationalBaseUrl = "https://api.z.ai/api/paas/v4/",
-    ),
-    MIMO(
-        displayName = "MiMo",
-        baseUrl = "https://api.xiaomimimo.com/v1/",
-    ),
-    OPENAI(
-        displayName = "OpenAI",
-        baseUrl = "https://api.openai.com/v1/",
-    ),
-    CLAUDE(
-        displayName = "Claude",
-        baseUrl = "https://api.anthropic.com",
-        protocol = CloudApiProtocol.ANTHROPIC,
-    ),
-    GEMINI(
-        displayName = "Gemini",
-        baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai/",
-    ),
-    // Provider entries contain connection information, never a preselected model.
-    MODELSCOPE(
-        displayName = "魔搭 ModelScope",
-        baseUrl = "https://api-inference.modelscope.cn/v1/",
-        sortName = "ModelScope",
-    ),
-    OPENROUTER(
-        displayName = "OpenRouter",
-        baseUrl = "https://openrouter.ai/api/v1/",
-    ),
-    AIHUBMIX(
-        displayName = "AIHubMix",
-        baseUrl = "https://aihubmix.com/v1/",
-    ),
-    AI_302(
-        displayName = "302.AI",
-        baseUrl = "https://api.302ai.cn/v1/",
-        internationalBaseUrl = "https://api.302.ai/v1/",
-    ),
-    SCNET(
-        displayName = "国家超算互联网（SCNet）",
-        baseUrl = "https://api.scnet.cn/api/llm/v1/",
-        sortName = "SCNet",
-    ),
-    CUSTOM(
-        displayName = "Custom",
-        baseUrl = "",
-    );
+    DEEPSEEK("DeepSeek", "https://api.deepseek.com/v1/", guide = "https://api-docs.deepseek.com/"),
+    KIMI("Kimi", "https://api.moonshot.cn/v1/", internationalBaseUrl = "https://api.moonshot.ai/v1/",
+        guide = "https://platform.kimi.com/docs/get-api-key"),
+    MINIMAX("MiniMax", "https://api.minimaxi.com/v1/", internationalBaseUrl = "https://api.minimax.io/v1/",
+        guide = "https://platform.minimax.cn/docs/api-reference/api-overview"),
+    GLM("GLM", "https://open.bigmodel.cn/api/paas/v4/", internationalBaseUrl = "https://api.z.ai/api/paas/v4/",
+        guide = "https://docs.bigmodel.cn/cn/api/introduction"),
+    MIMO("MiMo", "https://api.xiaomimimo.com/v1/", guide = "https://mimo.mi.com/docs/en-US/quick-start/faq/api-integration"),
+    OPENAI("OpenAI", "https://api.openai.com/v1/", guide = "https://developers.openai.com/api/docs"),
+    CLAUDE("Claude", "https://api.anthropic.com", protocol = CloudApiProtocol.ANTHROPIC, guide = "https://platform.claude.com/docs/en/intro"),
+    GEMINI("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/", guide = "https://ai.google.dev/gemini-api/docs"),
+    MODELSCOPE("魔搭 ModelScope", "https://api-inference.modelscope.cn/v1/", sortName = "ModelScope", guide = "https://modelscope.cn/docs"),
+    OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1/", guide = "https://openrouter.ai/docs/quickstart"),
+    AIHUBMIX("AIHubMix", "https://aihubmix.com/v1/", guide = "https://docs.aihubmix.com/cn"),
+    AI_302("302.AI", "https://api.302ai.cn/v1/", internationalBaseUrl = "https://api.302.ai/v1/", guide = "https://doc.302.ai/"),
+    SCNET("国家超算互联网（SCNet）", "https://api.scnet.cn/api/llm/v1/", sortName = "SCNet",
+        guide = "https://www.scnet.cn/ac/openapi/doc/2.0/moduleapi/overview.html"),
+    CUSTOM("Custom", "");
 
-    val supportsRegions: Boolean get() = internationalBaseUrl != null
-
-    fun baseUrlFor(region: CloudApiRegion): String? = when {
-        !supportsRegions -> null
-        region == CloudApiRegion.MAINLAND_CHINA -> baseUrl
-        else -> internationalBaseUrl
+    val supportsRegions get() = internationalBaseUrl != null
+    fun baseUrlFor(region: CloudApiRegion): String? = internationalBaseUrl?.let {
+        if (region == CloudApiRegion.INTERNATIONAL) it else baseUrl
     }
-
     companion object {
-        // Presentation order only: keep enum identities independent from the UI's ordering.
-        val sortedChoices: List<CloudProvider> = entries.sortedWith(
-            compareBy<CloudProvider> { it == CUSTOM }
-                .thenBy { it.sortName.lowercase(Locale.ROOT) },
-        )
+        val sortedChoices = entries.filterNot { it == CUSTOM }.sortedBy { it.sortName.lowercase(Locale.ROOT) } + CUSTOM
     }
 }
 
 data class OnboardingDraft(
-    val sourceLang: String = "ja",
-    val targetLang: String = "zh-CN",
+    val sourceLang: String = "ja", val targetLang: String = "zh-CN",
     val displayMode: OnboardingDisplayMode = OnboardingDisplayMode.ADAPTIVE_OVERLAY,
     val usage: OnboardingUsage = OnboardingUsage.DAILY,
-    val mangaDirection: OnboardingMangaDirection =
-        OnboardingMangaDirection.FOLLOW_RECOGNITION,
+    val mangaDirection: OnboardingMangaDirection = OnboardingMangaDirection.FOLLOW_RECOGNITION,
     val translationMethod: OnboardingTranslationMethod = OnboardingTranslationMethod.OFFLINE,
-    val cloudProvider: CloudProvider = CloudProvider.DEEPSEEK,
-    val cloudBaseUrl: String = CloudProvider.DEEPSEEK.baseUrl,
-    val cloudApiKey: String = "",
-    val cloudModel: String = "",
-    val ttsChoice: OnboardingTtsChoice = OnboardingTtsChoice.DISABLED,
-)
-
-object OnboardingPolicy {
-    fun stepsFor(
-        draft: OnboardingDraft,
-        localLlmSupported: Boolean = true,
-        mangaOcrReady: Boolean = false,
-    ): List<OnboardingStep> = buildList {
-        add(OnboardingStep.WELCOME)
-        add(OnboardingStep.SOURCE_LANGUAGE)
-        add(OnboardingStep.TARGET_LANGUAGE)
-        add(OnboardingStep.USAGE)
-        if (draft.usage == OnboardingUsage.MANGA) {
-            add(OnboardingStep.MANGA_DIRECTION)
-        } else {
-            add(OnboardingStep.DISPLAY_MODE)
-        }
-        add(OnboardingStep.TRANSLATION_METHOD)
-        val usesJapaneseMangaOcr = usesJapaneseMangaOcr(draft)
-        if (usesJapaneseMangaOcr) {
-            if (!mangaOcrReady || draft.translationMethod != OnboardingTranslationMethod.CLOUD_LLM) {
-                add(OnboardingStep.MANGA_OFFLINE_DOWNLOAD)
-            }
-        } else if (needsRecommendedModelsDownload(draft, localLlmSupported)) {
-            add(OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD)
-        }
-        when (draft.translationMethod) {
-            OnboardingTranslationMethod.OFFLINE -> when (
-                offlineTranslatorEngine(draft, localLlmSupported)
-            ) {
-                TranslatorEngine.LOCAL_SAKURA,
-                TranslatorEngine.LOCAL_HY_MT2 -> Unit // Included with the model page above.
-                else -> add(OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD)
-            }
-            OnboardingTranslationMethod.CLOUD_LLM -> add(OnboardingStep.CLOUD_CONFIG)
-        }
-        add(OnboardingStep.TTS)
-        add(OnboardingStep.SUMMARY)
-    }
-
-    /** Resolve against step identities, including when a completed preparation page disappears. */
-    internal fun adjacentStepIndex(
-        draft: OnboardingDraft,
-        localLlmSupported: Boolean,
-        mangaOcrReady: Boolean,
-        currentStep: OnboardingStep,
-        forward: Boolean,
-    ): Int {
-        val allSteps = stepsFor(draft, localLlmSupported)
-        val visibleSteps = stepsFor(draft, localLlmSupported, mangaOcrReady)
-        val currentIndex = allSteps.indexOf(currentStep)
-        require(currentIndex >= 0)
-        val candidates = if (forward) {
-            allSteps.drop(currentIndex + 1)
-        } else {
-            allSteps.take(currentIndex).asReversed()
-        }
-        val target = candidates.firstOrNull { it in visibleSteps }
-            ?: if (forward) visibleSteps.last() else visibleSteps.first()
-        return visibleSteps.indexOf(target)
-    }
-
-    fun isMlKitPairSupported(sourceLang: String, targetLang: String): Boolean =
-        MlKitLanguagePolicy.isSupportedLanguageTag(sourceLang) &&
-            MlKitLanguagePolicy.isSupportedLanguageTag(targetLang)
-
-    fun isSakuraPairSupported(sourceLang: String, targetLang: String): Boolean =
-        sourceLang == "ja" && targetLang == "zh-CN"
-
-    /** Sakura is only a translation choice. OCR routing is decided independently below. */
-    fun usesSakuraMangaTranslation(draft: OnboardingDraft): Boolean =
-        draft.usage == OnboardingUsage.MANGA &&
-            draft.translationMethod == OnboardingTranslationMethod.OFFLINE &&
-            isSakuraPairSupported(draft.sourceLang, draft.targetLang)
-
-    fun usesJapaneseMangaOcr(draft: OnboardingDraft): Boolean =
-        draft.usage == OnboardingUsage.MANGA &&
-            isSakuraPairSupported(draft.sourceLang, draft.targetLang)
-
-    fun usesHyMt2MangaTranslation(draft: OnboardingDraft): Boolean =
-        draft.usage == OnboardingUsage.MANGA &&
-            draft.translationMethod == OnboardingTranslationMethod.OFFLINE &&
-            !usesSakuraMangaTranslation(draft)
-
-    fun offlineTranslatorEngine(
-        draft: OnboardingDraft,
-        localLlmSupported: Boolean,
-    ): TranslatorEngine = when {
-        draft.usage != OnboardingUsage.MANGA || !localLlmSupported ->
-            TranslatorEngine.GOOGLE_ML_KIT
-        usesSakuraMangaTranslation(draft) -> TranslatorEngine.LOCAL_SAKURA
-        else -> TranslatorEngine.LOCAL_HY_MT2
-    }
-
-    fun canUseOfflineTranslation(
-        draft: OnboardingDraft,
-        localLlmSupported: Boolean,
-    ): Boolean = when (offlineTranslatorEngine(draft, localLlmSupported)) {
-        TranslatorEngine.GOOGLE_ML_KIT ->
-            isMlKitPairSupported(draft.sourceLang, draft.targetLang)
-        else -> true
-    }
-
-    private fun normalizedSourceLanguage(sourceLang: String): String =
-        sourceLang.trim().replace('_', '-')
-
-    private fun isJapaneseSourceLanguage(sourceLang: String): Boolean =
-        normalizedSourceLanguage(sourceLang).substringBefore('-').equals("ja", ignoreCase = true)
-
-    private fun mlKitOcrEngineForSourceLanguage(sourceLang: String): OcrEngineKind? {
-        val normalized = normalizedSourceLanguage(sourceLang)
-        val candidate = when (normalized.substringBefore('-').lowercase()) {
-            "ja" -> OcrEngineKind.ML_KIT_JAPANESE
-            "ko" -> OcrEngineKind.ML_KIT_KOREAN
-            "zh" -> OcrEngineKind.ML_KIT_CHINESE
-            else -> OcrEngineKind.ML_KIT_LATIN
-        }
-        return candidate.takeIf {
-            OcrLanguageCapability.supports(it, normalized)
-        }
-    }
-
-    private fun supportsPaddleV6Small(sourceLang: String): Boolean =
-        OcrLanguageCapability.supports(
-            engine = OcrEngineKind.PADDLE_ONNX,
-            sourceCode = normalizedSourceLanguage(sourceLang),
-            paddleModelVersion = PaddleModelVersion.V6_SMALL,
-        )
-
-    private fun supportsPaddleV5Korean(sourceLang: String): Boolean =
-        normalizedSourceLanguage(sourceLang).substringBefore('-').equals("ko", ignoreCase = true) &&
-            OcrLanguageCapability.supports(
-                engine = OcrEngineKind.PADDLE_ONNX,
-                sourceCode = normalizedSourceLanguage(sourceLang),
-                paddleModelVersion = PaddleModelVersion.V5_KOREAN,
-            )
-
-    /**
-     * Everyday use prioritizes ML Kit when it has a recognizer for the source language.
-     * If it does not, fall back to PaddleOCR v6 Small.
-     */
-    fun ocrEngineForSourceLanguage(sourceLang: String): OcrEngineKind =
-        mlKitOcrEngineForSourceLanguage(sourceLang)
-            ?: OcrEngineKind.PADDLE_ONNX
-
-    fun recommendedOcrEngine(draft: OnboardingDraft): OcrEngineKind =
-        when (draft.usage) {
-            OnboardingUsage.DAILY -> ocrEngineForSourceLanguage(draft.sourceLang)
-            OnboardingUsage.MANGA -> when {
-                usesJapaneseMangaOcr(draft) -> OcrEngineKind.MANGA_OCR_JA
-                supportsPaddleV5Korean(draft.sourceLang) -> OcrEngineKind.PADDLE_ONNX
-                supportsPaddleV6Small(draft.sourceLang) -> OcrEngineKind.PADDLE_ONNX
-                else -> mlKitOcrEngineForSourceLanguage(draft.sourceLang)
-                    ?: OcrEngineKind.PADDLE_ONNX
-            }
-        }
-
-    fun shouldRecommendPaddleOcr(draft: OnboardingDraft): Boolean =
-        recommendedOcrEngine(draft) == OcrEngineKind.PADDLE_ONNX
-
-    fun needsRecommendedModelsDownload(
-        draft: OnboardingDraft,
-        localLlmSupported: Boolean = true,
-    ): Boolean =
-        shouldRecommendPaddleOcr(draft) ||
-            (localLlmSupported && usesHyMt2MangaTranslation(draft))
-
-    fun recommendedPaddleModelVersion(draft: OnboardingDraft): PaddleModelVersion? =
-        when {
-            recommendedOcrEngine(draft) == OcrEngineKind.MANGA_OCR_JA ->
-                PaddleModelVersion.V6_SMALL
-            recommendedOcrEngine(draft) == OcrEngineKind.PADDLE_ONNX &&
-                supportsPaddleV5Korean(draft.sourceLang) ->
-                PaddleModelVersion.V5_KOREAN
-            recommendedOcrEngine(draft) == OcrEngineKind.PADDLE_ONNX ->
-                PaddleModelVersion.V6_SMALL
-            else -> null
-        }
-
-    fun cloudConfigError(draft: OnboardingDraft): CloudConfigError? {
-        if (draft.cloudBaseUrl.isBlank()) return CloudConfigError.BASE_URL_REQUIRED
-        val uri = runCatching { URI(draft.cloudBaseUrl.trim()) }.getOrNull()
-        if (
-            uri == null ||
-            uri.host.isNullOrBlank() ||
-            uri.scheme?.lowercase() !in setOf("http", "https")
-        ) {
-            return CloudConfigError.BASE_URL_INVALID
-        }
-        if (draft.cloudApiKey.isBlank()) return CloudConfigError.API_KEY_REQUIRED
-        if (draft.cloudModel.isBlank()) return CloudConfigError.MODEL_REQUIRED
-        return null
-    }
-
-    fun selectCloudProvider(
-        draft: OnboardingDraft,
-        provider: CloudProvider,
-    ): OnboardingDraft = if (provider == draft.cloudProvider) draft else draft.copy(
-        cloudProvider = provider,
-        cloudBaseUrl = provider.baseUrl,
-        cloudModel = "",
-        cloudApiKey = "",
-    )
-
-    fun cloudApiRegion(draft: OnboardingDraft): CloudApiRegion? {
-        if (!draft.cloudProvider.supportsRegions) return null
-        val current = normalizedBaseUrl(draft.cloudBaseUrl) ?: return null
-        return CloudApiRegion.entries.firstOrNull {
-            normalizedBaseUrl(draft.cloudProvider.baseUrlFor(it).orEmpty()) == current
-        }
-    }
-
-    fun selectCloudApiRegion(draft: OnboardingDraft, region: CloudApiRegion): OnboardingDraft {
-        val baseUrl = draft.cloudProvider.baseUrlFor(region) ?: return draft
-        if (cloudApiRegion(draft) == region) return draft
-        return draft.copy(
-            cloudBaseUrl = baseUrl,
-            // Regional accounts can use different credentials. Only clear this unsaved form field.
-            cloudApiKey = "",
-        )
-    }
-
-    fun fromSettings(settings: Settings): OnboardingDraft {
-        val protocol = if (settings.translatorEngine == TranslatorEngine.ANTHROPIC) {
-            CloudApiProtocol.ANTHROPIC
-        } else {
-            CloudApiProtocol.OPENAI
-        }
-        val baseUrl = if (protocol == CloudApiProtocol.ANTHROPIC) {
-            settings.anthropicBaseUrl
-        } else {
-            settings.baseUrl
-        }
-        val model = if (protocol == CloudApiProtocol.ANTHROPIC) {
-            settings.anthropicModel
-        } else {
-            settings.model
-        }
-        val apiKey = if (protocol == CloudApiProtocol.ANTHROPIC) {
-            settings.anthropicApiKey
-        } else {
-            settings.apiKey
-        }
-        val provider = CloudProvider.entries.firstOrNull {
-            it != CloudProvider.CUSTOM &&
-                it.protocol == protocol &&
-                listOfNotNull(it.baseUrl, it.internationalBaseUrl).any { candidate ->
-                    normalizedBaseUrl(candidate) == normalizedBaseUrl(baseUrl)
-                }
-        } ?: CloudProvider.CUSTOM
-        return OnboardingDraft(
-            sourceLang = settings.sourceLang.takeUnless { it == Languages.AUTO.code } ?: "ja",
-            targetLang = settings.targetLang.takeUnless { it == Languages.AUTO.code } ?: "zh-CN",
-            displayMode = when {
-                settings.renderMode == RenderMode.FLOATING_WINDOW ->
-                    OnboardingDisplayMode.FLOATING_WINDOW
-                settings.overlayStyleMode == OverlayStyleMode.ADAPTIVE ->
-                    OnboardingDisplayMode.ADAPTIVE_OVERLAY
-                else -> OnboardingDisplayMode.BELOW_SOURCE
-            },
-            usage = if (
-                settings.ocrEngine == OcrEngineKind.MANGA_OCR_JA ||
-                settings.translatorEngine == TranslatorEngine.LOCAL_SAKURA ||
-                (
-                    settings.overlayStyleMode == OverlayStyleMode.ADAPTIVE &&
-                        settings.mergeAdjacentBlocks &&
-                        settings.mergeStrength == MergeStrength.STANDARD
-                    )
-            ) {
-                OnboardingUsage.MANGA
-            } else {
-                OnboardingUsage.DAILY
-            },
-            mangaDirection = when {
-                settings.translationOutputFollowRecognition ->
-                    OnboardingMangaDirection.FOLLOW_RECOGNITION
-                settings.translationOutputLayout == TranslationOutputLayout.VERTICAL &&
-                    settings.translationOutputDirection ==
-                    TranslationOutputDirection.RIGHT_TO_LEFT ->
-                    OnboardingMangaDirection.VERTICAL_RIGHT_TO_LEFT
-                else -> OnboardingMangaDirection.HORIZONTAL_LEFT_TO_RIGHT
-            },
-            translationMethod = if (
-                settings.translatorEngine in setOf(
-                    TranslatorEngine.GOOGLE_ML_KIT,
-                    TranslatorEngine.LOCAL_SAKURA,
-                    TranslatorEngine.LOCAL_HY_MT2,
-                )
-            ) {
-                OnboardingTranslationMethod.OFFLINE
-            } else {
-                OnboardingTranslationMethod.CLOUD_LLM
-            },
-            cloudProvider = provider,
-            cloudBaseUrl = baseUrl,
-            cloudApiKey = apiKey,
-            cloudModel = model,
-            ttsChoice = if (!settings.ttsEnabled) {
-                OnboardingTtsChoice.DISABLED
-            } else {
-                OnboardingTtsChoice.entries.firstOrNull {
-                    it.provider == settings.ttsProvider
-                } ?: OnboardingTtsChoice.SYSTEM
-            },
-        )
-    }
-
-    fun apply(
-        settings: Settings,
-        draft: OnboardingDraft,
-        localLlmSupported: Boolean = true,
-    ): Settings {
-        val displaySettings = when (draft.displayMode) {
-            OnboardingDisplayMode.ADAPTIVE_OVERLAY -> Triple(
-                RenderMode.BLOCKS,
-                OverlayStyleMode.ADAPTIVE,
-                OverlayPlacement.OVERLAP,
-            )
-            OnboardingDisplayMode.BELOW_SOURCE -> Triple(
-                RenderMode.BLOCKS,
-                OverlayStyleMode.FIXED,
-                OverlayPlacement.BELOW,
-            )
-            OnboardingDisplayMode.FLOATING_WINDOW -> Triple(
-                RenderMode.FLOATING_WINDOW,
-                OverlayStyleMode.FIXED,
-                settings.overlayPlacement,
-            )
-        }
-        var next = settings.copy(
-            sourceLang = draft.sourceLang,
-            targetLang = draft.targetLang,
-            renderMode = displaySettings.first,
-            overlayStyleMode = displaySettings.second,
-            overlayPlacement = displaySettings.third,
-            translationContextMode = when (draft.translationMethod) {
-                OnboardingTranslationMethod.CLOUD_LLM -> TranslationContextMode.PAGE_CONTEXT
-                OnboardingTranslationMethod.OFFLINE -> TranslationContextMode.FAST_PER_SEGMENT
-            },
-            translatorEngine = when (draft.translationMethod) {
-                OnboardingTranslationMethod.OFFLINE ->
-                    offlineTranslatorEngine(draft, localLlmSupported)
-                OnboardingTranslationMethod.CLOUD_LLM ->
-                    if (draft.cloudProvider.protocol == CloudApiProtocol.ANTHROPIC) {
-                        TranslatorEngine.ANTHROPIC
-                    } else {
-                        TranslatorEngine.OPENAI
-                    }
-            },
-            ocrEngine = recommendedOcrEngine(draft),
-            paddleModelVersion = recommendedPaddleModelVersion(draft)
-                ?: settings.paddleModelVersion,
-            ttsEnabled = draft.ttsChoice != OnboardingTtsChoice.DISABLED,
-            ttsProvider = draft.ttsChoice.provider ?: settings.ttsProvider,
-        )
-        if (draft.translationMethod == OnboardingTranslationMethod.CLOUD_LLM) {
-            next = if (draft.cloudProvider.protocol == CloudApiProtocol.ANTHROPIC) {
-                next.copy(
-                    anthropicBaseUrl = draft.cloudBaseUrl.trim(),
-                    anthropicApiKey = draft.cloudApiKey.trim(),
-                    anthropicModel = draft.cloudModel.trim(),
-                )
-            } else {
-                next.copy(
-                    baseUrl = ensureTrailingSlash(draft.cloudBaseUrl.trim()),
-                    apiKey = draft.cloudApiKey.trim(),
-                    model = draft.cloudModel.trim(),
-                )
-            }
-        }
-        if (draft.usage == OnboardingUsage.MANGA) {
-            val mergeNonJapaneseText = !isJapaneseSourceLanguage(draft.sourceLang)
-            val output = when (draft.mangaDirection) {
-                OnboardingMangaDirection.FOLLOW_RECOGNITION -> Triple(
-                    true,
-                    TranslationOutputLayout.FOLLOW_RECOGNITION,
-                    TranslationOutputDirection.FOLLOW_RECOGNITION,
-                )
-                OnboardingMangaDirection.HORIZONTAL_LEFT_TO_RIGHT -> Triple(
-                    false,
-                    TranslationOutputLayout.HORIZONTAL,
-                    TranslationOutputDirection.LEFT_TO_RIGHT,
-                )
-                OnboardingMangaDirection.VERTICAL_RIGHT_TO_LEFT -> Triple(
-                    false,
-                    TranslationOutputLayout.VERTICAL,
-                    TranslationOutputDirection.RIGHT_TO_LEFT,
-                )
-            }
-            next = next.copy(
-                renderMode = RenderMode.BLOCKS,
-                overlayStyleMode = OverlayStyleMode.ADAPTIVE,
-                overlayPlacement = OverlayPlacement.OVERLAP,
-                mergeAdjacentBlocks = mergeNonJapaneseText,
-                mergeStrength = if (mergeNonJapaneseText) {
-                    MergeStrength.STANDARD
-                } else {
-                    next.mergeStrength
-                },
-                translationOutputFollowRecognition = output.first,
-                translationOutputLayout = output.second,
-                translationOutputDirection = output.third,
-            )
-        } else {
-            next = next.copy(
-                mergeAdjacentBlocks = false,
-                translationOutputFollowRecognition = true,
-                translationOutputLayout = TranslationOutputLayout.FOLLOW_RECOGNITION,
-                translationOutputDirection = TranslationOutputDirection.FOLLOW_RECOGNITION,
-            )
-        }
-        return next
-    }
-
-    private fun normalizedBaseUrl(value: String): String? {
-        val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return null
-        if (uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
-            uri.rawQuery != null || uri.rawFragment != null
-        ) return null
-        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
-        if (scheme !in setOf("https", "http")) return null
-        val port = uri.port.takeUnless { it == -1 || (scheme == "https" && it == 443) ||
-            (scheme == "http" && it == 80) }?.let { ":$it" }.orEmpty()
-        // Host names are case-insensitive; API paths are not.
-        return "$scheme://${uri.host.lowercase(Locale.ROOT)}$port${uri.rawPath.orEmpty().trimEnd('/')}"
-    }
-
-    private fun ensureTrailingSlash(value: String): String =
-        if (value.endsWith('/')) value else "$value/"
+    val cloudProvider: CloudProvider = CloudProvider.DEEPSEEK, val cloudBaseUrl: String = CloudProvider.DEEPSEEK.baseUrl,
+    val cloudApiKey: String = "", val cloudModel: String = "", val ttsChoice: OnboardingTtsChoice = OnboardingTtsChoice.DISABLED,
+) {
+    override fun toString() = "OnboardingDraft(usage=$usage, display=$displayMode, method=$translationMethod, provider=$cloudProvider)"
 }
 
-enum class CloudConfigError {
-    BASE_URL_REQUIRED,
-    BASE_URL_INVALID,
-    API_KEY_REQUIRED,
-    MODEL_REQUIRED,
+object OnboardingPolicy {
+    private val localTranslators = setOf(TranslatorEngine.GOOGLE_ML_KIT, TranslatorEngine.LOCAL_SAKURA, TranslatorEngine.LOCAL_HY_MT2)
+
+    private fun baseLanguage(tag: String) = tag.trim().replace('_', '-').substringBefore('-').lowercase(Locale.ROOT)
+    fun isMlKitPairSupported(sourceLang: String, targetLang: String) =
+        MlKitLanguagePolicy.isSupportedLanguageTag(sourceLang) && MlKitLanguagePolicy.isSupportedLanguageTag(targetLang)
+    fun isSakuraPairSupported(sourceLang: String, targetLang: String) = sourceLang == "ja" && targetLang == "zh-CN"
+
+    fun usesJapaneseMangaOcr(draft: OnboardingDraft) =
+        draft.usage == OnboardingUsage.MANGA && isSakuraPairSupported(draft.sourceLang, draft.targetLang)
+    fun usesSakuraMangaTranslation(draft: OnboardingDraft) =
+        usesJapaneseMangaOcr(draft) && draft.translationMethod == OnboardingTranslationMethod.OFFLINE
+    fun usesHyMt2MangaTranslation(draft: OnboardingDraft) =
+        draft.translationMethod == OnboardingTranslationMethod.OFFLINE && draft.usage == OnboardingUsage.MANGA && !usesJapaneseMangaOcr(draft)
+
+    fun offlineTranslatorEngine(draft: OnboardingDraft, localLlmSupported: Boolean): TranslatorEngine {
+        if (draft.usage != OnboardingUsage.MANGA || !localLlmSupported) return TranslatorEngine.GOOGLE_ML_KIT
+        return if (usesSakuraMangaTranslation(draft)) TranslatorEngine.LOCAL_SAKURA else TranslatorEngine.LOCAL_HY_MT2
+    }
+
+    fun canUseOfflineTranslation(draft: OnboardingDraft, localLlmSupported: Boolean) =
+        offlineTranslatorEngine(draft, localLlmSupported) != TranslatorEngine.GOOGLE_ML_KIT || isMlKitPairSupported(draft.sourceLang, draft.targetLang)
+
+    private fun mlKit(tag: String): OcrEngineKind? {
+        val engine = when (baseLanguage(tag)) {
+            "ja" -> OcrEngineKind.ML_KIT_JAPANESE
+            "zh" -> OcrEngineKind.ML_KIT_CHINESE
+            "ko" -> OcrEngineKind.ML_KIT_KOREAN
+            else -> OcrEngineKind.ML_KIT_LATIN
+        }
+        return engine.takeIf { OcrLanguageCapability.supports(it, tag.trim().replace('_', '-')) }
+    }
+
+    private fun paddleFor(tag: String) = when (baseLanguage(tag)) {
+        "ko" -> PaddleModelVersion.V5_KOREAN
+        "ar" -> PaddleModelVersion.V5_ARABIC
+        else -> PaddleModelVersion.V6_SMALL
+    }
+
+    fun ocrEngineForSourceLanguage(sourceLang: String) = mlKit(sourceLang) ?: OcrEngineKind.PADDLE_ONNX
+
+    fun recommendedOcrEngine(draft: OnboardingDraft): OcrEngineKind {
+        if (draft.usage == OnboardingUsage.DAILY) return ocrEngineForSourceLanguage(draft.sourceLang)
+        if (usesJapaneseMangaOcr(draft)) return OcrEngineKind.MANGA_OCR_JA
+        val code = draft.sourceLang.trim().replace('_', '-')
+        return if (OcrLanguageCapability.supports(OcrEngineKind.PADDLE_ONNX, code, paddleModelVersion = paddleFor(code)))
+            OcrEngineKind.PADDLE_ONNX else ocrEngineForSourceLanguage(code)
+    }
+    fun shouldRecommendPaddleOcr(draft: OnboardingDraft) = recommendedOcrEngine(draft) == OcrEngineKind.PADDLE_ONNX
+    fun recommendedPaddleModelVersion(draft: OnboardingDraft): PaddleModelVersion? = when (recommendedOcrEngine(draft)) {
+        OcrEngineKind.PADDLE_ONNX -> paddleFor(draft.sourceLang)
+        OcrEngineKind.MANGA_OCR_JA -> PaddleModelVersion.V6_SMALL
+        else -> null
+    }
+    fun needsRecommendedModelsDownload(draft: OnboardingDraft, localLlmSupported: Boolean = true) =
+        shouldRecommendPaddleOcr(draft) || localLlmSupported && usesHyMt2MangaTranslation(draft)
+
+    fun stepsFor(draft: OnboardingDraft, localLlmSupported: Boolean = true, mangaOcrReady: Boolean = false): List<OnboardingStep> {
+        val cloud = draft.translationMethod == OnboardingTranslationMethod.CLOUD_LLM
+        val pages = mutableListOf(OnboardingStep.WELCOME, OnboardingStep.SOURCE_LANGUAGE, OnboardingStep.TARGET_LANGUAGE, OnboardingStep.USAGE)
+        pages += if (draft.usage == OnboardingUsage.MANGA) OnboardingStep.MANGA_DIRECTION else OnboardingStep.DISPLAY_MODE
+        pages += OnboardingStep.TRANSLATION_METHOD
+        if (usesJapaneseMangaOcr(draft)) {
+            if (!cloud || !mangaOcrReady) pages += OnboardingStep.MANGA_OFFLINE_DOWNLOAD
+        } else if (needsRecommendedModelsDownload(draft, localLlmSupported)) pages += OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD
+        if (cloud) pages += OnboardingStep.CLOUD_CONFIG
+        else if (offlineTranslatorEngine(draft, localLlmSupported) == TranslatorEngine.GOOGLE_ML_KIT) pages += OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD
+        pages += OnboardingStep.TTS
+        pages += OnboardingStep.SUMMARY
+        return pages
+    }
+
+    internal fun adjacentStepIndex(draft: OnboardingDraft, localLlmSupported: Boolean, mangaOcrReady: Boolean,
+                                   currentStep: OnboardingStep, forward: Boolean): Int {
+        val route = stepsFor(draft, localLlmSupported)
+        val visible = if (mangaOcrReady) stepsFor(draft, localLlmSupported, true) else route
+        val origin = route.indexOf(currentStep)
+        require(origin >= 0)
+        val indices = if (forward) origin + 1 until route.size else origin - 1 downTo 0
+        for (i in indices) {
+            val destination = visible.indexOf(route[i])
+            if (destination >= 0) return destination
+        }
+        return if (forward) visible.lastIndex else 0
+    }
+
+    private fun httpUri(value: String): URI? {
+        val uri = try { URI(value.trim()) } catch (_: URISyntaxException) { return null }
+        return uri.takeIf { it.host != null && (it.scheme.equals("https", true) || it.scheme.equals("http", true)) }
+    }
+
+    private fun endpoint(value: String): String? {
+        val uri = httpUri(value) ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "https" && scheme != "http" || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+        val port = when (uri.port) { -1 -> ""; 80 -> if (scheme == "http") "" else ":80"; 443 -> if (scheme == "https") "" else ":443"
+            in 1..65535 -> ":${uri.port}"; else -> return null }
+        return "$scheme://$host$port${uri.rawPath.orEmpty().trimEnd('/')}"
+    }
+
+    private val knownEndpoints by lazy {
+        buildMap<Pair<CloudApiProtocol, String>, CloudProvider> {
+            for (provider in CloudProvider.entries) for (address in listOfNotNull(provider.baseUrl, provider.internationalBaseUrl)) {
+                endpoint(address)?.let { put(provider.protocol to it, provider) }
+            }
+        }
+    }
+
+    fun cloudConfigError(draft: OnboardingDraft): CloudConfigError? = when {
+        draft.cloudBaseUrl.isBlank() -> CloudConfigError.BASE_URL_REQUIRED
+        httpUri(draft.cloudBaseUrl) == null -> CloudConfigError.BASE_URL_INVALID
+        draft.cloudApiKey.isBlank() -> CloudConfigError.API_KEY_REQUIRED
+        draft.cloudModel.isBlank() -> CloudConfigError.MODEL_REQUIRED
+        else -> null
+    }
+
+    fun cloudApiRegion(draft: OnboardingDraft): CloudApiRegion? {
+        val address = endpoint(draft.cloudBaseUrl) ?: return null
+        return CloudApiRegion.entries.firstOrNull { region -> draft.cloudProvider.baseUrlFor(region)?.let(::endpoint) == address }
+    }
+    fun selectCloudApiRegion(draft: OnboardingDraft, region: CloudApiRegion): OnboardingDraft {
+        val url = draft.cloudProvider.baseUrlFor(region) ?: return draft
+        return if (cloudApiRegion(draft) == region) draft else draft.copy(cloudBaseUrl = url, cloudApiKey = "")
+    }
+    fun selectCloudProvider(draft: OnboardingDraft, provider: CloudProvider) =
+        if (provider == draft.cloudProvider) draft else draft.copy(cloudProvider = provider, cloudBaseUrl = provider.baseUrl, cloudApiKey = "", cloudModel = "")
+
+    fun fromSettings(settings: Settings): OnboardingDraft {
+        val anthropic = settings.translatorEngine == TranslatorEngine.ANTHROPIC
+        val protocol = if (anthropic) CloudApiProtocol.ANTHROPIC else CloudApiProtocol.OPENAI
+        val url = if (anthropic) settings.anthropicBaseUrl else settings.baseUrl
+        val display = when {
+            settings.renderMode == RenderMode.FLOATING_WINDOW -> OnboardingDisplayMode.FLOATING_WINDOW
+            settings.overlayStyleMode == OverlayStyleMode.ADAPTIVE -> OnboardingDisplayMode.ADAPTIVE_OVERLAY
+            else -> OnboardingDisplayMode.BELOW_SOURCE
+        }
+        val manga = settings.ocrEngine == OcrEngineKind.MANGA_OCR_JA || settings.translatorEngine == TranslatorEngine.LOCAL_SAKURA ||
+            settings.overlayStyleMode == OverlayStyleMode.ADAPTIVE && settings.mergeAdjacentBlocks && settings.mergeStrength == MergeStrength.STANDARD
+        val direction = when {
+            settings.translationOutputFollowRecognition -> OnboardingMangaDirection.FOLLOW_RECOGNITION
+            settings.translationOutputLayout == TranslationOutputLayout.VERTICAL && settings.translationOutputDirection == TranslationOutputDirection.RIGHT_TO_LEFT ->
+                OnboardingMangaDirection.VERTICAL_RIGHT_TO_LEFT
+            else -> OnboardingMangaDirection.HORIZONTAL_LEFT_TO_RIGHT
+        }
+        val tts = if (!settings.ttsEnabled) OnboardingTtsChoice.DISABLED else
+            OnboardingTtsChoice.entries.firstOrNull { it.provider == settings.ttsProvider } ?: OnboardingTtsChoice.SYSTEM
+        return OnboardingDraft(
+            sourceLang = if (settings.sourceLang == Languages.AUTO.code) "ja" else settings.sourceLang,
+            targetLang = if (settings.targetLang == Languages.AUTO.code) "zh-CN" else settings.targetLang,
+            displayMode = display, usage = if (manga) OnboardingUsage.MANGA else OnboardingUsage.DAILY, mangaDirection = direction,
+            translationMethod = if (settings.translatorEngine in localTranslators) OnboardingTranslationMethod.OFFLINE else OnboardingTranslationMethod.CLOUD_LLM,
+            cloudProvider = endpoint(url)?.let { knownEndpoints[protocol to it] } ?: CloudProvider.CUSTOM,
+            cloudBaseUrl = url, cloudApiKey = if (anthropic) settings.anthropicApiKey else settings.apiKey,
+            cloudModel = if (anthropic) settings.anthropicModel else settings.model, ttsChoice = tts,
+        )
+    }
+
+    fun apply(settings: Settings, draft: OnboardingDraft, localLlmSupported: Boolean = true): Settings {
+        val manga = draft.usage == OnboardingUsage.MANGA
+        val adaptive = manga || draft.displayMode == OnboardingDisplayMode.ADAPTIVE_OVERLAY
+        val floating = !manga && draft.displayMode == OnboardingDisplayMode.FLOATING_WINDOW
+        val cloud = draft.translationMethod == OnboardingTranslationMethod.CLOUD_LLM
+        val anthropic = draft.cloudProvider.protocol == CloudApiProtocol.ANTHROPIC
+        val merge = manga && baseLanguage(draft.sourceLang) != "ja"
+        val direction = if (manga) draft.mangaDirection else OnboardingMangaDirection.FOLLOW_RECOGNITION
+        val auto = direction == OnboardingMangaDirection.FOLLOW_RECOGNITION
+        val vertical = direction == OnboardingMangaDirection.VERTICAL_RIGHT_TO_LEFT
+        val ocr = recommendedOcrEngine(draft)
+        val paddle = when (ocr) {
+            OcrEngineKind.MANGA_OCR_JA -> PaddleModelVersion.V6_SMALL
+            OcrEngineKind.PADDLE_ONNX -> paddleFor(draft.sourceLang)
+            else -> settings.paddleModelVersion
+        }
+        val base = settings.copy(
+            sourceLang = draft.sourceLang, targetLang = draft.targetLang, ocrEngine = ocr, paddleModelVersion = paddle,
+            translatorEngine = if (!cloud) offlineTranslatorEngine(draft, localLlmSupported) else if (anthropic) TranslatorEngine.ANTHROPIC else TranslatorEngine.OPENAI,
+            translationContextMode = if (cloud) TranslationContextMode.PAGE_CONTEXT else TranslationContextMode.FAST_PER_SEGMENT,
+            renderMode = if (floating) RenderMode.FLOATING_WINDOW else RenderMode.BLOCKS,
+            overlayStyleMode = if (adaptive) OverlayStyleMode.ADAPTIVE else OverlayStyleMode.FIXED,
+            overlayPlacement = when { floating -> settings.overlayPlacement; adaptive -> OverlayPlacement.OVERLAP; else -> OverlayPlacement.BELOW },
+            ttsEnabled = draft.ttsChoice != OnboardingTtsChoice.DISABLED, ttsProvider = draft.ttsChoice.provider ?: settings.ttsProvider,
+            mergeAdjacentBlocks = merge, mergeStrength = if (merge) MergeStrength.STANDARD else settings.mergeStrength,
+            translationOutputFollowRecognition = auto,
+            translationOutputLayout = when { auto -> TranslationOutputLayout.FOLLOW_RECOGNITION; vertical -> TranslationOutputLayout.VERTICAL; else -> TranslationOutputLayout.HORIZONTAL },
+            translationOutputDirection = when { auto -> TranslationOutputDirection.FOLLOW_RECOGNITION; vertical -> TranslationOutputDirection.RIGHT_TO_LEFT; else -> TranslationOutputDirection.LEFT_TO_RIGHT },
+        )
+        if (!cloud) return base
+        val url = draft.cloudBaseUrl.trim()
+        val key = draft.cloudApiKey.trim()
+        val model = draft.cloudModel.trim()
+        return if (anthropic) base.copy(anthropicBaseUrl = url, anthropicApiKey = key, anthropicModel = model)
+            else base.copy(baseUrl = if (url.endsWith('/')) url else "$url/", apiKey = key, model = model)
+    }
 }

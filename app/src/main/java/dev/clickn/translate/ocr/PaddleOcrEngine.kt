@@ -1076,10 +1076,7 @@ class PaddleOcrEngine @Inject constructor(
                                 val y1 = kotlin.math.ceil(bottom * outputScale.y).toInt().coerceIn(y0 + 1, bitmap.height)
                                 val pixels = IntArray((right - left) * (y1 - y0))
                                 bitmap.getPixels(pixels, 0, right - left, left, y0, right - left, y1 - y0)
-                                PaddleTextColumnSplitPolicy.clearSeparator(IntArray(pixels.size) { i ->
-                                    val color = pixels[i]
-                                    (((color ushr 16) and 255) * 77 + ((color ushr 8) and 255) * 150 + (color and 255) * 29) ushr 8
-                                }).also { clear ->
+                                isClearPaddleArgbSeparator(pixels).also { clear ->
                                     Timber.i("PaddleOCR run#%s column separator pass=%s sourceX=%d sourceY=%d..%d clear=%s",
                                         runId, passLabel, center, y0, y1, clear)
                                 }
@@ -1737,4 +1734,16 @@ class PaddleOcrEngine @Inject constructor(
             isDither = true
         }
     }
+}
+
+/** The caller owns this temporary bitmap strip and can reuse its storage for luminance. */
+internal fun isClearPaddleArgbSeparator(pixels: IntArray): Boolean {
+    for (i in pixels.indices) {
+        val color = pixels[i]
+        val red = color ushr 16 and 255
+        val green = color ushr 8 and 255
+        val blue = color and 255
+        pixels[i] = (77 * red + 150 * green + 29 * blue) ushr 8
+    }
+    return PaddleTextColumnSplitPolicy.clearSeparator(pixels)
 }

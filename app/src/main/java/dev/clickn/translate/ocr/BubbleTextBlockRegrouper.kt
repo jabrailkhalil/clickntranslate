@@ -1,91 +1,61 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import android.graphics.Rect
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 
-/**
- * Turns detector-assigned OCR lines into one translation unit per speech bubble.
- *
- * Detector bounds are intentionally not used as render bounds. The output keeps the union of the
- * original text-line boxes so a rejected shape mask cannot erase the whole detector rectangle.
- */
 internal object BubbleTextBlockRegrouper {
-
-    fun regroup(
-        blocks: List<TextBlock>,
-        bubbleByBlock: List<Int?>,
-    ): List<TextBlock> {
+    fun regroup(blocks: List<TextBlock>, bubbleByBlock: List<Int?>): List<TextBlock> {
         require(blocks.size == bubbleByBlock.size)
-        if (blocks.isEmpty()) return emptyList()
+        val groups = linkedMapOf<Int, MutableList<TextBlock>>()
+        val result = ArrayList<TextBlock>()
+        for (i in blocks.indices) {
+            val bubble = bubbleByBlock[i] ?: continue
+            groups.getOrPut(bubble) { ArrayList() }.add(blocks[i])
+        }
+        for ((id, members) in groups) result.add(merge(id, members))
+        for (i in blocks.indices) {
+            if (bubbleByBlock[i] != null) continue
+            val block = blocks[i]
+            result.add(if (block.sourceBoxes.isEmpty()) block.copy(sourceBoxes = block.sourceBoxesOrBoundingBox()) else block)
+        }
+        result.sortWith(compareBy({ it.boundingBox.top }, { it.boundingBox.left }))
+        return result
+    }
 
-        val matchedByBubble = linkedMapOf<Int, MutableList<TextBlock>>()
-        val unmatched = mutableListOf<TextBlock>()
-        blocks.forEachIndexed { index, block ->
-            val bubbleId = bubbleByBlock[index]
-            if (bubbleId == null) {
-                unmatched += block.withSourceBoxFallback()
-            } else {
-                matchedByBubble.getOrPut(bubbleId) { mutableListOf() } += block
+    private fun merge(id: Int, members: List<TextBlock>): TextBlock {
+        val source = ArrayList<Rect>()
+        var left = Int.MAX_VALUE
+        var top = Int.MAX_VALUE
+        var right = Int.MIN_VALUE
+        var bottom = Int.MIN_VALUE
+        var confidence = Float.POSITIVE_INFINITY
+        for (member in members) {
+            confidence = minOf(confidence, member.confidence)
+            for (box in member.sourceBoxesOrBoundingBox()) {
+                source.add(box)
+                left = minOf(left, box.left)
+                top = minOf(top, box.top)
+                right = maxOf(right, box.right)
+                bottom = maxOf(bottom, box.bottom)
             }
         }
-
-        val grouped = matchedByBubble.map { (bubbleId, members) ->
-            mergeBubbleMembers(bubbleId, members)
-        }
-        return (grouped + unmatched).sortedWith(
-            compareBy(
-                { it.boundingBox.top },
-                { it.boundingBox.left },
-            )
-        )
-    }
-
-    private fun mergeBubbleMembers(
-        bubbleId: Int,
-        members: List<TextBlock>,
-    ): TextBlock {
-        val sourceBoxes = members.flatMap { it.sourceBoxesOrBoundingBox() }
-        val bounds = Rect(
-            sourceBoxes.minOf { it.left },
-            sourceBoxes.minOf { it.top },
-            sourceBoxes.maxOf { it.right },
-            sourceBoxes.maxOf { it.bottom },
-        )
-        val orientation = inferSourceLayoutOrientation(
-            sourceBoxes = sourceBoxes.map { box ->
-                IntRect(box.left, box.top, box.right, box.bottom)
-            },
-            blockBounds = IntRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
-            ambiguousFallback = TextOrientation.HORIZONTAL_LTR,
-        )
-        val ordered = when (orientation) {
-            TextOrientation.VERTICAL_RTL -> members.sortedWith(
-                compareByDescending<TextBlock> { it.boundingBox.centerX() }
-                    .thenBy { it.boundingBox.top }
-            )
-            else -> members.sortedWith(
-                compareBy(
-                    { it.boundingBox.top },
-                    { it.boundingBox.left },
-                )
-            )
-        }
-        val first = ordered.first()
-        return first.copy(
-            text = ordered.map(TextBlock::text).filter(String::isNotBlank).joinToString("\n"),
-            boundingBox = bounds,
-            confidence = ordered.minOf(TextBlock::confidence),
-            layoutOrientation = orientation,
-            sourceBoxes = sourceBoxes.map(::Rect),
-            bubbleGroupId = bubbleId,
-        )
-    }
-
-    private fun TextBlock.withSourceBoxFallback(): TextBlock =
-        if (sourceBoxes.isEmpty()) {
-            copy(sourceBoxes = listOf(Rect(boundingBox)))
+        val vertical = inferSourceLayoutOrientation(
+            source.map { IntRect(it.left, it.top, it.right, it.bottom) },
+            IntRect(left, top, right, bottom), TextOrientation.HORIZONTAL_LTR,
+        ) == TextOrientation.VERTICAL_RTL
+        val order = if (vertical) {
+            compareByDescending<TextBlock> { it.boundingBox.centerX() }.thenBy { it.boundingBox.top }
         } else {
-            this
+            compareBy<TextBlock>({ it.boundingBox.top }, { it.boundingBox.left })
         }
+        val reading = members.sortedWith(order)
+        return reading.first().copy(
+            text = reading.asSequence().map { it.text }.filter(String::isNotBlank).joinToString("\n"),
+            boundingBox = Rect(left, top, right, bottom),
+            confidence = confidence,
+            layoutOrientation = if (vertical) TextOrientation.VERTICAL_RTL else TextOrientation.HORIZONTAL_LTR,
+            sourceBoxes = source,
+            bubbleGroupId = id,
+        )
+    }
 }

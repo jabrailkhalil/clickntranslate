@@ -6,6 +6,15 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 
 class BinarySquareDilationTest {
+    @Test fun maximumRadiusCoversTheFrameWithoutOverflow() {
+        for (w in 1..7) for (h in 1..5) {
+            val input = BooleanArray(w * h)
+            assertArrayEquals(input, BinarySquareDilation.dilate(input, w, h, Int.MAX_VALUE))
+            input[input.lastIndex] = true
+            assertArrayEquals(BooleanArray(input.size) { true }, BinarySquareDilation.dilate(input, w, h, Int.MAX_VALUE))
+        }
+    }
+
     @Test
     fun dilate_tableDriven_matchesNaiveSquareStructuringElement() {
         data class Case(

@@ -1,144 +1,77 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
+import dev.clickn.translate.ocr.MangaBubbleDetectionPostprocessor.Detection
+import dev.clickn.translate.ocr.MangaBubbleDetectionPostprocessor.Kind
+import dev.clickn.translate.ocr.MangaOcrBubbleGroupingPolicy.Entry
+import dev.clickn.translate.ocr.MangaTextEvidenceMatcher.EntryAssignment
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/**
- * Gives each RT-DETR text-in-bubble detection to one OCR group and keeps TEXT_FREE from expanding
- * recognition crops. Single-member, ultra-wide fallback artifacts remain filtered unless the
- * detector explicitly classified their complete region as standalone text.
- */
 internal object MangaOcrTextEvidencePolicy {
+    internal const val MIN_LINE_ARTIFACT_ASPECT_RATIO: Float = 8f
+
     data class Result(
-        val entries: List<MangaOcrBubbleGroupingPolicy.Entry>,
+        val entries: List<Entry>,
         val droppedIndices: List<Int>,
         val textSupportedEntryIndices: Set<Int>,
-        val assignments: List<MangaTextEvidenceMatcher.EntryAssignment>,
+        val assignments: List<EntryAssignment>,
         val unassignedTextBubbleDetectionIndices: Set<Int>,
         val duplicateCropEntryIndices: Set<Int>,
     )
 
-    fun filter(
-        entries: List<MangaOcrBubbleGroupingPolicy.Entry>,
-        textDetections: List<MangaBubbleDetectionPostprocessor.Detection>,
-        evidenceAvailable: Boolean,
-    ): Result {
-        if (!evidenceAvailable) {
-            return Result(
-                entries = entries,
-                droppedIndices = emptyList(),
-                textSupportedEntryIndices = emptySet(),
-                assignments = emptyList(),
-                unassignedTextBubbleDetectionIndices = emptySet(),
-                duplicateCropEntryIndices = emptySet(),
+    fun filter(entries: List<Entry>, textDetections: List<Detection>, evidenceAvailable: Boolean): Result {
+        if (!evidenceAvailable) return Result(entries, emptyList(), emptySet(), emptyList(), emptySet(), emptySet())
+
+        val assignments = MangaTextEvidenceMatcher.assignTextBubbleDetections(entries, textDetections)
+        val supported = linkedSetOf<Int>()
+        val unassigned = textDetections.indices.filterTo(linkedSetOf()) { textDetections[it].kind == Kind.TEXT_BUBBLE }
+        val extents = arrayOfNulls<IntRect>(entries.size)
+        for (match in assignments) {
+            val index = match.entryIndex
+            unassigned.remove(match.detectionIndex)
+            val current = extents[index] ?: entries[index].bubble.contentRect
+            val box = textDetections[match.detectionIndex]
+            extents[index] = IntRect(
+                minOf(current.left, floor(box.left).toInt().coerceAtLeast(0)),
+                minOf(current.top, floor(box.top).toInt().coerceAtLeast(0)),
+                maxOf(current.right, ceil(box.right).toInt().coerceAtLeast(0)),
+                maxOf(current.bottom, ceil(box.bottom).toInt().coerceAtLeast(0)),
             )
         }
 
-        val assignments = MangaTextEvidenceMatcher.assignTextBubbleDetections(
-            entries = entries,
-            textDetections = textDetections,
-        )
-        val assignmentsByEntry = assignments.groupBy(
-            MangaTextEvidenceMatcher.EntryAssignment::entryIndex,
-        )
-        val assignedDetectionIndices = assignments
-            .mapTo(mutableSetOf(), MangaTextEvidenceMatcher.EntryAssignment::detectionIndex)
-        val unassignedTextBubbleDetectionIndices = textDetections.indices
-            .filterTo(mutableSetOf()) { index ->
-                textDetections[index].kind ==
-                    MangaBubbleDetectionPostprocessor.Kind.TEXT_BUBBLE &&
-                    index !in assignedDetectionIndices
+        val resultIndices = IntArray(entries.size)
+        val kept = ArrayList<Entry>(entries.size)
+        val dropped = ArrayList<Int>()
+        val byCrop = linkedMapOf<IntRect, MutableList<Int>>()
+        for ((index, entry) in entries.withIndex()) {
+            val bubble = entry.bubble
+            val content = bubble.contentRect
+            val nearLine = maxOf(content.width, content.height).toFloat() /
+                minOf(content.width, content.height).coerceAtLeast(1) >= MIN_LINE_ARTIFACT_ASPECT_RATIO
+            if (entry.guidedSource == BubbleModelRegrouper.Source.LEGACY_FALLBACK &&
+                entry.regionGranularity != TextRegionGranularity.FREE_TEXT &&
+                bubble.memberIndices.size == 1 && nearLine) {
+                dropped.add(index)
+                continue
             }
-        val kept = mutableListOf<MangaOcrBubbleGroupingPolicy.Entry>()
-        val keptIndexByOriginalIndex = mutableMapOf<Int, Int>()
-        val dropped = mutableListOf<Int>()
-        val textSupported = mutableSetOf<Int>()
-        entries.forEachIndexed { index, entry ->
-            val supportingDetections = assignmentsByEntry[index].orEmpty()
-                .map { assignment -> textDetections[assignment.detectionIndex] }
-            val isUnsupportedLineArtifact =
-                entry.guidedSource == BubbleModelRegrouper.Source.LEGACY_FALLBACK &&
-                    entry.regionGranularity != TextRegionGranularity.FREE_TEXT &&
-                    entry.bubble.memberIndices.size == 1 &&
-                    aspectRatio(entry.bubble.contentRect) >= MIN_LINE_ARTIFACT_ASPECT_RATIO &&
-                    supportingDetections.isEmpty()
-            if (isUnsupportedLineArtifact) {
-                dropped += index
-            } else {
-                val keptIndex = kept.size
-                keptIndexByOriginalIndex[index] = keptIndex
-                val recognitionBase = if (
-                    entry.guidedSource == BubbleModelRegrouper.Source.MODEL
-                ) {
-                    entry.bubble.contentRect
-                } else {
-                    entry.bubble.rect
-                }
-                kept += if (supportingDetections.isNotEmpty()) {
-                    textSupported += keptIndex
-                    val evidenceBounds = supportingDetections
-                        .map { detection -> detection.toIntRect() }
-                        .reduce(::union)
-                    val recognitionBounds = union(recognitionBase, evidenceBounds)
-                    entry.copy(
-                        bubble = entry.bubble.copy(
-                            rect = recognitionBounds,
-                            // TEXT_BUBBLE is text extent, not padding or the enclosing balloon.
-                            // Recognition, erasure and rendering must retain the same content.
-                            contentRect = union(entry.bubble.contentRect, evidenceBounds),
-                        ),
-                    )
-                } else {
-                    entry.copy(
-                        bubble = entry.bubble.copy(
-                            rect = recognitionBase,
-                        ),
-                    )
-                }
-            }
+            val result = if (entry.guidedSource == BubbleModelRegrouper.Source.MODEL) {
+                val bounds = extents[index] ?: content
+                if (bounds == bubble.rect && bounds == content) entry else entry.copy(bubble = bubble.copy(
+                    rect = bounds, contentRect = bounds,
+                ))
+            } else entry
+            byCrop.getOrPut(result.bubble.rect) { ArrayList() }.add(kept.size)
+            resultIndices[index] = kept.size
+            if (extents[index] != null) supported.add(kept.size)
+            kept.add(result)
         }
-        val remappedAssignments = assignments.mapNotNull { assignment ->
-            keptIndexByOriginalIndex[assignment.entryIndex]?.let { keptIndex ->
-                assignment.copy(entryIndex = keptIndex)
-            }
+        val duplicates = linkedSetOf<Int>()
+        for (indices in byCrop.values) if (indices.size > 1) duplicates.addAll(indices)
+        val reportedAssignments = if (dropped.isEmpty()) assignments else assignments.map { match ->
+            val index = resultIndices[match.entryIndex]
+            if (index == match.entryIndex) match else match.copy(entryIndex = index)
         }
-        val duplicateCropEntryIndices = kept.indices
-            .groupBy { index -> kept[index].bubble.rect }
-            .values
-            .filter { indices -> indices.size > 1 }
-            .flatten()
-            .toSet()
-        return Result(
-            entries = kept,
-            droppedIndices = dropped,
-            textSupportedEntryIndices = textSupported,
-            assignments = remappedAssignments,
-            unassignedTextBubbleDetectionIndices = unassignedTextBubbleDetectionIndices,
-            duplicateCropEntryIndices = duplicateCropEntryIndices,
-        )
+        return Result(kept, dropped, supported, reportedAssignments, unassigned, duplicates)
     }
-
-    private fun aspectRatio(bounds: IntRect): Float {
-        val shorter = minOf(bounds.width, bounds.height).coerceAtLeast(1)
-        val longer = maxOf(bounds.width, bounds.height)
-        return longer.toFloat() / shorter
-    }
-
-    private fun MangaBubbleDetectionPostprocessor.Detection.toIntRect(): IntRect = IntRect(
-        left = floor(left).toInt().coerceAtLeast(0),
-        top = floor(top).toInt().coerceAtLeast(0),
-        right = ceil(right).toInt().coerceAtLeast(0),
-        bottom = ceil(bottom).toInt().coerceAtLeast(0),
-    )
-
-    private fun union(first: IntRect, second: IntRect): IntRect = IntRect(
-        left = minOf(first.left, second.left),
-        top = minOf(first.top, second.top),
-        right = maxOf(first.right, second.right),
-        bottom = maxOf(first.bottom, second.bottom),
-    )
-
-    internal const val MIN_LINE_ARTIFACT_ASPECT_RATIO: Float = 8f
 }

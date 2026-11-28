@@ -1,0 +1,172 @@
+package dev.clickn.translate.ui
+
+import android.content.Context
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.tts.MiniMaxManagedVoice
+import dev.clickn.translate.tts.MiniMaxManagedVoiceType
+import dev.clickn.translate.tts.MiniMaxVoiceCreationResult
+import dev.clickn.translate.tts.MiniMaxVoiceDesignRequest
+import dev.clickn.translate.ui.theme.ClickTranslateTheme
+import dev.clickn.translate.ui.theme.ThemeMode
+import java.io.File
+import java.util.Locale
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MiniMaxVoiceJourneyTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private fun confirm(title: String, label: String) = compose.onNode(
+        hasText(label) and hasClickAction() and
+            hasAnyAncestor(isDialog() and hasAnyDescendant(hasText(title))),
+    ).performClick()
+
+    private class Account {
+        val selected = mutableStateOf("InitialVoice")
+        val choices = mutableListOf(
+            MiniMaxManagedVoice("FixtureNarrator", MiniMaxManagedVoiceType.GENERATION, listOf("Quiet synthetic narrator")),
+            MiniMaxManagedVoice("FixtureGuide", MiniMaxManagedVoiceType.CLONING, listOf("Calm synthetic guide")),
+        )
+        val preview = mutableListOf<Pair<String,String>>()
+        val deleted = mutableListOf<String>()
+        val trial = mutableListOf<String>()
+        val designs = mutableListOf<MiniMaxVoiceDesignRequest>()
+        val samples = mutableListOf<String>()
+        var loads = 0
+    }
+
+    @Test fun findPreviewDeleteAndSelect() = withAccount { ctx, account, shot ->
+        fun s(id: Int) = ctx.getString(id)
+        val catalog = s(R.string.settings_tts_minimax_voice_search)
+        compose.onNodeWithContentDescription(catalog).assertIsDisplayed()
+        shot("01-field")
+        compose.onNodeWithContentDescription(catalog).performClick()
+        compose.onNodeWithText("FixtureNarrator").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1,account.loads) }
+        shot("02-catalog")
+        val search = compose.onAllNodes(hasSetTextAction()).onLast()
+        search.performTextReplacement("NoSuchSyntheticName")
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_no_results)).assertIsDisplayed()
+        shot("03-no-results")
+        search.performTextReplacement("FixtureGuide")
+        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete)).performClick()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_delete_title)).assertIsDisplayed()
+        shot("04-delete")
+        Espresso.pressBack()
+        compose.runOnIdle { assertTrue(account.deleted.isEmpty()) }
+        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete)).performClick()
+        confirm(s(R.string.settings_tts_minimax_voice_delete_title), s(R.string.settings_tts_minimax_voice_delete))
+        compose.runOnIdle { assertEquals(listOf("FixtureGuide"),account.deleted) }
+        search.performTextReplacement("FixtureNarrator")
+        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_preview)).performClick()
+        compose.runOnIdle { assertEquals("FixtureNarrator",account.preview.single().first) }
+        compose.onNode(hasText("FixtureNarrator") and hasClickAction() and !hasSetTextAction()).performClick()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_use_title)).assertIsDisplayed()
+        shot("05-use")
+        confirm(s(R.string.settings_tts_minimax_voice_use_title), s(R.string.settings_tts_minimax_voice_use))
+        compose.runOnIdle { assertEquals("FixtureNarrator", account.selected.value); assertTrue(account.samples.last().isNotBlank()) }
+    }
+
+    @Test fun cloneOptionsAndDesignedVoiceConfirmation() = withAccount { ctx, account, shot ->
+        fun s(id: Int) = ctx.getString(id)
+        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_search)).performClick()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_tab_clone)).performClick()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_clone_source_select)).assertIsDisplayed()
+        shot("06-clone")
+        val noise = compose.onNode(hasText(s(R.string.settings_tts_minimax_clone_noise_reduction)) and hasClickAction())
+        noise.performScrollTo().performClick()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_tab_design)).performClick()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_design_prompt)).assertIsDisplayed()
+        shot("07-design")
+        fun field(label: Int) = compose.onNode(hasText(s(label)) and hasSetTextAction())
+        field(R.string.settings_tts_minimax_design_prompt).performTextReplacement("A synthetic neutral narrator")
+        compose.onNode(hasText(s(R.string.settings_tts_minimax_design_ai_generate)) or
+            hasContentDescription(s(R.string.settings_tts_minimax_design_ai_generate))).performClick()
+        compose.onNodeWithText("A synthetic neutral narrator, clearly articulated").assertExists()
+        field(R.string.settings_tts_minimax_design_preview_text).performTextReplacement("A local test sample.")
+        val create = compose.onNode(hasText(s(R.string.settings_tts_minimax_create)) and hasClickAction())
+        create.performScrollTo().performClick()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_create_confirm_title)).assertIsDisplayed()
+        shot("08-create")
+        compose.runOnIdle { assertTrue(account.designs.isEmpty()) }
+        confirm(s(R.string.settings_tts_minimax_create_confirm_title), s(R.string.settings_tts_minimax_create))
+        compose.runOnIdle {
+            assertEquals("A synthetic neutral narrator, clearly articulated",account.designs.single().prompt)
+            assertEquals("A local test sample.",account.designs.single().previewText)
+            assertEquals("FixtureNewDesign",account.selected.value)
+            assertTrue(account.trial.isEmpty())
+        }
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_design_trial_play)).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("f00d"),account.trial) }
+        shot("09-designed")
+    }
+
+    private fun withAccount(actions: (Context, Account, (String) -> Unit) -> Unit) {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val target = instrument.targetContext
+        val args = InstrumentationRegistry.getArguments()
+        val mode = args.getString("journeyRun") ?: "candidate"
+        val theme = args.getString("journeyTheme") ?: "light"
+        val lang = args.getString("journeyLocale") ?: "en"
+        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light","dark") && lang in setOf("en","ru"))
+        val dir = File(target.filesDir,"qa-voice-manager/$mode/$theme-$lang")
+        check(dir.isDirectory || dir.mkdirs())
+        val prior = AppLocalePrefs.read(target)
+        val oldLocale = Locale.getDefault()
+        val account = Account()
+        try {
+            AppLocalePrefs.write(target,lang)
+            val ctx = AppLocalePrefs.wrap(target)
+            ActivityScenario.launch(MainActivity::class.java).use { session ->
+                session.onActivity { activity ->
+                    WindowCompat.getInsetsController(activity.window,activity.window.decorView).hide(WindowInsetsCompat.Type.statusBars())
+                    activity.setContent {
+                        ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                            Surface(Modifier.fillMaxSize()) {
+                                Column(Modifier.padding(16.dp)) {
+                                    MiniMaxVoiceField(
+                                        value = account.selected.value, onValueChange = { account.selected.value = it },
+                                        baseUrl = "https://voice.invalid", apiKey = "local-fixture",
+                                        onLoadManagedVoices = { _,_ -> account.loads++; account.choices.toList() },
+                                        onCloneVoice = { error("Unexpected clone request") },
+                                        onDesignVoice = {
+                                            account.designs += it
+                                            MiniMaxVoiceCreationResult(MiniMaxManagedVoice("FixtureNewDesign",MiniMaxManagedVoiceType.GENERATION), "f00d")
+                                        },
+                                        onPlayTrialAudio = { account.trial += it }, onGenerateVoiceDescription = { "$it, clearly articulated" },
+                                        onDeleteVoice = { _,_,v -> account.deleted += v.voiceId; account.choices.remove(v) },
+                                        previewLanguageTag = lang, onTestTextChange = { account.samples += it },
+                                        onPreviewVoice = { v,text -> account.preview += v to text },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                try { actions(ctx, account) { captureUiFixture(compose,dir,it) } } catch (e: Throwable) {
+                    runCatching { captureUiFixture(compose,dir,"failure") }
+                    throw e
+                }
+            }
+        } finally { AppLocalePrefs.write(target,prior); Locale.setDefault(oldLocale) }
+    }
+}

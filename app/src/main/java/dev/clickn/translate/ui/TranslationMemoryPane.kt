@@ -1,14 +1,13 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,8 +20,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,18 +32,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.translate.TranslationMemoryEntity
+
+private enum class MemoryAction { EDIT, DELETE }
 
 @Composable
 internal fun TranslationMemoryPane(
@@ -56,138 +55,89 @@ internal fun TranslationMemoryPane(
     onDelete: (id: Long) -> Unit,
     masterSwitch: @Composable () -> Unit = {},
 ) {
-    var editing by remember { mutableStateOf<TranslationMemoryEntity?>(null) }
-    var pendingDelete by remember { mutableStateOf<TranslationMemoryEntity?>(null) }
-    val visibleEntries = remember(entries, query) {
-        TranslationMemoryListFilterPolicy.filter(entries, query)
-    }
+    val results = remember(entries, query) { TranslationMemoryListFilterPolicy.filter(entries, query) }
+    var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var action by rememberSaveable { mutableStateOf(MemoryAction.EDIT) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item(key = "memory-master") { masterSwitch() }
-            if (visibleEntries.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(
-                            if (entries.isEmpty()) {
-                                R.string.translation_memory_empty
-                            } else {
-                                R.string.translation_memory_filter_empty
-                            }
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    )
-                }
-            }
-            items(visibleEntries, key = TranslationMemoryEntity::id) { entry ->
-                TranslationMemoryCard(
-                    entry = entry,
-                    onEdit = { editing = entry },
-                    onDelete = { pendingDelete = entry },
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "memory-master") { masterSwitch() }
+        if (results.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(
+                        if (entries.isEmpty()) R.string.translation_memory_empty
+                        else R.string.translation_memory_filter_empty,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        items(results, key = { it.id }) { entry ->
+            TranslationMemoryCard(entry) { next ->
+                action = next
+                selectedId = entry.id
             }
         }
     }
 
-    editing?.let { entry ->
-        TranslationMemoryEditor(
-            entry = entry,
-            onDismiss = { editing = null },
-            onSave = { source, translation ->
-                onUpdate(entry.id, source, translation)
-                editing = null
-            },
-        )
-    }
-
-    pendingDelete?.let { entry ->
-        TranslationMemoryDeleteDialog(
-            entry = entry,
-            onDismiss = { pendingDelete = null },
-            onConfirm = {
-                onDelete(entry.id)
-                pendingDelete = null
-            },
-        )
+    val selected = selectedId?.let { id -> entries.firstOrNull { it.id == id } } ?: return
+    val dismiss = { selectedId = null }
+    when (action) {
+        MemoryAction.EDIT -> TranslationMemoryEditor(selected, dismiss) { source, translation ->
+            onUpdate(selected.id, source, translation)
+            dismiss()
+        }
+        MemoryAction.DELETE -> TranslationMemoryDeleteDialog(selected, dismiss) {
+            onDelete(selected.id)
+            dismiss()
+        }
     }
 }
 
 @Composable
-private fun TranslationMemoryCard(
-    entry: TranslationMemoryEntity,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
+private fun TranslationMemoryCard(entry: TranslationMemoryEntity, onAction: (MemoryAction) -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
     val context = LocalContext.current
-    val appLabel = if (entry.scopePackage.isBlank()) {
-        stringResource(R.string.glossary_scope_global)
-    } else entry.appLabel.ifBlank { entry.scopePackage }
     val sourceLanguage = Languages.nameOf(context, entry.sourceLang)
     val targetLanguage = Languages.nameOf(context, entry.targetLang)
-    Card(
+    val appLabel = if (entry.scopePackage.isBlank()) {
+        stringResource(R.string.glossary_scope_global)
+    } else {
+        entry.appLabel.ifBlank { entry.scopePackage }
+    }
+    Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.outlineVariant),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = entry.correctedSource,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = entry.correctedTranslation,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (entry.observedSource != entry.correctedSource) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = entry.correctedSource, style = type.bodyLarge)
+                Text(text = entry.correctedTranslation, style = type.bodyMedium, color = palette.primary)
+                if (entry.observedSource != entry.correctedSource && entry.observedSource.isNotBlank()) {
                     Text(
-                        text = stringResource(
-                            R.string.translation_memory_observed_source_format,
-                            entry.observedSource,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = stringResource(R.string.translation_memory_observed_source_format, entry.observedSource),
+                        style = type.bodySmall,
+                        color = palette.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = appLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "$sourceLanguage -> $targetLanguage",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(text = appLabel, style = type.bodySmall, color = palette.onSurfaceVariant)
+                Text(text = "$sourceLanguage -> $targetLanguage", style = type.bodySmall, color = palette.onSurfaceVariant)
             }
-            IconButton(onClick = onEdit) {
+            IconButton(onClick = { onAction(MemoryAction.EDIT) }) {
                 Icon(Icons.Default.Edit, stringResource(R.string.translation_memory_edit))
             }
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = { onAction(MemoryAction.DELETE) }) {
                 Icon(Icons.Default.Delete, stringResource(R.string.translation_memory_delete))
             }
         }
@@ -198,88 +148,51 @@ private fun TranslationMemoryCard(
 private fun TranslationMemoryEditor(
     entry: TranslationMemoryEntity,
     onDismiss: () -> Unit,
-    onSave: (correctedSource: String, correctedTranslation: String) -> Unit,
+    onSave: (String, String) -> Unit,
 ) {
-    var correctedSource by remember(entry) { mutableStateOf(entry.correctedSource) }
-    var correctedTranslation by remember(entry) { mutableStateOf(entry.correctedTranslation) }
-    val canSave = correctedSource.isNotBlank() && correctedTranslation.isNotBlank()
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(16.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 8.dp,
+    val palette = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val cancel = stringResource(android.R.string.cancel)
+    var source by rememberSaveable(entry.id) { mutableStateOf(entry.correctedSource) }
+    var translation by rememberSaveable(entry.id) { mutableStateOf(entry.correctedTranslation) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        MemoryDialogSurface(
+            modifier = Modifier.padding(16.dp).widthIn(max = 560.dp).fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.heightIn(max = 640.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        stringResource(R.string.translation_memory_edit),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, stringResource(R.string.settings_color_cancel))
-                    }
-                }
-                HorizontalDivider()
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.translation_memory_observed_source),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Text(
-                        entry.observedSource,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = correctedSource,
-                        onValueChange = { correctedSource = it },
-                        label = { Text(stringResource(R.string.translation_memory_corrected_source)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 5,
-                    )
-                    OutlinedTextField(
-                        value = correctedTranslation,
-                        onValueChange = { correctedTranslation = it },
-                        label = { Text(stringResource(R.string.translation_memory_corrected_translation)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 5,
-                    )
-                }
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.settings_color_cancel))
-                    }
-                    Button(
-                        enabled = canSave,
-                        onClick = { onSave(correctedSource, correctedTranslation) },
-                    ) {
-                        Text(stringResource(R.string.translation_memory_save))
-                    }
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.translation_memory_edit), Modifier.weight(1f), style = type.titleLarge)
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, cancel) }
+            }
+            HorizontalDivider()
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.translation_memory_observed_source), style = type.titleSmall)
+                Text(entry.observedSource, style = type.bodyMedium, color = palette.onSurfaceVariant)
+                OutlinedTextField(
+                    value = source,
+                    onValueChange = { source = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.translation_memory_corrected_source)) },
+                    minLines = 2,
+                )
+                OutlinedTextField(
+                    value = translation,
+                    onValueChange = { translation = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.translation_memory_corrected_translation)) },
+                    minLines = 2,
+                )
+            }
+            MemoryDialogActions(onDismiss) {
+                Button(
+                    onClick = { onSave(source.trim(), translation.trim()) },
+                    enabled = source.isNotBlank() && translation.isNotBlank(),
+                ) { Text(stringResource(R.string.translation_memory_save)) }
             }
         }
     }
@@ -292,42 +205,49 @@ private fun TranslationMemoryDeleteDialog(
     onConfirm: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 8.dp,
-        ) {
-            Column {
-                Text(
-                    text = stringResource(R.string.translation_memory_delete_confirm_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                )
-                HorizontalDivider()
-                Text(
-                    text = stringResource(
-                        R.string.translation_memory_delete_confirm_message,
-                        entry.correctedSource,
-                        entry.correctedTranslation,
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(20.dp),
-                )
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.settings_color_cancel))
-                    }
-                    DestructiveTextButton(
-                        label = stringResource(R.string.translation_memory_delete),
-                        onClick = onConfirm,
-                    )
-                }
+        MemoryDialogSurface(Modifier.widthIn(max = 320.dp).fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.translation_memory_delete_confirm_title),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            HorizontalDivider()
+            Text(
+                text = stringResource(
+                    R.string.translation_memory_delete_confirm_message, entry.correctedSource, entry.correctedTranslation,
+                ),
+                modifier = Modifier.weight(1f, fill = false).padding(20.dp).verticalScroll(rememberScrollState()),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            MemoryDialogActions(onDismiss) {
+                DestructiveTextButton(stringResource(R.string.translation_memory_delete), onConfirm)
             }
         }
+    }
+}
+
+@Composable
+private fun MemoryDialogSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 8.dp,
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun MemoryDialogActions(onDismiss: () -> Unit, confirm: @Composable () -> Unit) {
+    HorizontalDivider()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+        confirm()
     }
 }

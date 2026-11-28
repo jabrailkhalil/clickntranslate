@@ -24,16 +24,30 @@ internal data class ResolvedOpenAiRequest(
     val thinkingOptionsFingerprint: String,
     val visualContextFingerprint: String = "",
 ) {
-    val cacheFingerprint: String = listOf(
-        systemMessage,
-        conversationMessages.joinToString("\u001d") { "${it.role}\u001c${it.content}" },
-        userMessage,
-        temperature.toString(),
-        topP?.toString().orEmpty(),
-        maxTokens?.toString().orEmpty(),
-        thinkingOptionsFingerprint,
-        visualContextFingerprint,
-    ).joinToString("\u001f")
+    val cacheFingerprint: String
+        get() {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val length = java.nio.ByteBuffer.allocate(Int.SIZE_BYTES)
+            fun field(value: String) {
+                val bytes = value.toByteArray(Charsets.UTF_8)
+                length.putInt(0, bytes.size)
+                digest.update(length.array())
+                digest.update(bytes)
+            }
+            field(systemMessage)
+            field(conversationMessages.size.toString())
+            for (message in conversationMessages) {
+                field(message.role)
+                field(message.content)
+            }
+            field(userMessage)
+            field(temperature.toString())
+            field(topP?.toString().orEmpty())
+            field(maxTokens?.toString().orEmpty())
+            field(thinkingOptionsFingerprint)
+            field(visualContextFingerprint)
+            return Base64.getEncoder().encodeToString(digest.digest())
+        }
 }
 
 internal data class ResolvedConversationMessage(

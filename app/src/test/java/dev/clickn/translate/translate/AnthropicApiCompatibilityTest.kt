@@ -386,6 +386,19 @@ class AnthropicApiCompatibilityTest {
     }
 
     @Test
+    fun incompleteMessagesExposeTheSameStopReasonInBothFormats() {
+        for (reason in listOf("max_tokens", "model_context_window_exceeded", "refusal", "tool_use", "pause_turn")) {
+            val body = """{"content":[{"type":"text","text":"partial"}],"stop_reason":"$reason"}"""
+            val stream = """{"type":"message_delta","delta":{"stop_reason":"$reason"},"usage":{"output_tokens":5}}"""
+            val error = runCatching { parseAnthropicResponse(body, json) }.exceptionOrNull()
+            assertTrue(reason, error is TranslationException && error.message.orEmpty().contains(reason))
+            assertEquals(AnthropicStreamEvent.Error(error?.message.orEmpty()), parseAnthropicStreamEvent(stream, json))
+        }
+        val api = Settings(anthropicBaseUrl = "https://gateway.example/base?tenant=app", anthropicApiKey = "fixture")
+        assertEquals("https://gateway.example/base/v1/models?tenant=app", buildAnthropicModelsRequest(api).url.toString())
+    }
+
+    @Test
     fun errorDetail_tableDrivenParsesOfficialShapeAndFallsBackToRawBody() {
         data class Case(val name: String, val raw: String, val expected: String)
 

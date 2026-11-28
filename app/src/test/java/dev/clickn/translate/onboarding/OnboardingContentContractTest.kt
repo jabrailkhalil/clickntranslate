@@ -18,8 +18,7 @@ class OnboardingContentContractTest {
         listOf(
             Case(
                 path = "src/main/res/values/strings.xml",
-                expectedDescription = "Best for manga, webtoons, and graphic novels, including " +
-                    "speech bubbles, vertical text, and independent text in the artwork.",
+                expectedDescription = "For manga, webtoons, and graphic novels. Read text in speech bubbles, vertical columns, and lettering drawn into the artwork.",
             ),
             Case(
                 path = "src/main/res/values-zh-rCN/strings.xml",
@@ -76,8 +75,7 @@ class OnboardingContentContractTest {
         listOf(
             Case(
                 path = "src/main/res/values/strings.xml",
-                expected = "Manga recommendations are on: adaptive image styling and separate " +
-                    "translation for each detected text region.",
+                expected = "Manga settings are ready. Translations match the image style and each detected text region is translated separately.",
                 forbiddenTerms = listOf("box", "merge", "merging"),
             ),
             Case(
@@ -110,27 +108,19 @@ class OnboardingContentContractTest {
             Case(
                 path = "src/main/res/values/strings.xml",
                 expectedTitle = "Welcome to Click'n'Translate",
-                expectedBody = "A few quick choices will set up what you translate most often, " +
-                    "your languages, display behavior, and translation services. " +
-                    "You can change any of these later in Settings.",
-                expectedOpenSourceTitle = "Open source and free to use",
-                expectedOpenSourceBody = "This app is fully open source. It does not charge activation, " +
-                    "membership, or license fees. Download only from official release channels and beware " +
-                    "of paid resellers, impersonators, or claims that payment is required to unlock features.",
-                expectedServiceNote = "Cloud LLM, TTS, and other third-party services may charge separately. " +
-                    "Keep API keys private and never share them.",
+                expectedBody = "Set your reading languages, choose where translations appear, and connect a translator for the content you use most. You can change these choices later in Settings.",
+                expectedOpenSourceTitle = "App downloads and costs",
+                expectedOpenSourceBody = "Download from the official release channel. Installation and every app feature are free. Ignore offers to sell you an activation code, license, or membership.",
+                expectedServiceNote = "Cloud translation, speech, and other connected services may bill your provider account separately. Use your own API keys and keep them private.",
                 expectedAction = "I understand — start setup",
             ),
             Case(
                 path = "src/main/res/values-zh-rCN/strings.xml",
                 expectedTitle = "欢迎使用 Click'n'Translate",
-                expectedBody = "接下来将通过几个简单步骤，选择你最常翻译的内容，并完成语言、展示方式和翻译服务等基础配置。" +
-                    "所有选项之后都可以在设置中修改。",
-                expectedOpenSourceTitle = "完全开源，免费使用",
-                expectedOpenSourceBody = "本软件完全开源，所有功能均不收取激活费、会员费或授权费。" +
-                    "请通过官方发布渠道下载，谨防付费倒卖、冒充官方或以“解锁功能”为名的收费行为。",
-                expectedServiceNote = "云端 LLM、TTS 等第三方服务可能由服务商单独计费，与本软件无关。" +
-                    "请妥善保管 API Key，不要提供给他人。",
+                expectedBody = "先选择常读的内容和语言，再决定译文显示位置与翻译服务。以后都能在设置中调整。",
+                expectedOpenSourceTitle = "应用下载与费用",
+                expectedOpenSourceBody = "请从官方发布渠道获取应用。安装和启用均免费，使用应用功能无需购买会员或解锁码，请勿向第三方购买所谓激活服务。",
+                expectedServiceNote = "云端翻译、语音合成等第三方服务可能另行向你的服务账号收费。请使用自己的 API 密钥，并妥善保管。",
                 expectedAction = "我已了解，开始设置",
             ),
         )
@@ -155,6 +145,25 @@ class OnboardingContentContractTest {
                 strings["onboarding_open_source_service_note"],
             )
             assertEquals(case.path, case.expectedAction, strings["onboarding_welcome_action"])
+        }
+    }
+
+    @Test
+    fun installationCard_keepsAppAndProviderCostsClearInEveryLocale() {
+        data class Case(val folder: String, val official: String, val free: String, val billedSeparately: String)
+        val cases = listOf(
+            Case("values", "official release channel", "free", "bill your provider account separately"),
+            Case("values-de", "offiziellen Veröffentlichungskanal", "kostenlos", "gesondert"),
+            Case("values-es", "canal oficial", "gratuitas", "por separado"),
+            Case("values-fr", "canal de diffusion officiel", "gratuites", "séparément"),
+            Case("values-ru", "официального источника", "бесплатны", "отдельно"),
+            Case("values-zh-rCN", "官方发布渠道", "免费", "另行"),
+        )
+        for (case in cases) {
+            val strings = stringResources(sourceFile("src/main/res/${case.folder}/strings.xml"))
+            val body = strings.getValue("onboarding_open_source_body")
+            assertTrue(case.folder, body.contains(case.official) && body.contains(case.free))
+            assertTrue(case.folder, strings.getValue("onboarding_open_source_service_note").contains(case.billedSeparately))
         }
     }
 
@@ -209,8 +218,7 @@ class OnboardingContentContractTest {
             Case(
                 path = "src/main/res/values/strings.xml",
                 expectedTitle = "Prepare offline models",
-                expectedBody = "These models were selected for your languages and usage. " +
-                    "Download everything you need in one step.",
+                expectedBody = "These models match your language pair and reading choices. Start the required downloads together.",
                 expectedDownload = "Download required models",
             ),
             Case(

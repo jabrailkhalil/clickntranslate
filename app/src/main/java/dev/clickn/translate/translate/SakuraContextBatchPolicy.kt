@@ -1,63 +1,45 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
-import dev.clickn.translate.data.TranslationContextMode
 import dev.clickn.translate.data.RuntimeTranslationPromptContext
+import dev.clickn.translate.data.TranslationContextMode
 
 internal object SakuraBatchPromptScopePolicy {
-    fun resolve(mode: TranslationContextMode): BatchPromptScope = when (mode) {
-        TranslationContextMode.FAST_PER_SEGMENT -> BatchPromptScope.ISOLATED_ITEMS
-        TranslationContextMode.PAGE_CONTEXT,
-        TranslationContextMode.CONTINUOUS_CONTEXT,
-        -> BatchPromptScope.SHARED_PAGE
-    }
+    fun resolve(mode: TranslationContextMode): BatchPromptScope =
+        if (mode == TranslationContextMode.FAST_PER_SEGMENT) BatchPromptScope.ISOLATED_ITEMS else BatchPromptScope.SHARED_PAGE
 
-    fun promptContext(
-        mode: TranslationContextMode,
-        context: RuntimeTranslationPromptContext,
-    ): RuntimeTranslationPromptContext = if (resolve(mode) == BatchPromptScope.ISOLATED_ITEMS) {
-        context.copy(
-            currentPage = emptyList(),
-            previousFrame = emptyList(),
-        )
-    } else {
-        context
-    }
+    fun promptContext(mode: TranslationContextMode, context: RuntimeTranslationPromptContext): RuntimeTranslationPromptContext =
+        if (resolve(mode) == BatchPromptScope.ISOLATED_ITEMS) {
+            context.copy(currentPage = emptyList(), previousFrame = emptyList())
+        } else context
 }
 
-internal data class SakuraContextBatchPlan(
-    val sourceLines: List<String>,
-    val joinedSource: String,
-)
-
-internal data class SakuraContextGroup(
-    val startIndex: Int,
-    val sourceLines: List<String>,
-) {
-    val joinedSource: String = sourceLines.joinToString("\n")
+internal data class SakuraContextBatchPlan(val sourceLines: List<String>, val joinedSource: String)
+internal data class SakuraContextGroup(val startIndex: Int, val sourceLines: List<String>) {
+    val joinedSource: String get() = sourceLines.joinToString("\n")
 }
 
 internal object SakuraContextBatchPolicy {
+    private fun normalizedLines(sources: List<String>): List<String>? =
+        sources.map { source ->
+            val line = source.lineSequence().joinToString(" ").trim()
+            if (line.isEmpty()) return null
+            line
+        }
+
     fun plan(sources: List<String>): SakuraContextBatchPlan? {
         if (sources.size < 2) return null
-        val sourceLines = sources.map(::normalizeRegionLine)
-        if (sourceLines.any(String::isBlank)) return null
-        return SakuraContextBatchPlan(
-            sourceLines = sourceLines,
-            joinedSource = sourceLines.joinToString("\n"),
-        )
+        val lines = normalizedLines(sources) ?: return null
+        return SakuraContextBatchPlan(lines, lines.joinToString("\n"))
     }
 
     fun parse(output: String?, expectedCount: Int): List<String>? {
-        if (output == null || expectedCount < 1) return null
-        val lines = output
-            .replace("\r\n", "\n")
-            .replace('\r', '\n')
-            .trim()
-            .split('\n')
-            .map(String::trim)
-        if (lines.size != expectedCount || lines.any(String::isBlank)) return null
-        return lines
+        if (expectedCount <= 0 || output.isNullOrBlank()) return null
+        val lines = mutableListOf<String>()
+        for (line in output.trim().lineSequence()) {
+            if (lines.size == expectedCount || line.isBlank()) return null
+            lines += line.trim()
+        }
+        return lines.takeIf { it.size == expectedCount }
     }
 
     fun groups(
@@ -66,34 +48,22 @@ internal object SakuraContextBatchPolicy {
         promptTokenCount: (String) -> Int,
     ): List<SakuraContextGroup>? {
         require(maxPromptTokens > 0)
-        if (sources.isEmpty()) return emptyList()
-        val normalized = sources.map(::normalizeRegionLine)
-        if (normalized.any(String::isBlank)) return null
+        val lines = normalizedLines(sources) ?: return null
+        if (lines.isEmpty()) return emptyList()
 
-        val groups = mutableListOf<SakuraContextGroup>()
-        var startIndex = 0
-        var pending = mutableListOf<String>()
-        normalized.forEachIndexed { index, line ->
-            val candidate = pending + line
-            val exceedsTokenBudget = pending.isNotEmpty() &&
-                promptTokenCount(candidate.joinToString("\n")) > maxPromptTokens
-            if (exceedsTokenBudget) {
-                groups += SakuraContextGroup(startIndex = startIndex, sourceLines = pending)
-                startIndex = index
-                pending = mutableListOf(line)
-            } else {
-                pending += line
+        val result = mutableListOf<SakuraContextGroup>()
+        val prompt = StringBuilder(lines.first())
+        var start = 0
+        for (index in 1 until lines.size) {
+            prompt.append('\n').append(lines[index])
+            if (promptTokenCount(prompt.toString()) > maxPromptTokens) {
+                result += SakuraContextGroup(start, lines.subList(start, index))
+                start = index
+                prompt.setLength(0)
+                prompt.append(lines[index])
             }
         }
-        if (pending.isNotEmpty()) {
-            groups += SakuraContextGroup(startIndex = startIndex, sourceLines = pending)
-        }
-        return groups
+        result += SakuraContextGroup(start, lines.subList(start, lines.size))
+        return result
     }
-
-    private fun normalizeRegionLine(source: String): String = source
-        .replace("\r\n", " ")
-        .replace('\r', ' ')
-        .replace('\n', ' ')
-        .trim()
 }

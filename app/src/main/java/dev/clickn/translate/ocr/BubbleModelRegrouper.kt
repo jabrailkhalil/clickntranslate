@@ -1,24 +1,9 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
-import kotlin.math.max
-import kotlin.math.min
 
-/**
- * Rebuilds OCR recognition groups from validated model associations.
- *
- * Members assigned to the same model bubble become one recognition crop. Every unassigned,
- * ambiguous, or otherwise invalid member remains in the existing geometric cluster path. The
- * caller validates that the resulting groups form a complete partition of all non-excluded
- * members before using them for recognition.
- */
 internal object BubbleModelRegrouper {
-
-    enum class Source {
-        MODEL,
-        LEGACY_FALLBACK,
-    }
+    enum class Source { MODEL, LEGACY_FALLBACK }
 
     data class Group(
         val source: Source,
@@ -37,25 +22,16 @@ internal object BubbleModelRegrouper {
         fallbackPadding: Int,
         fallbackGap: Int,
     ): List<Group> {
-        val modelByMember = MutableList<Int?>(memberBounds.size) { null }
-        val assigned = BooleanArray(memberBounds.size)
-        associations.forEach { association ->
-            val memberIndex = association.ocrGroupIndex
-            require(memberIndex in memberBounds.indices)
-            require(!assigned[memberIndex]) {
-                "Duplicate association for OCR member $memberIndex"
-            }
-            assigned[memberIndex] = true
-            modelByMember[memberIndex] = association.modelBubbleIndex
+        val assignments = arrayOfNulls<Int>(memberBounds.size)
+        val seen = BooleanArray(memberBounds.size)
+        for (association in associations) {
+            val member = association.ocrGroupIndex
+            require(member in seen.indices && !seen[member])
+            seen[member] = true
+            assignments[member] = association.modelBubbleIndex
         }
         return regroupByModelAssignments(
-            width = width,
-            height = height,
-            memberBounds = memberBounds,
-            modelBounds = modelBounds,
-            modelByMember = modelByMember,
-            fallbackPadding = fallbackPadding,
-            fallbackGap = fallbackGap,
+            width, height, memberBounds, modelBounds, assignments.asList(), fallbackPadding, fallbackGap,
         )
     }
 
@@ -70,85 +46,68 @@ internal object BubbleModelRegrouper {
         excludedMemberIndices: Set<Int> = emptySet(),
         standaloneMemberIndices: Set<Int> = emptySet(),
     ): List<Group> {
-        require(width > 0 && height > 0)
-        require(modelByMember.size == memberBounds.size)
-        require(excludedMemberIndices.all(memberBounds.indices::contains))
-        require(standaloneMemberIndices.all(memberBounds.indices::contains))
-        require(excludedMemberIndices.intersect(standaloneMemberIndices).isEmpty())
+        require(width > 0 && height > 0 && memberBounds.size == modelByMember.size)
+        require(excludedMemberIndices.all { it in memberBounds.indices })
+        require(standaloneMemberIndices.all { it in memberBounds.indices && it !in excludedMemberIndices })
 
-        val membersByModel = linkedMapOf<Int, MutableList<Int>>()
-        val fallbackMemberIndices = mutableListOf<Int>()
-        memberBounds.indices.forEach { memberIndex ->
-            if (memberIndex in excludedMemberIndices) return@forEach
-            val modelIndex = modelByMember[memberIndex]
-            val usableModelIndex = modelIndex?.takeIf { index ->
-                index in modelBounds.indices && isValid(clamp(modelBounds[index], width, height))
-            }
-            if (usableModelIndex == null) {
-                fallbackMemberIndices += memberIndex
+        val byModel = linkedMapOf<Int, MutableList<Int>>()
+        val unassigned = ArrayList<Int>()
+        val standalone = ArrayList<Int>()
+        for (member in memberBounds.indices) {
+            if (member in excludedMemberIndices) continue
+            val model = modelByMember[member]
+            val bounds = model?.let(modelBounds::getOrNull)
+            if (bounds != null && bounds.intersectsImage(width, height)) {
+                byModel.getOrPut(model) { ArrayList() }.add(member)
+            } else if (member in standaloneMemberIndices) {
+                standalone.add(member)
             } else {
-                membersByModel.getOrPut(usableModelIndex) { mutableListOf() } += memberIndex
+                unassigned.add(member)
             }
         }
 
-        val modelGroups = membersByModel.map { (modelIndex, memberIndices) ->
-            val content = union(memberIndices.map { memberBounds[it] })
-            val model = clamp(modelBounds[modelIndex], width, height)
-            Group(
-                source = Source.MODEL,
-                modelBubbleIndex = modelIndex,
-                cropBounds = clamp(union(listOf(model, content)), width, height),
-                contentBounds = clamp(content, width, height),
-                memberIndices = memberIndices.sorted(),
-            )
+        val groups = ArrayList<Group>()
+        for ((model, members) in byModel) {
+            var left = Int.MAX_VALUE
+            var top = Int.MAX_VALUE
+            var right = Int.MIN_VALUE
+            var bottom = Int.MIN_VALUE
+            for (member in members) {
+                val rect = memberBounds[member]
+                left = minOf(left, rect.left)
+                top = minOf(top, rect.top)
+                right = maxOf(right, rect.right)
+                bottom = maxOf(bottom, rect.bottom)
+            }
+            val content = IntRect(left, top, right, bottom).clipped(width, height)
+            val box = modelBounds[model]
+            val crop = IntRect(
+                minOf(left, box.left), minOf(top, box.top), maxOf(right, box.right), maxOf(bottom, box.bottom),
+            ).clipped(width, height)
+            groups.add(Group(Source.MODEL, model, crop, content, members))
         }
-        fun clusterFallback(memberIndices: List<Int>): List<Group> {
-            if (memberIndices.isEmpty()) return emptyList()
-            return BubbleClusterer.cluster(
-                rects = memberIndices.map { memberBounds[it] },
-                imgW = width,
-                imgH = height,
-                pad = fallbackPadding,
-                gap = fallbackGap,
-            ).map { bubble ->
-                Group(
-                    source = Source.LEGACY_FALLBACK,
-                    modelBubbleIndex = null,
-                    cropBounds = bubble.rect,
-                    contentBounds = bubble.contentRect,
-                    memberIndices = bubble.memberIndices.map { memberIndices[it] }.sorted(),
-                )
+
+        fun appendFallback(members: List<Int>) {
+            if (members.isEmpty()) return
+            val boxes = members.map(memberBounds::get)
+            for (bubble in BubbleClusterer.cluster(boxes, width, height, fallbackPadding, fallbackGap)) {
+                groups.add(Group(
+                    Source.LEGACY_FALLBACK, null, bubble.rect, bubble.contentRect,
+                    bubble.memberIndices.map(members::get),
+                ))
             }
         }
-        val standaloneFallbackIndices = fallbackMemberIndices.filter(standaloneMemberIndices::contains)
-        val ordinaryFallbackIndices = fallbackMemberIndices.filterNot(standaloneMemberIndices::contains)
-        val fallbackGroups =
-            clusterFallback(ordinaryFallbackIndices) + clusterFallback(standaloneFallbackIndices)
-        return (modelGroups + fallbackGroups).sortedWith(
-            compareBy<Group>(
-                { it.contentBounds.top },
-                { it.contentBounds.left },
-                { it.source.ordinal },
-            )
-        )
+        appendFallback(unassigned)
+        appendFallback(standalone)
+        groups.sortWith(compareBy({ it.contentBounds.top }, { it.contentBounds.left }))
+        return groups
     }
 
-    private fun union(rects: List<IntRect>): IntRect {
-        require(rects.isNotEmpty())
-        return IntRect(
-            left = rects.minOf { it.left },
-            top = rects.minOf { it.top },
-            right = rects.maxOf { it.right },
-            bottom = rects.maxOf { it.bottom },
-        )
-    }
+    private fun IntRect.intersectsImage(width: Int, height: Int): Boolean =
+        maxOf(left, 0) < minOf(right, width) && maxOf(top, 0) < minOf(bottom, height)
 
-    private fun clamp(rect: IntRect, width: Int, height: Int): IntRect = IntRect(
-        left = min(rect.left.coerceAtLeast(0), width),
-        top = min(rect.top.coerceAtLeast(0), height),
-        right = max(0, rect.right.coerceAtMost(width)),
-        bottom = max(0, rect.bottom.coerceAtMost(height)),
+    private fun IntRect.clipped(width: Int, height: Int) = IntRect(
+        left.coerceIn(0, width), top.coerceIn(0, height),
+        right.coerceIn(0, width), bottom.coerceIn(0, height),
     )
-
-    private fun isValid(rect: IntRect): Boolean = rect.width > 0 && rect.height > 0
 }

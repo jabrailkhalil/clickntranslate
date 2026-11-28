@@ -1,63 +1,50 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import android.graphics.PointF
+import dev.clickn.translate.ocr.DBPostprocessor.Quad
 
-internal fun DBPostprocessor.Quad.offsetBy(dx: Float, dy: Float): DBPostprocessor.Quad =
-    DBPostprocessor.Quad(
-        p0 = paddlePointF(p0.x + dx, p0.y + dy),
-        p1 = paddlePointF(p1.x + dx, p1.y + dy),
-        p2 = paddlePointF(p2.x + dx, p2.y + dy),
-        p3 = paddlePointF(p3.x + dx, p3.y + dy),
-        support = support?.offsetBy(dx, dy),
-    )
-
-internal fun paddlePointF(x: Float, y: Float): PointF = PointF().apply {
-    this.x = x
-    this.y = y
+internal fun paddlePointF(x: Float, y: Float): PointF = PointF().also { point ->
+    point.x = x
+    point.y = y
 }
 
-internal fun dedupePaddleQuads(quads: List<DBPostprocessor.Quad>): List<DBPostprocessor.Quad> {
-    val out = mutableListOf<DBPostprocessor.Quad>()
-    for (quad in quads) {
-        if (out.none { existing -> paddleQuadsAreDuplicate(existing, quad) }) {
-            out += quad
+internal fun Quad.offsetBy(dx: Float, dy: Float): Quad {
+    fun moved(point: PointF) = paddlePointF(point.x + dx, point.y + dy)
+    return Quad(moved(p0), moved(p1), moved(p2), moved(p3), support?.offsetBy(dx, dy))
+}
+
+private class Footprint(val quad: Quad) {
+    private val left = minOf(quad.p0.x, quad.p1.x, quad.p2.x, quad.p3.x).toInt()
+    private val right = maxOf(quad.p0.x, quad.p1.x, quad.p2.x, quad.p3.x).toInt()
+    private val top = minOf(quad.p0.y, quad.p1.y, quad.p2.y, quad.p3.y).toInt()
+    private val bottom = maxOf(quad.p0.y, quad.p1.y, quad.p2.y, quad.p3.y).toInt()
+    private val boundsArea = (right.toDouble() - left) * (bottom.toDouble() - top)
+    val cx = quad.centerX
+    val cy = quad.centerY
+
+    fun duplicates(other: Footprint): Boolean {
+        val overlapWidth = minOf(right, other.right).toDouble() - maxOf(left, other.left)
+        val overlapHeight = minOf(bottom, other.bottom).toDouble() - maxOf(top, other.top)
+        if (overlapWidth > 0 && overlapHeight > 0) {
+            val shared = overlapWidth * overlapHeight
+            if (shared >= 0.72 * (boundsArea + other.boundsArea - shared)) return true
         }
+        val dx = cx - other.cx
+        val dy = cy - other.cy
+        val larger = maxOf(boundsArea, other.boundsArea)
+        return dx * dx + dy * dy <= 256f && larger > 0.0 && minOf(boundsArea, other.boundsArea) >= larger * 0.75
     }
-    return out.sortedWith(compareBy({ it.centerY }, { it.centerX }))
 }
 
-internal fun paddleQuadsAreDuplicate(
-    a: DBPostprocessor.Quad,
-    b: DBPostprocessor.Quad,
-): Boolean {
-    if (paddleQuadAxisAlignedIou(a, b) >= 0.72f) return true
-    val dx = a.centerX - b.centerX
-    val dy = a.centerY - b.centerY
-    val centerClose = dx * dx + dy * dy <= 16f * 16f
-    if (!centerClose) return false
-    val areaA = paddleQuadArea(a)
-    val areaB = paddleQuadArea(b)
-    val ratio = minOf(areaA, areaB) / maxOf(areaA, areaB).coerceAtLeast(1f)
-    return ratio >= 0.75f
-}
+internal fun paddleQuadsAreDuplicate(a: Quad, b: Quad): Boolean = Footprint(a).duplicates(Footprint(b))
 
-private fun paddleQuadAxisAlignedIou(
-    a: DBPostprocessor.Quad,
-    b: DBPostprocessor.Quad,
-): Float {
-    val ar = a.axisAlignedBounds()
-    val br = b.axisAlignedBounds()
-    val interW = (minOf(ar[2], br[2]) - maxOf(ar[0], br[0])).coerceAtLeast(0)
-    val interH = (minOf(ar[3], br[3]) - maxOf(ar[1], br[1])).coerceAtLeast(0)
-    val inter = interW * interH
-    if (inter <= 0) return 0f
-    val areaA = ((ar[2] - ar[0]).coerceAtLeast(0) * (ar[3] - ar[1]).coerceAtLeast(0)).toFloat()
-    val areaB = ((br[2] - br[0]).coerceAtLeast(0) * (br[3] - br[1]).coerceAtLeast(0)).toFloat()
-    return inter / (areaA + areaB - inter).coerceAtLeast(1f)
-}
-
-private fun paddleQuadArea(q: DBPostprocessor.Quad): Float {
-    val r = q.axisAlignedBounds()
-    return ((r[2] - r[0]).coerceAtLeast(0) * (r[3] - r[1]).coerceAtLeast(0)).toFloat()
+internal fun dedupePaddleQuads(quads: List<Quad>): List<Quad> {
+    if (quads.size < 2) return quads
+    val accepted = ArrayList<Footprint>()
+    for (box in quads) {
+        val candidate = Footprint(box)
+        if (accepted.none { it.duplicates(candidate) }) accepted.add(candidate)
+    }
+    accepted.sortWith(compareBy(Footprint::cy, Footprint::cx))
+    return accepted.map { it.quad }
 }

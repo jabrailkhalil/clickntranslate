@@ -1,27 +1,22 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 
-/** Pre-sorts polygon pixels by distance while retaining row-major tie ordering. */
 internal class MangaSeedSearchOrder private constructor(
     private val imageWidth: Int,
-    private val globalIndices: IntArray,
-    private val orderedPositions: LongArray,
+    private val sortedPixels: IntArray,
 ) {
-    fun nearest(
-        candidate: BooleanArray,
-        roi: IntRect,
-    ): Int? {
-        require(roi.width > 0 && roi.height > 0)
-        require(candidate.size == roi.width * roi.height)
-        for (packed in orderedPositions) {
-            val globalIndex = globalIndices[packed.toInt()]
-            val y = globalIndex / imageWidth
-            val x = globalIndex - y * imageWidth
-            if (x !in roi.left until roi.right || y !in roi.top until roi.bottom) continue
-            val localIndex = (y - roi.top) * roi.width + (x - roi.left)
-            if (candidate[localIndex]) return localIndex
+    fun nearest(candidate: BooleanArray, roi: IntRect): Int? {
+        val width = roi.width
+        val height = roi.height
+        require(width > 0 && height > 0 && width.toLong() * height == candidate.size.toLong())
+        for (pixel in sortedPixels) {
+            val y = pixel / imageWidth
+            if (y < roi.top || y >= roi.bottom) continue
+            val x = pixel % imageWidth
+            if (x < roi.left || x >= roi.right) continue
+            val local = (y - roi.top) * width + (x - roi.left)
+            if (candidate[local]) return local
         }
         return null
     }
@@ -33,22 +28,16 @@ internal class MangaSeedSearchOrder private constructor(
             distanceSquared: FloatArray,
             count: Int = globalIndices.size,
         ): MangaSeedSearchOrder {
-            require(imageWidth > 0)
-            require(count in 0..globalIndices.size)
-            require(count <= distanceSquared.size)
-            val indices = globalIndices.copyOf(count)
-            val order = LongArray(count) { position ->
-                val distance = distanceSquared[position]
-                require(distance.isFinite() && distance >= 0f)
-                (java.lang.Float.floatToRawIntBits(distance).toLong() shl 32) or
-                    (position.toLong() and 0xffff_ffffL)
+            require(imageWidth > 0 && count >= 0 && count <= globalIndices.size && count <= distanceSquared.size)
+            // Sort the nonnegative IEEE values, using the original index to break ties.
+            val keys = LongArray(count) { index ->
+                val distance = distanceSquared[index]
+                require(distance >= 0f && distance.isFinite())
+                (distance.toRawBits().toLong() shl 32) or index.toLong()
             }
-            order.sort()
-            return MangaSeedSearchOrder(
-                imageWidth = imageWidth,
-                globalIndices = indices,
-                orderedPositions = order,
-            )
+            keys.sort()
+            val sortedPixels = IntArray(count) { globalIndices[keys[it].toInt()] }
+            return MangaSeedSearchOrder(imageWidth, sortedPixels)
         }
     }
 }

@@ -1,10 +1,11 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.withContext
 
 internal data class WordSelectTranslationOutcome(
@@ -17,17 +18,12 @@ internal data class WordSelectTranslationOutcome(
 )
 
 internal enum class WordSelectTranslationStage {
-    PRIMARY_STARTED,
-    FIRST_PARTIAL_VISIBLE,
-    PRIMARY_FINISHED,
-    DICTIONARY_STARTED,
-    DICTIONARY_FINISHED,
+    PRIMARY_STARTED, FIRST_PARTIAL_VISIBLE, PRIMARY_FINISHED, DICTIONARY_STARTED, DICTIONARY_FINISHED,
 }
 
-/** Tries a structured dictionary result first, then falls back to primary translation. */
 internal class WordSelectTranslationCoordinator(
     private val translator: Translator,
-    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     suspend fun execute(
         source: String,
@@ -37,77 +33,78 @@ internal class WordSelectTranslationCoordinator(
         onWordResult: suspend (WordResult) -> Unit,
         onStage: (WordSelectTranslationStage) -> Unit = {},
     ): WordSelectTranslationOutcome {
-        val startedAt = nowMs()
+        val request = currentCoroutineContext()
+        request.ensureActive()
+        val started = nowMs()
         var dictionaryError: Throwable? = null
-        val wordResult = dictionaryTerm?.let { term ->
+        if (!dictionaryTerm.isNullOrBlank()) {
             onStage(WordSelectTranslationStage.DICTIONARY_STARTED)
             try {
-                withContext(Dispatchers.IO) {
-                    translator.translateWord(term, settings)
-                }?.takeUnless(WordResult::isEmpty)?.also { onWordResult(it) }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                dictionaryError = error
-                null
+                val word = try {
+                    withContext(Dispatchers.IO) { translator.translateWord(dictionaryTerm, settings) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    dictionaryError = failure
+                    null
+                }
+                request.ensureActive()
+                if (word != null && !word.isEmpty()) {
+                    onWordResult(word)
+                    request.ensureActive()
+                    return WordSelectTranslationOutcome(null, word, null, null, 0, null)
+                }
             } finally {
                 onStage(WordSelectTranslationStage.DICTIONARY_FINISHED)
             }
         }
 
-        if (wordResult != null) {
-            return WordSelectTranslationOutcome(
-                translation = null,
-                wordResult = wordResult,
-                translationError = null,
-                dictionaryError = dictionaryError,
-                chunkCount = 0,
-                firstChunkLatencyMs = null,
-            )
+        var latest: String? = null
+        var firstMs: Long? = null
+        var count = 0
+        var translationError: Throwable? = null
+        suspend fun publish(value: String?) {
+            request.ensureActive()
+            if (value.isNullOrBlank()) return
+            if (count == 0) firstMs = (nowMs() - started).coerceAtLeast(0)
+            onPartialTranslation(value)
+            request.ensureActive()
+            latest = value
+            if (++count == 1) onStage(WordSelectTranslationStage.FIRST_PARTIAL_VISIBLE)
         }
 
-        var translation: String? = null
-        var translationError: Throwable? = null
-        var chunkCount = 0
-        var firstChunkLatencyMs: Long? = null
+        request.ensureActive()
         onStage(WordSelectTranslationStage.PRIMARY_STARTED)
         try {
             if (settings.streamingTranslate) {
-                translator.translateStream(source, settings).collect { partial ->
-                    if (partial.isBlank()) return@collect
-                    val isFirst = firstChunkLatencyMs == null
-                    if (isFirst) firstChunkLatencyMs = nowMs() - startedAt
-                    chunkCount += 1
-                    translation = partial
-                    onPartialTranslation(partial)
-                    if (isFirst) {
-                        onStage(WordSelectTranslationStage.FIRST_PARTIAL_VISIBLE)
-                    }
+                val stream = try {
+                    translator.translateStream(source, settings)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    translationError = failure
+                    null
                 }
+                stream?.catch { failure ->
+                    if (failure !is Exception || failure is CancellationException) throw failure
+                    request.ensureActive()
+                    translationError = failure
+                }?.collect(::publish)
             } else {
-                translation = translator.translate(source, settings)?.takeIf { it.isNotBlank() }
-                translation?.let {
-                    chunkCount = 1
-                    firstChunkLatencyMs = nowMs() - startedAt
-                    onPartialTranslation(it)
-                    onStage(WordSelectTranslationStage.FIRST_PARTIAL_VISIBLE)
+                val text = try {
+                    translator.translate(source, settings)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    translationError = failure
+                    null
                 }
+                publish(text)
             }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (error: Throwable) {
-            translationError = error
         } finally {
             onStage(WordSelectTranslationStage.PRIMARY_FINISHED)
         }
-
-        return WordSelectTranslationOutcome(
-            translation = translation,
-            wordResult = null,
-            translationError = translationError,
-            dictionaryError = dictionaryError,
-            chunkCount = chunkCount,
-            firstChunkLatencyMs = firstChunkLatencyMs,
-        )
+        request.ensureActive()
+        return WordSelectTranslationOutcome(latest, null, translationError, dictionaryError, count, firstMs)
     }
 }

@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import dev.clickn.translate.data.OcrEngineKind
@@ -12,22 +11,23 @@ internal data class SettingsModelReadinessRequest(
     val paddleVersions: Set<PaddleModelVersion>,
 )
 
-/** Union of the selected model and preset requirements, not a persistent readiness cache. */
 internal fun settingsModelReadinessRequest(
     translatorEngine: TranslatorEngine,
     paddleModelVersion: PaddleModelVersion,
     presets: List<TranslationPreset>,
-): SettingsModelReadinessRequest = SettingsModelReadinessRequest(
-    llmKinds = buildSet {
-        localLlmModelKindFor(translatorEngine)?.let(::add)
-        presets.mapNotNullTo(this) { localLlmModelKindFor(it.translatorEngine) }
-    },
-    paddleVersions = buildSet {
-        add(paddleModelVersion)
-        presets.filter { it.ocrEngine == OcrEngineKind.PADDLE_ONNX || it.ocrEngine == OcrEngineKind.MANGA_OCR_JA }
-            .mapTo(this) { it.paddleModelVersion }
-    },
-)
+): SettingsModelReadinessRequest {
+    val languageModels = linkedSetOf<LlmModelKind>()
+    val textModels = linkedSetOf(paddleModelVersion)
+    localLlmModelKindFor(translatorEngine)?.let(languageModels::add)
+    for (preset in presets) {
+        localLlmModelKindFor(preset.translatorEngine)?.let(languageModels::add)
+        when (preset.ocrEngine) {
+            OcrEngineKind.MANGA_OCR_JA, OcrEngineKind.PADDLE_ONNX -> textModels.add(preset.paddleModelVersion)
+            else -> Unit
+        }
+    }
+    return SettingsModelReadinessRequest(languageModels, textModels)
+}
 
 internal data class SettingsModelStates<L, D>(
     val llm: Map<LlmModelKind, L>,
@@ -42,9 +42,8 @@ internal fun <L, D> checkSettingsModels(
     paddle: (PaddleModelVersion) -> D,
     manga: () -> D,
     orientation: () -> D,
-): SettingsModelStates<L, D> = SettingsModelStates(
-    llm = request.llmKinds.associateWith(llm),
-    paddle = request.paddleVersions.associateWith(paddle),
-    manga = manga(),
-    orientation = orientation(),
-)
+): SettingsModelStates<L, D> {
+    val languageModels = request.llmKinds.associateWith(llm)
+    val textModels = request.paddleVersions.associateWith(paddle)
+    return SettingsModelStates(languageModels, textModels, manga(), orientation())
+}

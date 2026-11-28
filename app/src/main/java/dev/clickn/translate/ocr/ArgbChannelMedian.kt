@@ -1,46 +1,41 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Exact upper-median selection for each ARGB channel without sorting sample arrays. */
 internal object ArgbChannelMedian {
-
-    fun fromIndexedColors(
-        sourceArgb: IntArray,
-        sampleIndices: IntArray,
-    ): Int {
+    /** Pick the upper middle value of each channel, accounting for repeated sample indexes. */
+    fun fromIndexedColors(sourceArgb: IntArray, sampleIndices: IntArray): Int {
         require(sampleIndices.isNotEmpty())
-        val alpha = IntArray(CHANNEL_VALUES)
-        val red = IntArray(CHANNEL_VALUES)
-        val green = IntArray(CHANNEL_VALUES)
-        val blue = IntArray(CHANNEL_VALUES)
-        sampleIndices.forEach { index ->
-            val color = sourceArgb[index]
-            alpha[color ushr 24 and CHANNEL_MASK]++
-            red[color ushr 16 and CHANNEL_MASK]++
-            green[color ushr 8 and CHANNEL_MASK]++
-            blue[color and CHANNEL_MASK]++
+        if (sampleIndices.size == 1) return sourceArgb[sampleIndices[0]]
+        val median = sampleIndices.size / 2
+        var color = 0
+        if (sampleIndices.size <= 8) {
+            val values = IntArray(sampleIndices.size)
+            for (shift in 0..24 step 8) {
+                for (i in values.indices) values[i] = (sourceArgb[sampleIndices[i]] ushr shift) and 255
+                values.sort()
+                color = color or (values[median] shl shift)
+            }
+            return color
         }
-        val rank = sampleIndices.size / 2
-        return argb(
-            alpha = valueAtRank(alpha, rank),
-            red = valueAtRank(red, rank),
-            green = valueAtRank(green, rank),
-            blue = valueAtRank(blue, rank),
-        )
-    }
 
-    private fun valueAtRank(histogram: IntArray, rank: Int): Int {
-        var cumulative = 0
-        histogram.forEachIndexed { value, count ->
-            cumulative += count
-            if (cumulative > rank) return value
+        // Four consecutive 256-bin histograms share a single allocation.
+        val bins = IntArray(1024)
+        for (index in sampleIndices) {
+            val pixel = sourceArgb[index]
+            bins[pixel and 255]++
+            bins[256 + ((pixel ushr 8) and 255)]++
+            bins[512 + ((pixel ushr 16) and 255)]++
+            bins[768 + (pixel ushr 24)]++
         }
-        error("rank exceeds histogram population")
+        for (channel in 0..3) {
+            val start = channel * 256
+            var remaining = median
+            var bin = start
+            while (remaining >= bins[bin]) {
+                remaining -= bins[bin]
+                bin++
+            }
+            color = color or ((bin - start) shl (channel * 8))
+        }
+        return color
     }
-
-    private fun argb(alpha: Int, red: Int, green: Int, blue: Int): Int =
-        (alpha shl 24) or (red shl 16) or (green shl 8) or blue
-
-    private const val CHANNEL_VALUES = 256
-    private const val CHANNEL_MASK = 0xff
 }

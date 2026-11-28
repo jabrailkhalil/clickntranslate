@@ -1,24 +1,10 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
+import java.util.BitSet
 import kotlin.math.abs
-import kotlin.math.ceil
 
-/**
- * Expands a detector-derived glyph mask only while the candidate boundary still looks like one
- * continuous background.
- *
- * This deliberately uses geometry and image statistics only. OCR text, language and known page
- * contents must never influence mask completion.
- */
 internal object AdaptiveTextEraseCompletionPolicy {
-
-    enum class Strategy {
-        OBSERVED_SUPPORT,
-        ADAPTIVE_GROWTH,
-        SEMANTIC_REGION,
-        REJECTED,
-    }
+    enum class Strategy { OBSERVED_SUPPORT, ADAPTIVE_GROWTH, SEMANTIC_REGION, REJECTED }
 
     data class Result(
         val mask: BooleanArray,
@@ -31,9 +17,7 @@ internal object AdaptiveTextEraseCompletionPolicy {
         val boundaryColorSpread: Float,
     ) {
         val semanticCoverage: Float
-            get() = if (semanticPixels == 0) 1f else {
-                coveredSemanticPixels.toFloat() / semanticPixels
-            }
+            get() = if (semanticPixels == 0) 1f else coveredSemanticPixels.toFloat() / semanticPixels
     }
 
     fun refine(
@@ -44,295 +28,189 @@ internal object AdaptiveTextEraseCompletionPolicy {
         supportMask: BooleanArray,
         semanticMask: BooleanArray,
     ): Result {
-        require(width > 0 && height > 0)
-        require(sourceArgb.size == width * height)
-        require(seedMask.size == sourceArgb.size)
-        require(supportMask.size == sourceArgb.size)
-        require(semanticMask.size == sourceArgb.size)
-
-        val base = BooleanArray(sourceArgb.size) { index ->
-            seedMask[index] || supportMask[index]
-        }
-        val semanticPixels = semanticMask.count { it }
-        val baseCoverage = countIntersection(base, semanticMask)
-        if (
-            semanticPixels == 0 ||
-            baseCoverage.toFloat() / semanticPixels >= COMPLETE_COVERAGE_FRACTION
-        ) {
-            return Result(
-                mask = base,
-                strategy = Strategy.OBSERVED_SUPPORT,
-                reliable = true,
-                semanticPixels = semanticPixels,
-                coveredSemanticPixels = baseCoverage,
-                boundarySamples = 0,
-                boundaryInlierFraction = 1f,
-                boundaryColorSpread = 0f,
-            )
-        }
-
-        val semanticBounds = maskBounds(semanticMask, width, height)
-            ?: return rejected(base, semanticPixels, baseCoverage)
-        val maximumGrowth = maxOf(semanticBounds.width, semanticBounds.height).coerceAtLeast(1)
-        val radii = GROWTH_FRACTIONS
-            .map { fraction -> ceil(maximumGrowth * fraction).toInt().coerceAtLeast(1) }
-            .distinct()
-
-        val candidates = mutableListOf<Pair<Strategy, BooleanArray>>()
-        radii.forEach { radius ->
-            val grown = BinarySquareDilation.dilate(
-                input = supportMask,
-                width = width,
-                height = height,
-                radius = radius,
-            )
-            val candidate = BooleanArray(base.size) { index ->
-                base[index] || (grown[index] && semanticMask[index])
-            }
-            candidates += Strategy.ADAPTIVE_GROWTH to candidate
-        }
-        candidates += Strategy.SEMANTIC_REGION to BooleanArray(base.size) { index ->
-            base[index] || semanticMask[index]
-        }
-
-        val distinctCandidates = candidates
-            .distinctBy { (_, mask) -> countIntersection(mask, semanticMask) }
-        var best: EvaluatedCandidate? = null
-        distinctCandidates.forEach { (strategy, candidate) ->
-            val evaluation = evaluateBoundary(
-                width = width,
-                height = height,
-                sourceArgb = sourceArgb,
-                candidate = candidate,
-                seedMask = seedMask,
-                semanticBounds = semanticBounds,
-            ) ?: return@forEach
-            if (!evaluation.accepted) return@forEach
-            val covered = countIntersection(candidate, semanticMask)
-            if (covered.toFloat() / semanticPixels < COMPLETE_COVERAGE_FRACTION) {
-                return@forEach
-            }
-            val current = EvaluatedCandidate(
-                strategy = strategy,
-                mask = candidate,
-                coveredSemanticPixels = covered,
-                boundary = evaluation,
-            )
-            if (
-                best == null ||
-                current.coveredSemanticPixels > best!!.coveredSemanticPixels ||
-                (
-                    current.coveredSemanticPixels == best!!.coveredSemanticPixels &&
-                        current.boundary.colorSpread < best!!.boundary.colorSpread
-                    )
-            ) {
-                best = current
-            }
-        }
-
-        val selected = best ?: return rejected(base, semanticPixels, baseCoverage)
-        return Result(
-            mask = selected.mask,
-            strategy = selected.strategy,
-            reliable = true,
-            semanticPixels = semanticPixels,
-            coveredSemanticPixels = selected.coveredSemanticPixels,
-            boundarySamples = selected.boundary.samples,
-            boundaryInlierFraction = selected.boundary.inlierFraction,
-            boundaryColorSpread = selected.boundary.colorSpread,
-        )
-    }
-
-    private data class BoundaryEvaluation(
-        val accepted: Boolean,
-        val samples: Int,
-        val inlierFraction: Float,
-        val colorSpread: Float,
-    )
-
-    private data class EvaluatedCandidate(
-        val strategy: Strategy,
-        val mask: BooleanArray,
-        val coveredSemanticPixels: Int,
-        val boundary: BoundaryEvaluation,
-    )
-
-    private fun evaluateBoundary(
-        width: Int,
-        height: Int,
-        sourceArgb: IntArray,
-        candidate: BooleanArray,
-        seedMask: BooleanArray,
-        semanticBounds: Bounds,
-    ): BoundaryEvaluation? {
-        val ringRadius = (minOf(semanticBounds.width, semanticBounds.height) / 80)
-            .coerceIn(MIN_RING_RADIUS, MAX_RING_RADIUS)
-        val expanded = BinarySquareDilation.dilate(candidate, width, height, ringRadius)
-        val boundaryIndices = IntArray(expanded.size)
-        var boundaryCount = 0
-        expanded.indices.forEach { index ->
-            if (expanded[index] && !candidate[index]) {
-                boundaryIndices[boundaryCount++] = index
-            }
-        }
-        if (boundaryCount < MIN_BOUNDARY_SAMPLES) return null
-
-        // OCR bounds can end directly on an antialiased glyph edge. Sampling an inner ring would
-        // therefore classify real text pixels as a background discontinuity. Instead, derive a
-        // robust background reference from the candidate interior while excluding the confirmed
-        // foreground seed, then require the outer ring to match that reference. This is the same
-        // structural guard used by progressive mask-growth cleaners: expansion may continue only
-        // while it remains inside one visually continuous background region.
-        val referenceIndices = IntArray(candidate.size)
-        var referenceCount = 0
-        candidate.indices.forEach { index ->
-            if (candidate[index] && !seedMask[index]) {
-                referenceIndices[referenceCount++] = index
-            }
-        }
-        if (referenceCount < MIN_BOUNDARY_SAMPLES) return null
-
-        val reference = medianColor(
-            sourceArgb = sourceArgb,
-            indices = referenceIndices,
-            count = referenceCount,
-        )
-
-        val step = ceil(boundaryCount.toDouble() / MAX_BOUNDARY_SAMPLES).toInt().coerceAtLeast(1)
-        val sampledCount = ((boundaryCount + step - 1) / step).coerceAtMost(MAX_BOUNDARY_SAMPLES)
-        val reds = IntArray(sampledCount)
-        val greens = IntArray(sampledCount)
-        val blues = IntArray(sampledCount)
-        var sample = 0
-        var cursor = 0
-        while (cursor < boundaryCount && sample < sampledCount) {
-            val color = sourceArgb[boundaryIndices[cursor]]
-            reds[sample] = color ushr 16 and 0xff
-            greens[sample] = color ushr 8 and 0xff
-            blues[sample] = color and 0xff
-            sample++
-            cursor += step
-        }
-        val deviations = IntArray(sample)
-        var inliers = 0
-        for (index in 0 until sample) {
-            val deviation = maxOf(
-                abs(reds[index] - reference.red),
-                abs(greens[index] - reference.green),
-                abs(blues[index] - reference.blue),
-            )
-            deviations[index] = deviation
-            if (deviation <= BOUNDARY_INLIER_DISTANCE) inliers++
-        }
-        deviations.sort()
-        val percentileIndex = ((sample - 1) * BOUNDARY_SPREAD_PERCENTILE_NUMERATOR) /
-            BOUNDARY_SPREAD_PERCENTILE_DENOMINATOR
-        val spread = deviations[percentileIndex].toFloat()
-        val inlierFraction = inliers.toFloat() / sample
-        return BoundaryEvaluation(
-            accepted = inlierFraction >= MIN_BOUNDARY_INLIER_FRACTION &&
-                spread <= MAX_BOUNDARY_COLOR_SPREAD,
-            samples = sample,
-            inlierFraction = inlierFraction,
-            colorSpread = spread,
-        )
-    }
-
-    private data class Rgb(
-        val red: Int,
-        val green: Int,
-        val blue: Int,
-    )
-
-    private fun medianColor(
-        sourceArgb: IntArray,
-        indices: IntArray,
-        count: Int,
-    ): Rgb {
-        val step = ceil(count.toDouble() / MAX_BOUNDARY_SAMPLES).toInt().coerceAtLeast(1)
-        val sampledCount = ((count + step - 1) / step).coerceAtMost(MAX_BOUNDARY_SAMPLES)
-        val reds = IntArray(sampledCount)
-        val greens = IntArray(sampledCount)
-        val blues = IntArray(sampledCount)
-        var sample = 0
-        var cursor = 0
-        while (cursor < count && sample < sampledCount) {
-            val color = sourceArgb[indices[cursor]]
-            reds[sample] = color ushr 16 and 0xff
-            greens[sample] = color ushr 8 and 0xff
-            blues[sample] = color and 0xff
-            sample++
-            cursor += step
-        }
-        reds.sort(0, sample)
-        greens.sort(0, sample)
-        blues.sort(0, sample)
-        return Rgb(
-            red = reds[sample / 2],
-            green = greens[sample / 2],
-            blue = blues[sample / 2],
-        )
-    }
-
-    private fun rejected(
-        base: BooleanArray,
-        semanticPixels: Int,
-        baseCoverage: Int,
-    ) = Result(
-        mask = base,
-        strategy = Strategy.REJECTED,
-        reliable = false,
-        semanticPixels = semanticPixels,
-        coveredSemanticPixels = baseCoverage,
-        boundarySamples = 0,
-        boundaryInlierFraction = 0f,
-        boundaryColorSpread = Float.POSITIVE_INFINITY,
-    )
-
-    private fun countIntersection(first: BooleanArray, second: BooleanArray): Int {
-        var count = 0
-        first.indices.forEach { index -> if (first[index] && second[index]) count++ }
-        return count
-    }
-
-    private data class Bounds(
-        val left: Int,
-        val top: Int,
-        val right: Int,
-        val bottom: Int,
-    ) {
-        val width: Int get() = right - left
-        val height: Int get() = bottom - top
-    }
-
-    private fun maskBounds(mask: BooleanArray, width: Int, height: Int): Bounds? {
+        require(width > 0 && height > 0 && width.toLong() * height == sourceArgb.size.toLong())
+        require(seedMask.size == sourceArgb.size && supportMask.size == sourceArgb.size && semanticMask.size == sourceArgb.size)
+        val observed = BooleanArray(sourceArgb.size)
+        var semantic = 0
+        var covered = 0
         var left = width
         var top = height
         var right = 0
         var bottom = 0
-        var found = false
-        mask.indices.forEach { index ->
-            if (!mask[index]) return@forEach
-            val x = index % width
-            val y = index / width
-            left = minOf(left, x)
-            top = minOf(top, y)
-            right = maxOf(right, x + 1)
-            bottom = maxOf(bottom, y + 1)
-            found = true
+        var supportPixels = 0
+        var supportLeft = width
+        var supportRight = 0
+        var supportTop = height
+        var supportBottom = 0
+        for (y in 0 until height) for (x in 0 until width) {
+            val i = y * width + x
+            observed[i] = seedMask[i] || supportMask[i]
+            if (semanticMask[i]) {
+                semantic++
+                if (observed[i]) covered++
+                left = minOf(left, x)
+                right = maxOf(right, x + 1)
+                top = minOf(top, y)
+                bottom = maxOf(bottom, y + 1)
+            }
+            if (supportMask[i]) {
+                supportPixels++
+                supportLeft = minOf(supportLeft, x)
+                supportRight = maxOf(supportRight, x + 1)
+                supportTop = minOf(supportTop, y)
+                supportBottom = maxOf(supportBottom, y + 1)
+            }
         }
-        return if (found) Bounds(left, top, right, bottom) else null
+        if (semantic == 0 || covered.toFloat() / semantic >= 0.98f) {
+            return Result(observed, Strategy.OBSERVED_SUPPORT, true, semantic, covered, 0, 1f, 0f)
+        }
+        fun reject() = Result(observed, Strategy.REJECTED, false, semantic, covered, 0, 0f, Float.POSITIVE_INFINITY)
+        var inner = 0
+        var candidateSize = 0
+        var outsideSemanticBounds = false
+        val candidate = BooleanArray(observed.size) { i ->
+            val include = observed[i] || semanticMask[i]
+            if (include) {
+                candidateSize++
+                if (!seedMask[i]) inner++
+                if (!semanticMask[i] && !outsideSemanticBounds) {
+                    val x = i % width
+                    val y = i / width
+                    outsideSemanticBounds = x < left || x >= right || y < top || y >= bottom
+                }
+            }
+            include
+        }
+        if (inner < 12) return reject()
+
+        val innerHistogram = IntArray(3 * 256)
+        val innerStride = stride(inner)
+        var innerIndex = 0
+        var innerSamples = 0
+        for (i in candidate.indices) {
+            if (!candidate[i] || seedMask[i]) continue
+            if (innerIndex++ % innerStride == 0) {
+                record(innerHistogram, sourceArgb[i])
+                innerSamples++
+            }
+        }
+        val red = rank(innerHistogram, 0, innerSamples / 2)
+        val green = rank(innerHistogram, 256, innerSamples / 2)
+        val blue = rank(innerHistogram, 512, innerSamples / 2)
+        val semanticWidth = right - left
+        val semanticHeight = bottom - top
+        val thickness = (minOf(semanticWidth, semanticHeight) / 80).coerceIn(1, 4)
+        val shell = BitSet(candidate.size)
+        if (!outsideSemanticBounds && candidateSize == semanticWidth * semanticHeight) {
+            val outerLeft = maxOf(0, left - thickness)
+            val outerRight = right + minOf(width - right, thickness)
+            for (y in maxOf(0, top - thickness) until (bottom + minOf(height - bottom, thickness))) {
+                val row = y * width
+                if (y < top || y >= bottom) {
+                    shell.set(row + outerLeft, row + outerRight)
+                } else {
+                    shell.set(row + outerLeft, row + left)
+                    shell.set(row + right, row + outerRight)
+                }
+            }
+        } else {
+            visitNeighborhood(width, height, thickness, candidate) { i, present ->
+                if (present && !candidate[i]) shell.set(i)
+            }
+        }
+        val shellSize = shell.cardinality()
+        if (shellSize < 12) return reject()
+        val outerStride = stride(shellSize)
+        var outer = 0
+        var inliers = 0
+        var shellIndex = 0
+        val deviations = IntArray(256)
+        var i = shell.nextSetBit(0)
+        while (i >= 0) {
+            if (shellIndex++ % outerStride == 0) {
+                val color = sourceArgb[i]
+                val d = maxOf(abs(red - (color ushr 16 and 255)),
+                    abs(green - (color ushr 8 and 255)), abs(blue - (color and 255)))
+                deviations[d]++
+                if (d <= 28) inliers++
+                outer++
+            }
+            i = shell.nextSetBit(i + 1)
+        }
+        val fraction = inliers.toFloat() / outer
+        val spread = rank(deviations, 0, ((outer - 1) * .9f).toInt())
+        if (fraction < .82f || spread > 42) return reject()
+        val radius = ((maxOf(semanticWidth, semanticHeight).toLong() * 3 + 3) / 4).toInt()
+        val fullSupportRectangle = supportPixels > 0 &&
+            supportPixels == (supportRight - supportLeft) * (supportBottom - supportTop)
+        val insideGrowth = fullSupportRectangle && supportLeft - left <= radius && right - supportRight <= radius &&
+            supportTop - top <= radius && bottom - supportBottom <= radius
+        val adaptive = insideGrowth || (supportPixels > 0 && canReachAll(width, height, radius, supportMask, semanticMask, observed))
+        return Result(candidate, if (adaptive) Strategy.ADAPTIVE_GROWTH else Strategy.SEMANTIC_REGION,
+            true, semantic, semantic, outer, fraction, spread.toFloat())
     }
 
-    private val GROWTH_FRACTIONS = listOf(0.25f, 0.5f, 0.75f)
-    private const val COMPLETE_COVERAGE_FRACTION = 0.98f
-    private const val MIN_RING_RADIUS = 1
-    private const val MAX_RING_RADIUS = 4
-    private const val MIN_BOUNDARY_SAMPLES = 12
-    private const val MAX_BOUNDARY_SAMPLES = 4096
-    private const val BOUNDARY_INLIER_DISTANCE = 28
-    private const val MIN_BOUNDARY_INLIER_FRACTION = 0.82f
-    private const val MAX_BOUNDARY_COLOR_SPREAD = 42f
-    private const val BOUNDARY_SPREAD_PERCENTILE_NUMERATOR = 9
-    private const val BOUNDARY_SPREAD_PERCENTILE_DENOMINATOR = 10
+    private fun canReachAll(
+        width: Int,
+        height: Int,
+        radius: Int,
+        support: BooleanArray,
+        semantic: BooleanArray,
+        observed: BooleanArray,
+    ): Boolean {
+        visitNeighborhood(width, height, radius, support) { i, close ->
+            if (semantic[i] && !observed[i] && !close) return false
+        }
+        return true
+    }
+
+    // Slide a square window with one column sum per x coordinate.
+    private inline fun visitNeighborhood(
+        width: Int,
+        height: Int,
+        radius: Int,
+        mask: BooleanArray,
+        visit: (index: Int, present: Boolean) -> Unit,
+    ) {
+        val columns = IntArray(width)
+        for (y in 0..minOf(radius, height - 1)) {
+            val row = y * width
+            for (x in 0 until width) if (mask[row + x]) columns[x]++
+        }
+        for (y in 0 until height) {
+            var hits = 0
+            for (x in 0..minOf(width - 1, radius)) hits += columns[x]
+            val row = y * width
+            for (x in 0 until width) {
+                visit(row + x, hits > 0)
+                if (x >= radius) hits -= columns[x - radius]
+                if (x < width - radius - 1) hits += columns[x + radius + 1]
+            }
+            if (y >= radius) {
+                val leaving = (y - radius) * width
+                for (x in 0 until width) if (mask[leaving + x]) columns[x]--
+            }
+            if (y < height - radius - 1) {
+                val entering = (y + radius + 1) * width
+                for (x in 0 until width) if (mask[entering + x]) columns[x]++
+            }
+        }
+    }
+
+    private fun stride(count: Int): Int = 1 + (count - 1) / 4096
+
+    private fun record(histogram: IntArray, color: Int) {
+        histogram[color ushr 16 and 255]++
+        histogram[256 + (color ushr 8 and 255)]++
+        histogram[512 + (color and 255)]++
+    }
+
+    private fun rank(histogram: IntArray, offset: Int, index: Int): Int {
+        var remaining = index
+        for (value in 0 until 255) {
+            remaining -= histogram[offset + value]
+            if (remaining < 0) return value
+        }
+        return 255
+    }
 }

@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.view.ActionMode
@@ -15,52 +14,55 @@ internal fun TextView.enableSelectionSpeech(
     onSpeak: (String) -> Unit,
 ) {
     customSelectionActionModeCallback = object : ActionMode.Callback {
+        private val speech = R.id.action_speak_selected_text
+        private val correction = R.id.action_correct_translation
+
+        private fun selection() = selectedTextForSpeech(text, selectionStart, selectionEnd)
+
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-            menu.add(Menu.NONE, R.id.action_speak_selected_text, 100, label).apply {
-                setIcon(R.drawable.ic_volume_up)
-                setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-                isVisible = isEnabled() && selectedText() != null
+            menu.add(0, speech, 100, label).also { item ->
+                item.setIcon(R.drawable.ic_volume_up)
+                item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             }
-            correctionLabel?.let { actionLabel ->
-                menu.add(Menu.NONE, R.id.action_correct_translation, 101, actionLabel).apply {
-                    setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-                    isVisible = selectedText() != null && correctionAction() != null
-                }
-            }
+            if (correctionLabel != null) menu.add(0, correction, 101, correctionLabel)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            onPrepareActionMode(mode, menu)
             return true
         }
 
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-            menu.findItem(R.id.action_speak_selected_text)?.isVisible =
-                isEnabled() && selectedText() != null
-            menu.findItem(R.id.action_correct_translation)?.isVisible =
-                selectedText() != null && correctionAction() != null
-            return true
+            val hasText = selection() != null
+            fun adjust(id: Int, available: () -> Boolean): Boolean {
+                val item = menu.findItem(id) ?: return false
+                val visible = hasText && available()
+                if (item.isVisible == visible) return false
+                item.isVisible = visible
+                return true
+            }
+            val speechChanged = adjust(speech, isEnabled)
+            val correctionChanged = adjust(correction) { correctionAction() != null }
+            return speechChanged || correctionChanged
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            return when (item.itemId) {
-                R.id.action_speak_selected_text -> {
-                    val selected = selectedText().takeIf { isEnabled() } ?: return false
-                    onSpeak(selected)
+            when (item.itemId) {
+                speech -> {
+                    if (!isEnabled()) return false
+                    val value = selection() ?: return false
+                    onSpeak(value)
                     mode.finish()
-                    true
                 }
-
-                R.id.action_correct_translation -> {
-                    val action = selectedText()?.let { correctionAction() } ?: return false
+                correction -> {
+                    if (selection() == null) return false
+                    val execute = correctionAction() ?: return false
                     mode.finish()
-                    action()
-                    true
+                    execute()
                 }
-
-                else -> false
+                else -> return false
             }
+            return true
         }
 
         override fun onDestroyActionMode(mode: ActionMode) = Unit
     }
 }
-
-private fun TextView.selectedText(): String? =
-    selectedTextForSpeech(text, selectionStart, selectionEnd)

@@ -124,7 +124,9 @@ fun MobileShell(
     var notifications by remember { mutableStateOf(hasMobileNotifications(context)) }
     var battery by remember { mutableStateOf(hasMobileBatteryExemption(context)) }
     val permissionPrefs = remember { context.getSharedPreferences("clickn_permissions", Context.MODE_PRIVATE) }
-    val notificationRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifications = it }
+    val notificationRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notifications = hasMobileNotifications(context)
+    }
     LaunchedEffect(settings) { settings?.let(viewModel::refreshModels) }
     var overlayAllowed by remember { mutableStateOf(AndroidSettings.canDrawOverlays(context)) }
     LaunchedEffect(Unit) { viewModel.refreshShizuku() }
@@ -173,16 +175,14 @@ fun MobileShell(
             SetupExplanation.START_CAPTURE -> context.startActivity(CaptureStartRequestActivity.newIntent(context))
             SetupExplanation.OVERLAY -> openOverlayPermissionSettings(context)
             SetupExplanation.OCR -> onAdvancedSection("ocr")
-            SetupExplanation.ACCESSIBILITY -> {
-                openSetupAndroidSettings(context, Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
-                    .putExtra("android.intent.extra.COMPONENT_NAME", android.content.ComponentName(context, dev.clickn.translate.trigger.ClickTranslateAccessibilityService::class.java)),
-                    Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+            SetupExplanation.ACCESSIBILITY -> context.startActivity(OverlayPermissionGuideActivity.accessibilityIntent(context))
             SetupExplanation.NOTIFICATIONS -> {
                 if (android.os.Build.VERSION.SDK_INT >= 33 && !notifications && !permissionPrefs.getBoolean("notifications_requested", false)) {
                     permissionPrefs.edit().putBoolean("notifications_requested", true).apply()
                     notificationRequest.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                } else openSetupAndroidSettings(context, Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName))
+                } else openSetupAndroidSettings(context,
+                    Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName),
+                    Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
             }
             SetupExplanation.BATTERY -> {
                 openSetupAndroidSettings(context, Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
@@ -202,18 +202,7 @@ fun MobileShell(
     }
     Scaffold(
         containerColor = Color.Transparent,
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-                MobileTab.entries.forEach { destination ->
-                    NavigationBarItem(
-                        selected = tab == destination,
-                        onClick = { tabName = destination.name },
-                        icon = { Icon(destination.icon, contentDescription = null) },
-                        label = { Text(stringResource(destination.title), maxLines = 1) },
-                    )
-                }
-            }
-        },
+        bottomBar = { MobileNavigation(tab) { tabName = it.name } },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             val current = settings
@@ -222,10 +211,16 @@ fun MobileShell(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     BrandLogo(Modifier.size(44.dp), iconChoice)
-                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                        Text(AppBrand.DISPLAY_NAME, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(tab.title), style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    BoxWithConstraints(Modifier.weight(1f).padding(start = 12.dp)) {
+                        val titleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        val titleWidth = rememberTextMeasurer().measure(AppBrand.DISPLAY_NAME, titleStyle, softWrap = false).size.width
+                        if (titleWidth <= constraints.maxWidth) {
+                            Column {
+                                Text(AppBrand.DISPLAY_NAME, style = titleStyle)
+                                Text(stringResource(tab.title), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else Text(stringResource(tab.title), style = titleStyle)
                     }
                     IconButton(onClick = onHelp) { Icon(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.mobile_help)) }
                 }
@@ -275,15 +270,15 @@ fun MobileShell(
     }
     val current = settings
     if (current != null && sheet.isNotEmpty()) {
-        // The library contains pending transfers below its controls. Give its scrollable
-        // list the visible viewport as soon as the user opens it, including on rotation.
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = sheet == "offline")
+        val sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = sheet == "offline" || sheet == "source" || sheet == "target")
         ModalBottomSheet(onDismissRequest = { sheet = "" }, sheetState = sheetState) {
             when (sheet) {
                 "source", "target" -> LanguageSheet(
                     isSource = sheet == "source", selected = if (sheet == "source") current.sourceLang else current.targetLang,
                     allowAuto = current.translatorEngine !in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT),
                     mlKitOnly = current.translatorEngine == TranslatorEngine.GOOGLE_ML_KIT,
+                    pinned = current.pinnedLanguages,
                     onSelect = { code ->
                         val source = sheet == "source"
                         viewModel.resetTranslation()
@@ -312,12 +307,11 @@ fun MobileShell(
             })
     }
     explanation?.let { prompt ->
-        val body = prompt.message
-        val message = if (body == R.string.setup_overlay_body) {
-            stringResource(body, context.applicationInfo.loadLabel(context.packageManager).toString())
-        } else stringResource(body)
-        AlertDialog(onDismissRequest = { explanation = null },
-            title = { Text(stringResource(R.string.refine_readiness)) }, text = { Text(message) },
+        if (prompt == SetupExplanation.START_CAPTURE || prompt == SetupExplanation.OVERLAY || prompt == SetupExplanation.ACCESSIBILITY) {
+            // The permission Activity owns both the explanation and the return from Settings.
+            LaunchedEffect(prompt) { configure(prompt) }
+        } else AlertDialog(onDismissRequest = { explanation = null },
+            title = { Text(stringResource(R.string.refine_readiness)) }, text = { Text(stringResource(prompt.message)) },
             confirmButton = { TextButton(onClick = { configure(prompt) }) { Text(stringResource(R.string.mobile_configure)) } },
             dismissButton = { TextButton(onClick = { explanation = null }) { Text(stringResource(R.string.mobile_cancel)) } })
     }
@@ -388,34 +382,109 @@ internal fun ScreenHome(settings: Settings, running: Boolean, allowed: Boolean,
 }
 
 @Composable
+private fun MobileNavigation(selected: MobileTab, onSelect: (MobileTab) -> Unit) {
+    val labels = MobileTab.entries.map { stringResource(it.title) }
+    val style = MaterialTheme.typography.labelMedium
+    val measure = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val widths = labels.map { with(density) { measure.measure(it, style, softWrap = false).size.width.toDp() } }
+    val background = MaterialTheme.colorScheme.surfaceContainerLow
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compactCellWidth = (maxWidth - 8.dp) / 2
+        if (widths.all { it + 8.dp <= maxWidth / labels.size }) {
+            NavigationBar(containerColor = background, tonalElevation = 0.dp) {
+                MobileTab.entries.forEach { tab ->
+                    NavigationBarItem(selected = tab == selected, onClick = { onSelect(tab) },
+                        icon = { Icon(tab.icon, null) }, label = { Text(labels[tab.ordinal], maxLines = 1) })
+                }
+            }
+        } else Surface(color = background) {
+            Column(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                .padding(horizontal = 4.dp, vertical = 2.dp).selectableGroup()) {
+                MobileTab.entries.chunked(2).forEach { tabs ->
+                    Row(Modifier.fillMaxWidth()) {
+                        tabs.forEach { tab ->
+                            val active = selected == tab
+                            val shape = MaterialTheme.shapes.medium
+                            val color = if (active) MaterialTheme.colorScheme.secondaryContainer else background
+                            Surface(modifier = Modifier.weight(1f), shape = shape, color = color) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .selectable(active, role = Role.Tab) { onSelect(tab) }.padding(horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                    if (widths[tab.ordinal] + 40.dp <= compactCellWidth) {
+                                        Icon(tab.icon, null, Modifier.size(22.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(labels[tab.ordinal], style = style)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun LanguagePair(settings: Settings, onSource: () -> Unit, onTarget: () -> Unit, onSwap: () -> Unit) {
+    val source = languageName(settings.sourceLang)
+    val target = languageName(settings.targetLang)
+    val from = stringResource(R.string.mobile_source)
+    val to = stringResource(R.string.mobile_target)
+    val valueStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+    val captionStyle = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    fun minWidth(name: String, label: String) = with(density) {
+        maxOf(measurer.measure(name, valueStyle, softWrap = false).size.width.toDp(),
+            measurer.measure(label, captionStyle, softWrap = false).size.width.toDp() + 20.dp) + 17.dp
+    }
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Top) {
-            LanguageCell(R.string.mobile_source, settings.sourceLang, onSource, Modifier.weight(1f))
-            IconButton(onClick = onSwap, enabled = settings.sourceLang != "auto", modifier = Modifier.align(Alignment.CenterVertically)) { Icon(Icons.Outlined.SwapHoriz, stringResource(R.string.mobile_swap)) }
-            LanguageCell(R.string.mobile_target, settings.targetLang, onTarget, Modifier.weight(1f))
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)) {
+            val available = maxWidth - 48.dp
+            val sourceWidth = minWidth(source, from)
+            val targetWidth = minWidth(target, to)
+            val horizontal = sourceWidth + targetWidth <= available
+            val swap: @Composable () -> Unit = {
+                IconButton(onClick = onSwap, enabled = settings.sourceLang != "auto", modifier = Modifier.size(48.dp)) {
+                    Icon(if (horizontal) Icons.Outlined.SwapHoriz else Icons.Outlined.SwapVert, stringResource(R.string.mobile_swap))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (horizontal) {
+                    val left = (available / 2).coerceIn(sourceWidth, maxOf(sourceWidth, available - targetWidth))
+                    LanguageCell(from, source, onSource, Modifier.width(left))
+                    swap()
+                    LanguageCell(to, target, onTarget, Modifier.weight(1f))
+                } else {
+                    Column(Modifier.weight(1f)) {
+                        LanguageCell(from, source, onSource, Modifier.fillMaxWidth())
+                        HorizontalDivider()
+                        LanguageCell(to, target, onTarget, Modifier.fillMaxWidth())
+                    }
+                    swap()
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LanguageCell(label: Int, code: String, onClick: () -> Unit, modifier: Modifier) {
-    Column(modifier.clickable(onClick = onClick).padding(12.dp)) {
-        Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(languageName(code), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+private fun LanguageCell(label: String, name: String, onClick: () -> Unit, modifier: Modifier) {
+    Column(modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp)
+        .padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp))
         }
+        Text(name, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-internal fun languageName(code: String): String = mobileLanguageName(
-    code, LocalContext.current.resources.configuration.locales[0], stringResource(R.string.mobile_auto))
-
-private fun mobileLanguageName(code: String, locale: Locale, autoLabel: String): String =
-    if (code == Languages.AUTO.code) autoLabel
-    else languageDisplayName(code, locale).replaceFirstChar { it.titlecase(locale) }
+internal fun languageName(code: String): String = if (code == Languages.AUTO.code) stringResource(R.string.mobile_auto)
+    else Languages.nameOf(LocalContext.current, code)
 
 @Composable
 private fun SectionLabel(id: Int) { Text(stringResource(id), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
@@ -583,22 +652,27 @@ private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onCl
 }
 
 @Composable
-internal fun LanguageSheet(isSource: Boolean, selected: String, allowAuto: Boolean = true, mlKitOnly: Boolean = false, onSelect: (String) -> Unit) {
+internal fun LanguageSheet(isSource: Boolean, selected: String, allowAuto: Boolean = true, mlKitOnly: Boolean = false,
+    pinned: List<String> = emptyList(), trackRecent: Boolean = true, onSelect: (String) -> Unit) {
     var query by rememberSaveable(isSource) { mutableStateOf("") }
+    val context = LocalContext.current
     val locale = LocalContext.current.resources.configuration.locales[0]
     val autoLabel = stringResource(R.string.mobile_auto)
-    val options = remember(isSource, allowAuto, mlKitOnly, autoLabel, locale) {
-        val collator = Collator.getInstance(locale)
-        Languages.ALL.filter { language ->
-            (language != Languages.AUTO || isSource && allowAuto) &&
-                (!mlKitOnly || MlKitLanguagePolicy.isSupportedLanguageTag(language.code))
-        }.map { it.code to mobileLanguageName(it.code, locale, autoLabel) }
-            .sortedWith(compareBy<Pair<String, String>> { it.first != Languages.AUTO.code }.thenBy(collator) { it.second })
+    val options = remember(context, isSource, allowAuto, mlKitOnly, locale, autoLabel) {
+        LanguageMenu.choices(context).filter { choice ->
+            (choice.language != Languages.AUTO || isSource && allowAuto) &&
+                (!mlKitOnly || MlKitLanguagePolicy.isSupportedLanguageTag(choice.code))
+        }.map { if (it.language == Languages.AUTO) it.copy(label = autoLabel, nativeName = it.label) else it }
     }
-    val search = query.trim()
-    val matches = remember(options, search) {
-        if (search.isEmpty()) options
-        else options.filter { (code, label) -> code.contains(search, true) || label.contains(search, true) }
+    val recent = remember(context, isSource) { RecentLanguageChoices.read(context, isSource) }
+    val matches = remember(options, query) { matchingLanguages(options, query) }
+    val grouped = query.isBlank()
+    val byCode = remember(options) { options.associateBy { it.code } }
+    val favorites = remember(pinned, byCode, grouped) {
+        if (grouped) pinned.distinct().filter { it != "auto" }.mapNotNull(byCode::get) else emptyList()
+    }
+    val recentRows = remember(recent, favorites, byCode, grouped) {
+        if (grouped) recent.mapNotNull(byCode::get).filterNot { it in favorites } else emptyList()
     }
     val selectedCode = if (mlKitOnly) when (selected) {
         "zh" -> Languages.ZH_CN.code
@@ -606,17 +680,48 @@ internal fun LanguageSheet(isSource: Boolean, selected: String, allowAuto: Boole
         else -> selected
     } else selected
     Column(Modifier.fillMaxWidth().fillMaxHeight(.8f).padding(horizontal = 24.dp)) {
-        Text(stringResource(if (isSource) R.string.mobile_source else R.string.mobile_target), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(stringResource(if (isSource) R.string.onboarding_source_label else R.string.onboarding_target_label),
+            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 16.dp), singleLine = true,
             label = { Text(stringResource(R.string.lang_picker_search_placeholder)) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = MaterialTheme.shapes.small)
         if (matches.isEmpty()) Text(stringResource(R.string.lang_picker_no_match), style = MaterialTheme.typography.bodyMedium)
-        LazyColumn(Modifier.selectableGroup()) { items(matches, key = { it.first }) { (code, label) ->
-            val checked = code == selectedCode
-            ListItem(headlineContent = { Text(label) }, supportingContent = { Text(code) },
-                trailingContent = { if (checked) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary) },
-                modifier = Modifier.selectable(checked, role = Role.RadioButton) { onSelect(code) })
-        } }
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        LaunchedEffect(query) { listState.scrollToItem(0) }
+        val pick: (LanguageChoice) -> Unit = { choice ->
+            if (trackRecent) RecentLanguageChoices.record(context, isSource, choice.code)
+            onSelect(choice.code)
+        }
+        LazyColumn(Modifier.selectableGroup(), state = listState) {
+            fun section(rows: List<LanguageChoice>, title: Int? = null) {
+                if (rows.isEmpty()) return
+                if (title != null) item(key = title) {
+                    Text(stringResource(title), Modifier.padding(top = 8.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                items(rows, key = { it.code }) { choice ->
+                    val checked = choice.code == selectedCode
+                    ListItem(headlineContent = { Text(choice.label) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(choice.code, style = MaterialTheme.typography.labelMedium)
+                                Box(Modifier.size(24.dp)) {
+                                    if (checked) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        },
+                        modifier = Modifier.selectable(checked, role = Role.RadioButton) { pick(choice) })
+                }
+            }
+            if (grouped) {
+                section(matches.filter { it.language == Languages.AUTO })
+                section(favorites, R.string.language_list_pinned)
+                section(recentRows, R.string.language_list_recent)
+                section(matches.filterNot { it.language == Languages.AUTO || it in favorites || it in recentRows },
+                    if (favorites.isNotEmpty() || recentRows.isNotEmpty()) R.string.language_list_all else null)
+            } else section(matches)
+        }
     }
 }
 
@@ -819,10 +924,17 @@ internal fun AppearanceSheet() {
 internal val interfaceLanguages = listOf("en" to "English", "ru" to "Русский", "de" to "Deutsch", "fr" to "Français", "es" to "Español", "zh-CN" to "中文")
 
 @Composable
+internal fun interfaceLanguageOptions(): List<Pair<String, String>> {
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val sorted = remember(locale) { interfaceLanguages.sortedWith(compareBy(Collator.getInstance(locale)) { it.second }) }
+    return listOf("" to stringResource(R.string.mobile_follow_system)) + sorted
+}
+
+@Composable
 internal fun InterfaceLanguageSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val current = AppLocalePrefs.read(context)
-    val choices = listOf("" to stringResource(R.string.mobile_follow_system)) + interfaceLanguages
+    val choices = interfaceLanguageOptions()
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(24.dp, 0.dp, 24.dp, 32.dp)) {
         item { Text(stringResource(R.string.mobile_interface_language), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 16.dp)) }
         items(choices) { (tag,label) ->
@@ -854,7 +966,7 @@ fun MobileWelcomeScreen(onFinished: () -> Unit) {
 }
 
 
-private fun hasMobileNotifications(context: Context): Boolean = android.os.Build.VERSION.SDK_INT < 33 ||
-    androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+private fun hasMobileNotifications(context: Context): Boolean =
+    androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
 private fun hasMobileBatteryExemption(context: Context): Boolean =
     context.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true

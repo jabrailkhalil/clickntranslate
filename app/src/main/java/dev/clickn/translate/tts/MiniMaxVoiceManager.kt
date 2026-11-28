@@ -1,29 +1,31 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
-import android.content.ContentResolver
 import android.content.Context
-import android.database.Cursor
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.clickn.translate.translate.executeForTranslation
+import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.URLConnection
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
-import okio.source
-
-private const val MINIMAX_MANAGEMENT_MAX_RESPONSE_BYTES = 48L * 1024L * 1024L
 
 @Singleton
 class MiniMaxVoiceManager @Inject constructor(
@@ -33,238 +35,135 @@ class MiniMaxVoiceManager @Inject constructor(
 ) {
     internal suspend fun loadVoices(baseUrl: String, apiKey: String): List<MiniMaxManagedVoice> =
         withContext(Dispatchers.IO) {
-            val raw = postJson(
-                baseUrl = baseUrl,
-                apiKey = apiKey,
-                endpoint = "get_voice",
-                payload = buildMiniMaxGetVoicesPayload(),
-            )
-            decodeMiniMaxManagedVoices(raw, json)
-        }
-
-    internal suspend fun cloneVoice(request: MiniMaxVoiceCloneRequest): MiniMaxVoiceCreationResult =
-        withContext(Dispatchers.IO) {
-            miniMaxVoiceIdValidationError(request.voiceId)?.let { reason ->
-                throw MiniMaxVoiceIdValidationException(reason)
-            }
-            val hasPromptAudio = request.promptAudioUri != null
-            val hasPromptText = request.promptText.isNotBlank()
-            require(hasPromptAudio == hasPromptText) {
-                "MiniMax prompt audio and its transcript must be provided together"
-            }
-            require(isValidMiniMaxClonePromptText(request.promptText)) {
-                "MiniMax prompt audio transcript must end with punctuation"
-            }
-            require(request.textValidation.length <= 200) {
-                "MiniMax validation transcript must not exceed 200 characters"
-            }
-
-            val fileId = uploadAudio(
-                baseUrl = request.baseUrl,
-                apiKey = request.apiKey,
-                uri = request.sourceAudioUri,
-                purpose = MiniMaxAudioPurpose.VOICE_CLONE,
-            )
-            val promptFileId = request.promptAudioUri?.let { uri ->
-                uploadAudio(
-                    baseUrl = request.baseUrl,
-                    apiKey = request.apiKey,
-                    uri = uri,
-                    purpose = MiniMaxAudioPurpose.PROMPT_AUDIO,
-                )
-            }
-            val raw = postJson(
-                baseUrl = request.baseUrl,
-                apiKey = request.apiKey,
-                endpoint = "voice_clone",
-                payload = buildMiniMaxVoiceClonePayload(fileId, request, promptFileId),
-            )
-            decodeMiniMaxVoiceCloneResult(raw, json, request.voiceId.trim())
+            decodeMiniMaxManagedVoices(post(baseUrl, apiKey, "get_voice", buildMiniMaxGetVoicesPayload().asJson()), json)
         }
 
     internal suspend fun designVoice(request: MiniMaxVoiceDesignRequest): MiniMaxVoiceCreationResult =
         withContext(Dispatchers.IO) {
             require(request.prompt.isNotBlank()) { "MiniMax voice description is required" }
             require(request.previewText.isNotBlank()) { "MiniMax preview text is required" }
-            require(request.previewText.length <= 500) {
-                "MiniMax preview text must not exceed 500 characters"
-            }
-            val raw = postJson(
-                baseUrl = request.baseUrl,
-                apiKey = request.apiKey,
-                endpoint = "voice_design",
-                payload = buildMiniMaxVoiceDesignPayload(request),
-            )
-            decodeMiniMaxVoiceDesignResult(raw, json, request.prompt)
+            require(request.previewText.trim().length <= 500) { "MiniMax preview text must not exceed 500 characters" }
+            val response = post(request.baseUrl, request.apiKey, "voice_design", buildMiniMaxVoiceDesignPayload(request).asJson())
+            decodeMiniMaxVoiceDesignResult(response, json, request.prompt)
         }
 
-    internal suspend fun deleteVoice(
-        baseUrl: String,
-        apiKey: String,
-        voice: MiniMaxManagedVoice,
-    ) = withContext(Dispatchers.IO) {
-        val raw = postJson(
-            baseUrl = baseUrl,
-            apiKey = apiKey,
-            endpoint = "delete_voice",
-            payload = buildMiniMaxDeleteVoicePayload(voice),
-        )
-        requireMiniMaxDeleteSucceeded(raw, json, voice.voiceId)
+    internal suspend fun deleteVoice(baseUrl: String, apiKey: String, voice: MiniMaxManagedVoice) {
+        withContext(Dispatchers.IO) {
+            val response = post(baseUrl, apiKey, "delete_voice", buildMiniMaxDeleteVoicePayload(voice).asJson())
+            requireMiniMaxDeleteSucceeded(response, json, voice.voiceId)
+        }
     }
 
-    private fun uploadAudio(
-        baseUrl: String,
-        apiKey: String,
-        uri: Uri,
-        purpose: MiniMaxAudioPurpose,
-    ): Long {
+    internal suspend fun cloneVoice(request: MiniMaxVoiceCloneRequest): MiniMaxVoiceCreationResult =
+        withContext(Dispatchers.IO) {
+            val id = request.voiceId.trim()
+            miniMaxVoiceIdValidationError(id)?.let { throw MiniMaxVoiceIdValidationException(it) }
+            require((request.promptAudioUri != null) == request.promptText.isNotBlank()) {
+                "MiniMax prompt audio and its transcript must be provided together"
+            }
+            require(isValidMiniMaxClonePromptText(request.promptText)) { "MiniMax prompt audio transcript must end with punctuation" }
+            require(request.apiKey.isNotBlank()) { "MiniMax API Key is required" }
+            val samples = mutableListOf<PreparedSample>()
+            try {
+                samples += prepareSample(request.sourceAudioUri, MiniMaxAudioPurpose.VOICE_CLONE)
+                request.promptAudioUri?.let { samples += prepareSample(it, MiniMaxAudioPurpose.PROMPT_AUDIO) }
+                val uploaded = samples.map { sample ->
+                    val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
+                        .addFormDataPart("purpose", sample.purpose.apiId)
+                        .addFormDataPart("file", sample.name, sample.file.asRequestBody(sample.mime.toMediaTypeOrNull()))
+                        .build()
+                    val raw = post(request.baseUrl, request.apiKey, "files/upload", multipart)
+                    decodeMiniMaxUploadedFileId(raw, json).also { fileId ->
+                        check(fileId > 0) { "MiniMax upload response contains an invalid file_id" }
+                    }
+                }
+                val payload = buildMiniMaxVoiceClonePayload(uploaded.first(), request, uploaded.getOrNull(1))
+                val result = post(request.baseUrl, request.apiKey, "voice_clone", payload.asJson())
+                decodeMiniMaxVoiceCloneResult(result, json, id)
+            } finally {
+                samples.forEach { it.file.delete() }
+            }
+        }
+
+    private data class PreparedSample(val file: File, val name: String, val mime: String, val purpose: MiniMaxAudioPurpose)
+
+    private suspend fun prepareSample(uri: Uri, purpose: MiniMaxAudioPurpose): PreparedSample {
         val resolver = appContext.contentResolver
-        val metadata = appContext.miniMaxAudioMetadata(uri)
-        miniMaxAudioValidationError(metadata, purpose)?.let { reason ->
-            throw MiniMaxAudioValidationException(reason)
-        }
-        val endpointUrl = requireEndpoint(baseUrl, "files/upload")
-        val mediaType = miniMaxAudioMediaType(metadata.displayName, metadata.mimeType)
-        val fileBody = ContentUriRequestBody(
-            resolver = resolver,
-            uri = uri,
-            contentType = mediaType,
-            contentLength = metadata.sizeBytes,
-        )
-        val body = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart("purpose", purpose.apiId)
-            .addFormDataPart(
-                "file",
-                metadata.displayName?.takeIf(String::isNotBlank) ?: "voice-sample",
-                fileBody,
-            )
-            .build()
-        val request = authorizedRequestBuilder(endpointUrl, apiKey)
-            .post(body)
-            .build()
-        return decodeMiniMaxUploadedFileId(execute(request), json)
-    }
-
-    private fun postJson(
-        baseUrl: String,
-        apiKey: String,
-        endpoint: String,
-        payload: String,
-    ): String {
-        val body = payload.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-        val request = authorizedRequestBuilder(requireEndpoint(baseUrl, endpoint), apiKey)
-            .post(body)
-            .build()
-        return execute(request)
-    }
-
-    private fun authorizedRequestBuilder(endpointUrl: String, rawApiKey: String): Request.Builder {
-        val apiKey = rawApiKey.trim().ifBlank {
-            throw IllegalArgumentException("MiniMax API Key is required")
-        }
-        return Request.Builder()
-            .url(endpointUrl)
-            .header("Authorization", "Bearer $apiKey")
-            .header("Accept", "application/json")
-    }
-
-    private fun requireEndpoint(baseUrl: String, endpoint: String): String =
-        miniMaxVoiceManagementEndpointOrNull(baseUrl, endpoint)
-            ?: throw IllegalArgumentException("MiniMax Base URL is invalid")
-
-    private fun execute(request: Request): String = client.newCall(request).execute().use { response ->
-        val body = response.body ?: throw IOException("MiniMax HTTP ${response.code}: empty body")
-        val bytes = readResponseAtMost(body.contentLength()) { maxBytes ->
-            val source = body.source()
-            source.request(maxBytes + 1)
-            if (source.buffer.size > maxBytes) {
-                throw IOException("MiniMax response exceeds 48 MB")
-            }
-            source.readByteArray()
-        }
-        val raw = bytes.toString(Charsets.UTF_8)
-        if (!response.isSuccessful) {
-            throw IOException("MiniMax HTTP ${response.code}: ${raw.take(300)}")
-        }
-        raw
-    }
-}
-
-private class ContentUriRequestBody(
-    private val resolver: ContentResolver,
-    private val uri: Uri,
-    private val contentType: okhttp3.MediaType?,
-    private val contentLength: Long?,
-) : RequestBody() {
-    override fun contentType(): okhttp3.MediaType? = contentType
-
-    override fun contentLength(): Long = contentLength ?: -1L
-
-    override fun writeTo(sink: BufferedSink) {
-        val input = resolver.openInputStream(uri)
-            ?: throw IOException("Unable to open the selected MiniMax audio file")
-        input.source().use { source -> sink.writeAll(source) }
-    }
-}
-
-private fun Context.miniMaxAudioMetadata(uri: Uri): MiniMaxAudioMetadata {
-    val resolver = contentResolver
-    var displayName: String? = null
-    var sizeBytes: Long? = null
-    var cursor: Cursor? = null
-    try {
-        cursor = resolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null,
-        )
-        val current = cursor
-        if (current?.moveToFirst() == true) {
-            val nameIndex = current.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val sizeIndex = current.getColumnIndex(OpenableColumns.SIZE)
-            if (nameIndex >= 0 && !current.isNull(nameIndex)) displayName = current.getString(nameIndex)
-            if (sizeIndex >= 0 && !current.isNull(sizeIndex)) sizeBytes = current.getLong(sizeIndex)
-        }
-    } finally {
-        cursor?.close()
-    }
-    val durationMs = runCatching {
-        val retriever = MediaMetadataRetriever()
+        var name = uri.lastPathSegment
+        var declaredSize: Long? = null
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         try {
-            retriever.setDataSource(this, uri)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-        } finally {
-            retriever.release()
+            resolver.query(uri, columns, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameColumn >= 0 && !cursor.isNull(nameColumn)) name = cursor.getString(nameColumn)
+                    if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) declaredSize = cursor.getLong(sizeColumn)
+                }
+            }
+        } catch (_: RuntimeException) {
+            // Providers may expose only a stream and MIME type.
         }
-    }.getOrNull()
-    return MiniMaxAudioMetadata(
-        displayName = displayName ?: uri.lastPathSegment,
-        mimeType = resolver.getType(uri),
-        sizeBytes = sizeBytes,
-        durationMs = durationMs,
-    )
-}
-
-private fun miniMaxAudioMediaType(displayName: String?, mimeType: String?): okhttp3.MediaType? {
-    val normalized = mimeType.orEmpty().substringBefore(';').trim()
-    if (normalized.startsWith("audio/")) return normalized.toMediaTypeOrNull()
-    return when (displayName.orEmpty().substringAfterLast('.', "").lowercase()) {
-        "mp3" -> "audio/mpeg".toMediaTypeOrNull()
-        "m4a" -> "audio/mp4".toMediaTypeOrNull()
-        "wav" -> "audio/wav".toMediaTypeOrNull()
-        else -> "application/octet-stream".toMediaTypeOrNull()
+        val mime = resolver.getType(uri) ?: name?.let(URLConnection::guessContentTypeFromName)
+        val metadata = MiniMaxAudioMetadata(name, mime, declaredSize, null)
+        miniMaxAudioValidationError(metadata, purpose)?.let { throw MiniMaxAudioValidationException(it) }
+        val copy = File.createTempFile("minimax-sample-", ".tmp", appContext.cacheDir)
+        try {
+            val owner = currentCoroutineContext()
+            val stream = resolver.openInputStream(uri) ?: throw FileNotFoundException("MiniMax audio could not be opened")
+            stream.use { input ->
+                copy.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var size = 0L
+                    while (true) {
+                        owner.ensureActive()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        size += read
+                        if (size > MINIMAX_AUDIO_MAX_BYTES) throw MiniMaxAudioValidationException(MiniMaxAudioValidationError.FILE_TOO_LARGE)
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            val retriever = MediaMetadataRetriever()
+            val duration = try {
+                retriever.setDataSource(copy.absolutePath)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            } catch (_: RuntimeException) {
+                null
+            } finally {
+                retriever.release()
+            }
+            miniMaxAudioValidationError(metadata.copy(sizeBytes = copy.length(), durationMs = duration), purpose)?.let {
+                throw MiniMaxAudioValidationException(it)
+            }
+            return PreparedSample(copy, name ?: "audio", mime ?: "application/octet-stream", purpose)
+        } catch (failure: Throwable) {
+            copy.delete()
+            throw failure
+        }
     }
-}
 
-private inline fun readResponseAtMost(
-    contentLength: Long,
-    read: (Long) -> ByteArray,
-): ByteArray {
-    if (contentLength > MINIMAX_MANAGEMENT_MAX_RESPONSE_BYTES) {
-        throw IOException("MiniMax response exceeds 48 MB")
+    private fun String.asJson(): RequestBody = toRequestBody("application/json; charset=utf-8".toMediaType())
+
+    private suspend fun post(baseUrl: String, apiKey: String, operation: String, payload: RequestBody): String {
+        val endpoint = requireNotNull(miniMaxVoiceManagementEndpointOrNull(baseUrl, operation)) { "MiniMax Base URL is invalid" }
+        val key = apiKey.trim()
+        require(key.isNotEmpty()) { "MiniMax API Key is required" }
+        // Do not replay a paid creation when the service returns 503 with Retry-After: 0.
+        val body = if (operation == "get_voice") payload else object : RequestBody() {
+            override fun contentType() = payload.contentType()
+            override fun contentLength() = payload.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = payload.writeTo(sink)
+        }
+        val request = Request.Builder().url(endpoint).header("Authorization", "Bearer $key").post(body).build()
+        return client.newCall(request).executeForTranslation().use { response ->
+            if (!response.isSuccessful) {
+                val detail = response.peekBody(1024).string().take(300)
+                throw IOException("MiniMax HTTP " + response.code + ": " + detail)
+            }
+            response.body?.string().orEmpty()
+        }
     }
-    return read(MINIMAX_MANAGEMENT_MAX_RESPONSE_BYTES)
 }

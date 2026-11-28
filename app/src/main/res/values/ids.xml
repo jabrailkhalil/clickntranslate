@@ -2,4 +2,5 @@
 <resources>
     <item name="action_speak_selected_text" type="id" />
     <item name="action_correct_translation" type="id" />
+    <item name="tts_playback_binding" type="id" />
 </resources>

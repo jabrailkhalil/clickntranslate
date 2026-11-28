@@ -1,6 +1,9 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
+import android.content.ContextWrapper
+import dev.clickn.translate.data.Settings
+import dev.clickn.translate.appcontext.ForegroundAppResolver
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -8,6 +11,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TranslationMemoryGlobalScopeTest {
+    @Test
+    fun disabledMemoryPreservesBatchPositionsAndLeavesSavedCorrectionsAvailable() = runBlocking {
+        val dao = FakeDao()
+        val repository = TranslationMemoryRepository(dao)
+        val service = TranslationMemoryService(repository, ForegroundAppResolver(ContextWrapper(null)))
+        val enabled = Settings(sourceLang = "en", targetLang = "ru", translationMemoryEnabled = true,
+            runtimeTranslationScopePackage = "reader")
+        val disabled = enabled.copy(translationMemoryEnabled = false)
+        val open = repository.remember("Open", "Open", "Открыть", "en", "ru", "reader", "Reader")
+        val save = repository.remember("Save", "Save", "Сохранить", "en", "ru", "", "")
+        val page = listOf("Save", " ", "missing", "12", "Open", "Save")
+
+        assertNull(service.recall("Open", disabled))
+        assertEquals(List(page.size) { null }, service.recallBatch(page, disabled))
+        assertTrue(service.recallBatch(emptyList(), disabled).isEmpty())
+        assertEquals(0L, dao.findById(open)?.hitCount)
+        assertEquals(0L, dao.findById(save)?.hitCount)
+
+        assertEquals(listOf("Сохранить", null, null, null, "Открыть", "Сохранить"),
+            service.recallBatch(page, enabled).map { it?.correctedTranslation })
+    }
+
     @Test
     fun scopeResolution_tableDriven_usesGlobalWithoutInventingApplicationIds() {
         data class Case(val packageName: String?, val label: String?, val expected: TranslationMemoryScope)

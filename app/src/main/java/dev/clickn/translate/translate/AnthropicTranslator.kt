@@ -207,7 +207,7 @@ class AnthropicTranslator @Inject constructor(
         )
         val translated = try {
             withContext(Dispatchers.IO) {
-                client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).execute().use { response ->
+                client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).executeForTranslation().use { response ->
                     if (!response.isSuccessful) {
                         val raw = response.body?.string().orEmpty()
                         if (
@@ -421,7 +421,7 @@ class AnthropicTranslator @Inject constructor(
         val resolvedRequest = resolveRequest(trimmed, settings)
         val cacheKey = cache.key(
             trimmed,
-            "anthropic:${settings.anthropicModel}",
+            remoteTranslationModelFingerprint("anthropic", settings.anthropicBaseUrl, settings.anthropicApiKey, settings.anthropicModel),
             settings.targetLang,
             resolvedRequest.cacheFingerprint,
         )
@@ -444,7 +444,7 @@ class AnthropicTranslator @Inject constructor(
             requestId, "ANTHROPIC", "translation", false, request,
         )
         val translated = withContext(Dispatchers.IO) {
-            client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).execute().use { response ->
+            client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).executeForTranslation().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     throw TranslationException("HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}")
@@ -467,7 +467,7 @@ class AnthropicTranslator @Inject constructor(
         val resolvedRequest = resolveRequest(trimmed, settings)
         val cacheKey = cache.key(
             trimmed,
-            "anthropic:${settings.anthropicModel}",
+            remoteTranslationModelFingerprint("anthropic", settings.anthropicBaseUrl, settings.anthropicApiKey, settings.anthropicModel),
             settings.targetLang,
             resolvedRequest.cacheFingerprint,
         )
@@ -494,7 +494,7 @@ class AnthropicTranslator @Inject constructor(
         )
         val response = client.withApiTimeout(resolvedRequest.timeoutSeconds)
             .newCall(request)
-            .execute()
+            .executeForTranslation()
         if (!response.isSuccessful) {
             val raw = response.body?.string().orEmpty()
             response.close()
@@ -569,7 +569,7 @@ class AnthropicTranslator @Inject constructor(
         val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
         val models = runCatching {
             withContext(Dispatchers.IO) {
-                timedClient.newCall(buildAnthropicModelsRequest(settings)).execute().use { response ->
+                timedClient.newCall(buildAnthropicModelsRequest(settings)).executeForTranslation().use { response ->
                     if (!response.isSuccessful) return@use emptyList()
                     parseAnthropicModelIds(response.body?.string().orEmpty(), json)
                 }
@@ -604,7 +604,7 @@ class AnthropicTranslator @Inject constructor(
         return runCatching {
             val startedAt = System.currentTimeMillis()
             withContext(Dispatchers.IO) {
-                timedClient.newCall(request).execute().use { response ->
+                timedClient.newCall(request).executeForTranslation().use { response ->
                     val raw = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@use TestResult(
@@ -666,7 +666,7 @@ class AnthropicTranslator @Inject constructor(
         )
         val raw = runCatching {
             withContext(Dispatchers.IO) {
-                client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request).execute().use { response ->
+                client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request).executeForTranslation().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         Timber.w("Anthropic translateWord HTTP %d: %s", response.code, body.take(200))

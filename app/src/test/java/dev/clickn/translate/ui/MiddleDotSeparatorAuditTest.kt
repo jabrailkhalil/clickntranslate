@@ -2,7 +2,6 @@
 package dev.clickn.translate.ui
 
 import java.io.File
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,12 +25,7 @@ class MiddleDotSeparatorAuditTest {
                 }
                 .toList()
 
-            if (case.name == "Kotlin and Java") {
-                assertEquals(case.name, 2, hits.size)
-                assertTrue(case.name, hits.all { "]·r" in it })
-            } else {
-                assertTrue("${case.name}: $hits", hits.isEmpty())
-            }
+            assertTrue("${case.name}: $hits", hits.isEmpty())
         }
     }
 

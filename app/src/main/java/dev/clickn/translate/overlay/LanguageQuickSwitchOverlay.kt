@@ -25,6 +25,8 @@ import dev.clickn.translate.R
 import dev.clickn.translate.data.BorderStyle
 import dev.clickn.translate.data.Language
 import dev.clickn.translate.data.Languages
+import dev.clickn.translate.data.RecentLanguageChoices
+import dev.clickn.translate.data.prioritizeLanguages
 import dev.clickn.translate.data.OverlayTheme
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.translationLanguageCodesConflict
@@ -35,38 +37,17 @@ internal enum class LanguageSlot {
 }
 
 internal object LanguageQuickSwitchOptions {
-    private val COMMON_CODES = listOf(
-        Languages.AUTO.code,
-        "ja",
-        "en",
-        "ko",
-        Languages.ZH_CN.code,
-        Languages.ZH_TW.code
-    )
-
     fun ordered(
         slot: LanguageSlot,
         pinned: List<String>,
         currentSource: String,
         currentTarget: String,
-        allLanguages: List<Language> = Languages.ALL
+        allLanguages: List<Language>,
+        recent: List<String> = emptyList()
     ): List<Language> {
         val allowed = allLanguages.filter { slot == LanguageSlot.SOURCE || it.code != Languages.AUTO.code }
-        val byCode = allowed.associateBy { it.code.lowercase() }
-        val out = mutableListOf<Language>()
-        val seen = mutableSetOf<String>()
-
-        fun addCode(code: String) {
-            val key = code.trim().lowercase()
-            if (key.isEmpty() || !seen.add(key)) return
-            byCode[key]?.let(out::add)
-        }
-
-        addCode(if (slot == LanguageSlot.SOURCE) currentSource else currentTarget)
-        pinned.forEach(::addCode)
-        COMMON_CODES.forEach(::addCode)
-        allowed.forEach { addCode(it.code) }
-        return out
+        val current = if (slot == LanguageSlot.SOURCE) currentSource else currentTarget
+        return prioritizeLanguages(allowed, listOf(current) + pinned + recent)
     }
 
     fun filtered(
@@ -77,14 +58,10 @@ internal object LanguageQuickSwitchOptions {
         currentSource: String,
         currentTarget: String
     ): List<Language> {
-        val ordered = ordered(slot, pinned, currentSource, currentTarget)
-        val q = query.trim()
-        if (q.isEmpty()) return ordered
-        val lower = q.lowercase()
-        return ordered.filter { lang ->
-            context.getString(lang.nameRes).contains(q, ignoreCase = true) ||
-                lang.code.lowercase().contains(lower)
-        }
+        val matches = Languages.search(context, query)
+        if (query.isNotBlank()) return matches.filter { slot == LanguageSlot.SOURCE || it != Languages.AUTO }
+        return ordered(slot, pinned, currentSource, currentTarget, matches,
+            RecentLanguageChoices.read(context, slot == LanguageSlot.SOURCE))
     }
 
     fun conflictsWithOtherSlot(
@@ -217,6 +194,7 @@ class LanguageQuickSwitchOverlay(context: Context) {
                         targetCode
                     }
                     if (!translationLanguageCodesConflict(nextSource, nextTarget)) {
+                        RecentLanguageChoices.record(context, selectedSlot == LanguageSlot.SOURCE, lang.code)
                         sourceCode = nextSource
                         targetCode = nextTarget
                         if (selectedSlot == LanguageSlot.SOURCE) {

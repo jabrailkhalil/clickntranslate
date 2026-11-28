@@ -1,154 +1,100 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import dev.clickn.translate.data.LoopTextRegionMode
-import kotlin.math.max
-import kotlin.math.min
 
-internal data class LoopTextRect(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int,
-) {
-    val width: Int get() = (right - left).coerceAtLeast(0)
-    val height: Int get() = (bottom - top).coerceAtLeast(0)
-    val isValid: Boolean get() = width > 0 && height > 0
+internal data class LoopTextRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val isValid get() = left < right && top < bottom
+    val width get() = dimension(left, right)
+    val height get() = dimension(top, bottom)
 
-    fun union(other: LoopTextRect): LoopTextRect = LoopTextRect(
-        left = min(left, other.left),
-        top = min(top, other.top),
-        right = max(right, other.right),
-        bottom = max(bottom, other.bottom),
-    )
+    fun union(other: LoopTextRect) = LoopTextRect(minOf(left, other.left), minOf(top, other.top),
+        maxOf(right, other.right), maxOf(bottom, other.bottom))
 }
 
-internal data class LoopTextRoiCandidate(
-    val text: String,
-    val rect: LoopTextRect,
-)
+private fun dimension(start: Int, end: Int) = (end.toLong() - start).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+private fun midpoint(start: Int, end: Int): Int = ((start.toLong() + end) / 2).toInt()
+
+internal data class LoopTextRoiCandidate(val text: String, val rect: LoopTextRect)
 
 internal object LoopTextRoiPolicy {
-    private const val MIN_PRIMARY_CHAR_COUNT = 4
-    private const val MIN_LOWER_BAND_CHAR_COUNT = 2
-    private const val LOWER_BAND_START_RATIO = 0.55f
-    private const val MIN_ROI_WIDTH_RATIO = 0.55f
-    private const val MIN_ROI_HEIGHT_RATIO = 0.20f
+    fun containsCenter(roi: LoopTextRect, candidate: LoopTextRect): Boolean =
+        midpoint(candidate.left, candidate.right) in roi.left until roi.right &&
+            midpoint(candidate.top, candidate.bottom) in roi.top until roi.bottom
 
-    fun select(
-        candidates: List<LoopTextRoiCandidate>,
-        imageWidth: Int,
-        imageHeight: Int,
-        mode: LoopTextRegionMode = LoopTextRegionMode.AUTO,
-    ): LoopTextRect? {
-        if (imageWidth <= 0 || imageHeight <= 0) return null
-        val valid = candidates.filter { candidate ->
-            candidate.rect.isValid && compactLength(candidate.text) >= MIN_LOWER_BAND_CHAR_COUNT
+    fun select(candidates: List<LoopTextRoiCandidate>, imageWidth: Int, imageHeight: Int,
+               mode: LoopTextRegionMode = LoopTextRegionMode.AUTO): LoopTextRect? {
+        if (imageWidth <= 0 || imageHeight <= 0 || candidates.isEmpty()) return null
+        val usable = BooleanArray(candidates.size)
+        val usePosition = mode != LoopTextRegionMode.ANYWHERE
+        var winner: LoopTextRect? = null
+        var bestScore = Long.MIN_VALUE
+        var bestBand = -1
+        for ((index, candidate) in candidates.withIndex()) {
+            val box = candidate.rect
+            if (!box.isValid) continue
+            var characters = 0
+            var lines = 0
+            var currentLineHasText = false
+            for (ch in candidate.text) {
+                if (ch == '\r' || ch == '\n') currentLineHasText = false
+                else if (!ch.isWhitespace()) {
+                    characters++
+                    if (!currentLineHasText) lines++
+                    currentLineHasText = true
+                }
+            }
+            if (characters < 2) continue
+            usable[index] = true
+            val y = midpoint(box.top, box.bottom)
+            val band = if (mode == LoopTextRegionMode.LOWER_SCREEN_FIRST && y >= imageHeight * .55f) 1 else 0
+            if (mode != LoopTextRegionMode.AUTO && band == 0 && characters < 4) continue
+            val textScore = characters * (if (usePosition) 100L else 10_000L) + lines * 1_000L + box.width
+            val score = textScore + if (usePosition) y * 5_000L / imageHeight else 0
+            if (band > bestBand || band == bestBand && score > bestScore) {
+                bestBand = band
+                bestScore = score
+                winner = box
+            }
         }
-        val lowerBand = valid.filter { candidate ->
-            centerY(candidate.rect) >= imageHeight * LOWER_BAND_START_RATIO
+        val primary = winner ?: return null
+        var left = primary.left
+        var top = primary.top
+        var right = primary.right
+        var bottom = primary.bottom
+        for ((index, candidate) in candidates.withIndex()) {
+            if (!usable[index]) continue
+            val rect = candidate.rect
+            val shared = minOf(primary.right, rect.right).toLong() - maxOf(primary.left, rect.left)
+            if (shared * 4 < minOf(primary.width, rect.width)) continue
+            val gap = maxOf(primary.top.toLong() - rect.bottom, rect.top.toLong() - primary.bottom, 0L)
+            if (gap > maxOf(primary.height, rect.height) * 2L) continue
+            left = minOf(left, rect.left)
+            top = minOf(top, rect.top)
+            right = maxOf(right, rect.right)
+            bottom = maxOf(bottom, rect.bottom)
         }
-        val anywhere = valid.filter { candidate ->
-            compactLength(candidate.text) >= MIN_PRIMARY_CHAR_COUNT
-        }
-        val primaryPool = when (mode) {
-            LoopTextRegionMode.AUTO -> valid
-            LoopTextRegionMode.LOWER_SCREEN_FIRST -> lowerBand.ifEmpty { anywhere }
-            LoopTextRegionMode.ANYWHERE -> anywhere
-        }
-        val primary = primaryPool.maxByOrNull { candidate ->
-            score(candidate, imageHeight, usePosition = mode != LoopTextRegionMode.ANYWHERE)
-        } ?: return null
-        val nearby = valid.filter { candidate ->
-            candidate === primary || belongsToDialogueGroup(primary.rect, candidate.rect)
-        }
-        val content = nearby.fold(primary.rect) { union, candidate -> union.union(candidate.rect) }
-
-        val horizontalPadding = max(imageWidth / 12, content.width / 4)
-        val topPadding = max(imageHeight / 10, content.height)
-        val bottomPadding = max(imageHeight / 8, content.height)
-        val expanded = LoopTextRect(
-            left = content.left - horizontalPadding,
-            top = content.top - topPadding,
-            right = content.right + horizontalPadding,
-            bottom = content.bottom + bottomPadding,
-        )
-        return ensureMinimumSize(expanded, imageWidth, imageHeight)
+        val height = bottom.toLong() - top
+        val padX = maxOf(imageWidth / 12L, (right.toLong() - left) / 4)
+        val upper = top - maxOf(imageHeight / 10L, height)
+        val lower = bottom + maxOf(imageHeight / 8L, height)
+        val x = axis(left - padX, right + padX, (imageWidth * .55f).toInt(), imageWidth)
+        val y = axis(upper, lower, (imageHeight * .2f).toInt(), imageHeight)
+        return LoopTextRect(x.first, y.first, x.second, y.second)
     }
 
-    fun containsCenter(roi: LoopTextRect, candidate: LoopTextRect): Boolean {
-        val centerX = (candidate.left + candidate.right) / 2
-        val centerY = centerY(candidate)
-        return centerX in roi.left until roi.right && centerY in roi.top until roi.bottom
-    }
-
-    private fun score(
-        candidate: LoopTextRoiCandidate,
-        imageHeight: Int,
-        usePosition: Boolean,
-    ): Long {
-        val compactChars = compactLength(candidate.text)
-        val lineCount = candidate.text.lineSequence().count { it.isNotBlank() }.coerceAtLeast(1)
-        return if (usePosition) {
-            val verticalPosition = centerY(candidate.rect).toLong() * 5_000L / imageHeight.coerceAtLeast(1)
-            compactChars.toLong() * 100L +
-                lineCount.toLong() * 1_000L +
-                candidate.rect.width.toLong() +
-                verticalPosition
-        } else {
-            compactChars.toLong() * 10_000L +
-                lineCount.toLong() * 1_000L +
-                candidate.rect.width.toLong()
-        }
-    }
-
-    private fun compactLength(text: String): Int = text.count { !it.isWhitespace() }
-
-    private fun centerY(rect: LoopTextRect): Int = (rect.top + rect.bottom) / 2
-
-    private fun belongsToDialogueGroup(primary: LoopTextRect, candidate: LoopTextRect): Boolean {
-        val overlap = (min(primary.right, candidate.right) - max(primary.left, candidate.left))
-            .coerceAtLeast(0)
-        val minWidth = min(primary.width, candidate.width).coerceAtLeast(1)
-        val horizontalOverlapRatio = overlap.toFloat() / minWidth
-        val verticalGap = when {
-            candidate.bottom < primary.top -> primary.top - candidate.bottom
-            candidate.top > primary.bottom -> candidate.top - primary.bottom
-            else -> 0
-        }
-        return horizontalOverlapRatio >= 0.25f &&
-            verticalGap <= max(primary.height, candidate.height) * 2
-    }
-
-    private fun ensureMinimumSize(
-        rect: LoopTextRect,
-        imageWidth: Int,
-        imageHeight: Int,
-    ): LoopTextRect {
-        val targetWidth = max(rect.width, (imageWidth * MIN_ROI_WIDTH_RATIO).toInt())
-            .coerceAtMost(imageWidth)
-        val targetHeight = max(rect.height, (imageHeight * MIN_ROI_HEIGHT_RATIO).toInt())
-            .coerceAtMost(imageHeight)
-        val centerX = (rect.left + rect.right) / 2
-        val centerY = (rect.top + rect.bottom) / 2
-        val left = (centerX - targetWidth / 2).coerceIn(0, imageWidth - targetWidth)
-        val top = (centerY - targetHeight / 2).coerceIn(0, imageHeight - targetHeight)
-        return LoopTextRect(left, top, left + targetWidth, top + targetHeight)
+    private fun axis(start: Long, end: Long, minimum: Int, extent: Int): Pair<Int, Int> {
+        val length = (end - start).coerceIn(minimum.toLong(), extent.toLong())
+        val origin = ((start + end) / 2 - length / 2).coerceIn(0, extent - length)
+        return origin.toInt() to (origin + length).toInt()
     }
 }
 
 internal object LoopRoiCoordinatePolicy {
-    fun mapFromRoi(
-        block: LoopTextRect,
-        roi: LoopTextRect,
-        upscale2x: Boolean,
-    ): LoopTextRect {
-        val scale = if (upscale2x) 2 else 1
-        return LoopTextRect(
-            left = roi.left + block.left / scale,
-            top = roi.top + block.top / scale,
-            right = roi.left + block.right / scale,
-            bottom = roi.top + block.bottom / scale,
-        )
+    fun mapFromRoi(block: LoopTextRect, roi: LoopTextRect, upscale2x: Boolean): LoopTextRect {
+        val divisor = if (upscale2x) 2 else 1
+        fun screen(origin: Int, offset: Int) = (origin.toLong() + offset / divisor)
+            .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+        return LoopTextRect(screen(roi.left, block.left), screen(roi.top, block.top),
+            screen(roi.left, block.right), screen(roi.top, block.bottom))
     }
 }

@@ -1,55 +1,43 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.util
 
 import timber.log.Timber
 
 internal object VerticalDiagnosticLog {
-    const val TAG: String = "VerticalDiag"
-    private const val MAX_CHUNK_CHARS: Int = 3000
+    const val TAG = "VerticalDiag"
 
     fun i(message: String) {
         val parts = chunks(message)
-        parts.forEachIndexed { index, chunk ->
-            if (parts.size == 1) {
-                Timber.tag(TAG).i("%s", chunk)
-            } else {
-                Timber.tag(TAG).i("[%d/%d] %s", index + 1, parts.size, chunk)
+        for ((index, text) in parts.withIndex()) {
+            val logger = Timber.tag(TAG)
+            if (parts.size > 1) logger.i("[%d/%d] %s", index + 1, parts.size, text) else logger.i("%s", text)
+        }
+    }
+
+    fun w(t: Throwable, message: String) = warn(message, t)
+
+    fun w(message: String) = warn(message, null)
+
+    private fun warn(message: String, error: Throwable?) {
+        for ((index, text) in chunks(message).withIndex()) {
+            if (index == 0 && error != null) Timber.tag(TAG).w(error, "%s", text)
+            else Timber.tag(TAG).w("%s", text)
+        }
+    }
+
+    fun text(value: String?): String {
+        if (value == null) return ""
+        if ('\n' !in value && '\r' !in value) return value
+        return buildString(value.length) {
+            for (c in value) when (c) {
+                '\r' -> append("\\r")
+                '\n' -> append("\\n")
+                else -> append(c)
             }
         }
     }
 
-    fun w(t: Throwable, message: String) {
-        chunks(message).forEachIndexed { index, chunk ->
-            if (index == 0) {
-                Timber.tag(TAG).w(t, "%s", chunk)
-            } else {
-                Timber.tag(TAG).w("%s", chunk)
-            }
-        }
-    }
-
-    fun w(message: String) {
-        chunks(message).forEach { chunk -> Timber.tag(TAG).w("%s", chunk) }
-    }
-
-    fun text(value: String?): String =
-        value.orEmpty()
-            .replace("\r", "\\r")
-            .replace("\n", "\\n")
-
-    internal fun chunks(
-        message: String,
-        maxChunkChars: Int = MAX_CHUNK_CHARS
-    ): List<String> {
+    internal fun chunks(message: String, maxChunkChars: Int = 3000): List<String> {
         require(maxChunkChars > 0) { "maxChunkChars must be positive" }
-        if (message.length <= maxChunkChars) return listOf(message)
-        val out = mutableListOf<String>()
-        var start = 0
-        while (start < message.length) {
-            val end = (start + maxChunkChars).coerceAtMost(message.length)
-            out += message.substring(start, end)
-            start = end
-        }
-        return out
+        return if (message.length <= maxChunkChars) listOf(message) else message.chunked(maxChunkChars)
     }
 }

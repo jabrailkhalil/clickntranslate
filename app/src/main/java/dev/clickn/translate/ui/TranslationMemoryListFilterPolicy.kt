@@ -1,37 +1,38 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import dev.clickn.translate.translate.TranslationMemoryEntity
-import java.text.Normalizer
 import java.util.Locale
 
-internal object TranslationMemoryListFilterPolicy {
-    fun filter(
-        entries: List<TranslationMemoryEntity>,
-        query: String,
-    ): List<TranslationMemoryEntity> {
-        val tokens = normalized(query)
-            .split(Regex("\\s+"))
-            .filter(String::isNotEmpty)
-        if (tokens.isEmpty()) return entries
+/** A search word can match any displayed field; different words may match different fields. */
+internal class LibrarySearch(query: String) {
+    private val words = wordPattern.findAll(query.trim().lowercase(Locale.ROOT))
+        .map { it.value }.toList()
+    val isEmpty get() = words.isEmpty()
 
-        return entries.filter { entry ->
-            val searchable = normalized(
-                listOf(
-                    entry.observedSource,
-                    entry.correctedSource,
-                    entry.correctedTranslation,
-                    entry.appLabel,
-                    entry.scopePackage,
-                    entry.sourceLang,
-                    entry.targetLang,
-                ).joinToString("\n")
-            )
-            tokens.all(searchable::contains)
+    fun matches(vararg fields: String): Boolean {
+        if (words.size == 1) {
+            val word = words[0]
+            return fields.any { word in it.lowercase(Locale.ROOT) }
         }
+        val searchable = fields.map { it.lowercase(Locale.ROOT) }
+        return words.all { word -> searchable.any { word in it } }
     }
 
-    private fun normalized(value: String): String = Normalizer
-        .normalize(value.trim(), Normalizer.Form.NFC)
-        .lowercase(Locale.ROOT)
+    private companion object {
+        val wordPattern = Regex("\\S+")
+    }
+}
+
+internal object TranslationMemoryListFilterPolicy {
+    fun filter(entries: List<TranslationMemoryEntity>, query: String): List<TranslationMemoryEntity> {
+        val search = LibrarySearch(query)
+        if (search.isEmpty) return entries
+
+        return entries.filter { row ->
+            search.matches(
+                row.observedSource, row.correctedSource, row.correctedTranslation,
+                row.appLabel, row.scopePackage, row.sourceLang, row.targetLang,
+            )
+        }
+    }
 }

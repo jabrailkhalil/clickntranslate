@@ -1,22 +1,13 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
+import dev.clickn.translate.ocr.MangaBubbleDetectionPostprocessor.Detection
+import dev.clickn.translate.ocr.MangaBubbleDetectionPostprocessor.Kind
 
-/**
- * Matches RT-DETR text evidence to DBNet members and final OCR groups.
- *
- * TEXT_FREE is kept as a standalone OCR region when it has no competing bubble-text evidence and
- * is not plausibly inside a detected bubble. TEXT_BUBBLE evidence is assigned to one OCR group so
- * a slight overlap cannot expand multiple neighboring recognition crops.
- */
 internal object MangaTextEvidenceMatcher {
-    enum class MemberAction {
-        KEEP,
-        KEEP_KIND_CONFLICT,
-        KEEP_AMBIGUOUS_INSIDE_BUBBLE,
-        KEEP_FREE_TEXT,
-    }
+    internal const val MIN_BOUNDS_COVERAGE: Float = 0.35f
+
+    enum class MemberAction { KEEP, KEEP_KIND_CONFLICT, KEEP_AMBIGUOUS_INSIDE_BUBBLE, KEEP_FREE_TEXT }
 
     data class MemberDecision(
         val memberIndex: Int,
@@ -35,167 +26,96 @@ internal object MangaTextEvidenceMatcher {
 
     fun classifyMembers(
         memberBounds: List<IntRect>,
-        bubbleDetections: List<MangaBubbleDetectionPostprocessor.Detection>,
-        textDetections: List<MangaBubbleDetectionPostprocessor.Detection>,
+        bubbleDetections: List<Detection>,
+        textDetections: List<Detection>,
         modelByMember: List<Int?>,
     ): List<MemberDecision> {
         require(memberBounds.size == modelByMember.size)
-        return memberBounds.mapIndexed { memberIndex, member ->
-            val textBubbleIndices = supportingDetectionIndices(
-                bounds = member,
-                detections = textDetections,
-                kind = MangaBubbleDetectionPostprocessor.Kind.TEXT_BUBBLE,
-            )
-            val textFreeIndices = supportingDetectionIndices(
-                bounds = member,
-                detections = textDetections,
-                kind = MangaBubbleDetectionPostprocessor.Kind.TEXT_FREE,
-            )
-            val insideBubble =
-                modelByMember[memberIndex]?.let(bubbleDetections.indices::contains) == true ||
-                    bubbleDetections.any { detection ->
-                        detection.kind == MangaBubbleDetectionPostprocessor.Kind.BUBBLE &&
-                            supportsEitherDirection(member, detection)
-                    }
+        return memberBounds.mapIndexed { index, bounds ->
+            var speech: MutableList<Int>? = null
+            var free: MutableList<Int>? = null
+            for ((detectionIndex, box) in textDetections.withIndex()) {
+                if (box.kind == Kind.BUBBLE || !overlapsEither(bounds, box)) continue
+                if (box.kind == Kind.TEXT_BUBBLE) {
+                    if (speech == null) speech = ArrayList()
+                    speech.add(detectionIndex)
+                } else {
+                    if (free == null) free = ArrayList()
+                    free.add(detectionIndex)
+                }
+            }
+            val model = modelByMember[index]
             val action = when {
-                textFreeIndices.isEmpty() -> MemberAction.KEEP
-                textBubbleIndices.isNotEmpty() -> MemberAction.KEEP_KIND_CONFLICT
-                insideBubble -> MemberAction.KEEP_AMBIGUOUS_INSIDE_BUBBLE
+                free == null -> MemberAction.KEEP
+                speech != null -> MemberAction.KEEP_KIND_CONFLICT
+                model != null && model in bubbleDetections.indices -> MemberAction.KEEP_AMBIGUOUS_INSIDE_BUBBLE
+                bubbleDetections.any { it.kind == Kind.BUBBLE && overlapsEither(bounds, it) } ->
+                    MemberAction.KEEP_AMBIGUOUS_INSIDE_BUBBLE
                 else -> MemberAction.KEEP_FREE_TEXT
             }
-            MemberDecision(
-                memberIndex = memberIndex,
-                action = action,
-                textBubbleDetectionIndices = textBubbleIndices,
-                textFreeDetectionIndices = textFreeIndices,
-            )
+            MemberDecision(index, action, speech.orEmpty(), free.orEmpty())
         }
     }
 
     fun assignTextBubbleDetections(
         entries: List<MangaOcrBubbleGroupingPolicy.Entry>,
-        textDetections: List<MangaBubbleDetectionPostprocessor.Detection>,
-    ): List<EntryAssignment> = textDetections.mapIndexedNotNull { detectionIndex, detection ->
-        if (detection.kind != MangaBubbleDetectionPostprocessor.Kind.TEXT_BUBBLE) {
-            return@mapIndexedNotNull null
-        }
-        entries.mapIndexedNotNull { entryIndex, entry ->
-            if (entry.guidedSource != BubbleModelRegrouper.Source.MODEL) {
-                return@mapIndexedNotNull null
+        textDetections: List<Detection>,
+    ): List<EntryAssignment> {
+        val assignments = ArrayList<EntryAssignment>()
+        for ((index, detection) in textDetections.withIndex()) {
+            if (detection.kind != Kind.TEXT_BUBBLE) continue
+            val area = detection.area()
+            var best: EntryAssignment? = null
+            for ((entryIndex, entry) in entries.withIndex()) {
+                if (entry.guidedSource != BubbleModelRegrouper.Source.MODEL) continue
+                val bounds = entry.bubble.contentRect
+                val overlap = overlapArea(bounds, detection)
+                val detectionCoverage = overlap / area
+                val entryCoverage = overlap / bounds.area()
+                if (!(detectionCoverage >= MIN_BOUNDS_COVERAGE || entryCoverage >= MIN_BOUNDS_COVERAGE ||
+                        centerInDetection(bounds, detection) || centerInBounds(bounds, detection))) continue
+                val unionWidth = maxOf(bounds.right.toFloat(), detection.right) - minOf(bounds.left.toFloat(), detection.left)
+                val unionHeight = maxOf(bounds.bottom.toFloat(), detection.bottom) - minOf(bounds.top.toFloat(), detection.top)
+                val expansion = unionWidth.toDouble() * unionHeight - bounds.width.toDouble() * bounds.height
+                if (best == null || detectionCoverage > best.detectionCoverage ||
+                    detectionCoverage == best.detectionCoverage && (entryCoverage > best.entryCoverage ||
+                        entryCoverage == best.entryCoverage && expansion < best.expansionArea)) {
+                    best = EntryAssignment(index, entryIndex, detectionCoverage, entryCoverage, expansion)
+                }
             }
-            matchScore(entry.bubble.contentRect, detection)?.let { score ->
-                EntryAssignment(
-                    detectionIndex = detectionIndex,
-                    entryIndex = entryIndex,
-                    detectionCoverage = score.detectionCoverage,
-                    entryCoverage = score.entryCoverage,
-                    expansionArea = score.expansionArea,
-                )
-            }
-        }.sortedWith(
-            compareByDescending<EntryAssignment>(EntryAssignment::detectionCoverage)
-                .thenByDescending(EntryAssignment::entryCoverage)
-                .thenBy(EntryAssignment::expansionArea)
-                .thenBy(EntryAssignment::entryIndex),
-        ).firstOrNull()
-    }
-
-    fun supports(
-        bounds: IntRect,
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-    ): Boolean {
-        val centerX = (bounds.left + bounds.right) / 2f
-        val centerY = (bounds.top + bounds.bottom) / 2f
-        val centerInside =
-            centerX >= detection.left && centerX < detection.right &&
-                centerY >= detection.top && centerY < detection.bottom
-        return centerInside || entryCoverage(bounds, detection) >= MIN_BOUNDS_COVERAGE
-    }
-
-    private fun supportingDetectionIndices(
-        bounds: IntRect,
-        detections: List<MangaBubbleDetectionPostprocessor.Detection>,
-        kind: MangaBubbleDetectionPostprocessor.Kind,
-    ): List<Int> = detections.mapIndexedNotNull { index, detection ->
-        index.takeIf {
-            detection.kind == kind && supportsEitherDirection(bounds, detection)
+            if (best != null) assignments.add(best)
         }
+        return assignments
     }
 
-    private fun supportsEitherDirection(
-        bounds: IntRect,
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-    ): Boolean =
-        supports(bounds, detection) ||
-            detectionCenterInside(detection, bounds) ||
-            detectionCoverage(bounds, detection) >= MIN_BOUNDS_COVERAGE
+    fun supports(bounds: IntRect, detection: Detection): Boolean =
+        centerInDetection(bounds, detection) || overlapArea(bounds, detection) / bounds.area() >= MIN_BOUNDS_COVERAGE
 
-    private fun matchScore(
-        bounds: IntRect,
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-    ): MatchScore? {
-        if (!supportsEitherDirection(bounds, detection)) return null
-        return MatchScore(
-            detectionCoverage = detectionCoverage(bounds, detection),
-            entryCoverage = entryCoverage(bounds, detection),
-            expansionArea = expansionArea(bounds, detection),
-        )
+    private fun overlapsEither(bounds: IntRect, detection: Detection): Boolean {
+        if (centerInBounds(bounds, detection) || centerInDetection(bounds, detection)) return true
+        val overlap = overlapArea(bounds, detection)
+        return overlap / bounds.area() >= MIN_BOUNDS_COVERAGE || overlap / detection.area() >= MIN_BOUNDS_COVERAGE
     }
 
-    private fun detectionCenterInside(
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-        bounds: IntRect,
-    ): Boolean {
-        val centerX = (detection.left + detection.right) / 2f
-        val centerY = (detection.top + detection.bottom) / 2f
-        return centerX >= bounds.left && centerX < bounds.right &&
-            centerY >= bounds.top && centerY < bounds.bottom
+    private fun IntRect.area(): Float = (width.toFloat() * height).coerceAtLeast(1f)
+
+    private fun Detection.area(): Float = ((right - left) * (bottom - top)).coerceAtLeast(1f)
+
+    private fun centerInDetection(bounds: IntRect, detection: Detection): Boolean {
+        val x = (bounds.left + bounds.right) * 0.5f
+        val y = (bounds.top + bounds.bottom) * 0.5f
+        return x >= detection.left && x < detection.right && y >= detection.top && y < detection.bottom
     }
 
-    private fun entryCoverage(
-        bounds: IntRect,
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-    ): Float = intersectionArea(bounds, detection) /
-        (bounds.width.toFloat() * bounds.height).coerceAtLeast(1f)
+    private fun centerInBounds(bounds: IntRect, detection: Detection): Boolean {
+        val x = (detection.left + detection.right) * 0.5f
+        val y = (detection.top + detection.bottom) * 0.5f
+        return x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom
+    }
 
-    private fun detectionCoverage(
-        bounds: IntRect,
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-    ): Float = intersectionArea(bounds, detection) /
-        ((detection.right - detection.left) * (detection.bottom - detection.top)).coerceAtLeast(1f)
-
-    private fun intersectionArea(
-        bounds: IntRect,
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-    ): Float {
-        val width =
-            (minOf(bounds.right.toFloat(), detection.right) -
-                maxOf(bounds.left.toFloat(), detection.left)).coerceAtLeast(0f)
-        val height =
-            (minOf(bounds.bottom.toFloat(), detection.bottom) -
-                maxOf(bounds.top.toFloat(), detection.top)).coerceAtLeast(0f)
+    private fun overlapArea(bounds: IntRect, detection: Detection): Float {
+        val width = (minOf(bounds.right.toFloat(), detection.right) - maxOf(bounds.left.toFloat(), detection.left)).coerceAtLeast(0f)
+        val height = (minOf(bounds.bottom.toFloat(), detection.bottom) - maxOf(bounds.top.toFloat(), detection.top)).coerceAtLeast(0f)
         return width * height
     }
-
-    private fun expansionArea(
-        bounds: IntRect,
-        detection: MangaBubbleDetectionPostprocessor.Detection,
-    ): Double {
-        val unionWidth =
-            maxOf(bounds.right.toFloat(), detection.right) -
-                minOf(bounds.left.toFloat(), detection.left)
-        val unionHeight =
-            maxOf(bounds.bottom.toFloat(), detection.bottom) -
-                minOf(bounds.top.toFloat(), detection.top)
-        val boundsArea = bounds.width.toDouble() * bounds.height
-        return (unionWidth.toDouble() * unionHeight - boundsArea).coerceAtLeast(0.0)
-    }
-
-    private data class MatchScore(
-        val detectionCoverage: Float,
-        val entryCoverage: Float,
-        val expansionArea: Double,
-    )
-
-    internal const val MIN_BOUNDS_COVERAGE: Float = 0.35f
 }

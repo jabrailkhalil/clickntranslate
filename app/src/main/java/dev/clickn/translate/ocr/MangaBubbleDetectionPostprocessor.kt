@@ -1,18 +1,19 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 internal object MangaBubbleDetectionPostprocessor {
-    enum class Kind(
-        val modelLabel: Long,
-    ) {
-        BUBBLE(0L),
-        TEXT_BUBBLE(1L),
-        TEXT_FREE(2L),
-        ;
+    const val DEFAULT_CONFIDENCE_THRESHOLD = 0.30f
+    const val DEFAULT_DUPLICATE_IOU_THRESHOLD = 0.90f
+    internal const val MIN_BOX_SIDE_PX = 4f
+
+    enum class Kind(val modelLabel: Long) {
+        BUBBLE(0), TEXT_BUBBLE(1), TEXT_FREE(2);
 
         companion object {
-            fun fromModelLabel(label: Long): Kind? = entries.firstOrNull {
-                it.modelLabel == label
+            fun fromModelLabel(label: Long): Kind? = when (label) {
+                0L -> BUBBLE
+                1L -> TEXT_BUBBLE
+                2L -> TEXT_FREE
+                else -> null
             }
         }
     }
@@ -27,102 +28,62 @@ internal object MangaBubbleDetectionPostprocessor {
     )
 
     fun process(
-        imageWidth: Int,
-        imageHeight: Int,
-        labels: LongArray,
-        boxes: Array<FloatArray>,
-        scores: FloatArray,
+        imageWidth: Int, imageHeight: Int, labels: LongArray, boxes: Array<FloatArray>, scores: FloatArray,
         confidenceThreshold: Float = DEFAULT_CONFIDENCE_THRESHOLD,
         duplicateIouThreshold: Float = DEFAULT_DUPLICATE_IOU_THRESHOLD,
-    ): List<Detection> = processAll(
-        imageWidth = imageWidth,
-        imageHeight = imageHeight,
-        labels = labels,
-        boxes = boxes,
-        scores = scores,
-        confidenceThreshold = confidenceThreshold,
-        duplicateIouThreshold = duplicateIouThreshold,
-    ).filter { detection -> detection.kind == Kind.BUBBLE }
+    ): List<Detection> = select(imageWidth, imageHeight, labels, boxes, scores, confidenceThreshold, duplicateIouThreshold, true)
 
     fun processAll(
-        imageWidth: Int,
-        imageHeight: Int,
-        labels: LongArray,
-        boxes: Array<FloatArray>,
-        scores: FloatArray,
+        imageWidth: Int, imageHeight: Int, labels: LongArray, boxes: Array<FloatArray>, scores: FloatArray,
         confidenceThreshold: Float = DEFAULT_CONFIDENCE_THRESHOLD,
         duplicateIouThreshold: Float = DEFAULT_DUPLICATE_IOU_THRESHOLD,
-    ): List<Detection> {
-        require(imageWidth > 0 && imageHeight > 0)
-        require(confidenceThreshold in 0f..1f)
-        require(duplicateIouThreshold > 0f && duplicateIouThreshold <= 1f)
-        val count = minOf(labels.size, boxes.size, scores.size)
-        val sorted = buildList {
-            for (index in 0 until count) {
-                val kind = Kind.fromModelLabel(labels[index]) ?: continue
-                val confidence = scores[index]
-                val box = boxes[index]
-                if (!confidence.isFinite() || confidence < confidenceThreshold || box.size < 4) {
-                    continue
-                }
-                val left = box[0].coerceIn(0f, imageWidth.toFloat())
-                val top = box[1].coerceIn(0f, imageHeight.toFloat())
-                val right = box[2].coerceIn(0f, imageWidth.toFloat())
-                val bottom = box[3].coerceIn(0f, imageHeight.toFloat())
-                if (
-                    !left.isFinite() ||
-                    !top.isFinite() ||
-                    !right.isFinite() ||
-                    !bottom.isFinite() ||
-                    right - left < MIN_BOX_SIDE_PX ||
-                    bottom - top < MIN_BOX_SIDE_PX
-                ) {
-                    continue
-                }
-                add(
-                    Detection(
-                        confidence = confidence,
-                        left = left,
-                        top = top,
-                        right = right,
-                        bottom = bottom,
-                        kind = kind,
-                    )
-                )
-            }
-        }.sortedByDescending(Detection::confidence)
-        return collapseNearDuplicates(sorted, duplicateIouThreshold)
-    }
+    ): List<Detection> = select(imageWidth, imageHeight, labels, boxes, scores, confidenceThreshold, duplicateIouThreshold, false)
 
-    private fun collapseNearDuplicates(
-        detections: List<Detection>,
-        duplicateIouThreshold: Float,
-    ): List<Detection> = buildList {
-        detections.forEach { candidate ->
-            if (
-                none { kept ->
-                    candidate.kind == kept.kind &&
-                        intersectionOverUnion(candidate, kept) >= duplicateIouThreshold
-                }
-            ) {
-                add(candidate)
+    private fun select(
+        width: Int, height: Int, labels: LongArray, boxes: Array<FloatArray>, scores: FloatArray,
+        minScore: Float, maxIou: Float, bubblesOnly: Boolean,
+    ): List<Detection> {
+        require(width > 0 && height > 0 && minScore in 0f..1f && maxIou > 0f && maxIou <= 1f)
+        val candidates = ArrayList<Detection>()
+        for (index in 0 until minOf(labels.size, scores.size, boxes.size)) {
+            val score = scores[index]
+            if (!score.isFinite() || score < minScore) continue
+            val kind = Kind.fromModelLabel(labels[index]) ?: continue
+            if (bubblesOnly && kind != Kind.BUBBLE) continue
+            val box = boxes[index]
+            if (box.size < 4) continue
+            val left = box[0].coerceIn(0f, width.toFloat())
+            val top = box[1].coerceIn(0f, height.toFloat())
+            val right = box[2].coerceIn(0f, width.toFloat())
+            val bottom = box[3].coerceIn(0f, height.toFloat())
+            if (right - left >= MIN_BOX_SIDE_PX && bottom - top >= MIN_BOX_SIDE_PX) {
+                candidates.add(Detection(score, left, top, right, bottom, kind))
             }
         }
+
+        candidates.sortByDescending { it.confidence }
+        var accepted = 0
+        for (candidate in candidates) {
+            var duplicate = false
+            for (i in 0 until accepted) {
+                val prior = candidates[i]
+                if (candidate.kind == prior.kind && intersectionOverUnion(candidate, prior) >= maxIou) {
+                    duplicate = true
+                    break
+                }
+            }
+            if (!duplicate) candidates[accepted++] = candidate
+        }
+        if (accepted < candidates.size) candidates.subList(accepted, candidates.size).clear()
+        return candidates
     }
 
-    private fun intersectionOverUnion(first: Detection, second: Detection): Float {
-        val intersectionWidth =
-            (minOf(first.right, second.right) - maxOf(first.left, second.left)).coerceAtLeast(0f)
-        val intersectionHeight =
-            (minOf(first.bottom, second.bottom) - maxOf(first.top, second.top)).coerceAtLeast(0f)
-        val intersectionArea = intersectionWidth * intersectionHeight
-        val firstArea = (first.right - first.left) * (first.bottom - first.top)
-        val secondArea = (second.right - second.left) * (second.bottom - second.top)
-        val unionArea = firstArea + secondArea - intersectionArea
-        return if (unionArea > 0f) intersectionArea / unionArea else 0f
+    private fun intersectionOverUnion(a: Detection, b: Detection): Float {
+        val width = minOf(a.right, b.right) - maxOf(a.left, b.left)
+        val height = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        if (width <= 0f || height <= 0f) return 0f
+        val intersection = width * height
+        val total = (a.right - a.left) * (a.bottom - a.top) + (b.right - b.left) * (b.bottom - b.top)
+        return intersection / (total - intersection)
     }
-
-    const val DEFAULT_CONFIDENCE_THRESHOLD: Float = 0.30f
-    const val DEFAULT_DUPLICATE_IOU_THRESHOLD: Float = 0.90f
-    internal const val MIN_BOX_SIDE_PX: Float = 4f
 }

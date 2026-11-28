@@ -15,7 +15,7 @@ import dev.clickn.translate.R
 
 @Composable
 internal fun SetupLanguageChoices(selectedTag: String, onSelected: (String) -> Unit) {
-    val choices = listOf("" to stringResource(R.string.mobile_follow_system)) + interfaceLanguages
+    val choices = interfaceLanguageOptions()
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         choices.forEach { (tag, label) ->
             val tagId = tag.ifBlank { "system" }

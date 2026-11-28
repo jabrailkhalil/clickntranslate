@@ -1,20 +1,20 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
-/** Request-scoped prompt data. It is deliberately excluded from persisted settings. */
+/** The source text carried here belongs to a single translation request. */
 data class RuntimeTranslationPromptContext(
     val currentApplication: String? = null,
     val glossary: List<RuntimeGlossaryTerm> = emptyList(),
     val currentPage: List<String> = emptyList(),
     val previousFrame: List<RuntimeDialogueTurn> = emptyList(),
-)
+) {
+    override fun toString() = "PromptContext(application=${currentApplication != null}, terms=${glossary.size}, " +
+        "lines=${currentPage.size}, previousTurns=${previousFrame.size})"
+}
 
-data class RuntimeGlossaryTerm(
-    val source: String,
-    val target: String,
-)
+data class RuntimeGlossaryTerm(val source: String, val target: String) {
+    override fun toString() = "RuntimeGlossaryTerm(<redacted>)"
+}
 
-data class RuntimeDialogueTurn(
-    val source: String,
-    val translation: String? = null,
-)
+data class RuntimeDialogueTurn(val source: String, val translation: String? = null) {
+    override fun toString() = "RuntimeDialogueTurn(translated=${translation != null})"
+}

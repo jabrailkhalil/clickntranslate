@@ -3,7 +3,13 @@ package dev.clickn.translate.capture
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.View
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.clickn.translate.ui.MainActivity
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -23,6 +29,59 @@ import org.junit.runner.RunWith
 /** Controlled processes and real Android Bitmap decoding; no device permissions or Shizuku service. */
 @RunWith(AndroidJUnit4::class)
 class ShizukuScreenshotterIntegrationTest {
+    @Test fun decodesTheSystemScreencapOfAnOwnedSurface() {
+        val marker = Color.rgb(39, 125, 206)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContentView(View(activity).apply { setBackgroundColor(marker) })
+            }
+            instrumentation.waitForIdleSync()
+            val deadline = SystemClock.elapsedRealtime() + 5_000
+            do {
+                val fd = instrumentation.uiAutomation.executeShellCommand("screencap")
+                val raw = ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
+                val bitmap = requireNotNull(ShizukuRawScreencapDecoder.decode(raw))
+                val center = try {
+                    bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+                } finally {
+                    bitmap.recycle()
+                }
+                if (center == marker) return@use
+                SystemClock.sleep(100) // Wait for the owned view to reach the compositor.
+            } while (SystemClock.elapsedRealtime() < deadline)
+            fail("System screencap did not reproduce the test surface colour")
+        }
+    }
+
+    @Test fun packedRgbFormatsKeepTheirColoursAcrossOddRowsAndStripBoundaries() {
+        val colors = intArrayOf(Color.RED, Color.GREEN, Color.BLUE)
+        val width = 3
+        val height = 35
+        for ((format, bytesPerPixel) in listOf(PixelFormat.RGB_565 to 2, PixelFormat.RGB_888 to 3, PixelFormat.RGBX_8888 to 4)) {
+            val frame = ByteBuffer.allocate(16 + width * height * bytesPerPixel).order(ByteOrder.LITTLE_ENDIAN)
+            frame.putInt(width).putInt(height).putInt(format).putInt(0)
+            for (y in 0 until height) for (x in 0 until width) {
+                val index = (x + y) % 3
+                val color = colors[index]
+                if (format == PixelFormat.RGB_565) {
+                    frame.putShort(intArrayOf(0xf800, 0x07e0, 0x001f)[index].toShort())
+                } else {
+                    frame.put(Color.red(color).toByte()).put(Color.green(color).toByte()).put(Color.blue(color).toByte())
+                    if (format == PixelFormat.RGBX_8888) frame.put(0) // Padding is not alpha.
+                }
+            }
+            val bitmap = requireNotNull(ShizukuRawScreencapDecoder.decode(frame.array()))
+            try {
+                for (y in 0 until height) for (x in 0 until width) {
+                    assertEquals("format=$format pixel=($x,$y)", colors[(x + y) % 3], bitmap.getPixel(x, y))
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
     @Test fun currentAndLegacyRawHeadersDecodeWithoutPngFallback() = runBlocking {
         for (headerBytes in listOf(12, 16)) {
             val frame = ByteBuffer.allocate(headerBytes + 8).order(ByteOrder.LITTLE_ENDIAN).apply {

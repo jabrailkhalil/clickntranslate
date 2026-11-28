@@ -97,6 +97,17 @@ class GalleryTransientFilesIntegrationTest {
                 assertEquals(64, generated.width)
                 assertEquals(48, generated.height)
                 generated.recycle()
+
+                val other = Files.createDirectory(owned.base.resolve("separate-task"))
+                val protectedPreview = other.resolve("keep.jpg").also { Files.write(it, before) }
+                Files.createSymbolicLink(directory.resolve("linked-directory"), other)
+                store.deleteTask("../separate-task")
+                store.deleteTask("..")
+                assertTrue(Files.exists(jpg, NOFOLLOW_LINKS))
+                store.deleteTask(taskId)
+                store.deleteTask(taskId)
+                assertFalse(Files.exists(directory, NOFOLLOW_LINKS))
+                assertArrayEquals(before, Files.readAllBytes(protectedPreview))
             } finally {
                 source.recycle()
                 database.close()

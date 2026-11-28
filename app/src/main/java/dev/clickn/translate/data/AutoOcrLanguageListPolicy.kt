@@ -1,39 +1,42 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
-/** Configurable rows are a UI preference, not a restriction on the OCR engines' language support. */
 object AutoOcrLanguageListPolicy {
-    private val defaults = setOf("zh", "ja", "en", "ko")
+    private val defaults = setOf("en", "zh", "ja", "ko")
+    private val catalogKeys by lazy { Languages.ALL.mapTo(HashSet()) { AutoOcrSettings.languageKey(it.code) } }
 
-    private fun catalog(languages: List<Language>): List<Language> = languages
-        .filterNot { AutoOcrSettings.languageKey(it.code) == "auto" }
-        .distinctBy { AutoOcrSettings.languageKey(it.code) }
+    fun isDefault(code: String) = AutoOcrSettings.languageKey(code) in defaults
 
-    fun isDefault(code: String): Boolean = AutoOcrSettings.languageKey(code) in defaults
-
-    fun visible(settings: AutoOcrSettings, languages: List<Language> = Languages.ALL): List<Language> {
-        val normalized = settings.normalized()
-        val selected = defaults + normalized.additionalLanguages
-        return catalog(languages).filter { AutoOcrSettings.languageKey(it.code) in selected }
+    private fun rows(settings: AutoOcrSettings, catalog: List<Language>, selected: Boolean): List<Language> {
+        val configured = settings.additionalLanguages.mapTo(defaults.toMutableSet(), AutoOcrSettings::languageKey)
+        val seen = HashSet<String>()
+        return catalog.filter { language ->
+            val key = AutoOcrSettings.languageKey(language.code)
+            key.isNotEmpty() && key != "auto" && key != "und" &&
+                (key in configured) == selected && seen.add(key)
+        }
     }
 
-    fun addable(settings: AutoOcrSettings, languages: List<Language> = Languages.ALL): List<Language> {
-        val selected = visible(settings, languages).mapTo(mutableSetOf()) { AutoOcrSettings.languageKey(it.code) }
-        return catalog(languages).filterNot { AutoOcrSettings.languageKey(it.code) in selected }
-    }
+    fun visible(settings: AutoOcrSettings, languages: List<Language> = Languages.ALL): List<Language> =
+        rows(settings, languages, selected = true)
+
+    fun addable(settings: AutoOcrSettings, languages: List<Language> = Languages.ALL): List<Language> =
+        rows(settings, languages, selected = false)
 
     fun add(settings: AutoOcrSettings, language: String): AutoOcrSettings {
         val key = AutoOcrSettings.languageKey(language)
-        if (addable(settings).none { AutoOcrSettings.languageKey(it.code) == key }) return settings
+        if (key in defaults || key == "auto" || key == "und" || key !in catalogKeys) return settings
+        if (settings.additionalLanguages.any { AutoOcrSettings.languageKey(it) == key }) return settings
         return settings.copy(additionalLanguages = settings.additionalLanguages + key).normalized()
     }
 
     fun remove(settings: AutoOcrSettings, language: String): AutoOcrSettings {
         val key = AutoOcrSettings.languageKey(language)
         if (key in defaults) return settings
+        val retained = settings.additionalLanguages.filterNot { AutoOcrSettings.languageKey(it) == key }
+        if (retained.size == settings.additionalLanguages.size) return settings
         return settings.copy(
             routes = settings.routes.filterKeys { AutoOcrSettings.languageKey(it) != key },
-            additionalLanguages = settings.additionalLanguages.filterNot { AutoOcrSettings.languageKey(it) == key },
+            additionalLanguages = retained,
         ).normalized()
     }
 }

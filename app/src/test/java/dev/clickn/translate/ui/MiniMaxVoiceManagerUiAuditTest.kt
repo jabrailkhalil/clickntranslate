@@ -268,22 +268,24 @@ class MiniMaxVoiceManagerUiAuditTest {
 
     @Test
     fun voiceCreatedSnackbarText_isBriefAndDoesNotClaimActivationIsRequired() {
-        data class Case(val resourcePath: String, val expected: String)
+        data class Case(val resourcePath: String, val expected: String, val previousLength: Int)
 
         listOf(
             Case(
                 "src/main/res/values/strings.xml",
-                "Voice created and set as the current voice. " +
-                    "It will sync to account voices after the first successful speech synthesis.",
+                "Your new voice is selected. It will appear in the account list after the first successful speech synthesis.",
+                119,
             ),
             Case(
                 "src/main/res/values-zh-rCN/strings.xml",
                 "音色创建成功，已设为当前音色；首次成功朗读后会同步到账号音色。",
+                31,
             ),
         ).forEach { case ->
             val actual = stringResources(sourceFile(case.resourcePath))
                 .getValue("settings_tts_minimax_voice_created")
             assertEquals(case.resourcePath, case.expected, actual)
+            assertTrue("Snackbar text grew in ${case.resourcePath}", actual.length <= case.previousLength)
             listOf("%1\$s", "activate", "激活", "朗读测试").forEach { obsoleteText ->
                 assertTrue(
                     "${case.resourcePath} must not contain $obsoleteText",

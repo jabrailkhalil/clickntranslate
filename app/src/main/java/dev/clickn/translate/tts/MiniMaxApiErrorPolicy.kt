@@ -1,75 +1,59 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.tts
 
-internal enum class MiniMaxApiErrorReason {
-    RETRY_LATER,
-    REQUEST_TIMEOUT,
-    RATE_LIMIT,
-    INVALID_API_KEY,
-    INSUFFICIENT_BALANCE,
-    INPUT_SENSITIVE,
-    OUTPUT_SENSITIVE,
-    TOKEN_LIMIT,
-    CONNECTION_LIMIT,
-    INVALID_CHARACTERS,
-    ASR_SIMILARITY_MISMATCH,
-    PROMPT_SIMILARITY_MISMATCH,
-    INVALID_PARAMETERS,
-    INVALID_CLONE_SAMPLE_OR_VOICE_ID,
-    INVALID_VOICE_DURATION,
-    VOICE_CLONING_DISABLED,
-    DUPLICATE_VOICE_ID,
-    VOICE_ID_ACCESS_DENIED,
-    BURST_RATE_LIMIT,
-    PROMPT_AUDIO_TOO_LONG,
-    PLAN_RESOURCE_LIMIT,
-}
+import androidx.annotation.StringRes
+import dev.clickn.translate.R
+import java.util.Collections
+import java.util.IdentityHashMap
 
-internal class MiniMaxApiException(
-    val statusCode: Int,
-    statusMessage: String,
-) : RuntimeException(miniMaxApiExceptionMessage(statusCode, statusMessage)) {
-    val statusMessage: String = normalizedMiniMaxStatusMessage(statusMessage)
-}
+internal enum class MiniMaxApiErrorReason(@StringRes val messageRes: Int, vararg codes: Int) {
+    RETRY_LATER(R.string.settings_tts_minimax_error_retry_later, 1000, 1024, 1033),
+    REQUEST_TIMEOUT(R.string.settings_tts_minimax_error_request_timeout, 1001),
+    RATE_LIMIT(R.string.settings_tts_minimax_error_rate_limit, 1002),
+    INVALID_API_KEY(R.string.settings_tts_minimax_error_api_key, 1004, 2049),
+    INSUFFICIENT_BALANCE(R.string.settings_tts_minimax_error_balance, 1008),
+    INPUT_SENSITIVE(R.string.settings_tts_minimax_error_input_sensitive, 1026),
+    OUTPUT_SENSITIVE(R.string.settings_tts_minimax_error_output_sensitive, 1027),
+    TOKEN_LIMIT(R.string.settings_tts_minimax_error_token_limit, 1039),
+    CONNECTION_LIMIT(R.string.settings_tts_minimax_error_connection_limit, 1041),
+    INVALID_CHARACTERS(R.string.settings_tts_minimax_error_invalid_characters, 1042),
+    ASR_SIMILARITY_MISMATCH(R.string.settings_tts_minimax_error_asr_similarity, 1043),
+    PROMPT_SIMILARITY_MISMATCH(R.string.settings_tts_minimax_error_prompt_similarity, 1044),
+    INVALID_PARAMETERS(R.string.settings_tts_minimax_error_parameters, 2013),
+    INVALID_CLONE_SAMPLE_OR_VOICE_ID(R.string.settings_tts_minimax_error_clone_sample_or_voice_id, 20132),
+    INVALID_VOICE_DURATION(R.string.settings_tts_minimax_error_voice_duration, 2037),
+    VOICE_CLONING_DISABLED(R.string.settings_tts_minimax_error_cloning_disabled, 2038),
+    DUPLICATE_VOICE_ID(R.string.settings_tts_minimax_error_duplicate_voice_id, 2039),
+    VOICE_ID_ACCESS_DENIED(R.string.settings_tts_minimax_error_voice_id_access, 2042),
+    BURST_RATE_LIMIT(R.string.settings_tts_minimax_error_burst_rate, 2045),
+    PROMPT_AUDIO_TOO_LONG(R.string.settings_tts_minimax_prompt_audio_too_long, 2048),
+    PLAN_RESOURCE_LIMIT(R.string.settings_tts_minimax_error_plan_limit, 2056);
 
-internal fun miniMaxApiErrorReason(statusCode: Int): MiniMaxApiErrorReason? = when (statusCode) {
-    1000, 1024, 1033 -> MiniMaxApiErrorReason.RETRY_LATER
-    1001 -> MiniMaxApiErrorReason.REQUEST_TIMEOUT
-    1002 -> MiniMaxApiErrorReason.RATE_LIMIT
-    1004, 2049 -> MiniMaxApiErrorReason.INVALID_API_KEY
-    1008 -> MiniMaxApiErrorReason.INSUFFICIENT_BALANCE
-    1026 -> MiniMaxApiErrorReason.INPUT_SENSITIVE
-    1027 -> MiniMaxApiErrorReason.OUTPUT_SENSITIVE
-    1039 -> MiniMaxApiErrorReason.TOKEN_LIMIT
-    1041 -> MiniMaxApiErrorReason.CONNECTION_LIMIT
-    1042 -> MiniMaxApiErrorReason.INVALID_CHARACTERS
-    1043 -> MiniMaxApiErrorReason.ASR_SIMILARITY_MISMATCH
-    1044 -> MiniMaxApiErrorReason.PROMPT_SIMILARITY_MISMATCH
-    2013 -> MiniMaxApiErrorReason.INVALID_PARAMETERS
-    20132 -> MiniMaxApiErrorReason.INVALID_CLONE_SAMPLE_OR_VOICE_ID
-    2037 -> MiniMaxApiErrorReason.INVALID_VOICE_DURATION
-    2038 -> MiniMaxApiErrorReason.VOICE_CLONING_DISABLED
-    2039 -> MiniMaxApiErrorReason.DUPLICATE_VOICE_ID
-    2042 -> MiniMaxApiErrorReason.VOICE_ID_ACCESS_DENIED
-    2045 -> MiniMaxApiErrorReason.BURST_RATE_LIMIT
-    2048 -> MiniMaxApiErrorReason.PROMPT_AUDIO_TOO_LONG
-    2056 -> MiniMaxApiErrorReason.PLAN_RESOURCE_LIMIT
-    else -> null
-}
+    private val statusCodes = codes
 
-internal fun Throwable.miniMaxApiExceptionOrNull(): MiniMaxApiException? =
-    generateSequence(this) { current -> current.cause }
-        .filterIsInstance<MiniMaxApiException>()
-        .firstOrNull()
-
-private fun miniMaxApiExceptionMessage(statusCode: Int, statusMessage: String): String = buildString {
-    append("MiniMax API error ")
-    append(statusCode)
-    normalizedMiniMaxStatusMessage(statusMessage).takeIf(String::isNotBlank)?.let { message ->
-        append(": ")
-        append(message)
+    companion object {
+        internal val byCode = buildMap<Int, MiniMaxApiErrorReason> {
+            for (reason in MiniMaxApiErrorReason.entries) for (code in reason.statusCodes) put(code, reason)
+        }
     }
 }
 
-private fun normalizedMiniMaxStatusMessage(raw: String): String =
-    raw.replace(Regex("\\s+"), " ").trim().take(200)
+internal fun miniMaxApiErrorReason(statusCode: Int): MiniMaxApiErrorReason? = MiniMaxApiErrorReason.byCode[statusCode]
+
+private val spacing = Regex("\\s+")
+private fun cleanStatusMessage(raw: String) = raw.trim().replace(spacing, " ").take(200)
+
+internal class MiniMaxApiException(val statusCode: Int, statusMessage: String) : RuntimeException() {
+    val statusMessage: String = cleanStatusMessage(statusMessage)
+    override val message: String
+        get() = if (statusMessage.isEmpty()) "MiniMax API error $statusCode" else "MiniMax API error $statusCode: $statusMessage"
+}
+
+internal fun Throwable.miniMaxApiExceptionOrNull(): MiniMaxApiException? {
+    val visited = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    var error: Throwable? = this
+    while (error != null && visited.add(error)) {
+        if (error is MiniMaxApiException) return error
+        error = error.cause
+    }
+    return null
+}

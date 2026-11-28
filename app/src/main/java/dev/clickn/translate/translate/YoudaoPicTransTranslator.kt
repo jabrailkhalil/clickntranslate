@@ -1,49 +1,89 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.util.Base64
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.withApiTimeout
+import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 import dev.clickn.translate.ocr.TextBlock
 import dev.clickn.translate.ocr.YoudaoOcrEngine
-import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import timber.log.Timber
+import okhttp3.RequestBody
+import okio.BufferedSink
 
-/**
- * 有道智云图片翻译（ocrtransapi）——**端到端引擎**，OCR + 翻译一起出。
- *
- * 端点：https://openapi.youdao.com/ocrtransapi
- * 签名：复用 [YoudaoOcrEngine.youdaoV3Sign]
- * 响应：resRegions[]，每段含 boundingBox（"x,y,w,h" 四值！不同于 OCR 八值）、context（原文）、
- *      tranContent（译文）、linesCount/lineheight。
- *
- * [translate]/[translateStream] 走老的 Translator 接口在端到端模式下不被 CaptureService 调用；
- * 若误调返回错误提示。
- */
+internal object YoudaoPictureProtocol {
+    private val languages = setOf("en", "ja", "ko", "fr", "de", "it", "es", "pt", "ru")
+    private val sensitiveField = Regex(
+        """(?i)("(?:q|appKey|appSecret|sign|context|tranContent)"\s*:\s*)"(?:[^"\\]++|\\.)*+(?:"|$)"""
+    )
+    private val sensitiveParameter = Regex("""(?i)(\b(?:q|appKey|appSecret|sign)=)[^&\s]+""")
+
+    fun language(tag: String): String {
+        val parts = tag.trim().lowercase(Locale.ROOT).replace('_', '-').split('-')
+        if (parts.first() == "zh") {
+            return if (parts.any { it in setOf("hant", "cht", "tw", "hk", "mo") }) "zh-CHT" else "zh-CHS"
+        }
+        return parts.first().takeIf(languages::contains) ?: "auto"
+    }
+
+    fun bounds(raw: String?, imageWidth: Int, imageHeight: Int): IntRect {
+        val empty = IntRect(0, 0, 0, 0)
+        val fields = raw?.split(',', limit = 5) ?: return empty
+        if (fields.size < 4) return empty
+        val values = fields.take(4).map { it.trim().toIntOrNull()?.toLong() ?: return empty }
+        val (x, y, width, height) = values
+        if (width <= 0 || height <= 0) return empty
+        val left = maxOf(x, 0L)
+        val top = maxOf(y, 0L)
+        val right = minOf(x + width, imageWidth.toLong())
+        val bottom = minOf(y + height, imageHeight.toLong())
+        return if (left < right && top < bottom) IntRect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt()) else empty
+    }
+
+    fun diagnostic(raw: String): String {
+        val fields = sensitiveField.replace(raw.take(512)) { it.groupValues[1] + "\"***\"" }
+        return sensitiveParameter.replace(fields) { it.groupValues[1] + "***" }.take(200)
+    }
+
+    fun connection(code: String?, raw: String): TestResult = when (code) {
+        "0" -> TestResult(true, "OK Youdao picture translation is available")
+        "411", "412" -> TestResult(true, "OK credentials are valid; the service is temporarily rate limited (errorCode=$code)")
+        "108", "109", "202", "203", "205" -> TestResult(false, "Invalid AppKey / secret or signature (errorCode=$code)")
+        "110" -> TestResult(false, "Picture translation service is not enabled (errorCode=$code)")
+        "111" -> TestResult(false, "Invalid developer account (errorCode=$code)")
+        "401" -> TestResult(false, "Account payment required (errorCode=$code)")
+        else -> TestResult(false, "errorCode=$code: " + diagnostic(raw))
+    }
+}
+
 @Singleton
 class YoudaoPicTransTranslator @Inject constructor(
-    @ApplicationContext private val appContext: Context,
+    @ApplicationContext @Suppress("UNUSED_PARAMETER") appContext: Context,
     private val client: OkHttpClient,
-    private val json: Json
+    private val json: Json,
 ) : Translator {
-
     override val isEndToEnd: Boolean get() = true
 
     override suspend fun translate(source: String, settings: Settings): String? =
@@ -51,217 +91,96 @@ class YoudaoPicTransTranslator @Inject constructor(
 
     override fun translateStream(source: String, settings: Settings): Flow<String> = emptyFlow()
 
-    /**
-     * 测试连接：发一张 2x2 像素的 JPEG 试探 ocrtransapi，按 errorCode 判 key 是否有效。
-     * 不消耗实际识别配额（小图 / 没文字），但能验证签名 + key + 服务开通状态。
-     */
-    override suspend fun testConnection(settings: Settings): TestResult {
-        if (settings.youdaoAppKey.isBlank() || settings.youdaoAppSecret.isBlank()) {
-            return TestResult(false, "Youdao AppKey / AppSecret is not configured")
-        }
-        val tinyImg = withContext(Dispatchers.Default) {
-            val bmp = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
-            ByteArrayOutputStream().use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 50, out)
-                bmp.recycle()
-                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    override suspend fun testConnection(settings: Settings): TestResult = withContext(Dispatchers.IO) {
+        try {
+            val account = credentials(settings)
+            val tiny = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+            val wire = try {
+                exchange(tiny, 50, "auto", "zh-CHS", account, settings)
+            } finally {
+                tiny.recycle()
             }
-        }
-        val salt = java.util.UUID.randomUUID().toString()
-        val curtime = (System.currentTimeMillis() / 1000L).toString()
-        val sign = YoudaoOcrEngine.youdaoV3Sign(
-            settings.youdaoAppKey, settings.youdaoAppSecret, tinyImg, salt, curtime
-        )
-        val form = FormBody.Builder()
-            .add("q", tinyImg)
-            .add("from", "auto").add("to", "zh-CHS")
-            .add("type", "1").add("docType", "json").add("render", "0")
-            .add("appKey", settings.youdaoAppKey)
-            .add("salt", salt).add("curtime", curtime)
-            .add("sign", sign).add("signType", "v3")
-            .build()
-        val req = Request.Builder()
-            .url("https://openapi.youdao.com/ocrtransapi").post(form).build()
-        val timed = client.withApiTimeout(settings.apiTimeoutSeconds)
-        return runCatching {
-            withContext(Dispatchers.IO) {
-                timed.newCall(req).execute().use { r ->
-                    val raw = r.body?.string().orEmpty()
-                    if (!r.isSuccessful) return@use TestResult(false, "HTTP ${r.code}: ${raw.take(200)}")
-                    val parsed = runCatching {
-                        json.decodeFromString<TestResp>(raw)
-                    }.getOrNull() ?: return@use TestResult(false, "Response could not be parsed: ${raw.take(200)}")
-                    // 错误码参考有道公共错误码表，挑常用的；其余按 fail 兜底
-                    when (parsed.errorCode) {
-                        "0" -> TestResult(true, "OK Youdao picture translation is available")
-                        // 401 账户欠费 / 411 访问频率受限 / 412 长 query 频率受限：服务侧拒绝
-                        // 但说明 key 已通过认证，记为成功
-                        "411", "412" -> TestResult(true, "OK credentials are valid; the service is temporarily rate limited (errorCode=${parsed.errorCode})")
-                        "401" -> TestResult(false, "Account payment required (errorCode=401)")
-                        "108", "109", "202", "203", "205" ->
-                            TestResult(false, "Invalid AppKey / secret or signature (errorCode=${parsed.errorCode})")
-                        "110" -> TestResult(false, "Picture translation service is not enabled (errorCode=110)")
-                        "111" -> TestResult(false, "Invalid developer account (errorCode=111)")
-                        else -> TestResult(false, "errorCode=${parsed.errorCode}: ${raw.take(200)}")
-                    }
-                }
+            when {
+                !wire.isSuccess -> TestResult(false, "HTTP " + wire.status + ": " + wire.detail)
+                wire.json == null -> TestResult(false, "Response could not be parsed: " + wire.detail)
+                else -> YoudaoPictureProtocol.connection(wire.json.field("errorCode"), wire.raw)
             }
-        }.getOrElse { TestResult(false, it.message ?: it.javaClass.simpleName) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            TestResult(false, failure.message.orEmpty())
+        }
     }
 
-    @kotlinx.serialization.Serializable
-    private data class TestResp(val errorCode: String? = null)
+    override suspend fun ocrAndTranslate(bitmap: Bitmap, settings: Settings): List<Pair<TextBlock, String>> = withContext(Dispatchers.IO) {
+        val account = credentials(settings)
+        val wire = exchange(bitmap, 85, YoudaoPictureProtocol.language(settings.sourceLang), YoudaoPictureProtocol.language(settings.targetLang), account, settings)
+        if (!wire.isSuccess) throw TranslationException("Youdao picture translation HTTP " + wire.status + ": " + wire.detail)
+        val root = wire.json ?: throw TranslationException("Youdao picture translation response could not be parsed: " + wire.detail)
+        val code = root.field("errorCode")
+        if (code != "0") throw TranslationException("Youdao picture translation errorCode=$code: " + wire.detail)
+        val language = root.field("lanFrom")?.trim()?.takeIf(String::isNotEmpty) ?: "auto"
+        val regions = root["resRegions"] as? JsonArray ?: return@withContext emptyList()
+        regions.mapNotNull { region ->
+            val item = region as? JsonObject ?: return@mapNotNull null
+            val source = item.field("context").orEmpty().trim()
+            val translated = item.field("tranContent").orEmpty().trim()
+            if (source.isEmpty() && translated.isEmpty()) return@mapNotNull null
+            val area = YoudaoPictureProtocol.bounds(item.field("boundingBox"), bitmap.width, bitmap.height)
+            val block = TextBlock(source, Rect(area.left, area.top, area.right, area.bottom), recognizedLanguage = language)
+            block to translated
+        }
+    }
 
-    override suspend fun ocrAndTranslate(
-        bitmap: Bitmap,
-        settings: Settings
-    ): List<Pair<TextBlock, String>> {
-        if (settings.youdaoAppKey.isBlank() || settings.youdaoAppSecret.isBlank()) {
-            throw TranslationException("Youdao AppKey / AppSecret is not configured")
+    private class Credentials(val key: String, val secret: String)
+    private fun credentials(settings: Settings): Credentials {
+        val key = settings.youdaoAppKey.trim()
+        val secret = settings.youdaoAppSecret.trim()
+        if (key.isEmpty() || secret.isEmpty()) throw TranslationException("Youdao AppKey / AppSecret is not configured")
+        return Credentials(key, secret)
+    }
+
+    private fun JsonObject.field(name: String): String? = (get(name) as? JsonPrimitive)?.contentOrNull
+    private data class Reply(val status: Int, val raw: String, val json: JsonObject?) {
+        val isSuccess get() = status in 200..299
+        val detail get() = YoudaoPictureProtocol.diagnostic(raw)
+    }
+
+    private suspend fun exchange(bitmap: Bitmap, quality: Int, from: String, to: String, account: Credentials, settings: Settings): Reply {
+        val owner = currentCoroutineContext()
+        owner.ensureActive()
+        val bytes = ByteArrayOutputStream()
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, bytes) || bytes.size() == 0) {
+            throw TranslationException("Youdao picture translation could not encode the image")
         }
-        val srcW = bitmap.width
-        val srcH = bitmap.height
-        val imgB64 = withContext(Dispatchers.Default) {
-            ByteArrayOutputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            }
-        }
+        owner.ensureActive()
+        val image = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
         val salt = UUID.randomUUID().toString()
-        val curtime = (System.currentTimeMillis() / 1000L).toString()
-        val sign = YoudaoOcrEngine.youdaoV3Sign(
-            settings.youdaoAppKey, settings.youdaoAppSecret, imgB64, salt, curtime
-        )
-        val from = mapLang(settings.sourceLang)
-        val to = mapLang(settings.targetLang)
-        Timber.tag("YoudaoPicTrans").i(
-            "[req] sourceLang=%s targetLang=%s -> from=%s to=%s imgSize=%dKB srcImg=%dx%d",
-            settings.sourceLang, settings.targetLang, from, to, imgB64.length / 1024, srcW, srcH
-        )
+        val time = (System.currentTimeMillis() / 1000L).toString()
+        val signature = YoudaoOcrEngine.youdaoV3Sign(account.key, account.secret, image, salt, time)
         val form = FormBody.Builder()
-            .add("q", imgB64)
-            .add("from", from)
-            .add("to", to)
-            .add("type", "1")
-            .add("docType", "json")
-            .add("render", "0")  // 不需要返回带译文的合成图（省带宽）
-            .add("appKey", settings.youdaoAppKey)
-            .add("salt", salt)
-            .add("curtime", curtime)
-            .add("sign", sign)
-            .add("signType", "v3")
+            .add("q", image).add("from", from).add("to", to)
+            .add("type", "1").add("docType", "json").add("render", "0")
+            .add("appKey", account.key).add("salt", salt).add("curtime", time)
+            .add("sign", signature).add("signType", "v3")
             .build()
-        val req = Request.Builder()
-            .url("https://openapi.youdao.com/ocrtransapi")
-            .post(form).build()
-        val timed = client.withApiTimeout(settings.apiTimeoutSeconds)
-        return withContext(Dispatchers.IO) {
-            timed.newCall(req).execute().use { r ->
-                val raw = r.body?.string().orEmpty()
-                if (!r.isSuccessful) {
-                    throw TranslationException("Youdao picture translation HTTP ${r.code}: ${raw.take(200)}")
-                }
-                val parsed = runCatching { json.decodeFromString<PicTransResp>(raw) }
-                    .getOrElse {
-                        throw TranslationException("Youdao picture translation response could not be parsed: ${raw.take(200)}", it)
-                    }
-                if (parsed.errorCode != "0") {
-                    throw TranslationException("Youdao picture translation errorCode=${parsed.errorCode}: ${raw.take(200)}")
-                }
-                Timber.tag("YoudaoPicTrans").i(
-                    "[resp] lanFrom=%s lanTo=%s regions=%d orientation=%s",
-                    parsed.lanFrom, parsed.lanTo, parsed.resRegions?.size ?: 0, parsed.orientation
-                )
-                parsed.resRegions.orEmpty().mapIndexed { i, region ->
-                    val rawBox = parseXywhBox(region.boundingBox)
-                    val box = applyOrientation(rawBox, parsed.orientation, srcW, srcH)
-                    val src = region.context.orEmpty().trim()
-                    val dst = region.tranContent.orEmpty().trim()
-                    Timber.tag("YoudaoPicTrans").i(
-                        "[box] #%d raw(%d,%d,%d,%d) -> screen(%d,%d,%d,%d) %dx%d  src=%s",
-                        i + 1, rawBox.left, rawBox.top, rawBox.right, rawBox.bottom,
-                        box.left, box.top, box.right, box.bottom, box.width(), box.height(),
-                        src.take(40)
-                    )
-                    TextBlock(
-                        text = src,
-                        boundingBox = box,
-                        confidence = 1f,
-                        recognizedLanguage = parsed.lanFrom ?: "auto"
-                    ) to dst
-                }
-            }
+        // PicTrans bills each upload. A provider error must reach the caller before another attempt.
+        val upload = object : RequestBody() {
+            override fun contentType() = form.contentType()
+            override fun contentLength() = form.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = form.writeTo(sink)
+        }
+        val request = Request.Builder().url("https://openapi.youdao.com/ocrtransapi").post(upload).build()
+        owner.ensureActive()
+        return client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request).executeForTranslation().use { response ->
+            val raw = if (response.isSuccessful) response.body?.string().orEmpty() else response.peekBody(2048L).string()
+            val obj = if (response.isSuccessful) try {
+                json.parseToJsonElement(raw) as? JsonObject
+            } catch (_: IllegalArgumentException) {
+                null
+            } else null
+            Reply(response.code, raw, obj)
         }
     }
-
-    /** sourceLang/targetLang BCP-47 → Youdao picture translation from/to。 */
-    private fun mapLang(s: String): String {
-        val l = s.lowercase()
-        if (l == "auto") return "auto"
-        if (l == "zh-cn" || l == "zh") return "zh-CHS"
-        if (l == "zh-tw" || l == "zh-hant") return "zh-CHT"
-        val core = l.substringBefore('-')
-        return when (core) {
-            "en" -> "en"
-            "ja" -> "ja"
-            "ko" -> "ko"
-            "fr" -> "fr"
-            "de" -> "de"
-            "es" -> "es"
-            "ru" -> "ru"
-            "pt" -> "pt"
-            "it" -> "it"
-            else -> "auto"
-        }
-    }
-
-    /**
-     * 把"旋转回正后坐标系"的 box 反推回原图坐标。
-     *
-     * 有道 ocrtransapi 在检测到图片需要旋转才正向时（orientation=Right/Left/Down），
-     * 会先在内部把图旋转好再做 OCR，返回的 boundingBox 基于"旋转后"坐标，跟我们送出的
-     * 原图（如 1440×1894 竖屏）对不上——典型现象：box.right 超过 srcW，渲染时叠加到屏幕外。
-     *
-     * 经验对应（实测 1440×1894 竖屏漫画，box #1 right=1848 反推后右下角对话气泡位置吻合）：
-     *  - Right = 原图需逆时针 90° 才正向，即图在"已被顺转 90°"状态 →
-     *      (xr, yr) → 原(srcW-1-yr, xr)，box (l,t,r,b) → (srcW-b, l, srcW-t, r)
-     *  - Left  = 原图需顺时针 90° 才正向 → (xr, yr) → (yr, srcH-1-xr)，box → (t, srcH-r, b, srcH-l)
-     *  - Down  = 180° → (srcW-r, srcH-b, srcW-l, srcH-t)
-     *  - Up / null / 其它 = 不变
-     */
-    private fun applyOrientation(box: Rect, orientation: String?, srcW: Int, srcH: Int): Rect {
-        return when (orientation?.lowercase()) {
-            "right" -> Rect(srcW - box.bottom, box.left, srcW - box.top, box.right)
-            "left" -> Rect(box.top, srcH - box.right, box.bottom, srcH - box.left)
-            "down" -> Rect(srcW - box.right, srcH - box.bottom, srcW - box.left, srcH - box.top)
-            else -> box
-        }
-    }
-
-    private fun parseXywhBox(bb: String?): Rect {
-        val parts = bb?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: return Rect(0, 0, 0, 0)
-        if (parts.size >= 4) {
-            return Rect(parts[0], parts[1], parts[0] + parts[2], parts[1] + parts[3])
-        }
-        return Rect(0, 0, 0, 0)
-    }
-
-    @Serializable
-    private data class PicTransResp(
-        val errorCode: String? = null,
-        val lanFrom: String? = null,
-        val lanTo: String? = null,
-        val orientation: String? = null,
-        val resRegions: List<RegionBody>? = null
-    )
-
-    @Serializable
-    private data class RegionBody(
-        val boundingBox: String? = null,
-        val context: String? = null,
-        @SerialName("tranContent") val tranContent: String? = null,
-        val linesCount: Int? = null,
-        val lineheight: Int? = null,
-        val linespace: Int? = null
-    )
 }

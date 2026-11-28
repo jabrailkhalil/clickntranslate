@@ -1,3 +1,4 @@
+// Modified for Click'n'Translate.
 package dev.clickn.translate.update
 
 import android.content.Context

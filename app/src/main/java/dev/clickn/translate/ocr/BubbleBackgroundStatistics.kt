@@ -1,11 +1,8 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import kotlin.math.roundToInt
 
-/** Primitive, stable color statistics used by manga bubble-background estimation. */
 internal object BubbleBackgroundStatistics {
-
     data class Estimate(
         val red: Int,
         val green: Int,
@@ -17,85 +14,63 @@ internal object BubbleBackgroundStatistics {
     class Scratch {
         var samples = IntArray(0)
             private set
-        private var sorted = IntArray(0)
-        private val luminanceCounts = IntArray(CHANNEL_VALUES)
-        private val writeOffsets = IntArray(CHANNEL_VALUES)
-        private val redCounts = IntArray(CHANNEL_VALUES)
-        private val greenCounts = IntArray(CHANNEL_VALUES)
-        private val blueCounts = IntArray(CHANNEL_VALUES)
+
+        // Four independent 8-bit histograms share one reusable allocation.
+        private val histogram = IntArray(4 * 256)
 
         fun ensureSampleCapacity(required: Int) {
-            if (samples.size >= required) return
-            val capacity = maxOf(required, samples.size.coerceAtLeast(64) * 2)
-            samples = IntArray(capacity)
-            sorted = IntArray(capacity)
+            if (required > samples.size) {
+                val growth = samples.size.toLong() * 2
+                samples = IntArray(maxOf(128, required, growth.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+            }
         }
 
-        fun estimate(
-            count: Int,
-            brightSampleStartRatio: Float,
-            lowSampleRatio: Float,
-        ): Estimate {
+        fun estimate(count: Int, brightSampleStartRatio: Float, lowSampleRatio: Float): Estimate {
             require(count in 1..samples.size)
-            luminanceCounts.fill(0)
-            for (index in 0 until count) luminanceCounts[luminance(samples[index])]++
+            val brightStart = (count * brightSampleStartRatio).roundToInt().coerceIn(0, count - 1)
+            val lowRank = ((count - 1) * lowSampleRatio).roundToInt().coerceIn(0, count - 1)
+            histogram.fill(0)
+            for (i in 0 until count) {
+                histogram[luminance(samples[i])]++
+            }
+            val low = atRank(0, lowRank)
+            val cutoff = atRank(0, brightStart)
+            var skipAtCutoff = brightStart
+            for (level in 0 until cutoff) skipAtCutoff -= histogram[level]
 
-            var offset = 0
-            for (value in 0 until CHANNEL_VALUES) {
-                writeOffsets[value] = offset
-                offset += luminanceCounts[value]
+            // A luminance tie straddling the percentile retains the original sample order.
+            for (i in 0 until count) {
+                val color = samples[i]
+                val level = luminance(color)
+                if (level < cutoff) continue
+                if (level == cutoff && skipAtCutoff > 0) {
+                    skipAtCutoff--
+                    continue
+                }
+                histogram[256 + (color ushr 16 and 255)]++
+                histogram[512 + (color ushr 8 and 255)]++
+                histogram[768 + (color and 255)]++
             }
-            // Counting sort is stable because samples are visited in their original order.
-            for (index in 0 until count) {
-                val color = samples[index]
-                val value = luminance(color)
-                sorted[writeOffsets[value]++] = color
-            }
-
-            val brightestStart = (count * brightSampleStartRatio).roundToInt()
-                .coerceIn(0, count - 1)
-            redCounts.fill(0)
-            greenCounts.fill(0)
-            blueCounts.fill(0)
-            for (index in brightestStart until count) {
-                val color = sorted[index]
-                redCounts[color ushr 16 and 0xff]++
-                greenCounts[color ushr 8 and 0xff]++
-                blueCounts[color and 0xff]++
-            }
-            val brightestCount = count - brightestStart
-            val medianRank = brightestCount / 2
-            val red = valueAtRank(redCounts, medianRank)
-            val green = valueAtRank(greenCounts, medianRank)
-            val blue = valueAtRank(blueCounts, medianRank)
-            val lowIndex = ((count - 1) * lowSampleRatio).roundToInt().coerceIn(0, count - 1)
-            return Estimate(
-                red = red,
-                green = green,
-                blue = blue,
-                luminance = luminance(red, green, blue),
-                lowLuminance = luminance(sorted[lowIndex]),
-            )
+            val median = (count - brightStart) / 2
+            val red = atRank(256, median)
+            val green = atRank(512, median)
+            val blue = atRank(768, median)
+            return Estimate(red, green, blue, luminance(red, green, blue), low)
         }
-    }
 
-    private fun valueAtRank(histogram: IntArray, rank: Int): Int {
-        var cumulative = 0
-        histogram.forEachIndexed { value, count ->
-            cumulative += count
-            if (cumulative > rank) return value
+        private fun atRank(offset: Int, rank: Int): Int {
+            var remaining = rank
+            for (channel in 0 until 255) {
+                remaining -= histogram[offset + channel]
+                if (remaining < 0) return channel
+            }
+            return 255
         }
-        return CHANNEL_VALUES - 1
+
+        private fun luminance(color: Int) =
+            luminance(color ushr 16 and 255, color ushr 8 and 255, color and 255)
+
+        private fun luminance(red: Int, green: Int, blue: Int) =
+            (299 * red + 587 * green + 114 * blue) / 1000
     }
-
-    private fun luminance(color: Int): Int = luminance(
-        red = color ushr 16 and 0xff,
-        green = color ushr 8 and 0xff,
-        blue = color and 0xff,
-    )
-
-    private fun luminance(red: Int, green: Int, blue: Int): Int =
-        (red * 299 + green * 587 + blue * 114) / 1000
-
-    private const val CHANNEL_VALUES = 256
 }

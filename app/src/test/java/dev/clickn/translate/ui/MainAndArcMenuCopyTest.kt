@@ -16,7 +16,7 @@ class MainAndArcMenuCopyTest {
         listOf(
             Case(
                 "src/main/res/values/strings.xml",
-                "Floating ball: tap to run the current action; long-press to open the arc menu; drag to move.",
+                "Tap the floating button to use its current action. Hold it to open the menu, or drag it to another spot.",
             ),
             Case(
                 "src/main/res/values-zh-rCN/strings.xml",

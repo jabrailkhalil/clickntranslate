@@ -1,6 +1,20 @@
-> Historical rewrite record through 1d17a83. The owner subsequently authorized restoration of the archived interface and working modules. Current source provenance and scope: [Android restoration](ANDROID_ARCHIVE_RESTORATION.ru.md). This document is not a description of the restored runtime.
+# Current Android source
 
-# Sources and provenance
+The Android archive restoration reintroduced third-party code for capture, OCR, translation, the floating overlay and settings. The reference revision for the comparison was `2e4e692f1736fdb6479d761833c508ea3fa208e5`. [Restoration history](ANDROID_ARCHIVE_RESTORATION.ru.md)
+
+The November 28 baseline contained 277 matching Kotlin files among 407 common paths. The comparison normalizes line endings, mapped package names and the application's dated modification comment. It found 354 matches in the October import (`1425c14`) and 282 before the November 28 picker changes. A separate check identified 103 further files sharing at least 25 nonempty lines and 70% of the earlier file. These counts describe the checkout before the subsequent module replacements.
+
+At the November 29 checkpoint, 33 Kotlin files still matched in full. Another 86 shared at least 25 nonempty lines and 70% of the corresponding reference file. The remaining work includes capture, settings and OCR. The last full debug suite passed all 2,061 tests. Subsequent changes received focused tests, and the full suite still needs to run on the saved revision.
+
+The Android assets include the [Apache License 2.0](../app/src/main/assets/third_party_notices/LICENSE). Additional libraries, artwork and downloadable models retain their individual terms.
+
+The baseline comparison found 38 matching non-Kotlin files, including overlay drawables and three ONNX models. The Android overlay now uses newly drawn icons. The MiMo reference recordings use locally synthesized speech. Model binaries and provider licenses retain their upstream provenance. [Voice reference inputs and generation](ANDROID_VOICE_STUDIO.md#bundled-mimo-reference-audio)
+
+The Android source uses project implementations for the Google, Baidu Fanyi, Volcengine, DeepL and Tencent translation adapters, the in-memory translation cache and raw Shizuku frame decoding. The Baidu and Volcengine wire protocols, Tencent signing and cache draw on the project checkpoint `1d17a83`. The OCR mask dilation, per-channel median, frame sampling and page stability algorithms have regression coverage. Real Android tests exercise capture rotation and bitmap repair coordinates. Some restored modules are still being replaced. Their licenses continue to apply.
+
+## Historical rewrite through `1d17a83`
+
+The following record applies to the earlier independently implemented checkpoint, before the archive restoration.
 
 The owner authorized reuse of Click’n’Translate visual identity, interface inspiration, settings concepts and characters in this conversation on 2026-10-24. Production screen/component code was written independently. Preserved materials are static brand images, not executable application code.
 

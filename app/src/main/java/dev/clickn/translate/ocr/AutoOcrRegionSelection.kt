@@ -1,17 +1,22 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Compete only at overlapping locations; never discard a whole recognizer's page. */
 internal fun <T> selectAutoOcrRegions(
     candidates: List<T>,
     evidenceOf: (T) -> AutoOcrEvidence,
     overlaps: (T, T) -> Boolean,
 ): List<T> {
-    val ranked = candidates.filter { evidenceOf(it).text.any(Char::isLetterOrDigit) }
-        .sortedByDescending { AutoOcrLanguagePolicy.score(listOf(evidenceOf(it))) }
-    val selected = mutableListOf<T>()
-    for (candidate in ranked) {
-        if (selected.none { overlaps(candidate, it) }) selected += candidate
+    if (candidates.isEmpty()) return emptyList()
+    val ranked = ArrayList<Pair<T, Float>>(candidates.size)
+    for (candidate in candidates) {
+        val evidence = evidenceOf(candidate)
+        val weight = AutoOcrLanguagePolicy.weight(evidence)
+        val score = if (evidence.language == null) weight * 0.15f else weight
+        if (score > 0f || evidence.text.any(Char::isLetterOrDigit)) ranked.add(candidate to score)
     }
-    return selected
+    ranked.sortByDescending { it.second }
+    return buildList {
+        for ((candidate) in ranked) {
+            if (none { overlaps(it, candidate) }) add(candidate)
+        }
+    }
 }

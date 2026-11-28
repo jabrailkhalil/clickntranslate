@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.util
 
 import android.content.Context
@@ -8,47 +7,33 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.view.WindowManager
 
-internal data class DisplayPixelSize(
-    val width: Int,
-    val height: Int,
-) {
-    val isValid: Boolean
-        get() = width > 0 && height > 0
+internal data class DisplayPixelSize(val width: Int, val height: Int) {
+    val isValid get() = width > 0 && height > 0
 }
 
-/**
- * Chooses one full-display coordinate space for screenshots and overlay windows.
- * Real display metrics are preferred because some ROMs expose an inset application workspace
- * through service-context WindowMetrics. The remaining candidates are defensive fallbacks.
- */
-internal fun selectPhysicalDisplaySize(
-    realDisplay: DisplayPixelSize,
-    maximumWindow: DisplayPixelSize,
-    resources: DisplayPixelSize,
-): DisplayPixelSize = sequenceOf(realDisplay, maximumWindow, resources)
-    .firstOrNull(DisplayPixelSize::isValid)
-    ?: DisplayPixelSize(width = 1, height = 1)
+internal fun selectPhysicalDisplaySize(realDisplay: DisplayPixelSize, maximumWindow: DisplayPixelSize, resources: DisplayPixelSize): DisplayPixelSize =
+    when {
+        realDisplay.isValid -> realDisplay
+        maximumWindow.isValid -> maximumWindow
+        resources.isValid -> resources
+        else -> DisplayPixelSize(1, 1)
+    }
 
 @Suppress("DEPRECATION")
 internal fun physicalDisplaySize(context: Context): DisplayPixelSize {
-    val realMetrics = DisplayMetrics()
-    val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-    val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
-    runCatching { display?.getRealMetrics(realMetrics) }
-
-    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    val maximumWindow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        runCatching {
-            val bounds = requireNotNull(wm).maximumWindowMetrics.bounds
-            DisplayPixelSize(bounds.width(), bounds.height())
-        }.getOrDefault(DisplayPixelSize(0, 0))
-    } else {
-        DisplayPixelSize(0, 0)
+    val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+    val real = runCatching {
+        val pixels = DisplayMetrics()
+        display?.getRealMetrics(pixels)
+        DisplayPixelSize(pixels.widthPixels, pixels.heightPixels)
+    }.getOrNull()
+    if (real != null && real.isValid) return real
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val extent = runCatching {
+            context.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds?.let { DisplayPixelSize(it.width(), it.height()) }
+        }.getOrNull()
+        if (extent != null && extent.isValid) return extent
     }
-    val resourceMetrics = context.resources.displayMetrics
-    return selectPhysicalDisplaySize(
-        realDisplay = DisplayPixelSize(realMetrics.widthPixels, realMetrics.heightPixels),
-        maximumWindow = maximumWindow,
-        resources = DisplayPixelSize(resourceMetrics.widthPixels, resourceMetrics.heightPixels),
-    )
+    val metrics = context.resources.displayMetrics
+    return DisplayPixelSize(metrics.widthPixels, metrics.heightPixels).takeIf { it.isValid } ?: DisplayPixelSize(1, 1)
 }

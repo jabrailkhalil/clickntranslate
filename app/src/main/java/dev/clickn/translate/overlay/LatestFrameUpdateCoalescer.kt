@@ -1,48 +1,38 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
-internal data class FrameUpdateStats(
-    val received: Int,
-    val published: Int,
-) {
-    val coalesced: Int
-        get() = (received - published).coerceAtLeast(0)
+internal data class FrameUpdateStats(val received: Int, val published: Int) {
+    val coalesced get() = received - published
 }
 
-/** Keeps only the latest streaming value until the next UI frame. */
+/** Owned by the overlay's main thread. The same callback drains successive frame updates. */
 internal class LatestFrameUpdateCoalescer<T>(
     private val scheduleFrame: (Runnable) -> Unit,
     private val publish: (T) -> Unit,
 ) {
-    private var frameScheduled = false
-    private var hasPending = false
-    private var pending: T? = null
-    private var received = 0
-    private var published = 0
+    private var submissions = 0
+    private var deliveries = 0
+    private var next: T? = null
+    private var scheduled = false
+
+    private val drain = Runnable {
+        scheduled = false
+        val value = next
+        next = null
+        if (value != null) {
+            deliveries++
+            publish(value)
+        }
+    }
 
     fun submit(value: T) {
-        received += 1
-        pending = value
-        hasPending = true
-        if (frameScheduled) return
-        frameScheduled = true
-        scheduleFrame(Runnable {
-            frameScheduled = false
-            if (!hasPending) return@Runnable
-            @Suppress("UNCHECKED_CAST")
-            val latest = pending as T
-            pending = null
-            hasPending = false
-            publish(latest)
-            published += 1
-        })
+        submissions++
+        next = value
+        if (!scheduled) {
+            scheduled = true
+            scheduleFrame(drain)
+        }
     }
 
-    /** Prevents a queued partial from overwriting a FINAL/error update. */
-    fun discardPending() {
-        pending = null
-        hasPending = false
-    }
-
-    fun stats(): FrameUpdateStats = FrameUpdateStats(received = received, published = published)
+    fun discardPending() { next = null }
+    fun stats() = FrameUpdateStats(submissions, deliveries)
 }

@@ -169,14 +169,15 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
             }
         }
     }
-    if (sheet.isNotEmpty()) ModalBottomSheet(onDismissRequest = { sheet = "" }) {
+    if (sheet.isNotEmpty()) ModalBottomSheet(onDismissRequest = { sheet = "" },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         when (sheet) {
             "source", "target" -> {
                 val source = sheet == "source"
                 val current = settings ?: Settings()
                 LanguageSheet(source, if (source) current.sourceLang else current.targetLang,
                     allowAuto = current.translatorEngine !in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT),
-                    mlKitOnly = current.translatorEngine == TranslatorEngine.GOOGLE_ML_KIT) { code ->
+                    mlKitOnly = current.translatorEngine == TranslatorEngine.GOOGLE_ML_KIT, pinned = current.pinnedLanguages) { code ->
                     pairEdited = true
                     viewModel.selectTranslation { mobileLanguagePair(it, source, code) }
                     sheet = ""

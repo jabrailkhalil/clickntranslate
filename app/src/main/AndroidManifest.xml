@@ -47,7 +47,7 @@
         android:label="${launcherLabel}"
         android:localeConfig="@xml/locales_config"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.ClickTranslate"
         tools:targetApi="35">
@@ -105,6 +105,11 @@
             android:theme="@style/Theme.ClickTranslate.Transparent"
             android:taskAffinity=""
             android:excludeFromRecents="true" />
+
+        <activity
+            android:name=".ui.OverlayPermissionGuideActivity"
+            android:exported="false"
+            android:theme="@style/Theme.ClickTranslate.Transparent" />
 
         <activity
             android:name=".download.ModelDownloadCancelActivity"

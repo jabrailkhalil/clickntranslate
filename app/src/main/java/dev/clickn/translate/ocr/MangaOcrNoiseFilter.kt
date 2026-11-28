@@ -1,112 +1,53 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 
-internal fun shouldDropMangaOcrNoise(
-    text: String,
-    rect: IntRect,
-    imgW: Int,
-    imgH: Int
-): Boolean {
-    val normalized = text.trim().filterNot { it.isWhitespace() }
-    if (normalized.isEmpty()) return false
-    if (isTinyPunctuationOnly(normalized, rect, imgW, imgH)) return true
-    if (normalized.codePointCount(0, normalized.length) != 1) return false
-
-    val codePoint = normalized.codePointAt(0)
-    if (isAsciiLetterOrDigit(codePoint)) return false
-    if (!isAmbiguousSingleGlyph(codePoint)) return false
-
-    val safeW = imgW.coerceAtLeast(1)
-    val safeH = imgH.coerceAtLeast(1)
-    val minDim = minOf(safeW, safeH)
-    val edgeMargin = maxOf(12, minDim / 64)
-    val nearEdge =
-        rect.left <= edgeMargin ||
-            rect.top <= edgeMargin ||
-            safeW - rect.right <= edgeMargin ||
-            safeH - rect.bottom <= edgeMargin
-    if (!nearEdge) return false
-
-    val width = rect.width.coerceAtLeast(0)
-    val height = rect.height.coerceAtLeast(0)
-    val shortSide = minOf(width, height)
-    val longSide = maxOf(width, height)
-    val smallByShape =
-        shortSide <= maxOf(64, minDim / 18) &&
-            longSide <= maxOf(96, minDim / 10)
-    val imageArea = safeW.toLong() * safeH.toLong()
-    val rectArea = width.toLong() * height.toLong()
-    val smallByArea = rectArea <= imageArea * 0.0025f
-    return smallByShape || smallByArea
-}
-
-private fun isTinyPunctuationOnly(
-    text: String,
-    rect: IntRect,
-    imgW: Int,
-    imgH: Int,
-): Boolean {
-    if (text.codePointCount(0, text.length) > MAX_TINY_PUNCTUATION_CODE_POINTS) return false
+internal fun shouldDropMangaOcrNoise(text: String, rect: IntRect, imgW: Int, imgH: Int): Boolean {
+    var count = 0
+    var onlyPunctuation = true
+    var first = 0
     var offset = 0
     while (offset < text.length) {
-        val codePoint = text.codePointAt(offset)
-        if (!isPunctuation(codePoint)) return false
-        offset += Character.charCount(codePoint)
+        val cp = text.codePointAt(offset)
+        offset += Character.charCount(cp)
+        if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) continue
+        if (++count > 3) return false
+        if (count == 1) first = cp
+        when (Character.getType(cp)) {
+            Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
+            Character.START_PUNCTUATION.toInt(), Character.END_PUNCTUATION.toInt(),
+            Character.INITIAL_QUOTE_PUNCTUATION.toInt(), Character.FINAL_QUOTE_PUNCTUATION.toInt(),
+            Character.OTHER_PUNCTUATION.toInt() -> Unit
+            else -> onlyPunctuation = false
+        }
+        if (count > 1 && !onlyPunctuation) return false
     }
-    val safeW = imgW.coerceAtLeast(1)
-    val safeH = imgH.coerceAtLeast(1)
-    val minDim = minOf(safeW, safeH)
+    if (count == 0) return false
+
+    val imageWidth = imgW.coerceAtLeast(1)
+    val imageHeight = imgH.coerceAtLeast(1)
+    val imageShort = minOf(imageWidth, imageHeight)
     val width = rect.width.coerceAtLeast(0)
     val height = rect.height.coerceAtLeast(0)
-    val shortSide = minOf(width, height)
-    val longSide = maxOf(width, height)
-    val imageArea = safeW.toLong() * safeH
-    val rectArea = width.toLong() * height
-    return shortSide <= maxOf(24, minDim / 64) &&
-        longSide <= maxOf(48, minDim / 32) &&
-        rectArea <= imageArea * MAX_TINY_PUNCTUATION_AREA_RATIO
+    val short = minOf(width, height)
+    val long = maxOf(width, height)
+    val area = width.toLong() * height
+    val screenArea = imageWidth.toLong() * imageHeight
+
+    if (onlyPunctuation && short <= maxOf(24, imageShort / 64) && long <= maxOf(48, imageShort / 32) &&
+        area <= screenArea / 2000) return true
+    if (count != 1 || !possibleEdgeArtifact(first)) return false
+
+    val margin = maxOf(12, imageShort / 64)
+    val nearEdge = rect.left <= margin || rect.top <= margin ||
+        rect.right >= imageWidth - margin || rect.bottom >= imageHeight - margin
+    return nearEdge && ((short <= maxOf(64, imageShort / 18) && long <= maxOf(96, imageShort / 10)) ||
+        area <= screenArea / 400)
 }
 
-private fun isPunctuation(codePoint: Int): Boolean = when (Character.getType(codePoint)) {
-    Character.CONNECTOR_PUNCTUATION.toInt(),
-    Character.DASH_PUNCTUATION.toInt(),
-    Character.START_PUNCTUATION.toInt(),
-    Character.END_PUNCTUATION.toInt(),
-    Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
-    Character.FINAL_QUOTE_PUNCTUATION.toInt(),
-    Character.OTHER_PUNCTUATION.toInt(),
-    -> true
+private fun possibleEdgeArtifact(cp: Int): Boolean = when (cp) {
+    in 0x3400..0x4DBF, in 0x4E00..0x9FFF, in 0xF900..0xFAFF,
+    '-'.code, '|'.code, '—'.code, '―'.code, '…'.code, '、'.code, '。'.code,
+    '・'.code, 'ー'.code, '｜'.code, '･'.code -> true
     else -> false
 }
-
-private fun isAsciiLetterOrDigit(codePoint: Int): Boolean =
-    codePoint in '0'.code..'9'.code ||
-        codePoint in 'A'.code..'Z'.code ||
-        codePoint in 'a'.code..'z'.code
-
-private fun isAmbiguousSingleGlyph(codePoint: Int): Boolean =
-    isCjkIdeograph(codePoint) || codePoint in ambiguousLineLikeGlyphs
-
-private fun isCjkIdeograph(codePoint: Int): Boolean =
-    codePoint in 0x3400..0x4DBF ||
-        codePoint in 0x4E00..0x9FFF ||
-        codePoint in 0xF900..0xFAFF
-
-private val ambiguousLineLikeGlyphs = setOf(
-    '-'.code,
-    '|'.code,
-    0x30FC,
-    0x2015,
-    0x2014,
-    0xFF5C,
-    0x30FB,
-    0xFF65,
-    0x3002,
-    0x3001,
-    0x2026
-)
-
-private const val MAX_TINY_PUNCTUATION_CODE_POINTS = 3
-private const val MAX_TINY_PUNCTUATION_AREA_RATIO = 0.0005f

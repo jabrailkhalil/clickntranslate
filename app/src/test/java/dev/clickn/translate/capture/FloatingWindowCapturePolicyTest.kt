@@ -8,6 +8,12 @@ import org.junit.Test
 class FloatingWindowCapturePolicyTest {
 
     @Test
+    fun edgeOutsideTheCaptureDoesNotMaskTheLastColumnOnAFractionalScale() {
+        val outside = OverlayCaptureRect(99, 94, 104, 165)
+        assertEquals(null, mapOverlayBoundsToCapture(outside, 99, 165, 199, 329))
+    }
+
+    @Test
     fun floatingButton_tableDriven_hidesOnlyDuringLoopCapture() {
         data class Case(
             val name: String,

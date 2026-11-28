@@ -219,7 +219,7 @@ class OpenAiTranslator @Inject constructor(
         )
         val translated = try {
             withContext(Dispatchers.IO) {
-                client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).execute().use { response ->
+                client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).executeForTranslation().use { response ->
                     if (!response.isSuccessful) {
                         val raw = response.body?.string().orEmpty()
                         if (
@@ -251,6 +251,7 @@ class OpenAiTranslator @Inject constructor(
                         val raw = response.body?.string().orEmpty()
                         val parsed = runCatching { json.decodeFromString<ChatResponse>(raw) }
                             .getOrElse { error ->
+                                if (error is TranslationException) throw error
                                 throw TranslationException(
                                     appContext.getString(R.string.err_openai_parse_failed_format, raw.take(200)),
                                     error,
@@ -473,7 +474,7 @@ class OpenAiTranslator @Inject constructor(
 
         val cacheKey = cache.key(
             trimmed,
-            settings.model,
+            remoteTranslationModelFingerprint("openai", settings.baseUrl, settings.apiKey, settings.model),
             settings.targetLang,
             resolvedRequest.cacheFingerprint,
         )
@@ -489,11 +490,12 @@ class OpenAiTranslator @Inject constructor(
         val timedClient = client.withApiTimeout(resolvedRequest.timeoutSeconds)
         val translated = try {
             withContext(Dispatchers.IO) {
-                timedClient.newCall(request).execute().use { resp ->
+                timedClient.newCall(request).executeForTranslation().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) throw TranslationException("HTTP ${resp.code}: ${raw.take(200)}")
                     val parsed = runCatching { json.decodeFromString<ChatResponse>(raw) }
                         .getOrElse {
+                            if (it is TranslationException) throw it
                             throw TranslationException(
                                 appContext.getString(R.string.err_openai_parse_failed_format, raw.take(200)),
                                 it
@@ -542,7 +544,7 @@ class OpenAiTranslator @Inject constructor(
 
         val cacheKey = cache.key(
             trimmed,
-            settings.model,
+            remoteTranslationModelFingerprint("openai", settings.baseUrl, settings.apiKey, settings.model),
             settings.targetLang,
             resolvedRequest.cacheFingerprint,
         )
@@ -561,7 +563,7 @@ class OpenAiTranslator @Inject constructor(
         )
         val timedClient = client.withApiTimeout(resolvedRequest.timeoutSeconds)
         val response = try {
-            timedClient.newCall(request).execute()
+            timedClient.newCall(request).executeForTranslation()
         } catch (error: CancellationException) {
             Timber.i(
                 "OpenAI request=%s cancelled elapsedMs=%d reason=coroutine_cancelled",
@@ -602,6 +604,7 @@ class OpenAiTranslator @Inject constructor(
                     val chunk = runCatching {
                         json.decodeFromString<ChatStreamChunk>(payload)
                     }.getOrNull() ?: continue
+                    chunk.checkTextCompletion()
                     chunk.usage?.let { usage = it }
                     val delta = chunk.choices.firstOrNull()?.delta?.content ?: continue
                     if (!firstTokenLogged && delta.isNotEmpty()) {
@@ -686,7 +689,7 @@ class OpenAiTranslator @Inject constructor(
             .build()
         val modelsResult = runCatching {
             withContext(Dispatchers.IO) {
-                timedClient.newCall(modelsReq).execute().use { resp ->
+                timedClient.newCall(modelsReq).executeForTranslation().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val raw = resp.body?.string().orEmpty()
                     runCatching { json.decodeFromString<ModelsResponse>(raw) }
@@ -726,7 +729,7 @@ class OpenAiTranslator @Inject constructor(
                 .build()
             val start = System.currentTimeMillis()
             withContext(Dispatchers.IO) {
-                timedClient.newCall(chatReq).execute().use { resp ->
+                timedClient.newCall(chatReq).executeForTranslation().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         return@use TestResult(false, "HTTP ${resp.code}: ${raw.take(200)}")
@@ -843,7 +846,7 @@ class OpenAiTranslator @Inject constructor(
             var retryWithoutResponseFormat = false
             val raw = try {
                 withContext(Dispatchers.IO) {
-                    timedClient.newCall(request).execute().use { resp ->
+                    timedClient.newCall(request).executeForTranslation().use { resp ->
                         val body = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful) {
                             if (
@@ -863,7 +866,7 @@ class OpenAiTranslator @Inject constructor(
                             )
                         }
                         runCatching { json.decodeFromString<ChatResponse>(body) }
-                            .getOrNull()
+                            .getOrElse { if (it is TranslationException) throw it else null }
                             ?.choices?.firstOrNull()?.message?.content?.trim()
                     }
                 }

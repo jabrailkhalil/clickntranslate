@@ -2557,16 +2557,7 @@ private fun ActionCard(
 private val MainScreenHorizontalPadding = 16.dp
 
 internal fun openOverlayPermissionSettings(context: Context) {
-    val appSpecificIntent = Intent(
-        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-        Uri.parse("package:${context.packageName}"),
-    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (runCatching { context.startActivity(appSpecificIntent) }.isFailure) {
-        if (runCatching {
-            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.isFailure) Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
-    }
+    context.startActivity(Intent(context, OverlayPermissionGuideActivity::class.java))
 }
 
 @HiltViewModel

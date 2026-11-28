@@ -1,114 +1,102 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.content.res.Resources
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.LocaleList
 import android.view.View
 import java.util.Locale
 
-/**
- * 应用语言（per-app locale）的自管持久化。绕开 [androidx.appcompat.app.AppCompatDelegate]：
- * 在 ComponentActivity + 部分 ROM（如 HyperOS）上 `setApplicationLocales` 持久化不可靠，
- * 重建后 `getApplicationLocales` 又返回空。自己存 BCP-47 tag + attachBaseContext 包装
- * Configuration 是最稳的路径。
- *
- * 空 tag = 跟随系统。
- *
- * Activity 通过 [wrap] 在 `attachBaseContext(newBase)` 中改写 Configuration locale，
- * 这样 Compose 的 `LocalContext.current.resources` 就是目标 locale 的 Resources，
- * `stringResource` 自动读到新语言。
- */
 object AppLocalePrefs {
-    private const val FILE = "locale_prefs"
-    private const val KEY_TAG = "tag"
+    private val field = UiPreferenceField.LANGUAGE
 
-    /** Long-lived overlay contexts resolve the current app language, not their creation-time language. */
+    fun read(context: Context): String = field.prefs(context).getString(field.key, null).orEmpty()
+
+    fun write(context: Context, tag: String) {
+        UiPreferenceTransfer.write(context, field, tag.trim())
+    }
+
+    private fun languageList(base: Context, tag: String): LocaleList =
+        if (tag.isBlank()) (base.applicationContext ?: base).resources.configuration.locales
+        else LocaleList.forLanguageTags(tag)
+
+    private fun withLocales(base: Context, configuration: Configuration, languages: LocaleList): Context {
+        if (languages.isEmpty) return base
+        val primary = languages[0]
+        if (Locale.getDefault() != primary) Locale.setDefault(primary)
+        return base.createConfigurationContext(Configuration(configuration).also { it.setLocales(languages) })
+    }
+
+    fun wrap(base: Context): Context =
+        withLocales(base, base.resources.configuration, languageList(base, read(base)))
+
+    /** Keep the Activity in the wrapper chain for launchers and dependency injection. */
+    fun uiContext(base: Context): Context = object : ContextWrapper(base) {
+        private val localized = wrap(base)
+        override fun getResources() = localized.resources
+        override fun getAssets() = localized.assets
+        override fun getTheme() = localized.theme
+    }
+
     fun live(base: Context): Context = object : ContextWrapper(base) {
-        private var lastTag: String? = null
         private var lastConfig: Configuration? = null
-        private var localized: Context = base
+        private var lastTag: String? = null
+        private var lastLanguages: LocaleList? = null
+        private var localized: Resources = base.resources
+
         override fun getResources(): Resources {
             val tag = read(base)
             val config = base.resources.configuration
-            if (tag != lastTag || config != lastConfig) {
-                localized = wrap(base)
-                lastTag = tag
+            val languages = languageList(base, tag)
+            if (tag != lastTag || config != lastConfig || languages != lastLanguages) {
+                localized = withLocales(base, config, languages).resources
                 lastConfig = Configuration(config)
+                lastTag = tag
+                lastLanguages = languages
             }
-            return localized.resources
+            return localized
         }
         override fun getAssets() = resources.assets
     }
 
-    /** Listener lifetime follows its window; queued changes never refresh a detached window. */
-    fun observe(view: View, refresh: () -> Unit) {
-        val prefs = view.context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        var previous = read(view.context)
-        fun update() {
-            if (!view.isAttachedToWindow) return
-            val current = read(view.context)
-            if (current != previous) {
-                previous = current
-                refresh()
-            }
-        }
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY_TAG || key == null) view.post { update() }
-        }
-        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {
-                prefs.registerOnSharedPreferenceChangeListener(listener)
-                update()
-            }
-            override fun onViewDetachedFromWindow(v: View) {
-                prefs.unregisterOnSharedPreferenceChangeListener(listener)
-            }
-        })
-        if (view.isAttachedToWindow) prefs.registerOnSharedPreferenceChangeListener(listener)
-    }
-
     fun observe(context: Context, onChange: () -> Unit): () -> Unit {
-        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KEY_TAG || key == null) onChange()
+        val store = field.prefs(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, name ->
+            if (name == null || name == field.key) onChange()
         }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        store.registerOnSharedPreferenceChangeListener(listener)
+        return { store.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    /** Keep the Activity chain for Hilt and activity-result launchers. */
-    fun uiContext(base: Context): Context {
-        val localized = wrap(base)
-        return object : ContextWrapper(base) {
-            override fun getResources() = localized.resources
-            override fun getAssets() = localized.assets
-            override fun getTheme() = localized.theme
+    fun observe(view: View, refresh: () -> Unit) {
+        var lastSeen = read(view.context)
+        val update = Runnable {
+            if (view.isAttachedToWindow) {
+                val chosen = read(view.context)
+                if (chosen != lastSeen) {
+                    lastSeen = chosen
+                    refresh()
+                }
+            }
         }
-    }
+        val subscription = object : View.OnAttachStateChangeListener {
+            var unsubscribe: (() -> Unit)? = null
 
-    fun read(context: Context): String = context
-        .getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        .getString(KEY_TAG, "") ?: ""
+            override fun onViewAttachedToWindow(v: View) {
+                if (unsubscribe == null) unsubscribe = observe(v.context) { v.post(update) }
+                update.run()
+            }
 
-    fun write(context: Context, tag: String) {
-        UiPreferenceTransfer.write(context, UiPreferenceField.LANGUAGE, tag.trim())
-    }
-
-    /** Follow Android's language list for this app unless the user explicitly chose an in-app override. */
-    fun wrap(base: Context): Context {
-        val tag = read(base)
-        // The application context receives the framework's per-app locales. An Activity
-        // context may still carry an earlier manual choice during recreation.
-        val locales = if (tag.isBlank()) {
-            base.applicationContext?.resources?.configuration?.locales ?: base.resources.configuration.locales
-        } else LocaleList.forLanguageTags(tag)
-        if (locales.isEmpty) return base
-        Locale.setDefault(locales[0])
-        val cfg = Configuration(base.resources.configuration).apply { setLocales(locales) }
-        return base.createConfigurationContext(cfg)
+            override fun onViewDetachedFromWindow(v: View) {
+                unsubscribe?.invoke()
+                unsubscribe = null
+                v.removeCallbacks(update)
+            }
+        }
+        view.addOnAttachStateChangeListener(subscription)
+        if (!view.isAttachedToWindow) return
+        subscription.onViewAttachedToWindow(view)
     }
 }

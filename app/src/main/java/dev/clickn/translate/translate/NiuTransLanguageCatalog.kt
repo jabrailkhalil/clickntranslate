@@ -1,60 +1,71 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.NiuTransMode
+import java.util.Collections
+import java.util.Locale
 
-/**
- * Versioned copy of the language-code tables published in the NiuTrans v2 documentation.
- *
- * The service uses mostly ISO language codes, but also exposes a few provider-specific values
- * such as `cht`, `pt-BR`, and Pro's `mo`. Keep the complete server catalog here rather than
- * scattering a small, lossy language `when` across request builders.
- */
 internal object NiuTransLanguageCatalog {
-    private val flashCanonicalCodes: Map<String, String> =
-        """sq ar am acu agr ake amu az ga et ee ojb om or os ifb aym knj ify acr amk bdu adh any cpb efi ach ish bin alz quy oc ast an aa arq ab tpi bsn ba eu be mww ber bg is bi bem pl bs fa pot br poh bam map bba bus bqp bnp bch bno bqj bdh ptu bfa cbl gbo bas bum pag bci bhw btx pon bzj gug ncj pt-BR pam nso se cha cv tn ts che ccp cdf tsc chw tt da de tet dv dik dyu tbz mps tih duo ada dua tdt dhv tiv bbc zai nds toki ru djk enx nzi nij nyn ndc ndo fr fo fil fj fi cfm gur kea fon fur frp sa km quw kg fy jy gu gub gof xsm krs guw swc gym gn kl plt ang ka kk ht ko ha nl me cnh hui hlb her hup ky quc gbi gl ca cs gil kac gaa kik kmb cab fr-CA kab cjp cak kn kek cni cop kbh co otq hr ku ckb ksd quz kpg crh xal kbo keo cki pss kle qxr rar kbp kam kqn wes kua tlh kr kw csb rw la lv lo rn lt ln lg dop lb ro rmn ngl rug lsi ond loz lua lub lun rnd lue li jbo mg mt gv mr ml ms mhr mam mk mi mo mn my bn mni meu mah mrw mdy mad mos muv lus mfe umb arn mxv vmw bts mgr pdt mwl mai crp nhg af xh zu ne no azb quh lnd fuv nop ntm nyy niu nia nba nyu nav nyk pcm nr pap pck pa pt ps ata pis top ny tw chr chq cas cjk cce chk qug hne ja sv sm sr crs st sg si mrj eo jiv sk sl sw gd so swp ssx spy huv jmc srm sxn seh kwy sop tzo ksw sco nb sc shn sh ss hsb tg ty te ta th to tig tmh tr tk tpm ctd tyv iou tex lcm teo tvl tll tgl tum toj ttj wal war ve wol udm ur uk uz ppk usp wlx prk wsk wrs vun cy wls urh mau guc wa es he shi el haw sd hu sn ceb syc hwc hmo lcp sid mbb shp ssd gnw kyu hil nn dsb lfn ie hy jac ace ig it yi hi su id jv en yua yo vi yue ikk izz pil jae yon zyb byr iso iba ilo ibg yap qvi io ia dje zh cht dz ifa czt dtp bcl tzh zne ncx nch frm"""
-            .splitToCanonicalMap()
+    private class Catalog(codes: String) {
+        private val canonical = codes.splitToSequence(' ', '\n').filter(String::isNotBlank).associateBy { it.lowercase(Locale.ROOT) }
+        val codes: Set<String> = Collections.unmodifiableSet(canonical.values.toSet())
 
-    private val proCanonicalCodes: Map<String, String> =
-        """zh cht en fr es pt ja tr ru ar ko th it de vi ms id fil hi pl cs nl km my fa gu ur te mr he bn ta uk ti kk mo yue"""
-            .splitToCanonicalMap()
+        fun lookup(value: String): String? = canonical[value]
+    }
 
-    val flashCodes: Set<String> get() = flashCanonicalCodes.values.toSet()
-    val proCodes: Set<String> get() = proCanonicalCodes.values.toSet()
+    private val flash = Catalog(
+        """
+aa ab ace ach acr acu ada adh af agr ake alz am amk amu an ang any ar arn arq ast ata aym az azb ba
+bam bas bba bbc bch bci bcl bdh bdu be bem ber bfa bg bhw bi bin bn bno bnp bqj bqp br bs bsn bts
+btx bum bus byr bzj ca cab cak cas cbl cce ccp cdf ceb cfm cha che chk chq chr cht chw cjk cjp ckb
+cki cnh cni co cop cpb crh crp crs cs csb ctd cv cy czt da de dhv dik dje djk dop dsb dtp dua duo dv
+dyu dz ee efi el en enx eo es et eu fa fi fil fj fo fon fr fr-CA frm frp fur fuv fy ga gaa gbi gbo
+gd gil gl gn gnw gof gu gub guc gug gur guw gv gym ha haw he her hi hil hlb hmo hne hr hsb ht hu hui
+hup huv hwc hy ia iba ibg id ie ifa ifb ify ig ikk ilo io iou is ish iso it izz ja jac jae jbo jiv
+jmc jv jy ka kab kac kam kbh kbo kbp kea kek keo kg kik kk kl kle km kmb kn knj ko kpg kqn kr krs
+ksd ksw ku kua kw kwy ky kyu la lb lcm lcp lfn lg li ln lnd lo loz lsi lt lua lub lue lun lus lv mad
+mah mai mam map mau mbb mdy me meu mfe mg mgr mhr mi mk ml mn mni mo mos mps mr mrj mrw ms mt muv
+mwl mww mxv my nav nb nba nch ncj ncx ndc ndo nds ne ngl nhg nia nij niu nl nn no nop nr nso ntm ny
+nyk nyn nyu nyy nzi oc ojb om ond or os otq pa pag pam pap pck pcm pdt pil pis pl plt poh pon pot
+ppk prk ps pss pt pt-BR ptu quc qug quh quw quy quz qvi qxr rar rmn rn rnd ro ru rug rw sa sc sco sd
+se seh sg sh shi shn shp si sid sk sl sm sn so sop spy sq sr srm ss ssd ssx st su sv sw swc swp sxn
+syc ta tbz tdt te teo tet tex tg tgl th tig tih tiv tk tlh tll tmh tn to toj toki top tpi tpm tr ts
+tsc tt ttj tum tvl tw ty tyv tzh tzo udm uk umb ur urh usp uz ve vi vmw vun wa wal war wes wls wlx
+wol wrs wsk xal xh xsm yap yi yo yon yua yue zai zh zne zu zyb
+""",
+    )
+    private val pro = Catalog(
+        """
+ar bn cht cs de en es fa fil fr gu he hi id it ja kk km ko mo mr ms my nl pl pt ru ta te th ti tr uk
+ur vi yue zh
+""",
+    )
+
+    val flashCodes: Set<String> get() = flash.codes
+    val proCodes: Set<String> get() = pro.codes
 
     fun mapSource(code: String, mode: NiuTransMode): String? =
-        map(code = code, mode = mode, allowAuto = true)
+        if (code.trim().equals("auto", ignoreCase = true)) "auto" else mapTarget(code, mode)
 
-    fun mapTarget(code: String, mode: NiuTransMode): String? =
-        map(code = code, mode = mode, allowAuto = false)
-
-    private fun map(code: String, mode: NiuTransMode, allowAuto: Boolean): String? {
-        val raw = code.trim()
-        if (raw.isEmpty()) return null
-        if (raw.equals("auto", ignoreCase = true)) return "auto".takeIf { allowAuto }
-
-        val normalized = raw.lowercase()
-        val providerCode = when (normalized) {
-            "zh", "zh-cn", "zh-hans", "zh-sg" -> "zh"
-            "zh-tw", "zh-hant", "zh-hk", "zh-mo" -> "cht"
+    fun mapTarget(code: String, mode: NiuTransMode): String? {
+        val tag = code.trim().replace('_', '-').lowercase(Locale.ROOT)
+        val catalog = if (mode == NiuTransMode.FLASH) flash else pro
+        catalog.lookup(tag)?.let { return it }
+        val parts = tag.split('-')
+        val language = parts.first()
+        val wire = when (language) {
+            "zh" -> when {
+                "hant" in parts || "cht" in parts -> "cht"
+                "hans" in parts || "chs" in parts -> "zh"
+                parts.any { it == "tw" || it == "hk" || it == "mo" } -> "cht"
+                else -> "zh"
+            }
             "jp" -> "ja"
             "kor" -> "ko"
             "tl" -> "fil"
-            "bo" -> "ti"
-            "mn" -> if (mode == NiuTransMode.PRO) "mo" else "mn"
-            else -> normalized
+            "bo" -> if (mode == NiuTransMode.PRO) "ti" else language
+            "mn" -> if (mode == NiuTransMode.PRO) "mo" else language
+            else -> language
         }
-        val catalog = when (mode) {
-            NiuTransMode.FLASH -> flashCanonicalCodes
-            NiuTransMode.PRO -> proCanonicalCodes
-        }
-        catalog[providerCode]?.let { return it }
-        val primary = providerCode.substringBefore('-')
-        return catalog[primary]
+        return catalog.lookup(wire)
     }
-
-    private fun String.splitToCanonicalMap(): Map<String, String> =
-        trim().split(Regex("\\s+"))
-            .filter(String::isNotBlank)
-            .associateBy(String::lowercase)
 }

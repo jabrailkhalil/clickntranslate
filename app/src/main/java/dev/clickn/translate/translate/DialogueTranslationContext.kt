@@ -8,6 +8,9 @@ import dev.clickn.translate.glossary.supportsTranslationPromptContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
+import java.security.MessageDigest
+import java.util.Base64
+import dev.clickn.translate.data.TranslatorEngine
 import kotlinx.serialization.json.Json
 
 @Serializable
@@ -199,15 +202,23 @@ internal object DialogueTranslationContextPolicy {
         else -> settings.translationContextMode
     }
 
-    fun contextKey(settings: Settings): String = listOf(
-        settings.translatorEngine.name,
-        settings.translationContextMode.name,
-        settings.sourceLang,
-        settings.targetLang,
-        settings.model,
-        settings.anthropicModel,
-        settings.activeTranslationPresetId,
-    ).joinToString("|")
+    fun contextKey(settings: Settings): String {
+        val engine = settings.translatorEngine
+        val modelProfile = when (engine) {
+            TranslatorEngine.OPENAI -> remoteTranslationModelFingerprint("openai", settings.baseUrl, settings.apiKey, settings.model)
+            TranslatorEngine.ANTHROPIC -> remoteTranslationModelFingerprint("anthropic", settings.anthropicBaseUrl, settings.anthropicApiKey, settings.anthropicModel)
+            else -> translationProfileDigest(settings.localLlmContextSize.toString(), settings.localLlmMaxNewTokens.toString())
+        }
+        val remote = engine == TranslatorEngine.OPENAI || engine == TranslatorEngine.ANTHROPIC
+        val appPackage = settings.runtimeTranslationScopePackage?.trim().orEmpty()
+        val appName = if (appPackage.isEmpty()) settings.runtimeTranslationPromptContext.currentApplication
+            ?.trim()?.takeIf(String::isNotEmpty) ?: settings.runtimeTranslationScopeLabel.trim() else ""
+        return translationProfileDigest(
+            engine.name, effectiveMode(settings).name, settings.sourceLang, settings.targetLang, settings.activeTranslationPresetId,
+            modelProfile, appPackage, appName, settings.promptTemplate,
+            if (remote) Json.encodeToString(settings.openAiRequestOptions) else "",
+        )
+    }
 
     fun contextualize(
         settings: Settings,
@@ -330,4 +341,18 @@ internal object SingleMergedFloatingPromptContextPolicy {
     }
 
     private fun String.singleLine(): String = replace("\r", " ").replace("\n", " ").trim()
+}
+
+internal fun remoteTranslationModelFingerprint(provider: String, baseUrl: String, credential: String, model: String): String =
+    translationProfileDigest(provider, baseUrl.trim(), credential.trim(), model)
+
+private fun translationProfileDigest(vararg components: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    for (component in components) {
+        val bytes = component.toByteArray(Charsets.UTF_8)
+        digest.update(bytes.size.toString().toByteArray(Charsets.US_ASCII))
+        digest.update(0.toByte())
+        digest.update(bytes)
+    }
+    return Base64.getEncoder().encodeToString(digest.digest())
 }

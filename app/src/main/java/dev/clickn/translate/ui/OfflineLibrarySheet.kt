@@ -169,10 +169,12 @@ internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel,
             TextButton(onClick = { showSpecialized = true }) { Text(stringResource(R.string.polish_specialized_models)) }
         }
     }
-    if (languagePicker.isNotEmpty()) ModalBottomSheet(onDismissRequest = { languagePicker = "" }) {
+    if (languagePicker.isNotEmpty()) ModalBottomSheet(onDismissRequest = { languagePicker = "" },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val isSource = languagePicker == "source"
         val selected = if (isSource) source else target
-        LanguageSheet(isSource, selected, allowAuto = false, mlKitOnly = true) { code ->
+        LanguageSheet(isSource, selected, allowAuto = false, mlKitOnly = true, pinned = settings.pinnedLanguages,
+            trackRecent = false) { code ->
             val canonical = MlKitLanguagePolicy.resolveTarget(code)
             if (isSource) {
                 if (canonical == target) target = source

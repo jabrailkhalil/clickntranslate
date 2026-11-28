@@ -9,6 +9,9 @@ import dev.clickn.translate.data.OpenAiRequestOptions
 import java.io.IOException
 import java.io.InterruptedIOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -554,6 +557,46 @@ class StructuredContextBatchTranslationTest {
             assertTrue(error === cancellation)
         }
         assertEquals(listOf(listOf(0, 1)), calls)
+    }
+
+    @Test
+    fun twoConflictingCompleteAnswersAreRetriedBeforeAnyResultIsPublished() = runBlocking {
+        val first = """{"translations":[{"id":1,"translation":"A"},{"id":2,"translation":"B"}]}"""
+        val second = """{"translations":[{"id":1,"translation":"X"},{"id":2,"translation":"Y"}]}"""
+        val reversed = """{"translations":[{"id":2,"translation":"B"},{"id":1,"translation":"A"}]}"""
+        assertTrue(StructuredBatchResponseParser.parse(first + reversed, listOf(0, 1), json).batchComplete)
+
+        val updates = mutableListOf<BatchTranslationUpdate>()
+        var calls = 0
+        val result = StructuredBatchTranslationRunner.translate(listOf("a", "b"), json, updates::add) {
+            calls++
+            assertTrue(updates.isEmpty())
+            if (calls == 1) first + "\n" + second else second
+        }
+        assertEquals(2, calls)
+        assertEquals(listOf("X", "Y"), result)
+        assertEquals(listOf("X", "Y"), updates.map { it.text })
+    }
+
+    @Test
+    fun cancellationBetweenTransportAndCommitPublishesNoStalePage() = runBlocking {
+        var calls = 0
+        var parsed = 0
+        val updates = mutableListOf<BatchTranslationUpdate>()
+        val job = launch {
+            val owner = currentCoroutineContext()[Job]!!
+            StructuredBatchTranslationRunner.translate(listOf("a", "b"), json, updates::add,
+                onParsed = { _, _ -> parsed++ }) {
+                calls++
+                owner.cancel()
+                """{"translations":[{"id":1,"translation":"A"},{"id":2,"translation":"B"}]}"""
+            }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertEquals(1, calls)
+        assertEquals(0, parsed)
+        assertTrue(updates.isEmpty())
     }
 
     private fun String.countOccurrences(value: String): Int {

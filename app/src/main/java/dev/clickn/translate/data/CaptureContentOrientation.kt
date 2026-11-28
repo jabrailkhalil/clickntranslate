@@ -1,12 +1,18 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
 import kotlinx.serialization.Serializable
 
-/** The orientation of the content inside a capture, independent of the host device orientation. */
+/** Stored by name in settings and presets, including backups from earlier versions. */
 @Serializable
 enum class CaptureContentOrientation {
-    AUTO,
-    LANDSCAPE,
-    PORTRAIT,
+    AUTO, LANDSCAPE, PORTRAIT;
+
+    fun needsRotationEstimate(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        return when (this) {
+            LANDSCAPE -> width < height
+            PORTRAIT -> width >= height
+            AUTO -> false
+        }
+    }
 }

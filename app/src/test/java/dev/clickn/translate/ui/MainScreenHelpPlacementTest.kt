@@ -124,7 +124,7 @@ class MainScreenHelpPlacementTest {
             CopyCase(
                 "English permission hint",
                 englishStrings,
-                "Tap the button above to grant the overlay permission first.",
+                "Use the button above to let the floating control appear over other apps.",
             ),
             CopyCase(
                 "Chinese permission hint",
@@ -140,8 +140,6 @@ class MainScreenHelpPlacementTest {
     fun homeCompatibilityRestoration_tableDriven() {
         val main = sourceFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
         val settings = sourceFile("src/main/java/dev/clickn/translate/ui/SettingsScreen.kt").readText()
-        val englishStrings = sourceFile("src/main/res/values/strings.xml").readText()
-        val chineseStrings = sourceFile("src/main/res/values-zh-rCN/strings.xml").readText()
         val statusCard = main.substring(
             main.indexOf("private fun StatusCard("),
             main.indexOf("private fun StatusRow("),
@@ -189,14 +187,18 @@ class MainScreenHelpPlacementTest {
                     "batteryOk = RomHelper.isIgnoringBatteryOptimizations(context)"
                 ),
             ),
-            Case(
-                "onboarding copy points back to home compatibility",
-                englishStrings.contains(
-                    "System compatibility section on the home screen"
-                ) && chineseStrings.contains("主屏“系统兼容”区域"),
-            ),
         ).forEach { case ->
             assertTrue(case.name, case.actual)
+        }
+        for (folder in listOf("values", "values-de", "values-es", "values-fr", "values-ru", "values-zh-rCN")) {
+            val file = sourceFile("src/main/res/$folder/strings.xml")
+            val nodes = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+                .newDocumentBuilder().parse(file).getElementsByTagName("string")
+            fun value(key: String): String = (0 until nodes.length).asSequence().map(nodes::item)
+                .first { it.attributes.getNamedItem("name").nodeValue == key }.textContent
+            val guide = value("onboarding_rail_body")
+            assertTrue("$folder names the capture card", guide.contains(value("main_section_capture"), ignoreCase = true))
+            assertTrue("$folder names its help button", guide.contains(value("main_help"), ignoreCase = true))
         }
     }
 

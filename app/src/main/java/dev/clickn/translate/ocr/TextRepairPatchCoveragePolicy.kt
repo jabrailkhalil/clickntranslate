@@ -1,7 +1,5 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Requires all confirmed erase targets, not all pixels in their enclosing text rectangle. */
 internal object TextRepairPatchCoveragePolicy {
     fun canDisplay(
         repairedPixels: Int,
@@ -10,24 +8,9 @@ internal object TextRepairPatchCoveragePolicy {
         requiredCoveragePixels: Int = 0,
         repairedRequiredCoveragePixels: Int = requiredCoveragePixels,
         completionReliable: Boolean = true,
-    ): Boolean = hasPatchPixels &&
-        repairedPixels > 0 &&
-        residualPixels == 0 &&
-        completionReliable &&
-        requiredCoverageFraction(
-            requiredCoveragePixels = requiredCoveragePixels,
-            repairedRequiredCoveragePixels = repairedRequiredCoveragePixels,
-        ) >= MIN_REQUIRED_COVERAGE_FRACTION
-
-    private fun requiredCoverageFraction(
-        requiredCoveragePixels: Int,
-        repairedRequiredCoveragePixels: Int,
-    ): Float = if (requiredCoveragePixels <= 0) {
-        1f
-    } else {
-        repairedRequiredCoveragePixels.coerceIn(0, requiredCoveragePixels).toFloat() /
-            requiredCoveragePixels
+    ): Boolean {
+        val completelyRepaired = repairedPixels > 0 && residualPixels == 0
+        val coversTarget = requiredCoveragePixels <= 0 || repairedRequiredCoveragePixels >= requiredCoveragePixels
+        return hasPatchPixels && completionReliable && completelyRepaired && coversTarget
     }
-
-    private const val MIN_REQUIRED_COVERAGE_FRACTION = 1f
 }

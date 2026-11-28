@@ -1,20 +1,12 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import java.text.Normalizer
 import java.util.Locale
-import kotlin.math.abs
+import dev.clickn.translate.ocr.MangaMixedScriptOutcome.*
 
-internal data class MangaMixedScriptPaddleLine(
-    val text: String,
-    val confidence: Float,
-)
+internal data class MangaMixedScriptPaddleLine(val text: String, val confidence: Float)
 
-internal enum class MangaMixedScriptOutcome {
-    KEEP_MANGA,
-    CORRECTED_WITH_PADDLE,
-    PRESERVE_ORIGINAL_IMAGE,
-}
+internal enum class MangaMixedScriptOutcome { KEEP_MANGA, CORRECTED_WITH_PADDLE, PRESERVE_ORIGINAL_IMAGE }
 
 internal data class MangaMixedScriptDecision(
     val outcome: MangaMixedScriptOutcome,
@@ -24,255 +16,140 @@ internal data class MangaMixedScriptDecision(
     val paddleRuns: List<String>,
 )
 
-/**
- * Keeps manga-ocr as the Japanese recognizer while allowing a high-confidence Paddle line result
- * to repair only Latin words. Whole-line Paddle replacement is deliberately avoided because its
- * detected members may include furigana or small neighbouring glyphs that manga-ocr correctly
- * suppresses.
- */
 internal object MangaMixedScriptCorrectionPolicy {
-    private const val MIN_LATIN_LETTERS = 3
-    private const val MIN_PADDLE_CONFIDENCE = 0.90f
-    private const val MIN_LENGTH_RATIO = 0.50f
+    private const val MIN_ANCHOR = 3
 
-    fun requiresPaddleComparison(mangaText: String): Boolean =
-        latinRuns(mangaText).isNotEmpty()
-
-    fun decide(
-        mangaText: String,
-        paddleLines: List<MangaMixedScriptPaddleLine>,
-    ): MangaMixedScriptDecision {
-        val mangaSpans = latinRuns(mangaText)
-        if (mangaSpans.isEmpty()) {
-            return MangaMixedScriptDecision(
-                outcome = MangaMixedScriptOutcome.KEEP_MANGA,
-                outputText = mangaText,
-                reason = "no_latin_run",
-                mangaRuns = emptyList(),
-                paddleRuns = emptyList(),
-            )
-        }
-
-        val paddleCandidates = paddleLines.flatMap { line ->
-            if (!line.confidence.isFinite() || line.confidence < MIN_PADDLE_CONFIDENCE) {
-                emptyList()
-            } else {
-                latinRuns(line.text).map { span ->
-                    PaddleRun(
-                        anchorText = span.text,
-                        replacementText = trailingLexicalEnvelope(line.text, span).text,
-                        confidence = line.confidence,
-                    )
-                }
-            }
-        }.toMutableList()
-        if (paddleCandidates.size < mangaSpans.size) {
-            return preserveOriginal(
-                reason = "missing_reliable_paddle_run",
-                mangaSpans = mangaSpans,
-                paddleCandidates = paddleCandidates,
-            )
-        }
-
-        val replacements = mutableListOf<Replacement>()
-        for (mangaSpan in mangaSpans) {
-            val ranked = paddleCandidates
-                .filter { candidate -> comparableLengths(mangaSpan.text, candidate.anchorText) }
-                .map { candidate -> candidate to matchCost(mangaSpan.text, candidate.anchorText) }
-                .sortedBy { (_, cost) -> cost }
-            val best = ranked.firstOrNull()
-                ?: return preserveOriginal(
-                    reason = "unmatched_latin_run",
-                    mangaSpans = mangaSpans,
-                    paddleCandidates = paddleCandidates,
-                )
-            val equallyGoodDifferentCandidate = ranked.drop(1).firstOrNull { (candidate, cost) ->
-                abs(cost - best.second) < 0.0001f &&
-                    normalizeLatin(candidate.anchorText) != normalizeLatin(best.first.anchorText)
-            }
-            if (equallyGoodDifferentCandidate != null) {
-                return preserveOriginal(
-                    reason = "ambiguous_paddle_run",
-                    mangaSpans = mangaSpans,
-                    paddleCandidates = paddleCandidates,
-                )
-            }
-            replacements += Replacement(
-                mangaSpan = mangaSpan,
-                mangaEnvelope = trailingLexicalEnvelope(mangaText, mangaSpan),
-                paddleRun = best.first,
-            )
-            paddleCandidates.remove(best.first)
-        }
-
-        val changed = replacements.filterNot { replacement ->
-            normalizeLatin(replacement.mangaSpan.text) ==
-                normalizeLatin(replacement.paddleRun.anchorText)
-        }
-        if (changed.isEmpty()) {
-            return MangaMixedScriptDecision(
-                outcome = MangaMixedScriptOutcome.KEEP_MANGA,
-                outputText = mangaText,
-                reason = "cross_model_agreement",
-                mangaRuns = mangaSpans.map(LatinSpan::text),
-                paddleRuns = replacements.map { replacement ->
-                    replacement.paddleRun.replacementText
-                },
-            )
-        }
-
-        val corrected = StringBuilder(mangaText).also { output ->
-            changed.sortedByDescending { replacement -> replacement.mangaEnvelope.start }
-                .forEach { replacement ->
-                    output.replace(
-                        replacement.mangaEnvelope.start,
-                        replacement.mangaEnvelope.endExclusive,
-                        replacement.paddleRun.replacementText,
-                    )
-                }
-            }
-            .toString()
-        return MangaMixedScriptDecision(
-            outcome = MangaMixedScriptOutcome.CORRECTED_WITH_PADDLE,
-            outputText = corrected,
-            reason = "high_confidence_latin_repair",
-            mangaRuns = mangaSpans.map(LatinSpan::text),
-            paddleRuns = replacements.map { replacement ->
-                replacement.paddleRun.replacementText
-            },
-        )
+    private class Envelope(val text: String, val start: Int, anchorEnd: Int, val endExclusive: Int) {
+        val anchor = text.substring(start, anchorEnd)
+        val normalized = Normalizer.normalize(anchor, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+        fun surface() = text.substring(start, endExclusive)
     }
 
-    private fun preserveOriginal(
-        reason: String,
-        mangaSpans: List<LatinSpan>,
-        paddleCandidates: List<PaddleRun>,
-    ): MangaMixedScriptDecision = MangaMixedScriptDecision(
-        outcome = MangaMixedScriptOutcome.PRESERVE_ORIGINAL_IMAGE,
-        outputText = null,
-        reason = reason,
-        mangaRuns = mangaSpans.map(LatinSpan::text),
-        paddleRuns = paddleCandidates.map(PaddleRun::replacementText),
-    )
+    private class Replacement(val mangaEnvelope: Envelope, val paddle: Envelope)
 
-    private fun comparableLengths(first: String, second: String): Boolean {
-        val shorter = minOf(first.length, second.length).toFloat()
-        val longer = maxOf(first.length, second.length).toFloat()
-        return longer > 0f && shorter / longer >= MIN_LENGTH_RATIO
-    }
-
-    private fun matchCost(first: String, second: String): Float {
-        val normalizedFirst = normalizeLatin(first)
-        val normalizedSecond = normalizeLatin(second)
-        val longest = maxOf(normalizedFirst.length, normalizedSecond.length).coerceAtLeast(1)
-        val editCost = levenshteinDistance(normalizedFirst, normalizedSecond).toFloat() / longest
-        val lengthCost = abs(normalizedFirst.length - normalizedSecond.length).toFloat() / longest
-        return editCost + lengthCost * 0.25f
-    }
-
-    private fun normalizeLatin(value: String): String =
-        Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
-
-    /**
-     * Includes only connector + short-Latin fragments immediately following a long Latin anchor.
-     * Sentence punctuation stays outside the envelope unless a one- or two-letter fragment follows
-     * it. This lets a corrected anchor remove OCR residue such as `.e` while preserving the final
-     * `!` in `armosprer.e!`. Cross-model anchor agreement never rewrites the envelope.
-     */
-    private fun trailingLexicalEnvelope(text: String, anchor: LatinSpan): LexicalEnvelope {
-        var endExclusive = anchor.endExclusive
-        while (endExclusive < text.length && isInternalLatinConnector(text[endExclusive])) {
-            var cursor = endExclusive + 1
-            var shortRunLetters = 0
-            while (cursor < text.length && isLatinLetter(text[cursor])) {
-                shortRunLetters++
-                cursor++
-            }
-            if (shortRunLetters !in 1 until MIN_LATIN_LETTERS) break
-            endExclusive = cursor
-        }
-        return LexicalEnvelope(
-            start = anchor.start,
-            endExclusive = endExclusive,
-            text = text.substring(anchor.start, endExclusive),
-        )
-    }
-
-    private fun isInternalLatinConnector(char: Char): Boolean = when (char) {
-        '.', '．', '_', '-', '‐', '‑', '‒', '–', '—', '\'', '’' -> true
-        else -> false
-    }
-
-    private fun isLatinLetter(char: Char): Boolean =
-        Character.isLetter(char) &&
-            Character.UnicodeScript.of(char.code) == Character.UnicodeScript.LATIN
-
-    private fun latinRuns(text: String): List<LatinSpan> {
-        val result = mutableListOf<LatinSpan>()
-        var start = -1
+    fun requiresPaddleComparison(mangaText: String): Boolean {
         var letters = 0
-        fun finish(endExclusive: Int) {
-            if (start >= 0 && letters >= MIN_LATIN_LETTERS) {
-                result += LatinSpan(start, endExclusive, text.substring(start, endExclusive))
-            }
-            start = -1
-            letters = 0
-        }
-
-        text.forEachIndexed { index, char ->
-            if (isLatinLetter(char)) {
-                if (start < 0) start = index
-                letters++
+        for (c in mangaText) {
+            if (isLatin(c)) {
+                if (++letters == MIN_ANCHOR) return true
             } else {
-                finish(index)
+                letters = 0
             }
         }
-        finish(text.length)
-        return result
+        return false
     }
 
-    private fun levenshteinDistance(first: String, second: String): Int {
-        if (first.isEmpty()) return second.length
-        if (second.isEmpty()) return first.length
-        var previous = IntArray(second.length + 1) { it }
-        var current = IntArray(second.length + 1)
-        for (firstIndex in first.indices) {
-            current[0] = firstIndex + 1
-            for (secondIndex in second.indices) {
-                current[secondIndex + 1] = minOf(
-                    current[secondIndex] + 1,
-                    previous[secondIndex + 1] + 1,
-                    previous[secondIndex] + if (first[firstIndex] == second[secondIndex]) 0 else 1,
-                )
-            }
-            val swap = previous
-            previous = current
-            current = swap
+    fun decide(mangaText: String, paddleLines: List<MangaMixedScriptPaddleLine>): MangaMixedScriptDecision {
+        val manga = ArrayList<Envelope>()
+        collect(mangaText, manga)
+        if (manga.isEmpty()) return MangaMixedScriptDecision(KEEP_MANGA, mangaText, "no_latin_run", emptyList(), emptyList())
+
+        val anchors = manga.map { it.anchor }
+        val paddle = ArrayList<Envelope>()
+        for (line in paddleLines) {
+            if (line.confidence.isFinite() && line.confidence >= 0.9f) collect(line.text, paddle)
         }
-        return previous[second.length]
+        fun preserve(reason: String) = MangaMixedScriptDecision(
+            PRESERVE_ORIGINAL_IMAGE, null, reason, anchors, paddle.map { it.surface() },
+        )
+        if (paddle.size < manga.size) return preserve("missing_reliable_paddle_run")
+
+        val selected = ArrayList<String>(manga.size)
+        val replacements = ArrayList<Replacement>()
+        var distances = IntArray(0)
+        for (source in manga) {
+            var winner = -1
+            var best = -1.0
+            var tied = false
+            for (i in paddle.indices) {
+                val target = paddle[i]
+                val short = minOf(source.anchor.length, target.anchor.length)
+                val long = maxOf(source.anchor.length, target.anchor.length)
+                if (short.toLong() * 2 < long) continue
+                val score = if (paddle.size == 1) {
+                    1.0
+                } else {
+                    val a = source.normalized
+                    val b = target.normalized
+                    val edit = if (a == b) 0 else {
+                        if (distances.size <= b.length) distances = IntArray(b.length + 1)
+                        editDistance(a, b, distances)
+                    }
+                    val longest = maxOf(a.length, b.length)
+                    (4.0 * (longest - edit) + minOf(a.length, b.length)) / longest
+                }
+                if (score > best + 1e-9) {
+                    best = score
+                    winner = i
+                    tied = false
+                } else if (kotlin.math.abs(score - best) <= 1e-9 && target.normalized != paddle[winner].normalized) {
+                    tied = true
+                }
+            }
+            if (winner < 0) return preserve("unmatched_latin_run")
+            if (tied) return preserve("ambiguous_paddle_run")
+            val target = paddle.removeAt(winner)
+            selected.add(target.surface())
+            if (source.normalized != target.normalized) replacements.add(Replacement(source, target))
+        }
+        if (replacements.isEmpty()) {
+            return MangaMixedScriptDecision(KEEP_MANGA, mangaText, "cross_model_agreement", anchors, selected)
+        }
+        // Whole-line Paddle replacement is deliberately avoided so surrounding Japanese text is preserved.
+        val output = buildString(mangaText.length) {
+            var cursor = 0
+            for (replacement in replacements) {
+                append(mangaText, cursor, replacement.mangaEnvelope.start)
+                val target = replacement.paddle
+                append(target.text, target.start, target.endExclusive)
+                cursor = replacement.mangaEnvelope.endExclusive
+            }
+            append(mangaText, cursor, mangaText.length)
+        }
+        return MangaMixedScriptDecision(CORRECTED_WITH_PADDLE, output, "high_confidence_latin_repair", anchors, selected)
     }
 
-    private data class LatinSpan(
-        val start: Int,
-        val endExclusive: Int,
-        val text: String,
-    )
+    private fun collect(text: String, result: MutableList<Envelope>) {
+        var pos = 0
+        while (pos < text.length) {
+            if (!isLatin(text[pos])) {
+                pos++
+                continue
+            }
+            val start = pos++
+            while (pos < text.length && isLatin(text[pos])) pos++
+            if (pos - start < MIN_ANCHOR) continue
+            val anchorEnd = pos
+            while (pos < text.length && isConnector(text[pos])) {
+                val fragment = pos + 1
+                var next = fragment
+                while (next < text.length && next - fragment < MIN_ANCHOR && isLatin(text[next])) next++
+                if (next - fragment !in 1 until MIN_ANCHOR) break
+                pos = next
+            }
+            result.add(Envelope(text, start, anchorEnd, pos))
+        }
+    }
 
-    private data class LexicalEnvelope(
-        val start: Int,
-        val endExclusive: Int,
-        val text: String,
-    )
+    private fun isLatin(c: Char): Boolean = when (c) {
+        in 'a'..'z', in 'A'..'Z' -> true
+        else -> c.code >= 0x80 && c.isLetter() && Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN
+    }
 
-    private data class Replacement(
-        val mangaSpan: LatinSpan,
-        val mangaEnvelope: LexicalEnvelope,
-        val paddleRun: PaddleRun,
-    )
+    private fun isConnector(c: Char) = c == '.' || c == '-' || c == '\'' || c == '_' ||
+        c in '\u2010'..'\u2014' || c == '\u2019' || c == '\uFF0E'
 
-    private data class PaddleRun(
-        val anchorText: String,
-        val replacementText: String,
-        val confidence: Float,
-    )
+    private fun editDistance(a: String, b: String, row: IntArray): Int {
+        for (j in 0..b.length) row[j] = j
+        for (i in a.indices) {
+            var previous = row[0]
+            row[0] = i + 1
+            for (j in b.indices) {
+                val above = row[j + 1]
+                row[j + 1] = minOf(above + 1, row[j] + 1, previous + if (a[i] == b[j]) 0 else 1)
+                previous = above
+            }
+        }
+        return row[b.length]
+    }
 }

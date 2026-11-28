@@ -1,164 +1,107 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
-/**
- * Decodes the raw stdout format produced by `screencap` when it is invoked
- * without `-p`.
- *
- * AOSP writes little-endian width, height, pixel format, optional colorspace,
- * then compact pixel rows. Older platform builds omit the colorspace field.
- */
+/** Reader for the packed little-endian rows emitted by Android's screencap command. */
 internal object ShizukuRawScreencapDecoder {
+    private const val PREFIX = 3 * Int.SIZE_BYTES
+    private const val EXTENDED = PREFIX + Int.SIZE_BYTES
 
-    private const val LEGACY_HEADER_BYTES = 12
-    private const val COLORSPACE_HEADER_BYTES = 16
-    private const val UNKNOWN_COLORSPACE = 0
-    private const val MAX_DIMENSION = 10_000
-    private const val MAX_PIXELS = 25_000_000
-
-    internal data class FrameSpec(
-        val width: Int,
-        val height: Int,
-        val pixelFormat: Int,
-        val colorspace: Int,
-        val headerBytes: Int,
-        val bytesPerPixel: Int,
-        val bitmapEncoding: BitmapEncoding
-    ) {
-        val pixelByteCount: Int = width * height * bytesPerPixel
+    internal enum class BitmapEncoding(val bytesPerPixel: Int) {
+        ARGB_8888_DIRECT(4), RGB_565_DIRECT(2), RGB_888_TO_ARGB_8888(3),
     }
 
     internal data class HeaderProbe(
-        val width: Int,
-        val height: Int,
-        val pixelFormat: Int,
-        val pixelByteCount: Int,
+        val width: Int, val height: Int, val pixelFormat: Int, val pixelByteCount: Int,
     )
 
-    internal enum class BitmapEncoding {
-        ARGB_8888_DIRECT,
-        RGB_565_DIRECT,
-        RGB_888_TO_ARGB_8888
+    internal data class FrameSpec(
+        val width: Int, val height: Int, val pixelFormat: Int, val colorspace: Int,
+        val headerBytes: Int, val bytesPerPixel: Int, val bitmapEncoding: BitmapEncoding,
+    ) {
+        val pixelByteCount: Int get() = width * height * bytesPerPixel
     }
 
-    fun decode(bytes: ByteArray): Bitmap? {
-        val spec = parse(bytes) ?: return null
-        val offset = spec.headerBytes
-        return when (spec.bitmapEncoding) {
-            BitmapEncoding.ARGB_8888_DIRECT -> Bitmap
-                .createBitmap(spec.width, spec.height, Bitmap.Config.ARGB_8888)
-                .also { bitmap ->
-                    bitmap.copyPixelsFromBuffer(
-                        ByteBuffer.wrap(bytes, offset, spec.pixelByteCount)
-                    )
-                }
-
-            BitmapEncoding.RGB_565_DIRECT -> Bitmap
-                .createBitmap(spec.width, spec.height, Bitmap.Config.RGB_565)
-                .also { bitmap ->
-                    bitmap.copyPixelsFromBuffer(
-                        ByteBuffer.wrap(bytes, offset, spec.pixelByteCount)
-                    )
-                }
-
-            BitmapEncoding.RGB_888_TO_ARGB_8888 -> decodeRgb888(spec, bytes, offset)
-        }
-    }
-
-    /**
-     * Reads only the common 12-byte prefix so the caller can allocate the final raw-frame buffer
-     * once. Current frames use a 16-byte header; legacy frames are exactly four bytes shorter.
-     */
-    internal fun probeHeader(prefix: ByteArray): HeaderProbe? {
-        if (prefix.size < LEGACY_HEADER_BYTES) return null
-        val width = readIntLe(prefix, 0)
-        val height = readIntLe(prefix, 4)
-        val format = readIntLe(prefix, 8)
-        val encoding = encodingFor(format) ?: return null
-        if (!isPlausibleDimensions(width, height)) return null
-        val pixelBytes = width.toLong() * height.toLong() * encoding.bytesPerPixel
-        if (pixelBytes > Int.MAX_VALUE) return null
-        return HeaderProbe(width, height, format, pixelBytes.toInt())
-    }
-
-    internal fun parse(bytes: ByteArray): FrameSpec? =
-        parseCandidate(bytes, COLORSPACE_HEADER_BYTES, requireExactPayload = true)
-            ?: parseCandidate(bytes, LEGACY_HEADER_BYTES, requireExactPayload = true)
-            ?: parseCandidate(bytes, COLORSPACE_HEADER_BYTES, requireExactPayload = false)
-
-    private fun parseCandidate(
-        bytes: ByteArray,
-        headerBytes: Int,
-        requireExactPayload: Boolean
-    ): FrameSpec? {
-        if (bytes.size < headerBytes) return null
-        val probe = probeHeader(bytes) ?: return null
-        val width = probe.width
-        val height = probe.height
-        val format = probe.pixelFormat
-        val colorspace = if (headerBytes >= COLORSPACE_HEADER_BYTES) {
-            readIntLe(bytes, 12)
-        } else {
-            UNKNOWN_COLORSPACE
-        }
-        val encoding = requireNotNull(encodingFor(format))
-        val expectedPayload = probe.pixelByteCount
-        val actualPayload = bytes.size - headerBytes
-        if (requireExactPayload) {
-            if (actualPayload != expectedPayload) return null
-        } else if (actualPayload < expectedPayload) {
-            return null
-        }
-
-        return FrameSpec(
-            width = width,
-            height = height,
-            pixelFormat = format,
-            colorspace = colorspace,
-            headerBytes = headerBytes,
-            bytesPerPixel = encoding.bytesPerPixel,
-            bitmapEncoding = encoding.bitmapEncoding
-        )
-    }
-
-    private fun isPlausibleDimensions(width: Int, height: Int): Boolean {
-        if (width <= 0 || height <= 0) return false
-        if (width > MAX_DIMENSION || height > MAX_DIMENSION) return false
-        return width.toLong() * height.toLong() <= MAX_PIXELS
-    }
-
-    private fun encodingFor(format: Int): PixelEncoding? = when (format) {
-        PixelFormat.RGBA_8888,
-        PixelFormat.RGBX_8888 -> PixelEncoding(4, BitmapEncoding.ARGB_8888_DIRECT)
-        PixelFormat.RGB_565 -> PixelEncoding(2, BitmapEncoding.RGB_565_DIRECT)
-        PixelFormat.RGB_888 -> PixelEncoding(3, BitmapEncoding.RGB_888_TO_ARGB_8888)
+    private fun encoding(format: Int) = when (format) {
+        PixelFormat.RGB_565 -> BitmapEncoding.RGB_565_DIRECT
+        PixelFormat.RGB_888 -> BitmapEncoding.RGB_888_TO_ARGB_8888
+        PixelFormat.RGBX_8888, PixelFormat.RGBA_8888 -> BitmapEncoding.ARGB_8888_DIRECT
         else -> null
     }
 
-    private data class PixelEncoding(
-        val bytesPerPixel: Int,
-        val bitmapEncoding: BitmapEncoding
-    )
-
-    private fun decodeRgb888(spec: FrameSpec, bytes: ByteArray, offset: Int): Bitmap {
-        val pixels = IntArray(spec.width * spec.height)
-        var source = offset
-        for (i in pixels.indices) {
-            val r = bytes[source++].toInt() and 0xff
-            val g = bytes[source++].toInt() and 0xff
-            val b = bytes[source++].toInt() and 0xff
-            pixels[i] = (0xff shl 24) or (r shl 16) or (g shl 8) or b
-        }
-        return Bitmap.createBitmap(pixels, spec.width, spec.height, Bitmap.Config.ARGB_8888)
+    fun probeHeader(prefix: ByteArray): HeaderProbe? {
+        if (prefix.size < PREFIX) return null
+        val header = ByteBuffer.wrap(prefix).order(ByteOrder.LITTLE_ENDIAN)
+        val width = header.int
+        val height = header.int
+        val format = header.int
+        val layout = encoding(format) ?: return null
+        if (width !in 1..10_000 || height !in 1..10_000) return null
+        val pixels = width.toLong() * height
+        if (pixels > 25_000_000) return null
+        return HeaderProbe(width, height, format, (pixels * layout.bytesPerPixel).toInt())
     }
 
-    private fun readIntLe(bytes: ByteArray, offset: Int): Int =
-        (bytes[offset].toInt() and 0xff) or
-            ((bytes[offset + 1].toInt() and 0xff) shl 8) or
-            ((bytes[offset + 2].toInt() and 0xff) shl 16) or
-            ((bytes[offset + 3].toInt() and 0xff) shl 24)
+    fun parse(bytes: ByteArray): FrameSpec? {
+        val header = probeHeader(bytes) ?: return null
+        val headerLength = when (bytes.size - header.pixelByteCount) {
+            PREFIX -> PREFIX
+            in EXTENDED..Int.MAX_VALUE -> EXTENDED // Some devices append a trailer.
+            else -> return null
+        }
+        val colorSpace = if (headerLength == EXTENDED) {
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(PREFIX)
+        } else 0
+        val layout = encoding(header.pixelFormat) ?: return null
+        return FrameSpec(header.width, header.height, header.pixelFormat, colorSpace,
+            headerLength, layout.bytesPerPixel, layout)
+    }
+
+    fun decode(bytes: ByteArray): Bitmap? {
+        val frame = parse(bytes) ?: return null
+        val config = if (frame.pixelFormat == PixelFormat.RGB_565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        val bitmap = Bitmap.createBitmap(frame.width, frame.height, config)
+        if (frame.pixelFormat == PixelFormat.RGBX_8888) bitmap.setHasAlpha(false)
+
+        // Android can return the unused X byte as alpha from getPixel even on an opaque bitmap.
+        // Only copy byte-for-byte when the frame and bitmap really have the same pixel layout.
+        val sameLayout = frame.pixelFormat == PixelFormat.RGBA_8888 || frame.pixelFormat == PixelFormat.RGB_565
+        if (sameLayout && bitmap.rowBytes == frame.width * frame.bytesPerPixel) {
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(bytes, frame.headerBytes, frame.pixelByteCount).slice())
+        } else {
+            copyPackedRows(bytes, frame, bitmap)
+        }
+        return bitmap
+    }
+
+    /** The frame excludes row padding. Convert in strips so a full-screen copy of ARGB pixels is unnecessary. */
+    private fun copyPackedRows(bytes: ByteArray, frame: FrameSpec, bitmap: Bitmap) {
+        val stripHeight = minOf(32, frame.height)
+        val colors = IntArray(stripHeight * frame.width)
+        var offset = frame.headerBytes
+        for (top in 0 until frame.height step stripHeight) {
+            val rows = minOf(stripHeight, frame.height - top)
+            for (i in 0 until rows * frame.width) {
+                val first = bytes[offset].toInt() and 255
+                val second = bytes[offset + 1].toInt() and 255
+                colors[i] = if (frame.pixelFormat == PixelFormat.RGB_565) {
+                    val packed = first or (second shl 8)
+                    val red = packed ushr 11
+                    val green = (packed ushr 5) and 63
+                    val blue = packed and 31
+                    (255 shl 24) or (((red shl 3) or (red ushr 2)) shl 16) or
+                        (((green shl 2) or (green ushr 4)) shl 8) or ((blue shl 3) or (blue ushr 2))
+                } else {
+                    val blue = bytes[offset + 2].toInt() and 255
+                    val alpha = if (frame.pixelFormat == PixelFormat.RGBA_8888) bytes[offset + 3].toInt() and 255 else 255
+                    (alpha shl 24) or (first shl 16) or (second shl 8) or blue
+                }
+                offset += frame.bytesPerPixel
+            }
+            bitmap.setPixels(colors, 0, frame.width, 0, top, frame.width, rows)
+        }
+    }
 }

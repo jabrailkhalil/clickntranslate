@@ -2,7 +2,14 @@
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.Settings
+import com.google.android.gms.tasks.TaskCompletionSource
 import java.io.IOException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -265,6 +272,78 @@ class MlKitOnDeviceTranslatorTest {
                 assertEquals(case.name, "", result.message)
             }
         }
+    }
+
+    @Test
+    fun pendingSdkTasksOwnTheNativeClientAfterTheUiWaitIsCancelled() = runBlocking {
+        val firstTask = TaskCompletionSource<String>()
+        val secondTask = TaskCompletionSource<String>()
+        var closes = 0
+        val lifetime = MlKitTaskLifetime { closes++ }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { lifetime.await { firstTask.task } }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { lifetime.await { secondTask.task } }
+        first.cancelAndJoin()
+        lifetime.close()
+        assertEquals(0, closes)
+        firstTask.setResult("late")
+        assertEquals(0, closes)
+        secondTask.setResult("ready")
+        assertEquals("ready", second.await())
+        assertEquals(1, closes)
+        lifetime.close()
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun cancelledBatchCannotPopulateTheCacheOrPublishItsRemainingRows() = runBlocking {
+        var cancel: (() -> Unit)? = null
+        val requested = mutableListOf<String>()
+        val updates = mutableListOf<BatchTranslationUpdate>()
+        val translator = MlKitOnDeviceTranslator(MlKitTranslationClientFactory { _, _ ->
+            object : MlKitTranslationClient {
+                override suspend fun downloadModelIfNeeded() {}
+                override suspend fun translate(text: String): String {
+                    requested += text
+                    cancel?.invoke()
+                    return if (cancel == null) "fresh" else "stale"
+                }
+                override fun close() {}
+            }
+        }, MlKitDownloadedLanguageProvider { emptySet() }, MlKitLanguageModelDeleter {}, TranslationCache())
+        val settings = Settings(sourceLang = "en", targetLang = "fr")
+        val result = launch {
+            val owner = currentCoroutineContext()[Job]!!
+            cancel = { owner.cancel() }
+            translator.translateBatchIncremental(listOf("first", "second"), settings, updates::add)
+        }
+        result.join()
+        assertTrue(updates.isEmpty())
+        assertEquals(listOf("first"), requested)
+        cancel = null
+        assertEquals("fresh", translator.translate("first", settings))
+        assertEquals(listOf("first", "first"), requested)
+    }
+
+    @Test
+    fun diagnosticsStillUseTheModelAfterTheHelloSampleWasCached() = runBlocking {
+        var available = true
+        var calls = 0
+        val translator = MlKitOnDeviceTranslator(MlKitTranslationClientFactory { _, _ ->
+            object : MlKitTranslationClient {
+                override suspend fun downloadModelIfNeeded() {
+                    if (!available) throw IOException("model missing")
+                }
+                override suspend fun translate(text: String): String { calls++; return "hello result" }
+                override fun close() {}
+            }
+        }, MlKitDownloadedLanguageProvider { emptySet() }, MlKitLanguageModelDeleter {}, TranslationCache())
+        val settings = Settings(sourceLang = "ja", targetLang = "en")
+        assertEquals("hello result", translator.translate("こんにちは", settings))
+        available = false
+        val diagnostic = translator.testConnection(settings)
+        assertTrue(!diagnostic.success)
+        assertTrue(diagnostic.message.contains("model missing"))
+        assertEquals(1, calls)
     }
 
     private fun translator(

@@ -1,8 +1,4 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
-
-import dev.clickn.translate.llm.LlamaMultiSequence
-import kotlin.math.min
 
 internal data class LocalLlmNativeBatchPlan<T>(
     val items: List<T>,
@@ -16,25 +12,15 @@ internal fun localLlmBatchResultUpdates(
     resultIndexes: List<Int>,
     translated: String?,
     elapsedMs: Long,
-): List<BatchTranslationUpdate> = resultIndexes.map { index ->
-    BatchTranslationUpdate(index = index, text = translated, elapsedMs = elapsedMs)
-}
+): List<BatchTranslationUpdate> =
+    resultIndexes.map { index -> BatchTranslationUpdate(index, translated, elapsedMs = elapsedMs) }
 
-/**
- * Plans independent native sequences without exceeding the per-sequence context, unified KV,
- * JNI sequence capacity, or the maximum logical prompt batch accepted by llama_decode.
- */
 internal object LocalLlmNativeBatchPolicy {
     const val CONTEXT_HEADROOM_TOKENS = 4
-    val SUPPORTED_BATCH_SIZES = setOf(1, 2, 4, 8)
+    val SUPPORTED_BATCH_SIZES: Set<Int> = setOf(1, 2, 4, 8)
 
-    fun selectedBatchSize(requested: Int, nativeSequenceCapacity: Int): Int {
-        if (requested !in SUPPORTED_BATCH_SIZES) return 1
-        return min(
-            requested,
-            nativeSequenceCapacity.coerceIn(1, LlamaMultiSequence.MAX_SEQUENCE_COUNT),
-        )
-    }
+    fun selectedBatchSize(requested: Int, nativeSequenceCapacity: Int): Int =
+        if (requested in SUPPORTED_BATCH_SIZES) requested.coerceAtMost(nativeSequenceCapacity.coerceAtLeast(1)) else 1
 
     fun <T> plan(
         items: List<T>,
@@ -48,76 +34,47 @@ internal object LocalLlmNativeBatchPolicy {
         promptTokenCount: (T) -> Int,
         effectivePromptTokenCount: ((List<T>) -> Int)? = null,
     ): List<LocalLlmNativeBatchPlan<T>> {
-        if (items.isEmpty()) return emptyList()
+        val width = selectedBatchSize(requestedBatchSize, nativeSequenceCapacity)
+        val costs = items.map(promptTokenCount)
+        val system = systemPromptTokens.coerceAtLeast(0).toLong()
+        val output = maxNewTokensPerItem.coerceAtLeast(1).toLong()
+        val decodeLimit = nativePromptBatchTokens.coerceAtLeast(1)
+        val sequenceContext = configuredContextTokens.takeIf { it > 0 } ?: engineContextTokens
+        val contextLimit = sequenceContext.toLong() - CONTEXT_HEADROOM_TOKENS
+        val kvLimit = engineContextTokens.toLong() - CONTEXT_HEADROOM_TOKENS
 
-        val batchSize = selectedBatchSize(requestedBatchSize, nativeSequenceCapacity)
-        val engineContext = engineContextTokens.coerceAtLeast(1)
-        val perSequenceContext = configuredContextTokens
-            .takeIf { it > 0 }
-            ?.coerceAtMost(engineContext)
-            ?: engineContext
-        val systemTokens = systemPromptTokens.coerceAtLeast(0)
-        val promptBatchTokens = nativePromptBatchTokens.coerceAtLeast(1)
-        val predictTokens = maxNewTokensPerItem.coerceAtLeast(1)
-        val tokenCounts = items.map(promptTokenCount)
-        val result = mutableListOf<LocalLlmNativeBatchPlan<T>>()
-        var cursor = 0
+        fun fitsSequence(cost: Int): Boolean =
+            cost > 0 && system + cost + output <= contextLimit
 
-        while (cursor < items.size) {
-            val start = cursor
-            var acceptedPromptTokens = 0
-            var acceptedDecodedPromptTokens = 0
-            var acceptedKvTokens = systemTokens
-
-            while (cursor < items.size && cursor - start < batchSize) {
-                val promptTokens = tokenCounts[cursor]
-                if (promptTokens <= 0) break
-
-                val perSequenceRequired = systemTokens.toLong() + promptTokens + predictTokens +
-                    CONTEXT_HEADROOM_TOKENS
-                val candidatePromptTokens = acceptedPromptTokens.toLong() + promptTokens
-                val candidateItems = items.subList(start, cursor + 1)
-                val candidateDecodedPromptTokens = if (
-                    candidateItems.size > 1 && effectivePromptTokenCount != null
-                ) {
-                    effectivePromptTokenCount(candidateItems)
-                } else {
-                    candidatePromptTokens.toInt()
+        val batches = mutableListOf<LocalLlmNativeBatchPlan<T>>()
+        var start = 0
+        while (start < items.size) {
+            var end = start + 1
+            var total = costs[start]
+            var decoded = total
+            var kv = system + total.coerceAtLeast(0) + output
+            if (total <= decodeLimit && fitsSequence(total)) {
+                while (end < items.size && end - start < width) {
+                    val next = costs[end]
+                    if (!fitsSequence(next)) break
+                    val nextTotal = total.toLong() + next
+                    val nextKv = kv + next + output
+                    if (nextKv > kvLimit || nextTotal > Int.MAX_VALUE) break
+                    val candidate = items.subList(start, end + 1)
+                    val decode = effectivePromptTokenCount?.invoke(candidate) ?: nextTotal.toInt()
+                    if (decode !in 1..decodeLimit) break
+                    total = nextTotal.toInt()
+                    decoded = decode
+                    kv = nextKv
+                    end++
                 }
-                val candidateKvTokens = acceptedKvTokens.toLong() + promptTokens + predictTokens
-                val fits = perSequenceRequired <= perSequenceContext &&
-                    candidateDecodedPromptTokens > 0 &&
-                    candidateDecodedPromptTokens <= promptBatchTokens &&
-                    candidateKvTokens + CONTEXT_HEADROOM_TOKENS <= engineContext
-                if (!fits) break
-
-                acceptedPromptTokens = candidatePromptTokens.toInt()
-                acceptedDecodedPromptTokens = candidateDecodedPromptTokens
-                acceptedKvTokens = candidateKvTokens.toInt()
-                cursor += 1
             }
-
-            if (cursor == start) {
-                val promptTokens = tokenCounts[cursor]
-                result += LocalLlmNativeBatchPlan(
-                    items = listOf(items[cursor]),
-                    promptTokens = promptTokens,
-                    decodedPromptTokens = promptTokens,
-                    requiredKvTokens = systemTokens + promptTokens.coerceAtLeast(0) + predictTokens,
-                    nativeBatch = false,
-                )
-                cursor += 1
-            } else {
-                val acceptedItems = items.subList(start, cursor).toList()
-                result += LocalLlmNativeBatchPlan(
-                    items = acceptedItems,
-                    promptTokens = acceptedPromptTokens,
-                    decodedPromptTokens = acceptedDecodedPromptTokens,
-                    requiredKvTokens = acceptedKvTokens,
-                    nativeBatch = acceptedItems.size > 1,
-                )
-            }
+            batches += LocalLlmNativeBatchPlan(
+                items.subList(start, end).toList(), total, decoded, kv.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                nativeBatch = end - start > 1,
+            )
+            start = end
         }
-        return result
+        return batches
     }
 }

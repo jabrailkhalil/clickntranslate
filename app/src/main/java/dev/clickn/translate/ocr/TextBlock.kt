@@ -1,13 +1,9 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import android.graphics.Rect
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 
-/**
- * 一段识别出的文本（一般对应原图里的一个文本块）。
- * [boundingBox] 用屏幕坐标系，方便 overlay 直接贴在原文下方。
- */
+/** Text and its location on the captured page, with the geometry used by redraw and selection. */
 data class TextBlock(
     val text: String,
     val boundingBox: Rect,
@@ -19,53 +15,50 @@ data class TextBlock(
     val regionId: Int? = null,
     val parentRegionId: Int? = null,
     val regionGranularity: TextRegionGranularity = TextRegionGranularity.UNKNOWN,
-    /** Clockwise view rotation used only when a sideways captured frame was normalized for OCR. */
     val presentationRotationDegrees: Int = 0,
 )
 
-enum class TextRegionGranularity {
-    UNKNOWN,
-    LINE,
-    PARAGRAPH,
-    BUBBLE,
-    FREE_TEXT,
+enum class TextRegionGranularity { UNKNOWN, LINE, PARAGRAPH, BUBBLE, FREE_TEXT }
+
+private fun MutableList<Rect>.copyBoxes(block: TextBlock) {
+    if (block.sourceBoxes.isEmpty()) add(Rect(block.boundingBox))
+    else block.sourceBoxes.forEach { add(Rect(it)) }
 }
 
 internal fun TextBlock.sourceBoxesOrBoundingBox(): List<Rect> =
-    sourceBoxes.takeIf { it.isNotEmpty() }?.map(::Rect) ?: listOf(Rect(boundingBox))
+    buildList(maxOf(1, sourceBoxes.size)) { copyBoxes(this@sourceBoxesOrBoundingBox) }
 
 internal fun mergeSourceBoxes(first: TextBlock, second: TextBlock): List<Rect> =
-    first.sourceBoxesOrBoundingBox() + second.sourceBoxesOrBoundingBox()
+    buildList(maxOf(1, first.sourceBoxes.size) + maxOf(1, second.sourceBoxes.size)) {
+        copyBoxes(first)
+        copyBoxes(second)
+    }
 
-internal fun inferSourceLayoutOrientation(
-    sourceBoxes: List<IntRect>,
-    blockBounds: IntRect,
-    ambiguousFallback: TextOrientation = TextOrientation.VERTICAL_RTL,
-): TextOrientation {
-    var portrait = 0
-    var landscape = 0
-    sourceBoxes.forEach { box ->
-        val width = box.width.coerceAtLeast(1)
-        val height = box.height.coerceAtLeast(1)
+internal fun inferSourceLayoutOrientation(sourceBoxes: List<IntRect>, blockBounds: IntRect,
+                                         ambiguousFallback: TextOrientation = TextOrientation.VERTICAL_RTL): TextOrientation {
+    fun width(r: IntRect) = r.right.toLong() - r.left
+    fun height(r: IntRect) = r.bottom.toLong() - r.top
+    var vote = 0
+    for (r in sourceBoxes) {
+        val w = width(r).coerceAtLeast(1L)
+        val h = height(r).coerceAtLeast(1L)
         when {
-            height >= width * 1.2f -> portrait++
-            width >= height * 1.2f -> landscape++
+            h >= w * 1.2f -> vote++
+            w >= h * 1.2f -> vote--
         }
     }
+    if (vote != 0) return if (vote > 0) TextOrientation.VERTICAL_RTL else TextOrientation.HORIZONTAL_LTR
+    val w = width(blockBounds)
+    val h = height(blockBounds)
     return when {
-        portrait > landscape -> TextOrientation.VERTICAL_RTL
-        landscape > portrait -> TextOrientation.HORIZONTAL_LTR
-        blockBounds.width >= blockBounds.height * 1.3f -> TextOrientation.HORIZONTAL_LTR
-        blockBounds.height >= blockBounds.width * 1.3f -> TextOrientation.VERTICAL_RTL
+        w >= h * 1.3f -> TextOrientation.HORIZONTAL_LTR
+        h >= w * 1.3f -> TextOrientation.VERTICAL_RTL
         else -> ambiguousFallback
     }
 }
 
-internal fun TextBlock.withFallbackLayoutOrientation(
-    fallback: TextOrientation,
-): TextBlock =
-    if (layoutOrientation == null || layoutOrientation == TextOrientation.UNKNOWN) {
-        copy(layoutOrientation = fallback)
-    } else {
-        this
+internal fun TextBlock.withFallbackLayoutOrientation(fallback: TextOrientation): TextBlock =
+    when (layoutOrientation) {
+        null, TextOrientation.UNKNOWN -> copy(layoutOrientation = fallback)
+        else -> this
     }

@@ -7,6 +7,19 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class TranslationCacheTest {
+    @Test fun readsRefreshRecencyAndReplacingAnEntryDoesNotEvictAnotherOne() {
+        val cache = TranslationCache(2)
+        val settings = Settings()
+        cache.put("a", "A", settings)
+        cache.put("b", "B", settings)
+        assertEquals("A", cache.get("a", settings))
+        cache.put("c", "C", settings)
+        cache.put("a", "new", settings)
+        assertEquals(null, cache.get("b", settings))
+        assertEquals("C", cache.get("c", settings))
+        assertEquals("new", cache.get("a", settings))
+    }
+
     @Test
     fun hashCollisionsCannotReturnAnotherSourceOrPromptTranslation() {
         assertEquals("Aa".hashCode(), "BB".hashCode())

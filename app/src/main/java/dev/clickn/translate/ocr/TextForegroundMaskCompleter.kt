@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import kotlin.math.abs
@@ -6,20 +5,8 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/**
- * Completes weak, detector-missed foreground pixels inside already confirmed OCR geometry.
- *
- * Strong detector pixels remain the only seeds. Weak pixels must have the same luminance polarity
- * as those seeds, differ sufficiently from the local background, and belong to a component that
- * touches or is scale-near a seed. This keeps the operation content-independent and prevents a
- * distant panel or illustration edge from becoming an erase target.
- */
 internal object TextForegroundMaskCompleter {
-
-    data class Result(
-        val mask: BooleanArray,
-        val addedPixels: Int,
-    )
+    data class Result(val mask: BooleanArray, val addedPixels: Int)
 
     fun complete(
         width: Int,
@@ -29,309 +16,175 @@ internal object TextForegroundMaskCompleter {
         supportMask: BooleanArray,
         backgroundSamples: IntArray,
     ): Result {
-        require(width > 0 && height > 0)
-        require(argb.size == width * height)
-        require(strongMask.size == argb.size)
-        require(supportMask.size == argb.size)
+        require(width > 0 && height > 0 && width.toLong() * height == argb.size.toLong())
+        require(strongMask.size == argb.size && supportMask.size == argb.size)
+        val result = strongMask.copyOf()
+        if (backgroundSamples.size < 16) return Result(result, 0)
 
-        var strongPixelCount = 0
-        strongMask.indices.forEach { index ->
-            if (strongMask[index] && supportMask[index]) strongPixelCount++
-        }
-        if (
-            strongPixelCount < MIN_STRONG_PIXELS ||
-            backgroundSamples.size < MIN_BACKGROUND_SAMPLES
-        ) {
-            return Result(strongMask.copyOf(), addedPixels = 0)
-        }
-
-        val foregroundSamples = IntArray(strongPixelCount)
-        var foregroundSampleCount = 0
-        strongMask.indices.forEach { index ->
-            if (strongMask[index] && supportMask[index]) {
-                foregroundSamples[foregroundSampleCount++] = argb[index]
-            }
-        }
-        val foreground = medianColor(foregroundSamples)
-        val background = medianColor(backgroundSamples)
-        val foregroundLuminance = luminance(foreground)
-        val backgroundLuminance = luminance(background)
-        val luminanceContrast = abs(foregroundLuminance - backgroundLuminance)
-        val colorContrast = sqrt(colorDistanceSquared(foreground, background).toDouble())
-        if (
-            luminanceContrast < MIN_FOREGROUND_LUMINANCE_CONTRAST ||
-            colorContrast < MIN_FOREGROUND_COLOR_CONTRAST
-        ) {
-            return Result(strongMask.copyOf(), addedPixels = 0)
-        }
-
-        val darkForeground = foregroundLuminance < backgroundLuminance
-        val minimumLuminanceDifference = maxOf(
-            MIN_WEAK_LUMINANCE_DIFFERENCE,
-            (luminanceContrast * WEAK_CONTRAST_RATIO).roundToInt(),
-        )
-        val minimumColorDifference = maxOf(
-            MIN_WEAK_COLOR_DIFFERENCE,
-            (colorContrast * WEAK_CONTRAST_RATIO).roundToInt(),
-        )
-        val minimumColorDifferenceSquared = minimumColorDifference * minimumColorDifference
-        val weak = BooleanArray(argb.size)
-        var supportLeft = width
-        var supportTop = height
-        var supportRight = 0
-        var supportBottom = 0
-        var supportPixels = 0
-        for (index in supportMask.indices) {
-            if (!supportMask[index]) continue
-            val x = index % width
-            val y = index / width
-            supportLeft = minOf(supportLeft, x)
-            supportTop = minOf(supportTop, y)
-            supportRight = maxOf(supportRight, x + 1)
-            supportBottom = maxOf(supportBottom, y + 1)
-            supportPixels++
-            if (strongMask[index]) {
-                weak[index] = true
-                continue
-            }
-            val pixelLuminance = luminance(argb[index])
-            val samePolarity = if (darkForeground) {
-                pixelLuminance <= backgroundLuminance - minimumLuminanceDifference
-            } else {
-                pixelLuminance >= backgroundLuminance + minimumLuminanceDifference
-            }
-            weak[index] = samePolarity &&
-                colorDistanceSquared(argb[index], background) >= minimumColorDifferenceSquared
-        }
-        if (supportPixels == 0) return Result(strongMask.copyOf(), addedPixels = 0)
-
-        val supportWidth = supportRight - supportLeft
-        val supportHeight = supportBottom - supportTop
-        val bridgeRadius = (minOf(supportWidth, supportHeight) * BRIDGE_RADIUS_RATIO)
-            .roundToInt()
-            .coerceIn(MIN_BRIDGE_RADIUS_PX, MAX_BRIDGE_RADIUS_PX)
-        val distance = distanceFromStrong(
-            width = width,
-            height = height,
-            strongMask = strongMask,
-            supportMask = supportMask,
-            maximumDistance = bridgeRadius,
-        )
-        val output = strongMask.copyOf()
-        val visited = BooleanArray(weak.size)
-        val queue = IntArray(weak.size)
-        var addedPixels = 0
-        for (start in weak.indices) {
-            if (!weak[start] || visited[start]) continue
-            var head = 0
-            var tail = 0
-            queue[tail++] = start
-            visited[start] = true
-            var touchesStrong = false
-            var isNearStrong = false
-            var left = start % width
-            var top = start / width
-            var right = left + 1
-            var bottom = top + 1
-            while (head < tail) {
-                val index = queue[head++]
-                val x = index % width
-                val y = index / width
-                touchesStrong = touchesStrong || strongMask[index]
-                isNearStrong = isNearStrong || distance[index] in 0..bridgeRadius
+        var left = width
+        var right = 0
+        var top = height
+        var bottom = 0
+        var support = 0
+        var seeds = 0
+        val histogram = IntArray(768)
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                val i = row + x
+                if (!supportMask[i]) continue
+                support++
                 left = minOf(left, x)
-                top = minOf(top, y)
                 right = maxOf(right, x + 1)
+                top = minOf(top, y)
                 bottom = maxOf(bottom, y + 1)
-                for (dy in -1..1) {
-                    val nextY = y + dy
-                    if (nextY !in 0 until height) continue
-                    for (dx in -1..1) {
-                        if (dx == 0 && dy == 0) continue
-                        val nextX = x + dx
-                        if (nextX !in 0 until width) continue
-                        val next = nextY * width + nextX
-                        if (!weak[next] || visited[next]) continue
-                        visited[next] = true
-                        queue[tail++] = next
+                if (strongMask[i]) {
+                    record(histogram, argb[i])
+                    seeds++
+                }
+            }
+        }
+        if (seeds < 4 || seeds == support) return Result(result, 0)
+        val ink = median(histogram, seeds)
+        histogram.fill(0)
+        for (color in backgroundSamples) record(histogram, color)
+        val paper = median(histogram, backgroundSamples.size)
+        val baseLuma = luma(paper)
+        val inkLuma = luma(ink) - baseLuma
+        val separation = sqrt(rgbDistanceSquared(paper, ink).toDouble())
+        if (abs(inkLuma) < 18 || separation < 28) return Result(result, 0)
+
+        val weakLuma = maxOf(8, (abs(inkLuma) * .10).roundToInt())
+        val weakChroma = maxOf(20, (separation * .10).roundToInt())
+        val outlineChroma = maxOf(28, (separation * .12).roundToInt())
+        val spanX = right - left
+        val spanY = bottom - top
+        val shortSide = minOf(spanX, spanY)
+        val near = (shortSide * .18f).roundToInt().coerceIn(1, 16)
+        val outline = ceil(shortSide * .06).toInt().coerceIn(1, 4)
+        val distances = ByteArray(spanX * spanY)
+        val candidates = BooleanArray(distances.size)
+        val queue = IntArray(distances.size)
+        var tail = 0
+        // Store distances offset by one. Zero means the pixel has no path back to a seed.
+        for (y in 0 until spanY) {
+            val row = (y + top) * width + left
+            for (x in 0 until spanX) {
+                val i = row + x
+                if (!supportMask[i]) continue
+                val p = y * spanX + x
+                if (strongMask[i]) {
+                    distances[p] = 1
+                    queue[tail++] = p
+                }
+                val light = luma(argb[i]) - baseLuma
+                val signed = if (inkLuma < 0) -light else light
+                candidates[p] = signed >= weakLuma && rgbDistanceSquared(argb[i], paper) >= weakChroma * weakChroma
+            }
+        }
+        var head = 0
+        while (head < tail) {
+            val p = queue[head++]
+            val distance = distances[p].toInt()
+            if (distance > near) break
+            val x = p % spanX
+            val y = p / spanX
+            for (cy in maxOf(0, y - 1)..minOf(y + 1, spanY - 1)) {
+                val sourceRow = (cy + top) * width + left
+                for (cx in maxOf(0, x - 1)..minOf(x + 1, spanX - 1)) {
+                    val neighbor = cy * spanX + cx
+                    if (distances[neighbor].toInt() != 0 || !supportMask[sourceRow + cx]) continue
+                    distances[neighbor] = (distance + 1).toByte()
+                    queue[tail++] = neighbor
+                }
+            }
+        }
+
+        var added = 0
+        val detachedAreaLimit = maxOf(12, ceil(.20 * support).toInt())
+        for (start in candidates.indices) {
+            if (!candidates[start]) continue
+            candidates[start] = false
+            queue[0] = start
+            head = 0
+            tail = 1
+            var xMin = spanX
+            var xMax = 0
+            var yMin = spanY
+            var yMax = 0
+            var nearest = Int.MAX_VALUE
+            while (head < tail) {
+                val p = queue[head++]
+                val x = p % spanX
+                val y = p / spanX
+                xMin = minOf(xMin, x)
+                xMax = maxOf(xMax, x)
+                yMin = minOf(yMin, y)
+                yMax = maxOf(yMax, y)
+                val distance = distances[p].toInt()
+                if (distance != 0) nearest = minOf(nearest, distance - 1)
+                for (cy in maxOf(0, y - 1)..minOf(spanY - 1, y + 1)) {
+                    for (cx in maxOf(0, x - 1)..minOf(spanX - 1, x + 1)) {
+                        val neighbor = cy * spanX + cx
+                        if (!candidates[neighbor]) continue
+                        candidates[neighbor] = false
+                        queue[tail++] = neighbor
                     }
                 }
             }
-            val componentPixels = tail
-            val detachedComponentIsRelated = isNearStrong && isRelatedDetachedComponent(
-                componentPixels = componentPixels,
-                componentWidth = right - left,
-                componentHeight = bottom - top,
-                supportPixels = supportPixels,
-                supportWidth = supportWidth,
-                supportHeight = supportHeight,
-            )
-            if (!touchesStrong && !detachedComponentIsRelated) continue
-            for (position in 0 until tail) {
-                val index = queue[position]
-                if (!output[index]) {
-                    output[index] = true
-                    addedPixels++
+            val w = xMax - xMin + 1
+            val h = yMax - yMin + 1
+            val longest = maxOf(w, h)
+            val line = longest >= 6 * minOf(w, h) && longest >= .72 * maxOf(spanX, spanY)
+            if (nearest > near || (nearest > 1 && (tail > detachedAreaLimit || line))) continue
+            for (j in 0 until tail) {
+                val p = queue[j]
+                val i = (p / spanX + top) * width + p % spanX + left
+                if (!result[i]) {
+                    result[i] = true
+                    added++
                 }
             }
         }
-
-        // A glyph outline or drop shadow can have the opposite luminance polarity from its core.
-        // Recover only the narrow, high-contrast ring touching confirmed foreground so nearby
-        // panel art cannot grow into the erase mask.
-        val outlineRadius = ceil(
-            minOf(supportWidth, supportHeight) * OUTLINE_RADIUS_RATIO,
-        ).toInt().coerceIn(MIN_OUTLINE_RADIUS_PX, MAX_OUTLINE_RADIUS_PX)
-        val outlineReach = BinarySquareDilation.dilate(
-            input = output,
-            width = width,
-            height = height,
-            radius = outlineRadius,
-        )
-        val outlineColorDifference = maxOf(
-            MIN_OUTLINE_COLOR_DIFFERENCE,
-            (colorContrast * OUTLINE_CONTRAST_RATIO).roundToInt(),
-        )
-        val outlineColorDifferenceSquared = outlineColorDifference * outlineColorDifference
-        for (index in output.indices) {
-            if (
-                output[index] ||
-                !supportMask[index] ||
-                !outlineReach[index]
-            ) {
-                continue
-            }
-            if (
-                abs(luminance(argb[index]) - backgroundLuminance) >=
-                MIN_OUTLINE_LUMINANCE_DIFFERENCE &&
-                colorDistanceSquared(argb[index], background) >= outlineColorDifferenceSquared
-            ) {
-                output[index] = true
-                addedPixels++
-            }
-        }
-        return Result(mask = output, addedPixels = addedPixels)
-    }
-
-    private fun distanceFromStrong(
-        width: Int,
-        height: Int,
-        strongMask: BooleanArray,
-        supportMask: BooleanArray,
-        maximumDistance: Int,
-    ): IntArray {
-        val distance = IntArray(strongMask.size) { UNREACHED }
-        val queue = IntArray(strongMask.size)
-        var head = 0
-        var tail = 0
-        strongMask.indices.forEach { index ->
-            if (strongMask[index] && supportMask[index]) {
-                distance[index] = 0
-                queue[tail++] = index
-            }
-        }
-        while (head < tail) {
-            val index = queue[head++]
-            val nextDistance = distance[index] + 1
-            if (nextDistance > maximumDistance) continue
-            val x = index % width
-            val y = index / width
-            for (dy in -1..1) {
-                val nextY = y + dy
-                if (nextY !in 0 until height) continue
-                for (dx in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val nextX = x + dx
-                    if (nextX !in 0 until width) continue
-                    val next = nextY * width + nextX
-                    if (!supportMask[next] || distance[next] != UNREACHED) continue
-                    distance[next] = nextDistance
-                    queue[tail++] = next
+        val outlineNeighborhood = BinarySquareDilation.dilate(result, width, height, outline)
+        for (y in top until bottom) {
+            val row = y * width
+            for (x in left until right) {
+                val i = row + x
+                if (!supportMask[i] || result[i] || !outlineNeighborhood[i]) continue
+                if (abs(luma(argb[i]) - baseLuma) >= 10 && rgbDistanceSquared(argb[i], paper) >= outlineChroma * outlineChroma) {
+                    result[i] = true
+                    added++
                 }
             }
         }
-        return distance
+        return Result(result, added)
     }
 
-    private fun isRelatedDetachedComponent(
-        componentPixels: Int,
-        componentWidth: Int,
-        componentHeight: Int,
-        supportPixels: Int,
-        supportWidth: Int,
-        supportHeight: Int,
-    ): Boolean {
-        val maximumPixels = maxOf(
-            MIN_DETACHED_COMPONENT_PIXELS,
-            ceil(supportPixels * MAX_DETACHED_SUPPORT_RATIO).toInt(),
-        )
-        if (componentPixels > maximumPixels) return false
-        val longSide = maxOf(componentWidth, componentHeight)
-        val shortSide = minOf(componentWidth, componentHeight).coerceAtLeast(1)
-        val supportLongSide = maxOf(supportWidth, supportHeight).coerceAtLeast(1)
-        val lineLike = longSide.toFloat() / shortSide >= MAX_DETACHED_ASPECT_RATIO &&
-            longSide.toFloat() / supportLongSide >= MAX_DETACHED_LONG_SIDE_RATIO
-        return !lineLike
+    private fun record(histogram: IntArray, rgb: Int) {
+        histogram[rgb ushr 16 and 255]++
+        histogram[256 + (rgb ushr 8 and 255)]++
+        histogram[512 + (rgb and 255)]++
     }
 
-    private fun medianColor(colors: IntArray): Int {
-        val red = IntArray(256)
-        val green = IntArray(256)
-        val blue = IntArray(256)
-        colors.forEach { color ->
-            red[color ushr 16 and 0xff]++
-            green[color ushr 8 and 0xff]++
-            blue[color and 0xff]++
+    private fun median(histogram: IntArray, count: Int): Int {
+        fun channel(offset: Int): Int {
+            var rank = count / 2
+            for (v in 0 until 255) {
+                rank -= histogram[offset + v]
+                if (rank < 0) return v
+            }
+            return 255
         }
-        val middle = colors.size / 2
-        return (0xff shl 24) or
-            (histogramValueAt(red, middle) shl 16) or
-            (histogramValueAt(green, middle) shl 8) or
-            histogramValueAt(blue, middle)
+        return (channel(0) shl 16) or (channel(256) shl 8) or channel(512)
     }
 
-    private fun histogramValueAt(histogram: IntArray, position: Int): Int {
-        var cumulative = 0
-        histogram.forEachIndexed { value, count ->
-            cumulative += count
-            if (cumulative > position) return value
-        }
-        return histogram.lastIndex
-    }
+    private fun luma(rgb: Int) = (299 * (rgb ushr 16 and 255) + 587 * (rgb ushr 8 and 255) + 114 * (rgb and 255)) / 1000
 
-    private fun luminance(color: Int): Int {
-        val red = color ushr 16 and 0xff
-        val green = color ushr 8 and 0xff
-        val blue = color and 0xff
-        return ((red * 299 + green * 587 + blue * 114) / 1000).coerceIn(0, 255)
+    private fun rgbDistanceSquared(a: Int, b: Int): Int {
+        val r = (a ushr 16 and 255) - (b ushr 16 and 255)
+        val g = (a ushr 8 and 255) - (b ushr 8 and 255)
+        val blue = (a and 255) - (b and 255)
+        return r * r + g * g + blue * blue
     }
-
-    private fun colorDistanceSquared(first: Int, second: Int): Int {
-        val red = (first ushr 16 and 0xff) - (second ushr 16 and 0xff)
-        val green = (first ushr 8 and 0xff) - (second ushr 8 and 0xff)
-        val blue = (first and 0xff) - (second and 0xff)
-        return red * red + green * green + blue * blue
-    }
-
-    private const val UNREACHED = -1
-    private const val MIN_STRONG_PIXELS = 4
-    private const val MIN_BACKGROUND_SAMPLES = 16
-    private const val MIN_FOREGROUND_LUMINANCE_CONTRAST = 18
-    private const val MIN_FOREGROUND_COLOR_CONTRAST = 28.0
-    private const val MIN_WEAK_LUMINANCE_DIFFERENCE = 8
-    private const val MIN_WEAK_COLOR_DIFFERENCE = 20
-    private const val WEAK_CONTRAST_RATIO = 0.10f
-    private const val BRIDGE_RADIUS_RATIO = 0.18f
-    private const val MIN_BRIDGE_RADIUS_PX = 1
-    private const val MAX_BRIDGE_RADIUS_PX = 16
-    private const val MIN_DETACHED_COMPONENT_PIXELS = 12
-    private const val MAX_DETACHED_SUPPORT_RATIO = 0.20
-    private const val MAX_DETACHED_ASPECT_RATIO = 6f
-    private const val MAX_DETACHED_LONG_SIDE_RATIO = 0.72f
-    private const val OUTLINE_RADIUS_RATIO = 0.06
-    private const val MIN_OUTLINE_RADIUS_PX = 1
-    private const val MAX_OUTLINE_RADIUS_PX = 4
-    private const val MIN_OUTLINE_LUMINANCE_DIFFERENCE = 10
-    private const val MIN_OUTLINE_COLOR_DIFFERENCE = 28
-    private const val OUTLINE_CONTRAST_RATIO = 0.12
 }

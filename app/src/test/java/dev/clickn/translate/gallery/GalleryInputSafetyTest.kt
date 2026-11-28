@@ -10,6 +10,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GalleryInputSafetyTest {
+    @Test fun unusableEntriesDoNotConsumeTheSharedPhotoLimit() {
+        val bad = List(100) { "https://example.org/$it.jpg" }
+        val good = listOf("content://photos/a", "content://photos/b")
+        assertEquals(good, GalleryTranslationWorkPolicy.sharedImageSelection(
+            GalleryTranslationWorkPolicy.ACTION_SEND_MULTIPLE, "image/jpeg", null, bad + good))
+    }
+
     @Test fun incomingSharesRejectPrivateFilesAndRemoteUrls() {
         val uris = listOf("file:///data/user/0/dev.clickn.translate/files/private.png", "https://example.com/photo.png",
             "content:/missing-authority", "content://user@provider/1", "content://photos/1")

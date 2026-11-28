@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import dev.clickn.translate.data.FloatingMenu
@@ -6,100 +5,56 @@ import dev.clickn.translate.data.MenuItemId
 
 sealed interface FloatingMenuTourTarget {
     data class Action(val id: MenuItemId) : FloatingMenuTourTarget
-
-    data class NextPage(
-        val targetPage: Int,
-        val wrapsToFirstPage: Boolean,
-    ) : FloatingMenuTourTarget
+    data class NextPage(val targetPage: Int, val wrapsToFirstPage: Boolean) : FloatingMenuTourTarget
 }
 
-data class FloatingMenuTourPage(
-    val index: Int,
-    val targets: List<FloatingMenuTourTarget>,
-)
+data class FloatingMenuTourPage(val index: Int, val targets: List<FloatingMenuTourTarget>)
 
 sealed interface FloatingMenuTourAdvance {
-    data class ShowTarget(
-        val pageIndex: Int,
-        val targetIndex: Int,
-    ) : FloatingMenuTourAdvance
-
+    data class ShowTarget(val pageIndex: Int, val targetIndex: Int) : FloatingMenuTourAdvance
     data class OpenPage(val pageIndex: Int) : FloatingMenuTourAdvance
-
     data object Complete : FloatingMenuTourAdvance
 }
 
 object FloatingMenuTourPolicy {
-    fun pages(
-        menuOrder: List<MenuItemId>,
-        pageSize: Int,
-    ): List<FloatingMenuTourPage> {
-        if (menuOrder.isEmpty()) return emptyList()
-
-        val normalizedPageSize = FloatingMenu.coercePageSize(pageSize)
-        if (menuOrder.size <= normalizedPageSize) {
-            return listOf(
-                FloatingMenuTourPage(
-                    index = 0,
-                    targets = menuOrder.map(FloatingMenuTourTarget::Action),
-                )
-            )
-        }
-
-        val actionsPerPage = normalizedPageSize - 1
-        val pageCount = (menuOrder.size + actionsPerPage - 1) / actionsPerPage
-        return List(pageCount) { pageIndex ->
-            val start = pageIndex * actionsPerPage
-            val end = minOf(start + actionsPerPage, menuOrder.size)
-            val nextPage = (pageIndex + 1) % pageCount
-            FloatingMenuTourPage(
-                index = pageIndex,
-                targets = buildList {
-                    addAll(
-                        menuOrder.subList(start, end)
-                            .map(FloatingMenuTourTarget::Action)
-                    )
-                    add(
-                        FloatingMenuTourTarget.NextPage(
-                            targetPage = nextPage,
-                            wrapsToFirstPage = nextPage == 0,
-                        )
-                    )
-                },
-            )
+    fun pages(menuOrder: List<MenuItemId>, pageSize: Int): List<FloatingMenuTourPage> {
+        val capacity = FloatingMenu.coercePageSize(pageSize)
+        val needsPageButton = menuOrder.size > capacity
+        val groups = menuOrder.chunked(if (needsPageButton) capacity - 1 else capacity)
+        return groups.mapIndexed { index, actions ->
+            val targets = buildList {
+                actions.forEach { add(FloatingMenuTourTarget.Action(it)) }
+                if (needsPageButton) {
+                    val next = (index + 1) % groups.size
+                    add(FloatingMenuTourTarget.NextPage(next, next == 0))
+                }
+            }
+            FloatingMenuTourPage(index, targets)
         }
     }
 
-    fun totalStepCount(
-        menuOrder: List<MenuItemId>,
-        pageSize: Int,
-    ): Int = 1 + pages(menuOrder, pageSize).sumOf { it.targets.size }
-
-    fun absoluteStepIndex(
-        pages: List<FloatingMenuTourPage>,
-        pageIndex: Int,
-        targetIndex: Int,
-    ): Int {
-        val previousTargets = pages.take(pageIndex).sumOf { it.targets.size }
-        return 1 + previousTargets + targetIndex
+    fun totalStepCount(menuOrder: List<MenuItemId>, pageSize: Int): Int {
+        val actions = menuOrder.size
+        val capacity = FloatingMenu.coercePageSize(pageSize)
+        val pageButtons = if (actions <= capacity) 0 else 1 + (actions - 1) / (capacity - 1)
+        // Step zero introduces the floating button before its menu opens.
+        return 1 + actions + pageButtons
     }
 
-    fun advance(
-        pages: List<FloatingMenuTourPage>,
-        pageIndex: Int,
-        targetIndex: Int,
-    ): FloatingMenuTourAdvance {
-        val page = pages.getOrNull(pageIndex) ?: return FloatingMenuTourAdvance.Complete
-        val target = page.targets.getOrNull(targetIndex)
-            ?: return FloatingMenuTourAdvance.Complete
-        val isFinalTarget = pageIndex == pages.lastIndex &&
-            targetIndex == page.targets.lastIndex
-        if (isFinalTarget) return FloatingMenuTourAdvance.Complete
-        return when (target) {
-            is FloatingMenuTourTarget.NextPage ->
-                FloatingMenuTourAdvance.OpenPage(target.targetPage)
-            is FloatingMenuTourTarget.Action ->
-                FloatingMenuTourAdvance.ShowTarget(pageIndex, targetIndex + 1)
+    fun absoluteStepIndex(pages: List<FloatingMenuTourPage>, pageIndex: Int, targetIndex: Int): Int {
+        require(pageIndex >= 0)
+        var step = targetIndex + 1
+        for (index in 0 until minOf(pageIndex, pages.size)) step += pages[index].targets.size
+        return step
+    }
+
+    fun advance(pages: List<FloatingMenuTourPage>, pageIndex: Int, targetIndex: Int): FloatingMenuTourAdvance {
+        val targets = pages.getOrNull(pageIndex)?.targets ?: return FloatingMenuTourAdvance.Complete
+        val current = targets.getOrNull(targetIndex) ?: return FloatingMenuTourAdvance.Complete
+        if (pageIndex == pages.lastIndex && targetIndex == targets.lastIndex) return FloatingMenuTourAdvance.Complete
+        return when (current) {
+            is FloatingMenuTourTarget.Action -> FloatingMenuTourAdvance.ShowTarget(pageIndex, targetIndex + 1)
+            is FloatingMenuTourTarget.NextPage -> FloatingMenuTourAdvance.OpenPage(current.targetPage)
         }
     }
 }

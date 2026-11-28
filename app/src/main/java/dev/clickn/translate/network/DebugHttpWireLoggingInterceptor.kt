@@ -1,311 +1,265 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.network
 
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.serialization.json.Json
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
-import okio.Sink
-import okio.Timeout
 import okio.Buffer
+import okio.BufferedSink
 import okio.BufferedSource
+import okio.ForwardingSink
 import okio.ForwardingSource
 import okio.buffer
 import timber.log.Timber
 
-/** Debug-only HTTP wire log. Registration is guarded by BuildConfig.DEBUG in AppModule. */
 internal enum class HttpBodyLogPolicy { METADATA_ONLY }
 
-internal class DebugHttpWireLoggingInterceptor(
-    private val logger: (String) -> Unit = DebugHttpWireLogger::log,
-) : Interceptor {
-    private fun log(message: String) = safeHttpLog { logger(message) }
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val request = chain.request()
-        val requestId = nextRequestId.incrementAndGet()
-        val prefix = "#$requestId"
-        val startedAt = System.nanoTime()
-
-        safeHttpLog {
-            log("$prefix --> ${request.method} ${DebugHttpLogSanitizer.url(request.url)}")
-            logHeaders(prefix, "request", request.headers)
-            logRequestBody(prefix, request)
-        }
-
-        val response = try {
-            chain.proceed(request)
-        } catch (error: Throwable) {
-            log(
-                "$prefix <-- FAILED elapsedMs=${elapsedMs(startedAt)} " +
-                    "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
-            )
-            throw error
-        }
-
-        log(
-            "$prefix <-- HTTP ${response.code} ${response.message} headersMs=${elapsedMs(startedAt)}",
-        )
-        safeHttpLog { logHeaders(prefix, "response", response.headers) }
-        val body = response.body ?: return response.also {
-            log("$prefix response-body=<empty> totalMs=${elapsedMs(startedAt)}")
-        }
-        return response.newBuilder()
-            .body(DebugLoggingResponseBody(prefix, body, startedAt,
-                request.tag(HttpBodyLogPolicy::class.java) != HttpBodyLogPolicy.METADATA_ONLY, ::log))
-            .build()
-    }
-
-    private fun logHeaders(prefix: String, direction: String, headers: Headers) {
-        if (headers.size == 0) {
-            log("$prefix $direction-headers=<empty>")
-            return
-        }
-        headers.forEach { (name, value) ->
-            log(
-                "$prefix $direction-header $name: ${DebugHttpLogSanitizer.header(name, value)}",
-            )
-        }
-    }
-
-    private fun logRequestBody(prefix: String, request: Request) {
-        val body = request.body ?: run {
-            log("$prefix request-body=<empty>")
-            return
-        }
-        if (request.tag(HttpBodyLogPolicy::class.java) == HttpBodyLogPolicy.METADATA_ONLY ||
-            !DebugHttpLogSanitizer.isTextBody(body.contentType())) {
-            log("$prefix request-body=<binary length=${body.contentLength()}>")
-            return
-        }
-        if (body.isOneShot() || body.isDuplex() || body.contentLength() !in 0..BoundedHttpBodyCapture.MAX_BYTES) {
-            log("$prefix request-body=<omitted length=${body.contentLength()}>")
-            return
-        }
-        val capture = BoundedHttpBodyCapture()
-        try {
-            object : Sink {
-                override fun write(source: Buffer, byteCount: Long) {
-                    capture.copyFrom(source, 0, byteCount)
-                    source.skip(byteCount)
-                }
-                override fun flush() = Unit
-                override fun close() = Unit
-                override fun timeout() = Timeout.NONE
-            }.buffer().use { body.writeTo(it) }
-            log("$prefix request-body=${capture.finish(body.contentType(), true)}")
-        } finally {
-            capture.clear()
-        }
-    }
-
-    private class DebugLoggingResponseBody(
-        private val prefix: String,
-        private val delegate: ResponseBody,
-        private val startedAt: Long,
-        allowBody: Boolean,
-        private val log: (String) -> Unit,
-    ) : ResponseBody() {
-        private val completed = AtomicBoolean(false)
-        private val textBody = allowBody && DebugHttpLogSanitizer.isTextBody(delegate.contentType())
-        private val captured = BoundedHttpBodyCapture(enabled = textBody)
-        private val loggingSource: BufferedSource by lazy {
-            object : ForwardingSource(delegate.source()) {
-                override fun read(sink: Buffer, byteCount: Long): Long {
-                    val offset = sink.size
-                    return try {
-                        val read = super.read(sink, byteCount)
-                        if (read > 0L) safeHttpLog { captured.copyFrom(sink, offset, read) }
-                        if (read == -1L) finish("complete")
-                        read
-                    } catch (error: Throwable) {
-                        finish("read_failed:${error.javaClass.simpleName}")
-                        throw error
-                    }
-                }
-
-                override fun close() {
-                    try {
-                        super.close()
-                    } finally {
-                        finish("closed")
-                    }
-                }
-            }.buffer()
-        }
-
-        override fun contentType(): MediaType? = delegate.contentType()
-
-        override fun contentLength(): Long = delegate.contentLength()
-
-        override fun source(): BufferedSource = loggingSource
-
-        private fun finish(outcome: String) {
-            if (!completed.compareAndSet(false, true)) return
-            try {
-                safeHttpLog {
-                    val body = if (textBody) captured.finish(contentType(), outcome == "complete")
-                        else "<binary length=${contentLength()}>"
-                    log("$prefix response-body=$body outcome=$outcome totalMs=${elapsedMs(startedAt)}")
-                }
-            } finally {
-                captured.clear()
-            }
-        }
-    }
-
-    private companion object {
-        val nextRequestId = AtomicLong(0L)
-
-        fun elapsedMs(startedAt: Long): Long =
-            ((System.nanoTime() - startedAt).coerceAtLeast(0L)) / 1_000_000L
+private inline fun observeHttp(block: () -> Unit) {
+    try {
+        block()
+    } catch (_: Exception) {
+        // Observers must not change the result of network I/O.
+    } catch (_: OutOfMemoryError) {
+        // A debug log may be dropped when a model download puts pressure on memory.
     }
 }
 
-internal object DebugHttpLogSanitizer {
-    private val sensitiveNames = setOf(
-        "authorization",
-        "proxyauthorization",
-        "cookie",
-        "setcookie",
-        "apikey",
-        "xapikey",
-        "appsecret",
-        "apisecret",
-        "secret",
-        "secretkey",
-        "authstr",
-        "token",
-        "accesstoken",
-        "refreshtoken",
-        "idtoken",
-        "password",
-        "signature",
-    )
-    private val jsonSecretStart = Regex(
-        "(?i)\\\"(?:authorization|proxy[-_]?authorization|cookie|set[-_]?cookie|" +
-            "api[-_]?key|x[-_]?api[-_]?key|app[-_]?secret|api[-_]?secret|secret(?:[-_]?key)?|" +
-            "auth[-_]?str|(?:access|refresh|id)?[-_]?token|password|signature)\\\"\\s*:\\s*\\\"",
-    )
-    private val formSecret = Regex(
-        pattern = "(?i)((?:^|[?&])(?:authorization|api[-_]?key|app[-_]?secret|api[-_]?secret|" +
-            "secret(?:[-_]?key)?|auth[-_]?str|(?:access|refresh|id)?[-_]?token|password|signature)=)" +
-            "[^&\\s]*",
-    )
-
-    fun header(name: String, value: String): String =
-        if (isSensitive(name)) REDACTED else value
-
-    fun url(url: HttpUrl): String {
-        val builder = url.newBuilder()
-        url.queryParameterNames.forEach { name ->
-            if (isSensitive(name)) builder.setQueryParameter(name, REDACTED)
+internal class DebugHttpWireLoggingInterceptor(private val logger: (String) -> Unit = ::wireMessage) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val req = chain.request()
+        val id = "#${sequence.incrementAndGet()}"
+        val start = System.nanoTime()
+        fun ms() = (System.nanoTime() - start).coerceAtLeast(0L) / 1_000_000
+        fun line(text: String) = observeHttp { logger("$id $text") }
+        fun headers(direction: String, values: Headers) {
+            if (values.size == 0) line("$direction-headers=<empty>")
+            for ((k, v) in values) line("$direction-header $k: ${DebugHttpLogSanitizer.header(k, v)}")
         }
-        return builder.build().toString()
-    }
-
-    fun payload(raw: String): String {
-        // Scan the value iteratively: a long secret must not overflow the regex engine's stack.
-        val redacted = buildString {
-            var cursor = 0
-            while (cursor < raw.length) {
-                val match = jsonSecretStart.find(raw, cursor)
-                if (match == null) { append(raw, cursor, raw.length); break }
-                val valueStart = match.range.last + 1
-                append(raw, cursor, valueStart)
-                append(REDACTED)
-                var end = valueStart
-                while (end < raw.length && raw[end] != '"') {
-                    end += if (raw[end] == '\\') 2 else 1
+        val inspectText = req.tag(HttpBodyLogPolicy::class.java) != HttpBodyLogPolicy.METADATA_ONLY
+        var outgoing = req
+        observeHttp {
+            line("--> ${req.method} ${DebugHttpLogSanitizer.url(req.url)}")
+            headers("request", req.headers)
+            val payload = req.body
+            if (payload == null) {
+                line("request-body=<empty>")
+            } else {
+                val length = payload.contentLength()
+                val type = payload.contentType()
+                when {
+                    !inspectText || !DebugHttpLogSanitizer.isTextBody(type) -> line("request-body=<binary length=$length>")
+                    payload.isOneShot() || payload.isDuplex() || length !in 0..BoundedHttpBodyCapture.MAX_BYTES ->
+                        line("request-body=<omitted length=$length>")
+                    else -> outgoing = req.newBuilder().method(req.method, observedRequest(payload, length, type) { line("request-body=$it") }).build()
                 }
-                cursor = end.coerceAtMost(raw.length)
-                if (cursor < raw.length) { append('"'); cursor++ }
             }
         }
-        return redacted.replace(formSecret, "$1$REDACTED")
+        val reply = try {
+            chain.proceed(outgoing)
+        } catch (error: Throwable) {
+            line("<-- FAILED elapsedMs=${ms()} ${error.javaClass.simpleName}")
+            throw error
+        }
+        line("<-- HTTP ${reply.code} ${reply.message} headersMs=${ms()}")
+        observeHttp { headers("response", reply.headers) }
+        val body = reply.body ?: return reply.also { line("response-body=<empty> totalMs=${ms()}") }
+        return reply.newBuilder().body(object : ResponseBody() {
+            private val complete = AtomicBoolean()
+            private val text = inspectText && DebugHttpLogSanitizer.isTextBody(body.contentType())
+            private val capture = BoundedHttpBodyCapture(text)
+            private val input by lazy {
+                object : ForwardingSource(body.source()) {
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        val offset = sink.size
+                        try {
+                            val count = super.read(sink, byteCount)
+                            if (count < 0) finish("complete") else observeHttp { capture.copyFrom(sink, offset, count) }
+                            return count
+                        } catch (error: Throwable) {
+                            finish("read_failed:${error.javaClass.simpleName}")
+                            throw error
+                        }
+                    }
+                    override fun close() {
+                        try { super.close() } finally { finish("closed") }
+                    }
+                }.buffer()
+            }
+
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun source(): BufferedSource = input
+
+            private fun finish(reason: String) {
+                if (!complete.compareAndSet(false, true)) return
+                try {
+                    observeHttp {
+                        val shown = if (text) capture.finish(body.contentType(), reason == "complete") else "<binary length=${body.contentLength()}>"
+                        line("response-body=$shown outcome=$reason totalMs=${ms()}")
+                    }
+                } finally { capture.clear() }
+            }
+        }).build()
+    }
+
+    // Observe the bytes OkHttp actually writes. A repeatable request is still serialized only once per attempt.
+    private fun observedRequest(body: RequestBody, size: Long, type: MediaType?, report: (String) -> Unit) =
+        object : RequestBody() {
+            override fun contentLength() = size
+            override fun contentType() = type
+            override fun writeTo(sink: BufferedSink) {
+                val capture = BoundedHttpBodyCapture()
+                try {
+                    val output = object : ForwardingSink(sink) {
+                        override fun write(source: Buffer, byteCount: Long) {
+                            observeHttp { capture.copyFrom(source, 0, byteCount) }
+                            super.write(source, byteCount)
+                        }
+                    }.buffer()
+                    body.writeTo(output)
+                    output.emit()
+                    observeHttp { report(capture.finish(type, true)) }
+                } finally { capture.clear() }
+            }
+        }
+
+    private companion object { val sequence = AtomicLong() }
+}
+
+internal object DebugHttpLogSanitizer {
+    private const val HIDDEN = "***"
+    private val exact = setOf("authorization", "proxyauthorization", "cookie", "setcookie", "secretkey", "authstr", "signature")
+    private val formField = Regex("""(^|[?&])([a-zA-Z0-9_-]+)=([^&\s]*)""")
+
+    private fun secret(name: String): Boolean {
+        val key = name.lowercase().filter { it.isLetterOrDigit() }
+        return key in exact || key.endsWith("apikey") || key.endsWith("token") || key.endsWith("secret") || key.endsWith("password")
+    }
+
+    fun header(name: String, value: String) = if (secret(name)) HIDDEN else value
+
+    fun url(url: HttpUrl): String {
+        val safe = url.newBuilder()
+        if (url.username.isNotEmpty()) safe.username(HIDDEN)
+        if (url.password.isNotEmpty()) safe.password(HIDDEN)
+        for (parameter in url.queryParameterNames) if (secret(parameter)) safe.setQueryParameter(parameter, HIDDEN)
+        return safe.build().toString()
     }
 
     fun isTextBody(contentType: MediaType?): Boolean {
         if (contentType == null) return false
-        if (contentType.type.equals("text", ignoreCase = true)) return true
-        val subtype = contentType.subtype.lowercase()
-        return subtype.contains("json") ||
-            subtype.contains("xml") ||
-            subtype.contains("javascript") ||
-            subtype.contains("form") ||
-            subtype.contains("event-stream")
+        return contentType.type.equals("text", true) || textSubtypes.any { contentType.subtype.contains(it, true) }
+    }
+    private val textSubtypes = listOf("json", "xml", "javascript", "form", "event-stream")
+
+    // Find complete JSON keys and skip escaped quotes without recursive pattern matching.
+    fun payload(raw: String): String {
+        val stripped = if ('"' !in raw) raw else buildString(raw.length) {
+            var copied = 0
+            var cursor = 0
+            while (cursor < raw.length) {
+                val start = raw.indexOf('"', cursor)
+                if (start < 0) break
+                val closing = quoteEnd(raw, start)
+                if (closing == raw.length) break
+                cursor = closing + 1
+                var field = cursor
+                while (field < raw.length && raw[field].isWhitespace()) field++
+                if (field == raw.length || raw[field] != ':') continue
+                val label = raw.substring(start + 1, closing)
+                val key = if ('\\' in label) {
+                    runCatching { Json.decodeFromString<String>(raw.substring(start, cursor)) }.getOrNull() ?: continue
+                } else label
+                if (!secret(key)) continue
+                field++
+                while (field < raw.length && raw[field].isWhitespace()) field++
+                append(raw, copied, field)
+                if (field < raw.length && raw[field] == '"') {
+                    append('"').append(HIDDEN)
+                    val end = quoteEnd(raw, field)
+                    if (end < raw.length) append('"')
+                    cursor = (end + 1).coerceAtMost(raw.length)
+                } else {
+                    append('"').append(HIDDEN).append('"')
+                    cursor = endOfValue(raw, field)
+                }
+                copied = cursor
+            }
+            append(raw, copied, raw.length)
+        }
+        if ('=' !in stripped) return stripped
+        return formField.replace(stripped) { field ->
+            if (secret(field.groupValues[2])) field.groupValues[1] + field.groupValues[2] + "=" + HIDDEN else field.value
+        }
     }
 
-    private fun isSensitive(name: String): Boolean {
-        val normalized = name.lowercase().filter(Char::isLetterOrDigit)
-        return normalized in sensitiveNames ||
-            normalized.endsWith("apikey") ||
-            normalized.endsWith("token") ||
-            normalized.endsWith("secret") ||
-            normalized.endsWith("password")
+    private fun quoteEnd(raw: String, quote: Int): Int {
+        var i = quote + 1
+        while (i < raw.length) when (raw[i]) {
+            '\\' -> i += 2
+            '"' -> return i
+            else -> i++
+        }
+        return raw.length
     }
 
-    private const val REDACTED = "***"
+    private fun endOfValue(raw: String, start: Int): Int {
+        var depth = 0
+        var i = start
+        while (i < raw.length) {
+            when (raw[i]) {
+                '"' -> i = quoteEnd(raw, i)
+                '[', '{' -> depth++
+                ']', '}' -> if (depth == 0) return i else depth--
+                ',' -> if (depth == 0) return i
+            }
+            i++
+        }
+        return minOf(raw.length, i)
+    }
 }
 
-private object DebugHttpWireLogger {
-    fun log(message: String) {
-        if (message.isEmpty()) {
-            Timber.tag(TAG).d("")
-            return
-        }
-        var offset = 0
-        while (offset < message.length) {
-            val suffix = if (message.length > MAX_LOG_CHUNK) " part=${offset / MAX_LOG_CHUNK + 1}" else ""
-            Timber.tag(TAG).d("$suffix ${message.substring(offset, minOf(offset + MAX_LOG_CHUNK, message.length))}")
-            offset += MAX_LOG_CHUNK
-        }
-    }
-
-    private const val TAG = "HttpWire"
-    private const val MAX_LOG_CHUNK = 3_000
-}
-
-/** Only complete bounded bodies are logged, so a truncated secret cannot escape redaction. */
 internal class BoundedHttpBodyCapture(private val enabled: Boolean = true) {
-    private val buffer = Buffer()
-    private var omitted = false
-    internal val retainedBytes: Long get() = buffer.size
+    private val held = Buffer()
+    private var overflow = false
+    internal val retainedBytes get() = held.size
 
     fun copyFrom(source: Buffer, offset: Long, count: Long) {
-        if (!enabled || omitted) return
-        try {
-            if (count > MAX_BYTES - buffer.size) {
-                omitted = true
-                buffer.clear()
-            } else source.copyTo(buffer, offset, count)
-        } catch (error: Throwable) {
-            // Never later emit a partial body if capturing failed (including memory pressure).
-            omitted = true
-            buffer.clear()
-            throw error
+        if (!enabled || overflow) return
+        if (count > MAX_BYTES - held.size) {
+            overflow = true
+            held.clear()
+        } else try {
+            source.copyTo(held, offset, count)
+        } catch (e: Throwable) {
+            overflow = true
+            held.clear()
+            throw e
         }
     }
 
-    fun finish(type: MediaType?, complete: Boolean): String = when {
-        !enabled -> "<binary>"
-        !complete -> "<incomplete body omitted>"
-        omitted -> "<body omitted: exceeds $MAX_BYTES bytes>"
-        else -> DebugHttpLogSanitizer.payload(buffer.readString(type?.charset(Charsets.UTF_8) ?: Charsets.UTF_8))
+    fun finish(type: MediaType?, complete: Boolean): String {
+        if (!enabled) return "<binary>"
+        if (!complete) return "<incomplete body omitted>"
+        if (overflow) return "<body omitted: exceeds $MAX_BYTES bytes>"
+        return DebugHttpLogSanitizer.payload(held.readString(type?.charset(Charsets.UTF_8) ?: Charsets.UTF_8))
     }
-
-    fun clear() = buffer.clear()
-    companion object { const val MAX_BYTES = 64L * 1024 }
+    fun clear() = held.clear()
+    companion object { const val MAX_BYTES = 65_536L }
 }
 
-private inline fun safeHttpLog(action: () -> Unit) {
-    try { action() } catch (_: Exception) {
-        // Diagnostics must not fail the request they observe.
-    } catch (_: OutOfMemoryError) {
-        // In particular, logging must not turn an already-written file into a failed download.
+private fun wireMessage(message: String) {
+    if (message.isEmpty()) return
+    for (start in message.indices step 3000) {
+        val slice = message.substring(start, minOf(start + 3000, message.length))
+        if (message.length <= 3000) Timber.tag("HttpWire").d(" %s", slice)
+        else Timber.tag("HttpWire").d(" part=%d %s", start / 3000 + 1, slice)
     }
 }

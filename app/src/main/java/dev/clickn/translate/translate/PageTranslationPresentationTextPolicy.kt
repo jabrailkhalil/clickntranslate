@@ -1,80 +1,55 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.RenderMode
 
-/** Keeps renderer-specific text shaping outside OCR grouping and translation protocol code. */
 internal object PageTranslationPresentationTextPolicy {
-    fun normalize(
-        presentation: RenderMode,
-        text: String,
-    ): String = when (presentation) {
-        RenderMode.BLOCKS -> text
-        RenderMode.FLOATING_WINDOW -> FloatingWindowSingleLineTextPolicy.normalize(text)
-    }
+    fun normalize(presentation: RenderMode, text: String): String =
+        if (presentation == RenderMode.FLOATING_WINDOW) FloatingWindowSingleLineTextPolicy.normalize(text) else text
 
-    fun normalizeHistory(
-        presentation: RenderMode,
-        frame: DialogueContextFrame?,
-    ): DialogueContextFrame? {
-        if (frame == null || presentation == RenderMode.BLOCKS) return frame
-        return frame.copy(
-            items = frame.items.map { item ->
-                item.copy(
-                    source = normalize(presentation, item.source),
-                    translation = item.translation?.let { normalize(presentation, it) },
-                    reusableOutput = item.reusableOutput?.let { normalize(presentation, it) },
-                )
-            }
-        )
+    fun normalizeHistory(presentation: RenderMode, frame: DialogueContextFrame?): DialogueContextFrame? {
+        if (presentation != RenderMode.FLOATING_WINDOW || frame == null) return frame
+        return frame.copy(items = frame.items.map { item ->
+            item.copy(
+                source = FloatingWindowSingleLineTextPolicy.normalize(item.source),
+                translation = item.translation?.let(FloatingWindowSingleLineTextPolicy::normalize),
+                reusableOutput = item.reusableOutput?.let(FloatingWindowSingleLineTextPolicy::normalize),
+            )
+        })
     }
 }
 
-/** Converts one floating-window row to one visual and request line without changing Blocks text. */
 internal object FloatingWindowSingleLineTextPolicy {
-    private val lineBreak = Regex("\\r\\n|[\\r\\n]")
+    private fun lineBreak(char: Char): Boolean = char == '\r' || char == '\n' || char == '\u0085' || char == '\u2028' || char == '\u2029'
 
     fun normalize(text: String): String {
-        if ('\r' !in text && '\n' !in text) return text
-        val segments = text.split(lineBreak)
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-        if (segments.isEmpty()) return ""
+        if (text.none(::lineBreak)) return text
         return buildString(text.length) {
-            append(segments.first())
-            segments.drop(1).forEach { segment ->
-                if (needsWordSeparator(lastCodePoint(), segment.firstCodePoint())) append(' ')
-                append(segment)
+            var start = 0
+            for (end in 0..text.length) {
+                if (end != text.length && !lineBreak(text[end])) continue
+                val line = text.substring(start, end).trim()
+                start = end + 1
+                if (line.isEmpty()) continue
+                if (isNotEmpty() && needsSpace(Character.codePointBefore(this, length), line.codePointAt(0))) append(' ')
+                append(line)
             }
         }
     }
 
-    private fun CharSequence.firstCodePoint(): Int = Character.codePointAt(this, 0)
-
-    private fun CharSequence.lastCodePoint(): Int = Character.codePointBefore(this, length)
-
-    private fun needsWordSeparator(left: Int, right: Int): Boolean =
-        isSpacingWordCharacter(right) &&
-            (isSpacingWordCharacter(left) || isTrailingPunctuation(left))
-
-    private fun isTrailingPunctuation(codePoint: Int): Boolean = when (Character.getType(codePoint)) {
-        Character.CONNECTOR_PUNCTUATION.toInt(),
-        Character.DASH_PUNCTUATION.toInt(),
-        Character.END_PUNCTUATION.toInt(),
-        Character.FINAL_QUOTE_PUNCTUATION.toInt(),
-        Character.OTHER_PUNCTUATION.toInt() ->
-            Character.UnicodeScript.of(codePoint) != Character.UnicodeScript.HAN
-        else -> false
+    private fun needsSpace(left: Int, right: Int): Boolean {
+        if (!Character.isLetterOrDigit(right) || compactScript(right) || compactScript(left)) return false
+        if (Character.isLetterOrDigit(left)) return true
+        return when (Character.getType(left)) {
+            Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
+            Character.END_PUNCTUATION.toInt(), Character.FINAL_QUOTE_PUNCTUATION.toInt(),
+            Character.OTHER_PUNCTUATION.toInt() -> true
+            else -> false
+        }
     }
 
-    private fun isSpacingWordCharacter(codePoint: Int): Boolean {
-        if (!Character.isLetterOrDigit(codePoint)) return false
-        return when (Character.UnicodeScript.of(codePoint)) {
-            Character.UnicodeScript.HAN,
-            Character.UnicodeScript.HANGUL,
-            Character.UnicodeScript.HIRAGANA,
-            Character.UnicodeScript.KATAKANA -> false
-            else -> true
-        }
+    private fun compactScript(codePoint: Int): Boolean = when (Character.UnicodeScript.of(codePoint)) {
+        Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+        Character.UnicodeScript.HANGUL -> true
+        else -> false
     }
 }

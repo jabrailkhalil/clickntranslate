@@ -9,6 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DebugHttpLogSanitizerTest {
+    @Test fun handlesStructuredValuesAndEscapedCredentialNames() {
+        val body = """{"api\u004bey":{"a":"value-to-hide","b":[1,2]},"userToken":123456,"text":"visible"}"""
+        val output = DebugHttpLogSanitizer.payload(body)
+        assertFalse(output.contains("value-to-hide"))
+        assertFalse(output.contains("123456"))
+        assertTrue(output.contains("visible"))
+    }
+
     @Test
     fun headerRedaction_tableDriven_hidesCredentialsOnly() {
         data class Case(val name: String, val value: String, val expected: String)

@@ -1,9 +1,8 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Applied to final recognition candidates, after same-model crop refinement. */
 internal object PaddleRecognitionAcceptancePolicy {
     const val MINIMUM_SCORE = 0.5f
-    fun accepts(text: String, score: Float): Boolean =
-        text.isNotBlank() && score.isFinite() && score in MINIMUM_SCORE..1f
+
+    fun accepts(text: String, score: Float) =
+        score >= MINIMUM_SCORE && score <= 1f && text.any { !it.isWhitespace() }
 }

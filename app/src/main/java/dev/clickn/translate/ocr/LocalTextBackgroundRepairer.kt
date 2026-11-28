@@ -1,9 +1,9 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Runs coverage-first repair independently for each model-free local glyph mask. */
-internal object LocalTextBackgroundRepairer {
+import dev.clickn.translate.ocr.MaskedBackgroundRepairer.ComponentDecision
+import dev.clickn.translate.ocr.TextPixelMaskBuilder.BlockMask
 
+internal object LocalTextBackgroundRepairer {
     data class Timing(
         val totalUs: Long = 0L,
         val cropCopyUs: Long = 0L,
@@ -17,18 +17,13 @@ internal object LocalTextBackgroundRepairer {
         val patchBuildUs: Long = 0L,
         val otherUs: Long = 0L,
     ) {
-        val measuredStageUs: Long
-            get() = cropCopyUs + coverageUs + completionRefineUs +
-                backgroundRepairUs + backgroundSampleUs +
-                foregroundCompleteUs + residualRepairUs + residualScanUs + patchBuildUs
+        val measuredStageUs get() = cropCopyUs + coverageUs + completionRefineUs + backgroundRepairUs +
+            backgroundSampleUs + foregroundCompleteUs + residualRepairUs + residualScanUs + patchBuildUs
 
-        fun toLogString(): String =
-            "total=$totalUs,cropCopy=$cropCopyUs,coverage=$coverageUs," +
-            "completion=$completionRefineUs," +
-            "background=$backgroundRepairUs,samples=$backgroundSampleUs," +
-                "foreground=$foregroundCompleteUs,residualRepair=$residualRepairUs," +
-                "residual=$residualScanUs," +
-                "patch=$patchBuildUs,other=$otherUs"
+        fun toLogString(): String = "total=$totalUs,cropCopy=$cropCopyUs,coverage=$coverageUs," +
+            "completion=$completionRefineUs,background=$backgroundRepairUs,samples=$backgroundSampleUs," +
+            "foreground=$foregroundCompleteUs,residualRepair=$residualRepairUs,residual=$residualScanUs," +
+            "patch=$patchBuildUs,other=$otherUs"
     }
 
     data class RejectionDiagnostic(
@@ -43,14 +38,14 @@ internal object LocalTextBackgroundRepairer {
 
     data class BlockRepair(
         val blockIndex: Int,
-        val mask: TextPixelMaskBuilder.BlockMask,
+        val mask: BlockMask,
         val coverage: TextRepairSolidCoverage.Plan,
         val completion: AdaptiveTextEraseCompletionPolicy.Result,
         val repairedPixels: Int,
         val acceptedComponentCount: Int,
         val componentCount: Int,
         val patchPixels: IntArray?,
-        val decisions: List<MaskedBackgroundRepairer.ComponentDecision>,
+        val decisions: List<ComponentDecision>,
         val initialResidualPixels: Int,
         val residualRepairPixels: Int,
         val residualRepairAttempted: Boolean,
@@ -62,350 +57,165 @@ internal object LocalTextBackgroundRepairer {
         val regionForegroundAddedPixels: Int,
         val regionForegroundReason: TextRegionForegroundRecovery.Reason,
     ) {
-        val fullyRepaired: Boolean
-            get() = displayable
-
-        val publishable: Boolean
-            get() = acceptedComponentCount > 0 && repairedPixels > 0 && patchPixels != null
-
-        val displayable: Boolean
-            get() = publishable && acceptedComponentCount == componentCount &&
-                TextRepairPatchCoveragePolicy.canDisplay(
-                repairedPixels = repairedPixels,
-                residualPixels = residualPixels,
-                hasPatchPixels = patchPixels != null,
-                requiredCoveragePixels = requiredErasePixels,
-                repairedRequiredCoveragePixels = repairedRequiredErasePixels,
-            )
+        val publishable get() = patchPixels != null && repairedPixels > 0 && acceptedComponentCount > 0
+        val fullyRepaired get() = displayable
+        val displayable get() = publishable && acceptedComponentCount == componentCount &&
+            TextRepairPatchCoveragePolicy.canDisplay(repairedPixels, residualPixels, patchPixels != null,
+                requiredCoveragePixels = requiredErasePixels, repairedRequiredCoveragePixels = repairedRequiredErasePixels)
     }
 
-    data class Result(
-        val blocks: List<BlockRepair>,
-        val timing: Timing = Timing(),
-    ) {
-        val fullyRepairedBlockCount: Int
-            get() = blocks.count { it.fullyRepaired }
-
-        val publishableBlockCount: Int
-            get() = blocks.count { it.publishable }
-
-        val displayableBlockCount: Int
-            get() = blocks.count { it.displayable }
-
-        val repairedPixelCount: Int
-            get() = blocks.sumOf { it.repairedPixels }
-
-        val residualRepairBlockCount: Int
-            get() = blocks.count { it.residualRepairAttempted }
-
-        val residualRepairPixelCount: Int
-            get() = blocks.sumOf { it.residualRepairPixels }
-
-        val residualPixelCount: Int
-            get() = blocks.sumOf { it.residualPixels }
-
-        val totalWorkingPixels: Int
-            get() = blocks.sumOf { it.mask.pixels.size }
+    data class Result(val blocks: List<BlockRepair>, val timing: Timing = Timing()) {
+        val fullyRepairedBlockCount get() = blocks.count { it.fullyRepaired }
+        val publishableBlockCount get() = blocks.count { it.publishable }
+        val displayableBlockCount get() = blocks.count { it.displayable }
+        val repairedPixelCount get() = blocks.sumOf { it.repairedPixels }
+        val residualRepairBlockCount get() = blocks.count { it.residualRepairAttempted }
+        val residualRepairPixelCount get() = blocks.sumOf { it.residualRepairPixels }
+        val residualPixelCount get() = blocks.sumOf { it.residualPixels }
+        val totalWorkingPixels get() = blocks.sumOf { it.mask.pixels.size }
     }
 
-    fun rejectionDiagnostics(result: Result): List<RejectionDiagnostic> =
-        result.blocks.flatMap { block ->
-            block.decisions
-                .asSequence()
-                .filterNot { it.accepted }
-                .map { decision ->
-                    RejectionDiagnostic(
-                        blockIndex = block.blockIndex,
-                        componentIndex = decision.componentIndex,
-                        reason = decision.reason,
-                        erasePixels = decision.erasePixels,
-                        boundarySamples = decision.boundarySamples,
-                        dominantInlierFraction = decision.dominantInlierFraction,
-                        colorSpread = decision.colorSpread,
-                    )
-                }
-                .toList()
+    fun rejectionDiagnostics(result: Result): List<RejectionDiagnostic> {
+        val diagnostics = ArrayList<RejectionDiagnostic>()
+        for (block in result.blocks) for (part in block.decisions) {
+            if (!part.accepted) diagnostics.add(RejectionDiagnostic(block.blockIndex, part.componentIndex,
+                part.reason, part.erasePixels, part.boundarySamples, part.dominantInlierFraction, part.colorSpread))
         }
+        return diagnostics
+    }
 
-    fun repair(
-        imageWidth: Int,
-        imageHeight: Int,
-        sourceArgb: IntArray,
-        masks: List<TextPixelMaskBuilder.BlockMask>,
-        coordinateScale: Float = 1f,
-    ): Result {
-        require(imageWidth > 0 && imageHeight > 0)
-        require(sourceArgb.size == imageWidth * imageHeight)
+    private enum class Step { CROP, COVERAGE, COMPLETION, REPAIR, SAMPLES, FOREGROUND, RETRY, RESIDUAL, PATCH }
+
+    private class Stopwatch {
+        val elapsed = LongArray(Step.entries.size)
+        val start = System.nanoTime()
+        inline fun <T> measure(step: Step, work: () -> T): T {
+            val before = System.nanoTime()
+            val result = work()
+            elapsed[step.ordinal] += System.nanoTime() - before
+            return result
+        }
+        fun finish(): Timing {
+            val total = (System.nanoTime() - start) / 1000
+            fun us(step: Step) = elapsed[step.ordinal] / 1000
+            return Timing(total, us(Step.CROP), us(Step.COVERAGE), us(Step.COMPLETION), us(Step.REPAIR),
+                us(Step.SAMPLES), us(Step.FOREGROUND), us(Step.RETRY), us(Step.RESIDUAL), us(Step.PATCH),
+                total - elapsed.sumOf { it / 1000 })
+        }
+    }
+
+    fun repair(imageWidth: Int, imageHeight: Int, sourceArgb: IntArray, masks: List<BlockMask>, coordinateScale: Float = 1f): Result {
+        require(imageWidth > 0 && imageHeight > 0 && imageWidth.toLong() * imageHeight == sourceArgb.size.toLong())
         require(coordinateScale > 0f)
-        val totalStartedNs = System.nanoTime()
-        var cropCopyUs = 0L
-        var coverageUs = 0L
-        var completionRefineUs = 0L
-        var backgroundRepairUs = 0L
-        var backgroundSampleUs = 0L
-        var foregroundCompleteUs = 0L
-        var residualRepairUs = 0L
-        var residualScanUs = 0L
-        var patchBuildUs = 0L
-        val blocks = masks.map { mask ->
-            val bounds = mask.bounds
-            var stageStartedNs = System.nanoTime()
-            val localSource = IntArray(bounds.width * bounds.height)
-            for (localY in 0 until bounds.height) {
-                val sourceOffset = (bounds.top + localY) * imageWidth + bounds.left
-                val targetOffset = localY * bounds.width
-                sourceArgb.copyInto(
-                    destination = localSource,
-                    destinationOffset = targetOffset,
-                    startIndex = sourceOffset,
-                    endIndex = sourceOffset + bounds.width,
-                )
-            }
-            cropCopyUs += elapsedMicros(stageStartedNs)
-
-            stageStartedNs = System.nanoTime()
-            val coverage = TextRepairSolidCoverage.plan(
-                width = bounds.width,
-                height = bounds.height,
-                baseMask = mask.pixels,
-                coreMask = mask.corePixels,
-                coordinateScale = coordinateScale,
-            )
-            coverageUs += elapsedMicros(stageStartedNs)
-
-            stageStartedNs = System.nanoTime()
-            val completion = AdaptiveTextEraseCompletionPolicy.refine(
-                width = bounds.width,
-                height = bounds.height,
-                sourceArgb = localSource,
-                seedMask = coverage.repairMask,
-                supportMask = mask.supportPixels,
-                semanticMask = mask.semanticPixels,
-            )
-            val flatCompletionMask = completion.mask
-            completionRefineUs += elapsedMicros(stageStartedNs)
-
-            stageStartedNs = System.nanoTime()
-            val firstRepair = MaskedBackgroundRepairer.repair(
-                width = bounds.width,
-                height = bounds.height,
-                sourceArgb = localSource,
-                eraseMask = coverage.repairMask,
-                allowedSampleMask = BooleanArray(localSource.size) { true },
-                // When every connected glyph component has a genuinely flat background,
-                // cover the complete OCR support area. This removes antialiasing and detached
-                // stroke corners that no foreground threshold can reliably distinguish from the
-                // background. Directional/spatial repairs ignore this completion area.
-                flatCompletionMask = flatCompletionMask,
-                allowDirectionalInterpolation = true,
-                allowComplexBackgroundInterpolation = true,
-                foregroundReferenceMask = mask.corePixels,
-            )
-            backgroundRepairUs += elapsedMicros(stageStartedNs)
-
-            stageStartedNs = System.nanoTime()
-            val firstBackgroundSamples = repairedBackgroundSamples(firstRepair)
-            backgroundSampleUs += elapsedMicros(stageStartedNs)
-
-            stageStartedNs = System.nanoTime()
-            val supportedForeground = TextForegroundMaskCompleter.complete(
-                width = bounds.width,
-                height = bounds.height,
-                argb = localSource,
-                strongMask = mask.corePixels,
-                supportMask = mask.supportPixels,
-                backgroundSamples = firstBackgroundSamples,
-            ).mask
-            val regionForeground = TextRegionForegroundRecovery.recover(
-                width = bounds.width,
-                height = bounds.height,
-                argb = localSource,
-                knownForeground = supportedForeground,
-                textRegion = mask.semanticPixels,
-                backgroundSamples = firstBackgroundSamples,
-                flatRepair = firstRepair.decisions.isNotEmpty() && firstRepair.decisions.all {
-                    it.mode == MaskedBackgroundRepairer.Mode.DOMINANT_FILL
-                },
-            )
-            val completedForeground = regionForeground.mask
-            val foregroundSupport = BooleanArray(localSource.size) { index ->
-                mask.supportPixels[index] || mask.semanticPixels[index]
-            }
-            foregroundCompleteUs += elapsedMicros(stageStartedNs)
-
-            stageStartedNs = System.nanoTime()
-            val initialResidualMask = BooleanArray(completedForeground.size) { index ->
-                completedForeground[index] &&
-                    foregroundSupport[index] &&
-                    !firstRepair.repairedMask[index]
-            }
-            val initialResidualPixels = initialResidualMask.count { it }
-            // Whole text rectangles contain background gaps and artwork. Only confirmed erase
-            // targets must be painted; optional flat-background expansion is not a coverage test.
-            val requiredEraseMask = BooleanArray(completedForeground.size) { index ->
-                coverage.repairMask[index] ||
-                    (completedForeground[index] && foregroundSupport[index])
-            }
-            residualScanUs += elapsedMicros(stageStartedNs)
-
-            var finalRepair = firstRepair
-            var currentResidualMask = initialResidualMask
-            var residualPixels = initialResidualPixels
-            var residualRepairPasses = 0
-            var residualRepairPixels = 0
-            while (
-                residualPixels > 0 &&
-                finalRepair.repairedPixelCount > 0 &&
-                residualRepairPasses < MAX_RESIDUAL_REPAIR_PASSES
-            ) {
-                residualRepairPasses++
-                stageStartedNs = System.nanoTime()
-                val residualCoverage = TextRepairSolidCoverage.plan(
-                    width = bounds.width,
-                    height = bounds.height,
-                    baseMask = currentResidualMask,
-                    coreMask = currentResidualMask,
-                    coordinateScale = coordinateScale,
-                )
-                val residualEraseMask = BooleanArray(currentResidualMask.size) { index ->
-                    residualCoverage.repairMask[index] &&
-                        (foregroundSupport[index] || finalRepair.repairedMask[index])
-                }
-                val residualRepair = MaskedBackgroundRepairer.repair(
-                    width = bounds.width,
-                    height = bounds.height,
-                    sourceArgb = finalRepair.pixels,
-                    eraseMask = residualEraseMask,
-                    allowedSampleMask = BooleanArray(localSource.size) { true },
-                    allowDirectionalInterpolation = true,
-                    allowComplexBackgroundInterpolation = true,
-                    foregroundReferenceMask = currentResidualMask,
-                )
-                val previousRepairedPixels = finalRepair.repairedPixelCount
-                if (residualRepair.repairedPixelCount > 0) {
-                    val combinedRepairMask = BooleanArray(localSource.size) { index ->
-                        finalRepair.repairedMask[index] || residualRepair.repairedMask[index]
-                    }
-                    val combinedRepairedPixels = combinedRepairMask.count { it }
-                    residualRepairPixels += combinedRepairedPixels - previousRepairedPixels
-                    finalRepair = MaskedBackgroundRepairer.Result(
-                        pixels = residualRepair.pixels,
-                        repairedMask = combinedRepairMask,
-                        decisions = finalRepair.decisions + residualRepair.decisions,
-                    )
-                }
-                residualRepairUs += elapsedMicros(stageStartedNs)
-                if (finalRepair.repairedPixelCount <= previousRepairedPixels) break
-
-                stageStartedNs = System.nanoTime()
-                val finalBackgroundSamples = repairedBackgroundSamples(finalRepair)
-                backgroundSampleUs += elapsedMicros(stageStartedNs)
-
-                stageStartedNs = System.nanoTime()
-                val finalCompletedForeground = TextForegroundMaskCompleter.complete(
-                    width = bounds.width,
-                    height = bounds.height,
-                    argb = localSource,
-                    strongMask = mask.corePixels,
-                    supportMask = mask.supportPixels,
-                    backgroundSamples = finalBackgroundSamples,
-                ).mask
-                finalCompletedForeground.indices.forEach { index ->
-                    if (finalCompletedForeground[index] && mask.supportPixels[index]) {
-                        requiredEraseMask[index] = true
-                    }
-                }
-                foregroundCompleteUs += elapsedMicros(stageStartedNs)
-
-                stageStartedNs = System.nanoTime()
-                currentResidualMask = BooleanArray(finalCompletedForeground.size) { index ->
-                    requiredEraseMask[index] &&
-                        !finalRepair.repairedMask[index]
-                }
-                residualPixels = currentResidualMask.count { it }
-                residualScanUs += elapsedMicros(stageStartedNs)
-            }
-
-            val repairedPixelCount = finalRepair.repairedPixelCount
-            val repairedSemanticPixels = finalRepair.repairedMask.indices.count { index ->
-                finalRepair.repairedMask[index] && mask.semanticPixels[index]
-            }
-            val publishable = finalRepair.acceptedComponentCount > 0 && repairedPixelCount > 0
-
-            stageStartedNs = System.nanoTime()
-            val patch = if (publishable) {
-                IntArray(localSource.size) { index ->
-                    if (finalRepair.repairedMask[index]) {
-                        finalRepair.pixels[index] or OPAQUE_ALPHA
-                    } else {
-                        0
-                    }
-                }
-            } else {
-                null
-            }
-            patchBuildUs += elapsedMicros(stageStartedNs)
-            BlockRepair(
-                blockIndex = mask.blockIndex,
-                mask = mask,
-                coverage = coverage,
-                completion = completion,
-                repairedPixels = repairedPixelCount,
-                acceptedComponentCount = finalRepair.acceptedComponentCount,
-                componentCount = finalRepair.decisions.size,
-                patchPixels = patch,
-                decisions = finalRepair.decisions,
-                initialResidualPixels = initialResidualPixels,
-                residualRepairPixels = residualRepairPixels,
-                residualRepairAttempted = residualRepairPasses > 0,
-                residualRepairPasses = residualRepairPasses,
-                residualPixels = residualPixels,
-                repairedSemanticPixels = repairedSemanticPixels,
-                requiredErasePixels = requiredEraseMask.count { it },
-                repairedRequiredErasePixels = requiredEraseMask.indices.count { index ->
-                    requiredEraseMask[index] && finalRepair.repairedMask[index]
-                },
-                regionForegroundAddedPixels = regionForeground.addedPixels,
-                regionForegroundReason = regionForeground.reason,
-            )
-        }
-        val totalUs = elapsedMicros(totalStartedNs)
-        val measuredStageUs = cropCopyUs + coverageUs + completionRefineUs +
-            backgroundRepairUs + backgroundSampleUs +
-            foregroundCompleteUs + residualRepairUs + residualScanUs + patchBuildUs
-        return Result(
-            blocks = blocks,
-            timing = Timing(
-                totalUs = totalUs,
-                cropCopyUs = cropCopyUs,
-                coverageUs = coverageUs,
-                completionRefineUs = completionRefineUs,
-                backgroundRepairUs = backgroundRepairUs,
-                backgroundSampleUs = backgroundSampleUs,
-                foregroundCompleteUs = foregroundCompleteUs,
-                residualRepairUs = residualRepairUs,
-                residualScanUs = residualScanUs,
-                patchBuildUs = patchBuildUs,
-                otherUs = (totalUs - measuredStageUs).coerceAtLeast(0L),
-            ),
-        )
+        val timer = Stopwatch()
+        val blocks = ArrayList<BlockRepair>(masks.size)
+        for (mask in masks) blocks.add(repairBlock(imageWidth, sourceArgb, mask, coordinateScale, timer))
+        return Result(blocks, timer.finish())
     }
 
-    private fun elapsedMicros(startedNs: Long): Long =
-        (System.nanoTime() - startedNs) / NANOS_PER_MICROSECOND
-
-    private fun repairedBackgroundSamples(
-        repair: MaskedBackgroundRepairer.Result,
-    ): IntArray {
-        val samples = IntArray(repair.repairedPixelCount)
-        var count = 0
-        repair.repairedMask.indices.forEach { index ->
-            if (repair.repairedMask[index]) samples[count++] = repair.pixels[index]
+    private fun repairBlock(pageWidth: Int, page: IntArray, mask: BlockMask, scale: Float, timer: Stopwatch): BlockRepair {
+        val bounds = mask.bounds
+        val width = bounds.width
+        val height = bounds.height
+        val source = timer.measure(Step.CROP) {
+            IntArray(mask.pixels.size).also { crop ->
+                for (y in 0 until height) {
+                    val start = (bounds.top + y) * pageWidth + bounds.left
+                    page.copyInto(crop, y * width, start, start + width)
+                }
+            }
         }
-        return samples
-    }
+        val coverage = timer.measure(Step.COVERAGE) {
+            TextRepairSolidCoverage.plan(width, height, mask.pixels, mask.corePixels, scale)
+        }
+        val completion = timer.measure(Step.COMPLETION) {
+            AdaptiveTextEraseCompletionPolicy.refine(width, height, source, coverage.repairMask, mask.supportPixels, mask.semanticPixels)
+        }
+        val allowed = BooleanArray(source.size) { true }
+        val initial = timer.measure(Step.REPAIR) {
+            MaskedBackgroundRepairer.repair(width, height, source, coverage.repairMask, allowed, completion.mask,
+                allowDirectionalInterpolation = true, allowComplexBackgroundInterpolation = true, foregroundReferenceMask = mask.corePixels)
+        }
+        var pixels = initial.pixels
+        val repaired = initial.repairedMask
+        var addedDecisions: MutableList<ComponentDecision>? = null
+        var painted = initial.repairedPixelCount
+        val initialPainted = painted
+        fun backgroundSamples(): IntArray = timer.measure(Step.SAMPLES) {
+            val samples = IntArray(painted)
+            var next = 0
+            for (i in repaired.indices) if (repaired[i]) samples[next++] = pixels[i]
+            samples
+        }
 
-    private const val OPAQUE_ALPHA: Int = -0x1000000
-    private const val NANOS_PER_MICROSECOND: Long = 1_000L
-    private const val MAX_RESIDUAL_REPAIR_PASSES: Int = 2
+        fun foreground(samples: IntArray): TextForegroundMaskCompleter.Result = timer.measure(Step.FOREGROUND) {
+            TextForegroundMaskCompleter.complete(width, height, source, mask.corePixels, mask.supportPixels, samples)
+        }
+
+        val samples = backgroundSamples()
+        val known = foreground(samples)
+        val region = timer.measure(Step.FOREGROUND) {
+            TextRegionForegroundRecovery.recover(width, height, source, known.mask, mask.semanticPixels, samples,
+                initial.acceptedComponentCount > 0 && initial.dominantFillComponentCount == initial.decisions.size)
+        }
+        val required = coverage.repairMask.copyOf()
+        var residual: BooleanArray? = null
+        fun remaining(ink: BooleanArray, includeCoverage: Boolean): Int = timer.measure(Step.RESIDUAL) {
+            var count = 0
+            for (i in ink.indices) {
+                if (ink[i]) required[i] = true
+                val target = if (includeCoverage) required[i] else ink[i] && (mask.semanticPixels[i] || mask.supportPixels[i])
+                val missing = target && !repaired[i]
+                if (missing) {
+                    count++
+                    if (residual == null && painted > 0) residual = BooleanArray(source.size)
+                }
+                residual?.set(i, missing)
+            }
+            count
+        }
+        val firstResidual = remaining(region.mask, false)
+        var missing = firstResidual
+        var passes = 0
+        while (missing > 0 && painted > 0 && passes < 2) {
+            val remainingInk = checkNotNull(residual)
+            val retry = timer.measure(Step.RETRY) {
+                val patch = TextRepairSolidCoverage.plan(width, height, remainingInk, remainingInk, scale)
+                for (i in patch.repairMask.indices) if (!mask.semanticPixels[i] && !mask.supportPixels[i] && !repaired[i]) patch.repairMask[i] = false
+                MaskedBackgroundRepairer.repair(width, height, pixels, patch.repairMask, allowed,
+                    allowDirectionalInterpolation = true, allowComplexBackgroundInterpolation = true, foregroundReferenceMask = remainingInk)
+            }
+            passes++
+            if (retry.repairedPixelCount == 0) break
+            val allDecisions = addedDecisions ?: ArrayList(initial.decisions).also { addedDecisions = it }
+            allDecisions.addAll(retry.decisions)
+            var added = 0
+            for (i in repaired.indices) if (retry.repairedMask[i] && !repaired[i]) {
+                repaired[i] = true
+                added++
+            }
+            pixels = retry.pixels
+            painted += added
+            if (added == 0) break
+            missing = remaining(foreground(backgroundSamples()).mask, true)
+        }
+        var semantic = 0
+        var requiredCount = 0
+        var requiredDone = 0
+        val patch = timer.measure(Step.PATCH) {
+            val output = if (painted == 0) null else IntArray(source.size)
+            for (i in repaired.indices) {
+                if (required[i]) requiredCount++
+                if (!repaired[i]) continue
+                if (mask.semanticPixels[i]) semantic++
+                if (required[i]) requiredDone++
+                output!![i] = pixels[i] or -0x1000000
+            }
+            output
+        }
+        val decisions = addedDecisions ?: initial.decisions
+        return BlockRepair(mask.blockIndex, mask, coverage, completion, painted, decisions.count { it.accepted },
+            decisions.size, patch, decisions, firstResidual, painted - initialPainted, passes > 0, passes,
+            missing, semantic, requiredCount, requiredDone, region.addedPixels, region.reason)
+    }
 }

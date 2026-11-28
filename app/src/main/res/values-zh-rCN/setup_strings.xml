@@ -10,7 +10,16 @@
     <string name="setup_translation">语言和翻译服务</string>
     <string name="setup_translation_body">选择你阅读的语言和翻译服务。Google 无需密钥。使用 MyMemory 或离线翻译时，请指定源语言。</string>
     <string name="setup_overlay">在其他应用上显示翻译</string>
-    <string name="setup_overlay_body">打开 Android 设置，找到 %1$s 并启用“显示在其他应用上层”。返回后，状态会自动更新。</string>
+    <string name="setup_overlay_body">如需使用翻译悬浮按钮，请开启“显示在其他应用的上层”。如果 Android 显示应用列表，请选择 %1$s。</string>
+    <string name="overlay_guide_open_overlay">打开悬浮窗权限</string>
+    <string name="overlay_guide_locked">开关无法开启？</string>
+    <string name="overlay_guide_open_info">打开应用信息</string>
+    <string name="overlay_guide_info_body">在 %1$s 的应用信息页面点按 ⋮，选择“允许受限设置”，然后返回。部分手机需要先点按被锁定的开关并关闭 Android 提示，才会显示此选项。</string>
+    <string name="overlay_guide_still_off">悬浮窗权限仍未开启。你可以重试，也可以继续翻译文字和照片。</string>
+    <string name="overlay_guide_retry">再次打开“显示在其他应用的上层”，然后为 %1$s 打开开关。</string>
+    <string name="overlay_guide_manual_info">在 Android 设置中打开“应用” → %1$s → ⋮。如果看到“允许受限设置”，点按并查看提示，然后返回。</string>
+    <string name="overlay_guide_manual_overlay">在 Android 设置中打开“应用” → “特殊应用权限” → “显示在其他应用的上层”，然后选择 %1$s。</string>
+    <string name="overlay_guide_later">暂不开启</string>
     <string name="setup_notifications">通知</string>
     <string name="setup_notifications_body">允许通知后，你可以查看翻译服务状态、停止屏幕捕获并跟踪模型下载。不授予此权限也可以翻译。</string>
     <string name="setup_enabled">已启用</string>
@@ -18,8 +27,8 @@
     <string name="setup_open">打开对应设置</string>
     <string name="setup_capture">如何捕获屏幕</string>
     <string name="setup_capture_body">启动翻译时，Android 会请求屏幕共享授权。在 Android 14 及以上版本，请选择整个屏幕以翻译其他应用。你可以随时停止捕获。</string>
-    <string name="setup_accessibility">可选：无障碍服务</string>
-    <string name="setup_accessibility_body">在 Android 11 及以上版本，启用 Click’n’Translate 无障碍服务可避免反复请求屏幕共享授权。音量键快捷操作和输入翻译也需要此服务。仅在需要这些功能时启用。 如果 Android 13 或更高版本阻止启用此开关，请打开应用信息，点击右上角三点菜单并选择“允许受限设置”，然后返回启用服务。</string>
+    <string name="setup_accessibility">无障碍服务</string>
+    <string name="setup_accessibility_body">这项可选服务可以读取屏幕内容。如需翻译输入的文字、使用音量键快捷操作，或在 Android 11 及以上版本截屏，请在系统服务列表中选择 %1$s 并开启。</string>
     <string name="setup_recognition">文字识别和模型</string>
     <string name="setup_recognition_body">默认 OCR 支持拉丁字母、中文、日文和韩文。识别西里尔字母或其他文字时，请选择合适的 OCR 服务。离线翻译模型需要先下载。</string>
     <string name="setup_ocr">选择 OCR 并下载模型</string>
@@ -33,4 +42,10 @@
     <string name="setup_reopen">重新运行设置向导</string>
     <string name="setup_settings_unavailable">手机无法打开该设置。请手动打开 Android 设置并找到 Click’n’Translate。</string>
     <string name="setup_restricted_settings">应用信息：受限设置</string>
-    </resources>
+    <string name="language_list_pinned">已置顶的语言</string>
+    <string name="language_list_recent">最近使用</string>
+    <string name="language_list_all">所有语言</string>
+    <string name="access_guide_open">打开无障碍设置</string>
+    <string name="access_guide_still_off">服务尚未开启。你仍然可以翻译文字和照片。</string>
+    <string name="access_guide_retry">在 Android 设置中打开「无障碍」，在已安装的应用中选择 %1$s，然后启用服务。</string>
+</resources>

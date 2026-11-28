@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.media.projection.MediaProjectionConfig
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -19,6 +18,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import dev.clickn.translate.ui.MainActivity
+import dev.clickn.translate.ui.OverlayPermissionGuideActivity
 import dev.clickn.translate.data.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -102,18 +102,16 @@ class CaptureStartRequestActivity : ComponentActivity() {
     // admission flags are saved here; ActivityResultRegistry owns pending platform results.
     private val overlayPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) {
-        viewModel.overlayPermissionReturned(Settings.canDrawOverlays(this))
+    ) { result ->
+        viewModel.overlayPermissionReturned(result.resultCode == Activity.RESULT_OK && Settings.canDrawOverlays(this))
     }
 
     private fun openOverlayPermissionSettings(context: Context) {
         try {
-            overlayPermissionLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")))
-        } catch (_: Exception) {
-            try {
-                overlayPermissionLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
-            } catch (error: Exception) { permissionLaunchFailed(error) }
+            overlayPermissionLauncher.launch(Intent(context, OverlayPermissionGuideActivity::class.java)
+                .putExtra(OverlayPermissionGuideActivity.FOR_CAPTURE, true))
+        } catch (error: Exception) {
+            permissionLaunchFailed(error)
         }
     }
 

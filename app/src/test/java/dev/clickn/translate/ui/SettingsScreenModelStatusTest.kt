@@ -388,12 +388,12 @@ class SettingsScreenModelStatusTest {
             Case(
                 name = "English vertical limitation",
                 resourcePath = "src/main/res/values/strings.xml",
-                expectedFragment = "Vertical translation blocks do not support direct long-press text selection",
+                expectedFragment = "Direct long-press selection is available on horizontal blocks.",
             ),
             Case(
                 name = "Simplified Chinese vertical limitation",
                 resourcePath = "src/main/res/values-zh-rCN/strings.xml",
-                expectedFragment = "竖排译文块不支持直接长按选中复制",
+                expectedFragment = "直接长按选字适用于横排文本块。",
             ),
         )
 
@@ -440,7 +440,7 @@ class SettingsScreenModelStatusTest {
             Case(
                 name = "default English summary",
                 resourcePath = "src/main/res/values/strings.xml",
-                expected = "OCR: %1\$s\\nTranslator: %2\$s\\nLanguages: %3\$s → %4\$s\\nTTS: %5\$s",
+                expected = "Recognition engine — %1\$s\\nTranslator — %2\$s\\nLanguages — %3\$s → %4\$s\\nTTS — %5\$s",
             ),
             Case(
                 name = "Simplified Chinese summary",
@@ -469,7 +469,7 @@ class SettingsScreenModelStatusTest {
             Case(
                 name = "default English hint",
                 resourcePath = "src/main/res/values/strings.xml",
-                expected = "Another preset is downloading. Wait for it to finish before downloading this one.",
+                expected = "Another preset is downloading models. Wait for that download to finish.",
             ),
             Case(
                 name = "Simplified Chinese hint",
@@ -566,18 +566,18 @@ class SettingsScreenModelStatusTest {
                 name = "default English help",
                 resourcePath = "src/main/res/values/strings.xml",
                 expectedParts = listOf(
-                    "improves non-horizontal text",
-                    "vertical layouts",
-                    "improve translation speed",
+                    "recognized box shapes",
+                    "vertical or rotated text",
+                    "saves processing time",
                 ),
             ),
             Case(
                 name = "Simplified Chinese help",
                 resourcePath = "src/main/res/values-zh-rCN/strings.xml",
                 expectedParts = listOf(
-                    "横排以外文字",
-                    "竖排文字增强",
-                    "提升翻译速度",
+                    "识别框的形状",
+                    "竖排或旋转文字",
+                    "缩短处理时间",
                 ),
             ),
         )

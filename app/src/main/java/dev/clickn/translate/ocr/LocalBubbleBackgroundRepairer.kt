@@ -1,25 +1,12 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
+import dev.clickn.translate.ocr.BubbleSegmentationPostprocessor.InstanceMask
 import kotlin.math.roundToInt
 
-/**
- * Runs the conservative background repairer on small, per-bubble working images.
- *
- * Only the final debug preview and repaired mask are full-frame. Component labelling, boundary
- * sampling, completion and all other scratch buffers are allocated for one bubble crop at a time.
- */
 internal object LocalBubbleBackgroundRepairer {
-
-    data class Region(
-        val modelBubbleIndex: Int,
-        val memberBounds: List<IntRect>,
-        val modelMask: BubbleSegmentationPostprocessor.InstanceMask,
-    ) {
-        init {
-            require(memberBounds.isNotEmpty())
-        }
+    data class Region(val modelBubbleIndex: Int, val memberBounds: List<IntRect>, val modelMask: InstanceMask) {
+        init { require(memberBounds.isNotEmpty()) }
     }
 
     data class CropMetric(
@@ -35,16 +22,10 @@ internal object LocalBubbleBackgroundRepairer {
         val completionStrategy: AdaptiveTextEraseCompletionPolicy.Strategy =
             AdaptiveTextEraseCompletionPolicy.Strategy.OBSERVED_SUPPORT,
     ) {
-        val workingPixels: Int
-            get() = bounds.width * bounds.height
-
-        val fullyRepaired: Boolean
-            get() = componentCount > 0 &&
-                acceptedComponentCount == componentCount &&
-                repairedPixels > 0 &&
-                completionReliable &&
-                repairedCompletionPixels.toFloat() /
-                    completionPixels.coerceAtLeast(1) >= MIN_COMPLETION_COVERAGE_FRACTION
+        val workingPixels get() = bounds.width * bounds.height
+        val fullyRepaired get() = completionReliable && repairedPixels > 0 && componentCount > 0 &&
+            acceptedComponentCount == componentCount &&
+            repairedCompletionPixels.toFloat() / completionPixels.coerceAtLeast(1) >= .98f
     }
 
     data class Result(
@@ -52,28 +33,17 @@ internal object LocalBubbleBackgroundRepairer {
         val crops: List<CropMetric>,
         val fullFramePixels: Int,
     ) {
-        val cropCount: Int
-            get() = crops.size
-
-        val totalWorkingPixels: Int
-            get() = crops.sumOf { it.workingPixels }
-
-        val maximumCropPixels: Int
-            get() = crops.maxOfOrNull { it.workingPixels } ?: 0
-
-        val workingPixelRatio: Float
-            get() = if (fullFramePixels == 0) {
-                0f
-            } else {
-                totalWorkingPixels.toFloat() / fullFramePixels
-            }
+        val cropCount get() = crops.size
+        val totalWorkingPixels get() = crops.sumOf { it.workingPixels }
+        val maximumCropPixels get() = crops.maxOfOrNull { it.workingPixels } ?: 0
+        val workingPixelRatio get() = if (fullFramePixels == 0) 0f else totalWorkingPixels.toFloat() / fullFramePixels
     }
 
-    internal fun fullyRepairedModelIndices(crops: List<CropMetric>): Set<Int> =
-        crops.asSequence()
-            .filter(CropMetric::fullyRepaired)
-            .map(CropMetric::modelBubbleIndex)
-            .toSet()
+    internal fun fullyRepairedModelIndices(crops: List<CropMetric>): Set<Int> {
+        val ids = linkedSetOf<Int>()
+        for (crop in crops) if (crop.fullyRepaired) ids.add(crop.modelBubbleIndex)
+        return ids
+    }
 
     fun repair(
         width: Int,
@@ -82,176 +52,107 @@ internal object LocalBubbleBackgroundRepairer {
         eraseMask: BooleanArray,
         regions: List<Region>,
     ): Result {
-        require(width > 0 && height > 0)
-        require(sourceArgb.size == width * height)
+        require(width > 0 && height > 0 && width.toLong() * height == sourceArgb.size.toLong())
         require(eraseMask.size == sourceArgb.size)
-        require(regions.map { it.modelBubbleIndex }.distinct().size == regions.size) {
-            "Each model bubble must have exactly one local repair region"
+        val pixels = sourceArgb.copyOf()
+        val repaired = BooleanArray(sourceArgb.size)
+        val decisions = ArrayList<MaskedBackgroundRepairer.ComponentDecision>()
+        val metrics = ArrayList<CropMetric>()
+        val ordered = if (regions.size < 2) regions else regions.sortedBy { it.modelBubbleIndex }
+        for (i in 1 until ordered.size) {
+            require(ordered[i - 1].modelBubbleIndex != ordered[i].modelBubbleIndex) {
+                "Each model bubble must have exactly one local repair region"
+            }
         }
-
-        val output = sourceArgb.copyOf()
-        val repairedMask = BooleanArray(sourceArgb.size)
-        val decisions = mutableListOf<MaskedBackgroundRepairer.ComponentDecision>()
-        val cropMetrics = mutableListOf<CropMetric>()
-        var componentOffset = 0
-
-        regions.sortedBy { it.modelBubbleIndex }.forEach { region ->
-            val cropBounds = planCrop(
-                imageWidth = width,
-                imageHeight = height,
-                memberBounds = region.memberBounds,
-                modelMask = region.modelMask,
-            ) ?: return@forEach
-            val cropWidth = cropBounds.width
-            val cropHeight = cropBounds.height
-            val cropPixels = cropWidth * cropHeight
-            val localSource = IntArray(cropPixels)
-            val localErase = BooleanArray(cropPixels)
-            val localAllowed = BooleanArray(cropPixels)
-
-            var erasePixelCount = 0
-            for (localY in 0 until cropHeight) {
-                val globalY = cropBounds.top + localY
-                val globalRow = globalY * width
-                val localRow = localY * cropWidth
-                for (localX in 0 until cropWidth) {
-                    val globalX = cropBounds.left + localX
-                    val globalIndex = globalRow + globalX
-                    val localIndex = localRow + localX
-                    localSource[localIndex] = sourceArgb[globalIndex]
-                    val allowed = region.modelMask.contains(globalX, globalY)
-                    localAllowed[localIndex] = allowed
-                    if (allowed && eraseMask[globalIndex]) {
-                        localErase[localIndex] = true
-                        erasePixelCount++
+        for (region in ordered) {
+            val crop = planCrop(width, height, region.memberBounds, region.modelMask) ?: continue
+            if (!hasErasePixels(crop, region.modelMask, eraseMask, width)) continue
+            val size = crop.width * crop.height
+            val localErase = BooleanArray(size)
+            val allowed = BooleanArray(size)
+            val localColors = IntArray(size)
+            var erased = 0
+            for (y in crop.top until crop.bottom) {
+                val row = (y - crop.top) * crop.width
+                val source = y * width + crop.left
+                val model = (y - region.modelMask.top) * region.modelMask.width + crop.left - region.modelMask.left
+                sourceArgb.copyInto(localColors, row, source, source + crop.width)
+                region.modelMask.pixels.copyInto(allowed, row, model, model + crop.width)
+                for (x in 0 until crop.width) {
+                    if (allowed[row + x] && eraseMask[source + x]) {
+                        localErase[row + x] = true
+                        erased++
                     }
                 }
             }
-            if (erasePixelCount == 0) return@forEach
-
-            val localCompletion = buildCompletionMask(
-                cropBounds = cropBounds,
-                eraseMask = localErase,
-                allowedMask = localAllowed,
-                memberBounds = region.memberBounds,
-            )
-            val completion = AdaptiveTextEraseCompletionPolicy.refine(
-                width = cropWidth,
-                height = cropHeight,
-                sourceArgb = localSource,
-                seedMask = localErase,
-                supportMask = localErase,
-                semanticMask = localCompletion,
-            )
-            val localResult = MaskedBackgroundRepairer.repair(
-                width = cropWidth,
-                height = cropHeight,
-                sourceArgb = localSource,
-                eraseMask = localErase,
-                allowedSampleMask = localAllowed,
-                flatCompletionMask = completion.mask,
-            )
-            val repairedCompletionPixels = localResult.repairedMask.indices.count { index ->
-                localResult.repairedMask[index] && localCompletion[index]
-            }
-            for (localY in 0 until cropHeight) {
-                val globalRow = (cropBounds.top + localY) * width
-                val localRow = localY * cropWidth
-                for (localX in 0 until cropWidth) {
-                    val localIndex = localRow + localX
-                    if (!localResult.repairedMask[localIndex]) continue
-                    val globalIndex = globalRow + cropBounds.left + localX
-                    if (!repairedMask[globalIndex]) {
-                        output[globalIndex] = localResult.pixels[localIndex]
-                        repairedMask[globalIndex] = true
-                    }
+            val semantic = localErase.copyOf()
+            for (box in region.memberBounds) {
+                val margin = (minOf(box.width, box.height) * .08f).roundToInt().coerceIn(2, 12)
+                val left = maxOf(box.left - margin, crop.left)
+                val right = minOf(box.right + margin, crop.right)
+                for (y in maxOf(box.top - margin, crop.top) until minOf(box.bottom + margin, crop.bottom)) {
+                    val row = (y - crop.top) * crop.width - crop.left
+                    for (x in left until right) if (allowed[row + x]) semantic[row + x] = true
                 }
             }
-            decisions += localResult.decisions.map { decision ->
-                decision.copy(componentIndex = componentOffset + decision.componentIndex)
+            val completion = AdaptiveTextEraseCompletionPolicy.refine(crop.width, crop.height, localColors,
+                localErase, localErase, semantic)
+            val patch = MaskedBackgroundRepairer.repair(crop.width, crop.height, localColors,
+                localErase, allowed, completion.mask)
+            var painted = 0
+            var target = 0
+            var paintedTarget = 0
+            for (y in crop.top until crop.bottom) {
+                var i = (y - crop.top) * crop.width
+                for (x in crop.left until crop.right) {
+                    val required = semantic[i]
+                    if (required) target++
+                    if (patch.repairedMask[i]) {
+                        val pixel = y * width + x
+                        if (!repaired[pixel]) pixels[pixel] = patch.pixels[i]
+                        repaired[pixel] = true
+                        painted++
+                        if (required) paintedTarget++
+                    }
+                    i++
+                }
             }
-            componentOffset += localResult.decisions.size
-            cropMetrics += CropMetric(
-                modelBubbleIndex = region.modelBubbleIndex,
-                bounds = cropBounds,
-                erasePixels = erasePixelCount,
-                repairedPixels = localResult.repairedPixelCount,
-                acceptedComponentCount = localResult.acceptedComponentCount,
-                componentCount = localResult.decisions.size,
-                completionPixels = localCompletion.count { it },
-                repairedCompletionPixels = repairedCompletionPixels,
-                completionReliable = completion.reliable,
-                completionStrategy = completion.strategy,
-            )
+            for (decision in patch.decisions) decisions.add(decision.copy(componentIndex = decisions.size))
+            metrics.add(CropMetric(region.modelBubbleIndex, crop, erased, painted, patch.acceptedComponentCount,
+                patch.decisions.size, target, paintedTarget, completion.reliable, completion.strategy))
         }
-
-        return Result(
-            repairResult = MaskedBackgroundRepairer.Result(
-                pixels = output,
-                repairedMask = repairedMask,
-                decisions = decisions,
-            ),
-            crops = cropMetrics,
-            fullFramePixels = width * height,
-        )
+        return Result(MaskedBackgroundRepairer.Result(pixels, repaired, decisions), metrics, pixels.size)
     }
 
-    internal fun planCrop(
-        imageWidth: Int,
-        imageHeight: Int,
-        memberBounds: List<IntRect>,
-        modelMask: BubbleSegmentationPostprocessor.InstanceMask,
-    ): IntRect? {
+    private fun hasErasePixels(crop: IntRect, model: InstanceMask, erase: BooleanArray, width: Int): Boolean {
+        for (y in crop.top until crop.bottom) {
+            val row = y * width
+            val maskRow = (y - model.top) * model.width - model.left
+            for (x in crop.left until crop.right) {
+                if (erase[row + x] && model.pixels[maskRow + x]) return true
+            }
+        }
+        return false
+    }
+
+    internal fun planCrop(imageWidth: Int, imageHeight: Int, memberBounds: List<IntRect>, modelMask: InstanceMask): IntRect? {
         require(imageWidth > 0 && imageHeight > 0)
-        if (memberBounds.isEmpty() || modelMask.width == 0 || modelMask.height == 0) return null
-        val content = IntRect(
-            left = memberBounds.minOf { it.left },
-            top = memberBounds.minOf { it.top },
-            right = memberBounds.maxOf { it.right },
-            bottom = memberBounds.maxOf { it.bottom },
-        )
-        val left = maxOf(0, modelMask.left, content.left - SAMPLE_MARGIN_PX)
-        val top = maxOf(0, modelMask.top, content.top - SAMPLE_MARGIN_PX)
-        val right = minOf(imageWidth, modelMask.right, content.right + SAMPLE_MARGIN_PX)
-        val bottom = minOf(imageHeight, modelMask.bottom, content.bottom + SAMPLE_MARGIN_PX)
-        return if (right > left && bottom > top) {
-            IntRect(left, top, right, bottom)
-        } else {
-            null
+        if (memberBounds.isEmpty()) return null
+        var left = memberBounds[0].left
+        var right = memberBounds[0].right
+        var top = memberBounds[0].top
+        var bottom = memberBounds[0].bottom
+        for (i in 1 until memberBounds.size) {
+            val box = memberBounds[i]
+            left = minOf(left, box.left)
+            right = maxOf(right, box.right)
+            top = minOf(top, box.top)
+            bottom = maxOf(bottom, box.bottom)
         }
+        left = maxOf(0, modelMask.left, left - 12)
+        top = maxOf(0, modelMask.top, top - 12)
+        right = minOf(imageWidth, modelMask.right, right + 12)
+        bottom = minOf(imageHeight, modelMask.bottom, bottom + 12)
+        return if (left < right && top < bottom) IntRect(left, top, right, bottom) else null
     }
-
-    private fun buildCompletionMask(
-        cropBounds: IntRect,
-        eraseMask: BooleanArray,
-        allowedMask: BooleanArray,
-        memberBounds: List<IntRect>,
-    ): BooleanArray {
-        val width = cropBounds.width
-        val height = cropBounds.height
-        val completion = eraseMask.copyOf()
-        memberBounds.forEach { bounds ->
-            val margin = (minOf(bounds.width, bounds.height) * COMPLETION_MARGIN_RATIO)
-                .roundToInt()
-                .coerceIn(MIN_COMPLETION_MARGIN_PX, MAX_COMPLETION_MARGIN_PX)
-            val left = maxOf(cropBounds.left, bounds.left - margin) - cropBounds.left
-            val top = maxOf(cropBounds.top, bounds.top - margin) - cropBounds.top
-            val right = minOf(cropBounds.right, bounds.right + margin) - cropBounds.left
-            val bottom = minOf(cropBounds.bottom, bounds.bottom + margin) - cropBounds.top
-            for (y in top.coerceAtLeast(0) until bottom.coerceAtMost(height)) {
-                val row = y * width
-                for (x in left.coerceAtLeast(0) until right.coerceAtMost(width)) {
-                    val index = row + x
-                    if (allowedMask[index]) completion[index] = true
-                }
-            }
-        }
-        return completion
-    }
-
-    private const val SAMPLE_MARGIN_PX = 12
-    private const val COMPLETION_MARGIN_RATIO = 0.08f
-    private const val MIN_COMPLETION_MARGIN_PX = 2
-    private const val MAX_COMPLETION_MARGIN_PX = 12
-    private const val MIN_COMPLETION_COVERAGE_FRACTION = 0.98f
 }

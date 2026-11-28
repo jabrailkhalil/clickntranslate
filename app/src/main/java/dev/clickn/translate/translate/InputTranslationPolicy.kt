@@ -1,77 +1,38 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
-import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.RuntimeTranslationPromptContext
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslationContextMode
 import dev.clickn.translate.data.TranslatorEngine
 
-enum class InputTranslationPreparationError {
-    EMPTY_INPUT,
-    AUTO_TARGET,
-    UNSUPPORTED_ENGINE,
-}
+enum class InputTranslationPreparationError { EMPTY_INPUT, AUTO_TARGET, UNSUPPORTED_ENGINE }
 
 sealed interface InputTranslationPreparation {
-    data class Ready(
-        val sourceText: String,
-        val requestSettings: Settings,
-    ) : InputTranslationPreparation
-
-    data class Rejected(
-        val error: InputTranslationPreparationError,
-    ) : InputTranslationPreparation
+    data class Ready(val sourceText: String, val requestSettings: Settings) : InputTranslationPreparation
+    data class Rejected(val error: InputTranslationPreparationError) : InputTranslationPreparation
 }
 
-/** Builds an isolated reverse-direction request for the focused-input action. */
 object InputTranslationPolicy {
     fun prepare(text: String, settings: Settings): InputTranslationPreparation {
-        if (text.isBlank()) {
-            return InputTranslationPreparation.Rejected(
-                InputTranslationPreparationError.EMPTY_INPUT
-            )
+        fun reject(reason: InputTranslationPreparationError) = InputTranslationPreparation.Rejected(reason)
+        if (text.isBlank()) return reject(InputTranslationPreparationError.EMPTY_INPUT)
+        val to = settings.sourceLang.trim()
+        val from = settings.targetLang.trim().ifEmpty { "auto" }
+        if (to.isEmpty() || to.equals("auto", true)) return reject(InputTranslationPreparationError.AUTO_TARGET)
+        val usable = when (settings.translatorEngine) {
+            TranslatorEngine.YOUDAO_PICTRANS -> false
+            TranslatorEngine.LOCAL_SAKURA -> RoutingTranslator.supportsSakuraSource(from) && RoutingTranslator.supportsSakuraTarget(to)
+            TranslatorEngine.GOOGLE_ML_KIT -> MlKitLanguagePolicy.isSupportedLanguageTag(from) && MlKitLanguagePolicy.isSupportedLanguageTag(to)
+            else -> true
         }
-        val outputLanguage = settings.sourceLang.trim()
-        if (outputLanguage.isEmpty() || outputLanguage.equals(
-                Languages.AUTO.code,
-                ignoreCase = true,
-            )
-        ) {
-            return InputTranslationPreparation.Rejected(
-                InputTranslationPreparationError.AUTO_TARGET
-            )
-        }
-
-        val inputLanguage = settings.targetLang.trim().ifEmpty { Languages.AUTO.code }
-        val unsupported = when (settings.translatorEngine) {
-            TranslatorEngine.YOUDAO_PICTRANS -> true
-            TranslatorEngine.GOOGLE_ML_KIT ->
-                inputLanguage.equals(Languages.AUTO.code, ignoreCase = true)
-            TranslatorEngine.LOCAL_SAKURA ->
-                !RoutingTranslator.supportsSakuraSource(inputLanguage) ||
-                    !RoutingTranslator.supportsSakuraTarget(outputLanguage)
-            else -> false
-        }
-        if (unsupported) {
-            return InputTranslationPreparation.Rejected(
-                InputTranslationPreparationError.UNSUPPORTED_ENGINE
-            )
-        }
-
-        return InputTranslationPreparation.Ready(
-            sourceText = text,
-            requestSettings = settings.copy(
-                sourceLang = inputLanguage,
-                targetLang = outputLanguage,
-                translationContextMode = TranslationContextMode.FAST_PER_SEGMENT,
-                openAiRequestOptions = settings.openAiRequestOptions.copy(
-                    sendScreenImage = false,
-                ),
-                runtimeTranslationContext = "",
-                runtimeTranslationPromptContext = RuntimeTranslationPromptContext(),
-                runtimeTranslationVisualContext = null,
-            ),
-        )
+        if (!usable) return reject(InputTranslationPreparationError.UNSUPPORTED_ENGINE)
+        return InputTranslationPreparation.Ready(text, settings.copy(
+            sourceLang = from, targetLang = to,
+            translationContextMode = TranslationContextMode.FAST_PER_SEGMENT,
+            runtimeTranslationContext = "",
+            runtimeTranslationPromptContext = RuntimeTranslationPromptContext(),
+            runtimeTranslationVisualContext = null,
+            openAiRequestOptions = settings.openAiRequestOptions.copy(sendScreenImage = false),
+        ))
     }
 }

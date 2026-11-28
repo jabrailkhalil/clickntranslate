@@ -1,57 +1,56 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.view.View
 import android.widget.ImageButton
 import dev.clickn.translate.R
 import dev.clickn.translate.tts.TtsPlaybackButtonMode
-import dev.clickn.translate.tts.ttsPlaybackButtonMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-internal fun ImageButton.bindTtsPlaybackState(
-    action: TtsPlaybackAction,
-    speakContentDescription: String,
-) {
-    fun render() {
-        when (ttsPlaybackButtonMode(action.playbackState.value, action.playbackId)) {
-            TtsPlaybackButtonMode.SPEAK -> {
-                setImageResource(R.drawable.ic_volume_up)
-                contentDescription = speakContentDescription
-                isActivated = false
-            }
-            TtsPlaybackButtonMode.PAUSE -> {
-                setImageResource(R.drawable.ic_pause)
-                contentDescription = context.getString(R.string.word_card_pause_speech)
-                isActivated = true
-            }
-            TtsPlaybackButtonMode.RESUME -> {
-                setImageResource(R.drawable.ic_play_arrow)
-                contentDescription = context.getString(R.string.word_card_resume_speech)
-                isActivated = true
-            }
-        }
+internal fun ImageButton.bindTtsPlaybackState(action: TtsPlaybackAction, speakContentDescription: String) {
+    val previous = getTag(R.id.tts_playback_binding) as? View.OnAttachStateChangeListener
+    if (previous != null) {
+        previous.onViewDetachedFromWindow(this)
+        removeOnAttachStateChangeListener(previous)
     }
 
-    var collectionJob: Job? = null
-    fun startCollecting() {
-        collectionJob?.cancel()
-        collectionJob = CoroutineScope(Dispatchers.Main.immediate).launch {
-            action.playbackState.collect { render() }
+    var displayed: TtsPlaybackButtonMode? = null
+    fun render(mode: TtsPlaybackButtonMode) {
+        if (displayed == mode) return
+        displayed = mode
+        val icon = when (mode) {
+            TtsPlaybackButtonMode.SPEAK -> R.drawable.ic_volume_up
+            TtsPlaybackButtonMode.RESUME -> R.drawable.ic_play_arrow
+            TtsPlaybackButtonMode.PAUSE -> R.drawable.ic_pause
         }
+        contentDescription = when (mode) {
+            TtsPlaybackButtonMode.SPEAK -> speakContentDescription
+            TtsPlaybackButtonMode.RESUME -> context.getString(R.string.word_card_resume_speech)
+            TtsPlaybackButtonMode.PAUSE -> context.getString(R.string.word_card_pause_speech)
+        }
+        setImageResource(icon)
+        isActivated = mode != TtsPlaybackButtonMode.SPEAK
     }
 
-    render()
-    addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(view: View) = startCollecting()
-
+    val attachment = object : View.OnAttachStateChangeListener {
+        private var observer: Job? = null
+        override fun onViewAttachedToWindow(view: View) {
+            observer?.cancel()
+            observer = CoroutineScope(Dispatchers.Main.immediate).launch {
+                action.playbackState.map(action::mode).distinctUntilChanged().collect(::render)
+            }
+        }
         override fun onViewDetachedFromWindow(view: View) {
-            collectionJob?.cancel()
-            collectionJob = null
+            observer?.cancel()
+            observer = null
         }
-    })
-    if (isAttachedToWindow) startCollecting()
+    }
+    render(action.mode(action.playbackState.value))
+    addOnAttachStateChangeListener(attachment)
+    setTag(R.id.tts_playback_binding, attachment)
+    if (isAttachedToWindow) attachment.onViewAttachedToWindow(this)
 }

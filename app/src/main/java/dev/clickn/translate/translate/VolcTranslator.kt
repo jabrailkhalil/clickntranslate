@@ -1,310 +1,155 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
-import android.content.Context
 import dev.clickn.translate.data.Settings
+import dev.clickn.translate.data.defaultTranslationTarget
 import dev.clickn.translate.data.withApiTimeout
-import dagger.hilt.android.qualifiers.ApplicationContext
-import java.security.MessageDigest
-import java.text.SimpleDateFormat
-import java.util.Date
+import dev.clickn.translate.util.sha256Hex
+import dev.clickn.translate.util.signHmacChain
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.TimeZone
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/**
- * 火山引擎机器翻译（open.volcengineapi.com）。
- *
- * 协议：POST `https://open.volcengineapi.com/?Action=TranslateText&Version=2020-06-01`
- * 鉴权：Volcengine SignV4（HMAC-SHA256，模仿 AWS SigV4，service=translate / region=cn-north-1）
- * 批量：Body `TextList` 数组原生批量。`prefersBatch = true` 让 CaptureService 走批量路径。
- *
- * 语言码兼容 DeepL 用过的 BCP-47 集（"ja"/"zh-CN"/"en-US"/...）：[mapLang] 把它们映射到
- * 火山自己的码（"ja"/"zh"/"en"/...）。`Languages.AUTO` ("auto") 时不传 `SourceLanguage`，
- * 火山服务端自动识别。
- */
+/** The request body and signed bytes must be identical, including their Content-Type. */
+internal object VolcTranslateRequest {
+    private const val host = "open.volcengineapi.com"
+    private const val query = "Action=TranslateText&Version=2020-06-01"
+    private const val signedHeaders = "content-type;host;x-content-sha256;x-date"
+    private val utcFormat = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'", Locale.ROOT).withZone(ZoneOffset.UTC)
+    private val contentType = "application/json".toMediaType()
+
+    fun create(body: JsonObject, settings: Settings, now: Instant = Instant.now()): Request {
+        val bytes = body.toString().toByteArray(Charsets.UTF_8)
+        val hash = sha256Hex(bytes)
+        val timestamp = utcFormat.format(now)
+        val scope = listOf(timestamp.take(8), settings.volcRegion.ifBlank { "cn-north-1" }, "translate", "request")
+        val credential = scope.joinToString("/")
+        val headers = "content-type:$contentType\nhost:$host\nx-content-sha256:$hash\nx-date:$timestamp\n"
+        val canonical = "POST\n/\n$query\n$headers\n$signedHeaders\n$hash"
+        val signingText = "HMAC-SHA256\n$timestamp\n$credential\n${sha256Hex(canonical.toByteArray(Charsets.UTF_8))}"
+        val signature = signHmacChain(settings.volcSecretAccessKey.toByteArray(Charsets.UTF_8), scope, signingText)
+        val auth = "HMAC-SHA256 Credential=${settings.volcAccessKeyId}/$credential, SignedHeaders=$signedHeaders, Signature=$signature"
+        return Request.Builder().url("https://$host/?$query").post(bytes.toRequestBody(contentType))
+            .header("Host", host).header("Content-Type", contentType.toString())
+            .header("X-Date", timestamp).header("X-Content-Sha256", hash).header("Authorization", auth)
+            .build()
+    }
+}
+
 @Singleton
 class VolcTranslator @Inject constructor(
-    @ApplicationContext private val appContext: Context,
     private val client: OkHttpClient,
     private val json: Json,
-    private val cache: TranslationCache
+    private val cache: TranslationCache,
 ) : Translator {
+    override val prefersBatch = true
 
-    override val prefersBatch: Boolean get() = true
-
-    override suspend fun translate(source: String, settings: Settings): String? {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty()) return null
-        // 单段直接走批接口（TextList 长度 1），少一份重复代码。
-        return translateBatch(listOf(trimmed), settings).firstOrNull()
-    }
+    override suspend fun translate(source: String, settings: Settings): String? =
+        if (source.isBlank()) null else translateBatch(listOf(source), settings).single()
 
     override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> {
         if (sources.isEmpty()) return emptyList()
-        validate(settings)
-        val targetCode = mapLang(settings.targetLang) ?: (mapLang(dev.clickn.translate.data.defaultTranslationTarget()) ?: "en")
-        val sourceCode = mapLang(settings.sourceLang)  // null = auto
-
-        // 先走 cache，构造 pending 子集
-        val result = arrayOfNulls<String>(sources.size)
-        val pending = mutableListOf<Int>()
-        for ((i, raw) in sources.withIndex()) {
-            val t = raw.trim()
-            if (t.isEmpty()) {
-                result[i] = null
-                continue
+        requireCredentials(settings)
+        val inputs = sources.map(String::trim)
+        val from = language(settings.sourceLang)
+        val to = language(settings.targetLang) ?: language(defaultTranslationTarget()) ?: "en"
+        val keys = inputs.filter(String::isNotEmpty).distinct().associateWith {
+            cache.key(it, "volc-$to", to, from.orEmpty())
+        }
+        val result = keys.mapValues { (_, key) -> cache.get(key, settings) }.toMutableMap()
+        val pending = result.filterValues { it == null }.keys
+        for (group in pending.chunked(16)) {
+            currentCoroutineContext().ensureActive()
+            val translated = request(settings, from, to, group)
+            currentCoroutineContext().ensureActive()
+            for ((index, source) in group.withIndex()) {
+                val text = translated[index] ?: continue
+                cache.put(keys.getValue(source), text, settings)
+                result[source] = text
             }
-            val key = cache.key(t, "volc-$targetCode", targetCode, "")
-            val hit = cache.get(key, settings)
-            if (hit != null) result[i] = hit
-            else pending.add(i)
         }
-        if (pending.isEmpty()) return result.toList()
-
-        val payload = buildString {
-            // 用 kotlinx-serialization JsonObject 构造，避免手拼字符串转义出错。
-            val obj = buildJsonObject {
-                put("TargetLanguage", targetCode)
-                if (sourceCode != null) put("SourceLanguage", sourceCode)
-                put("TextList", JsonArray(pending.map { JsonPrimitive(sources[it].trim()) }))
-            }
-            append(json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), obj))
-        }
-
-        val parsed = withContext(Dispatchers.IO) {
-            doSignedCall(settings, payload)
-        }
-        if (parsed.responseMetadata?.error != null) {
-            val e = parsed.responseMetadata.error
-            throw TranslationException("Volc ${e.code ?: "?"}: ${e.message ?: "unknown"}")
-        }
-        val translations = parsed.translationList.orEmpty()
-        for ((order, idx) in pending.withIndex()) {
-            val text = translations.getOrNull(order)?.translation?.trim() ?: continue
-            result[idx] = text
-            val key = cache.key(sources[idx].trim(), "volc-$targetCode", targetCode, "")
-            cache.put(key, text, settings)
-        }
-        return result.toList()
+        return inputs.map(result::get)
     }
 
     override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
-        val full = translate(source, settings) ?: return@flow
-        emit(full)
+        translate(source, settings)?.let { emit(it) }
     }.flowOn(Dispatchers.IO)
 
-    override suspend fun testConnection(settings: Settings): TestResult {
-        if (settings.volcAccessKeyId.isBlank() || settings.volcSecretAccessKey.isBlank()) {
-            return TestResult(false, "Volc AccessKey / SecretKey is missing")
-        }
-        return runCatching {
-            val out = translate("hello", settings)
-            if (out.isNullOrBlank()) TestResult(false, "Empty response")
-            else TestResult(true, "OK sample: ${out.take(40)}")
-        }.getOrElse { TestResult(false, it.message ?: it.javaClass.simpleName) }
+    override suspend fun testConnection(settings: Settings): TestResult = try {
+        requireCredentials(settings)
+        val target = language(settings.targetLang) ?: language(defaultTranslationTarget()) ?: "en"
+        val probe = if (target == "en") "bonjour" else "hello"
+        val sample = request(settings, null, target, listOf(probe)).single()
+        if (sample.isNullOrBlank()) TestResult(false, "Empty response") else TestResult(true, "OK sample: ${sample.take(40)}")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        TestResult(false, failure.message ?: "Volc service unavailable")
     }
 
-    private fun validate(settings: Settings) {
+    private suspend fun request(settings: Settings, from: String?, to: String, inputs: List<String>): List<String?> {
+        val body = buildJsonObject {
+            put("TargetLanguage", to)
+            if (from != null) put("SourceLanguage", from)
+            put("TextList", JsonArray(inputs.map(::JsonPrimitive)))
+        }
+        val call = client.withApiTimeout(settings.apiTimeoutSeconds).newCall(VolcTranslateRequest.create(body, settings))
+        return call.awaitTranslationPayload(onHttpError = { status, text ->
+            val document = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+            serviceError(document, "Volc HTTP $status") ?: TranslationException("Volc HTTP $status")
+        }) { text ->
+            val document = try {
+                json.parseToJsonElement(text) as? JsonObject
+            } catch (invalid: kotlinx.serialization.SerializationException) {
+                throw TranslationException("Volc response could not be parsed", invalid)
+            }
+            serviceError(document, "Volc")?.let { throw it }
+            val items = document?.get("TranslationList") as? JsonArray
+                ?: throw TranslationException("Volc response contains no translations")
+            if (items.size != inputs.size) {
+                throw TranslationException("Volc returned ${items.size} results for ${inputs.size} segments")
+            }
+            items.map { item -> ((item as? JsonObject)?.get("Translation") as? JsonPrimitive)?.contentOrNull?.trim() }
+        }
+    }
+
+    private fun serviceError(document: JsonObject?, prefix: String): TranslationException? {
+        val metadata = document?.get("ResponseMetadata") as? JsonObject
+        val problem = metadata?.get("Error") as? JsonObject ?: return null
+        val code = (problem["Code"] as? JsonPrimitive)?.contentOrNull ?: "?"
+        val message = (problem["Message"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        return TranslationException("$prefix $code: $message")
+    }
+
+    private fun requireCredentials(settings: Settings) {
         if (settings.volcAccessKeyId.isBlank() || settings.volcSecretAccessKey.isBlank()) {
             throw TranslationException("Volc AccessKey / SecretKey is not configured")
         }
     }
 
-    private fun doSignedCall(settings: Settings, payload: String): VolcResponse {
-        val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        val region = settings.volcRegion.ifBlank { "cn-north-1" }
-
-        val now = System.currentTimeMillis()
-        val dateStamp = compactDate(now)         // 20260627
-        val amzDate = compactDateTime(now)        // 20260627T123456Z
-        val credentialScope = "$dateStamp/$region/$SERVICE/request"
-
-        // canonical query：按 key 排序 + RFC3986 percent-encode（safe = unreserved 4 字符）。
-        // 当前 Action / Version 都是 ASCII 字母数字，不会被 encode，但显式过一遍以防后续加参数翻车。
-        val canonicalQuery = canonicalQueryString(listOf("Action" to ACTION, "Version" to VERSION))
-        val payloadHash = sha256Hex(payload)
-
-        // SigV4 canonical headers：按 header 名小写字典序；value trim 首尾空白。
-        // **Content-Type 不带 charset**——HTTP 实际发送时也保持完全相同（OkHttp 用我们手动设的 header）。
-        val contentType = "application/json"
-        val canonicalHeaders = buildString {
-            append("content-type:$contentType\n")
-            append("host:$HOST\n")
-            append("x-content-sha256:$payloadHash\n")
-            append("x-date:$amzDate\n")
-        }
-        val signedHeaders = "content-type;host;x-content-sha256;x-date"
-        val canonicalRequest = listOf(
-            "POST",
-            "/",
-            canonicalQuery,
-            canonicalHeaders,
-            signedHeaders,
-            payloadHash
-        ).joinToString("\n")
-
-        val stringToSign = listOf(
-            ALGORITHM,
-            amzDate,
-            credentialScope,
-            sha256Hex(canonicalRequest)
-        ).joinToString("\n")
-
-        val kDate = hmacSha256(settings.volcSecretAccessKey.toByteArray(Charsets.UTF_8), dateStamp)
-        val kRegion = hmacSha256(kDate, region)
-        val kService = hmacSha256(kRegion, SERVICE)
-        val kSigning = hmacSha256(kService, "request")
-        val signature = bytesToHex(hmacSha256(kSigning, stringToSign))
-
-        val auth = "$ALGORITHM Credential=${settings.volcAccessKeyId}/$credentialScope, " +
-            "SignedHeaders=$signedHeaders, Signature=$signature"
-
-        // **关键坑**：`String.toRequestBody(MediaType)` 会在 MediaType 缺 charset 参数时
-        // 自动追加 `; charset=utf-8`，然后 BridgeInterceptor 在请求发送前用 body.contentType()
-        // 覆盖我们手动设的 Content-Type header，导致实际发的是 `application/json; charset=utf-8`
-        // 而签名算的是 `application/json` —— SignatureDoesNotMatch。
-        // 改用 `ByteArray.toRequestBody`，它不动 contentType，原样保留。
-        val bodyBytes = payload.toByteArray(Charsets.UTF_8)
-        val body = bodyBytes.toRequestBody(contentType.toMediaType())
-        val request = Request.Builder()
-            .url("https://$HOST/?$canonicalQuery")
-            .header("Host", HOST)
-            .header("Content-Type", contentType)
-            .header("X-Date", amzDate)
-            .header("X-Content-Sha256", payloadHash)
-            .header("Authorization", auth)
-            .post(body)
-            .build()
-
-        return timedClient.newCall(request).execute().use { r ->
-            val raw = r.body?.string().orEmpty()
-            if (!r.isSuccessful) {
-                // 火山把错误也放在 ResponseMetadata.Error，错误码常见 SignatureDoesNotMatch / AccessDenied
-                val parsed = runCatching { json.decodeFromString<VolcResponse>(raw) }.getOrNull()
-                val err = parsed?.responseMetadata?.error
-                if (err != null) throw TranslationException("Volc HTTP ${r.code} ${err.code}: ${err.message}")
-                throw TranslationException("Volc HTTP ${r.code}: ${raw.take(200)}")
-            }
-            runCatching { json.decodeFromString<VolcResponse>(raw) }
-                .getOrElse {
-                    throw TranslationException("Volc response could not be parsed: ${raw.take(200)}", it)
-                }
-        }
+    private fun language(code: String): String? = when (val tag = code.trim().lowercase(Locale.ROOT)) {
+        "", "auto" -> null
+        "zh-tw", "zh-hant", "zh-hk" -> "zh-Hant"
+        else -> tag.substringBefore('-')
     }
-
-    /**
-     * BCP-47 → 火山引擎语言码。覆盖 [dev.clickn.translate.data.Languages.ALL] 中的常用语种，
-     * 含 DeepL 现有用户配置过的所有源/目标语；不支持时返回 BCP-47 主码原样，让火山自己判断。
-     * `"auto"` 返回 null（调用方据此跳过 SourceLanguage 字段）。
-     */
-    private fun mapLang(code: String): String? {
-        val raw = code.trim()
-        if (raw.isEmpty() || raw.equals("auto", true)) return null
-        val lower = raw.lowercase()
-        return when (lower) {
-            "zh", "zh-cn", "zh-hans" -> "zh"
-            "zh-tw", "zh-hant", "zh-hk" -> "zh-Hant"
-            "en", "en-us", "en-gb" -> "en"
-            else -> lower.substringBefore('-')
-        }
-    }
-
-    companion object {
-        private const val HOST = "open.volcengineapi.com"
-        private const val SERVICE = "translate"
-        private const val VERSION = "2020-06-01"
-        private const val ACTION = "TranslateText"
-        private const val ALGORITHM = "HMAC-SHA256"
-    }
-
-    private fun compactDate(ms: Long): String {
-        val sdf = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        return sdf.format(Date(ms))
-    }
-
-    private fun compactDateTime(ms: Long): String {
-        val sdf = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        return sdf.format(Date(ms))
-    }
-
-    private fun sha256Hex(s: String): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        return bytesToHex(md.digest(s.toByteArray(Charsets.UTF_8)))
-    }
-
-    private fun hmacSha256(key: ByteArray, data: String): ByteArray {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(key, "HmacSHA256"))
-        return mac.doFinal(data.toByteArray(Charsets.UTF_8))
-    }
-
-    private fun bytesToHex(bytes: ByteArray): String =
-        bytes.joinToString("") { "%02x".format(it) }
-
-    /**
-     * 按 SigV4 规范生成 canonical query string：key 升序 + RFC3986 percent-encode（仅保留
-     * `A-Z a-z 0-9 - _ . ~`），然后 `k=v` 用 `&` 拼。`URLEncoder` 默认按 `application/x-www-form-urlencoded`
-     * 编码（空格→`+`、`~` 也会被 encode），所以这里手工纠回 SigV4 的 unreserved 集。
-     */
-    private fun canonicalQueryString(params: List<Pair<String, String>>): String {
-        if (params.isEmpty()) return ""
-        return params.sortedBy { it.first }
-            .joinToString("&") { (k, v) -> "${rfc3986Encode(k)}=${rfc3986Encode(v)}" }
-    }
-
-    private fun rfc3986Encode(s: String): String =
-        java.net.URLEncoder.encode(s, "UTF-8")
-            .replace("+", "%20")
-            .replace("*", "%2A")
-            .replace("%7E", "~")
-
-    @Serializable
-    private data class VolcResponse(
-        @SerialName("TranslationList") val translationList: List<TranslationItem>? = null,
-        @SerialName("ResponseMetadata") val responseMetadata: Metadata? = null
-    )
-
-    @Serializable
-    private data class TranslationItem(
-        @SerialName("Translation") val translation: String? = null,
-        @SerialName("DetectedSourceLanguage") val detectedSourceLanguage: String? = null
-    )
-
-    @Serializable
-    private data class Metadata(
-        @SerialName("RequestId") val requestId: String? = null,
-        @SerialName("Action") val action: String? = null,
-        @SerialName("Error") val error: ErrorBody? = null
-    )
-
-    @Serializable
-    private data class ErrorBody(
-        @SerialName("Code") val code: String? = null,
-        @SerialName("CodeN") val codeN: Int? = null,
-        @SerialName("Message") val message: String? = null
-    )
 }

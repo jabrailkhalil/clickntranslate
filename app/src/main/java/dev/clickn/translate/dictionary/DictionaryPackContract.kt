@@ -1,7 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.dictionary
 
-/** Stable SQLite contract used by generated/imported offline dictionary packages. */
+/** SQLite v1 interchange schema, shared with the project's dictionary pack writer. */
 object DictionaryPackContract {
     const val SCHEMA_VERSION = 1
     const val METADATA_TABLE = "dictionary_metadata"
@@ -9,24 +8,10 @@ object DictionaryPackContract {
     const val FORMS_TABLE = "dictionary_forms"
     const val SENSES_TABLE = "dictionary_senses"
 
-    val requiredColumns: Map<String, Set<String>> = mapOf(
-        METADATA_TABLE to setOf("key", "value"),
-        ENTRIES_TABLE to setOf(
-            "id",
-            "headword",
-            "normalized_headword",
-            "lemma",
-            "reading",
-            "phonetic",
-            "inflections",
-        ),
-        FORMS_TABLE to setOf("entry_id", "normalized_form"),
-        SENSES_TABLE to setOf(
-            "entry_id",
-            "position",
-            "part_of_speech",
-            "definition",
-            "form_note",
-        ),
-    )
+    val requiredColumns: Map<String, Set<String>> = buildMap {
+        put(METADATA_TABLE, setOf("key", "value"))
+        put(ENTRIES_TABLE, setOf("id", "headword", "normalized_headword", "lemma", "reading", "phonetic", "inflections"))
+        put(FORMS_TABLE, setOf("entry_id", "normalized_form"))
+        put(SENSES_TABLE, setOf("entry_id", "position", "part_of_speech", "definition", "form_note"))
+    }
 }

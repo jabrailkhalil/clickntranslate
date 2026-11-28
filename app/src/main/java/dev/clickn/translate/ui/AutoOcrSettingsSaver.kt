@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import dev.clickn.translate.data.AutoOcrSettings
@@ -7,21 +6,22 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
-/** Owned by the ViewModel so returning from the page does not cancel an in-flight write. */
+/** Register writes in tap order, including when several callbacks arrive in a single frame. */
 internal class AutoOcrSettingsSaver(
     private val scope: CoroutineScope,
     private val write: suspend (AutoOcrSettings) -> Unit,
 ) {
-    private val mutex = Mutex()
+    private val writes = Mutex()
 
-    fun save(value: AutoOcrSettings): Deferred<AutoOcrSettings> =
-        scope.async(start = CoroutineStart.UNDISPATCHED) {
-            mutex.withLock {
-                val normalized = value.normalized()
-                write(normalized)
-                normalized
-            }
+    fun save(value: AutoOcrSettings): Deferred<AutoOcrSettings> = scope.async(start = CoroutineStart.UNDISPATCHED) {
+        writes.lock()
+        try {
+            val persisted = value.normalized()
+            write(persisted)
+            persisted
+        } finally {
+            writes.unlock()
         }
+    }
 }

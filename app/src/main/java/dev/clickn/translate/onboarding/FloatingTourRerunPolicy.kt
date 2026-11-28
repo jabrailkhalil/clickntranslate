@@ -1,26 +1,16 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.onboarding
 
-internal data class FloatingTourRerunDecision(
-    val resetCompletion: Boolean,
-    val notifyRunningService: Boolean,
-)
+internal data class FloatingTourRerunDecision(val resetCompletion: Boolean, val notifyRunningService: Boolean)
 
 internal object FloatingTourRerunPolicy {
-    fun onHelpOpened(): FloatingTourRerunDecision =
-        FloatingTourRerunDecision(
-            resetCompletion = true,
-            notifyRunningService = false,
-        )
+    private val clearTutorial = FloatingTourRerunDecision(true, false)
+    private val restartTutorial = FloatingTourRerunDecision(false, true)
+    private val keepTutorial = FloatingTourRerunDecision(false, false)
 
-    fun onOnboardingExit(
-        openedFromHelp: Boolean,
-        completed: Boolean,
-        captureServiceRunning: Boolean,
-    ): FloatingTourRerunDecision =
-        FloatingTourRerunDecision(
-            resetCompletion = false,
-            notifyRunningService =
-                openedFromHelp && completed && captureServiceRunning,
-        )
+    fun onHelpOpened(): FloatingTourRerunDecision = clearTutorial
+
+    fun onOnboardingExit(openedFromHelp: Boolean, completed: Boolean, captureServiceRunning: Boolean): FloatingTourRerunDecision {
+        if (completed && captureServiceRunning && openedFromHelp) return restartTutorial
+        return keepTutorial
+    }
 }
