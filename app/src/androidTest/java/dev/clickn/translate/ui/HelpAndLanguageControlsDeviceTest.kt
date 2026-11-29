@@ -59,7 +59,7 @@ class HelpAndLanguageControlsDeviceTest {
             compose.onNode(hasSetTextAction()).performTextInput("ru")
             compose.onNodeWithContentDescription(pin).performClick()
             compose.runOnIdle { assertEquals(listOf("ru"), pins.value) }
-            compose.onNode(hasText("ru", ignoreCase = true) and hasClickAction()).performClick()
+            compose.onNode(hasText("ru", ignoreCase = true) and hasClickAction() and !hasSetTextAction()).performClick()
             compose.runOnIdle {
                 assertEquals(listOf("ru"), blocked)
                 assertEquals(emptyList<String>(), chosen)

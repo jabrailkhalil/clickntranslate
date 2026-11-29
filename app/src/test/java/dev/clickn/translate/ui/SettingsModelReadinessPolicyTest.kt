@@ -66,6 +66,9 @@ class SettingsModelReadinessPolicyTest {
         assertTrue(effect.contains("translatorEngine, paddleModelVersion, modelReadinessRequest"))
         assertTrue(screen.contains("translatorEngine != checkedEngine || paddleModelVersion != checkedPaddleVersion"))
         assertTrue(screen.contains("translationPresets != checkedPresets) return@LaunchedEffect"))
-        assertTrue(screen.contains("states.paddle.getValue(checkedPaddleVersion)"))
+        assertTrue(screen.contains("modelCards.update(ModelDownloadSpec.paddle(version), state.status, state.ready)"))
+        assertTrue(screen.contains("val card = modelCards[spec]"))
+        assertTrue(screen.contains("viewModel.deletePaddleModels(version)"))
+        assertFalse(screen.contains("viewModel.deletePaddleModels()"))
     }
 }

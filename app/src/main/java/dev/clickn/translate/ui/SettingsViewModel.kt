@@ -366,7 +366,7 @@ class SettingsViewModel @Inject constructor(
         repo.update { latest -> reconcilePresetSelection(persisted, latest, selected) }
     }
 
-    suspend fun testTranslationForm(form: Settings): TestResult = connectionTester.test(normalizeEditorDraft(form))
+    suspend fun testTranslationForm(form: Settings): TestResult = testEditorConnection(form, connectionTester::test)
 
     suspend fun setActiveTranslationPreset(id: String) {
         repo.update { it.copy(activeTranslationPresetId = id) }
@@ -562,9 +562,8 @@ class SettingsViewModel @Inject constructor(
      */
     suspend fun togglePinLanguage(code: String) {
         repo.update { current ->
-            val list = current.pinnedLanguages
-            val next = if (list.contains(code)) list - code else list + code
-            current.copy(pinnedLanguages = next)
+            val pins = current.pinnedLanguages
+            current.copy(pinnedLanguages = if (code in pins) pins.filterNot { it == code } else pins + code)
         }
     }
 
@@ -593,9 +592,10 @@ class SettingsViewModel @Inject constructor(
         downloadModels(listOf(ModelDownloadSpec.paddle(version)), onProgress)
     }
 
-    fun deletePaddleModels() {
-        paddleInstaller.deleteAll()
-    }
+    suspend fun deletePaddleModels() = deletePaddleModels(repo.get().paddleModelVersion)
+
+    suspend fun deletePaddleModels(version: dev.clickn.translate.data.PaddleModelVersion) =
+        editModelFiles { paddleInstaller.delete(version) }
 
     suspend fun importPaddleFromLocal(uris: List<android.net.Uri>): Int =
         importPaddleFromLocal(repo.get().paddleModelVersion, uris)
@@ -627,9 +627,7 @@ class SettingsViewModel @Inject constructor(
         downloadModels(listOf(ModelDownloadSpec.mangaOcr()), onProgress)
     }
 
-    fun deleteMangaOcrModels() {
-        mangaOcrInstaller.deleteAll()
-    }
+    suspend fun deleteMangaOcrModels() = editModelFiles { mangaOcrInstaller.deleteAll() }
 
     suspend fun importMangaOcrFromLocal(uris: List<android.net.Uri>): Int =
         mangaOcrInstaller.importFromLocal(uris)
@@ -649,9 +647,7 @@ class SettingsViewModel @Inject constructor(
         downloadModels(listOf(ModelDownloadSpec.orientation()), onProgress)
     }
 
-    fun deleteOrientationModel() {
-        orientationModelInstaller.deleteAll()
-    }
+    suspend fun deleteOrientationModel() = editModelFiles { orientationModelInstaller.deleteAll() }
 
     suspend fun importOrientationModelFromLocal(uris: List<android.net.Uri>): Int =
         orientationModelInstaller.importFromLocal(uris)
@@ -709,7 +705,7 @@ class SettingsViewModel @Inject constructor(
 
     fun cancelModelDownload(workId: java.util.UUID) = modelDownloadManager.cancel(workId)
 
-    fun deleteLlmModel(kind: LlmModelKind): Boolean = llmInstaller.delete(kind)
+    suspend fun deleteLlmModel(kind: LlmModelKind): Boolean = editModelFiles { llmInstaller.delete(kind) }
 
     suspend fun saveLlmMirror(choice: dev.clickn.translate.data.LlmMirrorChoice, customUrl: String) {
         repo.update { it.copy(localLlmMirror = choice, localLlmMirrorUrl = customUrl.trim()) }
@@ -761,76 +757,7 @@ class SettingsViewModel @Inject constructor(
         defaultKind: LlmModelKind,
     ): Int = llmInstaller.importFromLocal(uris, defaultKind)
 
-    /**
-     * 测试当前 UI 上未保存的翻译引擎配置是否可用。基于已存档的 Settings，把用户在设置页
-     * 改但未保存的几个字段（baseUrl/key/model/deeplKey/deeplPro/engine/timeout）覆盖进去，
-     * 避免要求用户必须先点"保存"才能测。
-     */
-    suspend fun testTranslator(
-        translatorEngine: TranslatorEngine,
-        baseUrl: String,
-        apiKey: String,
-        model: String,
-        anthropicBaseUrl: String,
-        anthropicApiKey: String,
-        anthropicModel: String,
-        deeplKey: String,
-        deeplPro: Boolean,
-        deeplProtocol: dev.clickn.translate.data.DeeplProtocol,
-        deeplBaseUrl: String,
-        deeplBearerAuth: Boolean,
-        deeplCustomToken: String,
-        niuTransMode: dev.clickn.translate.data.NiuTransMode,
-        niuTransApiKey: String,
-        niuTransAppId: String,
-        niuTransTermLibraryId: String,
-        niuTransMemoryLibraryId: String,
-        youdaoAppKey: String,
-        youdaoAppSecret: String,
-        apiTimeoutSeconds: Int,
-        volcAccessKeyId: String = "",
-        volcSecretAccessKey: String = "",
-        volcRegion: String = "cn-north-1",
-        baiduFanyiAppId: String = "",
-        baiduFanyiSecretKey: String = "",
-        tencentSecretId: String = "",
-        tencentSecretKey: String = "",
-        tencentRegion: String = ""
-    ): TestResult {
-        val base = repo.get()
-        val temp = base.copy(
-            translatorEngine = translatorEngine,
-            baseUrl = baseUrl.trim(),
-            apiKey = apiKey.trim(),
-            model = model.trim(),
-            anthropicBaseUrl = anthropicBaseUrl.trim(),
-            anthropicApiKey = anthropicApiKey.trim(),
-            anthropicModel = anthropicModel.trim(),
-            deeplApiKey = deeplKey.trim(),
-            deeplPro = deeplPro,
-            deeplProtocol = deeplProtocol,
-            deeplBaseUrl = deeplBaseUrl.trim(),
-            deeplBearerAuth = deeplBearerAuth,
-            deeplCustomToken = deeplCustomToken.trim(),
-            niuTransMode = niuTransMode,
-            niuTransApiKey = niuTransApiKey.trim(),
-            niuTransAppId = niuTransAppId.trim(),
-            niuTransTermLibraryId = niuTransTermLibraryId.trim(),
-            niuTransMemoryLibraryId = niuTransMemoryLibraryId.trim(),
-            youdaoAppKey = youdaoAppKey.trim(),
-            youdaoAppSecret = youdaoAppSecret.trim(),
-            volcAccessKeyId = volcAccessKeyId.trim().ifBlank { base.volcAccessKeyId },
-            volcSecretAccessKey = volcSecretAccessKey.trim().ifBlank { base.volcSecretAccessKey },
-            volcRegion = volcRegion.trim().ifBlank { base.volcRegion },
-            baiduFanyiAppId = baiduFanyiAppId.trim().ifBlank { base.baiduFanyiAppId },
-            baiduFanyiSecretKey = baiduFanyiSecretKey.trim().ifBlank { base.baiduFanyiSecretKey },
-            tencentSecretId = tencentSecretId.trim().ifBlank { base.tencentSecretId },
-            tencentSecretKey = tencentSecretKey.trim().ifBlank { base.tencentSecretKey },
-            tencentRegion = tencentRegion.trim().ifBlank { base.tencentRegion },
-            apiTimeoutSeconds = apiTimeoutSeconds.coerceIn(5, 300)
-        )
-        return connectionTester.test(temp)
-    }
+
 }
 
 internal fun cleartextHostsWithLocalOcrUrls(
@@ -962,3 +889,8 @@ internal fun describeModel(
     }
     return SettingsViewModel.DownloadableModelUiState(label, readiness.ready)
 }
+
+internal suspend fun testEditorConnection(form: Settings, test: suspend (Settings) -> TestResult): TestResult =
+    test(normalizeEditorDraft(form))
+
+internal suspend fun <T> editModelFiles(edit: () -> T): T = withContext(Dispatchers.IO) { edit() }

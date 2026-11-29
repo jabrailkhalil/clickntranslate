@@ -280,8 +280,16 @@ import dev.clickn.translate.overlay.applyOverlayTextStyle
 import dev.clickn.translate.overlay.styledFloatingWindowText
 import dev.clickn.translate.trigger.AccessibilityServiceStatus
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
@@ -526,9 +534,8 @@ fun SettingsScreen(
     var sourceLang by remember { mutableStateOf("auto") }
     var translatorEngine by remember { mutableStateOf(TranslatorEngine.OPENAI) }
     // 端侧 LLM 翻译：状态文本（"已就绪 XX MB" / "未下载" / "下载中 …"）。仅在 LOCAL_* 引擎时显示。
-    var llmModelStatus by remember { mutableStateOf("") }
+    val modelCards = remember { EditorModelCards(androidx.compose.runtime.mutableStateMapOf()) }
     var llmDownloading by remember { mutableStateOf(false) }
-    var llmModelReady by remember { mutableStateOf(false) }
     // 镜像选择：radio（HF / hf-mirror / 自定义）；仅 CUSTOM 时 llmMirror 才作为 base URL。
     var llmMirrorChoice by remember { mutableStateOf(dev.clickn.translate.data.LlmMirrorChoice.HF_MIRROR) }
     var llmMirror by remember { mutableStateOf("") }
@@ -712,9 +719,7 @@ fun SettingsScreen(
     var tencentEndpoint by remember { mutableStateOf(dev.clickn.translate.data.TencentOcrEndpoint.GENERAL_BASIC) }
     var tencentLanguage by remember { mutableStateOf(dev.clickn.translate.data.TencentOcrLanguage.AUTO) }
     var paddleModelVersion by remember { mutableStateOf(dev.clickn.translate.data.PaddleModelVersion.V5_MOBILE) }
-    var paddleStatus by remember { mutableStateOf("") }
     var paddleDownloading by remember { mutableStateOf(false) }
-    var paddleModelReady by remember { mutableStateOf(false) }
     var mangaOcrStatus by remember { mutableStateOf("") }
     var mangaOcrDownloading by remember { mutableStateOf(false) }
     var mangaOcrModelReady by remember { mutableStateOf(false) }
@@ -828,6 +833,7 @@ fun SettingsScreen(
     var presetOrientationModelReady by remember { mutableStateOf(false) }
     var presetMlKitDownloadedLanguages by remember { mutableStateOf<Set<String>>(emptySet()) }
     var presetMlKitInventoryRevision by remember { mutableIntStateOf(0) }
+    var modelInventoryRevision by remember { mutableIntStateOf(0) }
     var downloadingPresetId by remember { mutableStateOf<String?>(null) }
     // 明文 HTTP 白名单：用户每行一个 host，UI 上用 String，保存时 split("\n")
     var cleartextHostsText by remember { mutableStateOf("") }
@@ -894,18 +900,18 @@ fun SettingsScreen(
     }
 
     val localLlmDeviceCapable = remember { viewModel.llmDeviceCapable() }
-    suspend fun refreshLlmModelState(kind: LlmModelKind) {
+    suspend fun refreshLlmModelState(kind: LlmModelKind, errorMessage: String? = null) {
         val state = withContext(Dispatchers.IO) { viewModel.llmModelUiState(kind) }
-        llmModelStatus = state.status
-        llmModelReady = state.ready
+        modelCards.update(ModelDownloadSpec.llm(kind), errorMessage ?: state.status, state.ready)
         presetLlmModelReady = presetLlmModelReady + (kind to state.ready)
     }
-    suspend fun refreshPaddleModelState(version: dev.clickn.translate.data.PaddleModelVersion) {
+
+    suspend fun refreshPaddleModelState(version: PaddleModelVersion, message: (String) -> String = { it }) {
         val state = withContext(Dispatchers.IO) { viewModel.paddleModelUiState(version) }
-        paddleStatus = state.status
-        paddleModelReady = state.ready
+        modelCards.update(ModelDownloadSpec.paddle(version), message(state.status), state.ready)
         presetPaddleModelReady = presetPaddleModelReady + (version to state.ready)
     }
+
     suspend fun refreshMangaOcrModelState() {
         val state = withContext(Dispatchers.IO) { viewModel.mangaOcrModelUiState() }
         mangaOcrStatus = state.status
@@ -918,41 +924,12 @@ fun SettingsScreen(
         orientationModelReady = state.ready
         presetOrientationModelReady = state.ready
     }
-    suspend fun refreshPresetModelReadiness(customPresets: List<TranslationPreset> = translationPresets) {
-        val inventoryRevision = presetMlKitInventoryRevision
-        val presets = TranslationPresetCatalog.all(customPresets)
-        val llmKinds = presets.mapNotNull { localLlmModelKindFor(it.translatorEngine) }.toSet()
-        val paddleVersions = presets
-            .filter { it.ocrEngine == OcrEngineKind.PADDLE_ONNX || it.ocrEngine == OcrEngineKind.MANGA_OCR_JA }
-            .map { it.paddleModelVersion }
-            .toSet()
-        val needsMangaOcr = presets.any { it.ocrEngine == OcrEngineKind.MANGA_OCR_JA }
-        val needsOrientation = presets.any { it.textOrientationAutoDetect }
-        val nextLlmReady = withContext(Dispatchers.IO) {
-            llmKinds.associateWith { kind -> viewModel.llmModelReady(kind) }
-        }
-        val nextPaddleReady = withContext(Dispatchers.IO) {
-            paddleVersions.associateWith { version -> viewModel.isPaddleInstalled(version) }
-        }
-        val nextMangaReady = if (needsMangaOcr) {
-            withContext(Dispatchers.IO) { viewModel.mangaOcrModelReady() }
-        } else {
-            false
-        }
-        val nextOrientationReady = if (needsOrientation) {
-            withContext(Dispatchers.IO) { viewModel.orientationModelReady() }
-        } else {
-            false
-        }
-        presetLlmModelReady = nextLlmReady
-        presetPaddleModelReady = nextPaddleReady
-        presetMangaOcrModelReady = nextMangaReady
-        presetOrientationModelReady = nextOrientationReady
+    suspend fun refreshPresetModelReadiness() {
+        modelInventoryRevision++
+        val revision = ++presetMlKitInventoryRevision
         viewModel.refreshTesseractModels()
-        val installedMlKitLanguages = try { viewModel.getDownloadedMlKitLanguageModels() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { emptySet() }
-        if (inventoryRevision == presetMlKitInventoryRevision) presetMlKitDownloadedLanguages = installedMlKitLanguages
+        val installed = editorInventoryOrNull(viewModel::getDownloadedMlKitLanguageModels) ?: return
+        if (revision == presetMlKitInventoryRevision) presetMlKitDownloadedLanguages = installed
     }
     fun effectiveTranslatorEngine(): TranslatorEngine =
         if (isLocalLlmEngine(translatorEngine) && !localLlmDeviceCapable) {
@@ -1289,7 +1266,6 @@ fun SettingsScreen(
     fun applySnapshotToForm(s: Settings) {
         // suspend 操作必须在 Snapshot 块外做完
         val migratedPrompt = s.promptTemplate
-        val paddleStatusPlaceholder = context.getString(R.string.settings_paddle_status_checking)
         val mangaOcrStatusPlaceholder = context.getString(R.string.settings_manga_ocr_status_checking)
         val orientationModelStatusPlaceholder = context.getString(R.string.settings_orientation_model_status_checking)
         timber.log.Timber.tag("OcrLangLink").i(
@@ -1430,7 +1406,6 @@ fun SettingsScreen(
         llmMirror = s.localLlmMirrorUrl
         // 不阻塞主线程：file.exists() + file.length() 走 IO Dispatcher。先给占位
         // 文字，IO 完成后再覆盖；进设置的瞬间不卡顿。
-        paddleStatus = checkingPlaceholderIfUnresolved(paddleStatus, paddleStatusPlaceholder)
         mangaOcrStatus = checkingPlaceholderIfUnresolved(mangaOcrStatus, mangaOcrStatusPlaceholder)
         orientationModelStatus =
             checkingPlaceholderIfUnresolved(orientationModelStatus, orientationModelStatusPlaceholder)
@@ -1499,148 +1474,6 @@ fun SettingsScreen(
         }
     }
 
-    fun applyPresetSettingsToUi(s: Settings) {
-        baseUrl = s.baseUrl
-        apiKey = s.apiKey
-        model = s.model
-        anthropicBaseUrl = s.anthropicBaseUrl
-        anthropicApiKey = s.anthropicApiKey
-        anthropicModel = s.anthropicModel
-        prompt = s.promptTemplate
-        openAiRequestOptions = s.openAiRequestOptions
-        sourceLang = s.sourceLang
-        targetLang = s.targetLang
-        dictionaryPrompt = s.dictionaryPrompt
-        translatorEngine = s.translatorEngine
-        translationGlossaryEnabled = s.translationGlossaryEnabled
-        foregroundAppDetectionMode = s.foregroundAppDetectionMode
-        sendAppNameToTranslator = s.sendAppNameToTranslator
-        deeplKey = s.deeplApiKey
-        deeplCustomToken = s.deeplCustomToken
-        niuTransMode = s.niuTransMode
-        niuTransApiKey = s.niuTransApiKey
-        niuTransAppId = s.niuTransAppId
-        niuTransTermLibraryId = s.niuTransTermLibraryId
-        niuTransMemoryLibraryId = s.niuTransMemoryLibraryId
-        youdaoAppKey = s.youdaoAppKey
-        youdaoAppSecret = s.youdaoAppSecret
-        volcAk = s.volcAccessKeyId
-        volcSk = s.volcSecretAccessKey
-        volcRegion = s.volcRegion
-        baiduFanyiAppId = s.baiduFanyiAppId
-        baiduFanyiSecret = s.baiduFanyiSecretKey
-        ocrEngine = s.ocrEngine
-        autoOcr = s.autoOcr
-        preUpscale = s.preprocess.upscale2x
-        preInvert = s.preprocess.invert
-        preBinarize = s.preprocess.binarize
-        textSize = s.overlayTextSizeSp.toFloat()
-        overlayTextStyle = s.overlayTextStyle.normalized()
-        alpha = s.overlayAlpha
-        overlayFontFileName = s.overlayFontFileName
-        overlayFontDisplayName = s.overlayFontDisplayName
-        overlayFontEntries = OverlayFontPolicy.upsertImportedFont(
-            s.overlayFonts,
-            s.overlayFontFileName,
-            s.overlayFontDisplayName,
-        )
-        loopInterval = s.captureLoopIntervalMs.toString()
-        loopTriggerMode = s.loopTriggerMode
-        loopTextStableDurationMs = s.loopTextStableDurationMs
-        loopSkipSimilarFrames = s.loopSkipSimilarFrames
-        loopFrameSimilarityThreshold = s.loopFrameSimilarityThreshold
-        loopTextRegionMode = s.loopTextRegionMode
-        loopTranslateRegionOnly = s.loopTranslateRegionOnly
-        developerOptionsEnabled = s.developerOptionsEnabled
-        performanceOverlayEnabled = s.performanceOverlayEnabled
-        ocrScreenshotSavingEnabled = s.ocrScreenshotSavingEnabled
-        disableTranslationCache = s.disableTranslationCache
-        batchCumulativeCompletionTimeEnabled = s.batchCumulativeCompletionTimeEnabled
-        shareEntireScreen = s.shareEntireScreen
-        ocrRedBoxModeEnabled = s.ocrRedBoxModeEnabled
-        ocrRedBoxShowSourceText = s.ocrRedBoxShowSourceText
-        ocrRedBoxShowTranslation = s.ocrRedBoxShowTranslation
-        streaming = s.streamingTranslate
-        retryFailedTranslation = s.retryFailedTranslation
-        renderMode = s.renderMode
-        translationBlockInteractionMode = s.translationBlockInteractionMode
-        floatingWindowContentMode = s.floatingWindowContentMode
-        floatingWindowLocked = s.floatingWindowLocked
-        placement = s.overlayPlacement
-        overlayStyleMode = s.overlayStyleMode
-        overlayTheme = s.overlayTheme
-        customBg = s.customBgColor
-        customFg = s.customFgColor
-        customBorder = s.customBorderColor
-        customBorderW = s.customBorderWidth.toFloat()
-        customBorderStyle = s.customBorderStyle
-        offsetX = s.overlayOffsetX.toFloat()
-        offsetY = s.overlayOffsetY.toFloat()
-        allowWrap = s.overlayAllowWrap
-        avoidCollision = s.overlayAvoidCollision
-        deeplPro = s.deeplPro
-        deeplProtocol = s.deeplProtocol
-        deeplBaseUrl = s.deeplBaseUrl
-        deeplBearerAuth = s.deeplBearerAuth
-        baiduEndpoint = s.baiduOcrEndpoint
-        baiduLanguage = s.baiduOcrLanguage
-        baiduKey = s.baiduOcrApiKey
-        baiduSecret = s.baiduOcrSecretKey
-        umiOcrBaseUrl = s.umiOcrBaseUrl
-        lunaOcrBaseUrl = s.lunaOcrBaseUrl
-        paddleAiStudioToken = s.paddleAiStudioToken
-        tencentId = s.tencentSecretId
-        tencentKey = s.tencentSecretKey
-        tencentRegion = s.tencentRegion
-        tencentEndpoint = s.tencentOcrEndpoint
-        tencentLanguage = s.tencentOcrLanguage
-        paddleModelVersion = s.paddleModelVersion
-        llmMirrorChoice = s.localLlmMirror
-        llmMirror = s.localLlmMirrorUrl
-        a11yVolume = s.a11yVolumeTrigger
-        floatingSize = s.floatingButtonSizeDp.toFloat()
-        floatingAlpha = normalizedFloatingButtonAlpha(s.floatingButtonAlpha)
-        floatingSnapEdge = s.floatingButtonSnapToEdge
-        floatingAutoDock = s.floatingButtonAutoDock
-        floatingDockInset = s.floatingButtonDockInsetDp.toFloat()
-        menuOrder = s.floatingMenuItemOrder
-        arcMenuPageSize = s.arcMenuPageSize.toFloat()
-        currentSkill = s.floatingButtonSkill
-        inputTranslationDoubleAction = s.inputTranslationDoubleAction
-        wordSelectPreciseAdjust = s.wordSelectPreciseAdjust
-        wordSelectCardMode = s.wordSelectCardMode
-        wordSelectExtractOnly = s.wordSelectExtractOnly
-        wordSelectRememberRegion = s.wordSelectRememberRegion
-        floatingWindowAutoHideWhenObstructing = s.floatingWindowAutoHideWhenObstructing
-        apiTimeoutSec = s.apiTimeoutSeconds.toFloat()
-        mergeAdjacent = s.mergeAdjacentBlocks
-        mergeStrength = s.mergeStrength
-        translationContextMode = s.translationContextMode
-        textOrientAutoDetect = s.textOrientationAutoDetect
-        captureContentOrientation = s.captureContentOrientation
-        manualTextOrient = s.manualTextOrientation
-        resolveTranslationOutputSettings(
-            s.translationOutputFollowRecognition,
-            s.translationOutputLayout,
-            s.translationOutputDirection,
-        ).let { output ->
-            translationOutputFollowRecognition = output.followRecognition
-            translationOutputLayout = output.layout
-            translationOutputDirection = output.direction
-        }
-        localLlmContextSize = s.localLlmContextSize
-        localLlmMaxNewTokens = s.localLlmMaxNewTokens
-        dbnetProb = s.dbnetProbThresh
-        dbnetScore = s.dbnetBoxScoreThresh
-        dbnetUnclip = s.dbnetUnclipRatio
-        mangaOcrDbnetUnclip = s.mangaOcrDbnetUnclipRatio
-        paddleDetectionProfile = s.paddleDetectionProfile
-        translationPresets = s.translationPresets
-        activeTranslationPresetId = s.activeTranslationPresetId
-        pinnedLanguages = s.pinnedLanguages
-        mlKitRecentSources = mlKitRecentSourceLanguages(s.mlKitRecentSourceLanguages)
-        cleartextHostsText = s.cleartextAllowedHosts.joinToString("\n")
-    }
     fun presetDisplayNameForMessage(preset: TranslationPreset): String = when (preset.id) {
         TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH ->
             context.getString(R.string.settings_translation_preset_builtin_manga)
@@ -1697,13 +1530,17 @@ fun SettingsScreen(
         }
     }
 
-    fun applyCommittedPresetSettings(latest: Settings) {
-        val baseline = formBaseline ?: initialSettings ?: latest
-        applyPresetSettingsToUi(latest)
-        activeTranslationPresetId = latest.activeTranslationPresetId
-        val draft = buildSnapshot()
-        val rebased = dev.clickn.translate.data.SettingsEditorChanges.between(baseline, draft).applyTo(latest)
-        applyEditingSnapshot(SettingsEditingSnapshot(latest, rebased))
+    fun beginEditorCommit() = SettingsEditingSnapshot(checkNotNull(initialSettings), buildSnapshot(), formBaseline)
+
+    suspend fun applyCommittedPresetSettings(before: SettingsEditingSnapshot, latest: Settings, selectedId: String? = null) {
+        while (true) {
+            val visible = buildSnapshot()
+            val next = withContext(Dispatchers.Default) { editorAfterCommit(before, visible, latest, selectedId) }
+            if (visible == buildSnapshot()) {
+                applyEditingSnapshot(next)
+                return
+            }
+        }
     }
 
     val presetExportLauncher = rememberLauncherForActivityResult(
@@ -1803,10 +1640,11 @@ fun SettingsScreen(
                     pendingSettingsImportPreview = null
                     pendingSettingsImportUri = null
                     scope.launch {
+                        val before = beginEditorCommit()
                         runCatching { viewModel.importSettingsBundle(importUri!!) }
                             .onSuccess { result ->
-                                applyCommittedPresetSettings(result.settings)
-                                refreshPresetModelReadiness(result.settings.translationPresets)
+                                applyCommittedPresetSettings(before, result.settings)
+                                refreshPresetModelReadiness()
                                 presetMessage = context.getString(
                                     R.string.settings_bundle_imported_format,
                                     result.importedPresetCount,
@@ -1905,10 +1743,6 @@ fun SettingsScreen(
                 onProgress = { msg -> presetMessage = msg },
                 ownerPresetId = preset.id,
             )
-            llmKinds.forEach { refreshLlmModelState(it) }
-            paddleVersions.forEach { refreshPaddleModelState(it) }
-            if (mangaMissing) refreshMangaOcrModelState()
-            if (orientationMissing) refreshOrientationModelState()
         } finally {
             llmDownloading = false
             paddleDownloading = false
@@ -2039,8 +1873,9 @@ fun SettingsScreen(
                 },
                 onApply = { preset ->
                     scope.launchPresetEdit(context) {
+                        val before = beginEditorCommit()
                         val applied = viewModel.applyTranslationPreset(preset.id) ?: return@launchPresetEdit
-                        applyCommittedPresetSettings(applied)
+                        applyCommittedPresetSettings(before, applied, preset.id)
                         presetMessage = context.getString(
                             R.string.settings_translation_preset_applied_format,
                             presetDisplayNameForMessage(preset)
@@ -3041,7 +2876,7 @@ fun SettingsScreen(
     }
     LaunchedEffect(
         settingsLoaded, translatorEngine, paddleModelVersion, modelReadinessRequest,
-        modelDownloadStateKey, modelDownloadStageKey,
+        modelDownloadStateKey, modelDownloadStageKey, modelInventoryRevision,
     ) {
         if (!settingsLoaded) return@LaunchedEffect
         val checkedEngine = translatorEngine
@@ -3051,13 +2886,9 @@ fun SettingsScreen(
         // Selection can change before Compose has cancelled the previous effect.
         if (translatorEngine != checkedEngine || paddleModelVersion != checkedPaddleVersion ||
             translationPresets != checkedPresets) return@LaunchedEffect
-        val selectedLlm = localLlmModelKindFor(checkedEngine)?.let(states.llm::get)
-        val selectedPaddle = states.paddle.getValue(checkedPaddleVersion)
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-            selectedLlm?.let { llmModelStatus = it.status }
-            llmModelReady = selectedLlm?.ready == true
-            paddleStatus = selectedPaddle.status
-            paddleModelReady = selectedPaddle.ready
+            for ((kind, state) in states.llm) modelCards.update(ModelDownloadSpec.llm(kind), state.status, state.ready)
+            for ((version, state) in states.paddle) modelCards.update(ModelDownloadSpec.paddle(version), state.status, state.ready)
             mangaOcrStatus = states.manga.status
             mangaOcrModelReady = states.manga.ready
             orientationModelStatus = states.orientation.status
@@ -3690,13 +3521,15 @@ fun SettingsScreen(
                 // 端侧 LLM 翻译区块。当前支持 Sakura（日译中）和 Hy-MT2（多语种）。
                 val currentKind = localLlmModelKindFor(translatorEngine)
                 if (currentKind != null) {
+                    val spec = ModelDownloadSpec.llm(currentKind)
+                    val card = modelCards[spec]
                     LocalLlmSection(
                         currentKindLabel = currentKind.displayName,
                         deviceCapable = localLlmDeviceCapable,
-                        modelReady = llmModelReady,
+                        modelReady = card.ready,
                         status = statusDuringBackgroundDownload(
-                            ModelDownloadSpec.llm(currentKind),
-                            llmModelStatus.ifBlank { stringResource(R.string.llm_status_missing) },
+                            spec,
+                            card.status.ifBlank { stringResource(R.string.llm_status_missing) },
                         ),
                         downloading = llmDownloading || backgroundModelDownloadActive,
                         onDownload = {
@@ -3705,13 +3538,12 @@ fun SettingsScreen(
                                     llmDownloading = true
                                     try {
                                         viewModel.saveLlmMirror(llmMirrorChoice, llmMirror)
-                                        viewModel.downloadLlmModel(currentKind) { msg -> llmModelStatus = msg }
+                                        viewModel.downloadLlmModel(currentKind) { modelCards.progress(spec, it) }
                                         refreshLlmModelState(currentKind)
-                                    } catch (t: Throwable) {
-                                        llmModelStatus = "${t.javaClass.simpleName}: ${t.message}"
-                                        llmModelReady = withContext(Dispatchers.IO) {
-                                            viewModel.llmModelReady(currentKind)
-                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        refreshLlmModelState(currentKind, error.localizedMessage ?: error.javaClass.simpleName)
                                     } finally {
                                         llmDownloading = false
                                     }
@@ -4960,33 +4792,32 @@ fun SettingsScreen(
                 }
 
                 if (ocrEngine == OcrEngineKind.PADDLE_ONNX) {
+                    val version = paddleModelVersion
+                    val spec = ModelDownloadSpec.paddle(version)
+                    val card = modelCards[spec]
                     PaddleSection(
-                        status = statusDuringBackgroundDownload(
-                            ModelDownloadSpec.paddle(paddleModelVersion),
-                            paddleStatus,
-                        ),
+                        status = statusDuringBackgroundDownload(spec,
+                            card.status.ifBlank { stringResource(R.string.settings_paddle_status_checking) }),
                         downloading = paddleDownloading || backgroundModelDownloadActive,
-                        modelReady = paddleModelReady,
-                        modelVersion = paddleModelVersion,
-                        onModelVersionChange = { newVer ->
-                            paddleModelVersion = newVer
-                            paddleModelReady = false
-                            scope.launch { viewModel.savePaddleModelVersion(newVer) }
+                        modelReady = card.ready,
+                        modelVersion = version,
+                        onModelVersionChange = { chosen ->
+                            paddleModelVersion = chosen
+                            scope.launch { viewModel.savePaddleModelVersion(chosen) }
                         },
                         onDownload = {
-                            requestModelDownload(context.getString(paddleModelVersion.displayNameRes)) {
+                            requestModelDownload(context.getString(version.displayNameRes)) {
                                 scope.launch {
                                     paddleDownloading = true
                                     try {
-                                        viewModel.downloadPaddleModels(paddleModelVersion) { msg -> paddleStatus = msg }
-                                        refreshPaddleModelState(paddleModelVersion)
-                                    } catch (t: Throwable) {
-                                        paddleStatus = context.getString(
-                                            R.string.settings_paddle_download_failed_format,
-                                            t.message ?: ""
-                                        )
-                                        paddleModelReady = withContext(Dispatchers.IO) {
-                                            viewModel.isPaddleInstalled(paddleModelVersion)
+                                        viewModel.downloadPaddleModels(version) { modelCards.progress(spec, it) }
+                                        refreshPaddleModelState(version)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        refreshPaddleModelState(version) {
+                                            context.getString(R.string.settings_paddle_download_failed_format,
+                                                error.localizedMessage ?: error.javaClass.simpleName)
                                         }
                                     } finally {
                                         paddleDownloading = false
@@ -4998,15 +4829,10 @@ fun SettingsScreen(
                             scope.launch {
                                 paddleDownloading = true
                                 try {
-                                    val n = viewModel.importPaddleFromLocal(paddleModelVersion, uris)
-                                    val state = withContext(Dispatchers.IO) {
-                                        viewModel.paddleModelUiState(paddleModelVersion)
+                                    val count = viewModel.importPaddleFromLocal(version, uris)
+                                    refreshPaddleModelState(version) { status ->
+                                        context.getString(R.string.settings_paddle_imported_format, count, status)
                                     }
-                                    paddleStatus = context.getString(
-                                        R.string.settings_paddle_imported_format,
-                                        n, state.status
-                                    )
-                                    paddleModelReady = state.ready
                                 } finally {
                                     paddleDownloading = false
                                 }
@@ -5014,10 +4840,14 @@ fun SettingsScreen(
                         },
                         onDelete = {
                             scope.launch {
-                                viewModel.deletePaddleModels()
-                                refreshPaddleModelState(paddleModelVersion)
+                                try {
+                                    viewModel.deletePaddleModels(version)
+                                    refreshPaddleModelState(version)
+                                } catch (error: java.io.IOException) {
+                                    snackbarHostState.showSnackbar(error.localizedMessage ?: error.javaClass.simpleName)
+                                }
                             }
-                        }
+                        },
                     )
                 }
 
@@ -6507,14 +6337,23 @@ fun SettingsScreen(
                     settingsSearchEntryId(R.string.settings_search_item_loop_region) to loopTextRegionMode.name,
                     settingsSearchEntryId(R.string.settings_search_item_llm_mirror) to llmMirrorChoice.name,
                 )
-                val matches = remember(searchQuery, searchCurrentValues) {
-                    SETTING_ITEMS.mapNotNull { entry ->
-                        entry.score(context, searchQuery, searchCurrentValues[entry.entryId])
-                            ?.let { score -> entry to score }
-                    }.sortedWith(
-                        compareByDescending<Pair<SearchEntry, Int>> { it.second }
-                            .thenBy { context.getString(it.first.itemLabelRes) }
-                    ).take(20).map { it.first }
+                val searchLocales = androidx.compose.ui.platform.LocalConfiguration.current.locales.toLanguageTags()
+                val searchIndex = remember(context, searchLocales) {
+                    SETTING_ITEMS.map { entry -> entry to SettingsSearchFields(
+                        label = context.getString(entry.itemLabelRes),
+                        section = context.getString(entry.sectionLabelRes),
+                        aliases = entry.keywords,
+                        options = entry.optionLabelResIds.map(context::getString),
+                    ) }
+                }
+                val matches = remember(searchIndex, searchQuery, searchCurrentValues) {
+                    val query = SettingsSearchQuery.parse(searchQuery)
+                    if (query == null) emptyList() else searchIndex.mapNotNull { (entry, fields) ->
+                        fields.score(query, searchCurrentValues[entry.entryId])?.let { score ->
+                            Triple(entry, fields.label, score)
+                        }
+                    }.sortedWith(compareByDescending<Triple<SearchEntry, String, Int>> { it.third }
+                        .thenBy { it.second }).take(20).map { it.first }
                 }
                 Card(
                     modifier = Modifier
@@ -9293,20 +9132,7 @@ private data class SearchEntry(
     @androidx.annotation.StringRes val targetId: Int = itemLabelRes,
     val optionLabelResIds: List<Int> = emptyList(),
     val requiredTranslatorEngine: TranslatorEngine? = null,
-) {
-    fun score(context: android.content.Context, q: String, currentValue: String?): Int? {
-        return settingsSearchScore(
-            query = q,
-            itemLabel = context.getString(itemLabelRes),
-            sectionLabel = context.getString(sectionLabelRes),
-            keywords = keywords,
-            optionLabels = optionLabelResIds.map(context::getString),
-            currentValue = currentValue,
-        )
-    }
-}
-
-private val SETTINGS_SEARCH_SEPARATOR = Regex("[^\\p{L}\\p{N}]+")
+)
 
 internal val SETTINGS_SEARCH_LLM_REQUEST_OPTION_KEYWORDS = listOf(
     "LLM request parameters",
@@ -9322,46 +9148,71 @@ internal val SETTINGS_SEARCH_LLM_REQUEST_OPTION_KEYWORDS = listOf(
     "max_tokens",
 )
 
-private fun normalizeSettingsSearchText(value: String): String = value
-        .lowercase(Locale.ROOT)
-        .replace(SETTINGS_SEARCH_SEPARATOR, " ")
-        .trim()
+private fun foldSettingsSearchText(value: String): String {
+    if (value.isEmpty()) return ""
+    val folded = java.text.Normalizer.normalize(value.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+    val result = StringBuilder(folded.length)
+    var lastBaseWasLatin = false
+    var gap = false
+    val letters = folded.codePoints().iterator()
+    while (letters.hasNext()) {
+        val c = letters.nextInt()
+        // Arabic vowel marks and elongation are optional in an ordinary search query.
+        if (c in 0x064B..0x0652 || c == 0x0670 || c == 0x0640) continue
+        val type = Character.getType(c)
+        val mark = type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt()
+        if (mark && lastBaseWasLatin) continue
+        if (Character.isLetterOrDigit(c) || (mark && !gap && result.isNotEmpty())) {
+            if (gap) result.append(' ')
+            result.appendCodePoint(c)
+            gap = false
+            if (!mark) lastBaseWasLatin = Character.UnicodeScript.of(c) == Character.UnicodeScript.LATIN
+        } else {
+            gap = result.isNotEmpty()
+            lastBaseWasLatin = false
+        }
+    }
+    return java.text.Normalizer.normalize(result, java.text.Normalizer.Form.NFC)
+}
+
+internal class SettingsSearchQuery private constructor(val phrase: String, val words: List<String>) {
+    companion object {
+        fun parse(input: String): SettingsSearchQuery? {
+            val phrase = foldSettingsSearchText(input)
+            return if (phrase.isEmpty()) null else SettingsSearchQuery(phrase, phrase.split(' '))
+        }
+    }
+}
+
+internal class SettingsSearchFields(
+    val label: String, section: String, aliases: List<String>, options: List<String>,
+) {
+    private val title = foldSettingsSearchText(label)
+    private val group = foldSettingsSearchText(section)
+    private val keywords = aliases.joinToString(" ", transform = ::foldSettingsSearchText)
+    private val choices = options.joinToString(" ", transform = ::foldSettingsSearchText)
+
+    fun score(query: SettingsSearchQuery, currentValue: String?): Int? {
+        val phrase = query.phrase
+        if (title == phrase) return 1000
+        if (title.startsWith(phrase)) return 900
+        if (query.words.all(title::contains)) return 800
+        val selected = foldSettingsSearchText(currentValue.orEmpty())
+        if (selected == phrase) return 700
+        if (phrase in selected) return 650
+        if (phrase in choices) return 550
+        if (phrase in keywords) return 400
+        if (phrase in group) return 200
+        return if (query.words.all { it in title || it in selected || it in choices || it in keywords || it in group }) 100 else null
+    }
+}
 
 internal fun settingsSearchScore(
-    query: String,
-    itemLabel: String,
-    sectionLabel: String,
-    keywords: List<String> = emptyList(),
-    optionLabels: List<String> = emptyList(),
-    currentValue: String? = null,
-): Int? {
-    val normalizedQuery = normalizeSettingsSearchText(query)
-    val terms = normalizedQuery.split(' ').filter { it.isNotBlank() }
-    if (terms.isEmpty()) return null
-    val normalizedItem = normalizeSettingsSearchText(itemLabel)
-    val normalizedSection = normalizeSettingsSearchText(sectionLabel)
-    val normalizedCurrent = normalizeSettingsSearchText(currentValue.orEmpty())
-    val normalizedOptions = optionLabels.joinToString(" ") { normalizeSettingsSearchText(it) }
-    val normalizedKeywords = keywords.joinToString(" ") { normalizeSettingsSearchText(it) }
-    val haystack = listOf(
-        normalizedItem,
-        normalizedSection,
-        normalizedCurrent,
-        normalizedOptions,
-        normalizedKeywords,
-    ).joinToString(" ")
-    if (!terms.all(haystack::contains)) return null
-    return when {
-        normalizedItem == normalizedQuery -> 1_000
-        normalizedItem.startsWith(normalizedQuery) -> 900
-        terms.all(normalizedItem::contains) -> 800
-        normalizedCurrent == normalizedQuery -> 700
-        normalizedCurrent.contains(normalizedQuery) -> 650
-        normalizedOptions.contains(normalizedQuery) -> 550
-        normalizedKeywords.contains(normalizedQuery) -> 400
-        normalizedSection.contains(normalizedQuery) -> 200
-        else -> 100
-    }
+    query: String, itemLabel: String, sectionLabel: String, keywords: List<String> = emptyList(),
+    optionLabels: List<String> = emptyList(), currentValue: String? = null,
+): Int? = SettingsSearchQuery.parse(query)?.let {
+    SettingsSearchFields(itemLabel, sectionLabel, keywords, optionLabels).score(it, currentValue)
 }
 
 internal fun settingsSearchMatches(query: String, searchableTexts: List<String>): Boolean =
@@ -11411,8 +11262,20 @@ private fun VisualColorPickerDialog(
     }
 }
 
+internal class EditorColorPlane(width: Float, height: Float, radius: Float) {
+    val radius = radius.coerceIn(0f, minOf(width, height).coerceAtLeast(0f) / 2f)
+    val left = this.radius
+    val top = this.radius
+    val right = maxOf(left, width - this.radius)
+    val bottom = maxOf(top, height - this.radius)
+
+    fun selection(x: Float, y: Float) = saturationValueFromPosition(x - left, y - top, right - left, bottom - top)
+    fun markerX(saturation: Float) = left + saturation.coerceIn(0f, 1f) * (right - left)
+    fun markerY(value: Float) = top + (1f - value.coerceIn(0f, 1f)) * (bottom - top)
+}
+
 @Composable
-private fun SaturationValuePicker(
+internal fun SaturationValuePicker(
     state: VisualColorPickerState,
     label: String,
     stateText: String,
@@ -11422,146 +11285,87 @@ private fun SaturationValuePicker(
     decreaseValueLabel: String,
     onChange: (VisualColorPickerState) -> Unit,
 ) {
-    val hueArgb = android.graphics.Color.HSVToColor(floatArrayOf(state.hue, 1f, 1f))
-    val selectorArgb = android.graphics.Color.HSVToColor(
-        floatArrayOf(state.hue, state.saturation, state.value)
-    )
-    fun updatePosition(x: Float, y: Float, width: Float, height: Float) {
-        val selection = saturationValueFromPosition(x, y, width, height)
-        onChange(
-            state.copy(
-                saturation = selection.saturation,
-                value = selection.value,
-            )
-        )
+    val latestState by rememberUpdatedState(state)
+    val publish by rememberUpdatedState(onChange)
+    val hue = remember(state.hue) { Color.hsv(state.hue, 1f, 1f) }
+    fun nudge(saturation: Float, value: Float): Boolean {
+        val current = latestState
+        val next = current.copy(saturation = current.saturation + saturation, value = current.value + value).normalized()
+        if (next == current) return false
+        publish(next)
+        return true
     }
-
     Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1.45f)
-            .clip(RoundedCornerShape(4.dp))
-            .pointerInput(state.hue, state.alpha) {
-                detectTapGestures { offset ->
-                    updatePosition(
-                        offset.x,
-                        offset.y,
-                        size.width.toFloat(),
-                        size.height.toFloat(),
-                    )
+        Modifier.fillMaxWidth().aspectRatio(1.45f).clip(RoundedCornerShape(4.dp))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val plane = EditorColorPlane(size.width.toFloat(), size.height.toFloat(), 11.dp.toPx())
+                    fun choose(position: Offset) {
+                        val choice = plane.selection(position.x, position.y)
+                        publish(latestState.copy(saturation = choice.saturation, value = choice.value))
+                    }
+                    choose(down.position)
+                    down.consume()
+                    do {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        if (change.position != change.previousPosition) choose(change.position)
+                        change.consume()
+                    } while (change.pressed)
                 }
             }
-            .pointerInput(state.hue, state.alpha) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        updatePosition(
-                            offset.x,
-                            offset.y,
-                            size.width.toFloat(),
-                            size.height.toFloat(),
-                        )
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        updatePosition(
-                            change.position.x,
-                            change.position.y,
-                            size.width.toFloat(),
-                            size.height.toFloat(),
-                        )
-                    },
-                )
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+                    Key.DirectionLeft -> nudge(-0.05f, 0f)
+                    Key.DirectionRight -> nudge(0.05f, 0f)
+                    Key.DirectionDown -> nudge(0f, -0.05f)
+                    Key.DirectionUp -> nudge(0f, 0.05f)
+                    else -> false
+                }
             }
+            .focusable()
             .semantics {
                 contentDescription = label
                 stateDescription = stateText
                 customActions = listOf(
-                    CustomAccessibilityAction(increaseSaturationLabel) {
-                        onChange(state.copy(saturation = state.saturation + 0.05f).normalized())
-                        true
-                    },
-                    CustomAccessibilityAction(decreaseSaturationLabel) {
-                        onChange(state.copy(saturation = state.saturation - 0.05f).normalized())
-                        true
-                    },
-                    CustomAccessibilityAction(increaseValueLabel) {
-                        onChange(state.copy(value = state.value + 0.05f).normalized())
-                        true
-                    },
-                    CustomAccessibilityAction(decreaseValueLabel) {
-                        onChange(state.copy(value = state.value - 0.05f).normalized())
-                        true
-                    },
+                    CustomAccessibilityAction(increaseSaturationLabel) { nudge(0.05f, 0f) },
+                    CustomAccessibilityAction(decreaseSaturationLabel) { nudge(-0.05f, 0f) },
+                    CustomAccessibilityAction(increaseValueLabel) { nudge(0f, 0.05f) },
+                    CustomAccessibilityAction(decreaseValueLabel) { nudge(0f, -0.05f) },
                 )
             }
     ) {
-        drawRect(
-            brush = Brush.horizontalGradient(
-                listOf(Color.White, Color(hueArgb))
-            )
-        )
-        drawRect(
-            brush = Brush.verticalGradient(
-                listOf(Color.Transparent, Color.Black)
-            )
-        )
-        val center = Offset(
-            x = state.saturation * size.width,
-            y = (1f - state.value) * size.height,
-        )
-        drawCircle(Color.Black, radius = 11.dp.toPx(), center = center)
-        drawCircle(Color.White, radius = 8.dp.toPx(), center = center)
-        drawCircle(Color(selectorArgb), radius = 5.dp.toPx(), center = center)
+        val plane = EditorColorPlane(size.width, size.height, 11.dp.toPx())
+        drawRect(Brush.horizontalGradient(listOf(Color.White, hue), startX = plane.left, endX = maxOf(plane.left + 0.01f, plane.right)))
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = plane.top, endY = maxOf(plane.top + 0.01f, plane.bottom)))
+        val center = Offset(plane.markerX(state.saturation), plane.markerY(state.value))
+        drawCircle(Color.Black, plane.radius, center)
+        drawCircle(Color.White, plane.radius * (8f / 11f), center)
+        drawCircle(Color.hsv(state.hue, state.saturation, state.value), plane.radius * (5f / 11f), center)
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VisualHueSlider(
-    hue: Float,
-    label: String,
-    onChange: (Float) -> Unit,
-) {
-    val hueColors = listOf(
-        Color(0xFFFF0000),
-        Color(0xFFFFFF00),
-        Color(0xFF00FF00),
-        Color(0xFF00FFFF),
-        Color(0xFF0000FF),
-        Color(0xFFFF00FF),
-        Color(0xFFFF0000),
-    )
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp),
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(12.dp)
-                .clip(RoundedCornerShape(6.dp))
-        ) {
-            drawRect(brush = Brush.horizontalGradient(hueColors))
-        }
-        Slider(
-            value = hue,
-            onValueChange = onChange,
-            valueRange = 0f..VisualColorPickerState.MAX_HUE,
-            colors = SliderDefaults.colors(
-                thumbColor = Color(
-                    android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))
-                ),
-                activeTrackColor = Color.Transparent,
-                inactiveTrackColor = Color.Transparent,
-                activeTickColor = Color.Transparent,
-                inactiveTickColor = Color.Transparent,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = label },
-        )
+internal fun VisualHueSlider(hue: Float, label: String, onChange: (Float) -> Unit) {
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val rainbow = remember(rtl) {
+        val stops = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
+        Brush.horizontalGradient(if (rtl) stops.asReversed() else stops)
     }
+    Slider(
+        value = hue,
+        onValueChange = onChange,
+        valueRange = 0f..VisualColorPickerState.MAX_HUE,
+        colors = SliderDefaults.colors(thumbColor = Color.hsv(hue, 1f, 1f)),
+        track = {
+            Canvas(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp))) {
+                drawRect(rainbow)
+            }
+        },
+        modifier = Modifier.fillMaxWidth().height(48.dp).semantics { contentDescription = label },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -11699,8 +11503,9 @@ private fun PaddleSection(
             ) { Text(stringResource(R.string.settings_paddle_btn_local_import)) }
         }
 
-        var showDeleteConfirm by remember { mutableStateOf(false) }
+        var showDeleteConfirm by remember(modelVersion) { mutableStateOf(false) }
         OutlinedButton(
+            enabled = !downloading,
             onClick = { showDeleteConfirm = true },
             modifier = Modifier.fillMaxWidth()
         ) { Text(stringResource(R.string.settings_paddle_btn_delete)) }
@@ -12281,6 +12086,20 @@ internal data class EditorMlKitInventory(
     val missing: Set<String>?,
 )
 
+internal class EditorModelCards(private val states: MutableMap<ModelDownloadSpec, SettingsViewModel.DownloadableModelUiState>) {
+    private val unchecked = SettingsViewModel.DownloadableModelUiState("", false)
+
+    operator fun get(spec: ModelDownloadSpec): SettingsViewModel.DownloadableModelUiState = states[spec] ?: unchecked
+
+    fun update(spec: ModelDownloadSpec, message: String, ready: Boolean) {
+        states[spec] = SettingsViewModel.DownloadableModelUiState(message, ready)
+    }
+
+    fun progress(spec: ModelDownloadSpec, message: String) {
+        states[spec] = get(spec).copy(status = message)
+    }
+}
+
 internal suspend fun <T> editorInventoryOrNull(fetch: suspend () -> T): T? {
     val value = try {
         fetch()
@@ -12309,4 +12128,24 @@ internal suspend fun loadEditorMlKitInventory(
         else -> needed - installed
     }
     return EditorMlKitInventory(installed, pair, missing)
+}
+
+/** Disk updates take precedence for imported fields. Edits entered after confirmation remain in the editor. */
+internal fun editorAfterCommit(
+    before: SettingsEditingSnapshot, visible: Settings, committed: Settings, selectedId: String?,
+): SettingsEditingSnapshot {
+    val baseline = before.formBaseline ?: before.persisted
+    val oldEdits = dev.clickn.translate.data.SettingsEditorChanges.between(baseline, before.draft)
+    val imported = dev.clickn.translate.data.SettingsEditorChanges.between(before.persisted, committed)
+    var result = imported.applyTo(oldEdits.applyTo(committed))
+    if (selectedId != null) {
+        val profile = TranslationPresetCatalog.find(committed.translationPresets, selectedId)
+        if (profile != null) {
+            val account = dev.clickn.translate.data.PresetCredentialPolicy.capture(profile.id, committed)
+            result = dev.clickn.translate.data.PresetCredentialPolicy.apply(profile.id, profile.applyTo(result), account)
+                .copy(sourceLang = committed.sourceLang, targetLang = committed.targetLang)
+        }
+    }
+    val newEdits = dev.clickn.translate.data.SettingsEditorChanges.between(before.draft, visible)
+    return SettingsEditingSnapshot(committed, newEdits.applyTo(result).copy(activeTranslationPresetId = committed.activeTranslationPresetId))
 }

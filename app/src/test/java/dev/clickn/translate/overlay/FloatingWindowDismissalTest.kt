@@ -126,8 +126,8 @@ class FloatingWindowDismissalTest {
             .substringBefore("},").contains("ttsEngine.stop()"))
 
         assertEquals(
-            "batch and streaming floating windows share the same dismiss handler",
-            2,
+            "one native reading host registers the user-dismiss handler",
+            1,
             Regex("floatingWindow\\.show\\(content, onDismiss = ::handleFloatingWindowUserDismiss\\)")
                 .findAll(managerSource)
                 .count(),

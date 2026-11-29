@@ -40,21 +40,13 @@ class FloatingWindowLoopFlickerTest {
                 "${case.name} must not destroy the floating window before updating it",
                 Regex("""(?m)^\s*clear\(\)\s*$""").containsMatchIn(snippet),
             )
-            assertTrue(
-                "${case.name} should destroy stale floating state for an empty result",
-                Regex(
-                    """${Regex.escape(case.emptyCondition)}\s*\{\s*clearFloatingWindow\(\)""",
-                ).containsMatchIn(snippet),
-            )
-            assertTrue(
-                "${case.name} should replace content on the existing window",
-                "floatingWindow.setContent(content)" in snippet,
-            )
-            assertTrue(
-                "${case.name} should still create the window for its first result",
-                "floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)" in snippet,
-            )
+            assertTrue("${case.name} should render into the persistent window", "presentReadingRows(" in snippet)
         }
+        val presentation = functionSnippet(source, "private fun presentReadingRows(")
+        assertTrue("empty output clears the stale reading window",
+            "clearFloatingWindow()" in presentation.substringAfter("if (pairs.isEmpty())").substringBefore("return"))
+        assertTrue("floatingWindow.setContent(content)" in presentation)
+        assertTrue("floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)" in presentation)
     }
 
     @Test
@@ -77,7 +69,7 @@ class FloatingWindowLoopFlickerTest {
                 ),
                 forbiddenMarkers = listOf(
                     "floatingWindow.",
-                    "lastFloatingPairs",
+                    "readingRows.",
                 ),
             ),
             Case(
@@ -90,7 +82,7 @@ class FloatingWindowLoopFlickerTest {
                 forbiddenMarkers = listOf(
                     "clearLoading()",
                     "floatingWindow.",
-                    "lastFloatingPairs",
+                    "readingRows.",
                 ),
             ),
             Case(
@@ -99,8 +91,8 @@ class FloatingWindowLoopFlickerTest {
                 requiredMarkers = listOf(
                     "floatingWindow.hide()",
                     "floatingContentView = null",
-                    "floatingStreamingUpdateCounts.clear()",
-                    "lastFloatingPairs = null",
+                    "discardReadingFrame()",
+                    "readingRows.replace(emptyList(), streaming = false)",
                 ),
                 forbiddenMarkers = listOf(
                     "blocksView",

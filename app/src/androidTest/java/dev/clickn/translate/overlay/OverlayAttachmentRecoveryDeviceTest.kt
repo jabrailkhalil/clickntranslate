@@ -105,6 +105,30 @@ class OverlayAttachmentRecoveryDeviceTest {
         }
     }
 
+    @Test fun replacingANoticeInvalidatesTheOldClickAndFullWidthCoordinatesStayPhysicalInRtl() = withRepository { context, repo, scope ->
+        instrumentation.runOnMainSync {
+            val config = android.content.res.Configuration(context.resources.configuration).apply {
+                setLayoutDirection(java.util.Locale.forLanguageTag("ar"))
+            }
+            val windows = WindowFixture(context.createConfigurationContext(config)).apply { reject = false }
+            val overlay = OverlayManager(windows, repo, scope)
+            overlay.showInfoHint("first", 60_000)
+            val old = windows.attached.single()
+            overlay.showErrorHint("second", 60_000)
+            val current = windows.attached.single()
+            old.performClick()
+            assertSame(current, windows.attached.single())
+            current.performClick()
+            assertTrue(windows.attached.isEmpty())
+            overlay.setPerformanceOverlayEnabled(true)
+            val hud = windows.attached.single()
+            assertEquals(android.view.Gravity.LEFT, windows.placements.getValue(hud).gravity and android.view.Gravity.HORIZONTAL_GRAVITY_MASK)
+            assertTrue((hud as TextView).text.lines().size >= 7)
+            overlay.setPerformanceOverlayEnabled(false)
+            assertTrue(windows.attached.isEmpty())
+        }
+    }
+
     @Test fun deniedLanguageAndPresetPanelsRemainClosedAndCanRetry() = instrumentation.runOnMainSync {
         val fixture = WindowFixture(windowContext())
         val language = LanguageQuickSwitchOverlay(fixture)
@@ -220,6 +244,46 @@ class OverlayAttachmentRecoveryDeviceTest {
         assertEquals(6, fixture.attached.size)
         border.hide()
         assertTrue(fixture.attached.isEmpty())
+    }
+
+    @Test fun scaledRepairPatchesFollowCapturePixelsAndCanBeReplacedWhileTheOldFrameIsAlive() = withRepository { context, repo, scope ->
+        instrumentation.runOnMainSync {
+            val host = WindowFixture(context).apply { reject = false }
+            val region = android.graphics.Point(17, 23)
+            val manager = OverlayManager(host, repo, scope, regionOffset = region,
+                overlayStyleMode = dev.clickn.translate.data.OverlayStyleMode.ADAPTIVE,
+                translationBlockInteractionMode = dev.clickn.translate.data.TranslationBlockInteractionMode.OPEN_COPY_PANEL)
+            val source = dev.clickn.translate.ocr.TextBlock("Hello", android.graphics.Rect(9, 12, 50, 31))
+            manager.showBlocks(listOf(source to "World"))
+            val root = host.attached.single() as android.widget.FrameLayout
+            val text = root.getChildAt(0)
+            val colors = intArrayOf(android.graphics.Color.RED, android.graphics.Color.BLUE,
+                android.graphics.Color.RED, android.graphics.Color.BLUE)
+            val patch = dev.clickn.translate.ocr.ShapeAwareBubblePatch(0,
+                dev.clickn.translate.ocr.BubbleClusterer.IntRect(2, 3, 4, 5), colors, .25f, listOf(0))
+            assertEquals(1, manager.showShapeAwareBubblePatches(listOf(patch)))
+            assertEquals(View.INVISIBLE, text.visibility)
+            val image = (0 until root.childCount).map(root::getChildAt).filterIsInstance<android.widget.ImageView>().single()
+            val position = image.layoutParams as android.widget.FrameLayout.LayoutParams
+            assertEquals(8+region.x,position.leftMargin)
+            assertEquals(12+region.y,position.topMargin)
+            assertEquals(8,position.width)
+            val frame = (image.drawable as android.graphics.drawable.BitmapDrawable).bitmap
+            assertEquals(2,frame.width)
+            image.measure(View.MeasureSpec.makeMeasureSpec(8, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(8, View.MeasureSpec.EXACTLY))
+            image.layout(0,0,8,8)
+            val rendered = android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                image.draw(android.graphics.Canvas(rendered))
+                assertEquals(android.graphics.Color.RED, rendered.getPixel(0,3))
+                assertEquals(android.graphics.Color.BLUE, rendered.getPixel(7,3))
+            } finally { rendered.recycle() }
+            assertEquals(0,manager.showShapeAwareBubblePatches(emptyList()))
+            assertEquals(View.VISIBLE,text.visibility)
+            assertFalse("A display list may still reference the previous frame",frame.isRecycled)
+            manager.clear()
+            assertTrue(host.attached.isEmpty())
+        }
     }
 
     @Test fun cancelledCountdownCannotStartACaptureAfterTheWindowDisappears() = withRepository { context, repo, scope ->

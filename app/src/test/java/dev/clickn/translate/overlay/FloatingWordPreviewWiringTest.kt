@@ -92,7 +92,10 @@ class FloatingWordPreviewWiringTest {
         assertTrue(manager.contains("floatingEnglishWordAt(textView.text, offset)"))
         assertTrue(manager.contains("showFloatingWordHighlight(textView, hit)"))
         assertTrue(manager.contains("BackgroundColorSpan(translationActionMarkerColor(accent))"))
-        assertTrue(manager.contains("onPreviewDismissed = ::clearFloatingWordHighlight"))
+        assertTrue(manager.contains("onPreviewDismissed = ::readingWordDismissed"))
+        val closed = manager.substringAfter("private fun readingWordDismissed()").substringBefore("private fun cancelFloatingWordLookup(")
+        assertTrue(closed.contains("cancelFloatingWordLookup(dismissPreview = false)"))
+        assertTrue(closed.contains("clearFloatingWordHighlight()"))
         assertTrue(service.contains("onFloatingWordLookupRequested = ::lookupFloatingEnglishWord"))
         assertTrue(service.contains("onFloatingWordDetailsRequested = ::showFloatingEnglishWordDetails"))
         assertEquals(

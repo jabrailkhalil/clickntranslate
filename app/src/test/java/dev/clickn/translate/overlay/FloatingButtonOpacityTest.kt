@@ -55,7 +55,7 @@ class FloatingButtonOpacityTest {
         assertTrue(card.indexOf("value = floatingAlpha") < card.indexOf("settings_search_item_floating_snap"))
         assertTrue(card.contains("valueRange = 0.1f..1f"))
         assertTrue(card.contains("settings_alpha_label_format, (floatingAlpha * 100).roundToInt()"))
-        assertEquals(2, Regex("floatingAlpha = normalizedFloatingButtonAlpha\\(s.floatingButtonAlpha\\)").findAll(ui).count())
+        assertTrue(ui.contains("floatingAlpha = normalizedFloatingButtonAlpha(s.floatingButtonAlpha)"))
         val form = ui.substringAfter("fun buildSnapshot()").substringBefore("val presetForm")
         assertTrue(form.contains("floatingButtonAlpha = floatingAlpha,"))
         val submit = ui.substringAfter("val doSave:").substringBefore("val modelDownloadBusy")

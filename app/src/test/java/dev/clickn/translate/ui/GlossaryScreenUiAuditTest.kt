@@ -200,7 +200,7 @@ class GlossaryScreenUiAuditTest {
             Case(
                 "memory dialog uses the shared zinc surface",
                 source,
-                "text = stringResource(R.string.translation_memory_filter_title)",
+                "LibraryDialog(stringResource(R.string.translation_memory_filter_title)",
                 true,
             ),
             Case(
@@ -212,13 +212,13 @@ class GlossaryScreenUiAuditTest {
             Case(
                 "memory dialog supports clearing its draft",
                 source,
-                "IconButton(onClick = { query = \"\" })",
+                "IconButton(onClick = { edit(\"\") })",
                 true,
             ),
             Case(
                 "memory dialog applies its draft explicitly",
                 source,
-                "Button(onClick = { onApply(query) })",
+                "apply = { onApply(query) }",
                 true,
             ),
             Case(

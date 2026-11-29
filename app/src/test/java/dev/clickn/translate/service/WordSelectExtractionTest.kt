@@ -110,7 +110,7 @@ class WordSelectExtractionTest {
             "saves on switch" to screen.contains("viewModel.saveWordSelectExtractOnly(enabled)"),
             "updates saved baseline" to screen.contains("initialSettings = initialSettings?.copy(wordSelectExtractOnly = enabled)"),
             "snapshot includes immediate value" to screen.contains("wordSelectExtractOnly = wordSelectExtractOnly,"),
-            "load and import refresh" to (Regex("wordSelectExtractOnly = s.wordSelectExtractOnly").findAll(screen).count() == 2),
+            "load and import refresh" to (screen.contains("wordSelectExtractOnly = s.wordSelectExtractOnly") && screen.contains("applyEditingSnapshot(next)")),
             "prior card choice not overwritten" to screen.contains("wordSelectCardMode || wordSelectExtractOnly"),
             "irrelevant display form disabled" to screen.contains("enabled = !wordSelectExtractOnly"),
             "search entry exists" to screen.contains("R.string.settings_word_select_extract_only, listOf("),

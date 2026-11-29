@@ -113,6 +113,28 @@ class SharedPhotoPreviewIntegrationTest {
         } finally { frame.recycle() }
     }
 
+    @Test fun presetDisclosureCanBeOpenedAndClosedWithoutLosingThePhotoCount() {
+        withSharedPhotos(1) { strings, _ ->
+            val count = hasText(strings.resources.getQuantityString(R.plurals.gallery_confirm_count, 1, 1))
+            val more = hasText(strings.getString(R.string.gallery_confirm_show_presets)) and hasClickAction()
+            val less = hasText(strings.getString(R.string.gallery_confirm_hide_presets)) and hasClickAction()
+            val list = compose.onNode(hasScrollToIndexAction() and
+                SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+            list.performScrollToNode(count)
+            display(count)
+            list.performScrollToNode(more)
+            compose.onNode(more).performClick()
+            list.performScrollToNode(less)
+            display(less)
+            saveFrame("gallery-preset-disclosure")
+            compose.onNode(less).performClick()
+            list.performScrollToNode(more)
+            display(more)
+            list.performScrollToNode(count)
+            display(count)
+        }
+    }
+
     @Test fun largeBatchStillAsksForConfirmationAfterActivityRecreation() {
         val count = GalleryTranslationWorkPolicy.FOREGROUND_IMAGE_THRESHOLD
         withSharedPhotos(count) { strings, activity ->

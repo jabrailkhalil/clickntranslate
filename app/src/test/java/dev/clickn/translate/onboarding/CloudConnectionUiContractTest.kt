@@ -71,7 +71,8 @@ class CloudConnectionUiContractTest {
             "both layouts use the same connection action" to (setup.contains("onTestCloudConnection = viewModel::testCloudConnection")
                 && Regex("page\\(Modifier\\.weight\\(1f\\)\\)").findAll(setup).count() == 2),
             "settings shared panel" to source("ui/SettingsScreen.kt").contains("TranslatorConnectionTestPanel("),
-            "settings shared tester" to source("ui/SettingsViewModel.kt").contains("return connectionTester.test(temp)"),
+            "settings shared tester" to source("ui/SettingsViewModel.kt").substringAfter("fun testTranslationForm(")
+                .substringBefore("\n    suspend fun ").let { "connectionTester::test" in it || "connectionTester.test(" in it },
             "setup shared tester" to testMethod.contains("connectionTester.test(OnboardingPolicy.apply(settingsRepository.get(), draft))"),
             "testing does not save" to !testMethod.contains("settingsRepository.update"),
             "shared model picker" to cloud.contains("TranslatorModelPicker(fetchedModels)"),

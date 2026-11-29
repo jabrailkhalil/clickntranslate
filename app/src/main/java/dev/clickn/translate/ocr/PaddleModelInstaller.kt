@@ -98,6 +98,8 @@ class PaddleModelInstaller @Inject constructor(
         if (version == PaddleModelVersion.V5_MOBILE) removeLegacyFiles()
     }.flowOn(Dispatchers.IO)
 
+    fun delete(version: PaddleModelVersion) = removeInstalledVersion(modelsDir, version)
+
     fun deleteAll() {
         modelsDir.listFiles()?.forEach { it.deleteRecursively() }
     }
@@ -140,6 +142,24 @@ class PaddleModelInstaller @Inject constructor(
         const val FILE_DET = "det.onnx"
         const val FILE_REC = "rec.onnx"
         const val FILE_KEYS_YAML = "keys.yml"
+
+        internal fun removeInstalledVersion(root: File, version: PaddleModelVersion) {
+            val targets = buildList {
+                add(File(root, modelDirectoryName(version)))
+                if (version == PaddleModelVersion.V5_MOBILE) {
+                    // Before model variants existed, the mobile pack lived directly under root.
+                    for (name in listOf(FILE_DET, FILE_REC, "keys.txt")) {
+                        add(File(root, name))
+                        add(File(root, "$name.tmp"))
+                    }
+                }
+            }
+            for (target in targets) {
+                if (target.exists() && !target.deleteRecursively()) {
+                    throw IOException("Could not remove Paddle model file: ${target.name}")
+                }
+            }
+        }
 
         internal fun modelDirectoryName(version: PaddleModelVersion): String = version.dirName
 

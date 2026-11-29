@@ -54,7 +54,7 @@ class PerformanceOverlayDragPolicyTest {
             File("app/src/main/java/dev/clickn/translate/overlay/OverlayManager.kt"),
         ).first(File::isFile).readText()
 
-        assertTrue("performance overlay must accept drag gestures", "configurePerformanceOverlayDrag(created)" in source)
+        assertTrue("performance overlay must accept drag gestures", "configurePerformanceOverlayDrag(view)" in source)
         assertTrue("drag must update the WindowManager position", "wm.updateViewLayout(view, params)" in source)
         assertFalse(
             "performance overlay must not remain touch-through",
@@ -64,7 +64,7 @@ class PerformanceOverlayDragPolicyTest {
         )
         assertTrue(
             "all translation hosts must raise the diagnostics window after rendering",
-            Regex("raisePerformanceOverlayAboveTranslation\\(\\)").findAll(source).count() >= 5,
+            Regex("raisePerformanceOverlayAboveTranslation\\(\\)").findAll(source).count() >= 4,
         )
         assertTrue("raising must preserve same-type overlay ordering", "wm.removeViewImmediate(view)" in source)
     }

@@ -110,7 +110,8 @@ class OnboardingReadyModelsNavigationTest {
     fun screenWiring_checksBeforeNavigationAndSharesPortraitLandscapeAndBackPath() {
         val path = "src/main/java/dev/clickn/translate/onboarding/OnboardingScreen.kt"
         val source = listOf(File(path), File("app/$path")).first(File::isFile).readText()
-        assertEquals(2, Regex("onNext = ::continueSetup").findAll(source).count())
+        assertEquals(1, Regex("onNext = ::continueSetup").findAll(source).count())
+        assertEquals(2, Regex("page\\(Modifier\\.weight\\(1f\\)\\)").findAll(source).count())
         assertTrue(source.contains("if (stepIndex > 0) moveStep(forward = false)"))
         assertTrue(source.contains("if (saving || navigating) return"))
         assertTrue(source.contains("if (draft != currentDraft) return@launch"))
@@ -122,5 +123,20 @@ class OnboardingReadyModelsNavigationTest {
         assertTrue(navigation.contains("catch (cancelled: CancellationException)"))
         assertFalse(navigation.contains("downloadMissing"))
         assertFalse(source.contains("stepIndex++"))
+    }
+
+    @Test
+    fun draftMemoryKeepsOneVisitAndDiscardsOldSecrets() {
+        val memory = OnboardingDraftMemory()
+        val firstDraft = cloudManga.copy(cloudApiKey = "local-test-key")
+        memory.remember("first", firstDraft)
+        assertEquals(firstDraft, memory.recall("first"))
+        assertEquals(null, memory.recall("second"))
+        memory.remember("second", cloudManga)
+        memory.finish("first")
+        assertEquals(null, memory.recall("first"))
+        assertEquals(cloudManga, memory.recall("second"))
+        memory.finish("second")
+        assertEquals(null, memory.recall("second"))
     }
 }

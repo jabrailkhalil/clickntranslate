@@ -83,6 +83,9 @@ class GalleryTranslatedPreviewPolicyTest {
             "src/main/java/dev/clickn/translate/gallery/GalleryTranslationExporter.kt"
         ).readText()
 
+        val cleanup = repository.substringAfter("private suspend fun removeTask(").substringBefore("private suspend fun importImage")
+        val deletedId = cleanup.substringAfter("dao.deleteTask(", "").substringBefore(')').takeIf { it.isNotBlank() }
+
         data class Case(val name: String, val actual: Boolean)
 
         listOf(
@@ -108,7 +111,7 @@ class GalleryTranslatedPreviewPolicyTest {
             ),
             Case(
                 "task deletion clears translated previews",
-                repository.contains("translatedPreviewStore.deleteTask(taskId)"),
+                deletedId != null && "translatedPreviewStore.deleteTask($deletedId)" in cleanup,
             ),
             Case(
                 "worker publishes a preview only after its claimed result was committed",

@@ -135,9 +135,9 @@ fun GlossaryScreen(
     var appsLoading by remember { mutableStateOf(true) }
     var editing by remember { mutableStateOf<GlossaryTermEntity?>(null) }
     var showEditor by remember { mutableStateOf(false) }
-    var showHelp by remember { mutableStateOf(false) }
-    var showFilter by remember { mutableStateOf(false) }
-    var showMemoryFilter by remember { mutableStateOf(false) }
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+    var showFilter by rememberSaveable { mutableStateOf(false) }
+    var showMemoryFilter by rememberSaveable { mutableStateOf(false) }
     var listFilter by remember { mutableStateOf(GlossaryListFilter()) }
     var preservationFilter by remember { mutableStateOf(GlossaryListFilter()) }
     var editingPreservation by remember { mutableStateOf(false) }
@@ -623,465 +623,166 @@ private fun GlossaryAddFabMenu(
 }
 
 @Composable
-private fun TranslationLibraryHelpDialog(
-    onDismiss: () -> Unit,
-) {
-    val baseColors = MaterialTheme.colorScheme
-    val zinc = glossaryEditorZincPalette(baseColors.background.luminance() < 0.5f)
-    val dialogColors = baseColors.copy(
-        background = zinc.surface,
-        surface = zinc.surface,
-        surfaceVariant = zinc.mutedSurface,
-        surfaceContainer = zinc.surface,
-        surfaceContainerHigh = zinc.mutedSurface,
-        surfaceContainerHighest = zinc.border,
-        outline = zinc.outline,
-        outlineVariant = zinc.border,
-    )
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        MaterialTheme(colorScheme = dialogColors) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(16.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = zinc.surface,
-                border = BorderStroke(1.dp, zinc.border),
-                shadowElevation = 8.dp,
-            ) {
-                Column(modifier = Modifier.heightIn(max = 640.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.translation_library_help_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, stringResource(R.string.settings_color_cancel))
-                        }
-                    }
-                    HorizontalDivider(color = zinc.border)
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        TranslationLibraryHelpSection(
-                            title = stringResource(R.string.translation_library_help_preserve_title),
-                            body = stringResource(R.string.translation_library_help_preserve_body),
-                        )
-                        TranslationLibraryHelpSection(
-                            title = stringResource(R.string.translation_library_help_terms_title),
-                            body = stringResource(R.string.translation_library_help_terms_body),
-                        )
-                        TranslationLibraryHelpSection(
-                            title = stringResource(R.string.translation_library_help_memory_title),
-                            body = stringResource(R.string.translation_library_help_memory_body),
-                        )
-                        TranslationLibraryHelpSection(
-                            title = stringResource(R.string.translation_library_help_priority_title),
-                            body = stringResource(R.string.translation_library_help_priority_body),
-                        )
-                        TranslationLibraryHelpSection(
-                            title = stringResource(R.string.translation_library_help_add_title),
-                            body = stringResource(R.string.translation_library_help_add_body),
-                            illustration = { TranslationReviewHelpIllustration() },
-                        )
-                        TranslationLibraryHelpSection(
-                            title = stringResource(R.string.translation_library_help_manage_title),
-                            body = stringResource(R.string.translation_library_help_manage_body),
-                        )
-                    }
-                    HorizontalDivider(color = zinc.border)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        Button(onClick = onDismiss) {
-                            Text(stringResource(R.string.translation_library_help_close))
-                        }
-                    }
-                }
-            }
-        }
+private fun TranslationLibraryHelpDialog(onDismiss: () -> Unit) {
+    LibraryDialog(stringResource(R.string.translation_library_help_title), onDismiss, footer = {
+        Button(onClick = onDismiss) { Text(stringResource(R.string.translation_library_help_close)) }
+    }) {
+        TranslationLibraryHelpSection(R.string.translation_library_help_terms_title, R.string.translation_library_help_terms_body)
+        TranslationLibraryHelpSection(R.string.translation_library_help_memory_title, R.string.translation_library_help_memory_body)
+        TranslationLibraryHelpSection(R.string.translation_library_help_priority_title, R.string.translation_library_help_priority_body)
+        TranslationLibraryHelpSection(R.string.translation_library_help_add_title, R.string.translation_library_help_add_body,
+            illustration = { TranslationReviewHelpIllustration() })
+        TranslationLibraryHelpSection(R.string.translation_library_help_manage_title, R.string.translation_library_help_manage_body)
     }
 }
 
 @Composable
-private fun TranslationLibraryHelpSection(
-    title: String,
-    body: String,
-    illustration: (@Composable () -> Unit)? = null,
-) {
+private fun TranslationLibraryHelpSection(title: Int, body: Int, illustration: (@Composable () -> Unit)? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleSmall)
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         illustration?.invoke()
     }
 }
 
 @Composable
-private fun TranslationMemoryFilterDialog(
-    entries: List<TranslationMemoryEntity>,
-    initialQuery: String,
-    onDismiss: () -> Unit,
-    onApply: (String) -> Unit,
+private fun LibraryDialog(
+    title: String,
+    close: () -> Unit,
+    confirmation: Boolean = false,
+    footer: @Composable () -> Unit,
+    content: @Composable () -> Unit,
 ) {
-    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
-    val resultCount = remember(entries, query) {
-        TranslationMemoryListFilterPolicy.filter(entries, query).size
-    }
-    val baseColors = MaterialTheme.colorScheme
-    val zinc = glossaryEditorZincPalette(baseColors.background.luminance() < 0.5f)
-    val dialogColors = baseColors.copy(
-        background = zinc.surface,
-        surface = zinc.surface,
-        surfaceVariant = zinc.mutedSurface,
-        surfaceContainer = zinc.surface,
-        surfaceContainerHigh = zinc.mutedSurface,
-        surfaceContainerHighest = zinc.border,
-        outline = zinc.outline,
-        outlineVariant = zinc.border,
+    val base = MaterialTheme.colorScheme
+    val zinc = glossaryEditorZincPalette(base.background.luminance() < 0.5f)
+    val colors = base.copy(
+        surface = zinc.surface, background = zinc.surface, surfaceVariant = zinc.mutedSurface,
+        surfaceContainer = zinc.surface, surfaceContainerHigh = zinc.mutedSurface, surfaceContainerHighest = zinc.border,
+        outlineVariant = zinc.border, outline = zinc.outline,
     )
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        MaterialTheme(colorScheme = dialogColors) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(16.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = zinc.surface,
-                border = BorderStroke(1.dp, zinc.border),
-                shadowElevation = 8.dp,
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.translation_memory_filter_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = onDismiss) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = confirmation)) {
+        MaterialTheme(colorScheme = colors) {
+            val bounds = if (confirmation) Modifier.fillMaxWidth() else Modifier.padding(16.dp).widthIn(max = 528.dp).fillMaxWidth()
+            Surface(bounds, shape = RoundedCornerShape(8.dp), color = zinc.surface,
+                border = BorderStroke(1.dp, zinc.border), shadowElevation = 8.dp) {
+                Column(Modifier.heightIn(max = 640.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        if (!confirmation) IconButton(onClick = close) {
                             Icon(Icons.Default.Close, stringResource(R.string.settings_color_cancel))
                         }
                     }
                     HorizontalDivider(color = zinc.border)
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = {
-                                Text(stringResource(R.string.translation_memory_search_hint))
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Default.Search, contentDescription = null)
-                            },
-                            trailingIcon = if (query.isNotEmpty()) {
-                                {
-                                    IconButton(onClick = { query = "" }) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            stringResource(
-                                                R.string.translation_memory_clear_search
-                                            ),
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            singleLine = true,
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.translation_memory_filter_result_count,
-                                resultCount,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
                     HorizontalDivider(color = zinc.border)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { query = "" }) {
-                            Text(stringResource(R.string.glossary_filter_reset))
-                        }
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.settings_color_cancel))
-                        }
-                        Button(onClick = { onApply(query) }) {
-                            Text(stringResource(R.string.glossary_filter_apply))
-                        }
-                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { footer() }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun TranslationMemoryFilterDialog(
+    entries: List<TranslationMemoryEntity>, initialQuery: String, onDismiss: () -> Unit, onApply: (String) -> Unit,
+) {
+    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
+    val total = remember(entries, query) { TranslationMemoryListFilterPolicy.filter(entries, query).size }
+    LibraryDialog(stringResource(R.string.translation_memory_filter_title), onDismiss, footer = {
+        FilterActions(reset = { query = "" }, cancel = onDismiss, apply = { onApply(query) })
+    }) {
+        FilterSearch(query, { query = it }, R.string.translation_memory_search_hint, R.string.translation_memory_clear_search)
+        ResultCount(R.string.translation_memory_filter_result_count, total)
+    }
+}
+
+@Composable
+private fun FilterActions(reset: () -> Unit, cancel: () -> Unit, apply: () -> Unit) {
+    TextButton(onClick = reset) { Text(stringResource(R.string.glossary_filter_reset)) }
+    TextButton(onClick = cancel) { Text(stringResource(R.string.settings_color_cancel)) }
+    Button(onClick = apply) { Text(stringResource(R.string.glossary_filter_apply)) }
+}
+
+@Composable
+private fun FilterSearch(query: String, edit: (String) -> Unit, hint: Int, clear: Int) {
+    OutlinedTextField(
+        value = query, onValueChange = edit, modifier = Modifier.fillMaxWidth(), singleLine = true,
+        placeholder = { Text(stringResource(hint)) }, leadingIcon = { Icon(Icons.Default.Search, null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) IconButton(onClick = { edit("") }) {
+                Icon(Icons.Default.Close, stringResource(clear))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ResultCount(label: Int, total: Int) {
+    Text(stringResource(label, total), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GlossaryFilterDialog(
-    terms: List<GlossaryTermEntity>,
-    initial: GlossaryListFilter,
-    categoryLabels: Map<GlossaryTermCategory, String>,
-    availableCategories: List<GlossaryTermCategory>,
-    globalScopeLabel: String,
-    onDismiss: () -> Unit,
-    onApply: (GlossaryListFilter) -> Unit,
+    terms: List<GlossaryTermEntity>, initial: GlossaryListFilter,
+    categoryLabels: Map<GlossaryTermCategory, String>, availableCategories: List<GlossaryTermCategory>,
+    globalScopeLabel: String, onDismiss: () -> Unit, onApply: (GlossaryListFilter) -> Unit,
 ) {
-    var query by remember(initial) { mutableStateOf(initial.query) }
-    var categories by remember(initial) { mutableStateOf(initial.categories) }
-    var status by remember(initial) { mutableStateOf(initial.status) }
+    var query by rememberSaveable(initial.query) { mutableStateOf(initial.query) }
+    var selected by rememberSaveable(initial.categories) { mutableStateOf(initial.categories.map { it.name }.toTypedArray()) }
+    val categories = availableCategories.filterTo(mutableSetOf()) { it.name in selected }
+    var status by rememberSaveable(initial.status) { mutableStateOf(initial.status) }
     val draft = GlossaryListFilter(query = query, categories = categories, status = status)
-    val resultCount = remember(terms, draft, categoryLabels, globalScopeLabel) {
+    val count = remember(terms, draft, categoryLabels, globalScopeLabel) {
         GlossaryListFilterPolicy.filter(terms, draft, categoryLabels, globalScopeLabel).size
     }
-    val baseColors = MaterialTheme.colorScheme
-    val zinc = glossaryEditorZincPalette(baseColors.background.luminance() < 0.5f)
-    val dialogColors = baseColors.copy(
-        background = zinc.surface,
-        surface = zinc.surface,
-        surfaceVariant = zinc.mutedSurface,
-        surfaceContainer = zinc.surface,
-        surfaceContainerHigh = zinc.mutedSurface,
-        surfaceContainerHighest = zinc.border,
-        outline = zinc.outline,
-        outlineVariant = zinc.border,
-    )
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        MaterialTheme(colorScheme = dialogColors) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(16.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = zinc.surface,
-                border = BorderStroke(1.dp, zinc.border),
-                shadowElevation = 8.dp,
-            ) {
-                Column(modifier = Modifier.heightIn(max = 640.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.glossary_filter_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, stringResource(R.string.settings_color_cancel))
-                        }
-                    }
-                    HorizontalDivider(color = zinc.border)
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text(stringResource(R.string.glossary_filter_search_hint)) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            trailingIcon = if (query.isNotEmpty()) {
-                                {
-                                    IconButton(onClick = { query = "" }) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            stringResource(R.string.glossary_app_picker_clear_search),
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            singleLine = true,
-                        )
-                        Text(
-                            stringResource(R.string.glossary_filter_status),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            EngineChip(
-                                status,
-                                GlossaryStatusFilter.ALL,
-                                stringResource(R.string.glossary_filter_all_statuses),
-                            ) { status = it }
-                            EngineChip(
-                                status,
-                                GlossaryStatusFilter.ENABLED,
-                                stringResource(R.string.glossary_status_enabled),
-                            ) { status = it }
-                            EngineChip(
-                                status,
-                                GlossaryStatusFilter.DISABLED,
-                                stringResource(R.string.glossary_status_disabled),
-                            ) { status = it }
-                        }
-                        Text(
-                            stringResource(R.string.glossary_category),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = categories.isEmpty(),
-                                onClick = { categories = emptySet() },
-                                label = { Text(stringResource(R.string.glossary_filter_all_categories)) },
-                            )
-                            availableCategories.forEach { category ->
-                                FilterChip(
-                                    selected = category in categories,
-                                    onClick = {
-                                        categories = if (category in categories) {
-                                            categories - category
-                                        } else {
-                                            categories + category
-                                        }
-                                    },
-                                    label = { Text(categoryLabels.getValue(category)) },
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(R.string.glossary_filter_result_count, resultCount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    HorizontalDivider(color = zinc.border)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                query = ""
-                                categories = emptySet()
-                                status = GlossaryStatusFilter.ALL
-                            },
-                        ) { Text(stringResource(R.string.glossary_filter_reset)) }
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.settings_color_cancel))
-                        }
-                        Button(onClick = { onApply(draft) }) {
-                            Text(stringResource(R.string.glossary_filter_apply))
-                        }
-                    }
+    LibraryDialog(stringResource(R.string.glossary_filter_title), onDismiss, footer = {
+        FilterActions(reset = {
+            query = ""
+            selected = emptyArray()
+            status = GlossaryStatusFilter.ALL
+        }, cancel = onDismiss, apply = { onApply(draft) })
+    }) {
+        FilterSearch(query, { query = it }, R.string.glossary_filter_search_hint, R.string.glossary_app_picker_clear_search)
+        Text(stringResource(R.string.glossary_filter_status), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (choice in GlossaryStatusFilter.entries) {
+                val label = when (choice) {
+                    GlossaryStatusFilter.ALL -> R.string.glossary_filter_all_statuses
+                    GlossaryStatusFilter.ENABLED -> R.string.glossary_status_enabled
+                    GlossaryStatusFilter.DISABLED -> R.string.glossary_status_disabled
                 }
+                EngineChip(status, choice, stringResource(label)) { status = it }
             }
         }
+        Text(stringResource(R.string.glossary_category), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = categories.isEmpty(), onClick = { selected = emptyArray() },
+                label = { Text(stringResource(R.string.glossary_filter_all_categories)) })
+            for (category in availableCategories) {
+                FilterChip(selected = category in categories, onClick = {
+                    val next = if (category in categories) categories - category else categories + category
+                    selected = next.map { it.name }.toTypedArray()
+                }, label = { Text(categoryLabels.getValue(category)) })
+            }
+        }
+        ResultCount(R.string.glossary_filter_result_count, count)
     }
 }
 
 @Composable
 internal fun GlossaryConfirmationDialog(
-    title: String,
-    message: String,
-    confirmLabel: String,
-    destructive: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    title: String, message: String, confirmLabel: String, destructive: Boolean,
+    onDismiss: () -> Unit, onConfirm: () -> Unit,
 ) {
-    val baseColors = MaterialTheme.colorScheme
-    val zinc = glossaryEditorZincPalette(baseColors.background.luminance() < 0.5f)
-    val dialogColors = baseColors.copy(
-        background = zinc.surface,
-        surface = zinc.surface,
-        surfaceVariant = zinc.mutedSurface,
-        surfaceContainer = zinc.surface,
-        surfaceContainerHigh = zinc.mutedSurface,
-        surfaceContainerHighest = zinc.border,
-        outline = zinc.outline,
-        outlineVariant = zinc.border,
-    )
-
-    Dialog(onDismissRequest = onDismiss) {
-        MaterialTheme(colorScheme = dialogColors) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = zinc.surface,
-                border = BorderStroke(1.dp, zinc.border),
-                shadowElevation = 8.dp,
-            ) {
-                Column {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                    )
-                    HorizontalDivider(color = zinc.border)
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(20.dp),
-                    )
-                    HorizontalDivider(color = zinc.border)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.settings_color_cancel))
-                        }
-                        if (destructive) {
-                            DestructiveTextButton(label = confirmLabel, onClick = onConfirm)
-                        } else {
-                            Button(onClick = onConfirm) { Text(confirmLabel) }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    LibraryDialog(title, onDismiss, confirmation = true, footer = {
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_color_cancel)) }
+        if (destructive) DestructiveTextButton(label = confirmLabel, onClick = onConfirm)
+        else Button(onClick = onConfirm) { Text(confirmLabel) }
+    }) { Text(message, style = MaterialTheme.typography.bodyMedium) }
 }
 
 @Composable

@@ -1,6 +1,7 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.onboarding
 
+import androidx.compose.foundation.selection.selectable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -100,6 +101,26 @@ import dev.clickn.translate.ui.ExternalBrowserLinkButton
 import dev.clickn.translate.ui.TranslatorConnectionTestPanel
 import dev.clickn.translate.ui.TranslatorModelPicker
 
+/** Keep an in-flight setup in memory across rotation. Provider keys never enter a saved-state Bundle. */
+internal class OnboardingDraftMemory : androidx.lifecycle.ViewModel() {
+    private var visit: String? = null
+    private var draft: OnboardingDraft? = null
+
+    fun recall(id: String): OnboardingDraft? = draft.takeIf { visit == id }
+
+    fun remember(id: String, value: OnboardingDraft) {
+        visit = id
+        draft = value
+    }
+
+    fun finish(id: String) {
+        if (visit == id) {
+            draft = null
+            visit = null
+        }
+    }
+}
+
 private sealed interface MlKitDownloadState {
     data object Checking : MlKitDownloadState
     data class Missing(val languages: Set<String>) : MlKitDownloadState
@@ -109,30 +130,58 @@ private sealed interface MlKitDownloadState {
     data class Error(val detail: String, val download: MlKitModelDownloadState? = null) : MlKitDownloadState
 }
 
-private sealed interface MangaOfflineDownloadState {
-    data object Checking : MangaOfflineDownloadState
-    data class Ready(val readiness: MangaOfflineModelReadiness) : MangaOfflineDownloadState
-    data class Downloading(
-        val readiness: MangaOfflineModelReadiness,
-        val status: String,
-    ) : MangaOfflineDownloadState
-    data class Error(
-        val readiness: MangaOfflineModelReadiness,
-        val detail: String,
-    ) : MangaOfflineDownloadState
-}
+internal class SetupModelTransfer<T : Any> {
+    var inventory by mutableStateOf<T?>(null)
+        private set
+    var progress by mutableStateOf<String?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    private var change = 0L
 
-private sealed interface RecommendedModelsDownloadState {
-    data object Checking : RecommendedModelsDownloadState
-    data class Ready(val readiness: RecommendedModelsReadiness) : RecommendedModelsDownloadState
-    data class Downloading(
-        val readiness: RecommendedModelsReadiness,
-        val status: String,
-    ) : RecommendedModelsDownloadState
-    data class Error(
-        val readiness: RecommendedModelsReadiness,
-        val detail: String,
-    ) : RecommendedModelsDownloadState
+    suspend fun refresh(read: suspend () -> T) {
+        val revision = synchronized(this) {
+            if (progress != null) return
+            ++change
+        }
+        val result = onboardingAttempt { read() }
+        synchronized(this) {
+            if (change == revision) {
+                inventory = result.getOrNull() ?: inventory
+                error = result.exceptionOrNull()?.detail()
+            }
+        }
+    }
+
+    suspend fun download(read: suspend () -> T, request: suspend ((String) -> Unit) -> Unit) {
+        val revision = synchronized(this) {
+            if (progress != null) return
+            error = null
+            progress = ""
+            ++change
+        }
+        try {
+            val transfer = onboardingAttempt {
+                request { status ->
+                    synchronized(this) {
+                        if (change == revision) progress = status
+                    }
+                }
+            }
+            val checked = onboardingAttempt { read() }
+            synchronized(this) {
+                inventory = checked.getOrNull() ?: inventory
+                error = (transfer.exceptionOrNull() ?: checked.exceptionOrNull())?.detail()
+            }
+        } finally {
+            synchronized(this) {
+                change++
+                progress = null
+            }
+        }
+    }
+
+    private fun Throwable.detail() = message ?: javaClass.simpleName
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,23 +195,33 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     val continueModelDownloadAfterNotificationPermission =
         rememberModelDownloadNotificationPermissionGate()
-    var draft by remember { mutableStateOf<OnboardingDraft?>(null) }
+    val visit = rememberSaveable(firstRun) { java.util.UUID.randomUUID().toString() }
+    val memory = androidx.lifecycle.viewmodel.compose.viewModel<OnboardingDraftMemory>()
+    var draft by remember(visit) { mutableStateOf(memory.recall(visit)) }
+    var draftWasEdited by rememberSaveable(visit) { mutableStateOf(false) }
+    fun changeDraft(value: OnboardingDraft) {
+        memory.remember(visit, value)
+        draft = value
+        draftWasEdited = true
+    }
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
     var cloudMangaOcrReady by rememberSaveable { mutableStateOf(false) }
     var navigating by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showSkipConfirmation by rememberSaveable { mutableStateOf(false) }
     var checkedDownloadState by remember { mutableStateOf<MlKitDownloadState>(MlKitDownloadState.Checking) }
-    var mangaDownloadState by remember {
-        mutableStateOf<MangaOfflineDownloadState>(MangaOfflineDownloadState.Checking)
-    }
-    var recommendedModelsDownloadState by remember {
-        mutableStateOf<RecommendedModelsDownloadState>(
-            RecommendedModelsDownloadState.Checking
-        )
-    }
-    LaunchedEffect(firstRun) {
-        draft = viewModel.loadDraft(firstRun)
+    LaunchedEffect(visit) {
+        if (draft == null) {
+            if (draftWasEdited) {
+                // A process restart has discarded private draft data; restart at the corresponding step.
+                stepIndex = 0
+                cloudMangaOcrReady = false
+                draftWasEdited = false
+            }
+            val loaded = viewModel.loadDraft(firstRun)
+            memory.remember(visit, loaded)
+            draft = loaded
+        }
     }
 
     val currentDraft = draft
@@ -177,6 +236,12 @@ fun OnboardingScreen(
         viewModel.downloadMlKitLanguagePair(pair.first, pair.second)
     }
     val mlKitState by mlKitDownload.state.collectAsState()
+    val mangaDownloadState = remember(currentDraft.sourceLang, currentDraft.targetLang, currentDraft.translationMethod, currentDraft.usage) {
+        SetupModelTransfer<MangaOfflineModelReadiness>()
+    }
+    val recommendedModelsDownloadState = remember(currentDraft.sourceLang, currentDraft.targetLang, currentDraft.translationMethod, currentDraft.usage) {
+        SetupModelTransfer<RecommendedModelsReadiness>()
+    }
     val currentPair = currentDraft.sourceLang to currentDraft.targetLang
     val downloadState = if (mlKitState.pair == currentPair) {
         when (mlKitState.phase) {
@@ -226,70 +291,30 @@ fun OnboardingScreen(
         }.getOrElse { MlKitDownloadState.Error(it.message ?: it.javaClass.simpleName) }
     }
 
-    LaunchedEffect(
-        currentStep,
-        currentDraft.sourceLang,
-        currentDraft.targetLang,
-        currentDraft.translationMethod,
-    ) {
+    val includeSakura = localLlmSupported && OnboardingPolicy.usesSakuraMangaTranslation(currentDraft)
+    suspend fun readManga() = withContext(Dispatchers.IO) { viewModel.mangaOfflineModelReadiness(includeSakura) }
+    suspend fun readRecommended() = withContext(Dispatchers.IO) { viewModel.recommendedModelsReadiness(currentDraft) }
+
+    LaunchedEffect(currentStep, mangaDownloadState, recommendedModelsDownloadState) {
         when (currentStep) {
-            OnboardingStep.MANGA_OFFLINE_DOWNLOAD -> {
-                mangaDownloadState = MangaOfflineDownloadState.Ready(
-                    viewModel.mangaOfflineModelReadiness(
-                        includeSakura = localLlmSupported &&
-                            OnboardingPolicy.usesSakuraMangaTranslation(currentDraft)
-                    )
-                )
-            }
-            OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD ->
-                recommendedModelsDownloadState = RecommendedModelsDownloadState.Ready(
-                    viewModel.recommendedModelsReadiness(currentDraft)
-                )
+            OnboardingStep.MANGA_OFFLINE_DOWNLOAD -> mangaDownloadState.refresh(::readManga)
+            OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD -> recommendedModelsDownloadState.refresh(::readRecommended)
             else -> Unit
         }
     }
 
     fun downloadRecommendedModels() {
-        val readiness = viewModel.recommendedModelsReadiness(currentDraft)
-        recommendedModelsDownloadState =
-            RecommendedModelsDownloadState.Downloading(readiness, "")
         scope.launch {
-            onboardingAttempt {
-                viewModel.downloadMissingRecommendedModels(currentDraft) { status ->
-                    recommendedModelsDownloadState =
-                        RecommendedModelsDownloadState.Downloading(readiness, status)
-                }
-                viewModel.recommendedModelsReadiness(currentDraft)
-            }.onSuccess {
-                recommendedModelsDownloadState = RecommendedModelsDownloadState.Ready(it)
-            }.onFailure {
-                recommendedModelsDownloadState = RecommendedModelsDownloadState.Error(
-                    readiness = viewModel.recommendedModelsReadiness(currentDraft),
-                    detail = it.message ?: it.javaClass.simpleName,
-                )
+            recommendedModelsDownloadState.download(::readRecommended) { progress ->
+                viewModel.downloadMissingRecommendedModels(currentDraft) { progress(it) }
             }
         }
     }
 
     fun downloadMangaOfflineModels() {
-        val includeSakura = localLlmSupported &&
-            OnboardingPolicy.usesSakuraMangaTranslation(currentDraft)
-        val readiness = viewModel.mangaOfflineModelReadiness(includeSakura)
-        mangaDownloadState = MangaOfflineDownloadState.Downloading(readiness, "")
         scope.launch {
-            onboardingAttempt {
-                viewModel.downloadMissingMangaOfflineModels(includeSakura) { status ->
-                    mangaDownloadState =
-                        MangaOfflineDownloadState.Downloading(readiness, status)
-                }
-                viewModel.mangaOfflineModelReadiness(includeSakura)
-            }.onSuccess {
-                mangaDownloadState = MangaOfflineDownloadState.Ready(it)
-            }.onFailure {
-                mangaDownloadState = MangaOfflineDownloadState.Error(
-                    readiness = viewModel.mangaOfflineModelReadiness(includeSakura),
-                    detail = it.message ?: it.javaClass.simpleName,
-                )
+            mangaDownloadState.download(::readManga) { report ->
+                viewModel.downloadMissingMangaOfflineModels(includeSakura, report)
             }
         }
     }
@@ -349,7 +374,10 @@ fun OnboardingScreen(
             saving = true
             scope.launch {
                 onboardingAttempt { viewModel.save(currentDraft) }
-                    .onSuccess { onFinished() }
+                    .onSuccess {
+                        memory.finish(visit)
+                        onFinished()
+                    }
                     .onFailure { saving = false }
             }
         } else {
@@ -368,6 +396,7 @@ fun OnboardingScreen(
                     enabled = !saving,
                     onClick = {
                         showSkipConfirmation = false
+                        memory.finish(visit)
                         onSkipped()
                     },
                 ) {
@@ -412,54 +441,27 @@ fun OnboardingScreen(
                 .fillMaxSize()
                 .padding(contentPadding),
         ) {
-            val expanded = maxWidth >= 760.dp
-            if (expanded) {
+            val page: @Composable (Modifier) -> Unit = { modifier ->
+                OnboardingPageSurface(
+                    modifier = modifier, step = currentStep, draft = currentDraft,
+                    downloadState = downloadState, mangaDownloadState = mangaDownloadState,
+                    recommendedModelsDownloadState = recommendedModelsDownloadState,
+                    localLlmSupported = localLlmSupported, saving = saving || navigating,
+                    onDraftChange = ::changeDraft, onTestCloudConnection = viewModel::testCloudConnection,
+                    onDownload = ::startMlKitDownload, onStopMlKitDownload = ::stopWaitingForMlKitDownload,
+                    onDownloadRecommendedModels = ::requestRecommendedModelsDownload,
+                    onDownloadMangaModels = ::requestMangaOfflineModelsDownload, onNext = ::continueSetup,
+                )
+            }
+            if (maxWidth >= 760.dp) {
                 Row(Modifier.fillMaxSize()) {
-                    OnboardingProgressRail(
-                        current = stepIndex,
-                        total = steps.size,
-                        modifier = Modifier
-                            .width(280.dp)
-                            .fillMaxHeight(),
-                    )
-                    OnboardingPageSurface(
-                        modifier = Modifier.weight(1f),
-                        step = currentStep,
-                        draft = currentDraft,
-                        downloadState = downloadState,
-                        mangaDownloadState = mangaDownloadState,
-                        recommendedModelsDownloadState = recommendedModelsDownloadState,
-                        localLlmSupported = localLlmSupported,
-                        saving = saving || navigating,
-                        onDraftChange = { draft = it },
-                        onTestCloudConnection = viewModel::testCloudConnection,
-                        onDownload = ::startMlKitDownload,
-                        onStopMlKitDownload = ::stopWaitingForMlKitDownload,
-                        onDownloadRecommendedModels = ::requestRecommendedModelsDownload,
-                        onDownloadMangaModels = ::requestMangaOfflineModelsDownload,
-                        onNext = ::continueSetup,
-                    )
+                    OnboardingProgressRail(stepIndex, steps.size, Modifier.width(280.dp).fillMaxHeight())
+                    page(Modifier.weight(1f))
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     OnboardingProgressBar(stepIndex, steps.size)
-                    OnboardingPageSurface(
-                        modifier = Modifier.weight(1f),
-                        step = currentStep,
-                        draft = currentDraft,
-                        downloadState = downloadState,
-                        mangaDownloadState = mangaDownloadState,
-                        recommendedModelsDownloadState = recommendedModelsDownloadState,
-                        localLlmSupported = localLlmSupported,
-                        saving = saving || navigating,
-                        onDraftChange = { draft = it },
-                        onTestCloudConnection = viewModel::testCloudConnection,
-                        onDownload = ::startMlKitDownload,
-                        onStopMlKitDownload = ::stopWaitingForMlKitDownload,
-                        onDownloadRecommendedModels = ::requestRecommendedModelsDownload,
-                        onDownloadMangaModels = ::requestMangaOfflineModelsDownload,
-                        onNext = ::continueSetup,
-                    )
+                    page(Modifier.weight(1f))
                 }
             }
         }
@@ -563,7 +565,7 @@ private fun Modifier.persistentVerticalScrollbar(
 
     val barWidth = 6.dp.toPx().coerceAtMost(size.width)
     val rightInset = 2.dp.toPx()
-    val left = size.width - rightInset - barWidth
+    val left = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) rightInset else size.width - rightInset - barWidth
     val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
     drawRoundRect(
         color = trackColor,
@@ -584,8 +586,8 @@ private fun OnboardingPageSurface(
     step: OnboardingStep,
     draft: OnboardingDraft,
     downloadState: MlKitDownloadState,
-    mangaDownloadState: MangaOfflineDownloadState,
-    recommendedModelsDownloadState: RecommendedModelsDownloadState,
+    mangaDownloadState: SetupModelTransfer<MangaOfflineModelReadiness>,
+    recommendedModelsDownloadState: SetupModelTransfer<RecommendedModelsReadiness>,
     localLlmSupported: Boolean,
     saving: Boolean,
     onDraftChange: (OnboardingDraft) -> Unit,
@@ -726,362 +728,146 @@ private fun OnboardingPageSurface(
 
 @Composable
 private fun WelcomePage() {
-    Image(
-        painter = painterResource(R.drawable.brand_logo),
-        contentDescription = stringResource(R.string.app_name),
-        modifier = Modifier.size(80.dp),
-    )
-    Text(
-        text = stringResource(R.string.onboarding_welcome_title),
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Bold,
-    )
-    Text(
-        text = stringResource(R.string.onboarding_welcome_body),
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.onboarding_open_source_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Text(
-                text = stringResource(R.string.onboarding_open_source_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Text(
-                text = stringResource(R.string.onboarding_open_source_service_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-            )
+    val palette = MaterialTheme.colorScheme
+    Image(painterResource(R.drawable.brand_logo), stringResource(R.string.app_name), Modifier.size(80.dp))
+    Text(stringResource(R.string.onboarding_welcome_title), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+    Text(stringResource(R.string.onboarding_welcome_body), color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.28f)), color = palette.primaryContainer.copy(alpha = 0.55f)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.onboarding_open_source_title), color = palette.onPrimaryContainer,
+                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.onboarding_open_source_body), color = palette.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.onboarding_open_source_service_note), color = palette.onPrimaryContainer.copy(alpha = 0.82f),
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
-private fun SourceLanguagePage(
-    draft: OnboardingDraft,
-    onDraftChange: (OnboardingDraft) -> Unit,
-) {
-    PageHeading(
-        icon = Icons.Default.Language,
-        title = stringResource(R.string.onboarding_source_title),
-        body = stringResource(R.string.onboarding_source_body),
-    )
-    LanguagePicker(
-        label = stringResource(R.string.onboarding_source_label),
-        currentCode = draft.sourceLang,
-        allowAuto = false,
-        disabledLanguageCodes = setOf(draft.targetLang),
-        disabledStatusLabel = stringResource(R.string.lang_picker_already_target),
-        onSelect = { onDraftChange(draft.copy(sourceLang = it)) },
-    )
-}
-
-@Composable
-private fun TargetLanguagePage(
-    draft: OnboardingDraft,
-    onDraftChange: (OnboardingDraft) -> Unit,
-) {
-    PageHeading(
-        icon = Icons.Default.Language,
-        title = stringResource(R.string.onboarding_target_title),
-        body = stringResource(R.string.onboarding_target_body),
-    )
-    LanguagePicker(
-        label = stringResource(R.string.onboarding_target_label),
-        currentCode = draft.targetLang,
-        allowAuto = false,
-        disabledLanguageCodes = setOf(draft.sourceLang),
-        disabledStatusLabel = stringResource(R.string.lang_picker_already_source),
-        onSelect = { onDraftChange(draft.copy(targetLang = it)) },
-    )
-    if (draft.sourceLang == draft.targetLang) {
-        Text(
-            stringResource(R.string.onboarding_language_same_error),
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-        )
+private fun SourceLanguagePage(draft: OnboardingDraft, onDraftChange: (OnboardingDraft) -> Unit) {
+    PageHeading(Icons.Default.Language, stringResource(R.string.onboarding_source_title), stringResource(R.string.onboarding_source_body))
+    SetupLanguage(R.string.onboarding_source_label, draft.sourceLang, draft.targetLang, R.string.lang_picker_already_target) {
+        onDraftChange(draft.copy(sourceLang = it))
     }
 }
 
 @Composable
-private fun DisplayModePage(
-    draft: OnboardingDraft,
-    onDraftChange: (OnboardingDraft) -> Unit,
-) {
-    PageHeading(
-        icon = Icons.Default.ViewInAr,
-        title = stringResource(R.string.onboarding_display_title),
-        body = stringResource(R.string.onboarding_display_body),
-    )
-    ChoiceCard(
-        selected = draft.displayMode == OnboardingDisplayMode.ADAPTIVE_OVERLAY,
-        title = stringResource(R.string.onboarding_display_adaptive),
-        description = stringResource(R.string.onboarding_display_adaptive_desc),
-        onClick = {
-            onDraftChange(draft.copy(displayMode = OnboardingDisplayMode.ADAPTIVE_OVERLAY))
-        },
-    )
-    ChoiceCard(
-        selected = draft.displayMode == OnboardingDisplayMode.BELOW_SOURCE,
-        title = stringResource(R.string.onboarding_display_below),
-        description = stringResource(R.string.onboarding_display_below_desc),
-        onClick = {
-            onDraftChange(draft.copy(displayMode = OnboardingDisplayMode.BELOW_SOURCE))
-        },
-    )
-    ChoiceCard(
-        selected = draft.displayMode == OnboardingDisplayMode.FLOATING_WINDOW,
-        title = stringResource(R.string.onboarding_display_floating),
-        description = stringResource(R.string.onboarding_display_floating_desc),
-        onClick = {
-            onDraftChange(draft.copy(displayMode = OnboardingDisplayMode.FLOATING_WINDOW))
-        },
-    )
+private fun TargetLanguagePage(draft: OnboardingDraft, onDraftChange: (OnboardingDraft) -> Unit) {
+    PageHeading(Icons.Default.Language, stringResource(R.string.onboarding_target_title), stringResource(R.string.onboarding_target_body))
+    SetupLanguage(R.string.onboarding_target_label, draft.targetLang, draft.sourceLang, R.string.lang_picker_already_source) {
+        onDraftChange(draft.copy(targetLang = it))
+    }
+    if (draft.sourceLang == draft.targetLang) SetupError(stringResource(R.string.onboarding_language_same_error))
 }
 
 @Composable
-private fun UsagePage(
-    draft: OnboardingDraft,
-    onDraftChange: (OnboardingDraft) -> Unit,
-) {
-    PageHeading(
-        icon = Icons.AutoMirrored.Filled.MenuBook,
-        title = stringResource(R.string.onboarding_usage_title),
-        body = stringResource(R.string.onboarding_usage_body),
-    )
-    ChoiceCard(
-        selected = draft.usage == OnboardingUsage.DAILY,
-        title = stringResource(R.string.onboarding_usage_daily),
-        description = stringResource(R.string.onboarding_usage_daily_desc),
-        onClick = { onDraftChange(draft.copy(usage = OnboardingUsage.DAILY)) },
-    )
-    ChoiceCard(
-        selected = draft.usage == OnboardingUsage.MANGA,
-        title = stringResource(R.string.onboarding_usage_manga),
-        description = stringResource(R.string.onboarding_usage_manga_desc),
-        onClick = { onDraftChange(draft.copy(usage = OnboardingUsage.MANGA)) },
-    )
+private fun SetupLanguage(label: Int, value: String, opposite: String, unavailable: Int, choose: (String) -> Unit) {
+    LanguagePicker(label = stringResource(label), currentCode = value, allowAuto = false, disabledLanguageCodes = setOf(opposite),
+        disabledStatusLabel = stringResource(unavailable), onSelect = choose)
 }
 
-@Composable
-private fun MangaDirectionPage(
-    draft: OnboardingDraft,
-    onDraftChange: (OnboardingDraft) -> Unit,
-) {
-    PageHeading(
-        icon = Icons.AutoMirrored.Filled.MenuBook,
-        title = stringResource(R.string.onboarding_manga_direction_title),
-        body = stringResource(R.string.onboarding_manga_direction_body),
-    )
-    ChoiceCard(
-        selected = draft.mangaDirection ==
-            OnboardingMangaDirection.FOLLOW_RECOGNITION,
-        title = stringResource(R.string.onboarding_direction_auto),
-        description = stringResource(R.string.onboarding_direction_auto_desc),
-        onClick = {
-            onDraftChange(
-                draft.copy(
-                    mangaDirection = OnboardingMangaDirection.FOLLOW_RECOGNITION
-                )
-            )
-        },
-    )
-    ChoiceCard(
-        selected = draft.mangaDirection ==
-            OnboardingMangaDirection.HORIZONTAL_LEFT_TO_RIGHT,
-        title = stringResource(R.string.onboarding_direction_horizontal),
-        description = stringResource(R.string.onboarding_direction_horizontal_desc),
-        onClick = {
-            onDraftChange(
-                draft.copy(
-                    mangaDirection =
-                        OnboardingMangaDirection.HORIZONTAL_LEFT_TO_RIGHT
-                )
-            )
-        },
-    )
-    ChoiceCard(
-        selected = draft.mangaDirection ==
-            OnboardingMangaDirection.VERTICAL_RIGHT_TO_LEFT,
-        title = stringResource(R.string.onboarding_direction_vertical),
-        description = stringResource(R.string.onboarding_direction_vertical_desc),
-        onClick = {
-            onDraftChange(
-                draft.copy(
-                    mangaDirection = OnboardingMangaDirection.VERTICAL_RIGHT_TO_LEFT
-                )
-            )
-        },
-    )
-}
+private data class SetupChoice<E>(val value: E, val title: Int, val detail: Int)
+
+private val displayChoices = listOf(
+    SetupChoice(OnboardingDisplayMode.ADAPTIVE_OVERLAY, R.string.onboarding_display_adaptive, R.string.onboarding_display_adaptive_desc),
+    SetupChoice(OnboardingDisplayMode.BELOW_SOURCE, R.string.onboarding_display_below, R.string.onboarding_display_below_desc),
+    SetupChoice(OnboardingDisplayMode.FLOATING_WINDOW, R.string.onboarding_display_floating, R.string.onboarding_display_floating_desc),
+)
+private val usageChoices = listOf(
+    SetupChoice(OnboardingUsage.DAILY, R.string.onboarding_usage_daily, R.string.onboarding_usage_daily_desc),
+    SetupChoice(OnboardingUsage.MANGA, R.string.onboarding_usage_manga, R.string.onboarding_usage_manga_desc),
+)
+private val readingChoices = listOf(
+    SetupChoice(OnboardingMangaDirection.FOLLOW_RECOGNITION, R.string.onboarding_direction_auto, R.string.onboarding_direction_auto_desc),
+    SetupChoice(OnboardingMangaDirection.HORIZONTAL_LEFT_TO_RIGHT, R.string.onboarding_direction_horizontal, R.string.onboarding_direction_horizontal_desc),
+    SetupChoice(OnboardingMangaDirection.VERTICAL_RIGHT_TO_LEFT, R.string.onboarding_direction_vertical, R.string.onboarding_direction_vertical_desc),
+)
+private val voiceChoices = listOf(
+    SetupChoice(OnboardingTtsChoice.DISABLED, R.string.onboarding_tts_disabled, R.string.onboarding_tts_disabled_desc),
+    SetupChoice(OnboardingTtsChoice.SYSTEM, R.string.onboarding_tts_system, R.string.onboarding_tts_system_desc),
+    SetupChoice(OnboardingTtsChoice.GENERIC_HTTP, R.string.onboarding_tts_http, R.string.onboarding_tts_http_desc),
+    SetupChoice(OnboardingTtsChoice.VOLCENGINE, R.string.onboarding_tts_volcengine, R.string.onboarding_tts_online_desc),
+    SetupChoice(OnboardingTtsChoice.MINIMAX, R.string.onboarding_tts_minimax, R.string.onboarding_tts_online_desc),
+    SetupChoice(OnboardingTtsChoice.MIMO, R.string.onboarding_tts_mimo, R.string.onboarding_tts_online_desc),
+)
 
 @Composable
-private fun TranslationMethodPage(
-    draft: OnboardingDraft,
-    localLlmSupported: Boolean,
-    onDraftChange: (OnboardingDraft) -> Unit,
-) {
-    PageHeading(
-        icon = Icons.Default.PhoneAndroid,
-        title = stringResource(R.string.onboarding_method_title),
-        body = stringResource(R.string.onboarding_method_body),
-    )
-    ChoiceCard(
-        selected = draft.translationMethod == OnboardingTranslationMethod.OFFLINE,
-        title = stringResource(R.string.onboarding_method_offline),
-        description = stringResource(
-            if (
-                !localLlmSupported && draft.usage == OnboardingUsage.MANGA
-            ) {
-                R.string.onboarding_method_offline_mlkit_fallback_desc
-            } else if (
-                draft.usage == OnboardingUsage.MANGA &&
-                    OnboardingPolicy.isSakuraPairSupported(draft.sourceLang, draft.targetLang)
-            ) {
-                R.string.onboarding_method_offline_manga_desc
-            } else if (draft.usage == OnboardingUsage.MANGA) {
-                R.string.onboarding_method_offline_manga_multilingual_desc
-            } else {
-                R.string.onboarding_method_offline_desc
-            }
-        ),
-        onClick = {
-            onDraftChange(
-                draft.copy(translationMethod = OnboardingTranslationMethod.OFFLINE)
-            )
-        },
-    )
-    ChoiceCard(
-        selected = draft.translationMethod == OnboardingTranslationMethod.CLOUD_LLM,
-        title = stringResource(R.string.onboarding_method_cloud),
-        description = stringResource(R.string.onboarding_method_cloud_desc),
-        onClick = {
-            onDraftChange(
-                draft.copy(translationMethod = OnboardingTranslationMethod.CLOUD_LLM)
-            )
-        },
-    )
-    if (
-        draft.translationMethod == OnboardingTranslationMethod.OFFLINE &&
-        !OnboardingPolicy.canUseOfflineTranslation(draft, localLlmSupported)
-    ) {
-        Text(
-            stringResource(
-                R.string.onboarding_offline_pair_unsupported
-            ),
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-        )
+private fun <E> SetupChoices(choices: List<SetupChoice<E>>, current: E, select: (E) -> Unit) {
+    for (choice in choices) {
+        ChoiceCard(choice.value == current, stringResource(choice.title), stringResource(choice.detail)) { select(choice.value) }
     }
 }
 
 @Composable
-private fun RecommendedModelsDownloadPage(
-    state: RecommendedModelsDownloadState,
-    onDownload: () -> Unit,
-) {
-    PageHeading(
-        icon = Icons.Default.Download,
-        title = stringResource(R.string.onboarding_recommended_models_title),
-        body = stringResource(R.string.onboarding_recommended_models_body),
-    )
-    when (state) {
-        RecommendedModelsDownloadState.Checking -> StatusRow(
-            loading = true,
-            text = stringResource(R.string.onboarding_recommended_models_checking),
-        )
-        else -> {
-            val readiness = when (state) {
-                is RecommendedModelsDownloadState.Ready -> state.readiness
-                is RecommendedModelsDownloadState.Downloading -> state.readiness
-                is RecommendedModelsDownloadState.Error -> state.readiness
-                RecommendedModelsDownloadState.Checking -> return
-            }
-            readiness.paddleVersion?.let { version ->
-                ModelRecommendationRow(
-                    title = stringResource(version.displayNameRes),
-                    detail = stringResource(R.string.onboarding_recommended_models_ocr_desc),
-                    ready = readiness.paddleReady,
-                )
-            }
-            if (readiness.includeHyMt2) {
-                ModelRecommendationRow(
-                    title = "Hy-MT2",
-                    detail = stringResource(
-                        if (readiness.hyMt2Supported) {
-                            R.string.onboarding_recommended_models_translation_desc
-                        } else {
-                            R.string.err_llm_device_unsupported
-                        }
-                    ),
-                    ready = readiness.hyMt2Ready,
-                )
-            }
-            when (state) {
-                is RecommendedModelsDownloadState.Downloading -> StatusRow(
-                    loading = true,
-                    text = state.status.ifBlank {
-                        stringResource(R.string.onboarding_recommended_models_downloading)
-                    },
-                )
-                is RecommendedModelsDownloadState.Error -> Text(
-                    stringResource(R.string.onboarding_recommended_models_error, state.detail),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                is RecommendedModelsDownloadState.Ready -> if (readiness.allReady) {
-                    StatusRow(
-                        loading = false,
-                        text = stringResource(R.string.onboarding_recommended_models_ready),
-                    )
-                }
-                RecommendedModelsDownloadState.Checking -> Unit
-            }
-            if (!readiness.hyMt2Supported) {
-                Text(
-                    stringResource(R.string.onboarding_local_llm_fallback_mlkit),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (readiness.hasDownloadableModels) {
-                OutlinedButton(
-                    onClick = onDownload,
-                    enabled = state !is RecommendedModelsDownloadState.Downloading,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null)
-                    Text(
-                        stringResource(R.string.onboarding_recommended_models_download),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-                Text(
-                    stringResource(R.string.onboarding_recommended_models_optional),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+private fun DisplayModePage(draft: OnboardingDraft, onDraftChange: (OnboardingDraft) -> Unit) {
+    PageHeading(Icons.Default.ViewInAr, stringResource(R.string.onboarding_display_title), stringResource(R.string.onboarding_display_body))
+    SetupChoices(displayChoices, draft.displayMode) { onDraftChange(draft.copy(displayMode = it)) }
+}
+
+@Composable
+private fun UsagePage(draft: OnboardingDraft, onDraftChange: (OnboardingDraft) -> Unit) {
+    PageHeading(Icons.AutoMirrored.Filled.MenuBook, stringResource(R.string.onboarding_usage_title), stringResource(R.string.onboarding_usage_body))
+    SetupChoices(usageChoices, draft.usage) { onDraftChange(draft.copy(usage = it)) }
+}
+
+@Composable
+private fun MangaDirectionPage(draft: OnboardingDraft, onDraftChange: (OnboardingDraft) -> Unit) {
+    PageHeading(Icons.AutoMirrored.Filled.MenuBook, stringResource(R.string.onboarding_manga_direction_title),
+        stringResource(R.string.onboarding_manga_direction_body))
+    SetupChoices(readingChoices, draft.mangaDirection) { onDraftChange(draft.copy(mangaDirection = it)) }
+}
+
+@Composable
+private fun TranslationMethodPage(draft: OnboardingDraft, localLlmSupported: Boolean, onDraftChange: (OnboardingDraft) -> Unit) {
+    PageHeading(Icons.Default.PhoneAndroid, stringResource(R.string.onboarding_method_title), stringResource(R.string.onboarding_method_body))
+    val offlineDetail = when {
+        draft.usage != OnboardingUsage.MANGA -> R.string.onboarding_method_offline_desc
+        !localLlmSupported -> R.string.onboarding_method_offline_mlkit_fallback_desc
+        OnboardingPolicy.isSakuraPairSupported(draft.sourceLang, draft.targetLang) -> R.string.onboarding_method_offline_manga_desc
+        else -> R.string.onboarding_method_offline_manga_multilingual_desc
+    }
+    val offline = draft.translationMethod == OnboardingTranslationMethod.OFFLINE
+    ChoiceCard(offline, stringResource(R.string.onboarding_method_offline), stringResource(offlineDetail)) {
+        onDraftChange(draft.copy(translationMethod = OnboardingTranslationMethod.OFFLINE))
+    }
+    ChoiceCard(!offline, stringResource(R.string.onboarding_method_cloud), stringResource(R.string.onboarding_method_cloud_desc)) {
+        onDraftChange(draft.copy(translationMethod = OnboardingTranslationMethod.CLOUD_LLM))
+    }
+    if (offline && !OnboardingPolicy.canUseOfflineTranslation(draft, localLlmSupported)) {
+        SetupError(stringResource(R.string.onboarding_offline_pair_unsupported))
+    }
+}
+
+@Composable
+private fun RecommendedModelsDownloadPage(state: SetupModelTransfer<RecommendedModelsReadiness>, onDownload: () -> Unit) {
+    PageHeading(Icons.Default.Download, stringResource(R.string.onboarding_recommended_models_title),
+        stringResource(R.string.onboarding_recommended_models_body))
+    val readiness = state.inventory
+    if (readiness != null) {
+        readiness.paddleVersion?.let { model ->
+            ModelRecommendationRow(stringResource(model.displayNameRes),
+                stringResource(R.string.onboarding_recommended_models_ocr_desc), readiness.paddleReady)
+        }
+        if (readiness.includeHyMt2) {
+            val description = if (readiness.hyMt2Supported) R.string.onboarding_recommended_models_translation_desc
+                else R.string.err_llm_device_unsupported
+            ModelRecommendationRow("Hy-MT2", stringResource(description), readiness.hyMt2Ready)
         }
     }
+    DownloadStatus(
+        state = state,
+        ready = readiness?.allReady == true,
+        downloadable = readiness?.hasDownloadableModels == true,
+        unsupported = readiness?.hyMt2Supported == false,
+        checkingText = R.string.onboarding_recommended_models_checking,
+        progressText = R.string.onboarding_recommended_models_downloading,
+        errorText = R.string.onboarding_recommended_models_error,
+        readyText = R.string.onboarding_recommended_models_ready,
+        buttonText = R.string.onboarding_recommended_models_download,
+        detailsText = R.string.onboarding_recommended_models_optional,
+        start = onDownload,
+    )
 }
 
 @Composable
@@ -1142,113 +928,64 @@ private fun MlKitDownloadPage(
 
 @Composable
 private fun MangaOfflineDownloadPage(
-    state: MangaOfflineDownloadState,
-    includeSakura: Boolean,
-    onDownload: () -> Unit,
+    state: SetupModelTransfer<MangaOfflineModelReadiness>, includeSakura: Boolean, onDownload: () -> Unit,
 ) {
-    PageHeading(
-        icon = Icons.Default.Download,
-        title = stringResource(
-            if (includeSakura) {
-                R.string.onboarding_manga_offline_title
-            } else {
-                R.string.onboarding_manga_ocr_title
-            }
-        ),
-        body = stringResource(
-            if (includeSakura) {
-                R.string.onboarding_manga_offline_body
-            } else {
-                R.string.onboarding_manga_ocr_body
-            }
-        ),
-    )
-    when (state) {
-        MangaOfflineDownloadState.Checking -> StatusRow(
-            loading = true,
-            text = stringResource(R.string.onboarding_manga_offline_checking),
-        )
-        else -> {
-            val readiness = when (state) {
-                is MangaOfflineDownloadState.Ready -> state.readiness
-                is MangaOfflineDownloadState.Downloading -> state.readiness
-                is MangaOfflineDownloadState.Error -> state.readiness
-                MangaOfflineDownloadState.Checking -> return
-            }
-            ModelRecommendationRow(
-                title = stringResource(R.string.onboarding_manga_offline_ocr),
-                detail = stringResource(R.string.onboarding_manga_offline_ocr_desc),
-                ready = readiness.ocrReady,
-            )
-            if (includeSakura) {
-                ModelRecommendationRow(
-                    title = stringResource(R.string.onboarding_manga_offline_sakura),
-                    detail = stringResource(
-                        if (readiness.sakuraSupported) {
-                            R.string.onboarding_manga_offline_sakura_desc
-                        } else {
-                            R.string.err_llm_device_unsupported
-                        }
-                    ),
-                    ready = readiness.sakuraReady,
-                )
-            }
-            when (state) {
-                is MangaOfflineDownloadState.Downloading -> StatusRow(
-                    loading = true,
-                    text = state.status.ifBlank {
-                        stringResource(R.string.onboarding_manga_offline_downloading)
-                    },
-                )
-                is MangaOfflineDownloadState.Error -> Text(
-                    stringResource(
-                        R.string.onboarding_manga_offline_error,
-                        state.detail,
-                    ),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                is MangaOfflineDownloadState.Ready -> if (readiness.allReady) {
-                    StatusRow(
-                        loading = false,
-                        text = stringResource(
-                            if (includeSakura) {
-                                R.string.onboarding_manga_offline_ready
-                            } else {
-                                R.string.onboarding_manga_ocr_ready
-                            }
-                        ),
-                    )
-                }
-                MangaOfflineDownloadState.Checking -> Unit
-            }
-            if (!readiness.sakuraSupported) {
-                Text(
-                    stringResource(R.string.onboarding_local_llm_fallback_mlkit),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (readiness.hasDownloadableModels) {
-                OutlinedButton(
-                    onClick = onDownload,
-                    enabled = state !is MangaOfflineDownloadState.Downloading,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null)
-                    Text(
-                        stringResource(R.string.onboarding_manga_offline_download),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-                Text(
-                    stringResource(R.string.onboarding_manga_offline_optional),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+    val heading = if (includeSakura) R.string.onboarding_manga_offline_title else R.string.onboarding_manga_ocr_title
+    val body = if (includeSakura) R.string.onboarding_manga_offline_body else R.string.onboarding_manga_ocr_body
+    PageHeading(Icons.Default.Download, stringResource(heading), stringResource(body))
+    val readiness = state.inventory
+    if (readiness != null) {
+        ModelRecommendationRow(stringResource(R.string.onboarding_manga_offline_ocr),
+            stringResource(R.string.onboarding_manga_offline_ocr_desc), ready = readiness.ocrReady)
+        if (includeSakura) {
+            val description = if (readiness.sakuraSupported) R.string.onboarding_manga_offline_sakura_desc
+                else R.string.err_llm_device_unsupported
+            ModelRecommendationRow(stringResource(R.string.onboarding_manga_offline_sakura),
+                stringResource(description), ready = readiness.sakuraReady)
         }
     }
+    DownloadStatus(
+        state = state,
+        ready = readiness?.allReady == true,
+        downloadable = readiness?.hasDownloadableModels == true,
+        unsupported = readiness?.sakuraSupported == false,
+        checkingText = R.string.onboarding_manga_offline_checking,
+        progressText = R.string.onboarding_manga_offline_downloading,
+        errorText = R.string.onboarding_manga_offline_error,
+        readyText = if (includeSakura) R.string.onboarding_manga_offline_ready else R.string.onboarding_manga_ocr_ready,
+        buttonText = R.string.onboarding_manga_offline_download,
+        detailsText = R.string.onboarding_manga_offline_optional,
+        start = onDownload,
+    )
+}
+
+@Composable
+private fun DownloadStatus(
+    state: SetupModelTransfer<*>, ready: Boolean, downloadable: Boolean, unsupported: Boolean,
+    checkingText: Int, progressText: Int, errorText: Int, readyText: Int, buttonText: Int, detailsText: Int,
+    start: () -> Unit,
+) {
+    val progress = state.progress
+    val failure = state.error
+    when {
+        progress != null -> StatusRow(true, progress.ifBlank { stringResource(progressText) })
+        failure != null -> SetupError(stringResource(errorText, failure))
+        state.inventory == null -> StatusRow(true, stringResource(checkingText))
+        ready -> StatusRow(false, stringResource(readyText))
+    }
+    if (unsupported) SetupError(stringResource(R.string.onboarding_local_llm_fallback_mlkit))
+    if (downloadable || (failure != null && state.inventory == null)) {
+        OutlinedButton(onClick = start, modifier = Modifier.fillMaxWidth(), enabled = progress == null) {
+            Icon(Icons.Default.Download, null)
+            Text(stringResource(buttonText), Modifier.padding(start = 8.dp))
+        }
+        Text(stringResource(detailsText), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SetupError(message: String) {
+    Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -1367,249 +1104,89 @@ private fun cloudProviderLabel(provider: CloudProvider): String = when (provider
 }
 
 @Composable
-private fun TtsPage(
-    draft: OnboardingDraft,
-    onDraftChange: (OnboardingDraft) -> Unit,
-) {
-    PageHeading(
-        icon = Icons.Default.RecordVoiceOver,
-        title = stringResource(R.string.onboarding_tts_title),
-        body = stringResource(R.string.onboarding_tts_body),
-    )
-    OnboardingTtsChoice.entries.forEach { choice ->
-        val titleRes = when (choice) {
-            OnboardingTtsChoice.DISABLED -> R.string.onboarding_tts_disabled
-            OnboardingTtsChoice.SYSTEM -> R.string.onboarding_tts_system
-            OnboardingTtsChoice.GENERIC_HTTP -> R.string.onboarding_tts_http
-            OnboardingTtsChoice.VOLCENGINE -> R.string.onboarding_tts_volcengine
-            OnboardingTtsChoice.MINIMAX -> R.string.onboarding_tts_minimax
-            OnboardingTtsChoice.MIMO -> R.string.onboarding_tts_mimo
-        }
-        val descriptionRes = when (choice) {
-            OnboardingTtsChoice.DISABLED -> R.string.onboarding_tts_disabled_desc
-            OnboardingTtsChoice.SYSTEM -> R.string.onboarding_tts_system_desc
-            OnboardingTtsChoice.GENERIC_HTTP -> R.string.onboarding_tts_http_desc
-            OnboardingTtsChoice.VOLCENGINE -> R.string.onboarding_tts_online_desc
-            OnboardingTtsChoice.MINIMAX -> R.string.onboarding_tts_online_desc
-            OnboardingTtsChoice.MIMO -> R.string.onboarding_tts_online_desc
-        }
-        ChoiceCard(
-            selected = draft.ttsChoice == choice,
-            title = stringResource(titleRes),
-            description = stringResource(descriptionRes),
-            onClick = { onDraftChange(draft.copy(ttsChoice = choice)) },
-        )
-    }
+private fun TtsPage(draft: OnboardingDraft, onDraftChange: (OnboardingDraft) -> Unit) {
+    PageHeading(Icons.Default.RecordVoiceOver, stringResource(R.string.onboarding_tts_title), stringResource(R.string.onboarding_tts_body))
+    SetupChoices(voiceChoices, draft.ttsChoice) { onDraftChange(draft.copy(ttsChoice = it)) }
 }
 
 @Composable
-private fun SummaryPage(
-    draft: OnboardingDraft,
-    localLlmSupported: Boolean,
-) {
+private fun SummaryPage(draft: OnboardingDraft, localLlmSupported: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    PageHeading(
-        icon = Icons.Default.CheckCircle,
-        title = stringResource(R.string.onboarding_summary_title),
-        body = stringResource(R.string.onboarding_summary_body),
-    )
-    SummaryRow(
-        stringResource(R.string.onboarding_summary_languages),
-        "${Languages.nameOf(context, draft.sourceLang)} → " +
-            Languages.nameOf(context, draft.targetLang),
-    )
-    SummaryRow(
-        stringResource(R.string.onboarding_summary_usage),
-        stringResource(
-            if (draft.usage == OnboardingUsage.MANGA) {
-                R.string.onboarding_usage_manga
-            } else {
-                R.string.onboarding_usage_daily
-            }
-        ),
-    )
-    SummaryRow(
-        stringResource(R.string.onboarding_summary_display),
-        stringResource(
-            if (draft.usage == OnboardingUsage.MANGA) {
-                R.string.onboarding_display_adaptive
-            } else {
-                when (draft.displayMode) {
-                    OnboardingDisplayMode.ADAPTIVE_OVERLAY ->
-                        R.string.onboarding_display_adaptive
-                    OnboardingDisplayMode.BELOW_SOURCE ->
-                        R.string.onboarding_display_below
-                    OnboardingDisplayMode.FLOATING_WINDOW ->
-                        R.string.onboarding_display_floating
-                }
-            }
-        ),
-    )
-    SummaryRow(
-        stringResource(R.string.onboarding_summary_translation),
-        if (draft.translationMethod == OnboardingTranslationMethod.OFFLINE) {
-            stringResource(
-                if (draft.usage != OnboardingUsage.MANGA || !localLlmSupported) {
-                    R.string.onboarding_summary_mlkit_offline
-                } else if (OnboardingPolicy.usesSakuraMangaTranslation(draft)) {
-                    R.string.onboarding_summary_manga_offline
-                } else if (draft.usage == OnboardingUsage.MANGA) {
-                    R.string.onboarding_summary_manga_multilingual_offline
-                } else {
-                    R.string.onboarding_method_offline
-                }
-            )
-        } else {
-            cloudProviderLabel(draft.cloudProvider)
-        },
-    )
-    SummaryRow(
-        stringResource(R.string.onboarding_summary_tts),
-        stringResource(
-            when (draft.ttsChoice) {
-                OnboardingTtsChoice.DISABLED -> R.string.onboarding_tts_disabled
-                OnboardingTtsChoice.SYSTEM -> R.string.onboarding_tts_system
-                OnboardingTtsChoice.GENERIC_HTTP -> R.string.onboarding_tts_http
-                OnboardingTtsChoice.VOLCENGINE -> R.string.onboarding_tts_volcengine
-                OnboardingTtsChoice.MINIMAX -> R.string.onboarding_tts_minimax
-                OnboardingTtsChoice.MIMO -> R.string.onboarding_tts_mimo
-            }
-        ),
-    )
-    if (draft.usage == OnboardingUsage.MANGA) {
-        Text(
-            stringResource(R.string.onboarding_summary_manga_defaults),
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+    val manga = draft.usage == OnboardingUsage.MANGA
+    PageHeading(Icons.Default.CheckCircle, stringResource(R.string.onboarding_summary_title), stringResource(R.string.onboarding_summary_body))
+    val source = Languages.nameOf(context, draft.sourceLang)
+    val target = Languages.nameOf(context, draft.targetLang)
+    SummaryRow(stringResource(R.string.onboarding_summary_languages), "$source → $target")
+    SummaryRow(stringResource(R.string.onboarding_summary_usage), stringResource(usageChoices.first { it.value == draft.usage }.title))
+    val mode = if (manga) OnboardingDisplayMode.ADAPTIVE_OVERLAY else draft.displayMode
+    SummaryRow(stringResource(R.string.onboarding_summary_display), stringResource(displayChoices.first { it.value == mode }.title))
+    val translation = when {
+        draft.translationMethod == OnboardingTranslationMethod.CLOUD_LLM -> cloudProviderLabel(draft.cloudProvider)
+        !manga || !localLlmSupported -> stringResource(R.string.onboarding_summary_mlkit_offline)
+        OnboardingPolicy.usesSakuraMangaTranslation(draft) -> stringResource(R.string.onboarding_summary_manga_offline)
+        else -> stringResource(R.string.onboarding_summary_manga_multilingual_offline)
     }
+    SummaryRow(stringResource(R.string.onboarding_summary_translation), translation)
+    SummaryRow(stringResource(R.string.onboarding_summary_tts), stringResource(voiceChoices.first { it.value == draft.ttsChoice }.title))
+    if (manga) Text(stringResource(R.string.onboarding_summary_manga_defaults),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
 }
 
 @Composable
-private fun ModelRecommendationRow(
-    title: String,
-    detail: String,
-    ready: Boolean,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                if (ready) Icons.Default.CheckCircle else Icons.Default.Download,
-                contentDescription = null,
-                tint = if (ready) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(title, fontWeight = FontWeight.SemiBold)
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    stringResource(
-                        if (ready) {
-                            R.string.onboarding_model_ready
-                        } else {
-                            R.string.onboarding_model_not_downloaded
-                        }
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (ready) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-        }
-    }
+private fun ModelRecommendationRow(title: String, detail: String, ready: Boolean) {
+    val palette = MaterialTheme.colorScheme
+    val tint = if (ready) palette.primary else palette.onSurfaceVariant
+    SetupCard(title, detail, icon = {
+        Icon(if (ready) Icons.Default.CheckCircle else Icons.Default.Download, null, tint = tint)
+    }, footer = {
+        val status = if (ready) R.string.onboarding_model_ready else R.string.onboarding_model_not_downloaded
+        Text(stringResource(status), style = MaterialTheme.typography.labelMedium, color = tint)
+    })
 }
 
 @Composable
 private fun PageHeading(icon: ImageVector, title: String, body: String) {
-    Icon(
-        icon,
-        contentDescription = null,
-        modifier = Modifier.size(38.dp),
-        tint = MaterialTheme.colorScheme.primary,
-    )
-    Text(
-        title,
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Bold,
-    )
-    Text(
-        body,
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val type = MaterialTheme.typography
+    val colors = MaterialTheme.colorScheme
+    Icon(icon, contentDescription = null, modifier = Modifier.size(38.dp), tint = colors.primary)
+    Text(title, style = type.headlineSmall, fontWeight = FontWeight.Bold)
+    Text(body, style = type.bodyLarge, color = colors.onSurfaceVariant)
+}
+
+@Composable
+private fun ChoiceCard(selected: Boolean, title: String, description: String, onClick: () -> Unit) {
+    SetupCard(
+        title = title,
+        body = description,
+        modifier = Modifier.selectable(selected, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick),
+        selected = selected,
+        icon = { if (selected) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary) },
     )
 }
 
 @Composable
-private fun ChoiceCard(
-    selected: Boolean,
+private fun SetupCard(
     title: String,
-    description: String,
-    onClick: () -> Unit,
+    body: String,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    icon: @Composable () -> Unit,
+    footer: @Composable () -> Unit = {},
 ) {
+    val palette = MaterialTheme.colorScheme
+    val border = if (selected) BorderStroke(2.dp, palette.primary) else BorderStroke(1.dp, palette.outlineVariant)
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        border = if (selected) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
-        ),
+        border = border,
+        colors = CardDefaults.cardColors(containerColor = if (selected) palette.primaryContainer else palette.surface),
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                if (selected) {
-                    Icon(
-                        Icons.Default.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon() }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, fontWeight = FontWeight.SemiBold)
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+                footer()
             }
         }
     }
@@ -1693,7 +1270,7 @@ private fun canContinue(
     step: OnboardingStep,
     draft: OnboardingDraft,
     downloadState: MlKitDownloadState,
-    recommendedModelsDownloadState: RecommendedModelsDownloadState,
+    recommendedModelsDownloadState: SetupModelTransfer<RecommendedModelsReadiness>,
     localLlmSupported: Boolean,
 ): Boolean = when (step) {
     OnboardingStep.SOURCE_LANGUAGE -> draft.sourceLang.isNotBlank() &&
@@ -1707,16 +1284,8 @@ private fun canContinue(
     }
     OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD ->
         downloadState == MlKitDownloadState.Ready
-    OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD -> when (recommendedModelsDownloadState) {
-        RecommendedModelsDownloadState.Checking ->
-            !OnboardingPolicy.usesHyMt2MangaTranslation(draft)
-        is RecommendedModelsDownloadState.Ready ->
-            recommendedModelsDownloadState.readiness.requiredModelsReady
-        is RecommendedModelsDownloadState.Downloading ->
-            recommendedModelsDownloadState.readiness.requiredModelsReady
-        is RecommendedModelsDownloadState.Error ->
-            recommendedModelsDownloadState.readiness.requiredModelsReady
-    }
+    OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD -> recommendedModelsDownloadState.inventory?.requiredModelsReady
+        ?: !OnboardingPolicy.usesHyMt2MangaTranslation(draft)
     OnboardingStep.CLOUD_CONFIG -> OnboardingPolicy.cloudConfigError(draft) == null
     else -> true
 }

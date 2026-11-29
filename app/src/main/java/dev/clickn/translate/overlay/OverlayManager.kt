@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.annotation.SuppressLint
@@ -13,7 +12,6 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.text.SpannableStringBuilder
 import android.text.Spannable
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
@@ -66,13 +64,7 @@ internal fun performPlaybackOverlayDismiss(
     return stopResult
 }
 
-/**
- * 译文叠加渲染。
- * - [showFullScreen]：可拖拽 / 可缩放的悬浮窗口（[DraggableOverlayWindow]），列出所有原文 → 译文；
- *   流式翻译走 [prepareFloatingWindow] + [updateFloatingWindowText]，逐段填入。
- * - [showBlocks]：按每段文本的 boundingBox 紧贴原文下方贴一行译文。
- * - [showLoadingHint]：点击瞬间立刻显示，给用户反馈，避免几秒空窗。
- */
+/** Coordinates transient capture feedback, the persistent reading window and on-screen text blocks. */
 class OverlayManager(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
@@ -96,19 +88,15 @@ class OverlayManager(
     @Volatile var customFg: Int = 0xFFFFFFFF.toInt(),
     @Volatile var customBorder: Int = 0,
     @Volatile var customBorderWidthDp: Int = 0,
-    /** 允许译文换行。关闭后强制单行（可能横向溢出原文宽度）。 */
     @Volatile var allowWrap: Boolean = true,
     @Volatile var dictionaryTapLookupEnabled: Boolean = true,
-    /** 启用碰撞检测：限制译文不挤进相邻原文的 box。关闭后只受屏幕边界约束。 */
     @Volatile var avoidCollision: Boolean = true,
-    /** 悬浮窗口内容形态。CaptureService 在 applyOverlayConfig 时同步。 */
     @Volatile var floatingWindowContentMode: FloatingWindowContentMode =
         FloatingWindowContentMode.SRC_AND_DST,
     @Volatile var translationBlockInteractionMode: TranslationBlockInteractionMode =
         TranslationBlockInteractionMode.COPY_BUTTON,
     @Volatile var translationBlockSelectionSpeechAction: TtsPlaybackAction? = null,
     @Volatile var floatingWordSpeechAction: TtsPlaybackAction? = null,
-    /** CUSTOM 主题的边框样式（仅 CUSTOM 主题生效）。CaptureService 同步。 */
     @Volatile var customBorderStyle: BorderStyle = BorderStyle.SOLID,
     @Volatile var overlayTypeface: Typeface? = null,
     @Volatile var overlayTextStyle: OverlayTextStyle = OverlayTextStyle(),
@@ -166,19 +154,21 @@ class OverlayManager(
     private var loadingView: View? = null
     private var errorView: View? = null
     private var countdownView: View? = null
-    private var countdownGeneration = 0L
+    private val countdownHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val countdown by lazy {
+        OverlayCountdown(android.os.SystemClock::uptimeMillis,
+            { ms, task -> countdownHandler.postDelayed(task, ms) }, { countdownHandler.removeCallbacks(it) })
+    }
     private var performanceView: StyledTranslationTextView? = null
     private var performanceLayoutParams: WindowManager.LayoutParams? = null
     private var performanceCaptureHidden: Boolean = false
     private var latestPerformanceSnapshot = RuntimePerformanceSnapshot()
-    // 译文 View 缓存：横排走 TextView，竖排走 VerticalTextView。updateBlockText 会按实际类型分支 setText
     private val blockViews = mutableMapOf<Int, View>()
     private val blockContents = mutableMapOf<Int, TranslationBlockContent>()
     private val blockStreamingUpdateCounts = mutableMapOf<Int, Int>()
     private val blockFrameUpdateCoalescers =
         mutableMapOf<Int, LatestFrameUpdateCoalescer<PendingOverlayTextUpdate>>()
     private val bubblePatchViews = mutableListOf<ImageView>()
-    private val bubblePatchBitmaps = mutableListOf<Bitmap>()
     private val bubblePatchHiddenBlockIndices = mutableSetOf<Int>()
     private val bubblePatchFallbackBlockIndices = mutableSetOf<Int>()
     private val blockPixelMaskFallbackBackgrounds = mutableMapOf<Int, Drawable>()
@@ -220,201 +210,129 @@ class OverlayManager(
     }
 
     private fun showOrUpdatePerformanceOverlay() {
-        val density = context.resources.displayMetrics.density
-        val view = performanceView ?: createPerformanceOverlayView(density) ?: return
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp.toFloat())
-        view.setTextColor(themeFgColor())
-        view.background = themeBg()
-        view.alpha = alpha
-        view.applyOverlayTextStyle(overlayTextStyle, overlayTypeface)
-        view.text = buildString {
-            append(context.getString(R.string.performance_overlay_title))
-            append('\n')
-            append(
-                context.getString(
-                    R.string.performance_overlay_ocr,
-                    RuntimePerformanceValueFormatter.duration(latestPerformanceSnapshot.ocrElapsedMs),
-                )
-            )
-            append('\n')
-            append(
-                context.getString(
-                    R.string.performance_overlay_init,
-                    RuntimePerformanceValueFormatter.duration(latestPerformanceSnapshot.translationInitMs),
-                )
-            )
-            append('\n')
-            append(
-                context.getString(
-                    R.string.performance_overlay_prefill,
-                    RuntimePerformanceValueFormatter.duration(latestPerformanceSnapshot.translationPrefillMs),
-                    RuntimePerformanceValueFormatter.estimatedTokensPerSecond(
-                        latestPerformanceSnapshot.translationPrefillTokensPerSecond
-                    ),
-                    RuntimePerformanceValueFormatter.estimatedTokens(
-                        latestPerformanceSnapshot.translationInputTokens
-                    ),
-                )
-            )
-            append('\n')
-            append(
-                context.getString(
-                    R.string.performance_overlay_decode,
-                    RuntimePerformanceValueFormatter.duration(latestPerformanceSnapshot.translationDecodeMs),
-                    RuntimePerformanceValueFormatter.tokensPerSecond(
-                        latestPerformanceSnapshot.translationDecodeTokensPerSecond
-                    ),
-                    RuntimePerformanceValueFormatter.tokens(
-                        latestPerformanceSnapshot.translationOutputTokens
-                    ),
-                )
-            )
-            append('\n')
-            append(
-                context.getString(
-                    R.string.performance_overlay_total,
-                    RuntimePerformanceValueFormatter.duration(
-                        latestPerformanceSnapshot.translationInferenceTotalMs
-                    ),
-                )
-            )
-            append('\n')
-            append(
-                context.getString(
-                    R.string.performance_overlay_memory,
-                    RuntimePerformanceValueFormatter.memory(latestPerformanceSnapshot.memoryMb),
-                )
-            )
-            append('\n')
-            append(
-                context.getString(
-                    R.string.performance_overlay_cpu,
-                    latestPerformanceSnapshot.cpuCoreUsage?.let { cores ->
-                        context.getString(
-                            R.string.performance_overlay_cpu_cores_value,
-                            RuntimePerformanceValueFormatter.cpuCores(cores),
-                        )
-                    } ?: "—",
-                )
-            )
+        val view = performanceView ?: createPerformanceOverlayView() ?: return
+        view.apply {
+            textSize = textSizeSp.toFloat()
+            setTextColor(themeFgColor())
+            background = themeBg()
+            alpha = this@OverlayManager.alpha
+            applyOverlayTextStyle(overlayTextStyle, overlayTypeface)
+        }
+        val stats = latestPerformanceSnapshot
+        val format = RuntimePerformanceValueFormatter
+        val report = listOf(
+            context.getString(R.string.performance_overlay_title),
+            context.getString(R.string.performance_overlay_ocr, format.duration(stats.ocrElapsedMs)),
+            context.getString(R.string.performance_overlay_init, format.duration(stats.translationInitMs)),
+            context.getString(R.string.performance_overlay_prefill, format.duration(stats.translationPrefillMs),
+                format.estimatedTokensPerSecond(stats.translationPrefillTokensPerSecond),
+                format.estimatedTokens(stats.translationInputTokens)),
+            context.getString(R.string.performance_overlay_decode, format.duration(stats.translationDecodeMs),
+                format.tokensPerSecond(stats.translationDecodeTokensPerSecond), format.tokens(stats.translationOutputTokens)),
+            context.getString(R.string.performance_overlay_total, format.duration(stats.translationInferenceTotalMs)),
+            context.getString(R.string.performance_overlay_memory, format.memory(stats.memoryMb)),
+            context.getString(R.string.performance_overlay_cpu, stats.cpuCoreUsage?.let {
+                context.getString(R.string.performance_overlay_cpu_cores_value, format.cpuCores(it))
+            } ?: "—"),
+        ).joinToString("\n")
+        if (view.text.toString() != report) view.text = report
+    }
+
+    private fun pixels(dp: Int) = (dp * context.resources.displayMetrics.density).toInt()
+
+    private fun wrapWindow(gravity: Int) = newLayoutParams().also {
+        it.width = WindowManager.LayoutParams.WRAP_CONTENT
+        it.height = WindowManager.LayoutParams.WRAP_CONTENT
+        it.gravity = gravity
+    }
+
+    private fun attachFeedback(view: View, params: WindowManager.LayoutParams): Boolean {
+        try {
+            addSourceView(view, params)
+            return true
+        } catch (failure: RuntimeException) {
+            Timber.w(failure, "Could not attach overlay feedback")
+            return false
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun createPerformanceOverlayView(density: Float): StyledTranslationTextView? {
-        val created = StyledTranslationTextView(context).apply {
+    private fun discardFeedback(view: View?) {
+        if (view != null) try { removeSourceView(view) }
+        catch (failure: RuntimeException) { Timber.d(failure, "Overlay feedback already detached") }
+    }
+
+    private fun createPerformanceOverlayView(): StyledTranslationTextView? {
+        val view = StyledTranslationTextView(context).apply {
             includeFontPadding = false
-            setPadding(
-                (12 * density).toInt(),
-                (10 * density).toInt(),
-                (12 * density).toInt(),
-                (10 * density).toInt(),
-            )
+            setPadding(pixels(12), pixels(10), pixels(12), pixels(10))
             isClickable = true
-            isFocusable = false
         }
-        val params = newLayoutParams().apply {
-            width = WindowManager.LayoutParams.WRAP_CONTENT
-            height = WindowManager.LayoutParams.WRAP_CONTENT
-            x = (12 * density).toInt()
-            y = (48 * density).toInt()
-        }
-        configurePerformanceOverlayDrag(created)
-        return runCatching {
-            addSourceView(created, params)
-            performanceView = created
-            performanceLayoutParams = params
-            created
-        }.onFailure {
-            Timber.w(it, "Failed to show performance overlay")
-        }.getOrNull()
+        val layout = wrapWindow(Gravity.TOP or Gravity.LEFT).apply { x = pixels(12); y = pixels(48) }
+        if (!attachFeedback(view, layout)) return null
+        performanceLayoutParams = layout
+        performanceView = view
+        configurePerformanceOverlayDrag(view)
+        return view
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun configurePerformanceOverlayDrag(view: View) {
-        var downRawX = 0f
-        var downRawY = 0f
-        var startX = 0
-        var startY = 0
+        var screenAnchorX = 0f
+        var screenAnchorY = 0f
         view.setOnTouchListener { _, event ->
-            val params = performanceLayoutParams ?: return@setOnTouchListener false
+            val layout = performanceLayoutParams ?: return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    screenAnchorX = event.rawX - layout.x
+                    screenAnchorY = event.rawY - layout.y
                     performanceTouchActive = true
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    startX = params.x
-                    startY = params.y
-                    true
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    val screen = physicalDisplaySize(context)
-                    val position = PerformanceOverlayDragPolicy.resolve(
-                        startX = startX,
-                        startY = startY,
-                        deltaX = event.rawX - downRawX,
-                        deltaY = event.rawY - downRawY,
-                        overlayWidth = view.width,
-                        overlayHeight = view.height,
-                        screenWidth = screen.width,
-                        screenHeight = screen.height,
-                    )
-                    params.x = position.x
-                    params.y = position.y
-                    runCatching { wm.updateViewLayout(view, params) }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    performanceTouchActive = false
-                    true
-                }
-                else -> false
+                MotionEvent.ACTION_MOVE -> if (performanceTouchActive)
+                    movePerformanceOverlay(view, layout, event.rawX - screenAnchorX, event.rawY - screenAnchorY)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> performanceTouchActive = false
+                else -> return@setOnTouchListener false
             }
+            true
         }
+    }
+
+    private fun movePerformanceOverlay(view: View, params: WindowManager.LayoutParams, x: Float, y: Float) {
+        val size = physicalDisplaySize(context)
+        val point = PerformanceOverlayDragPolicy.resolve(0, 0, x, y, view.width, view.height, size.width, size.height)
+        if (point.x == params.x && point.y == params.y) return
+        params.x = point.x
+        params.y = point.y
+        try { wm.updateViewLayout(view, params) }
+        catch (failure: RuntimeException) { Timber.d(failure, "Could not reposition performance overlay") }
     }
 
     private fun keepPerformanceOverlayOnScreen() {
         val view = performanceView ?: return
-        val params = performanceLayoutParams ?: return
-        val screen = physicalDisplaySize(context)
-        val position = PerformanceOverlayDragPolicy.resolve(
-            startX = params.x,
-            startY = params.y,
-            deltaX = 0f,
-            deltaY = 0f,
-            overlayWidth = view.width,
-            overlayHeight = view.height,
-            screenWidth = screen.width,
-            screenHeight = screen.height,
-        )
-        params.x = position.x
-        params.y = position.y
-        runCatching { wm.updateViewLayout(view, params) }
+        val layout = performanceLayoutParams ?: return
+        movePerformanceOverlay(view, layout, layout.x.toFloat(), layout.y.toFloat())
     }
 
-    /** Same-type overlay windows are stacked by add order, so re-add after a translation window is created. */
     private fun raisePerformanceOverlayAboveTranslation() {
-        if (!performanceOverlayEnabled || performanceCaptureHidden) return
         val view = performanceView ?: return
-        val params = performanceLayoutParams ?: return
-        if (!view.isAttachedToWindow) return
-        if (runCatching { removeSourceViewImmediate(view) }.isFailure) {
-            sourceVisibility.track(view, View.VISIBLE)
+        val layout = performanceLayoutParams ?: return
+        if (performanceCaptureHidden || !performanceOverlayEnabled || !view.isAttachedToWindow) return
+        try { removeSourceViewImmediate(view) }
+        catch (detached: RuntimeException) {
+            if (view.isAttachedToWindow) sourceVisibility.track(view, View.VISIBLE)
             return
         }
-        runCatching { addSourceView(view, params) }
-            .onFailure {
-                performanceView = null
-                performanceLayoutParams = null
-                Timber.w(it, "Failed to raise performance overlay")
-            }
+        if (!attachFeedback(view, layout)) {
+            performanceView = null
+            performanceLayoutParams = null
+            performanceTouchActive = false
+        }
     }
 
     private fun dismissPerformanceOverlay() {
-        performanceTouchActive = false
-        performanceView?.let { view -> runCatching { removeSourceView(view) } }
+        discardFeedback(performanceView)
         performanceView = null
         performanceLayoutParams = null
+        performanceTouchActive = false
     }
 
     private data class PendingOverlayTextUpdate(
@@ -428,20 +346,10 @@ class OverlayManager(
         val showTranslation: Boolean,
     )
 
-    /** 悬浮窗口（[dev.clickn.translate.data.RenderMode.FLOATING_WINDOW]）外壳。lazy 创建。 */
-    private val floatingWindow: DraggableOverlayWindow by lazy {
-        DraggableOverlayWindow(context, settingsRepository, ioScope)
-    }
-    /** 悬浮窗口唯一的连续文本宿主；流式更新会整体重建其 Spannable 内容。 */
+    private val floatingWindow by lazy { DraggableOverlayWindow(context, settingsRepository, ioScope) }
     private var floatingContentView: StyledTranslationTextView? = null
-    private val floatingStreamingUpdateCounts = mutableMapOf<Int, Int>()
-    private val floatingFrameUpdateCoalescers =
-        mutableMapOf<Int, LatestFrameUpdateCoalescer<PendingOverlayTextUpdate>>()
-    private val floatingPendingIndexes = mutableSetOf<Int>()
-    /** 上一次悬浮窗口内容（用户改配色保存时重建内容，立即生效）。Pair = (src, dst)。 */
-    private var lastFloatingPairs: MutableList<Pair<String, String>>? = null
-    /** 上一次是流式还是整批显示。重建 content 时保留原渲染阶段。 */
-    private var lastFloatingStreaming: Boolean = false
+    private val readingRows = FloatingTranslations()
+    private var readingFrame: LatestFrameUpdateCoalescer<AdaptiveTextLayoutPhase>? = null
     private var floatingWordLookupJob: Job? = null
     private var floatingWordRequestId: Long = 0L
     private var floatingWordHighlight: FloatingWordHighlight? = null
@@ -459,392 +367,174 @@ class OverlayManager(
         WindowManager.LayoutParams.TYPE_PHONE
     }
 
-    /**
-     * 即时反馈：显示一个旋转 ProgressBar（图标，OCR 抓不到 → 避免 loading 文字被翻译）。
-     * 透明圆底，浮在屏幕顶部中央。后续译文出来后会被替换。
-     */
     fun showLoadingHint(): Boolean {
-        clearLoading()
-        val density = context.resources.displayMetrics.density
-        val size = (40 * density).toInt()
-        val pad = (8 * density).toInt()
-        val container = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = 999f
-                setColor(0xC0000000.toInt())
-            }
-            setPadding(pad, pad, pad, pad)
-        }
-        val pb = android.widget.ProgressBar(context).apply {
-            // indeterminate 默认转圈
+        dismissLoading()
+        val spinner = android.widget.ProgressBar(context).apply {
             isIndeterminate = true
             contentDescription = context.getString(R.string.word_card_loading)
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
         }
-        val pbLp = FrameLayout.LayoutParams(size, size)
-        container.addView(pb, pbLp)
-
-        val params = newLayoutParams().apply {
-            width = WindowManager.LayoutParams.WRAP_CONTENT
-            height = WindowManager.LayoutParams.WRAP_CONTENT
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (24 * density).toInt()
+        val surface = FrameLayout(context).apply {
+            val padding = pixels(8)
+            setPadding(padding, padding, padding, padding)
+            background = feedbackBackground(0xC0000000.toInt(), circle = true)
+            addView(spinner, FrameLayout.LayoutParams(pixels(40), pixels(40)))
+        }
+        val layout = wrapWindow(Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            y = pixels(24)
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            // Android 12 rejects touches through an opaque application overlay.
             alpha = 0.8f
         }
-        return runCatching {
-            addSourceView(container, params)
-            loadingView = container
-        }.onFailure {
-            Timber.w(it, "Failed to show loading overlay")
-        }.isSuccess
+        if (!attachFeedback(surface, layout)) return false
+        loadingView = surface
+        return true
     }
 
-    /** 关闭 loading 圈。captureOnce 失败 / 帧差跳过等"没有译文要显示"的路径里调用，避免一直转圈。 */
     fun dismissLoading() {
-        loadingView?.let { runCatching { removeSourceView(it) } }
+        discardFeedback(loadingView)
         loadingView = null
     }
 
     private fun clearLoading() = dismissLoading()
 
-    /**
-     * 错误悬浮提示。国产 ROM（HyperOS / MIUI）对后台 Service 的 Toast 会静默丢弃，
-     * 用户只看到 loading 圈转一下就消失，必须翻日志才知道失败原因。
-     * 这里用 [TYPE_APPLICATION_OVERLAY] 悬浮窗显示一段红底文字，自动定时关闭；
-     * 与 [showLoadingHint] 同链路，全屏游戏沉浸模式下也能可靠显示。
-     */
-    fun showErrorHint(message: String, durationMs: Long = 4500L) {
-        runCatching { errorView?.let { removeSourceView(it) } }
-        errorView = null
+    fun showErrorHint(message: String, durationMs: Long = 4500L) = showNotice(message, durationMs, error = true)
+    fun showInfoHint(message: String, durationMs: Long = 1800L) = showNotice(message, durationMs, error = false)
 
-        val density = context.resources.displayMetrics.density
-        val padH = (16 * density).toInt()
-        val padV = (12 * density).toInt()
-        val maxW = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
+    private fun feedbackBackground(color: Int, circle: Boolean = false) = GradientDrawable().apply {
+        setColor(color)
+        if (circle) shape = GradientDrawable.OVAL else cornerRadius = pixels(12).toFloat()
+    }
 
-        val tv = TextView(context).apply {
+    private fun showNotice(message: String, durationMs: Long, error: Boolean) {
+        dismissError()
+        if (message.isBlank()) return
+        val verticalPadding = pixels(if (error) 12 else 10)
+        val label = TextView(context).apply {
             text = message
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            maxLines = if (durationMs >= 10_000L) 7 else 4
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(pixels(16), verticalPadding, pixels(16), verticalPadding)
+            maxWidth = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
+            maxLines = when { !error -> 2; durationMs >= 10_000 -> 7; else -> 4 }
             ellipsize = android.text.TextUtils.TruncateAt.END
-            maxWidth = maxW
+            background = feedbackBackground(if (error) 0xF0B71C1C.toInt() else 0xE6303030.toInt())
         }
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = GradientDrawable().apply {
-                cornerRadius = 12f
-                setColor(0xF0B71C1C.toInt())
-            }
-            setPadding(padH, padV, padH, padV)
-            addView(tv)
-        }
-
-        val params = newLayoutParams().apply {
-            width = WindowManager.LayoutParams.WRAP_CONTENT
-            height = WindowManager.LayoutParams.WRAP_CONTENT
-            // 屏幕下方 1/4 处，避开 loading 圈（顶部）与导航栏
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (96 * density).toInt()
-        }
-        try {
-            addSourceView(container, params)
-        } catch (failure: RuntimeException) {
-            Timber.w(failure, "Could not attach overlay notice")
-            return
-        }
-        errorView = container
-
-        // 用户点击立即关闭
-        container.setOnClickListener {
-            if (errorView === container) {
-                runCatching { removeSourceView(container) }
-                errorView = null
-            }
-        }
-        // 定时自动关闭
-        container.postDelayed({
-            if (errorView === container) {
-                runCatching { removeSourceView(container) }
-                errorView = null
-            }
-        }, durationMs)
+        val layout = wrapWindow(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { y = pixels(96) }
+        if (!attachFeedback(label, layout)) return
+        errorView = label
+        val expire = Runnable { if (label === errorView) dismissError() }
+        label.setOnClickListener { expire.run() }
+        label.postDelayed(expire, durationMs.coerceAtLeast(0))
     }
 
     fun dismissError() {
-        errorView?.let { runCatching { removeSourceView(it) } }
+        discardFeedback(errorView)
         errorView = null
     }
 
-    /**
-     * 循环模式启动倒计时圆圈。屏幕正中显示灰底白字大圆圈（3 → 2 → 1），圆下方一行小字提示。
-     *
-     * **关键约束**：MediaProjection 会把所有 system overlay 一起截到画面里——若倒计时圆圈
-     * 还在屏幕上时执行 `captureOnce()`，OCR 会把"3 自动翻译开启中"这类文字翻译出来贴回屏幕。
-     * 所以 [onFinish] 必须在 `wm.removeView` **之后** + 一个小的 VSYNC 缓冲后才回调，调用方
-     * 在 `onFinish` 里启动第一次截屏即可保证画面干净。
-     *
-     * 重复调用会先取消上一个倒计时。
-     */
     fun showStartCountdown(seconds: Int = 3, hintText: String, onFinish: () -> Unit) {
         cancelStartCountdown()
-        val generation = countdownGeneration
-
-        val density = context.resources.displayMetrics.density
-        val circleSize = (140 * density).toInt()
-        val gapDp = (12 * density).toInt()
-
-        val countText = TextView(context).apply {
-            text = seconds.toString()
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        val shade = 0xE6303030.toInt()
+        val counter = TextView(context).apply {
+            textSize = 56f
             gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = feedbackBackground(shade, circle = true)
         }
-        val circle = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xE6303030.toInt())
-            }
-            addView(
-                countText,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            )
-        }
-        val hintTv = TextView(context).apply {
+        val hint = TextView(context).apply {
             text = hintText
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            textSize = 14f
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             maxWidth = (context.resources.displayMetrics.widthPixels * 0.9f).toInt()
-            setPadding((16 * density).toInt(), (12 * density).toInt(),
-                (16 * density).toInt(), (12 * density).toInt())
-            background = GradientDrawable().apply {
-                setColor(0xE6303030.toInt())
-                cornerRadius = 12 * density
-            }
+            setPadding(pixels(16), pixels(12), pixels(16), pixels(12))
+            background = feedbackBackground(shade)
         }
-        val container = LinearLayout(context).apply {
+        val stack = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            addView(counter, LinearLayout.LayoutParams(pixels(140), pixels(140)))
+            addView(hint, LinearLayout.LayoutParams(-2, -2).apply { topMargin = pixels(12) })
         }
-        container.addView(circle, LinearLayout.LayoutParams(circleSize, circleSize))
-        container.addView(
-            hintTv,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = gapDp }
-        )
-
-        val params = newLayoutParams().apply {
-            width = WindowManager.LayoutParams.WRAP_CONTENT
-            height = WindowManager.LayoutParams.WRAP_CONTENT
-            gravity = Gravity.CENTER
-        }
-        // The countdown also schedules capture. Keep its timer if Android temporarily refuses the window.
-        try {
-            addSourceView(container, params)
-            countdownView = container
-        } catch (failure: RuntimeException) {
-            Timber.w(failure, "Could not attach countdown")
-        }
-
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        fun tick(left: Int) {
-            if (countdownGeneration != generation) return
-            if (left <= 0) {
-                if (countdownView === container) {
-                    runCatching { removeSourceView(container) }
-                    countdownView = null
-                }
-                // 给 WindowManager ~3 帧时间让圆圈真正从屏幕消失，再放调用方进 captureOnce
-                handler.postDelayed({ if (countdownGeneration == generation) onFinish() }, 80L)
-                return
-            }
-            countText.text = left.toString()
-            handler.postDelayed({ tick(left - 1) }, 1000L)
-        }
-        tick(seconds)
+        if (seconds > 0 && attachFeedback(stack, wrapWindow(Gravity.CENTER))) countdownView = stack
+        countdown.start(seconds, { counter.text = it.toString() }, {
+            discardFeedback(countdownView)
+            countdownView = null
+        }, onFinish)
     }
 
-    /** 倒计时未结束时调用：移除圆圈，**不** 触发 onFinish（适合「用户中途又切回 OFF」的场景）。 */
     fun cancelStartCountdown() {
-        countdownGeneration++
-        countdownView?.let { runCatching { removeSourceView(it) } }
+        countdown.cancel()
+        discardFeedback(countdownView)
         countdownView = null
     }
 
-    /**
-     * 中性悬浮提示，跟 [showErrorHint] 同链路但深灰底色，用于循环开 / 关等非错误反馈。
-     * 国产 ROM 对后台 Service 的 [android.widget.Toast.makeText] 会静默丢弃，这里用悬浮窗替代。
-     */
-    fun showInfoHint(message: String, durationMs: Long = 1800L) {
-        runCatching { errorView?.let { removeSourceView(it) } }
-        errorView = null
-
-        val density = context.resources.displayMetrics.density
-        val padH = (16 * density).toInt()
-        val padV = (10 * density).toInt()
-        val maxW = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
-
-        val tv = TextView(context).apply {
-            text = message
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            maxWidth = maxW
-        }
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = GradientDrawable().apply {
-                cornerRadius = 12f
-                setColor(0xE6303030.toInt()) // 深灰半透明（区别于 error 的红色）
-            }
-            setPadding(padH, padV, padH, padV)
-            addView(tv)
-        }
-
-        val params = newLayoutParams().apply {
-            width = WindowManager.LayoutParams.WRAP_CONTENT
-            height = WindowManager.LayoutParams.WRAP_CONTENT
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (96 * density).toInt()
-        }
-        try {
-            addSourceView(container, params)
-        } catch (failure: RuntimeException) {
-            Timber.w(failure, "Could not attach overlay notice")
-            return
-        }
-        errorView = container
-
-        container.setOnClickListener {
-            if (errorView === container) {
-                runCatching { removeSourceView(container) }
-                errorView = null
-            }
-        }
-        container.postDelayed({
-            if (errorView === container) {
-                runCatching { removeSourceView(container) }
-                errorView = null
-            }
-        }, durationMs)
-    }
-
-    /**
-     * 悬浮窗口模式（[dev.clickn.translate.data.RenderMode.FLOATING_WINDOW]）：一次性整批渲染。
-     * 批模式翻译（如 DeepL）走这条；流模式走 [prepareFloatingWindow] + [updateFloatingWindowText]。
-     */
     fun showFullScreen(pairs: List<Pair<String, String>>) {
         clearBlockResults()
+        presentReadingRows(pairs, streaming = false)
+    }
+
+    fun prepareFloatingWindow(sources: List<String>) {
+        clearBlockResults()
+        presentReadingRows(sources.map { it to "…" }, streaming = true)
+    }
+
+    private fun presentReadingRows(pairs: List<Pair<String, String>>, streaming: Boolean) {
         if (pairs.isEmpty()) {
             clearFloatingWindow()
             return
         }
-        floatingStreamingUpdateCounts.clear()
-        floatingPendingIndexes.clear()
-        VerticalDiagnosticLog.i("overlay showFullScreen pairs=${pairs.size} textSizeSp=$textSizeSp mode=$floatingWindowContentMode")
-        pairs.forEachIndexed { index, (src, dst) ->
-            VerticalDiagnosticLog.i(
-                "overlay showFullScreen #${index + 1} src=${src.toDiagText()} dst=${dst.toDiagText()}"
-            )
+        readingRows.replace(pairs, streaming)
+        VerticalDiagnosticLog.i("overlay floating rows=${pairs.size} streaming=$streaming mode=$floatingWindowContentMode")
+        pairs.forEachIndexed { index, row ->
+            VerticalDiagnosticLog.i("overlay floating #${index + 1} source=${row.first.toDiagText()} translation=${row.second.toDiagText()}")
         }
-        lastFloatingPairs = pairs.toMutableList()
-        lastFloatingStreaming = false
         floatingWindow.applySettings()
-        val content = buildFloatingContent(pairs, streaming = false)
-        if (floatingWindow.isShown()) {
-            floatingWindow.setContent(content)
-        } else {
-            floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)
-        }
+        val content = buildFloatingContent()
+        if (floatingWindow.isShown()) floatingWindow.setContent(content)
+        else floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)
         if (floatingWindow.isShown()) raisePerformanceOverlayAboveTranslation()
     }
 
-    /**
-     * 流式翻译启动：先把所有原文铺到窗口里，每段译文用占位 "…"，等 [updateFloatingWindowText]
-     * 逐段填入。等价于 [showBlocks] 之于 BLOCKS 模式，但内容渲染在悬浮窗里。
-     */
-    fun prepareFloatingWindow(sources: List<String>) {
-        clearBlockResults()
-        if (sources.isEmpty()) {
-            clearFloatingWindow()
-            return
-        }
-        floatingStreamingUpdateCounts.clear()
-        floatingPendingIndexes.clear()
-        floatingPendingIndexes.addAll(sources.indices)
-        VerticalDiagnosticLog.i("overlay prepareFloatingWindow sources=${sources.size} textSizeSp=$textSizeSp mode=$floatingWindowContentMode")
-        sources.forEachIndexed { index, source ->
-            VerticalDiagnosticLog.i("overlay prepareFloatingWindow #${index + 1} src=${source.toDiagText()}")
-        }
-        val placeholder = sources.map { it to "…" }
-        lastFloatingPairs = placeholder.toMutableList()
-        lastFloatingStreaming = true
-        floatingWindow.applySettings()
-        val content = buildFloatingContent(placeholder, streaming = true)
-        if (floatingWindow.isShown()) {
-            floatingWindow.setContent(content)
-        } else {
-            floatingWindow.show(content, onDismiss = ::handleFloatingWindowUserDismiss)
-        }
-        if (floatingWindow.isShown()) raisePerformanceOverlayAboveTranslation()
-    }
-
-    /** 流式：更新第 [index] 段译文。需先调过 [prepareFloatingWindow]。 */
     internal fun updateFloatingWindowText(
         index: Int,
         text: String,
         phase: AdaptiveTextLayoutPhase = AdaptiveTextLayoutPhase.FINAL,
     ) {
-        lastFloatingPairs?.let { list ->
-            if (index in list.indices) {
-                val (src, _) = list[index]
-                list[index] = src to text
-            }
-        }
+        if (!readingRows.update(index, text, phase)) return
+        val target = floatingContentView ?: return
         if (phase == AdaptiveTextLayoutPhase.STREAMING) {
-            floatingStreamingUpdateCounts[index] = (floatingStreamingUpdateCounts[index] ?: 0) + 1
-            val target = floatingContentView ?: return
-            val coalescer = floatingFrameUpdateCoalescers.getOrPut(index) {
-                LatestFrameUpdateCoalescer(
-                    scheduleFrame = { target.postOnAnimation(it) },
-                    publish = { update -> applyFloatingWindowText(index, update) },
-                )
-            }
-            coalescer.submit(PendingOverlayTextUpdate(text, phase))
-            return
+            val frame = readingFrame ?: LatestFrameUpdateCoalescer<AdaptiveTextLayoutPhase>(
+                scheduleFrame = { target.postOnAnimation(it) },
+                publish = { if (target === floatingContentView) renderReadingText(target) },
+            ).also { readingFrame = it }
+            frame.submit(phase)
+        } else {
+            // Rendering the final row already paints all pending partials from the same frame.
+            readingFrame?.discardPending()
+            renderReadingText(target)
+            val snapshot = readingFrame?.stats()
+            VerticalDiagnosticLog.i("overlay floating final block#${index + 1} ${text.toDiagText()} " +
+                "partialFrames=${snapshot?.published ?: 0} partialSubmissions=${snapshot?.received ?: 0}")
         }
-        val streamingUpdates = floatingStreamingUpdateCounts.remove(index) ?: 0
-        floatingPendingIndexes.remove(index)
-        val coalescer = floatingFrameUpdateCoalescers.remove(index)
-        coalescer?.discardPending()
-        val stats = coalescer?.stats() ?: FrameUpdateStats(0, 0)
-        VerticalDiagnosticLog.i(
-            "overlay updateFloatingWindowText block#${index + 1} phase=${phase.name} " +
-                "streamingUpdates=$streamingUpdates renderedUpdates=${stats.published} " +
-                "coalescedUpdates=${stats.coalesced} " + text.toDiagText()
-        )
-        applyFloatingWindowText(index, PendingOverlayTextUpdate(text, phase))
     }
 
-    /** 仅悬浮窗口模式有效：是否当前可见。 */
-    fun isFloatingWindowShown(): Boolean = floatingWindow.isShown()
+    private fun renderReadingText(target: StyledTranslationTextView) {
+        target.adaptiveTextLayoutPhase = readingRows.phase()
+        val text = buildFloatingWindowText(readingRows.pairs)
+        if (!android.text.TextUtils.equals(target.text, text)) {
+            cancelFloatingWordLookup(dismissPreview = true)
+            target.setText(text, TextView.BufferType.SPANNABLE)
+        }
+        floatingWindow.refreshSelectableTextViews()
+    }
 
-    /** 当前悬浮窗口在屏幕坐标系中的边界；用于循环截图后遮蔽自身内容。 */
-    fun currentFloatingWindowBounds(): android.graphics.Rect? = floatingWindow.currentBounds()
+    fun isFloatingWindowShown() = floatingWindow.isShown()
 
-    /** 循环截图前临时停止/恢复悬浮窗口绘制，不销毁常驻窗口及其内容。 */
-    fun setFloatingWindowHiddenForCapture(hidden: Boolean): Boolean =
-        floatingWindow.setHiddenForCapture(hidden)
+    fun currentFloatingWindowBounds(): Rect? = floatingWindow.currentBounds()
+
+    fun setFloatingWindowHiddenForCapture(hidden: Boolean) = floatingWindow.setHiddenForCapture(hidden)
 
     /** Read-only: observing the source must never toggle the displayed translation. */
     internal fun observationExclusionRects(): List<Rect> = buildList {
@@ -859,306 +549,167 @@ class OverlayManager(
         addAll(floatingWindow.observationExclusionRects())
     }
 
-    /**
-     * 重新加载 DraggableOverlayWindow 字段：在 applyOverlayConfig 时由外部调用，确保
-     * 已显示的窗口跟着主题 / contentMode 变化。
-     */
-    /**
-     * **线程约束：必须在主线程调用**。内部会改 rootView.background / setContent，View 系统只
-     * 接受主线程操作。调用方（CaptureService.applyOverlayConfig）记得 mainScope.launch 包一层。
-     */
-    fun syncFloatingWindowFromSettings(
-        settings: Settings,
-        syncLockedState: Boolean,
-    ) {
+    fun syncFloatingWindowFromSettings(settings: Settings, syncLockedState: Boolean) {
         floatingWindow.applyFromSettings(settings, syncLockedState)
-        // 配色 / 字号 / 内容模式变了 → 重建内容，让用户在 Settings 改完立即看到效果。
-        // 不在显示中或者从没渲染过则不动。
-        val pairs = lastFloatingPairs ?: return
-        if (!floatingWindow.isShown()) return
-        val content = buildFloatingContent(pairs, streaming = lastFloatingStreaming)
-        floatingWindow.setContent(content)
+        if (floatingWindow.isShown() && readingRows.pairs.isNotEmpty()) floatingWindow.setContent(buildFloatingContent())
     }
 
-    /** 重置悬浮窗口位置/大小到默认（居中 + 默认尺寸）；UI 上的"恢复默认"按钮回调到这里。 */
-    fun resetFloatingWindow() {
-        floatingWindow.resetToDefault()
-    }
+    fun resetFloatingWindow() = floatingWindow.resetToDefault()
 
-    /** 屏幕方向变化时被 CaptureService.onConfigurationChanged 调用——按比例重算悬浮窗位置。 */
     fun onConfigurationChanged() {
-        val dm = context.resources.displayMetrics
-        VerticalDiagnosticLog.i(
-            "${blocksDiagnosticId.toDiagPrefix()}overlay configurationChanged " +
-                "screen=${dm.widthPixels}x${dm.heightPixels} activeBlocks=${blockViews.size}"
-        )
+        val size = physicalDisplaySize(context)
+        VerticalDiagnosticLog.i("${blocksDiagnosticId.toDiagPrefix()}overlay configuration screen=${size.width}x${size.height} blocks=${blockViews.size}")
         floatingWindow.onConfigurationChanged()
         keepPerformanceOverlayOnScreen()
     }
 
-    /** Retire screen-bound pixels without closing or resetting the user's floating window. */
     fun clearForCaptureGeometryChange() {
         clearBlocksAndLoading()
-        floatingFrameUpdateCoalescers.values.forEach { it.discardPending() }
-        floatingFrameUpdateCoalescers.clear()
-        floatingPendingIndexes.clear()
+        discardReadingFrame()
+        readingRows.finish()
     }
 
-    /**
-     * 构造悬浮窗口内容 View（不含外壳——外壳由 DraggableOverlayWindow 提供）。
-     * 按 [floatingWindowContentMode] 分支：
-     *  - SRC_AND_DST：每段「・原文」+「译文」上下两行
-     *  - DST_ONLY：只显示译文，段间用分隔线
-     */
-    private fun buildFloatingContent(
-        pairs: List<Pair<String, String>>,
-        streaming: Boolean
-    ): View {
-        floatingFrameUpdateCoalescers.values.forEach { it.discardPending() }
-        floatingFrameUpdateCoalescers.clear()
-        val density = context.resources.displayMetrics.density
+    private fun discardReadingFrame() {
+        readingFrame?.discardPending()
+        readingFrame = null
+    }
+
+    private fun buildFloatingContent(): View {
+        cancelFloatingWordLookup(dismissPreview = true)
+        discardReadingFrame()
         val contentView = StyledTranslationTextView(context).apply {
-            text = buildFloatingWindowText(pairs)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp.toFloat())
+            textSize = textSizeSp.toFloat()
             setTextColor(themeFgColor())
+            setPadding(pixels(16), pixels(12), pixels(16), pixels(12))
             applyOverlayTextStyle(overlayTextStyle, overlayTypeface)
-            val padH = (16 * density).toInt()
-            val padV = (12 * density).toInt()
-            setPadding(padH, padV, padH, padV)
-            adaptiveTextLayoutPhase = if (streaming) {
-                AdaptiveTextLayoutPhase.STREAMING
-            } else {
-                AdaptiveTextLayoutPhase.FINAL
-            }
+            adaptiveTextLayoutPhase = readingRows.phase()
+            setText(buildFloatingWindowText(readingRows.pairs), TextView.BufferType.SPANNABLE)
         }
         floatingContentView = contentView
         floatingWindow.configureSelectableText(contentView,
-            isContentSelectable = {
-                hasSelectableFloatingWindowContent(
-                    lastFloatingPairs ?: pairs,
-                    floatingWindowContentMode,
-                )
-            },
+            isContentSelectable = { hasSelectableFloatingWindowContent(readingRows.pairs, floatingWindowContentMode) },
             speechLabel = context.getString(R.string.word_card_speak_selection),
-            selectionSpeechAction = {
-                translationBlockSelectionSpeechAction?.onStart
-            },
+            selectionSpeechAction = { translationBlockSelectionSpeechAction?.onStart },
             correctionLabel = context.getString(R.string.translation_correction_action),
             selectionCorrectionAction = {
-                val currentPairs = lastFloatingPairs ?: pairs.toMutableList()
-                val index = floatingWindowTranslationIndexForSelection(
-                    pairs = currentPairs,
-                    mode = floatingWindowContentMode,
-                    selectionStart = contentView.selectionStart,
-                    selectionEnd = contentView.selectionEnd,
-                )
-                index?.let { pairIndex ->
-                    currentPairs.getOrNull(pairIndex)
-                        ?.takeIf {
-                            isTranslationCorrectionActionAvailable(
-                                isFinal = pairIndex !in floatingPendingIndexes,
-                                source = it.first,
-                                translation = it.second,
-                            )
-                        }
-                        ?.let { (source, translation) ->
-                            {
-                                onTranslationCorrectionRequested(
-                                    TranslationCorrectionRequest(source, translation)
-                                )
-                            }
-                        }
-                }
-            },
-        )
+                val index = floatingWindowTranslationIndexForSelection(readingRows.pairs, floatingWindowContentMode,
+                    contentView.selectionStart, contentView.selectionEnd)
+                val row = index?.let(readingRows::correctable)
+                row?.let { (source, translation) -> { onTranslationCorrectionRequested(TranslationCorrectionRequest(source, translation)) } }
+            })
         configureFloatingEnglishWordTap(contentView)
         return contentView
     }
 
-    @Suppress("ClickableViewAccessibility")
+    @SuppressLint("ClickableViewAccessibility")
     private fun configureFloatingEnglishWordTap(textView: TextView) {
-        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-        val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
-        var downX = 0f
-        var downY = 0f
-        var downAtMs = 0L
-        var moved = false
+        val gesture = ReadingTap(ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+            ViewConfiguration.getLongPressTimeout().toLong())
         textView.setOnTouchListener { _, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    downAtMs = event.eventTime
-                    moved = false
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
-                        moved = true
-                    }
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    if (!dictionaryTapLookupEnabled) {
-                        cancelFloatingWordLookup(dismissPreview = true)
-                        return@setOnTouchListener false
-                    }
-                    val deliberateTap = !moved &&
-                        event.eventTime - downAtMs < longPressTimeout &&
-                        textView.selectionStart == textView.selectionEnd
-                    if (deliberateTap) {
-                        val hit = floatingWordHitAt(textView, event.x, event.y)
-                        if (hit == null) {
-                            cancelFloatingWordLookup(dismissPreview = true)
-                        } else {
-                            val anchor = floatingWordAnchor(textView, hit) ?: return@setOnTouchListener false
+                MotionEvent.ACTION_DOWN -> gesture.begin(event.x, event.y, event.eventTime)
+                MotionEvent.ACTION_MOVE -> gesture.move(event.x, event.y)
+                MotionEvent.ACTION_UP -> if (gesture.end(event.x, event.y, event.eventTime) && !textView.hasSelection()) {
+                    if (!dictionaryTapLookupEnabled) cancelFloatingWordLookup(dismissPreview = true) else {
+                        val result = wordAndAnchor(textView, event.x, event.y)
+                        if (result == null) cancelFloatingWordLookup(dismissPreview = true) else {
+                            val (hit, anchor) = result
                             showFloatingWordHighlight(textView, hit)
                             startFloatingWordLookup(hit.word, anchor)
                         }
                     }
                 }
-
-                MotionEvent.ACTION_CANCEL -> moved = true
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> gesture.cancel()
             }
-            // Preserve TextView's native scrolling, selection and long-press action mode.
+            // Android retains ownership of selection, native long press and scrolling.
             false
         }
     }
 
-    private fun floatingWordHitAt(
-        textView: TextView,
-        x: Float,
-        y: Float,
-    ): FloatingEnglishWordHit? {
+    private fun wordAndAnchor(textView: TextView, x: Float, y: Float): Pair<FloatingEnglishWordHit, Rect>? {
         val layout = textView.layout ?: return null
-        val localY = y - textView.totalPaddingTop + textView.scrollY
-        if (localY < 0f || localY > layout.height.toFloat()) return null
-        val line = layout.getLineForVertical(localY.toInt())
-        val localX = x - textView.totalPaddingLeft + textView.scrollX
-        val tolerance = 2f * context.resources.displayMetrics.density
-        val lineLeft = minOf(layout.getLineLeft(line), layout.getLineRight(line)) - tolerance
-        val lineRight = maxOf(layout.getLineLeft(line), layout.getLineRight(line)) + tolerance
-        if (localX !in lineLeft..lineRight) return null
+        val horizontal = textView.totalPaddingLeft - textView.scrollX
+        val vertical = textView.totalPaddingTop - textView.scrollY
+        val lineY = y - vertical
+        if (lineY < 0 || lineY >= layout.height) return null
+        val line = layout.getLineForVertical(lineY.toInt())
+        val touchX = x - horizontal
+        val left = layout.getLineLeft(line)
+        val right = layout.getLineRight(line)
+        val tolerance = context.resources.displayMetrics.density * 2f
+        if (touchX < minOf(left,right) - tolerance || touchX > maxOf(left,right) + tolerance) return null
         val offset = textView.getOffsetForPosition(x, y)
-        return floatingEnglishWordAt(textView.text, offset)
+        val hit = floatingEnglishWordAt(textView.text, offset) ?: return null
+        val first = maxOf(layout.getLineStart(line), hit.start)
+        val last = minOf(layout.getLineEnd(line), hit.end)
+        if (first >= last) return null
+        val firstX = layout.getPrimaryHorizontal(first)
+        val lastX = layout.getPrimaryHorizontal(last)
+        val origin = IntArray(2).also(textView::getLocationInWindow)
+        val anchor = Rect((minOf(firstX,lastX) + origin[0] + horizontal).toInt(),
+            layout.getLineTop(line) + origin[1] + vertical,
+            ceil(maxOf(firstX,lastX) + origin[0] + horizontal).toInt(),
+            layout.getLineBottom(line) + origin[1] + vertical)
+        return hit to anchor
     }
 
-    private fun floatingWordAnchor(
-        textView: TextView,
-        hit: FloatingEnglishWordHit,
-    ): Rect? {
-        val layout = textView.layout ?: return null
-        val line = layout.getLineForOffset(hit.start.coerceIn(0, textView.text.length))
-        val start = maxOf(hit.start, layout.getLineStart(line))
-        val end = minOf(hit.end, layout.getLineEnd(line))
-        if (start >= end) return null
-        val startX = layout.getPrimaryHorizontal(start)
-        val endX = layout.getPrimaryHorizontal(end)
-        val location = IntArray(2)
-        textView.getLocationInWindow(location)
-        val contentLeft = location[0] + textView.totalPaddingLeft - textView.scrollX
-        val contentTop = location[1] + textView.totalPaddingTop - textView.scrollY
-        return Rect(
-            contentLeft + minOf(startX, endX).toInt(),
-            contentTop + layout.getLineTop(line),
-            contentLeft + maxOf(startX, endX).toInt(),
-            contentTop + layout.getLineBottom(line),
-        )
-    }
-
-    private fun startFloatingWordLookup(word: String, anchorInWindow: Rect) {
+    private fun startFloatingWordLookup(word: String, anchor: Rect) {
         cancelFloatingWordLookup(dismissPreview = false)
-        val requestId = ++floatingWordRequestId
-        showFloatingWordPreview(
-            anchorInWindow = anchorInWindow,
-            outcome = FloatingWordLookupOutcome(word, null, null, null),
-            loading = true,
-        )
+        val requested = floatingWordRequestId
+        val target = floatingContentView
+        showFloatingWordPreview(anchor, FloatingWordLookupOutcome(word, null, null, null), loading = true)
         floatingWordLookupJob = ioScope.launch {
-            val outcome = try {
-                onFloatingWordLookupRequested(word)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                FloatingWordLookupOutcome(word, null, null, error)
-            }
+            val result = try { onFloatingWordLookupRequested(word) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { FloatingWordLookupOutcome(word, null, null, failure) }
             withContext(Dispatchers.Main.immediate) {
-                if (requestId != floatingWordRequestId || !floatingWindow.isShown()) return@withContext
-                showFloatingWordPreview(anchorInWindow, outcome, loading = false)
+                if (requested == floatingWordRequestId && target === floatingContentView && floatingWindow.isShown()) {
+                    showFloatingWordPreview(anchor, result, loading = false)
+                }
             }
         }
     }
 
-    private fun showFloatingWordHighlight(
-        textView: TextView,
-        hit: FloatingEnglishWordHit,
-    ) {
+    private fun showFloatingWordHighlight(textView: TextView, hit: FloatingEnglishWordHit) {
         clearFloatingWordHighlight()
-        val spannable = (textView.text as? Spannable) ?: SpannableStringBuilder(textView.text).also {
-            textView.text = it
-        }
-        val start = hit.start.coerceIn(0, spannable.length)
-        val end = hit.end.coerceIn(start, spannable.length)
-        if (start == end) return
-        val accent = translationActionAccentColor(
-            theme = theme,
-            customBorderColor = customBorder,
-            customForegroundColor = customFg,
-        )
+        if (textView.text !is Spannable) textView.setText(textView.text, TextView.BufferType.SPANNABLE)
+        val chars = textView.text as? Spannable ?: return
+        if (hit.start < 0 || hit.start >= hit.end || hit.end > chars.length) return
+        val accent = translationActionAccentColor(theme, customBorder, customFg)
         val span = BackgroundColorSpan(translationActionMarkerColor(accent))
-        spannable.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        floatingWordHighlight = FloatingWordHighlight(textView, spannable, span)
+        chars.setSpan(span, hit.start, hit.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        floatingWordHighlight = FloatingWordHighlight(textView, chars, span)
     }
 
     private fun clearFloatingWordHighlight() {
-        val highlight = floatingWordHighlight ?: return
+        val current = floatingWordHighlight ?: return
         floatingWordHighlight = null
-        highlight.text.removeSpan(highlight.span)
-        highlight.textView.invalidate()
+        current.text.removeSpan(current.span)
+        current.textView.invalidate()
     }
 
-    private fun showFloatingWordPreview(
-        anchorInWindow: Rect,
-        outcome: FloatingWordLookupOutcome,
-        loading: Boolean,
-    ) {
-        val preview = floatingWordPreviewContent(
-            word = outcome.word,
-            translation = outcome.translation,
-            wordResult = outcome.wordResult,
-            loading = loading,
-            failed = outcome.error != null,
-            loadingLabel = context.getString(R.string.word_card_loading),
+    private fun showFloatingWordPreview(anchor: Rect, outcome: FloatingWordLookupOutcome, loading: Boolean) {
+        val content = floatingWordPreviewContent(outcome.word, outcome.translation, outcome.wordResult, loading,
+            failed = outcome.error != null, loadingLabel = context.getString(R.string.word_card_loading),
             failedLabel = context.getString(R.string.floating_word_lookup_failed),
-            notFoundLabel = context.getString(R.string.floating_word_lookup_not_found),
-        )
-        val speech = floatingWordSpeechAction
-        floatingWindow.showWordPreview(
-            anchorInWindow = anchorInWindow,
-            content = preview,
-            onSpeak = speech?.let { { it.onToggle(outcome.word) } },
-            onOpenDetails = outcome.takeIf {
-                shouldShowFloatingWordDetailsAction(
-                    loading = loading,
-                    hasDetails = it.hasDetails,
-                )
-            }?.let {
-                { onFloatingWordDetailsRequested(it) }
-            },
-            textSizeSp = textSizeSp.toFloat(),
-            textStyle = overlayTextStyle,
-            typeface = overlayTypeface,
-            accentColor = translationActionAccentColor(
-                theme = theme,
-                customBorderColor = customBorder,
-                customForegroundColor = customFg,
-            ),
-            onPreviewDismissed = ::clearFloatingWordHighlight,
-        )
+            notFoundLabel = context.getString(R.string.floating_word_lookup_not_found))
+        val details = shouldShowFloatingWordDetailsAction(loading, outcome.hasDetails)
+        floatingWindow.showWordPreview(anchor, content, onSpeak = floatingWordSpeechAction?.let { action ->
+            { action.onToggle(outcome.word) }
+        }, onOpenDetails = if (details) { { onFloatingWordDetailsRequested(outcome) } } else null,
+            textSizeSp = textSizeSp.toFloat(), textStyle = overlayTextStyle, typeface = overlayTypeface,
+            accentColor = translationActionAccentColor(theme, customBorder, customFg),
+            onPreviewDismissed = ::readingWordDismissed)
+    }
+
+    private fun readingWordDismissed() {
+        // A late network response for a dismissed word must not reopen the compact preview.
+        cancelFloatingWordLookup(dismissPreview = false)
+        clearFloatingWordHighlight()
     }
 
     private fun cancelFloatingWordLookup(dismissPreview: Boolean) {
-        floatingWordRequestId += 1L
+        floatingWordRequestId++
         floatingWordLookupJob?.cancel()
         floatingWordLookupJob = null
         if (dismissPreview) {
@@ -1203,611 +754,301 @@ class OverlayManager(
             showOcrDebugBlocks(blocks, diagnosticId)
             return
         }
-        val diagPrefix = diagnosticId.toDiagPrefix()
-
-        val root = SourceObservationRoot(context) { sourceRootTouchActive = it }.apply {
-            this.alpha = if (overlayStyleMode == OverlayStyleMode.ADAPTIVE) 1f else this@OverlayManager.alpha
-        }
-        val dm = context.resources.displayMetrics
-        val physicalSize = physicalDisplaySize(context)
-        val screenW = physicalSize.width
-        val screenH = physicalSize.height
+        val screen = physicalDisplaySize(context)
+        val shiftX = regionOffset.x + offsetX
+        val shiftY = regionOffset.y + offsetY
+        val bounds = blocks.map { (source, _) -> with(source.boundingBox) {
+            OverlayIntRect(left + shiftX, top + shiftY, right + shiftX, bottom + shiftY)
+        } }
+        val page = PositionedPage(bounds, screen.width, screen.height)
+        val root = SourceObservationRoot(context) { sourceRootTouchActive = it }
+        val adaptive = overlayStyleMode == OverlayStyleMode.ADAPTIVE
+        root.alpha = if (adaptive) 1f else alpha
         val interactionPlan = translationBlockInteractionPlan(translationBlockInteractionMode)
-        val defaultIsVertical = orientation == TextOrientation.VERTICAL_RTL ||
-            orientation == TextOrientation.VERTICAL_LTR
-        val defaultLeftToRight = orientation == TextOrientation.VERTICAL_LTR
-        VerticalDiagnosticLog.i(
-            "${diagPrefix}overlay showBlocks count=${blocks.size} orientation=$orientation vertical=$defaultIsVertical " +
-                "leftToRight=$defaultLeftToRight followBlockOrientations=$followBlockOrientations " +
-                "screen=${screenW}x${screenH} resources=${dm.widthPixels}x${dm.heightPixels} " +
-                "textSizeSp=$textSizeSp " +
-                "alpha=$alpha placement=$placement offset=(${offsetX},${offsetY}) " +
-                "regionOffset=(${regionOffset.x},${regionOffset.y}) allowWrap=$allowWrap " +
-                "avoidCollision=$avoidCollision theme=$theme styleMode=$overlayStyleMode"
-        )
-        // 估算每行像素高度（行间距系数 1.3，跟 setLineSpacing 一致）
-        val lineHeightPx = (
-            textSizeSp * dm.density * 1.3f * overlayTextStyle.lineSpacingMultiplier
-        ).toInt().coerceAtLeast(16)
-        val verticalTextPaddingHorizontalPx = 8
-        val verticalMinReadableSlotWidthPx = (
-            ceil(
-                TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP,
-                    textSizeSp.toFloat(),
-                    dm
-                ) * 1.15f
-            ).toInt() + verticalTextPaddingHorizontalPx * 2
-        ).coerceAtLeast(1)
-
-        // 所有 bounding box 一份用于碰撞检测（不影响 blocks 原始顺序，流式 updateBlockText 仍按 idx 找）
-        val allBoxes = blocks.map { it.first.boundingBox }
-        val allOverlayRects = allBoxes.map {
-            OverlayIntRect(
-                left = it.left + regionOffset.x + offsetX,
-                top = it.top + regionOffset.y + offsetY,
-                right = it.right + regionOffset.x + offsetX,
-                bottom = it.bottom + regionOffset.y + offsetY
-            )
-        }
-
-        blocks.forEachIndexed { idx, (block, dst) ->
-            val b: Rect = block.boundingBox
-            val presentationRotation = ((block.presentationRotationDegrees % 360) + 360) % 360
-            val presentationQuarterTurn = presentationRotation == 90 || presentationRotation == 270
-            val blockOrientation = resolveOverlayBlockOrientation(
-                pageOrientation = orientation,
-                blockOrientation = block.layoutOrientation,
-                followRecognition = followBlockOrientations,
-            )
-            val isVertical = blockOrientation == TextOrientation.VERTICAL_RTL ||
-                blockOrientation == TextOrientation.VERTICAL_LTR
-            val leftToRight = blockOrientation == TextOrientation.VERTICAL_LTR
-            val adaptiveStyle = if (overlayStyleMode == OverlayStyleMode.ADAPTIVE) {
-                adaptiveStyles.getOrNull(idx)
-            } else {
-                null
-            }
-            val blockTextSizeSp = adaptiveStyle?.maxTextSizeSp ?: textSizeSp.toFloat()
-            val blockForeground = adaptiveStyle?.foregroundColor ?: themeFgColor()
-            val adaptiveRenderPlan = when {
-                overlayStyleMode == OverlayStyleMode.ADAPTIVE && pixelMaskPatchPipelineEnabled ->
-                    AdaptiveRegionRenderPolicy.resolve(
-                        granularity = block.regionGranularity,
-                        foregroundColor = blockForeground,
-                        pixelMaskPatchPipelineEnabled = true,
-                    )
-                adaptiveStyle != null -> AdaptiveRegionRenderPolicy.resolve(
-                    granularity = block.regionGranularity,
-                    foregroundColor = blockForeground,
-                    pixelMaskPatchPipelineEnabled = false,
-                )
-                else -> null
-            }
-            val blockTextStyle = adaptiveRenderPlan?.textStyle ?: overlayTextStyle
-            val blockBackground: Drawable? = when (adaptiveRenderPlan?.backgroundMode) {
-                AdaptiveRegionBackgroundMode.ERASE_SOURCE -> adaptiveBg(requireNotNull(adaptiveStyle), block)
-                AdaptiveRegionBackgroundMode.TRANSPARENT -> null
-                null -> themeBg()
-            }
+        val metrics = context.resources.displayMetrics
+        val lineHeight = maxOf(16, (textSizeSp * metrics.density * 1.3f * overlayTextStyle.lineSpacingMultiplier).toInt())
+        val minimumColumn = ceil(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+            textSizeSp.toFloat(), metrics) * 1.15f).toInt() + 16
+        val gap = pixels(8).coerceAtLeast(8)
+        val prefix = diagnosticId.toDiagPrefix()
+        VerticalDiagnosticLog.i("${prefix}overlay showBlocks count=${blocks.size} orientation=$orientation " +
+            "screen=${page.width}x${page.height} region=($shiftX,$shiftY) placement=$placement " +
+            "wrap=$allowWrap collision=$avoidCollision theme=$theme style=$overlayStyleMode textSizeSp=$textSizeSp")
+        blocks.forEachIndexed { index, (source, translation) ->
+            val box = bounds[index]
+            val space = page.space(index, avoidCollision)
+            val adaptiveStyle = if (adaptive) adaptiveStyles.getOrNull(index) else null
+            val font = describeBlockStyle(source, adaptiveStyle, adaptive && pixelMaskPatchPipelineEnabled)
             if (adaptiveStyle != null && pixelMaskPatchPipelineEnabled) {
-                blockPixelMaskFallbackBackgrounds[idx] = adaptiveFallbackBg(adaptiveStyle, block)
+                blockPixelMaskFallbackBackgrounds[index] = adaptiveSurface(adaptiveStyle, source, entireBlock = true)
             }
-            blockContents[idx] = TranslationBlockContent(block.text, dst)
-            val baseLeft = (b.left + regionOffset.x + offsetX).coerceAtLeast(0)
-            val overlayRect = allOverlayRects[idx]
-            val rotatedLayout = if (presentationRotation != 0) {
-                OverlayPresentationGeometry.layout(overlayRect, presentationRotation)
-            } else null
-            val origW = (b.right - b.left).coerceAtLeast(0)
-            val origH = (b.bottom - b.top).coerceAtLeast(0)
-            val logicalW = if (presentationQuarterTurn) origH else origW
-            val logicalH = if (presentationQuarterTurn) origW else origH
-            val adaptiveSize = adaptiveStyle?.let { adaptiveOverlaySize(logicalW, logicalH) }
-            VerticalDiagnosticLog.i(
-                "${diagPrefix}overlay block#${idx + 1} pageOrientation=$orientation " +
-                    "blockOrientation=$blockOrientation box=${b.toDiagString()} " +
-                    "screenBox=${overlayRect.toDiagString()} orig=${origW}x${origH} " +
-                    "src=${block.text.toDiagText()} dst=${dst.toDiagText()} " +
-                    (adaptiveStyle?.let {
-                        val estimate = it.textSizeEstimate
-                        "adaptiveBg=#${it.backgroundColor.toUInt().toString(16)} " +
-                            "adaptiveFg=#${it.foregroundColor.toUInt().toString(16)} " +
-                            "adaptiveMaxSp=${String.format(java.util.Locale.US, "%.1f", it.maxTextSizeSp)} " +
-                            "textSizeSource=${estimate.source.name} " +
-                            "sourceMedianPx=${estimate.sourceLineMedianPx?.let { value ->
-                                String.format(java.util.Locale.US, "%.1f", value)
-                            } ?: "none"} " +
-                            "glyphs=${estimate.sourceGlyphCount} " +
-                            "scaledDensity=${String.format(java.util.Locale.US, "%.2f", estimate.scaledDensity)} " +
-                            "sourceBoxes=${block.sourceBoxes.size} " +
-                            "regionGranularity=${block.regionGranularity.name} " +
-                            "pixelMaskPipeline=$pixelMaskPatchPipelineEnabled " +
-                            "renderBackground=${adaptiveRenderPlan?.backgroundMode?.name} " +
-                            "eraseMode=${when (adaptiveRenderPlan?.backgroundMode) {
-                                AdaptiveRegionBackgroundMode.TRANSPARENT -> "none"
-                                else -> if (block.sourceBoxes.isEmpty()) "full" else "source_boxes"
-                            }} " +
-                            "exactSize=${adaptiveSize?.width}x${adaptiveSize?.height} " +
-                            "confidence=${String.format(java.util.Locale.US, "%.2f", it.confidence)} " +
-                            "fallback=${it.fallbackReason.name}"
-                    } ?: "adaptive=none")
-            )
-
-            // 四方向碰撞检测：用矩形相交判断"水平重叠"，比"中心距离 < origW"准得多
-            // （短原文 + 长译文的场景，中心距离误判会漏掉下方实际相撞的 box）。
-            val verticalTolerance = (origH * 1.5).toInt().coerceAtLeast(30)
-
-            // 右邻：同一行内（top 接近）、左边比本块右
-            val rightNeighborLeft = if (avoidCollision) {
-                allBoxes.asSequence()
-                    .filter { it !== b }
-                    .filter { kotlin.math.abs(it.top - b.top) <= verticalTolerance }
-                    .filter { it.left > b.right - 10 }
-                    .minOfOrNull { it.left }
-                    ?: screenW
-            } else screenW
-
-            val collisionMaxW = (rightNeighborLeft + regionOffset.x + offsetX - baseLeft - 8)
-                .coerceAtLeast(origW.coerceAtLeast(120))
-            val finalMaxW = minOf(collisionMaxW, screenW - baseLeft - 8).coerceAtLeast(120)
-
-            // 译文展开后的水平范围（OCR 坐标系，取 finalMaxW 作为上限，保守估算最坏情况）
-            val textRightOcr = (baseLeft + finalMaxW - regionOffset.x - offsetX).coerceAtMost(screenW)
-            val textLeftOcr = b.left  // 译文起点对齐原文左边
-
-            val baseTop = when (placement) {
-                OverlayPlacement.BELOW -> b.bottom + regionOffset.y + 2 + offsetY
-                OverlayPlacement.OVERLAP -> b.top + regionOffset.y + offsetY
-                OverlayPlacement.ABOVE -> b.top + regionOffset.y - (textSizeSp * 3).toInt() - 4 + offsetY
+            val direction = resolveOverlayBlockOrientation(orientation, source.layoutOrientation, followBlockOrientations)
+            val vertical = direction == TextOrientation.VERTICAL_RTL || direction == TextOrientation.VERTICAL_LTR
+            val rtl = direction == TextOrientation.VERTICAL_RTL || direction == TextOrientation.HORIZONTAL_RTL
+            val turn = Math.floorMod(source.presentationRotationDegrees, 360)
+            val rotated = if (turn != 0) OverlayPresentationGeometry.layout(box, turn) else null
+            val logicalWidth = rotated?.width ?: box.width
+            val logicalHeight = rotated?.height ?: box.height
+            val fixedTop = when {
+                vertical || adaptiveStyle != null || placement == OverlayPlacement.OVERLAP -> box.top
+                placement == OverlayPlacement.ABOVE -> box.top - textSizeSp * 3 - 4
+                else -> box.bottom + 2
             }
-            val resolvedBaseTop = adaptiveSize?.let { b.top + regionOffset.y + offsetY } ?: baseTop
-
-            // 下邻：水平有矩形相交 + top 在本块下方。比"中心距离"准。
-            val belowNeighborTop = if (avoidCollision) {
-                allBoxes.asSequence()
-                    .filter { it !== b }
-                    .filter { it.right > textLeftOcr && it.left < textRightOcr }  // 水平 overlap
-                    .filter { it.top > b.bottom - 4 }
-                    .minOfOrNull { it.top }
-                    ?: screenH
-            } else screenH
-
-            val overlayGapPx = (8 * dm.density).toInt().coerceAtLeast(8)
-            val belowBoundaryScreen = if (belowNeighborTop >= screenH) {
-                screenH
+            val top = fixedTop.coerceAtLeast(0)
+            val phase = resolveInitialAdaptiveTextLayoutPhase(translation,
+                if (recognizedSourcePending) AdaptiveTextLayoutPhase.PLACEHOLDER else null)
+            val slot = if (!vertical) null else if (adaptiveStyle == null) {
+                verticalOverlaySlot(box, bounds, page.width, rtl, gap, minimumColumn)
             } else {
-                belowNeighborTop + regionOffset.y + offsetY
+                val left = box.left.coerceIn(0, page.width - 1)
+                VerticalOverlaySlot(left, box.right.coerceIn(left + 1, page.width))
             }
-            val horizontalAvailableHeightPx = when (placement) {
-                OverlayPlacement.ABOVE -> {
-                    b.top + regionOffset.y + offsetY - resolvedBaseTop - overlayGapPx
-                }
-                OverlayPlacement.BELOW,
-                OverlayPlacement.OVERLAP -> belowBoundaryScreen - resolvedBaseTop - overlayGapPx
-            }.coerceAtLeast(lineHeightPx)
-
-            var verticalSlotForLayout: VerticalOverlaySlot? = null
-            var verticalHeightForLayout = FrameLayout.LayoutParams.WRAP_CONTENT
-            val view: View = if (isVertical) {
-                val slot = adaptiveSize?.let {
-                    val left = overlayRect.left.coerceIn(0, screenW - 1)
-                    val right = overlayRect.right.coerceIn(left + 1, screenW)
-                    VerticalOverlaySlot(left = left, right = right)
-                } ?: verticalOverlaySlot(
-                    rect = overlayRect,
-                    allRects = allOverlayRects,
-                    screenWidth = screenW,
-                    rightToLeft = !leftToRight,
-                    minGapPx = (8 * dm.density).toInt().coerceAtLeast(8),
-                    minReadableWidthPx = verticalMinReadableSlotWidthPx
-                )
-                val verticalHeightPx = adaptiveSize?.height ?: origH
-                    .coerceAtLeast(lineHeightPx * 2 + 8)
-                    .coerceAtLeast(1)
-                verticalSlotForLayout = slot
-                verticalHeightForLayout = verticalHeightPx
-                Timber.tag("Overlay").i(
-                    "vertical block #%d box=(%d,%d,%d,%d) slot=(%d,%d) slotW=%d minW=%d h=%d",
-                    idx + 1,
-                    overlayRect.left,
-                    overlayRect.top,
-                    overlayRect.right,
-                    overlayRect.bottom,
-                    slot.left,
-                    slot.right,
-                    slot.width,
-                    verticalMinReadableSlotWidthPx,
-                    verticalHeightPx
-                )
-                VerticalDiagnosticLog.i(
-                    "${diagPrefix}overlay vertical block#${idx + 1} slot=${slot.toDiagString()} " +
-                        "slotW=${slot.width} minW=$verticalMinReadableSlotWidthPx " +
-                        "height=$verticalHeightPx leftToRight=$leftToRight " +
-                        "normalizedDst=${normalizeVerticalOverlayText(dst).toDiagText()}"
-                )
-                // 竖排（tategaki）走 VerticalTextView：逐字纵向画，列从右往左换。
-                // 强制 OVERLAP 语义——竖排里 BELOW/ABOVE 没意义（日漫气泡是固定的，译文
-                // 覆盖原文位置）；用户即使选了 BELOW/ABOVE，竖排也按 OVERLAP 处理。
-                VerticalTextView(context).apply verticalView@ {
-                    this.text = dst
-                    this.leftToRight = leftToRight
-                    this.typeface = overlayTypeface
-                    applyTextStyle(blockTextStyle)
-                    this.background = blockBackground
-                    setTextColor(blockForeground)
-                    setTextSizeSp(blockTextSizeSp)
+            val columnHeight = if (adaptiveStyle != null) logicalHeight else maxOf(box.height, lineHeight * 2 + 8)
+            val view = if (vertical) {
+                verticalBlockView(translation, rtl, columnHeight, font, phase) { target, snapshot ->
                     if (adaptiveStyle != null) {
-                        minimumReadableTextSizeSp = ADAPTIVE_MIN_TEXT_SIZE_SP.toFloat()
-                        minimumReadableTextSizeRatio = 0f
-                        adaptiveTextFitEnabled = true
-                        adaptiveMaximumTextSizeSp = ADAPTIVE_MAX_TEXT_SIZE_SP.toFloat()
-                        adaptiveTextLayoutPhase = resolveInitialAdaptiveTextLayoutPhase(
-                            text = dst,
-                            requestedPhase = if (recognizedSourcePending) {
-                                AdaptiveTextLayoutPhase.PLACEHOLDER
-                            } else {
-                                null
-                            },
-                        )
-                        onAdaptiveTextFitResolved = { snapshot ->
-                            val expanded = presentationRotation == 0 && expandAdaptiveVerticalViewport(
-                                view = this@verticalView,
-                                blockIndex = idx,
-                                sourceRect = overlayRect,
-                                allRects = allOverlayRects,
-                                screenWidth = screenW,
-                                rightToLeft = !leftToRight,
-                                minGapPx = (8 * dm.density).toInt().coerceAtLeast(8),
-                                snapshot = snapshot,
-                                diagPrefix = diagPrefix,
-                            )
-                            if (!expanded) {
-                                logAdaptiveVerticalTextSize(
-                                    diagPrefix = diagPrefix,
-                                    blockIndex = idx,
-                                    style = adaptiveStyle,
-                                    snapshot = snapshot,
-                                )
-                            }
-                        }
-                    }
-                    // 竖排高度由 LayoutParams 固定到原文 box；Drawer 会按 boundsH 自动换列。
-                    minimumHeight = verticalHeightPx
-                    if (adaptiveStyle != null) {
-                        setPadding(0, 0, 0, 0)
-                    } else {
-                        setPadding(verticalTextPaddingHorizontalPx, 4, verticalTextPaddingHorizontalPx, 4)
+                        val grew = turn == 0 && expandAdaptiveVerticalViewport(target, index, box, bounds,
+                            page.width, rtl, gap, snapshot, prefix)
+                        if (!grew) logAdaptiveVerticalTextSize(prefix, index, adaptiveStyle, snapshot)
                     }
                 }
             } else {
-                val horizontalRightToLeft = blockOrientation == TextOrientation.HORIZONTAL_RTL
-                StyledTranslationTextView(context).apply horizontalView@ {
-                    this.horizontalRightToLeft = horizontalRightToLeft
-                    setTranslationText(dst)
-                    gravity = if (horizontalRightToLeft) {
-                        Gravity.END
-                    } else {
-                        Gravity.START
-                    }
-                    background = blockBackground
-                    setTextColor(blockForeground)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, blockTextSizeSp)
-                    applyOverlayTextStyle(
-                        style = blockTextStyle,
-                        baseTypeface = overlayTypeface,
-                        baseLineSpacingMultiplier = 1.05f
-                    )
-                    if (adaptiveStyle != null && allowWrap) {
-                        adaptiveTextFitEnabled = true
-                        adaptiveTextLayoutPhase = resolveInitialAdaptiveTextLayoutPhase(
-                            text = dst,
-                            requestedPhase = if (recognizedSourcePending) {
-                                AdaptiveTextLayoutPhase.PLACEHOLDER
-                            } else {
-                                null
-                            },
-                        )
-                        val initialMaxSizeSp = when (adaptiveTextLayoutPhase) {
-                            AdaptiveTextLayoutPhase.PLACEHOLDER -> adaptiveStyle.maxTextSizeSp
-                            AdaptiveTextLayoutPhase.STREAMING,
-                            AdaptiveTextLayoutPhase.FINAL -> ADAPTIVE_MAX_TEXT_SIZE_SP.toFloat()
-                        }
-                        adaptiveAutoSizeMaxSp(initialMaxSizeSp)?.let { maxSizeSp ->
-                            setAutoSizeTextTypeUniformWithConfiguration(
-                                ADAPTIVE_MIN_TEXT_SIZE_SP,
-                                maxSizeSp,
-                                1,
-                                TypedValue.COMPLEX_UNIT_SP,
-                            )
-                        }
-                        onAdaptiveTextLayoutResolved = { snapshot ->
-                            val expanded = presentationRotation == 0 && expandAdaptiveHorizontalViewport(
-                                view = this@horizontalView,
-                                blockIndex = idx,
-                                topPx = resolvedBaseTop.coerceAtLeast(0),
-                                screenHeight = screenH,
-                                lowerBoundaryPx = belowBoundaryScreen,
-                                gapPx = overlayGapPx,
-                                snapshot = snapshot,
-                                diagPrefix = diagPrefix,
-                            )
-                            if (!expanded) {
-                                logAdaptiveHorizontalTextSize(
-                                    diagPrefix = diagPrefix,
-                                    blockIndex = idx,
-                                    style = adaptiveStyle,
-                                    snapshot = snapshot,
-                                )
-                            }
-                        }
-                    }
-                    if (horizontalRightToLeft) {
-                        gravity = (gravity and Gravity.VERTICAL_GRAVITY_MASK) or Gravity.END
-                        textAlignment = View.TEXT_ALIGNMENT_GRAVITY
-                    }
-                    if (allowWrap) {
-                        setSingleLine(false)
-                        // Use the actual vertical slot. A fixed line cap leaves most of a tall
-                        // merged OVERLAP box empty while TextView scrolls inside its first rows.
-                        maxLines = horizontalOverlayMaxLines(
-                            allowWrap = true,
-                            adaptiveTextFitEnabled = adaptiveStyle != null,
-                            availableHeightPx = horizontalAvailableHeightPx,
-                            estimatedLineHeightPx = lineHeightPx,
-                        )
-                        ellipsize = null
-                    } else {
-                        // 强制单行模式：长译文不再显示"…"截断，改用 MARQUEE 跑马灯——文本超
-                        // 出可视区域时自动横向滚动，能看到完整内容；短文本则像普通 TextView。
-                        // marquee 需要 view 拿到 focus 或 isSelected=true 才会启动；overlay 窗
-                        // 口拿不到 focus（我们设的 FLAG_NOT_FOCUSABLE），所以靠 isSelected。
-                        setSingleLine(true)
-                        maxLines = horizontalOverlayMaxLines(
-                            allowWrap = false,
-                            adaptiveTextFitEnabled = adaptiveStyle != null,
-                            availableHeightPx = horizontalAvailableHeightPx,
-                            estimatedLineHeightPx = lineHeightPx,
-                        )
-                        ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
-                        marqueeRepeatLimit = -1
-                        isSelected = true
-                        isFocusable = true
-                        isFocusableInTouchMode = true
-                    }
-                    isHorizontalFadingEdgeEnabled = false
-                    // 智能 maxWidth：受 (相邻块左边界, 屏幕右边) 双重约束
-                    maxWidth = if (presentationQuarterTurn) {
-                        logicalW.coerceAtLeast(1)
-                    } else {
-                        minOf(collisionMaxW, screenW - baseLeft - 8).coerceAtLeast(120)
-                    }
+                val bottom = if (placement == OverlayPlacement.ABOVE) box.top else space.bottom
+                val maxLines = horizontalOverlayMaxLines(allowWrap, adaptiveStyle != null,
+                    maxOf(lineHeight, bottom - fixedTop - gap), lineHeight)
+                horizontalBlockView(translation, rtl, font, phase, maxLines,
+                    if (turn == 90 || turn == 270) logicalWidth else space.width,
+                    logicalWidth, logicalHeight) { target, snapshot ->
                     if (adaptiveStyle != null) {
-                        setPadding(0, 0, 0, 0)
-                    } else if (placement == OverlayPlacement.OVERLAP) {
-                        minWidth = logicalW
-                        minHeight = logicalH
-                        setPadding(8, 4, 8, 4)
+                        val grew = turn == 0 && expandAdaptiveHorizontalViewport(target, index, top,
+                            page.height, space.bottom, gap, snapshot, prefix)
+                        if (!grew) logAdaptiveHorizontalTextSize(prefix, index, adaptiveStyle, snapshot)
                     }
                 }
             }
-            if (presentationRotation != 0) {
-                view.pivotX = 0f
-                view.pivotY = 0f
-                view.rotation = presentationRotation.toFloat()
-            }
-
-            // 竖排位置：强制 OVERLAP。RTL 时把 View 右边缘锚到原文 box 右边缘，让新增列向左展开；
-            // LTR 时把左边缘锚到原文 box 左边缘。横排走原 placement 逻辑。
-            val finalLeft: Int
-            val finalTop: Int
-            val finalRight: Int
-            if (presentationRotation != 0) {
-                finalLeft = requireNotNull(rotatedLayout).left
-                finalRight = 0
-                finalTop = rotatedLayout.top
-            } else if (isVertical) {
-                finalLeft = (b.left + regionOffset.x + offsetX).coerceAtLeast(0)
-                finalRight = (b.right + regionOffset.x + offsetX).coerceIn(0, screenW)
-                finalTop = (b.top + regionOffset.y + offsetY).coerceAtLeast(0)
-            } else {
-                finalLeft = baseLeft
-                finalRight = 0
-                finalTop = resolvedBaseTop.coerceAtLeast(0)
-            }
-            val lp = FrameLayout.LayoutParams(
-                if (presentationRotation != 0) {
-                    requireNotNull(rotatedLayout).width
-                } else if (adaptiveSize != null) {
-                    adaptiveSize.width
-                } else if (isVertical) {
-                    verticalSlotForLayout?.width ?: FrameLayout.LayoutParams.WRAP_CONTENT
-                } else {
-                    FrameLayout.LayoutParams.WRAP_CONTENT
-                },
-                if (presentationRotation != 0) {
-                    requireNotNull(rotatedLayout).height
-                } else if (adaptiveSize != null) {
-                    adaptiveSize.height
-                } else if (isVertical) {
-                    verticalHeightForLayout.coerceAtLeast(1)
-                } else {
-                    FrameLayout.LayoutParams.WRAP_CONTENT
+            val layout = when {
+                rotated != null -> {
+                    view.pivotX = 0f
+                    view.pivotY = 0f
+                    view.rotation = turn.toFloat()
+                    FrameLayout.LayoutParams(rotated.width, rotated.height, Gravity.TOP or Gravity.LEFT).apply {
+                        leftMargin = rotated.left
+                        topMargin = rotated.top
+                    }
                 }
-            ).apply {
-                topMargin = finalTop
-                if (presentationRotation != 0) {
-                    leftMargin = finalLeft
-                } else if (isVertical && !leftToRight) {
-                    gravity = Gravity.TOP or Gravity.RIGHT
-                    rightMargin = (screenW - (verticalSlotForLayout?.right ?: finalRight)).coerceAtLeast(0)
-                } else if (isVertical) {
-                    leftMargin = verticalSlotForLayout?.left ?: finalLeft
-                } else {
-                    leftMargin = finalLeft
+                slot != null -> FrameLayout.LayoutParams(if (adaptiveStyle == null) slot.width else logicalWidth,
+                    columnHeight, Gravity.TOP or if (rtl) Gravity.RIGHT else Gravity.LEFT).apply {
+                    topMargin = top
+                    if (rtl) rightMargin = page.width - slot.right else leftMargin = slot.left
+                }
+                else -> FrameLayout.LayoutParams(if (adaptiveStyle == null) -2 else logicalWidth,
+                    if (adaptiveStyle == null) -2 else logicalHeight, Gravity.TOP or Gravity.LEFT).apply {
+                    topMargin = top
+                    leftMargin = box.left.coerceIn(0, page.width - 1)
                 }
             }
-            VerticalDiagnosticLog.i(
-                "${diagPrefix}overlay layout block#${idx + 1} left=${lp.leftMargin} top=${lp.topMargin} " +
-                    "rightMargin=${lp.rightMargin} width=${lp.width} height=${lp.height} gravity=${lp.gravity} " +
-                    "baseTop=$baseTop resolvedBaseTop=$resolvedBaseTop " +
-                    "finalMaxW=$finalMaxW belowNeighborTop=$belowNeighborTop"
-            )
-            root.addView(view, lp)
-            blockViews[idx] = view
-            configureTranslationBlockView(idx, view, interactionPlan)
+            root.addView(view, layout)
+            blockContents[index] = TranslationBlockContent(source.text, translation)
+            blockViews[index] = view
+            configureTranslationBlockView(index, view, interactionPlan)
+            VerticalDiagnosticLog.i("${prefix}overlay layout block#${index + 1} sourceBox=${source.boundingBox.toDiagString()} " +
+                "display=${box.toDiagString()} direction=$direction rotation=$turn size=${layout.width}x${layout.height} " +
+                "left=${layout.leftMargin} right=${layout.rightMargin} top=${layout.topMargin} available=$space " +
+                "region=${source.regionGranularity} sourceBoxes=${source.sourceBoxes.size} adaptive=$adaptiveStyle " +
+                "src=${source.text.toDiagText()} dst=${translation.toDiagText()}")
             view.post {
-                val location = IntArray(2)
-                view.getLocationOnScreen(location)
-                VerticalDiagnosticLog.i(
-                    "${diagPrefix}overlay measured block#${idx + 1} " +
-                        "screenPos=(${location[0]},${location[1]}) measured=${view.width}x${view.height}"
-                )
+                if (blockViews[index] === view) {
+                    val xy = IntArray(2)
+                    view.getLocationOnScreen(xy)
+                    VerticalDiagnosticLog.i("${prefix}overlay measured block#${index + 1} screen=(${xy[0]},${xy[1]}) " +
+                        "measured=${view.width}x${view.height}")
+                }
             }
         }
         root.setOnClickListener { clear() }
-
         val params = newLayoutParams(focusable = interactionPlan.windowFocusable)
-        val cutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            cutoutModeLogLabel(params.layoutInDisplayCutoutMode)
-        } else {
-            cutoutModeLogLabel(null)
-        }
         val host = if (interactionPlan.useDecorViewActionModeHost) "dialog" else "window-manager"
-        VerticalDiagnosticLog.i(
-            "${diagPrefix}overlay window add host=$host screen=${screenW}x$screenH type=${params.type} " +
-                "flags=0x${params.flags.toString(16)} cutoutMode=$cutoutMode"
-        )
-        val addResult = if (interactionPlan.useDecorViewActionModeHost) {
-            showBlocksInActionModeDialog(root, params)
-        } else {
-            runCatching { addSourceView(root, params) }
-        }
-        addResult
-            .onSuccess { VerticalDiagnosticLog.i("${diagPrefix}overlay window added host=$host") }
-            .onFailure { VerticalDiagnosticLog.w(it, "${diagPrefix}overlay window add failed host=$host") }
-        if (addResult.isSuccess) {
+        val result = if (interactionPlan.useDecorViewActionModeHost) showBlocksInActionModeDialog(root, params)
+            else runCatching { addSourceView(root, params) }
+        result.onSuccess {
             blocksView = root
             raisePerformanceOverlayAboveTranslation()
+            VerticalDiagnosticLog.i("${prefix}overlay attached host=$host flags=${params.flags} screen=${page.width}x${page.height}")
+        }.onFailure {
+            clearBlockResults()
+            VerticalDiagnosticLog.w(it, "${prefix}overlay attach failed host=$host")
         }
     }
 
-    private fun showBlocksInActionModeDialog(
-        root: View,
-        params: WindowManager.LayoutParams,
-    ): Result<Unit> {
-        var pendingDialog: Dialog? = null
-        return runCatching {
-            val dialog = Dialog(context, R.style.Theme_ClickTranslate_Transparent)
-                .also { pendingDialog = it }
+    private data class BlockStyle(val adaptive: AdaptiveOverlayStyle?, val text: OverlayTextStyle,
+        val color: Int, val sizeSp: Float, val surface: Drawable?)
+
+    private fun describeBlockStyle(block: TextBlock, fitted: AdaptiveOverlayStyle?, usePixelMask: Boolean): BlockStyle {
+        val color = fitted?.foregroundColor ?: themeFgColor()
+        val plan = if (fitted == null && !usePixelMask) null
+            else AdaptiveRegionRenderPolicy.resolve(block.regionGranularity, color, usePixelMask)
+        val surface = when (plan?.backgroundMode) {
+            null -> themeBg()
+            AdaptiveRegionBackgroundMode.ERASE_SOURCE -> fitted?.let { adaptiveSurface(it, block, entireBlock = false) }
+            AdaptiveRegionBackgroundMode.TRANSPARENT -> null
+        }
+        return BlockStyle(fitted, plan?.textStyle ?: overlayTextStyle, color, fitted?.maxTextSizeSp ?: textSizeSp.toFloat(), surface)
+    }
+
+    private fun verticalBlockView(value: String, rtl: Boolean, columnHeight: Int, style: BlockStyle,
+        phase: AdaptiveTextLayoutPhase, measured: (VerticalTextView, AdaptiveVerticalTextFitSnapshot) -> Unit): View {
+        val target = VerticalTextView(context)
+        with(target) {
+            text = value
+            leftToRight = !rtl
+            typeface = overlayTypeface
+            applyTextStyle(style.text)
+            background = style.surface
+            setTextColor(style.color)
+            setTextSizeSp(style.sizeSp)
+            minimumHeight = columnHeight
+            if (style.adaptive != null) {
+                minimumReadableTextSizeSp = ADAPTIVE_MIN_TEXT_SIZE_SP.toFloat()
+                minimumReadableTextSizeRatio = 0f
+                adaptiveMaximumTextSizeSp = ADAPTIVE_MAX_TEXT_SIZE_SP.toFloat()
+                adaptiveTextLayoutPhase = phase
+                adaptiveTextFitEnabled = true
+                onAdaptiveTextFitResolved = { measured(target, it) }
+            } else setPadding(8, 4, 8, 4)
+        }
+        return target
+    }
+
+    private fun horizontalBlockView(value: String, rtl: Boolean, style: BlockStyle, phase: AdaptiveTextLayoutPhase,
+        lines: Int, widthLimit: Int, sourceWidth: Int, sourceHeight: Int,
+        measured: (StyledTranslationTextView, AdaptiveHorizontalTextLayoutSnapshot) -> Unit): View {
+        val target = StyledTranslationTextView(context)
+        with(target) {
+            horizontalRightToLeft = rtl
+            gravity = if (rtl) Gravity.END else Gravity.START
+            setTranslationText(value)
+            setTextColor(style.color)
+            textSize = style.sizeSp
+            background = style.surface
+            applyOverlayTextStyle(style.text, overlayTypeface, baseLineSpacingMultiplier = 1.05f)
+            if (rtl) {
+                gravity = (gravity and Gravity.VERTICAL_GRAVITY_MASK) or Gravity.END
+                textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+            }
+            setSingleLine(!allowWrap)
+            maxLines = lines
+            maxWidth = widthLimit
+            isHorizontalFadingEdgeEnabled = false
+            if (!allowWrap) {
+                isSelected = true
+                isFocusableInTouchMode = true
+                isFocusable = true
+                marqueeRepeatLimit = -1
+                ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            } else {
+                ellipsize = null
+                if (style.adaptive != null) {
+                    adaptiveTextFitEnabled = true
+                    adaptiveTextLayoutPhase = phase
+                    val maximum = if (phase == AdaptiveTextLayoutPhase.PLACEHOLDER) style.sizeSp else ADAPTIVE_MAX_TEXT_SIZE_SP.toFloat()
+                    adaptiveAutoSizeMaxSp(maximum)?.let {
+                        setAutoSizeTextTypeUniformWithConfiguration(ADAPTIVE_MIN_TEXT_SIZE_SP, it, 1, TypedValue.COMPLEX_UNIT_SP)
+                    }
+                    onAdaptiveTextLayoutResolved = { measured(target, it) }
+                }
+            }
+            if (style.adaptive == null && placement == OverlayPlacement.OVERLAP) {
+                minWidth = minOf(sourceWidth, widthLimit)
+                minHeight = sourceHeight
+                setPadding(8, 4, 8, 4)
+            }
+        }
+        return target
+    }
+
+    private fun showBlocksInActionModeDialog(root: View, params: WindowManager.LayoutParams): Result<Unit> {
+        val dialog = try { Dialog(context, R.style.Theme_ClickTranslate_Transparent) }
+        catch (unavailable: RuntimeException) { return Result.failure(unavailable) }
+        try {
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
             dialog.setCancelable(false)
-            dialog.setCanceledOnTouchOutside(false)
-            dialog.setContentView(root)
-            val window = requireNotNull(dialog.window) { "Overlay dialog window is unavailable" }
+            val window = requireNotNull(dialog.window)
             window.setType(params.type)
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window.setDimAmount(0f)
-            window.clearFlags(
-                WindowManager.LayoutParams.FLAG_DIM_BEHIND or
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            )
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-            )
-            window.attributes = window.attributes.apply {
-                width = params.width
-                height = params.height
-                gravity = params.gravity
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    layoutInDisplayCutoutMode = params.layoutInDisplayCutoutMode
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    fitInsetsTypes = params.fitInsetsTypes
-                    fitInsetsSides = params.fitInsetsSides
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+            window.attributes = window.attributes.also { attributes ->
+                attributes.gravity = params.gravity
+                attributes.width = params.width
+                attributes.height = params.height
+                attributes.dimAmount = 0f
+                attributes.allowOverlayInDisplayCutout()
+                if (Build.VERSION.SDK_INT >= 30) {
+                    attributes.fitInsetsTypes = 0
+                    attributes.fitInsetsSides = 0
                 }
             }
-            window.decorView.setBackgroundColor(Color.TRANSPARENT)
+            dialog.setContentView(root)
             WindowCompat.setDecorFitsSystemWindows(window, false)
+            val decor = window.decorView
+            decor.setBackgroundColor(Color.TRANSPARENT)
             sourceVisibility.track(root, View.VISIBLE)
-            sourceVisibility.track(window.decorView, View.VISIBLE)
+            sourceVisibility.track(decor, View.VISIBLE)
             dialog.show()
-            sourceVisibility.setDesired(window.decorView, View.VISIBLE)
+            sourceVisibility.setDesired(decor, View.VISIBLE)
             window.setLayout(params.width, params.height)
             blocksDialog = dialog
-        }.onFailure {
+            return Result.success(Unit)
+        } catch (unavailable: RuntimeException) {
             sourceVisibility.untrack(root)
-            pendingDialog?.window?.decorView?.let(sourceVisibility::untrack)
-            runCatching { pendingDialog?.dismiss() }
+            dialog.window?.decorView?.let(sourceVisibility::untrack)
+            try { dialog.dismiss() } catch (_: RuntimeException) { }
+            return Result.failure(unavailable)
         }
     }
 
-    private fun showOcrDebugBlocks(
-        blocks: List<Pair<TextBlock, String>>,
-        diagnosticId: Long?,
-    ) {
-        val root = SourceObservationRoot(context) { sourceRootTouchActive = it }
-        val dm = context.resources.displayMetrics
-        val physicalSize = physicalDisplaySize(context)
-        val screenW = physicalSize.width
-        val screenH = physicalSize.height
-        val strokePx = (2f * dm.density).toInt().coerceAtLeast(2)
-        val paddingPx = (3f * dm.density).toInt().coerceAtLeast(2)
-        val red = 0xFFFF2020.toInt()
-
+    private fun showOcrDebugBlocks(blocks: List<Pair<TextBlock, String>>, diagnosticId: Long?) {
+        val screen = physicalDisplaySize(context)
+        val host = SourceObservationRoot(context) { sourceRootTouchActive = it }
+        host.setOnClickListener { clear() }
+        val border = 0xFFFF2020.toInt()
+        val pad = maxOf(2, pixels(3))
         blocks.forEachIndexed { index, (block, translation) ->
-            val box = block.boundingBox
-            val left = (box.left + regionOffset.x).coerceIn(0, screenW)
-            val top = (box.top + regionOffset.y).coerceIn(0, screenH)
-            val right = (box.right + regionOffset.x).coerceIn(0, screenW)
-            val bottom = (box.bottom + regionOffset.y).coerceIn(0, screenH)
-            val state = OcrDebugBlockState(
-                source = block.text,
-                showSource = ocrDebugShowSourceText,
-                showTranslation = ocrDebugShowTranslation,
-            )
-            val label = debugBoxLabel(state, translation)
-            val view = TextView(context).apply {
-                text = label
+            val state = OcrDebugBlockState(block.text, ocrDebugShowSourceText, ocrDebugShowTranslation)
+            val label = TextView(context).apply {
                 tag = state
-                contentDescription = label.ifBlank { context.getString(R.string.ocr_debug_box_only) }
-                setTextColor(red)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                textSize = 10f
                 maxLines = 8
-                setPadding(paddingPx, paddingPx, paddingPx, paddingPx)
-                background = GradientDrawable().apply {
-                    setColor(0x00000000)
-                    setStroke(strokePx, red)
-                }
+                setTextColor(border)
+                setPadding(pad, pad, pad, pad)
+                background = GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(maxOf(2,pixels(2)),border) }
             }
-            root.addView(
-                view,
-                FrameLayout.LayoutParams(
-                    (right - left).coerceAtLeast(1),
-                    (bottom - top).coerceAtLeast(1),
-                ).apply {
-                    leftMargin = left
-                    topMargin = top
-                },
-            )
-            blockViews[index] = view
+            setDebugText(label, state, translation)
+            val box = block.boundingBox
+            val width = maxOf(1, screen.width)
+            val height = maxOf(1, screen.height)
+            val left = (box.left + regionOffset.x).coerceIn(0, width - 1)
+            val top = (box.top + regionOffset.y).coerceIn(0, height - 1)
+            val right = (box.right + regionOffset.x).coerceIn(left + 1, width)
+            val bottom = (box.bottom + regionOffset.y).coerceIn(top + 1, height)
+            host.addView(label, FrameLayout.LayoutParams(right-left, bottom-top, Gravity.TOP or Gravity.LEFT).apply {
+                leftMargin = left
+                topMargin = top
+            })
+            blockViews[index] = label
         }
-        root.setOnClickListener { clear() }
-        val params = newLayoutParams()
-        runCatching { addSourceView(root, params) }
-            .onSuccess {
-                blocksView = root
-                raisePerformanceOverlayAboveTranslation()
-            }
-            .onFailure {
-                Timber.w(it, "Failed to show OCR debug boxes")
-                return
-            }
-        VerticalDiagnosticLog.i(
-            "${diagnosticId.toDiagPrefix()}overlay OCR debug boxes count=${blocks.size} " +
-                "source=$ocrDebugShowSourceText translation=$ocrDebugShowTranslation"
-        )
+        if (attachFeedback(host, newLayoutParams())) {
+            blocksView = host
+            raisePerformanceOverlayAboveTranslation()
+            VerticalDiagnosticLog.i("${diagnosticId.toDiagPrefix()}overlay OCR debug boxes=${blocks.size} " +
+                "source=$ocrDebugShowSourceText translation=$ocrDebugShowTranslation")
+        } else clearBlockResults()
+    }
+
+    private fun setDebugText(label: TextView, state: OcrDebugBlockState, translation: String) {
+        val value = debugBoxLabel(state, translation)
+        label.text = value
+        label.contentDescription = value.ifBlank { context.getString(R.string.ocr_debug_box_only) }
     }
 
     private fun debugBoxLabel(state: OcrDebugBlockState, translation: String): String =
@@ -1820,325 +1061,141 @@ class OverlayManager(
             translationLabel = context.getString(R.string.ocr_debug_translation_label),
         )
 
-    private fun configureTranslationBlockView(
-        index: Int,
-        view: View,
-        plan: TranslationBlockInteractionPlan,
-    ) {
+    @SuppressLint("ClickableViewAccessibility")
+    private fun configureTranslationBlockView(index: Int, view: View, plan: TranslationBlockInteractionPlan) {
         view.isClickable = true
-        val nativeSelectionEnabled = plan.enableNativeTextSelection && view is TextView
-        if (nativeSelectionEnabled) {
-            (view as TextView).apply {
-                setTextIsSelectable(true)
-                if (plan.enableSelectedTextSpeech) {
-                    enableSelectionSpeech(
-                        label = context.getString(R.string.word_card_speak_selection),
-                        isEnabled = { translationBlockSelectionSpeechAction != null },
-                        correctionLabel = context.getString(R.string.translation_correction_action),
-                        correctionAction = {
-                            blockContents[index]
-                                ?.takeIf {
-                                    isTranslationCorrectionActionAvailable(
-                                        isFinal = index !in blockStreamingUpdateCounts,
-                                        source = it.source,
-                                        translation = it.translation,
-                                    )
-                                }
-                                ?.let { content ->
-                                    {
-                                        onTranslationCorrectionRequested(
-                                            TranslationCorrectionRequest(
-                                                observedSource = content.source,
-                                                translation = content.translation,
-                                            )
-                                        )
-                                    }
-                                }
-                        },
-                        onSpeak = { selectedText ->
-                            translationBlockSelectionSpeechAction?.onStart?.invoke(selectedText)
-                        },
-                    )
+        if (plan.enableNativeTextSelection && view is TextView) {
+            view.setTextIsSelectable(true)
+            view.isFocusableInTouchMode = true
+            if (plan.enableSelectedTextSpeech) view.enableSelectionSpeech(
+                label = context.getString(R.string.word_card_speak_selection),
+                isEnabled = { translationBlockSelectionSpeechAction != null },
+                onSpeak = { selectedText -> translationBlockSelectionSpeechAction?.onStart?.invoke(selectedText) },
+                correctionLabel = context.getString(R.string.translation_correction_action),
+                correctionAction = { selectedBlockCorrection(index) })
+            view.setOnTouchListener { target, touch ->
+                if (touch.actionMasked == MotionEvent.ACTION_DOWN && !target.hasFocus()) target.requestFocus()
+                if (touch.actionMasked != MotionEvent.ACTION_MOVE) {
+                    VerticalDiagnosticLog.i("${blocksDiagnosticId.toDiagPrefix()}overlay selection block#${index + 1} " +
+                        "action=${touch.actionMasked} focus=${target.hasFocus()} bounds=${view.selectionStart}..${view.selectionEnd}")
                 }
-                isFocusableInTouchMode = true
-                setOnTouchListener { touchedView, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            val hadFocus = touchedView.hasFocus()
-                            val focusReady = hadFocus || touchedView.requestFocus()
-                            VerticalDiagnosticLog.i(
-                                "${blocksDiagnosticId.toDiagPrefix()}overlay selection block#${index + 1} down " +
-                                    "windowFocus=${touchedView.hasWindowFocus()} hadFocus=$hadFocus " +
-                                    "focusReady=$focusReady selectable=$isTextSelectable " +
-                                    "movement=${movementMethod?.javaClass?.simpleName ?: "none"}"
-                            )
-                        }
-
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            VerticalDiagnosticLog.i(
-                                "${blocksDiagnosticId.toDiagPrefix()}overlay selection block#${index + 1} " +
-                                    "${if (event.actionMasked == MotionEvent.ACTION_UP) "up" else "cancel"} " +
-                                    "windowFocus=${touchedView.hasWindowFocus()} focus=${touchedView.hasFocus()} " +
-                                    "selection=($selectionStart,$selectionEnd)"
-                            )
-                        }
-                    }
-                    false
-                }
+                false
             }
         } else {
-            view.isFocusable = false
-            view.isFocusableInTouchMode = false
             view.isLongClickable = false
             view.setOnLongClickListener(null)
+            view.isFocusableInTouchMode = false
+            view.isFocusable = false
         }
-        updateTranslationBlockActionState(index)
         if (plan.openCopyPanelOnBlockTap) {
             view.setOnClickListener {
-                val content = blockContents[index] ?: return@setOnClickListener
-                if (!isTranslationBlockTextActionable(content.translation)) return@setOnClickListener
-                onTranslationBlockDetailRequested(content.source, content.translation)
+                val row = blockContents[index] ?: return@setOnClickListener
+                if (isTranslationBlockTextActionable(row.translation))
+                    onTranslationBlockDetailRequested(row.source, row.translation)
             }
-        } else {
-            view.setOnClickListener { clear() }
-        }
+        } else view.setOnClickListener { clear() }
+        updateTranslationBlockActionState(index)
+    }
+
+    private fun selectedBlockCorrection(index: Int): (() -> Unit)? {
+        val row = blockContents[index] ?: return null
+        if (!isTranslationCorrectionActionAvailable(index !in blockStreamingUpdateCounts, row.source, row.translation)) return null
+        val correction = TranslationCorrectionRequest(row.source, row.translation)
+        return { onTranslationCorrectionRequested(correction) }
     }
 
     private fun updateTranslationBlockActionState(index: Int) {
-        val content = blockContents[index] ?: return
-        val actionable = isTranslationBlockTextActionable(content.translation)
-        val blockView = blockViews[index]
-        if (blockView?.isClickable == true) {
-            blockView.contentDescription = if (actionable) {
-                if (translationBlockInteractionMode == TranslationBlockInteractionMode.OPEN_COPY_PANEL) {
-                    context.getString(
-                        R.string.translation_block_open_panel_accessibility,
-                        content.translation,
-                    )
-                } else {
-                    context.getString(
-                        R.string.translation_block_direct_accessibility,
-                        content.translation,
-                    )
-                }
-            } else {
-                content.translation
-            }
-        }
+        val target = blockViews[index]?.takeIf { it.isClickable } ?: return
+        val text = blockContents[index]?.translation ?: return
+        val label = if (translationBlockInteractionMode == TranslationBlockInteractionMode.OPEN_COPY_PANEL)
+            R.string.translation_block_open_panel_accessibility else R.string.translation_block_direct_accessibility
+        target.contentDescription = if (isTranslationBlockTextActionable(text)) context.getString(label, text) else text
     }
 
     fun applyTranslationCorrection(draft: TranslationCorrectionDraft) {
-        blockContents.forEach { (index, content) ->
-            if (content.source == draft.observedSource) {
-                content.source = draft.correctedSource
-                updateBlockText(index, draft.correctedTranslation)
-            }
+        for ((index, block) in blockContents) if (block.source == draft.observedSource) {
+            block.source = draft.correctedSource
+            updateBlockText(index, draft.correctedTranslation)
         }
-        val pairs = lastFloatingPairs ?: return
-        var changed = false
-        pairs.indices.forEach { index ->
-            val (source, _) = pairs[index]
-            if (source == draft.observedSource) {
-                pairs[index] = draft.correctedSource to draft.correctedTranslation
-                floatingPendingIndexes.remove(index)
-                changed = true
-            }
-        }
-        if (changed && floatingWindow.isShown()) {
-            floatingWindow.setContent(
-                buildFloatingContent(pairs, streaming = false)
-            )
-            lastFloatingStreaming = false
-        }
+        if (readingRows.correct(draft.observedSource, draft.correctedSource, draft.correctedTranslation))
+            floatingContentView?.let(::renderReadingText)
     }
 
-    private fun applyFloatingWindowText(index: Int, update: PendingOverlayTextUpdate) {
-        val target = floatingContentView ?: return
-        val pairs = lastFloatingPairs ?: return
-        target.adaptiveTextLayoutPhase = update.phase
-        target.text = buildFloatingWindowText(pairs)
-        floatingWindow.refreshSelectableTextViews()
-    }
-
-    private fun expandAdaptiveVerticalViewport(
-        view: VerticalTextView,
-        blockIndex: Int,
-        sourceRect: OverlayIntRect,
-        allRects: List<OverlayIntRect>,
-        screenWidth: Int,
-        rightToLeft: Boolean,
-        minGapPx: Int,
-        snapshot: AdaptiveVerticalTextFitSnapshot,
-        diagPrefix: String,
-    ): Boolean {
-        if (snapshot.phase != AdaptiveTextLayoutPhase.FINAL || !snapshot.overflow) return false
+    private fun expandAdaptiveVerticalViewport(view: VerticalTextView, blockIndex: Int, sourceRect: OverlayIntRect,
+        allRects: List<OverlayIntRect>, screenWidth: Int, rightToLeft: Boolean, minGapPx: Int,
+        snapshot: AdaptiveVerticalTextFitSnapshot, diagPrefix: String): Boolean {
+        if (!snapshot.overflow || snapshot.phase != AdaptiveTextLayoutPhase.FINAL) return false
         val layout = view.layoutParams as? FrameLayout.LayoutParams ?: return false
-        val currentWidth = layout.width.takeIf { it > 0 } ?: view.width.coerceAtLeast(1)
-        val target = adaptiveVerticalOverflowSlot(
-            rect = sourceRect,
-            allRects = allRects,
-            screenWidth = screenWidth,
-            rightToLeft = rightToLeft,
-            minGapPx = minGapPx,
-            requiredWidthPx = snapshot.requiredWidthPx,
-        )
-        if (target.width <= currentWidth) return false
-
-        layout.width = target.width
-        if (rightToLeft) {
-            layout.gravity = Gravity.TOP or Gravity.RIGHT
-            layout.leftMargin = 0
-            layout.rightMargin = (screenWidth - target.right).coerceAtLeast(0)
-        } else {
-            layout.gravity = Gravity.TOP or Gravity.LEFT
-            layout.leftMargin = target.left
-            layout.rightMargin = 0
-        }
+        val width = if (layout.width > 0) layout.width else maxOf(1,view.width)
+        val space = adaptiveVerticalOverflowSlot(sourceRect, allRects, screenWidth, rightToLeft, minGapPx, snapshot.requiredWidthPx)
+        if (space.width <= width) return false
+        layout.width = space.width
+        layout.gravity = Gravity.TOP or if (rightToLeft) Gravity.RIGHT else Gravity.LEFT
+        layout.leftMargin = if (rightToLeft) 0 else space.left
+        layout.rightMargin = if (rightToLeft) maxOf(0, screenWidth - space.right) else 0
         view.layoutParams = layout
-        VerticalDiagnosticLog.i(
-            "${diagPrefix}adaptive expand block#${blockIndex + 1} axis=V " +
-                "fromW=$currentWidth targetSlot=${target.toDiagString()} targetW=${target.width} " +
-                "requiredW=${snapshot.requiredWidthPx} constrained=${target.width < snapshot.requiredWidthPx}"
-        )
+        VerticalDiagnosticLog.i("${diagPrefix}adaptive expand block#${blockIndex + 1} axis=V old=$width " +
+            "slot=$space requested=${snapshot.requiredWidthPx}")
         return true
     }
 
-    private fun expandAdaptiveHorizontalViewport(
-        view: StyledTranslationTextView,
-        blockIndex: Int,
-        topPx: Int,
-        screenHeight: Int,
-        lowerBoundaryPx: Int,
-        gapPx: Int,
-        snapshot: AdaptiveHorizontalTextLayoutSnapshot,
-        diagPrefix: String,
-    ): Boolean {
-        if (snapshot.phase != AdaptiveTextLayoutPhase.FINAL || !snapshot.overflow) return false
+    private fun expandAdaptiveHorizontalViewport(view: StyledTranslationTextView, blockIndex: Int, topPx: Int,
+        screenHeight: Int, lowerBoundaryPx: Int, gapPx: Int, snapshot: AdaptiveHorizontalTextLayoutSnapshot,
+        diagPrefix: String): Boolean {
+        if (!snapshot.overflow || snapshot.phase != AdaptiveTextLayoutPhase.FINAL) return false
         val layout = view.layoutParams as? FrameLayout.LayoutParams ?: return false
-        val currentHeight = layout.height.takeIf { it > 0 } ?: view.height.coerceAtLeast(1)
-        val targetHeight = adaptiveHorizontalOverflowHeight(
-            currentHeightPx = currentHeight,
-            contentHeightPx = snapshot.contentHeightPx,
-            requiredContentHeightPx = snapshot.layoutHeightPx,
-            topPx = topPx,
-            screenHeightPx = screenHeight,
-            lowerBoundaryPx = lowerBoundaryPx,
-            gapPx = gapPx,
-        )
-        if (targetHeight <= currentHeight) return false
-
-        layout.height = targetHeight
+        val height = if (layout.height > 0) layout.height else maxOf(1, view.height)
+        val room = adaptiveHorizontalOverflowHeight(height, snapshot.contentHeightPx, snapshot.layoutHeightPx,
+            topPx, screenHeight, lowerBoundaryPx, gapPx)
+        if (room <= height) return false
+        layout.height = room
         view.layoutParams = layout
-        VerticalDiagnosticLog.i(
-            "${diagPrefix}adaptive expand block#${blockIndex + 1} axis=H " +
-                "fromH=$currentHeight targetH=$targetHeight requiredContentH=${snapshot.layoutHeightPx} " +
-                "boundary=$lowerBoundaryPx constrained=${targetHeight < currentHeight +
-                    (snapshot.layoutHeightPx - snapshot.contentHeightPx).coerceAtLeast(0)}"
-        )
+        VerticalDiagnosticLog.i("${diagPrefix}adaptive expand block#${blockIndex + 1} axis=H old=$height " +
+            "new=$room requested=${snapshot.layoutHeightPx} lowerBoundary=$lowerBoundaryPx")
         return true
     }
 
-    private fun logAdaptiveHorizontalTextSize(
-        diagPrefix: String,
-        blockIndex: Int,
-        style: AdaptiveOverlayStyle,
-        snapshot: AdaptiveHorizontalTextLayoutSnapshot,
-    ) {
-        val density = style.textSizeEstimate.scaledDensity.takeIf { it > 0f }
-            ?: (context.resources.displayMetrics.density * context.resources.configuration.fontScale)
-                .coerceAtLeast(1f)
-        val finalSp = snapshot.finalTextSizePx / density
-        val autoSizeMaxSp = snapshot.autoSizeMaxTextSizePx
-            .takeIf { it > 0 }
-            ?.let { it / density }
-        val overflowReasons = snapshot.overflowReasons
-            .joinToString(separator = ",") { it.name }
-            .ifEmpty { "none" }
-        val heightFillRatio = if (snapshot.contentHeightPx > 0) {
-            snapshot.layoutHeightPx.toFloat() / snapshot.contentHeightPx
-        } else {
-            0f
-        }
-        VerticalDiagnosticLog.i(
-            "${diagPrefix}adaptive textSize block#${blockIndex + 1} axis=H " +
-                "phase=${snapshot.phase.name} " +
-                "source=${style.textSizeEstimate.source.name} " +
-                "sourceEstimateSp=${String.format(java.util.Locale.US, "%.1f", style.maxTextSizeSp)} " +
-                "autoRangeSp=${autoSizeMaxSp?.let {
-                    "$ADAPTIVE_MIN_TEXT_SIZE_SP..${String.format(java.util.Locale.US, "%.1f", it)}"
-                } ?: "off"} " +
-                "finalSp=${String.format(java.util.Locale.US, "%.1f", finalSp)} " +
-                "textLength=${snapshot.textLength} measured=${snapshot.measuredWidthPx}x${snapshot.measuredHeightPx} " +
-                "viewport=${snapshot.contentWidthPx}x${snapshot.contentHeightPx} " +
-                "layoutH=${snapshot.layoutHeightPx} lines=${snapshot.lineCount} " +
-                "heightFill=${String.format(java.util.Locale.US, "%.2f", heightFillRatio)} " +
-                "visibleEnd=${snapshot.visibleTextEnd} ellipsized=${snapshot.ellipsized} " +
-                "overflow=${snapshot.overflow} overflowReasons=$overflowReasons"
-        )
+    private fun fitDensity(style: AdaptiveOverlayStyle): Float = style.textSizeEstimate.scaledDensity.takeIf { it > 0f }
+        ?: maxOf(1f, context.resources.displayMetrics.density * context.resources.configuration.fontScale)
+
+    private fun logAdaptiveHorizontalTextSize(diagPrefix: String, blockIndex: Int, style: AdaptiveOverlayStyle,
+        snapshot: AdaptiveHorizontalTextLayoutSnapshot) {
+        val scale = fitDensity(style)
+        val ratio = if (snapshot.contentHeightPx > 0) snapshot.layoutHeightPx.toFloat() / snapshot.contentHeightPx else 0f
+        VerticalDiagnosticLog.i("${diagPrefix}adaptive textSize block#${blockIndex + 1} axis=H source=${style.textSizeEstimate.source} " +
+            "sourceEstimateSp=${style.maxTextSizeSp} finalSp=${snapshot.finalTextSizePx / scale} " +
+            "autoRangeSp=$ADAPTIVE_MIN_TEXT_SIZE_SP..${snapshot.autoSizeMaxTextSizePx / scale} heightFill=$ratio snapshot=$snapshot")
     }
 
-    private fun logAdaptiveVerticalTextSize(
-        diagPrefix: String,
-        blockIndex: Int,
-        style: AdaptiveOverlayStyle,
-        snapshot: AdaptiveVerticalTextFitSnapshot,
-    ) {
-        val density = style.textSizeEstimate.scaledDensity.takeIf { it > 0f }
-            ?: (context.resources.displayMetrics.density * context.resources.configuration.fontScale)
-                .coerceAtLeast(1f)
-        val fillRatio = if (snapshot.contentWidthPx > 0) {
-            snapshot.requiredWidthPx.toFloat() / snapshot.contentWidthPx
-        } else {
-            0f
-        }
-        VerticalDiagnosticLog.i(
-            "${diagPrefix}adaptive textSize block#${blockIndex + 1} axis=V " +
-                "phase=${snapshot.phase.name} " +
-                "source=${style.textSizeEstimate.source.name} " +
-                "sourceEstimateSp=${String.format(java.util.Locale.US, "%.1f", style.maxTextSizeSp)} " +
-                "rangeSp=${String.format(java.util.Locale.US, "%.1f", snapshot.minTextSizePx / density)}.." +
-                "${String.format(java.util.Locale.US, "%.1f", snapshot.maxTextSizePx / density)} " +
-                "startSp=${String.format(java.util.Locale.US, "%.1f", snapshot.initialTextSizePx / density)} " +
-                "finalSp=${String.format(java.util.Locale.US, "%.1f", snapshot.finalTextSizePx / density)} " +
-                "textLength=${snapshot.textLength} probes=${snapshot.probes} " +
-                "requiredW=${snapshot.requiredWidthPx} viewport=${snapshot.contentWidthPx}x${snapshot.contentHeightPx} " +
-                "widthFill=${String.format(java.util.Locale.US, "%.2f", fillRatio)} " +
-                "nextSizeFits=${snapshot.nextSizeFits?.toString() ?: "n/a"} " +
-                "overflow=${snapshot.overflow}"
-        )
+    private fun logAdaptiveVerticalTextSize(diagPrefix: String, blockIndex: Int, style: AdaptiveOverlayStyle,
+        snapshot: AdaptiveVerticalTextFitSnapshot) {
+        val scale = fitDensity(style)
+        val ratio = if (snapshot.contentWidthPx > 0) snapshot.requiredWidthPx.toFloat() / snapshot.contentWidthPx else 0f
+        VerticalDiagnosticLog.i("${diagPrefix}adaptive textSize block#${blockIndex + 1} axis=V source=${style.textSizeEstimate.source} " +
+            "sourceEstimateSp=${style.maxTextSizeSp} rangeSp=${snapshot.minTextSizePx / scale}..${snapshot.maxTextSizePx / scale} " +
+            "startSp=${snapshot.initialTextSizePx / scale} finalSp=${snapshot.finalTextSizePx / scale} widthFill=$ratio snapshot=$snapshot")
     }
 
-    internal fun updateBlockText(
-        index: Int,
-        text: String,
-        phase: AdaptiveTextLayoutPhase = AdaptiveTextLayoutPhase.FINAL,
-    ) {
+    internal fun updateBlockText(index: Int, text: String, phase: AdaptiveTextLayoutPhase = AdaptiveTextLayoutPhase.FINAL) {
+        val target = blockViews[index] ?: return
         blockContents[index]?.translation = text
-        val target = blockViews[index]
-        if (phase == AdaptiveTextLayoutPhase.STREAMING) {
-            blockStreamingUpdateCounts[index] = (blockStreamingUpdateCounts[index] ?: 0) + 1
-            target ?: return
-            val coalescer = blockFrameUpdateCoalescers.getOrPut(index) {
-                LatestFrameUpdateCoalescer(
-                    scheduleFrame = { target.postOnAnimation(it) },
-                    publish = { update -> applyBlockText(index, update) },
-                )
-            }
-            coalescer.submit(PendingOverlayTextUpdate(text, phase))
+        val update = PendingOverlayTextUpdate(text, phase)
+        if (phase != AdaptiveTextLayoutPhase.STREAMING) {
+            val frame = blockFrameUpdateCoalescers.remove(index)
+            frame?.discardPending()
+            val partials = blockStreamingUpdateCounts.remove(index) ?: 0
+            VerticalDiagnosticLog.i("${blocksDiagnosticId.toDiagPrefix()}overlay updateBlockText #${index + 1} phase=$phase " +
+                "pending=$partials rendered=${frame?.stats()?.published ?: 0} ${text.toDiagText()}")
+            applyBlockText(index, update)
             return
         }
-        val streamingUpdates = blockStreamingUpdateCounts.remove(index) ?: 0
-        val coalescer = blockFrameUpdateCoalescers.remove(index)
-        coalescer?.discardPending()
-        val stats = coalescer?.stats() ?: FrameUpdateStats(0, 0)
-        VerticalDiagnosticLog.i(
-            "${blocksDiagnosticId.toDiagPrefix()}overlay updateBlockText block#${index + 1} " +
-                "phase=${phase.name} streamingUpdates=$streamingUpdates " +
-                "renderedUpdates=${stats.published} coalescedUpdates=${stats.coalesced} " +
-                "view=${target?.javaClass?.simpleName ?: "missing"} " +
-                text.toDiagText()
-        )
-        applyBlockText(index, PendingOverlayTextUpdate(text, phase))
+        blockStreamingUpdateCounts[index] = (blockStreamingUpdateCounts[index] ?: 0) + 1
+        val frame = blockFrameUpdateCoalescers.getOrPut(index) {
+            LatestFrameUpdateCoalescer({ target.postOnAnimation(it) }) { next ->
+                if (blockViews[index] === target) applyBlockText(index, next)
+            }
+        }
+        frame.submit(update)
     }
 
     /**
@@ -2147,172 +1204,87 @@ class OverlayManager(
      * Patch bounds use capture coordinates, so only [regionOffset] is applied. User text offsets
      * must not move the repaired pixels away from the source glyphs they cover.
      */
-    internal fun showShapeAwareBubblePatches(
-        patches: List<ShapeAwareBubblePatch>,
-        fallbackBlockIndices: Set<Int> = emptySet(),
-        diagnosticId: Long? = null,
-    ): Int {
-        val root = blocksView as? FrameLayout ?: return 0
+    internal fun showShapeAwareBubblePatches(patches: List<ShapeAwareBubblePatch>,
+        fallbackBlockIndices: Set<Int> = emptySet(), diagnosticId: Long? = null): Int {
+        val layer = blocksView as? FrameLayout ?: return 0
         if (overlayStyleMode != OverlayStyleMode.ADAPTIVE) return 0
-
         clearBubblePatches(restoreFallback = true)
-        val diagPrefix = diagnosticId.toDiagPrefix()
-        var displayed = 0
-        val displayedPatchBlockIndices = linkedSetOf<Int>()
-        patches.forEach { patch ->
-            val displayBounds = patch.displayBounds()
-            val displayWidth = displayBounds.width.coerceAtLeast(1)
-            val displayHeight = displayBounds.height.coerceAtLeast(1)
-            val sourceBitmap = runCatching {
-                Bitmap.createBitmap(
-                    patch.pixels,
-                    patch.bounds.width,
-                    patch.bounds.height,
-                    Bitmap.Config.ARGB_8888,
-                )
-            }.getOrElse { error ->
-                VerticalDiagnosticLog.w(
-                    error,
-                    "${diagPrefix}shape patch bitmap allocation failed model=${patch.modelBubbleIndex}",
-                )
-                return@forEach
-            }
-            val displayBitmap = if (
-                sourceBitmap.width == displayWidth && sourceBitmap.height == displayHeight
-            ) {
-                sourceBitmap
-            } else {
-                runCatching {
-                    Bitmap.createScaledBitmap(
-                        sourceBitmap,
-                        displayWidth,
-                        displayHeight,
-                        true,
-                    )
-                }.getOrElse { error ->
-                    sourceBitmap.recycle()
-                    VerticalDiagnosticLog.w(
-                        error,
-                        "${diagPrefix}shape patch scaling failed model=${patch.modelBubbleIndex}",
-                    )
-                    return@forEach
-                }.also {
-                    sourceBitmap.recycle()
+        val covered = mutableSetOf<Int>()
+        val prefix = diagnosticId.toDiagPrefix()
+        for (patch in patches) {
+            val view = addBubbleImage(layer, patch, prefix) ?: continue
+            bubblePatchViews.add(view)
+            covered.addAll(patch.blockIndices)
+            if (patch.replacesBlockViews) bubblePatchHiddenBlockIndices.addAll(patch.blockIndices)
+        }
+        val unresolved = AdaptivePatchFallbackPolicy.unresolvedBlockIndices(fallbackBlockIndices, covered)
+        for ((index, view) in blockViews) {
+            if (index in bubblePatchHiddenBlockIndices) view.visibility = View.INVISIBLE
+            else {
+                if (index in unresolved) blockPixelMaskFallbackBackgrounds[index]?.let {
+                    view.background = it
+                    bubblePatchFallbackBlockIndices.add(index)
                 }
+                view.bringToFront()
             }
-            val view = ImageView(context).apply {
-                setImageBitmap(displayBitmap)
-                scaleType = ImageView.ScaleType.FIT_XY
-                isClickable = false
-                isFocusable = false
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            val layoutParams = FrameLayout.LayoutParams(displayWidth, displayHeight).apply {
-                leftMargin = displayBounds.left + regionOffset.x
-                topMargin = displayBounds.top + regionOffset.y
-            }
-            val added = runCatching {
-                if (patch.replacesBlockViews) {
-                    root.addView(view, layoutParams)
-                } else {
-                    root.addView(view, 0, layoutParams)
-                }
-            }.onFailure { error ->
-                view.setImageDrawable(null)
-                displayBitmap.recycle()
-                VerticalDiagnosticLog.w(
-                    error,
-                    "${diagPrefix}shape patch view add failed model=${patch.modelBubbleIndex}",
-                )
-            }.isSuccess
-            if (!added) return@forEach
+        }
+        VerticalDiagnosticLog.i("${prefix}adaptive patch coverage displayed=${bubblePatchViews.size} covered=$covered " +
+            "fallback=${bubblePatchFallbackBlockIndices.sorted()} missing=${unresolved - bubblePatchFallbackBlockIndices}")
+        return bubblePatchViews.size
+    }
 
-            bubblePatchViews += view
-            bubblePatchBitmaps += displayBitmap
-            if (patch.replacesBlockViews) {
-                bubblePatchHiddenBlockIndices += patch.blockIndices
+    private fun addBubbleImage(layer: FrameLayout, patch: ShapeAwareBubblePatch, prefix: String): ImageView? {
+        val displayBounds = patch.displayBounds()
+        val position = FrameLayout.LayoutParams(displayBounds.width, displayBounds.height, Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = displayBounds.left + regionOffset.x
+            topMargin = displayBounds.top + regionOffset.y
+        }
+        // ImageView scales the original pixels in its draw pass. A second full-size CPU bitmap is unnecessary.
+        val picture = try { Bitmap.createBitmap(patch.pixels, patch.bounds.width, patch.bounds.height, Bitmap.Config.ARGB_8888) }
+        catch (exhausted: OutOfMemoryError) {
+            VerticalDiagnosticLog.w(exhausted, "${prefix}not enough memory for patch ${patch.modelBubbleIndex}")
+            return null
+        }
+        try {
+            picture.density = Bitmap.DENSITY_NONE
+            val drawable = android.graphics.drawable.BitmapDrawable(context.resources, picture).apply { isFilterBitmap = true }
+            val image = ImageView(context).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                scaleType = ImageView.ScaleType.FIT_XY
+                setImageDrawable(drawable)
             }
-            displayedPatchBlockIndices += patch.blockIndices
-            displayed += 1
-            VerticalDiagnosticLog.i(
-                "${diagPrefix}adaptive patch displayed role=${patch.role.name} " +
-                    "model=${patch.modelBubbleIndex ?: "none"} " +
-                    "source=${patch.bounds.width}x${patch.bounds.height} " +
-                    "display=${displayWidth}x${displayHeight} " +
-                    "screen=(${layoutParams.leftMargin},${layoutParams.topMargin}) " +
-                    "scale=${patch.coordinateScale} blocks=${patch.blockIndices}",
-            )
+            layer.addView(image, if (patch.replacesBlockViews) -1 else 0, position)
+            VerticalDiagnosticLog.i("${prefix}adaptive patch ${patch.role} model=${patch.modelBubbleIndex} bounds=$displayBounds " +
+                "px=${picture.width}x${picture.height} blocks=${patch.blockIndices}")
+            return image
+        } catch (failed: RuntimeException) {
+            // An image which reached RenderThread is retired by Android when the display list releases it.
+            VerticalDiagnosticLog.w(failed, "${prefix}could not display patch ${patch.modelBubbleIndex}")
+            return null
         }
-        bubblePatchHiddenBlockIndices.forEach { index ->
-            blockViews[index]?.visibility = View.INVISIBLE
-        }
-        val unresolvedBlockIndices = AdaptivePatchFallbackPolicy.unresolvedBlockIndices(
-            translatedBlockIndices = fallbackBlockIndices,
-            displayedPatchBlockIndices = displayedPatchBlockIndices,
-        )
-        unresolvedBlockIndices.forEach { index ->
-            val view = blockViews[index] ?: return@forEach
-            val fallbackBackground = blockPixelMaskFallbackBackgrounds[index] ?: return@forEach
-            view.background = fallbackBackground
-            bubblePatchFallbackBlockIndices += index
-        }
-        val missingFallbackBlockIndices = unresolvedBlockIndices - bubblePatchFallbackBlockIndices
-        blockViews.forEach { (index, view) ->
-            if (index !in bubblePatchHiddenBlockIndices) view.bringToFront()
-        }
-        VerticalDiagnosticLog.i(
-            "${diagPrefix}adaptive patch coverage translated=${fallbackBlockIndices.size} " +
-                "covered=${displayedPatchBlockIndices.sorted()} " +
-                "fallbackRequested=${unresolvedBlockIndices.sorted()} " +
-                "fallbackApplied=${bubblePatchFallbackBlockIndices.sorted()} " +
-                "fallbackMissing=${missingFallbackBlockIndices.sorted()}",
-        )
-        return displayed
     }
 
     private fun applyBlockText(index: Int, update: PendingOverlayTextUpdate) {
-        val text = update.text
-        val phase = update.phase
-        when (val v = blockViews[index]) {
-            is TextView -> {
-                val debugState = v.tag as? OcrDebugBlockState
-                if (debugState != null) {
-                    val label = debugBoxLabel(debugState, text)
-                    v.text = label
-                    v.contentDescription = label.ifBlank { context.getString(R.string.ocr_debug_box_only) }
-                } else {
-                    if (v is StyledTranslationTextView) {
-                        if (
-                            v.adaptiveTextFitEnabled &&
-                            v.adaptiveTextLayoutPhase == AdaptiveTextLayoutPhase.PLACEHOLDER &&
-                            phase != AdaptiveTextLayoutPhase.PLACEHOLDER
-                        ) {
-                            v.setAutoSizeTextTypeUniformWithConfiguration(
-                                ADAPTIVE_MIN_TEXT_SIZE_SP,
-                                ADAPTIVE_MAX_TEXT_SIZE_SP,
-                                1,
-                                TypedValue.COMPLEX_UNIT_SP,
-                            )
-                        }
-                        v.adaptiveTextLayoutPhase = phase
-                    }
-                    if (v is StyledTranslationTextView) {
-                        v.setTranslationText(text)
-                    } else {
-                        v.text = text
-                    }
+        when (val view = blockViews[index]) {
+            is StyledTranslationTextView -> {
+                if (view.adaptiveTextFitEnabled && view.adaptiveTextLayoutPhase == AdaptiveTextLayoutPhase.PLACEHOLDER &&
+                    update.phase != AdaptiveTextLayoutPhase.PLACEHOLDER) {
+                    view.setAutoSizeTextTypeUniformWithConfiguration(ADAPTIVE_MIN_TEXT_SIZE_SP, ADAPTIVE_MAX_TEXT_SIZE_SP,
+                        1, TypedValue.COMPLEX_UNIT_SP)
                 }
+                view.adaptiveTextLayoutPhase = update.phase
+                view.setTranslationText(update.text)
             }
-            is VerticalTextView -> {
-                v.adaptiveTextLayoutPhase = phase
-                v.text = text
+            is VerticalTextView -> { view.adaptiveTextLayoutPhase = update.phase; view.text = update.text }
+            is TextView -> {
+                val state = view.tag as? OcrDebugBlockState
+                if (state == null) view.text = update.text else setDebugText(view, state, update.text)
             }
-            else -> { /* 找不到 view 静默忽略，避免清屏 race condition 抛 NPE */ }
+            else -> return
         }
         updateTranslationBlockActionState(index)
     }
 
-    /** 贴字框必须手动关闭后循环才能继续；常驻悬浮窗口不属于阻塞结果。 */
     fun hasBlockingLoopResult(): Boolean =
         blocksView != null && blockViews.isNotEmpty()
 
@@ -2331,45 +1303,36 @@ class OverlayManager(
     }
 
     private fun clearBlockResults() {
-        sourceRootTouchActive = false
         dismissError()
         clearBubblePatches(restoreFallback = false)
+        sourceRootTouchActive = false
+        val host = blocksView
         val dialog = blocksDialog
         blocksDialog = null
-        if (dialog != null) {
-            blocksView?.let(sourceVisibility::untrack)
-            dialog.window?.decorView?.let(sourceVisibility::untrack)
-            runCatching { dialog.dismiss() }
-        } else {
-            blocksView?.let { runCatching { removeSourceView(it) } }
-        }
         blocksView = null
+        if (dialog == null) discardFeedback(host) else {
+            host?.let(sourceVisibility::untrack)
+            dialog.window?.decorView?.let(sourceVisibility::untrack)
+            try { dialog.dismiss() } catch (failure: RuntimeException) { Timber.d(failure, "Block window was already closed") }
+        }
         blockViews.clear()
         blockContents.clear()
         blockPixelMaskFallbackBackgrounds.clear()
-        blockStreamingUpdateCounts.clear()
         blockFrameUpdateCoalescers.values.forEach { it.discardPending() }
         blockFrameUpdateCoalescers.clear()
+        blockStreamingUpdateCounts.clear()
         blocksDiagnosticId = null
     }
 
     private fun clearBubblePatches(restoreFallback: Boolean) {
-        bubblePatchViews.forEach { view ->
-            view.setImageDrawable(null)
-            (view.parent as? FrameLayout)?.removeView(view)
+        for (image in bubblePatchViews) {
+            (image.parent as? FrameLayout)?.removeView(image)
+            image.setImageDrawable(null)
         }
         bubblePatchViews.clear()
-        bubblePatchBitmaps.forEach { bitmap ->
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
-        bubblePatchBitmaps.clear()
         if (restoreFallback) {
-            bubblePatchHiddenBlockIndices.forEach { index ->
-                blockViews[index]?.visibility = View.VISIBLE
-            }
-            bubblePatchFallbackBlockIndices.forEach { index ->
-                blockViews[index]?.background = null
-            }
+            for (index in bubblePatchHiddenBlockIndices) blockViews[index]?.visibility = View.VISIBLE
+            for (index in bubblePatchFallbackBlockIndices) blockViews[index]?.background = null
         }
         bubblePatchHiddenBlockIndices.clear()
         bubblePatchFallbackBlockIndices.clear()
@@ -2377,13 +1340,10 @@ class OverlayManager(
 
     private fun clearFloatingWindow() {
         cancelFloatingWordLookup(dismissPreview = true)
-        floatingWindow.hide()
+        discardReadingFrame()
         floatingContentView = null
-        floatingStreamingUpdateCounts.clear()
-        floatingPendingIndexes.clear()
-        floatingFrameUpdateCoalescers.values.forEach { it.discardPending() }
-        floatingFrameUpdateCoalescers.clear()
-        lastFloatingPairs = null
+        readingRows.replace(emptyList(), streaming = false)
+        floatingWindow.hide()
     }
 
     fun clear() {
@@ -2398,35 +1358,16 @@ class OverlayManager(
         setPerformanceOverlayHiddenForCapture(hidden = true)
     }
 
-    /**
-     * 构造 overlay 通用 LayoutParams。关键：
-     * - LAYOUT_NO_LIMITS + LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS 让坐标系跟物理屏幕 (0,0) 对齐，
-     *   避免横屏 cutout / status bar inset 把整体推右导致译文偏右。
-     * - NOT_FOCUSABLE / NOT_TOUCH_MODAL 让 overlay 不抢焦点。
-     */
     private fun newLayoutParams(focusable: Boolean = false): WindowManager.LayoutParams {
-        val physicalSize = physicalDisplaySize(context)
-        return WindowManager.LayoutParams(
-            physicalSize.width,
-            physicalSize.height,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE),
-            // 历史教训：曾经加过 FLAG_SECURE 阻止 MediaProjection 截到自己的 overlay，理论上
-            // SurfaceFlinger 只单独排除该层但物理屏正常。可惜 MIUI / HyperOS 的反盗版逻辑
-            // 看到屏幕上有 FLAG_SECURE 层就直接拒绝整张 MediaProjection 输出，Shizuku
-            // screencap 也 exit=1。代价远大于自循环防护，已撤回。BLOCKS 模式自循环靠
-            // [hasBlockingLoopResult] 阻塞下一帧；悬浮窗口则只在截图瞬间临时停止绘制。
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = 0
-            // 把 cutout / system bar 也算进 layout 区域，确保 overlay (0,0) = 物理屏幕 (0,0)
+        val screen = physicalDisplaySize(context)
+        val flags = WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        return WindowManager.LayoutParams(screen.width, screen.height, overlayType,
+            if (focusable) flags else flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT).apply {
+            // OCR boxes, physical touch and window offsets all use display-left as their origin in RTL too.
+            gravity = Gravity.TOP or Gravity.LEFT
             allowOverlayInDisplayCutout()
-            // 设置 fitInsetsTypes = 0，告诉系统这个 window 不要让出任何 system inset
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 fitInsetsTypes = 0
                 fitInsetsSides = 0
             }
@@ -2442,9 +1383,6 @@ class OverlayManager(
     private fun OverlayIntRect.toDiagString(): String =
         "($left,$top,$right,$bottom)"
 
-    private fun VerticalOverlaySlot.toDiagString(): String =
-        "($left,$right)"
-
     private fun Long?.toDiagPrefix(): String = this?.let { "capture#$it " } ?: ""
 
     private fun themeFgColor(): Int =
@@ -2453,57 +1391,186 @@ class OverlayManager(
     private fun themeFgMutedColor(): Int =
         dev.clickn.translate.data.builtInOverlayPalette(theme)?.muted ?: ((customFg and 0xFFFFFF) or 0x99000000.toInt())
 
-    private fun themeBg(): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = 8f
-        setColor(dev.clickn.translate.data.builtInOverlayPalette(theme)?.background ?: customBg)
-        val density = context.resources.displayMetrics.density
+    private fun themeBg(): GradientDrawable {
+        val result = GradientDrawable()
+        result.cornerRadius = 8f
+        result.setColor(dev.clickn.translate.data.builtInOverlayPalette(theme)?.background ?: customBg)
         when (theme) {
-            OverlayTheme.AMBER_GOLD -> setStroke(2, 0xFFE3B65B.toInt())
-            OverlayTheme.PAPER_LIGHT -> setStroke(1, 0xFF604426.toInt())
-            OverlayTheme.FROST_GLASS -> setStroke(1, 0xFF93C5FD.toInt())
+            OverlayTheme.AMBER_GOLD -> result.setStroke(2, 0xFFE3B65B.toInt())
+            OverlayTheme.PAPER_LIGHT -> result.setStroke(1, 0xFF604426.toInt())
+            OverlayTheme.FROST_GLASS -> result.setStroke(1, 0xFF93C5FD.toInt())
             OverlayTheme.CUSTOM -> if (customBorderWidthDp > 0) {
-                val px = (customBorderWidthDp * density).toInt()
-                // BLOCKS 模式的 box 用 GradientDrawable，只支持 SOLID/DASHED/DOTTED；
-                // DOUBLE/GROOVE 需要 LayerDrawable，在小 box 上视觉混乱，统一回退到 SOLID。
-                // 完整 5 种样式仅在 FLOATING_WINDOW 模式（DraggableOverlayWindow.shellBackground）生效。
+                val density = context.resources.displayMetrics.density
+                val width = pixels(customBorderWidthDp)
                 when (customBorderStyle) {
-                    BorderStyle.DASHED -> setStroke(px, customBorder, 8f * density, 5f * density)
-                    BorderStyle.DOTTED -> setStroke(px, customBorder, 2f * density, 3f * density)
-                    else -> setStroke(px, customBorder)
+                    BorderStyle.DASHED -> result.setStroke(width, customBorder, density * 8, density * 5)
+                    BorderStyle.DOTTED -> result.setStroke(width, customBorder, density * 2, density * 3)
+                    else -> result.setStroke(width, customBorder)
                 }
             }
-            else -> { /* CLASSIC_DARK: 无边 */ }
+            else -> Unit
         }
+        return result
     }
 
-    private fun adaptiveBg(style: AdaptiveOverlayStyle, block: TextBlock): Drawable {
-        val bounds = block.boundingBox
-        val eraseRects = adaptiveEraseRects(
-            block = OverlayIntRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
-            sourceBoxes = block.sourceBoxes.map { source ->
-                OverlayIntRect(source.left, source.top, source.right, source.bottom)
-            },
-        )
-        return AdaptiveEraseDrawable(
-            style.backgroundColor,
-            OverlayPresentationGeometry.captureLocalRectsToView(
-                eraseRects, bounds.width(), bounds.height(), block.presentationRotationDegrees,
-            ),
-        )
+    private fun adaptiveSurface(style: AdaptiveOverlayStyle, block: TextBlock, entireBlock: Boolean): Drawable {
+        fun Rect.toOverlay() = OverlayIntRect(left,top,right,bottom)
+        val box = block.boundingBox
+        val local = if (entireBlock) adaptiveFallbackEraseRects(box.toOverlay())
+            else adaptiveEraseRects(box.toOverlay(), block.sourceBoxes.map { it.toOverlay() })
+        val surfaces = OverlayPresentationGeometry.captureLocalRectsToView(local, box.width(), box.height(), block.presentationRotationDegrees)
+        return AdaptiveEraseDrawable(style.backgroundColor, surfaces)
     }
 
-    private fun adaptiveFallbackBg(style: AdaptiveOverlayStyle, block: TextBlock): Drawable {
-        val bounds = block.boundingBox
-        return AdaptiveEraseDrawable(
-            style.backgroundColor,
-            OverlayPresentationGeometry.captureLocalRectsToView(
-                adaptiveFallbackEraseRects(
-                    OverlayIntRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
-                ),
-                bounds.width(), bounds.height(), block.presentationRotationDegrees,
-            ),
-        )
-    }
 }
 
 internal fun cutoutModeLogLabel(mode: Int?): String = mode?.toString() ?: "unsupported"
+
+/** Monotonic deadline keeps the capture on time even if rendering delays a tick. */
+internal class OverlayCountdown(private val now: () -> Long, private val post: (Long, Runnable) -> Unit,
+    private val remove: (Runnable) -> Unit) {
+    private var pending: Runnable? = null
+
+    fun cancel() {
+        pending?.let(remove)
+        pending = null
+    }
+
+    fun start(seconds: Int, display: (Int) -> Unit, detach: () -> Unit, finish: () -> Unit) {
+        cancel()
+        val deadline = now() + seconds.coerceAtLeast(0).toLong() * 1000L
+        fun schedule(delay: Long, action: () -> Unit) {
+            val task = object : Runnable {
+                override fun run() {
+                    if (pending !== this) return
+                    pending = null
+                    action()
+                }
+            }
+            pending = task
+            post(delay, task)
+        }
+        fun advance() {
+            val remaining = deadline - now()
+            if (remaining <= 0) {
+                detach()
+                schedule(80, finish)
+            } else {
+                val secondsLeft = ((remaining + 999) / 1000).toInt()
+                display(secondsLeft)
+                schedule(remaining - (secondsLeft - 1L) * 1000, ::advance)
+            }
+        }
+        advance()
+    }
+}
+
+/** A final row unlocks correction immediately. Other rows keep streaming until their own final result. */
+internal class FloatingTranslations {
+    private val rows = ArrayList<Pair<String, String>>()
+    private val unfinished = HashSet<Int>()
+    val pairs: List<Pair<String, String>> get() = rows
+
+    fun replace(values: List<Pair<String, String>>, streaming: Boolean) {
+        rows.clear()
+        rows.addAll(values)
+        unfinished.clear()
+        if (streaming) unfinished.addAll(rows.indices)
+    }
+
+    fun phase() = if (unfinished.isEmpty()) AdaptiveTextLayoutPhase.FINAL else AdaptiveTextLayoutPhase.STREAMING
+    fun finish() = unfinished.clear()
+
+    fun update(index: Int, translation: String, phase: AdaptiveTextLayoutPhase): Boolean {
+        val row = rows.getOrNull(index) ?: return false
+        if (phase == AdaptiveTextLayoutPhase.STREAMING && index !in unfinished) return false
+        val phaseChanged = phase == AdaptiveTextLayoutPhase.FINAL && unfinished.remove(index)
+        if (row.second == translation) return phaseChanged
+        rows[index] = row.first to translation
+        return true
+    }
+
+    fun correctable(index: Int): Pair<String, String>? = rows.getOrNull(index)?.takeIf { (source, translation) ->
+        isTranslationCorrectionActionAvailable(index !in unfinished, source, translation)
+    }
+
+    fun correct(source: String, correctedSource: String, translation: String): Boolean {
+        var matched = false
+        for (index in rows.indices) if (rows[index].first == source) {
+            rows[index] = correctedSource to translation
+            unfinished.remove(index)
+            matched = true
+        }
+        return matched
+    }
+}
+
+/** Neighbor search is indexed once per page; capture-local rectangles have already been mapped to the display. */
+internal class PositionedPage(private val boxes: List<OverlayIntRect>, width: Int, height: Int) {
+    data class Space(val width: Int, val bottom: Int)
+    val width = width.coerceAtLeast(1)
+    val height = height.coerceAtLeast(1)
+    private val byTop = boxes.indices.sortedBy { boxes[it].top }
+
+    private fun firstFrom(top: Int): Int {
+        var first = 0
+        var end = byTop.size
+        while (first < end) {
+            val mid = first + (end - first) / 2
+            if (boxes[byTop[mid]].top < top) first = mid + 1 else end = mid
+        }
+        return first
+    }
+
+    fun space(index: Int, avoidCollision: Boolean): Space {
+        val box = boxes[index]
+        val start = box.left.coerceIn(0, width - 1)
+        val usable = (width - start - 8).coerceAtLeast(1)
+        if (!avoidCollision) return Space(usable, height)
+        val tolerance = (1.5 * box.height).toInt().coerceAtLeast(30)
+        var right = width
+        var n = firstFrom(box.top - tolerance)
+        while (n < byTop.size) {
+            val neighborIndex = byTop[n++]
+            val other = boxes[neighborIndex]
+            if (other.top > box.top + tolerance) break
+            if (neighborIndex != index && other != box && other.left > box.right - 10) right = minOf(right, other.left)
+        }
+        val lineWidth = (right - start - 8).coerceAtLeast(maxOf(120, box.width)).coerceAtMost(usable)
+        val lineEnd = start + lineWidth
+        var lower = height
+        n = firstFrom(box.bottom - 3)
+        while (n < byTop.size) {
+            val neighborIndex = byTop[n++]
+            val other = boxes[neighborIndex]
+            if (other.top >= height) break
+            if (neighborIndex != index && other != box && other.right > start && other.left < lineEnd) {
+                lower = other.top.coerceAtLeast(0)
+                break
+            }
+        }
+        return Space(lineWidth, lower)
+    }
+}
+
+/** A drag that returns to its starting position, or a multi-finger gesture, is still not a tap. */
+internal class ReadingTap(private val slop: Float, private val timeout: Long) {
+    private var started: Long? = null
+    private var x = 0f
+    private var y = 0f
+    fun begin(x: Float, y: Float, time: Long) {
+        this.x = x
+        this.y = y
+        started = time
+    }
+    fun move(x: Float, y: Float) {
+        if (abs(x-this.x) > slop || abs(y-this.y) > slop) cancel()
+    }
+    fun end(x: Float, y: Float, time: Long): Boolean {
+        move(x,y)
+        val at = started ?: return false
+        cancel()
+        return time - at in 0 until timeout
+    }
+    fun cancel() { started = null }
+}
