@@ -59,4 +59,11 @@ class PaddleYamlDictionaryTest {
             )
         }
     }
+    @Test fun dictionaryKeepsLiteralEscapesSymbolsAndIdsUpToTheNextMapping() {
+        val yaml = listOf("PostProcess:", " character_dict:", "  # two distinct vocabulary symbols",
+            "  - '\\\\n'", "  - '\\n'", "  - ' '", "  - 　 ", "  - 'a''b'", "  - \u0651",
+            "  use_space_char: true", "  - unrelated")
+        assertEquals(listOf("\\n", "\n", " ", "　", "a'b", "\u0651"),
+            parsePaddleYamlCharacterDict(yaml))
+    }
 }

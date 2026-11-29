@@ -26,4 +26,25 @@ class BorrowedScriptClientTest {
         provider.close()
         assertEquals(listOf(1, 2), closed)
     }
+    @Test fun nestedImageDerivativesCloseOnceAcrossCropScaleAndFailure() {
+        val input = Any()
+        val crop = Any()
+        val scaled = Any()
+        val closed = mutableListOf<Any>()
+        try {
+            withOcrDerivative(input, { crop }, closed::add) { cut ->
+                withOcrDerivative(cut, { scaled }, closed::add) { size ->
+                    withOcrDerivative(size, { it }, closed::add) { throw IllegalStateException("cancel") }
+                }
+            }
+        } catch (_: IllegalStateException) { }
+        org.junit.Assert.assertEquals(listOf(scaled, crop), closed)
+        closed.clear()
+        try {
+            withOcrDerivative(input, { crop }, closed::add) { cut ->
+                withOcrDerivative<Any, Unit>(cut, { throw IllegalStateException("allocation") }, closed::add) { }
+            }
+        } catch (_: IllegalStateException) { }
+        org.junit.Assert.assertEquals(listOf(crop), closed)
+    }
 }

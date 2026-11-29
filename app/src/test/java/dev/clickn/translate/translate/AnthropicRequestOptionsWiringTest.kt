@@ -1,71 +1,49 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
+import kotlinx.coroutines.flow.toList
+import org.junit.Assert.assertEquals
 import java.io.File
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnthropicRequestOptionsWiringTest {
-    @Test
-    fun remoteLlmTranslations_useSharedPolicyForFastPageAndContinuousModes_tableDriven() {
-        data class EngineCase(
-            val name: String,
-            val paths: List<String>,
-            val systemMarker: String,
-            val userMarker: String,
-            val maxTokensMarker: String,
-            val temperatureMarker: String,
-            val topPMarker: String,
-        )
-        val engines = listOf(
-            EngineCase(
-                name = "OpenAI compatible",
-                paths = listOf(
-                    "src/main/java/dev/clickn/translate/translate/OpenAiTranslator.kt",
-                    "src/main/java/dev/clickn/translate/translate/OpenAiApi.kt",
-                ),
-                systemMarker = "OpenAiRequestMessage(role = \"system\", content = JsonPrimitive(resolved.systemMessage))",
-                userMarker = "content = buildOpenAiUserContent(",
-                maxTokensMarker = "maxTokens = resolved.maxTokens",
-                temperatureMarker = "temperature = resolved.temperature",
-                topPMarker = "topP = resolved.topP",
-            ),
-            EngineCase(
-                name = "Anthropic compatible",
-                paths = listOf(
-                    "src/main/java/dev/clickn/translate/translate/AnthropicTranslator.kt",
-                    "src/main/java/dev/clickn/translate/translate/AnthropicApi.kt",
-                ),
-                systemMarker = "systemPrompt = resolvedRequest.systemMessage",
-                userMarker = "userText = resolvedRequest.userMessage",
-                maxTokensMarker = "resolvedRequest.maxTokens ?: TRANSLATION_MAX_TOKENS",
-                temperatureMarker = "temperature = resolvedRequest.temperature",
-                topPMarker = "topP = resolvedRequest.topP",
-            ),
-        )
-        data class MarkerCase(val name: String, val marker: String)
-        val sharedMarkers = listOf(
-            MarkerCase("fast per-segment request", "resolveRequest(trimmed, settings)"),
-            MarkerCase("shared template and encoding policy", "OpenAiRequestPolicy.resolve("),
-            MarkerCase("page and continuous payload", "StructuredBatchPromptPolicy.buildUserPayload("),
-            MarkerCase("page and continuous contract", "StructuredBatchPromptPolicy.buildSystemSuffix("),
-            MarkerCase("pre-encoded structured payload", "textAlreadyPrepared = true"),
-            MarkerCase("shared remote timeout", "withApiTimeout(resolvedRequest.timeoutSeconds)"),
-            MarkerCase("request options isolate translation cache", "resolvedRequest.cacheFingerprint"),
-        )
-
-        engines.forEach { engine ->
-            val source = engine.paths.joinToString("\n") { sourceFile(it).readText() }
-            sharedMarkers.forEach { marker ->
-                assertTrue("${engine.name}/${marker.name}", source.contains(marker.marker))
+@Test fun fastAndSharedPageRoutesRespectTheSelectedProfile() = kotlinx.coroutines.runBlocking {
+        for (family in RemoteLlmFamily.entries) {
+            val seen = ArrayList<ResolvedOpenAiRequest>()
+            val actions = ArrayList<Pair<RemoteLlmAction, Boolean>>()
+            val session = RemoteLlmSession(family, kotlinx.serialization.json.Json, TranslationCache(), { it }, {}) {
+                _, request, streaming, trace, emit ->
+                seen.add(request)
+                actions.add(trace.action to streaming)
+                if (trace.action == RemoteLlmAction.PAGE) """{"translations":[{"id":1,"translation":"page result"}]}"""
+                else "answer".also { emit?.invoke(it) }
             }
-            assertTrue("${engine.name}/resolved system prompt", source.contains(engine.systemMarker))
-            assertTrue("${engine.name}/resolved user template", source.contains(engine.userMarker))
-            assertTrue("${engine.name}/resolved max tokens", source.contains(engine.maxTokensMarker))
-            assertTrue("${engine.name}/resolved temperature", source.contains(engine.temperatureMarker))
-            assertTrue("${engine.name}/resolved optional top_p", source.contains(engine.topPMarker))
-            assertFalse("${engine.name}/legacy fixed prompt", source.contains("translationPrompt("))
+            val prefs = dev.clickn.translate.data.Settings(sourceLang = "es", targetLang = "en", model = "some-model",
+                anthropicModel = "some-model", promptTemplate = "from {source} to {target}", apiTimeoutSeconds = 21,
+                streamingTranslate = true, retryFailedTranslation = false,
+                openAiRequestOptions = dev.clickn.translate.data.OpenAiRequestOptions(topP = .6, maxTokens = 79,
+                    temperature = .1, userMessageTemplate = "[{text}]", systemPromptSuffix = ""))
+            assertEquals("answer", session.translate("hola", prefs))
+            assertEquals("answer", session.translate("hola", prefs))
+            assertEquals(listOf("answer"), session.stream("otro", prefs).toList())
+            val page = prefs.copy(runtimeTranslationPromptContext = dev.clickn.translate.data.RuntimeTranslationPromptContext(currentPage = listOf("fila")))
+            assertTrue(session.shared(page))
+            assertEquals(listOf("page result"), session.page(listOf("fila"), page) {})
+            assertEquals(listOf(RemoteLlmAction.TEXT to false, RemoteLlmAction.TEXT to true, RemoteLlmAction.PAGE to true), actions)
+            assertEquals("[hola]", seen.first().userMessage)
+            assertEquals("from es to en", seen.first().systemMessage)
+            assertTrue(seen.last().userMessage.contains("translation_items"))
+            for (resolved in seen) {
+                assertEquals(.1, resolved.temperature, 0.0)
+                assertEquals(.6, resolved.topP!!, 0.0)
+                assertEquals(79, resolved.maxTokens)
+                assertEquals(42, resolved.timeoutSeconds)
+            }
+            val next = prefs.copy(openAiRequestOptions = prefs.openAiRequestOptions.copy(userMessageTemplate = "other {text}"))
+            session.translate("hola", next)
+            assertEquals("other hola", seen.last().userMessage)
         }
     }
 

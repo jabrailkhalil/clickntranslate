@@ -28,7 +28,7 @@ class OcrSettingsSnapshotWiringTest {
             Case("word select forwards snapshot", capture, "dev.clickn.translate.capture.wordSelectOcrSettings(settings, extractTextOnly)"),
             Case("loop ROI forwards snapshot", capture, "ocrEngine.recognize(preprocessed, pending.effectiveEngine, settings)"),
             Case("first pass forwards snapshot", capture, "ocrEngine.recognize(preprocessed, effectiveEngine, settings)"),
-            Case("orientation rerun forwards snapshot", capture, "ocrEngine.recognize(preprocessed, rerunEngine, settings)"),
+            Case("orientation rerun uses the same chosen engine and settings", capture, "rerunOcrRotated180(preprocessed, effectiveEngine, settings, diagId)"),
             Case("rotated rerun forwards snapshot", capture, "ocrEngine.recognize(rotated, engine, settings)"),
         ).forEach { case ->
             assertTrue(case.name, case.content.contains(case.marker))

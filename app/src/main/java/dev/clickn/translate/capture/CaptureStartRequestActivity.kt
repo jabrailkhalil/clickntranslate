@@ -4,8 +4,8 @@ package dev.clickn.translate.capture
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -13,129 +13,125 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
-import dev.clickn.translate.ui.MainActivity
-import dev.clickn.translate.ui.OverlayPermissionGuideActivity
-import dev.clickn.translate.data.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.data.SettingsRepository
+import dev.clickn.translate.ui.MainActivity
+import dev.clickn.translate.ui.OverlayPermissionGuideActivity
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-/** Shared transparent launch host, isolated from home so a tile tap preserves the foreground app. */
 @AndroidEntryPoint
 class CaptureStartRequestActivity : ComponentActivity() {
     private val viewModel: CaptureStartViewModel by viewModels()
 
-    private val mpm by lazy {
-        getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    // Keep registration order stable across upgrades while the system holds a result.
+    private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val token = result.data
+        if (result.resultCode == Activity.RESULT_OK && token != null) {
+            viewModel.projectionGranted(result.resultCode, token)
+        } else viewModel.projectionDenied()
     }
-
-    private val launcher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            Timber.i("MediaProjection granted")
-            viewModel.projectionGranted(result.resultCode, result.data!!)
-        } else {
-            Timber.w("MediaProjection denied")
-            viewModel.projectionDenied()
-        }
+    private val overlay = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        viewModel.overlayPermissionReturned(result.resultCode == Activity.RESULT_OK && Settings.canDrawOverlays(this))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch {
-            viewModel.stage.collect { stage ->
-                when (stage) {
-                    CaptureStartStage.WAITING -> Unit
-                    CaptureStartStage.PROJECTION -> if (viewModel.canPrepareProjection()) {
-                        try {
-                            // Nothing is marked externally launched during this cancellable await.
-                            val fullScreen = viewModel.shouldShareEntireScreen()
-                            currentCoroutineContext().ensureActive()
-                            val intent = if (Build.VERSION.SDK_INT >= 34 && fullScreen) {
-                                mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                            } else {
-                                mpm.createScreenCaptureIntent()
-                            }
-                            if (viewModel.consumeProjectionRequest()) launcher.launch(intent)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            permissionLaunchFailed(error)
-                        }
-                    }
-                    CaptureStartStage.OVERLAY_PERMISSION -> {
-                        if (viewModel.consumeOverlayRequest()) {
-                            openOverlayPermissionSettings(this@CaptureStartRequestActivity)
-                        }
-                    }
-                    CaptureStartStage.SETUP -> {
-                        startActivity(Intent(this@CaptureStartRequestActivity, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                        finishRequest()
-                    }
-                    CaptureStartStage.FINISHED -> {
-                        if (viewModel.consumeOverlayDeniedNotice()) {
-                            Toast.makeText(dev.clickn.translate.data.AppLocalePrefs.live(this@CaptureStartRequestActivity),
-                                dev.clickn.translate.R.string.capture_start_overlay_denied, Toast.LENGTH_LONG).show()
-                        }
-                        finishRequest()
-                    }
-                }
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.stage.collectLatest(::present)
             }
         }
     }
 
-    // Register in stable constructor order: projection first, overlay second. Only primitive
-    // admission flags are saved here; ActivityResultRegistry owns pending platform results.
-    private val overlayPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        viewModel.overlayPermissionReturned(result.resultCode == Activity.RESULT_OK && Settings.canDrawOverlays(this))
-    }
-
-    private fun openOverlayPermissionSettings(context: Context) {
-        try {
-            overlayPermissionLauncher.launch(Intent(context, OverlayPermissionGuideActivity::class.java)
-                .putExtra(OverlayPermissionGuideActivity.FOR_CAPTURE, true))
-        } catch (error: Exception) {
-            permissionLaunchFailed(error)
+    private suspend fun present(stage: CaptureStartStage) {
+        when (stage) {
+            CaptureStartStage.WAITING -> Unit
+            CaptureStartStage.PROJECTION -> if (viewModel.canPrepareProjection()) {
+                launchPermission {
+                    val fullDisplay = viewModel.shouldShareEntireScreen()
+                    currentCoroutineContext().ensureActive()
+                    val manager = getSystemService(MediaProjectionManager::class.java)
+                    val picker = if (Build.VERSION.SDK_INT >= 34 && fullDisplay) {
+                        manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                    } else manager.createScreenCaptureIntent()
+                    if (viewModel.consumeProjectionRequest()) projection.launch(picker)
+                }
+            }
+            CaptureStartStage.OVERLAY_PERMISSION -> if (viewModel.consumeOverlayRequest()) {
+                launchPermission {
+                    val guide = Intent(this, OverlayPermissionGuideActivity::class.java)
+                        .putExtra(OverlayPermissionGuideActivity.FOR_CAPTURE, true)
+                    overlay.launch(guide)
+                }
+            }
+            CaptureStartStage.SETUP -> {
+                val home = Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                // Mark delivery only after Android accepted it. A recreated permission host
+                // can recover a pending setup transition without reopening a delivered one.
+                startActivity(home)
+                viewModel.setupOpened()
+                finishRequest()
+            }
+            CaptureStartStage.FINISHED -> {
+                if (viewModel.consumeOverlayDeniedNotice()) notify(R.string.capture_start_overlay_denied)
+                finishRequest()
+            }
         }
     }
 
-    private fun permissionLaunchFailed(error: Exception) {
-        Timber.w(error, "[capture-start] permission UI unavailable")
-        Toast.makeText(dev.clickn.translate.data.AppLocalePrefs.live(this),
-            dev.clickn.translate.R.string.capture_start_permission_unavailable, Toast.LENGTH_LONG).show()
-        viewModel.permissionLaunchFailed()
+    private suspend inline fun launchPermission(action: () -> Unit) {
+        try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Timber.w(failure, "Could not open capture permission screen")
+            notify(R.string.capture_start_permission_unavailable)
+            viewModel.permissionLaunchFailed()
+        }
+    }
+
+    private fun notify(message: Int) {
+        Toast.makeText(AppLocalePrefs.live(this), message, Toast.LENGTH_LONG).show()
     }
 
     private fun finishRequest() {
-        // Finishing the whole task could also remove a newer request launched during teardown.
         if (!isFinishing) finish()
     }
 
     companion object {
-        fun newIntent(context: Context): Intent =
-            Intent(context, CaptureStartRequestActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            }
+        fun newIntent(context: Context): Intent = Intent(context, CaptureStartRequestActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
     }
 }
 
 enum class CaptureStartStage { WAITING, PROJECTION, OVERLAY_PERMISSION, SETUP, FINISHED }
+
+internal fun restoredCaptureStage(pending: CapturePendingPermission, setupPending: Boolean): CaptureStartStage =
+    when (pending) {
+        CapturePendingPermission.NONE -> CaptureStartStage.WAITING
+        CapturePendingPermission.OVERLAY -> CaptureStartStage.OVERLAY_PERMISSION
+        CapturePendingPermission.PROJECTION -> CaptureStartStage.PROJECTION
+        CapturePendingPermission.FINISHED -> if (setupPending) CaptureStartStage.SETUP else CaptureStartStage.FINISHED
+    }
 
 @HiltViewModel
 class CaptureStartViewModel @Inject constructor(
@@ -143,143 +139,126 @@ class CaptureStartViewModel @Inject constructor(
     private val savedState: SavedStateHandle,
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
-    private val admission = CapturePermissionAdmission(CapturePermissionSnapshot(
-        pending = savedState.get<String>("capturePendingPermission")?.let { name ->
-            CapturePendingPermission.entries.firstOrNull { it.name == name } ?: CapturePendingPermission.FINISHED
-        } ?: if (savedState.get<Boolean>("projectionRequested") == true) CapturePendingPermission.PROJECTION
-            else CapturePendingPermission.NONE,
-        overlayAttempted = savedState.get<Boolean>("captureOverlayAttempted") == true,
-        overlayDeniedNotice = savedState.get<Boolean>("captureOverlayDeniedNotice") == true,
-    ))
+    private val admission = CapturePermissionAdmission(restore())
     private val ownsGate = coordinator.gate.acquire(admission)
-    private val currentStage = MutableStateFlow(when (admission.snapshot.pending) {
-        CapturePendingPermission.NONE -> CaptureStartStage.WAITING
-        CapturePendingPermission.OVERLAY -> CaptureStartStage.OVERLAY_PERMISSION
-        CapturePendingPermission.PROJECTION -> CaptureStartStage.PROJECTION
-        CapturePendingPermission.FINISHED -> CaptureStartStage.FINISHED
-    })
+    private val currentStage = MutableStateFlow(restoredCaptureStage(admission.snapshot.pending,
+        savedState.get<Boolean>("captureSetupPending") == true))
     val stage = currentStage.asStateFlow()
 
     init {
-        if (!ownsGate) finishAdmission()
-        else if (admission.snapshot.pending == CapturePendingPermission.NONE) prepare()
+        when {
+            !ownsGate -> complete()
+            currentStage.value == CaptureStartStage.WAITING -> prepare()
+        }
+    }
+
+    private fun restore(): CapturePermissionSnapshot {
+        val stored = savedState.get<String>("capturePendingPermission")
+        val permission = when {
+            stored != null -> CapturePendingPermission.entries.find { it.name == stored } ?: CapturePendingPermission.FINISHED
+            savedState.get<Boolean>("projectionRequested") == true -> CapturePendingPermission.PROJECTION
+            else -> CapturePendingPermission.NONE
+        }
+        return CapturePermissionSnapshot(permission, savedState.get<Boolean>("captureOverlayAttempted") == true,
+            savedState.get<Boolean>("captureOverlayDeniedNotice") == true)
+    }
+
+    private fun publish(next: CaptureStartStage) {
+        val snapshot = admission.snapshot
+        savedState["capturePendingPermission"] = snapshot.pending.name
+        savedState["projectionRequested"] = snapshot.pending == CapturePendingPermission.PROJECTION
+        savedState["captureOverlayAttempted"] = snapshot.overlayAttempted
+        savedState["captureOverlayDeniedNotice"] = snapshot.overlayDeniedNotice
+        savedState["captureSetupPending"] = next == CaptureStartStage.SETUP
+        currentStage.value = next
     }
 
     private fun prepare() {
         viewModelScope.launch {
-            if (!ownsGate || admission.snapshot.pending != CapturePendingPermission.NONE) return@launch
+            if (!available(CaptureStartStage.WAITING)) return@launch
             try {
-                val decision = coordinator.prepare()
+                val next = coordinator.prepare()
                 currentCoroutineContext().ensureActive()
-                if (admission.snapshot.pending != CapturePendingPermission.NONE) return@launch
-                when (decision) {
-                    CaptureStartDecision.AlreadyRunning -> finishAdmission()
-                    CaptureStartDecision.OpenSetup -> {
-                        admission.finish()
-                        saveAdmission()
-                        currentStage.value = CaptureStartStage.SETUP
-                    }
-                    CaptureStartDecision.OpenOverlaySettings -> {
-                        if (admission.snapshot.overlayAttempted) {
-                            admission.finishOverlayDenied()
-                            saveAdmission()
-                            currentStage.value = CaptureStartStage.FINISHED
-                        } else currentStage.value = CaptureStartStage.OVERLAY_PERMISSION
-                    }
-                    is CaptureStartDecision.Ready -> {
-                        if (decision.backend == CaptureBackend.MEDIA_PROJECTION) {
-                            currentStage.value = CaptureStartStage.PROJECTION
-                        } else {
-                            finishAdmission()
-                            coordinator.start(decision.backend)
-                        }
+                if (!available(CaptureStartStage.WAITING)) return@launch
+                when (next) {
+                    CaptureStartDecision.AlreadyRunning -> complete()
+                    CaptureStartDecision.OpenSetup -> complete(CaptureStartStage.SETUP)
+                    CaptureStartDecision.OpenOverlaySettings -> if (admission.snapshot.overlayAttempted) {
+                        admission.finishOverlayDenied()
+                        complete()
+                    } else publish(CaptureStartStage.OVERLAY_PERMISSION)
+                    is CaptureStartDecision.Ready -> if (next.backend == CaptureBackend.MEDIA_PROJECTION) {
+                        publish(CaptureStartStage.PROJECTION)
+                    } else {
+                        coordinator.start(next.backend)
+                        complete(holdUntilHostCloses = true)
                     }
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Timber.w(error, "[capture-start] prepare failed")
-                admission.finish()
-                saveAdmission()
-                currentStage.value = CaptureStartStage.SETUP
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Timber.w(failure, "Could not prepare screen capture")
+                complete(CaptureStartStage.SETUP)
             }
         }
     }
 
-    fun canPrepareProjection(): Boolean = ownsGate && currentStage.value == CaptureStartStage.PROJECTION &&
+    private fun available(expected: CaptureStartStage): Boolean = ownsGate && currentStage.value == expected &&
         admission.snapshot.pending == CapturePendingPermission.NONE
 
-    fun consumeProjectionRequest(): Boolean {
-        if (!canPrepareProjection() || !admission.beginProjection()) return false
-        savedState["projectionRequested"] = true
-        saveAdmission()
-        return true
+    fun canPrepareProjection(): Boolean = available(CaptureStartStage.PROJECTION)
+
+    fun consumeProjectionRequest(): Boolean = canPrepareProjection() && admission.beginProjection().also {
+        if (it) publish(CaptureStartStage.PROJECTION)
     }
 
-    fun consumeOverlayRequest(): Boolean {
-        if (!ownsGate || currentStage.value != CaptureStartStage.OVERLAY_PERMISSION || !admission.beginOverlay()) return false
-        saveAdmission()
-        return true
+    fun consumeOverlayRequest(): Boolean = available(CaptureStartStage.OVERLAY_PERMISSION) && admission.beginOverlay().also {
+        if (it) publish(CaptureStartStage.OVERLAY_PERMISSION)
     }
 
     fun overlayPermissionReturned(granted: Boolean) {
         if (!ownsGate || !admission.consumeOverlayResult(granted)) return
-        saveAdmission()
         if (granted) {
-            currentStage.value = CaptureStartStage.WAITING
+            publish(CaptureStartStage.WAITING)
             prepare()
-        } else currentStage.value = CaptureStartStage.FINISHED
+        } else complete()
     }
 
-    fun consumeOverlayDeniedNotice(): Boolean = admission.consumeDeniedNotice().also { saveAdmission() }
+    fun consumeOverlayDeniedNotice(): Boolean = admission.consumeDeniedNotice().also {
+        if (it) publish(currentStage.value)
+    }
 
-    fun permissionLaunchFailed() = finishAdmission()
+    fun setupOpened() = complete()
+
+    fun permissionLaunchFailed() = complete()
 
     fun projectionDenied() {
-        if (!ownsGate || !admission.consumeProjectionResult()) return
-        // The underlying Activity can be interactive before this permission host is destroyed.
-        coordinator.gate.release(admission)
-        saveAdmission()
-        currentStage.value = CaptureStartStage.FINISHED
+        if (ownsGate && admission.consumeProjectionResult()) complete()
     }
 
-    suspend fun shouldShareEntireScreen(): Boolean {
-        val settings = settingsRepository.get()
-        return shouldRequestEntireScreen(
-            Build.VERSION.SDK_INT, settings.developerOptionsEnabled, settings.shareEntireScreen,
-        )
+    suspend fun shouldShareEntireScreen(): Boolean = settingsRepository.get().let { options ->
+        shouldRequestEntireScreen(Build.VERSION.SDK_INT, options.developerOptionsEnabled, options.shareEntireScreen)
     }
 
     fun projectionGranted(code: Int, data: Intent) {
         if (!ownsGate || !admission.consumeProjectionResult()) return
-        saveAdmission()
-        currentStage.value = try {
+        try {
             coordinator.start(CaptureBackend.MEDIA_PROJECTION, code, data)
-            CaptureStartStage.FINISHED
-        } catch (error: Exception) {
-            Timber.w(error, "[capture-start] projection startup failed")
-            // Android may reject a foreground service after granting consent. Back in setup
-            // the user can inspect the current prerequisites and retry with a fresh grant.
-            CaptureStartStage.SETUP
+            complete(holdUntilHostCloses = true)
+        } catch (failure: Exception) {
+            Timber.w(failure, "Could not start capture with granted projection")
+            complete(CaptureStartStage.SETUP)
         }
     }
 
-    private fun saveAdmission() {
-        savedState["capturePendingPermission"] = admission.snapshot.pending.name
-        savedState["captureOverlayAttempted"] = admission.snapshot.overlayAttempted
-        savedState["captureOverlayDeniedNotice"] = admission.snapshot.overlayDeniedNotice
-        savedState["projectionRequested"] = admission.snapshot.pending == CapturePendingPermission.PROJECTION
-    }
-
-    private fun finishAdmission() {
+    private fun complete(next: CaptureStartStage = CaptureStartStage.FINISHED, holdUntilHostCloses: Boolean = false) {
         admission.finish()
-        saveAdmission()
-        currentStage.value = CaptureStartStage.FINISHED
+        publish(next)
+        if (!holdUntilHostCloses) coordinator.gate.release(admission)
     }
 
     override fun onCleared() {
         admission.finish()
-        // An outgoing host can finish after another host has already claimed the gate.
         coordinator.gate.release(admission)
     }
 }

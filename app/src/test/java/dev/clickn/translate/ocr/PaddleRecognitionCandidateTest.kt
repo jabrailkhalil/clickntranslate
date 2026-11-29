@@ -223,4 +223,13 @@ class PaddleRecognitionCandidateTest {
         assertEquals(0.75f, stats.aboveBinRatio, 0.0001f)
         assertEquals(0.5f, stats.aboveScoreRatio, 0.0001f)
     }
+    @Test fun damagedNonFiniteScoresCannotBeatARealReading() {
+        val broken = PaddleRecognitionCandidate("ABC", Float.NaN, PaddleCropOrientation.ORIGINAL)
+        val good = PaddleRecognitionCandidate("ABC", .8f, PaddleCropOrientation.ROTATED_90)
+        assertEquals(0f, paddleRecognizedText(broken).confidence, 0f)
+        assertEquals(good, choosePaddleRecognitionCandidate(listOf(broken, good)))
+        val stats = paddleProbMapStats(arrayOf(floatArrayOf(Float.NaN, .75f, Float.POSITIVE_INFINITY)), .3f, .8f)
+        assertEquals(.75f, stats.mean, 0f)
+        assertEquals(1, stats.aboveBinThresh)
+    }
 }

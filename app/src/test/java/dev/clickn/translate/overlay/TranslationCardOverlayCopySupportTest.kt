@@ -30,7 +30,7 @@ class TranslationCardOverlayCopySupportTest {
             },
             Case("dictionary speech includes every rendered dictionary section") {
                 it.contains("val speechText = dictionaryPlainText(wordResult, labels)") &&
-                    it.contains("onClick = { action.onToggle(speechText) }")
+                    it.contains("speak = { action.onToggle(speechText) }")
             },
             Case("all selectable card sections install selected-text speech") {
                 it.countOccurrences("enableSelectionSpeech(") >= 3
@@ -42,7 +42,7 @@ class TranslationCardOverlayCopySupportTest {
                 it.contains("currentTranslation.takeIf") && it.contains("::copyToClipboard")
             },
             Case("fixed action row remains outside scroll content") {
-                it.indexOf("card.addView(actionRow)") > it.indexOf("card.addView(\n            scroll")
+                it.indexOf("card.addView(actionRow)") > it.indexOf("surface.body(scrollContent)")
             },
             Case("copy panel uses a Dialog DecorView ActionMode host") {
                 it.contains("Dialog(context, R.style.Theme_ClickTranslate_Transparent)") &&

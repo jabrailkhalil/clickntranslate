@@ -24,4 +24,19 @@ class PaddleAiStudioSparseRowsTest {
         assertEquals(listOf("one","two"),parsePaddleAiStudioOcrBlocks(raw, 100).map { it.text })
         assertTrue(parsePaddleAiStudioOcrBlocks(" \n ", 100).isEmpty())
     }
+    @Test fun credentialsStayOnTheJobsEndpointAndReturnIdsRemainOnePathSegment() {
+        val url = java.net.URI(paddleAiStudioJobResultUrl(" a/b?c#d "))
+        assertEquals("paddleocr.aistudio-app.com", url.host)
+        assertEquals("/api/v2/ocr/jobs/a%2Fb%3Fc%23d", url.rawPath)
+        assertNull(url.rawQuery)
+        assertNull(url.fragment)
+        assertThrows(IllegalArgumentException::class.java) { paddleAiStudioJobResultUrl("..") }
+    }
+
+    @Test fun scalarAliasesRetainNonfiniteConfidenceFallback() {
+        val raw = """{"data":{"results":[{"words":" example ","confidences":"1e400"}]}}"""
+        val only = parsePaddleAiStudioOcrBlocks(raw, 27).single()
+        assertEquals("example", only.text)
+        assertEquals(1f, only.confidence)
+    }
 }

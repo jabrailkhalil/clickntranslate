@@ -175,30 +175,26 @@ class SettingsViewModel @Inject constructor(
 
     internal suspend fun availableAutoOcrRoutes(settings: Settings): Set<dev.clickn.translate.data.AutoOcrRoute> =
         withContext(Dispatchers.IO) {
-            tesseractModels.refresh()
-            dev.clickn.translate.data.AutoOcrRoutingPolicy.candidates.filter { route ->
-                dev.clickn.translate.data.AutoOcrRoutingPolicy.configured(settings, route) && when (route.engine) {
-                    OcrEngineKind.PADDLE_ONNX -> modelReadinessChecker.paddle(route.paddleVersion).ready
-                    OcrEngineKind.MANGA_OCR_JA -> modelReadinessChecker.mangaOcr().ready
+            val candidates = dev.clickn.translate.data.AutoOcrRoutingPolicy.candidates.filter {
+                dev.clickn.translate.data.AutoOcrRoutingPolicy.configured(settings, it)
+            }
+            if (candidates.any { it.engine == OcrEngineKind.TESSERACT_ARABIC }) tesseractModels.refresh()
+            val models = HashMap<dev.clickn.translate.data.PaddleModelVersion, Boolean>()
+            val manga by lazy(LazyThreadSafetyMode.NONE) { modelReadinessChecker.mangaOcr().ready }
+            candidates.filterTo(LinkedHashSet()) { route ->
+                when (route.engine) {
+                    OcrEngineKind.PADDLE_ONNX -> models.getOrPut(route.paddleVersion) { modelReadinessChecker.paddle(route.paddleVersion).ready }
+                    OcrEngineKind.MANGA_OCR_JA -> manga
                     OcrEngineKind.TESSERACT_ARABIC -> tesseractModels.state.value.ready
                     else -> true
                 }
-            }.toSet()
+            }
         }
 
+    private val knownPromptTranslations by lazy { localizedPromptDefaults(appContext) }
+
     suspend fun loadForScreen(activityContext: Context): Settings = withContext(Dispatchers.IO) {
-        loadSettingsForScreen(
-            read = repo::get,
-            update = repo::update,
-            currentDefault = activityContext.getString(R.string.default_prompt),
-            knownDefaults = {
-                listOf("zh-CN", "en").map { tag ->
-                    val cfg = android.content.res.Configuration(activityContext.resources.configuration)
-                        .apply { setLocale(java.util.Locale.forLanguageTag(tag)) }
-                    activityContext.createConfigurationContext(cfg).getString(R.string.default_prompt)
-                }
-            },
-        )
+        loadSettingsForScreen(repo::get, repo::update, activityContext.getString(R.string.default_prompt)) { knownPromptTranslations }
     }
 
     private val floatingButtonSettingsSaver by lazy {
@@ -357,276 +353,20 @@ class SettingsViewModel @Inject constructor(
     fun overlayTypefaceFor(fileName: String): Typeface? =
         overlayFontManager.typefaceFor(fileName)
 
-    @Suppress("LongParameterList")
-    suspend fun save(
-        baseline: Settings,
-        draft: Settings,
-        baseUrl: String,
-        apiKey: String,
-        model: String,
-        anthropicBaseUrl: String,
-        anthropicApiKey: String,
-        anthropicModel: String,
-        targetLang: String,
-        sourceLang: String,
-        prompt: String,
-        openAiRequestOptions: OpenAiRequestOptions,
-        textSize: Int,
-        overlayTextStyle: OverlayTextStyle,
-        alpha: Float,
-        loopMs: Long,
-        loopTriggerMode: dev.clickn.translate.data.LoopTriggerMode,
-        loopTextStableDurationMs: Long,
-        loopSkipSimilarFrames: Boolean,
-        loopFrameSimilarityThreshold: Float,
-        loopTextRegionMode: dev.clickn.translate.data.LoopTextRegionMode,
-        loopTranslateRegionOnly: Boolean,
-        developerOptionsEnabled: Boolean,
-        performanceOverlayEnabled: Boolean,
-        ocrScreenshotSavingEnabled: Boolean,
-        disableTranslationCache: Boolean,
-        batchCumulativeCompletionTimeEnabled: Boolean,
-        shareEntireScreen: Boolean,
-        ocrRedBoxModeEnabled: Boolean,
-        ocrRedBoxShowSourceText: Boolean,
-        ocrRedBoxShowTranslation: Boolean,
-        streaming: Boolean,
-        retryFailedTranslation: Boolean,
-        ttsEnabled: Boolean,
-        ttsProvider: TtsProvider,
-        ttsVoice: String,
-        ttsEmotion: String,
-        ttsSpeed: Float,
-        ttsPitch: Float,
-        ttsGainDb: Int,
-        ttsHttpBaseUrl: String,
-        ttsHttpBearerToken: String,
-        ttsHttpResponseMode: TtsHttpResponseMode,
-        ttsVolcengineResource: VolcengineTtsResource,
-        ttsVolcengineBaseUrl: String,
-        ttsVolcengineApiKey: String,
-        ttsVolcengineSpeaker: String,
-        ttsVolcengineModel: String,
-        ttsVolcengineContext: String,
-        ttsVolcenginePitch: Int,
-        ttsVolcengineToneFidelity: Boolean,
-        ttsMiniMaxModel: MiniMaxTtsModel,
-        ttsMiniMaxBaseUrl: String,
-        ttsMiniMaxApiKey: String,
-        ttsMiniMaxVoice: String,
-        ttsMiniMaxEmotion: String,
-        ttsMiniMaxSpeed: Float,
-        ttsMiniMaxPitch: Int,
-        ttsMimoModel: MimoTtsModel,
-        ttsMimoBaseUrl: String,
-        ttsMimoApiKey: String,
-        ttsMimoVoice: String,
-        ttsMimoInstruction: String,
-        ttsMimoVoiceDesignPrompt: String,
-        ttsMimoVoiceCloneInstruction: String,
-        ttsMimoVoiceSampleUri: String,
-        renderMode: RenderMode,
-        translationBlockInteractionMode: TranslationBlockInteractionMode,
-        placement: OverlayPlacement,
-        overlayStyleMode: dev.clickn.translate.data.OverlayStyleMode,
-        overlayTheme: OverlayTheme,
-        customBg: Int,
-        customFg: Int,
-        customBorder: Int,
-        customBorderW: Int,
-        offsetX: Int,
-        offsetY: Int,
-        ocrEngine: OcrEngineKind,
-        autoOcr: dev.clickn.translate.data.AutoOcrSettings,
-        baiduKey: String,
-        baiduSecret: String,
-        baiduEndpoint: dev.clickn.translate.data.BaiduOcrEndpoint,
-        baiduLanguage: dev.clickn.translate.data.BaiduOcrLanguage,
-        umiOcrBaseUrl: String,
-        lunaOcrBaseUrl: String,
-        paddleAiStudioToken: String,
-        tencentId: String,
-        tencentKey: String,
-        tencentRegion: String,
-        tencentEndpoint: dev.clickn.translate.data.TencentOcrEndpoint,
-        tencentLanguage: dev.clickn.translate.data.TencentOcrLanguage,
-        preprocess: PreprocessOptions,
-        a11yVolume: Boolean,
-        floatingButtonSizeDp: Int,
-        floatingButtonAlpha: Float,
-        floatingButtonSnapToEdge: Boolean,
-        floatingButtonAutoDock: Boolean,
-        floatingButtonDockInsetDp: Int,
-        allowWrap: Boolean,
-        avoidCollision: Boolean,
-        apiTimeoutSeconds: Int,
-        mergeAdjacentBlocks: Boolean,
-        mergeStrength: dev.clickn.translate.data.MergeStrength,
-        translationContextMode: TranslationContextMode,
-        cleartextAllowedHosts: List<String>,
-        translatorEngine: TranslatorEngine,
-        deeplKey: String,
-        deeplPro: Boolean,
-        deeplProtocol: dev.clickn.translate.data.DeeplProtocol,
-        deeplBaseUrl: String,
-        deeplBearerAuth: Boolean,
-        deeplCustomToken: String,
-        niuTransMode: dev.clickn.translate.data.NiuTransMode,
-        niuTransApiKey: String,
-        niuTransAppId: String,
-        niuTransTermLibraryId: String,
-        niuTransMemoryLibraryId: String,
-        youdaoAppKey: String,
-        youdaoAppSecret: String,
-        volcAccessKeyId: String,
-        volcSecretAccessKey: String,
-        volcRegion: String,
-        baiduFanyiAppId: String,
-        baiduFanyiSecretKey: String,
-        overlayFonts: List<OverlayFontEntry>,
-        activeTranslationPresetId: String,
-    ): Settings {
-        val normalizedDraft = draft.copy(
-            baseUrl = baseUrl.trim(),
-            apiKey = apiKey.trim(),
-            model = model.trim(),
-            anthropicBaseUrl = anthropicBaseUrl.trim(),
-            anthropicApiKey = anthropicApiKey.trim(),
-            anthropicModel = anthropicModel.trim(),
-            targetLang = targetLang.trim(),
-            sourceLang = sourceLang.trim(),
-            promptTemplate = prompt,
-            openAiRequestOptions = openAiRequestOptions.normalized(),
-            overlayTextSizeSp = textSize.coerceIn(10, 28),
-            overlayTextStyle = overlayTextStyle.normalized(),
-            overlayAlpha = alpha.coerceIn(0.3f, 1f),
-            captureLoopIntervalMs = loopMs.coerceAtLeast(200),
-            loopTriggerMode = loopTriggerMode,
-            loopTextStableDurationMs = loopTextStableDurationMs.coerceIn(200L, 2000L),
-            loopSkipSimilarFrames = loopSkipSimilarFrames,
-            loopFrameSimilarityThreshold = loopFrameSimilarityThreshold.coerceIn(0.50f, 0.99f),
-            loopTextRegionMode = loopTextRegionMode,
-            loopTranslateRegionOnly = loopTranslateRegionOnly,
-            developerOptionsEnabled = developerOptionsEnabled,
-            performanceOverlayEnabled = performanceOverlayEnabled,
-            ocrScreenshotSavingEnabled = ocrScreenshotSavingEnabled,
-            disableTranslationCache = disableTranslationCache,
-            batchCumulativeCompletionTimeEnabled = batchCumulativeCompletionTimeEnabled,
-            shareEntireScreen = shareEntireScreen,
-            ocrRedBoxModeEnabled = ocrRedBoxModeEnabled,
-            ocrRedBoxShowSourceText = ocrRedBoxShowSourceText,
-            ocrRedBoxShowTranslation = ocrRedBoxShowTranslation,
-            streamingTranslate = streaming,
-            retryFailedTranslation = retryFailedTranslation,
-            ttsEnabled = ttsEnabled,
-            ttsProvider = ttsProvider,
-            ttsVoice = ttsVoice.trim(),
-            ttsEmotion = ttsEmotion.trim(),
-            ttsSpeed = ttsSpeed.coerceIn(0.25f, 4.0f),
-            ttsPitch = ttsPitch.coerceIn(0.25f, 4.0f),
-            ttsGainDb = ttsGainDb.coerceIn(
-                MIN_TTS_PLAYBACK_GAIN_DB,
-                MAX_TTS_PLAYBACK_GAIN_DB,
-            ),
-            ttsHttpBaseUrl = ttsHttpBaseUrl.trim(),
-            ttsHttpBearerToken = ttsHttpBearerToken.trim(),
-            ttsHttpResponseMode = ttsHttpResponseMode,
-            ttsVolcengineResource = ttsVolcengineResource,
-            ttsVolcengineBaseUrl = ttsVolcengineBaseUrl.trim(),
-            ttsVolcengineApiKey = ttsVolcengineApiKey.trim(),
-            ttsVolcengineSpeaker = ttsVolcengineSpeaker.trim()
-                .ifBlank { "zh_female_vv_uranus_bigtts" },
-            ttsVolcengineModel = ttsVolcengineModel.trim()
-                .ifBlank { "seed-tts-2.0-standard" },
-            ttsVolcengineContext = ttsVolcengineContext.trim(),
-            ttsVolcenginePitch = ttsVolcenginePitch.coerceIn(-12, 12),
-            ttsVolcengineToneFidelity = ttsVolcengineToneFidelity,
-            ttsMiniMaxModel = ttsMiniMaxModel,
-            ttsMiniMaxBaseUrl = ttsMiniMaxBaseUrl.trim(),
-            ttsMiniMaxApiKey = ttsMiniMaxApiKey.trim(),
-            ttsMiniMaxVoice = ttsMiniMaxVoice.trim().ifBlank { "male-qn-qingse" },
-            ttsMiniMaxEmotion = ttsMiniMaxEmotion.trim(),
-            ttsMiniMaxSpeed = ttsMiniMaxSpeed.coerceIn(0.5f, 2.0f),
-            ttsMiniMaxPitch = ttsMiniMaxPitch.coerceIn(-12, 12),
-            ttsMimoModel = ttsMimoModel,
-            ttsMimoBaseUrl = ttsMimoBaseUrl.trim(),
-            ttsMimoApiKey = ttsMimoApiKey.trim(),
-            ttsMimoVoice = ttsMimoVoice.trim().ifBlank { "mimo_default" },
-            ttsMimoInstruction = ttsMimoInstruction.trim(),
-            ttsMimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt.trim(),
-            ttsMimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction.trim(),
-            ttsMimoVoiceSampleUri = ttsMimoVoiceSampleUri.trim(),
-            renderMode = renderMode,
-            translationBlockInteractionMode = translationBlockInteractionMode,
-            overlayPlacement = placement,
-            overlayStyleMode = overlayStyleMode,
-            overlayTheme = overlayTheme,
-            customBgColor = customBg,
-            customFgColor = customFg,
-            customBorderColor = customBorder,
-            customBorderWidth = customBorderW,
-            overlayOffsetX = offsetX,
-            overlayOffsetY = offsetY,
-            ocrEngine = ocrEngine,
-            autoOcr = autoOcr.normalized(),
-            baiduOcrApiKey = baiduKey.trim(),
-            baiduOcrSecretKey = baiduSecret.trim(),
-            baiduOcrEndpoint = baiduEndpoint,
-            baiduOcrLanguage = baiduLanguage,
-            umiOcrBaseUrl = umiOcrBaseUrl.trim(),
-            lunaOcrBaseUrl = lunaOcrBaseUrl.trim(),
-            paddleAiStudioToken = paddleAiStudioToken.trim(),
-            tencentSecretId = tencentId.trim(),
-            tencentSecretKey = tencentKey.trim(),
-            tencentRegion = tencentRegion.trim().ifBlank { "ap-guangzhou" },
-            tencentOcrEndpoint = tencentEndpoint,
-            tencentOcrLanguage = tencentLanguage,
-            preprocess = preprocess,
-            a11yVolumeTrigger = a11yVolume,
-            floatingButtonSizeDp = floatingButtonSizeDp.coerceIn(32, 96),
-            floatingButtonAlpha = normalizedFloatingButtonAlpha(floatingButtonAlpha),
-            floatingButtonSnapToEdge = floatingButtonSnapToEdge,
-            floatingButtonAutoDock = floatingButtonAutoDock,
-            floatingButtonDockInsetDp = floatingButtonDockInsetDp.coerceIn(0, 40),
-            overlayAllowWrap = allowWrap,
-            overlayAvoidCollision = avoidCollision,
-            apiTimeoutSeconds = apiTimeoutSeconds.coerceIn(5, 300),
-            mergeAdjacentBlocks = mergeAdjacentBlocks,
-            mergeStrength = mergeStrength,
-            translationContextMode = translationContextMode,
-            cleartextAllowedHosts = cleartextHostsWithLocalOcrUrls(
-                cleartextAllowedHosts,
-                umiOcrBaseUrl,
-                lunaOcrBaseUrl,
-                ttsHttpBaseUrl,
-                ttsMiniMaxBaseUrl,
-                ttsMimoBaseUrl,
-                ttsVolcengineBaseUrl,
-            ),
-            translatorEngine = translatorEngine,
-            deeplApiKey = deeplKey.trim(),
-            deeplPro = deeplPro,
-            deeplProtocol = deeplProtocol,
-            deeplBaseUrl = deeplBaseUrl.trim(),
-            deeplBearerAuth = deeplBearerAuth,
-            deeplCustomToken = deeplCustomToken.trim(),
-            niuTransMode = niuTransMode,
-            niuTransApiKey = niuTransApiKey.trim(),
-            niuTransAppId = niuTransAppId.trim(),
-            niuTransTermLibraryId = niuTransTermLibraryId.trim(),
-            niuTransMemoryLibraryId = niuTransMemoryLibraryId.trim(),
-            youdaoAppKey = youdaoAppKey.trim(),
-            youdaoAppSecret = youdaoAppSecret.trim(),
-            volcAccessKeyId = volcAccessKeyId.trim(),
-            volcSecretAccessKey = volcSecretAccessKey.trim(),
-            volcRegion = volcRegion.trim().ifBlank { "cn-north-1" },
-            baiduFanyiAppId = baiduFanyiAppId.trim(),
-            baiduFanyiSecretKey = baiduFanyiSecretKey.trim(),
-            overlayFonts = overlayFonts,
-            activeTranslationPresetId = activeTranslationPresetId,
-        )
-        return repo.saveEditorChanges(baseline, draft, normalizedDraft)
+    suspend fun saveForm(baseline: Settings, draft: Settings): Settings {
+        val normalized = withContext(Dispatchers.Default) { normalizeEditorDraft(draft) }
+        val selected = withContext(Dispatchers.Default) { editorPresetId(normalized, repo::matchingCredentialPresetIds) }
+        val input = draft.copy(activeTranslationPresetId = selected)
+        return repo.saveEditorChanges(baseline, input, normalized.copy(activeTranslationPresetId = selected))
     }
+
+    suspend fun reconcileStoredPreset(persisted: Settings) {
+        val selected = withContext(Dispatchers.Default) { editorPresetId(persisted, repo::matchingCredentialPresetIds) }
+        if (selected == persisted.activeTranslationPresetId) return
+        repo.update { latest -> reconcilePresetSelection(persisted, latest, selected) }
+    }
+
+    suspend fun testTranslationForm(form: Settings): TestResult = connectionTester.test(normalizeEditorDraft(form))
 
     suspend fun setActiveTranslationPreset(id: String) {
         repo.update { it.copy(activeTranslationPresetId = id) }
@@ -842,21 +582,8 @@ class SettingsViewModel @Inject constructor(
         return paddleModelUiState(version).status
     }
 
-    fun paddleModelUiState(version: dev.clickn.translate.data.PaddleModelVersion): DownloadableModelUiState {
-        val readiness = modelReadinessChecker.paddle(version)
-        return if (readiness.installed) {
-            val total = readiness.totalBytes / 1024
-            DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_paddle_status_ready_format, total.toInt()),
-                ready = true,
-            )
-        } else {
-            DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_paddle_status_missing_hint),
-                ready = false,
-            )
-        }
-    }
+    fun paddleModelUiState(version: dev.clickn.translate.data.PaddleModelVersion): DownloadableModelUiState =
+        installedModelStatus(modelReadinessChecker.paddle(version), 1024L, R.string.settings_paddle_status_ready_format, R.string.settings_paddle_status_missing_hint)
 
     suspend fun downloadPaddleModels(onProgress: (String) -> Unit) {
         downloadPaddleModels(repo.get().paddleModelVersion, onProgress)
@@ -891,21 +618,8 @@ class SettingsViewModel @Inject constructor(
         return mangaOcrModelUiState().status
     }
 
-    fun mangaOcrModelUiState(): DownloadableModelUiState {
-        val readiness = modelReadinessChecker.mangaOcr()
-        return if (readiness.installed) {
-            val totalMb = readiness.totalBytes / (1024 * 1024)
-            DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_manga_ocr_status_ready_format, totalMb.toInt()),
-                ready = true,
-            )
-        } else {
-            DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_manga_ocr_status_missing_hint),
-                ready = false,
-            )
-        }
-    }
+    fun mangaOcrModelUiState(): DownloadableModelUiState =
+        installedModelStatus(modelReadinessChecker.mangaOcr(), 1024L * 1024, R.string.settings_manga_ocr_status_ready_format, R.string.settings_manga_ocr_status_missing_hint)
 
     fun mangaOcrModelReady(): Boolean = mangaOcrModelUiState().ready
 
@@ -926,23 +640,8 @@ class SettingsViewModel @Inject constructor(
         return orientationModelUiState().status
     }
 
-    fun orientationModelUiState(): DownloadableModelUiState {
-        val readiness = modelReadinessChecker.orientation()
-        return if (readiness.installed) {
-            DownloadableModelUiState(
-                status = appContext.getString(
-                    R.string.settings_orientation_model_status_ready_format,
-                    (readiness.totalBytes / 1024).toInt()
-                ),
-                ready = true,
-            )
-        } else {
-            DownloadableModelUiState(
-                status = appContext.getString(R.string.settings_orientation_model_status_missing_hint),
-                ready = false,
-            )
-        }
-    }
+    fun orientationModelUiState(): DownloadableModelUiState =
+        installedModelStatus(modelReadinessChecker.orientation(), 1024L, R.string.settings_orientation_model_status_ready_format, R.string.settings_orientation_model_status_missing_hint)
 
     fun orientationModelReady(): Boolean = orientationModelUiState().ready
 
@@ -967,20 +666,22 @@ class SettingsViewModel @Inject constructor(
     )
 
     fun llmModelUiState(kind: LlmModelKind): LlmModelUiState {
-        val readiness = modelReadinessChecker.llm(kind)
-        return if (readiness.installed) {
-            val mb = (readiness.totalBytes / 1024 / 1024).toInt()
-            LlmModelUiState(
-                status = appContext.getString(R.string.llm_status_ready, "${kind.displayName} $mb"),
-                ready = true,
-            )
-        } else {
-            LlmModelUiState(
-                status = appContext.getString(R.string.llm_status_missing),
-                ready = false,
-            )
-        }
+        val status = describeModel(modelReadinessChecker.llm(kind), 1024L * 1024,
+            missing = { appContext.getString(R.string.llm_status_missing) },
+            unsupported = { appContext.getString(R.string.err_llm_device_unsupported) },
+            installed = { size -> appContext.getString(R.string.llm_status_ready, "${kind.displayName} $size") },
+        )
+        return LlmModelUiState(status.status, status.ready)
     }
+
+    private fun installedModelStatus(
+        readiness: dev.clickn.translate.download.ModelReadiness, unit: Long,
+        installedMessage: Int, missingMessage: Int,
+    ): DownloadableModelUiState = describeModel(readiness, unit,
+        missing = { appContext.getString(missingMessage) },
+        unsupported = { appContext.getString(R.string.settings_auto_ocr_unsupported) },
+        installed = { size -> appContext.getString(installedMessage, size) },
+    )
 
     fun llmStatus(kind: LlmModelKind): String = llmModelUiState(kind).status
 
@@ -1171,4 +872,93 @@ internal suspend fun publishSettingsArchive(staged: File, openDestination: (Stri
         }
     }
     caller.ensureActive()
+}
+
+/** The form supplies one snapshot for saving, presets and exports. Normalize only values the editor can change. */
+internal fun normalizeEditorDraft(draft: Settings): Settings = with(draft) {
+    copy(
+        sourceLang = sourceLang.trim(), targetLang = targetLang.trim(),
+        baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), model = model.trim(),
+        anthropicBaseUrl = anthropicBaseUrl.trim(), anthropicApiKey = anthropicApiKey.trim(), anthropicModel = anthropicModel.trim(),
+        openAiRequestOptions = openAiRequestOptions.normalized(), autoOcr = autoOcr.normalized(),
+        captureLoopIntervalMs = captureLoopIntervalMs.coerceAtLeast(200L),
+        loopTextStableDurationMs = loopTextStableDurationMs.coerceIn(200L, 2_000L),
+        loopFrameSimilarityThreshold = loopFrameSimilarityThreshold.coerceIn(0.5f, 0.99f),
+        overlayTextStyle = overlayTextStyle.normalized(), overlayTextSizeSp = overlayTextSizeSp.coerceIn(10, 28),
+        overlayAlpha = overlayAlpha.coerceIn(0.3f, 1f),
+        floatingButtonAlpha = normalizedFloatingButtonAlpha(floatingButtonAlpha),
+        floatingButtonSizeDp = floatingButtonSizeDp.coerceIn(32, 96),
+        floatingButtonDockInsetDp = floatingButtonDockInsetDp.coerceIn(0, 40),
+        apiTimeoutSeconds = apiTimeoutSeconds.coerceIn(5, 300),
+        ttsVoice = ttsVoice.trim(), ttsEmotion = ttsEmotion.trim(),
+        ttsSpeed = ttsSpeed.coerceIn(0.25f, 4f), ttsPitch = ttsPitch.coerceIn(0.25f, 4f),
+        ttsGainDb = ttsGainDb.coerceIn(MIN_TTS_PLAYBACK_GAIN_DB, MAX_TTS_PLAYBACK_GAIN_DB),
+        ttsHttpBaseUrl = ttsHttpBaseUrl.trim(), ttsHttpBearerToken = ttsHttpBearerToken.trim(),
+        ttsMiniMaxBaseUrl = ttsMiniMaxBaseUrl.trim(), ttsMiniMaxApiKey = ttsMiniMaxApiKey.trim(),
+        ttsMiniMaxVoice = ttsMiniMaxVoice.trim().ifEmpty { "male-qn-qingse" },
+        ttsMiniMaxEmotion = ttsMiniMaxEmotion.trim(), ttsMiniMaxSpeed = ttsMiniMaxSpeed.coerceIn(0.5f, 2f),
+        ttsMiniMaxPitch = ttsMiniMaxPitch.coerceIn(-12, 12),
+        ttsMimoBaseUrl = ttsMimoBaseUrl.trim(), ttsMimoApiKey = ttsMimoApiKey.trim(),
+        ttsMimoVoice = ttsMimoVoice.trim().ifEmpty { "mimo_default" }, ttsMimoInstruction = ttsMimoInstruction.trim(),
+        ttsMimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt.trim(), ttsMimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction.trim(),
+        ttsMimoVoiceSampleUri = ttsMimoVoiceSampleUri.trim(),
+        ttsVolcengineBaseUrl = ttsVolcengineBaseUrl.trim(), ttsVolcengineApiKey = ttsVolcengineApiKey.trim(),
+        ttsVolcengineSpeaker = ttsVolcengineSpeaker.trim().ifEmpty { "zh_female_vv_uranus_bigtts" },
+        ttsVolcengineModel = ttsVolcengineModel.trim().ifEmpty { "seed-tts-2.0-standard" },
+        ttsVolcengineContext = ttsVolcengineContext.trim(), ttsVolcenginePitch = ttsVolcenginePitch.coerceIn(-12, 12),
+        baiduOcrApiKey = baiduOcrApiKey.trim(), baiduOcrSecretKey = baiduOcrSecretKey.trim(),
+        umiOcrBaseUrl = umiOcrBaseUrl.trim(), lunaOcrBaseUrl = lunaOcrBaseUrl.trim(),
+        paddleAiStudioToken = paddleAiStudioToken.trim(),
+        tencentSecretId = tencentSecretId.trim(), tencentSecretKey = tencentSecretKey.trim(),
+        tencentRegion = tencentRegion.trim().ifEmpty { "ap-guangzhou" },
+        deeplApiKey = deeplApiKey.trim(), deeplBaseUrl = deeplBaseUrl.trim(), deeplCustomToken = deeplCustomToken.trim(),
+        niuTransApiKey = niuTransApiKey.trim(), niuTransAppId = niuTransAppId.trim(),
+        niuTransTermLibraryId = niuTransTermLibraryId.trim(), niuTransMemoryLibraryId = niuTransMemoryLibraryId.trim(),
+        youdaoAppKey = youdaoAppKey.trim(), youdaoAppSecret = youdaoAppSecret.trim(),
+        volcAccessKeyId = volcAccessKeyId.trim(), volcSecretAccessKey = volcSecretAccessKey.trim(),
+        volcRegion = volcRegion.trim().ifEmpty { "cn-north-1" },
+        baiduFanyiAppId = baiduFanyiAppId.trim(), baiduFanyiSecretKey = baiduFanyiSecretKey.trim(),
+        cleartextAllowedHosts = cleartextHostsWithLocalOcrUrls(cleartextAllowedHosts, umiOcrBaseUrl, lunaOcrBaseUrl,
+            ttsHttpBaseUrl, ttsMiniMaxBaseUrl, ttsMimoBaseUrl, ttsVolcengineBaseUrl),
+    )
+}
+
+internal suspend fun editorPresetId(draft: Settings, eligible: suspend (Settings) -> Set<String>): String {
+    val hash = TranslationPresetCatalog.hashForSettings(draft)
+    val candidates = TranslationPresetCatalog.all(draft.translationPresets).filter { TranslationPresetCatalog.matchesHash(it, hash) }
+    if (candidates.isEmpty()) return ""
+    val allowed = eligible(draft)
+    return candidates.firstOrNull { it.id == draft.activeTranslationPresetId && it.id in allowed }?.id
+        ?: candidates.firstOrNull { it.id in allowed }?.id.orEmpty()
+}
+
+private fun localizedPromptDefaults(context: Context): List<String> {
+    val names = LinkedHashSet<String>()
+    context.resources.getXml(R.xml.locales_config).use { parser ->
+        while (parser.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (parser.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "locale") {
+                val tag = parser.getAttributeValue("http://schemas.android.com/apk/res/android", "name") ?: continue
+                val config = android.content.res.Configuration(context.resources.configuration)
+                config.setLocale(java.util.Locale.forLanguageTag(tag))
+                names.add(context.createConfigurationContext(config).getString(R.string.default_prompt))
+            }
+        }
+    }
+    return names.toList()
+}
+
+
+internal fun reconcilePresetSelection(observed: Settings, current: Settings, matchedId: String): Settings =
+    if (current == observed && current.activeTranslationPresetId != matchedId) current.copy(activeTranslationPresetId = matchedId) else current
+
+internal fun describeModel(
+    readiness: dev.clickn.translate.download.ModelReadiness, unit: Long,
+    missing: () -> String, unsupported: () -> String, installed: (Long) -> String,
+): SettingsViewModel.DownloadableModelUiState {
+    val label = when {
+        !readiness.supported -> unsupported()
+        !readiness.installed -> missing()
+        else -> installed(readiness.totalBytes / unit)
+    }
+    return SettingsViewModel.DownloadableModelUiState(label, readiness.ready)
 }

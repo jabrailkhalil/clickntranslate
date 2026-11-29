@@ -86,7 +86,7 @@ class WordSelectExtractionTest {
             "source heading is absent" to card.contains("text = if (textOnly) \"\" else context.getString(R.string.word_card_section_source)"),
             "generic copy" to card.contains("if (textOnly) android.R.string.copy else R.string.word_card_btn_copy_source"),
             "generic speech" to card.contains("if (textOnly) R.string.word_card_speak_selection else R.string.word_card_speak_source"),
-            "recognition finishes loading" to card.contains("if (textOnlyMode) translationLoading = false"),
+            "recognition finishes loading" to card.contains("progress = progress.recognized(textOnlyMode)"),
             "late dictionary results ignored" to card.contains("if (textOnlyMode) return"),
             "user text size" to card.contains("setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.overlayTextSizeSp.toFloat())"),
             "user font and text style" to card.contains("applyOverlayTextStyle(settings.overlayTextStyle, settingsTypeface(settings))"),
@@ -104,8 +104,8 @@ class WordSelectExtractionTest {
         val viewModel = source("ui/SettingsViewModel.kt")
         val selector = source("overlay/WordSelectOverlay.kt")
         listOf(
-            "writes preferences" to repo.contains("prefs[Keys.WordSelectExtractOnly] = next.wordSelectExtractOnly"),
-            "reads preferences with default" to repo.contains("wordSelectExtractOnly = this[Keys.WordSelectExtractOnly] ?: default.wordSelectExtractOnly"),
+            "writes preferences" to repo.contains("value(Keys.WordSelectExtractOnly, Settings::wordSelectExtractOnly)"),
+            "reads preferences with default" to repo.contains("wordSelectExtractOnly = read(Fields.wordSelectExtractOnly)"),
             "updates only this field" to viewModel.contains("repo.update { it.copy(wordSelectExtractOnly = enabled) }"),
             "saves on switch" to screen.contains("viewModel.saveWordSelectExtractOnly(enabled)"),
             "updates saved baseline" to screen.contains("initialSettings = initialSettings?.copy(wordSelectExtractOnly = enabled)"),

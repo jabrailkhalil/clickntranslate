@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.annotation.SuppressLint
@@ -30,29 +29,105 @@ import dev.clickn.translate.data.CompanionPrefs
 import dev.clickn.translate.ui.BrandIconPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 
 private typealias DockSide = LiquidFloatingContainer.DockSide
 
-internal object ArcMenuGeometry {
-    fun spreadFor(itemCount: Int): Double = when {
-        itemCount <= 1 -> 0.0
-        itemCount == 2 -> Math.PI / 6
-        itemCount == 3 -> Math.PI / 4
-        itemCount == 4 -> Math.toRadians(54.0)
-        itemCount == 5 -> Math.toRadians(72.0)
-        else -> Math.PI / 2
+internal data class BallMetrics(val diameter: Int, val windowWidth: Int, val windowHeight: Int,
+    val itemSize: Int, val orbit: Int) {
+    val clearance: Int get() = orbit + itemSize / 2
+    fun allowedY(screen: Int, status: Int, navigation: Int): IntRange {
+        val last = (screen - windowHeight).coerceAtLeast(0)
+        val top = (status + clearance - windowHeight / 2).coerceIn(0, last)
+        val bottom = (screen - navigation - clearance - windowHeight / 2).coerceIn(0, last)
+        if (top <= bottom) return top..bottom
+        val middle = ((screen.toLong() + status - navigation - windowHeight) / 2).coerceIn(0, last.toLong()).toInt()
+        return middle..middle
+    }
+    fun initial(screenW: Int, screenH: Int, savedX: Int, savedY: Int, margin: Int): Pair<Int, Int> {
+        val lastY = (screenH - windowHeight).coerceAtLeast(0)
+        val hasPoint = savedX >= 0 && savedY >= 0
+        val x = if (hasPoint) savedX else margin
+        val y = if (hasPoint) savedY else {
+            val lower = windowHeight.coerceAtMost(lastY)
+            val upper = (screenH - windowHeight * 2).coerceIn(lower, lastY)
+            (screenH / 4).coerceIn(lower, upper)
+        }
+        return x.coerceIn(0, (screenW-windowWidth).coerceAtLeast(0)) to y.coerceIn(0,lastY)
+    }
+    companion object {
+        fun of(sizeDp: Int, density: Float): BallMetrics {
+            val size = (sizeDp.coerceIn(28,128) * density).toInt().coerceAtLeast(1)
+            val item = maxOf((size * .85f).toInt(), (40 * density).toInt(), 1)
+            return BallMetrics(size, (size * 1.3f).toInt(), (size * 1.4f).toInt(), item,
+                size / 2 + item / 2 + (28 * density).toInt())
+        }
     }
 }
 
-/**
- * 悬浮触发按钮。
- * - 单击 → [onSingleTap] 按当前主球模式执行单次、划词或循环启停。
- * - 长按 → 弹出可分页半圆弧菜单；模式项切换主球图标与后续单击行为。
- *
- * 拖动跟系统拨号一样：手指按住后跟随移动，松开后用 SpringAnimation 弹性吸附到最近的左/右边，
- * 位置写回 [SettingsRepository] 持久化，下次启动 Service 还原。
- */
+internal object ArcMenuGeometry {
+    private val arcs = doubleArrayOf(0.0, 0.0, 30.0, 45.0, 54.0, 72.0, 90.0)
+    fun spreadFor(itemCount: Int): Double = Math.toRadians(arcs[itemCount.coerceIn(arcs.indices)])
+    fun positions(metrics: BallMetrics, count: Int, cx: Int, cy: Int, screenW: Int, screenH: Int): List<Pair<Int,Int>> {
+        if (count <= 0) return emptyList()
+        val reach = metrics.orbit + metrics.itemSize
+        val up = cy < reach
+        val down = cy > screenH - reach
+        val left = cx < reach
+        val right = cx > screenW - reach
+        val direction = when {
+            (up || down) && (left || right) -> (if (up) 1 else -1) * (if (left) 45.0 else 135.0)
+            up || down -> if (up) 90.0 else -90.0
+            cx < screenW / 2 -> 0.0
+            else -> 180.0
+        }
+        val angle = Math.toRadians(direction)
+        val half = spreadFor(count)
+        val alignX = kotlin.math.abs(kotlin.math.sin(angle)) > .9
+        return List(count) { index -> if (count == 1) angle else angle + half * (2.0 * index / (count - 1) - 1) }
+            .sortedBy { if (alignX) kotlin.math.cos(it) else kotlin.math.sin(it) }
+            .map { position ->
+                val x = cx + metrics.orbit * kotlin.math.cos(position) - metrics.itemSize / 2f
+                val y = cy + metrics.orbit * kotlin.math.sin(position) - metrics.itemSize / 2f
+                x.toInt().coerceIn(0, (screenW - metrics.itemSize).coerceAtLeast(0)) to
+                    y.toInt().coerceIn(0, (screenH - metrics.itemSize).coerceAtLeast(0))
+            }
+    }
+}
+
+internal class BallPointer(private val slop: Float) {
+    enum class State { IDLE, PRESS, DRAG, MENU }
+    var state = State.IDLE
+        private set
+    var origin = 0 to 0
+        private set
+    private var startX = 0f
+    private var startY = 0f
+
+    fun press(x: Float, y: Float, left: Int, top: Int) {
+        startX = x
+        startY = y
+        origin = left to top
+        state = State.PRESS
+    }
+    fun hold(): Boolean {
+        if (state != State.PRESS) return false
+        state = State.MENU
+        return true
+    }
+    fun move(x: Float, y: Float): Pair<Int, Int>? {
+        val dx = x - startX
+        val dy = y - startY
+        if (state == State.PRESS && maxOf(abs(dx), abs(dy)) > slop) state = State.DRAG
+        if (state != State.DRAG) return null
+        return (origin.first + dx).toInt() to (origin.second + dy).toInt()
+    }
+    fun take(): State = state.also { state = State.IDLE }
+}
+
+/** A single floating capture button, its radial command menu and the guided first use. */
 class FloatingButtonManager(
     context: Context,
     private val onSingleTap: () -> Unit,
@@ -75,30 +150,25 @@ class FloatingButtonManager(
         params.alpha = buttonAlpha
         runCatching { wm.updateViewLayout(button, params) }
     }
-    /** 初始位置：构造后由 CaptureService 注入；若 ≥ 0 则 show() 时优先使用。 */
+
     @Volatile var initialX: Int = -1
     @Volatile var initialY: Int = -1
-    /** 菜单第二项「截图区域调整」回调，由 CaptureService 赋值。 */
+
     @Volatile var onMenuPickRegion: () -> Unit = {}
     @Volatile var onMenuLanguagePair: () -> Unit = {}
-    /** 菜单第三项「返回主应用」回调，由 CaptureService 赋值。 */
+
     @Volatile var onMenuOpenMainActivity: () -> Unit = {}
     @Volatile var onMenuOpenSettings: () -> Unit = {}
     @Volatile var onMenuPresetSwitch: () -> Unit = {}
-    /** 吸附边缘开关（用户在 Settings 里可关）。关时松手保持原位 + 不藏半边。 */
+
     @Volatile var snapToEdgeEnabled: Boolean = true
-    /** 3s 无操作自动吸附。需 [snapToEdgeEnabled] 同时为 true 才生效（由 [scheduleAutoDock] 守门）。 */
+
     @Volatile var autoDockEnabled: Boolean = false
         set(value) {
             field = value
             if (!value) cancelAutoDock()
         }
-    /**
-     * 吸附距实际屏幕边的内偏移（px）。0 = 紧贴系统边。由 Settings 的 dp 值转换后注入。
-     *
-     * 球当前 dock 着时改 inset 会立刻触发一次 snapToEdge 让它平滑滑到新位置——否则用户在
-     * 设置里改完保存后还得手动拖一下才能看到新边距。
-     */
+
     @Volatile var dockEdgeInsetPx: Int = 0
         set(value) {
             if (field == value) return
@@ -106,49 +176,28 @@ class FloatingButtonManager(
             val v = view ?: return
             if (dockSide != DockSide.NONE) v.post { snapToEdge() }
         }
-    /** 当前是否处于循环模式（影响菜单第一项的视觉指示）。由 CaptureService 通过 setLoopActive 同步。 */
+
     @Volatile private var isLooping: Boolean = false
 
-    /**
-     * 主球当前技能。决定 [onSingleTap] 触发的行为 + 球本体显示的图标。
-     * 由 CaptureService 在 settings collect 同步；菜单点「技能切换」按钮时也走它。
-     */
     @Volatile var skill: FloatingSkill = FloatingSkill.FULL_SCREEN
-    /** 输入翻译模式下的双击动作；由 CaptureService 跟随设置实时同步。 */
+
     @Volatile var inputTranslationDoubleAction: InputTranslationDoubleAction =
         InputTranslationDoubleAction.FULL_SCREEN
 
-    /** 弧菜单按钮顺序（来自 Settings.floatingMenuItemOrder）。CaptureService 在 settings collect 时同步。 */
     @Volatile var menuItemOrder: List<MenuItemId> = FloatingMenu.DEFAULT_ORDER
     @Volatile var arcMenuPageSize: Int = FloatingMenu.DEFAULT_PAGE_SIZE
     @Volatile var firstUseTourPending: Boolean = false
     @Volatile var onFirstUseTourCompleted: () -> Unit = {}
     @Volatile var onInputTranslationGuideCompleted: () -> Unit = {}
 
-    /**
-     * 主球技能切换回调：菜单里点了「划词翻译 / 全屏翻译」时调用。
-     * 由 CaptureService 注入，负责持久化 + 弹 info 提示 + 同步图标。
-     */
     @Volatile var onSwitchSkill: (FloatingSkill) -> Unit = {}
 
-    /** 主球图标 ImageView 引用，applySkillIcon 时改 src。 */
     private var mainIcon: ImageView? = null
     private var actionBadge: ImageView? = null
     private var stopAppearanceObserver: (() -> Unit)? = null
 
-    /**
-     * 长按腾位：弹菜单前若球距屏幕边不够展开扇形，把球 spring 到安全位置；菜单关闭时再 spring 回原位。
-     * 非 null 表示当前菜单是「腾位后弹的」，dismissArcMenu 末尾负责回滚。
-     */
     private var positionBeforeMenu: Pair<Int, Int>? = null
 
-
-    /**
-     * Service / Application context 的默认 WindowManager 不跟随屏幕旋转（旋转后 currentWindowMetrics
-     * 仍返回构造时方向）。Android 11+ 用 `createWindowContext(display, type, ...)` 拿一个
-     * **挂在指定 display 上的 context**，其 WindowManager 会跟随该 display 当前方向。
-     * API < 30 没这个 API，退回默认 wm（横竖屏切换时有 known limitation）。
-     */
     private val wm: WindowManager by lazy { createDisplayBoundWm() }
     private val sourceVisibility = sourceCaptureViewVisibility()
     private var sourceTouchActive = false
@@ -174,7 +223,6 @@ class FloatingButtonManager(
 
     private fun createDisplayBoundWm(): WindowManager {
         val defaultWm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        // createWindowContext(display, type, options) 是 API 31 (S)，2-arg 版本 (API 30) 不绑定指定 display
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return defaultWm
         return runCatching {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
@@ -238,16 +286,13 @@ class FloatingButtonManager(
 
     private val autoDockHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val autoDockRunnable = Runnable {
-        // 触发时再校验一次：吸附总开关开、autoDock 开、球已 show、当前未在 dock 态。
         val v = view ?: return@Runnable
         if (!snapToEdgeEnabled || !autoDockEnabled) return@Runnable
         if (dockSide != DockSide.NONE) return@Runnable
-        // 复用 snapToEdge 的弹性吸边动画
         snapToEdge()
         v.alpha = 1.0f
     }
 
-    /** 启动 3s 倒计时。重复调用会取消上次。守门条件不满足时 noop。 */
     private fun scheduleAutoDock() {
         if (tourStage != TourStage.NONE) return
         if (!snapToEdgeEnabled || !autoDockEnabled) return
@@ -260,7 +305,6 @@ class FloatingButtonManager(
         autoDockHandler.removeCallbacks(autoDockRunnable)
     }
 
-    /** 容器是 [LiquidFloatingContainer]（FrameLayout 子类），dock 时它自己画液态尾巴 path。 */
     private val liquidView: LiquidFloatingContainer? get() = view as? LiquidFloatingContainer
     private val dockSide: LiquidFloatingContainer.DockSide
         get() = liquidView?.side ?: LiquidFloatingContainer.DockSide.NONE
@@ -275,25 +319,10 @@ class FloatingButtonManager(
     fun isShown(): Boolean = view != null
 
     fun requestFirstUseTour() {
-        if (tourStage != TourStage.NONE) {
-            cancelFirstUseTour(markCompleted = false)
-        } else if (arcMenuView != null) {
-            dismissArcMenu()
-        }
+        if (tourStage != TourStage.NONE) cancelFirstUseTour(markCompleted = false)
+        else if (arcMenuView != null) dismissArcMenu()
         firstUseTourPending = true
-        val currentView = view ?: return
-        currentView.postDelayed(
-            {
-                if (
-                    view === currentView &&
-                    firstUseTourPending &&
-                    tourStage == TourStage.NONE
-                ) {
-                    startFirstUseTour()
-                }
-            },
-            TOUR_START_DELAY_MS,
-        )
+        view?.let(::scheduleTourStart)
     }
 
     /** Physical screen bounds occupied by the ball window, masked from loop-frame comparison. */
@@ -309,24 +338,29 @@ class FloatingButtonManager(
     internal fun observationExclusionRects(): List<Rect> =
         listOfNotNull(view?.observationBounds(), arcMenuView?.observationBounds())
 
-    @SuppressLint("ClickableViewAccessibility")
     fun show() {
-        if (view != null) { scheduleIdleHide(); return }
-
+        if (isShown()) { scheduleIdleHide(); return }
         val density = context.resources.displayMetrics.density
-        val size = (sizeDp.coerceIn(28, 128) * density).toInt()  // 球直径
-        // 容器横纵 1.3x：球本体距屏幕边仅 0.3R，紧贴边；弧线短小（≈0.3R 横向）
-        val containerW = (size * 1.3f).toInt()
-        val containerH = (size * 1.4f).toInt()
-
-        val iv = ImageView(context).apply {
-            setImageResource(skillIconRes())
-            // 球本体（圆形 / 液态）由 LiquidFloatingContainer 在 dispatchDraw 里画，
-            // ImageView 只显示图标，不再设 bg_floating_button（避免与 path 错位）
-            val pad = (size * 0.18f).toInt()
-            setPadding(pad, pad, pad, pad)
+        val metrics = ballMetrics()
+        val screen = currentScreenSize()
+        val (x, y) = metrics.initial(screen.first, screen.second, initialX, initialY, (16 * density).toInt())
+        val params = floatingParams(metrics.windowWidth, metrics.windowHeight).apply {
+            this.x = x
+            this.y = y
+            alpha = buttonAlpha
         }
-        mainIcon = iv
+        val shell = LiquidFloatingContainer(context).apply {
+            strokeColor = -1
+            strokeWidthPx = 2 * density
+            fillColor = androidx.core.content.ContextCompat.getColor(context, R.color.floating_button)
+            ballRadius = metrics.diameter / 2f
+            isClickable = true
+            isFocusable = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        val artwork = FrameLayout(context)
+        val icon = ImageView(context)
+        artwork.addView(icon, FrameLayout.LayoutParams(-1, -1))
         val badge = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             val inset = (3 * density).toInt()
@@ -334,179 +368,101 @@ class FloatingButtonManager(
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(0xFF252033.toInt())
-                setStroke(density.toInt().coerceAtLeast(1), 0xFFFFFFFF.toInt())
+                setStroke(density.toInt().coerceAtLeast(1), -1)
             }
             visibility = View.GONE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        artwork.addView(badge, badgeLayout(metrics))
+        val ring = LoopProgressView(context)
+        val cue = LongPressGuideView(context)
+        listOf(artwork, ring, cue).forEach { child ->
+            shell.addView(child, FrameLayout.LayoutParams(metrics.diameter, metrics.diameter, Gravity.CENTER))
+        }
+        shell.setOnClickListener { if (isCurrentButton(shell, params)) handleTap() }
+        shell.setOnLongClickListener { if (isCurrentButton(shell, params)) showArcMenu(); true }
+        try { addSourceView(shell, params) } catch (failure: RuntimeException) {
+            android.util.Log.w(TAG_MENU, "Could not attach the floating button", failure)
+            return
+        }
+        view = shell
+        layoutParams = params
+        mainIcon = icon
         actionBadge = badge
-        val artwork = FrameLayout(context).apply {
-            addView(iv, FrameLayout.LayoutParams(size, size))
-            val badgeSize = (size * .38f).toInt().coerceAtLeast((16 * density).toInt())
-            addView(badge, FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.BOTTOM or Gravity.END))
-        }
-        // 循环模式进度环：叠加在 iv 上层 size×size 居中，stop 状态不绘任何东西
-        val progress = LoopProgressView(context)
-        val longPressGuide = LongPressGuideView(context)
-        val container = LiquidFloatingContainer(context).apply {
-            fillColor = androidx.core.content.ContextCompat.getColor(
-                this@FloatingButtonManager.context, R.color.floating_button
-            )
-            strokeColor = 0xFFFFFFFF.toInt()
-            strokeWidthPx = 2f * density
-            ballRadius = size / 2f
-            addView(artwork, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
-            addView(progress, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
-            addView(longPressGuide, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
-        }
-        progressView = progress
-        longPressGuideView = longPressGuide
-
-        val (screenW, screenH) = currentScreenSize()
-
-        val params = WindowManager.LayoutParams(
-            containerW, containerH,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            alpha = buttonAlpha
-            if (initialX >= 0 && initialY >= 0) {
-                x = initialX.coerceIn(0, (screenW - containerW).coerceAtLeast(0))
-                y = initialY.coerceIn(0, (screenH - containerH).coerceAtLeast(0))
-            } else {
-                x = (16 * density).toInt()
-                y = (screenH / 4).coerceIn(containerH, screenH - containerH * 2)
-            }
-            // ALWAYS：让 floating window 延伸到 cutout / status bar 区，window 原点 = 物理 (0, 0)。
-            // 不设的话 system 让开 cutout+status bar（横屏 K60 至尊让出 147+147），params.x=0 实际
-            // 物理 X=147，球永远贴不到屏幕物理边。同时**arcMenu menuParams 也必须设 ALWAYS**，
-            // 否则两个 window 原点不一致 → 按钮 root 本地坐标对应物理位置偏 cutout 宽，弧菜单歪斜。
-            allowOverlayInDisplayCutout()
-        }
-
-        attachTouchListener(container, params)
-        container.isClickable = true
-        container.isFocusable = true
-        container.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        container.setOnClickListener {
-            if (isCurrentButton(container, params)) handleTap()
-        }
-        container.setOnLongClickListener {
-            if (isCurrentButton(container, params)) showArcMenu()
-            true
-        }
-        addSourceView(container, params)
-        view = container
+        longPressGuideView = cue
+        progressView = ring
+        attachTouchListener(shell, params)
         applySkillIcon()
         stopAppearanceObserver = CompanionPrefs.observe(context) {
-            inputTapHandler.post { if (view != null) applySkillIcon() }
+            inputTapHandler.post { if (view === shell) applySkillIcon() }
         }
-        dev.clickn.translate.data.AppLocalePrefs.observe(container) {
-            updateAccessibilityDescription()
-            if (inputTranslationGuideVisible) {
-                inputTranslationGuideVisible = false
-                showInputTranslationGuide(context.getString(
-                    when (inputTranslationDoubleAction) {
-                        InputTranslationDoubleAction.FULL_SCREEN -> R.string.menu_full_screen_skill
-                        InputTranslationDoubleAction.WORD_SELECT -> R.string.menu_word_select
-                    }
-                ))
-            }
-            if (arcMenuView != null) {
-                val page = localeMenuPage
-                dismissArcMenu(restorePosition = false)
-                openArcMenuPage(page)
-            }
-            when (tourStage) {
-                TourStage.WAITING_FOR_LONG_PRESS -> showMainBallTourStep()
-                TourStage.MENU_ITEMS -> showCurrentMenuTourStep()
-                TourStage.COMPLETION -> showFirstUseTourCelebration()
-                TourStage.NONE -> Unit
-            }
-        }
-        layoutParams = params
-        scheduleIdleHide()
-        sourceVisibility.setDesired(container, if (hiddenForCapture) View.INVISIBLE else View.VISIBLE)
+        dev.clickn.translate.data.AppLocalePrefs.observe(shell) { refreshButtonLocale() }
+        if (snapToEdgeEnabled) shell.post { if (view === shell) snapToEdge() }
+        if (firstUseTourPending) scheduleTourStart(shell)
+    }
+
+    private fun refreshButtonLocale() {
         updateAccessibilityDescription()
-
-        // 启动时如果开了吸附但上次保存的位置不在边（用户上次拖到中间没吸边），自动吸一下。
-        // post 到下一帧确保 view layout 完成再 snap，否则 SpringAnimation 用错的 start value 跳变。
-        if (snapToEdgeEnabled) {
-            container.post { snapToEdge() }
+        if (inputTranslationGuideVisible) {
+            inputTranslationGuideVisible = false
+            val res = if (inputTranslationDoubleAction == InputTranslationDoubleAction.FULL_SCREEN)
+                R.string.menu_full_screen_skill else R.string.menu_word_select
+            showInputTranslationGuide(context.getString(res))
         }
-        if (firstUseTourPending) {
-            container.postDelayed(
-                {
-                    if (view === container && firstUseTourPending) {
-                        startFirstUseTour()
-                    }
-                },
-                TOUR_START_DELAY_MS,
-            )
+        if (arcMenuView != null) {
+            dismissArcMenu(false)
+            openArcMenuPage(localeMenuPage)
+        }
+        when (tourStage) {
+            TourStage.NONE -> Unit
+            TourStage.MENU_ITEMS -> showCurrentMenuTourStep()
+            TourStage.WAITING_FOR_LONG_PRESS -> showMainBallTourStep()
+            TourStage.COMPLETION -> showFirstUseTourCelebration()
         }
     }
 
-    /** 改完 [sizeDp] 后调用以即时生效，无需重启服务。 */
+    private fun badgeLayout(metrics: BallMetrics): FrameLayout.LayoutParams {
+        val size = maxOf((metrics.diameter * .38f).toInt(), (16 * context.resources.displayMetrics.density).toInt())
+        return FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END)
+    }
+
+    private fun scheduleTourStart(button: View) {
+        button.postDelayed({ if (button === view && firstUseTourPending) startFirstUseTour() }, TOUR_START_DELAY_MS)
+    }
+
     fun applyResize() {
+        val shell = liquidView ?: return
         val params = layoutParams ?: return
-        val container = liquidView ?: return
-        val density = context.resources.displayMetrics.density
-        val size = (sizeDp.coerceIn(28, 128) * density).toInt()
-        val containerW = (size * 1.3f).toInt()
-        val containerH = (size * 1.4f).toInt()
-        params.width = containerW
-        params.height = containerH
-        container.ballRadius = size / 2f
-        // 子 view (ImageView + LoopProgressView) 重新调 size×size 居中
-        for (i in 0 until container.childCount) {
-            val child = container.getChildAt(i)
-            val lp = child.layoutParams as FrameLayout.LayoutParams
-            lp.width = size
-            lp.height = size
-            child.layoutParams = lp
-        }
-        runCatching { wm.updateViewLayout(container, params) }
+        val metrics = ballMetrics()
+        shell.ballRadius = metrics.diameter / 2f
+        for (i in 0 until shell.childCount) shell.getChildAt(i).layoutParams =
+            FrameLayout.LayoutParams(metrics.diameter, metrics.diameter, Gravity.CENTER)
+        actionBadge?.layoutParams = badgeLayout(metrics)
+        params.width = metrics.windowWidth
+        params.height = metrics.windowHeight
+        val screen = currentScreenSize()
+        val clamped = metrics.initial(screen.first, screen.second, params.x.coerceAtLeast(0), params.y.coerceAtLeast(0), 0)
+        params.x = clamped.first
+        params.y = clamped.second
+        runCatching { wm.updateViewLayout(shell, params) }
+        applySkillIcon()
     }
 
-    /**
-     * 屏幕方向变了：clamp 进新方向的可视区，dock 状态下重新 snap。
-     *
-     * A 路径（API 30+）：wm 是 display-bound 的，旋转自动反映在 `currentWindowMetrics`，本函数
-     * 只负责把 X/Y 拉回合理范围 + re-dock。
-     *
-     * C 路径（API < 30）：服务持有的默认 wm 不一定感知旋转。理论上这里可以 removeView + addView
-     * 强制 wm 重绑定，但默认 wm 的 internal state 也未必随之更新——老 API 是 known limitation，
-     * 还是同样的 clamp + re-dock，best effort。
-     */
     fun onConfigurationChanged() {
-        val params = layoutParams ?: run {
-            android.util.Log.w("FBM", "onConfigurationChanged: layoutParams null, skip")
-            return
-        }
-        val v = view ?: run {
-            android.util.Log.w("FBM", "onConfigurationChanged: view null, skip")
-            return
-        }
-        val (screenW, screenH) = currentScreenSize()
-        params.x = params.x.coerceIn(0, (screenW - params.width).coerceAtLeast(0))
-        params.y = params.y.coerceIn(0, screenH - params.height)
-        runCatching { wm.updateViewLayout(v, params) }
-        // post 到下一帧再 snap：避开 onConfigurationChanged 到达时 wm 尺寸尚未切换的窗口期
-        v.post {
+        val shell = view ?: return
+        val params = layoutParams ?: return
+        val (width, height) = currentScreenSize()
+        params.x = params.x.coerceIn(0, (width - params.width).coerceAtLeast(0))
+        params.y = params.y.coerceIn(0, (height - params.height).coerceAtLeast(0))
+        runCatching { wm.updateViewLayout(shell, params) }
+        shell.post {
+            if (view !== shell) return@post
             if (dockSide != DockSide.NONE) snapToEdge()
-            if (tourStage != TourStage.NONE) {
-                restartFirstUseTourAfterConfigurationChange()
-            }
+            if (tourStage != TourStage.NONE) restartFirstUseTourAfterConfigurationChange()
+            else if (arcMenuView != null) { dismissArcMenu(false); openArcMenuPage(localeMenuPage) }
         }
     }
 
-    /**
-     * 拿当前**实际显示方向**的屏幕尺寸。API 30+ 走 `wm.currentWindowMetrics`（wm 是 display-bound
-     * 的，跟随旋转）；老 API fallback 走 `view.display.getRealMetrics()`。
-     */
     private fun currentScreenSize(): Pair<Int, Int> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val cur = wm.currentWindowMetrics.bounds
@@ -520,89 +476,54 @@ class FloatingButtonManager(
         return metrics.widthPixels to metrics.heightPixels
     }
 
-    /**
-     * 返回系统 bar（status / nav）+ 挖孔的占位（left, top, right, bottom）px。
-     * 横屏 3-button nav 会让右/左有非零值，影响"贴边距 inset" 的真实可见区。
-     * Android 11+ 走 WindowInsets API；老版本只能返回零（fallback 走 statusBarSafe/navBarSafe 常量）。
-     */
     private fun systemInsetsLtrb(): IntArray {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return intArrayOf(0, 0, 0, 0)
-        val winInsets = runCatching { wm.currentWindowMetrics.windowInsets }.getOrNull()
-            ?: return intArrayOf(0, 0, 0, 0)
-        val types = android.view.WindowInsets.Type.systemBars() or
-            android.view.WindowInsets.Type.displayCutout()
-        val ins = winInsets.getInsetsIgnoringVisibility(types)
-        return intArrayOf(ins.left, ins.top, ins.right, ins.bottom)
-    }
-
-    /**
-     * 拿屏幕 4 个圆角中最大的半径（px）。圆角屏的圆角区域物理不可见，球贴边时必须避开。
-     * 老版本 / 无圆角 API 时返回估算值（24dp），覆盖多数主流圆角屏。
-     */
-    private fun maxRoundedCornerRadiusPx(): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            // API 31 之前没 RoundedCorner API，给个保守保底（24dp 足以覆盖 Pixel/小米/三星等典型圆角）
-            return (24 * context.resources.displayMetrics.density).toInt()
+        val edges = IntArray(4)
+        if (Build.VERSION.SDK_INT >= 30) runCatching {
+            val mask = android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.systemBars()
+            val safe = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(mask)
+            edges[0] = safe.left
+            edges[1] = safe.top
+            edges[2] = safe.right
+            edges[3] = safe.bottom
         }
-        val display = view?.display ?: wm.defaultDisplay ?: return 0
-        val positions = intArrayOf(
-            android.view.RoundedCorner.POSITION_TOP_LEFT,
-            android.view.RoundedCorner.POSITION_TOP_RIGHT,
-            android.view.RoundedCorner.POSITION_BOTTOM_LEFT,
-            android.view.RoundedCorner.POSITION_BOTTOM_RIGHT
-        )
-        return positions.maxOf { display.getRoundedCorner(it)?.radius ?: 0 }
+        return edges
     }
 
     fun hide() {
+        hiddenForCapture = false
+        val button = view ?: return
+        val p = layoutParams
+        val rest = positionBeforeMenu ?: p?.let { it.x to it.y }
+        if (rest != null) { initialX = rest.first; initialY = rest.second }
+        positionBeforeMenu = null
         disposeButtonTouchListener?.invoke()
-        disposeButtonTouchListener = null
         cancelButtonGesture = null
+        disposeButtonTouchListener = null
         idleHideHandler.removeCallbacks(idleHide)
         stopAppearanceObserver?.invoke()
         stopAppearanceObserver = null
-        hiddenForCapture = false
-        cancelFirstUseTour(markCompleted = false, dismissMenu = false)
-        // hide 时若菜单还在 + 球已腾位 → 先把球位「回滚 到 positionBeforeMenu」再保存，不然下次
-        // show() 用的 initialX/initialY 会是腾位后的临时位置，球永久跳到屏幕中部。
-        positionBeforeMenu?.let { (origX, origY) ->
-            layoutParams?.x = origX
-            layoutParams?.y = origY
-        }
-        positionBeforeMenu = null
+        if (tourStage != TourStage.NONE) cancelFirstUseTour(markCompleted = false, dismissMenu = false)
+        if (inputTranslationGuideVisible) tourOverlay.dismiss()
+        inputTranslationGuideVisible = false
         dismissArcMenu(restorePosition = false)
-        // 必须在 dismissArcMenu 之后 cancel——dismiss 末尾会 scheduleAutoDock，否则会留下指向已销毁 view 的 runnable
+        cancelPendingInputTap()
         cancelAutoDock()
-        snapAnimX?.cancel(); snapAnimX = null
-        snapAnimY?.cancel(); snapAnimY = null
+        view = null
+        layoutParams = null
+        snapAnimX?.cancel()
+        snapAnimY?.cancel()
+        snapAnimX = null
+        snapAnimY = null
         progressView?.stop()
-        progressView = null
         longPressGuideView?.stop()
+        progressView = null
         longPressGuideView = null
         mainIcon = null
         actionBadge = null
-        cancelPendingInputTap()
-        if (inputTranslationGuideVisible) {
-            tourOverlay.dismiss()
-            inputTranslationGuideVisible = false
-        }
-        // 保留 hide 前的最后位置——下次 show() 用 initialX/initialY 重建，否则会回到 service 启动
-        // 时灌入的旧 settings 值（用户在弧菜单选区域后，调整完区域回来球就跳回原点的根因）。
-        layoutParams?.let {
-            initialX = it.x
-            initialY = it.y
-        }
-        view?.let {
-            runCatching { removeSourceView(it) }
-            view = null
-            layoutParams = null
-        }
+        runCatching { removeSourceView(button) }
     }
 
-    /**
-     * Temporarily removes the button from composition without destroying its position, loop
-     * progress state, or lock state. Must be called on the main thread.
-     */
+    /** Hide capture chrome temporarily while retaining its state. */
     fun setHiddenForCapture(hidden: Boolean): Boolean {
         val currentView = view
         if (currentView == null) {
@@ -623,186 +544,69 @@ class FloatingButtonManager(
         liquidView?.side = side
     }
 
-    /**
-     * 设置项变化时主动响应——不再等用户拖一下：
-     * - 开 → 立即吸附到最近边（球完整贴墙、半透待机）
-     * - 关 → 若当前贴边状态，自动滑离边缘到 16dp margin 处，alpha 恢复全显
-     *
-     * 只在状态实际变化时启动动画，避免每次 settings flow emit 都重新跑。
-     * Service 还没 show 球时静默更新字段。
-     */
     fun applySnapPreference(enabled: Boolean) {
-        val prev = snapToEdgeEnabled
+        val changed = snapToEdgeEnabled != enabled
         snapToEdgeEnabled = enabled
-        if (!enabled) cancelAutoDock()  // 总开关关 → autoDock 也作废
-        view ?: return  // 还没 show，只记字段
-        if (prev == enabled) return
-        if (enabled) snapToEdge() else leaveDockedEdge()
+        if (!enabled) cancelAutoDock()
+        if (changed && isShown()) { if (enabled) snapToEdge() else leaveDockedEdge() }
     }
 
-    /** 吸附关时自动从屏幕边滑出：仅在球当前贴边 (dockSide != NONE 或 x 在边缘) 时触发。 */
     private fun leaveDockedEdge() {
-        val v = view ?: return
+        val button = view ?: return
         val params = layoutParams ?: return
-        val (screenW, _) = currentScreenSize()
-        val size = params.width
-        val density = context.resources.displayMetrics.density
-        val margin = (16 * density).toInt()
-        val atEdge = params.x <= 0 || params.x + size >= screenW || dockSide != DockSide.NONE
+        val (width, _) = currentScreenSize()
+        val edge = dockSide != DockSide.NONE || params.x <= 0 || params.x + params.width >= width
         setDockSide(DockSide.NONE)
-        v.animate().cancel()
-        v.alpha = 1.0f
-        if (!atEdge) {
-            persistPositionDebounced()
-            return
-        }
-        val centerX = params.x + size / 2
-        val targetX = if (centerX < screenW / 2) margin
-        else (screenW - size - margin).coerceAtLeast(0)
-
-        snapAnimX?.cancel()
-        snapAnimX = SpringAnimation(FloatValueHolder(params.x.toFloat())).apply {
-            spring = SpringForce(targetX.toFloat()).apply {
-                dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
-                stiffness = SpringForce.STIFFNESS_MEDIUM
-            }
-            addUpdateListener { _, value, _ ->
-                params.x = value.toInt()
-                runCatching { wm.updateViewLayout(v, params) }
-            }
-            addEndListener { _, _, _, _ -> persistPositionDebounced() }
-            start()
-        }
+        button.animate().cancel()
+        button.alpha = 1f
+        if (!edge) { persistPositionDebounced(); return }
+        val extent = (width - params.width).coerceAtLeast(0)
+        val inset = (16 * context.resources.displayMetrics.density).toInt().coerceIn(0, extent)
+        val x = if (params.x + params.width / 2 < width / 2) inset else extent - inset
+        animateAxis(true, x, SpringForce.STIFFNESS_MEDIUM, SpringForce.DAMPING_RATIO_NO_BOUNCY, ::persistPositionDebounced)
     }
 
-    /**
-     * 松手处理：吸附开启时贴到最近左/右边、半个球藏屏外（"石墩子"感）+ alpha 0.6 待机；
-     * 吸附关闭时**完全不动 X**，只对 Y 做安全 clamp（防球落入状态栏 / 导航栏死区）+ alpha 恢复 1.0。
-     *
-     * SpringAnimation 每帧 updateViewLayout，动画结束写回 [SettingsRepository] 持久化。
-     * 重复调用会取消上次动画。
-     */
     private fun snapToEdge() {
-        val v = view ?: return
+        val button = view ?: return
         val params = layoutParams ?: return
-        val density = context.resources.displayMetrics.density
-        val (screenW, screenH) = currentScreenSize()
-        // 系统 bar / 挖孔区域真实占位：横屏 3-button nav 在右侧时 inset 必须从这开始算，
-        // 否则球贴右边落到 nav bar 里看起来"贴着屏幕边缘"忽略了 inset
-        val sysInsets = systemInsetsLtrb()
-        val safeLeft = sysInsets[0]
-        val safeTop = sysInsets[1].coerceAtLeast((30 * density).toInt())
-        val safeRight = sysInsets[2]
-        val safeBottom = sysInsets[3].coerceAtLeast((48 * density).toInt())
-        val containerW = params.width
-        val containerH = params.height
-
-        // Y 直接用 menuYRange()——既保证不入状态栏 / 导航栏死区，又留出弧菜单展开需要的
-        // 垂直空间。openArcMenuPage 的腾位判定也用同一个 range，避免「snap 在边界 + 腾位
-        // 又判越界」的死循环。
-        val yRange = menuYRange()
-        val targetY = params.y.coerceIn(yRange.first, yRange.last.coerceAtLeast(yRange.first))
-
-        snapAnimX?.cancel(); snapAnimY?.cancel()
-
-        if (snapToEdgeEnabled) {
-            val centerX = params.x + containerW / 2
-            val dockLeft = centerX < screenW / 2
-            val inset = dockEdgeInsetPx.coerceAtLeast(0)
-            val targetX = if (dockLeft) inset
-            else (screenW - containerW - inset).coerceAtLeast(0)
-            setDockSide(if (dockLeft) DockSide.LEFT else DockSide.RIGHT)
-
-            snapAnimX = SpringAnimation(FloatValueHolder(params.x.toFloat())).apply {
-                spring = SpringForce(targetX.toFloat()).apply {
-                    dampingRatio = SpringForce.DAMPING_RATIO_LOW_BOUNCY
-                    stiffness = 400f
-                }
-                addUpdateListener { _, value, _ ->
-                    params.x = value.toInt()
-                    runCatching { wm.updateViewLayout(v, params) }
-                }
-                addEndListener { _, _, _, _ ->
-                    persistPositionDebounced()
-                    v.animate().alpha(0.75f).setDuration(220L).start()
-                }
-                start()
+        val y = params.y.coerceIn(menuYRange())
+        val width = currentScreenSize().first
+        val left = params.x + params.width / 2 < width / 2
+        val extent = (width - params.width).coerceAtLeast(0)
+        val inset = dockEdgeInsetPx.coerceIn(0, extent)
+        val docking = snapToEdgeEnabled
+        setDockSide(if (!docking) DockSide.NONE else if (left) DockSide.LEFT else DockSide.RIGHT)
+        button.animate().cancel()
+        if (docking) {
+            animateAxis(true, if (left) inset else extent - inset, 400f, SpringForce.DAMPING_RATIO_LOW_BOUNCY) {
+                persistPositionDebounced()
+                button.animate().alpha(0.75f).setDuration(220L).start()
             }
         } else {
-            // 吸附关：X 不动（用户松手在哪就在哪）、恢复全显
-            setDockSide(DockSide.NONE)
-            v.animate().cancel()
-            v.alpha = 1.0f
-            persistPositionDebounced()
+            snapAnimX?.cancel()
+            button.alpha = 1f
         }
-
-        snapAnimY = SpringAnimation(FloatValueHolder(params.y.toFloat())).apply {
-            spring = SpringForce(targetY.toFloat()).apply {
-                dampingRatio = SpringForce.DAMPING_RATIO_LOW_BOUNCY
-                stiffness = 400f
-            }
-            addUpdateListener { _, value, _ ->
-                params.y = value.toInt()
-                runCatching { wm.updateViewLayout(v, params) }
-            }
-            start()
-        }
+        animateAxis(false, y, 400f, SpringForce.DAMPING_RATIO_LOW_BOUNCY, ::persistPositionDebounced)
     }
 
-    /**
-     * 用户重新按下时唤醒：若当前处于贴边吸附态（dockSide != NONE），把球滑离边并恢复
-     * 完整圆形 + alpha 1.0。用 SpringAnimation 平滑滑离，避免瞬时 jump。返回唤醒后的 X
-     * 用于 touch listener 重置 initX，让拖动从正确位置开始。
-     */
-    private fun wakeFromSnap(): Int {
-        val v = view
-        val params = layoutParams ?: return 0
-        // alpha + 形状立即恢复，不等动画
-        v?.animate()?.cancel()
-        v?.alpha = 1.0f
-        val docked = dockSide != DockSide.NONE
-        if (docked) setDockSide(DockSide.NONE)
-        if (!docked) return params.x
+    private val positionWrites = Mutex()
+    private val positionGeneration = java.util.concurrent.atomic.AtomicLong()
 
-        val (screenW, _) = currentScreenSize()
-        val size = params.width  // = containerW
-        val density = context.resources.displayMetrics.density
-        val margin = (8 * density).toInt()
-        val centerX = params.x + size / 2
-        val targetX = if (centerX < screenW / 2) margin
-        else (screenW - size - margin).coerceAtLeast(0)
-
-        snapAnimX?.cancel()
-        snapAnimX = SpringAnimation(FloatValueHolder(params.x.toFloat())).apply {
-            spring = SpringForce(targetX.toFloat()).apply {
-                dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
-                stiffness = SpringForce.STIFFNESS_HIGH
-            }
-            addUpdateListener { _, value, _ ->
-                params.x = value.toInt()
-                runCatching { wm.updateViewLayout(v, params) }
-            }
-            start()
-        }
-        return targetX
-    }
-
-    /** 持久化当前 params.x/y 到 Settings。X/Y 任一动画 end 都会调，写一次足够。 */
-    @Volatile private var positionPersistPending = false
     private fun persistPositionDebounced() {
-        if (positionPersistPending) return
-        positionPersistPending = true
-        val params = layoutParams ?: run { positionPersistPending = false; return }
+        val p = layoutParams ?: return
+        val x = p.x
+        val y = p.y
+        val generation = positionGeneration.incrementAndGet()
         ioScope.launch {
-            try {
-                settingsRepository.update { it.copy(floatingButtonX = params.x, floatingButtonY = params.y) }
-            } finally {
-                positionPersistPending = false
+            positionWrites.withLock {
+                if (positionGeneration.get() == generation) settingsRepository.update { old ->
+                    if (old.floatingButtonX == x && old.floatingButtonY == y) old
+                    else old.copy(floatingButtonX = x, floatingButtonY = y)
+                }
             }
         }
     }
 
-    /** 循环模式开关：固定间隔显示倒计时环，智能等待显示平滑旋转的短弧。 */
     fun setLoopActive(active: Boolean, intervalMs: Long, indeterminate: Boolean = false) {
         isLooping = active
         progressView?.let { progress ->
@@ -815,7 +619,6 @@ class FloatingButtonManager(
         updateAccessibilityDescription()
     }
 
-    /** 输入翻译请求期间复用主球外圈的无限进度提示，结束后由调用方显式关闭。 */
     fun setInputTranslationBusy(active: Boolean) {
         if (skill != FloatingSkill.INPUT_TRANSLATE) return
         if (active) {
@@ -825,7 +628,6 @@ class FloatingButtonManager(
         }
     }
 
-    /** 立即把球的主图标按当前 [skill] 切换。CaptureService 在切技能时 + settings collect 同步时调。 */
     fun applySkillIcon() {
         scheduleIdleHide()
         if (skill != FloatingSkill.INPUT_TRANSLATE) cancelPendingInputTap()
@@ -863,149 +665,88 @@ class FloatingButtonManager(
     }
 
     private fun updateAccessibilityDescription() {
-        val state = when (skill) {
-            FloatingSkill.FULL_SCREEN -> context.getString(R.string.a11y_floating_mode_full_screen)
-            FloatingSkill.WORD_SELECT -> context.getString(R.string.a11y_floating_mode_word_select)
-            FloatingSkill.LOOP -> context.getString(
-                if (isLooping) R.string.a11y_floating_mode_loop_running
-                else R.string.a11y_floating_mode_loop_stopped
-            )
-            FloatingSkill.INPUT_TRANSLATE ->
-                context.getString(R.string.a11y_floating_mode_input_translate)
+        val (state, hint) = when (skill) {
+            FloatingSkill.FULL_SCREEN -> R.string.a11y_floating_mode_full_screen to R.string.a11y_floating_hint_full_screen
+            FloatingSkill.WORD_SELECT -> R.string.a11y_floating_mode_word_select to R.string.a11y_floating_hint_word_select
+            FloatingSkill.INPUT_TRANSLATE -> R.string.a11y_floating_mode_input_translate to R.string.a11y_floating_hint_input_translate
+            FloatingSkill.LOOP -> if (isLooping) R.string.a11y_floating_mode_loop_running to R.string.a11y_floating_hint_loop_stop
+                else R.string.a11y_floating_mode_loop_stopped to R.string.a11y_floating_hint_loop_start
         }
-        val hint = when (skill) {
-            FloatingSkill.FULL_SCREEN -> context.getString(R.string.a11y_floating_hint_full_screen)
-            FloatingSkill.WORD_SELECT -> context.getString(R.string.a11y_floating_hint_word_select)
-            FloatingSkill.LOOP -> context.getString(
-                if (isLooping) R.string.a11y_floating_hint_loop_stop
-                else R.string.a11y_floating_hint_loop_start
-            )
-            FloatingSkill.INPUT_TRANSLATE ->
-                context.getString(R.string.a11y_floating_hint_input_translate)
-        }
-        view?.contentDescription = OverlayAccessibilityLabels.actionWithState(
-            action = context.getString(R.string.a11y_floating_ball),
-            state = state,
-            hint = hint,
-        )
+        view?.contentDescription = OverlayAccessibilityLabels.actionWithState(context.getString(R.string.a11y_floating_ball),
+            context.getString(state), context.getString(hint))
     }
 
     private fun startFirstUseTour() {
-        if (!firstUseTourPending || tourStage != TourStage.NONE || view == null) return
-        firstUseTourPending = false
+        if (!firstUseTourPending || !isShown() || tourStage != TourStage.NONE) return
         cancelAutoDock()
+        firstUseTourPending = false
         tourPlan = FloatingMenuTourPolicy.pages(menuItemOrder, arcMenuPageSize)
         tourStage = TourStage.WAITING_FOR_LONG_PRESS
         showMainBallTourStep()
     }
 
+    private fun tourProgress(step: Int) = context.getString(R.string.floating_tour_progress,
+        step, 1 + tourPlan.sumOf { it.targets.size })
+
     private fun showMainBallTourStep() {
         startTourPulse(view)
         longPressGuideView?.start()
         longPressCueOverlay.show(currentBallBounds())
-        tourOverlay.show(
-            anchorCenterY = currentBallCenterY(),
-            progress = context.getString(
-                R.string.floating_tour_progress,
-                1,
-                FloatingMenuTourPolicy.totalStepCount(menuItemOrder, arcMenuPageSize),
-            ),
-            title = context.getString(R.string.floating_tour_main_title),
-            body = context.getString(
-                R.string.floating_tour_main_body,
-                currentSkillDisplayName(),
-            ),
-            actionLabel = null,
-            onAction = {},
-            onSkip = { finishFirstUseTour() },
-        )
-    }
-
-    private fun currentSkillDisplayName(): String = context.getString(
-        when (skill) {
+        val skillLabel = when (skill) {
             FloatingSkill.FULL_SCREEN -> R.string.floating_skill_full_screen_label
             FloatingSkill.WORD_SELECT -> R.string.floating_skill_word_select_label
             FloatingSkill.LOOP -> R.string.menu_loop_translate
             FloatingSkill.INPUT_TRANSLATE -> R.string.menu_input_translate
         }
-    )
+        tourOverlay.show(currentBallCenterY(), tourProgress(1), context.getString(R.string.floating_tour_main_title),
+            context.getString(R.string.floating_tour_main_body, context.getString(skillLabel)), null, {}, ::finishFirstUseTour)
+    }
 
-    /** 首次切换到输入翻译时显示一次单页说明，样式与现有操作球引导保持一致。 */
     fun showInputTranslationGuide(doubleActionLabel: String): Boolean {
-        if (view == null || tourStage != TourStage.NONE || inputTranslationGuideVisible) return false
+        if (!isShown() || inputTranslationGuideVisible || tourStage != TourStage.NONE) return false
         cancelAutoDock()
         inputTranslationGuideVisible = true
-        tourOverlay.show(
-            anchorCenterY = currentBallCenterY(),
-            progress = context.getString(R.string.input_translation_guide_progress),
-            title = context.getString(R.string.menu_input_translate),
-            body = context.getString(R.string.input_translation_guide_body, doubleActionLabel),
-            actionLabel = context.getString(R.string.input_translation_guide_done),
-            onAction = {
-                tourOverlay.dismiss()
+        tourOverlay.show(currentBallCenterY(), context.getString(R.string.input_translation_guide_progress),
+            context.getString(R.string.menu_input_translate), context.getString(R.string.input_translation_guide_body, doubleActionLabel),
+            context.getString(R.string.input_translation_guide_done), onAction = {
                 inputTranslationGuideVisible = false
+                tourOverlay.dismiss()
                 onInputTranslationGuideCompleted()
                 scheduleAutoDock()
-            },
-            onSkip = null,
-        )
+            }, onSkip = null)
         return true
     }
 
-    private fun currentBallCenterY(): Int {
-        val params = layoutParams ?: return currentScreenSize().second / 2
-        return params.y + params.height / 2
-    }
-
+    private fun currentBallCenterY(): Int = layoutParams?.let { it.y + it.height / 2 } ?: (currentScreenSize().second / 2)
     private fun currentBallBounds(): Rect {
-        val density = context.resources.displayMetrics.density
-        val ballSize = (sizeDp.coerceIn(28, 128) * density).toInt()
-        val ballRadius = ballSize / 2
-        val params = layoutParams ?: run {
-            val (screenWidth, screenHeight) = currentScreenSize()
-            return Rect(
-                screenWidth / 2 - ballRadius,
-                screenHeight / 2 - ballRadius,
-                screenWidth / 2 + ballRadius,
-                screenHeight / 2 + ballRadius,
-            )
+        val r = ballMetrics().diameter / 2
+        val p = layoutParams
+        val x = if (p == null) currentScreenSize().first / 2 else p.x + when (dockSide) {
+            DockSide.LEFT -> r
+            DockSide.RIGHT -> p.width - r
+            DockSide.NONE -> p.width / 2
         }
-        val centerX = params.x + when (dockSide) {
-            DockSide.LEFT -> ballRadius
-            DockSide.RIGHT -> params.width - ballRadius
-            DockSide.NONE -> params.width / 2
-        }
-        val centerY = params.y + params.height / 2
-        return Rect(
-            centerX - ballRadius,
-            centerY - ballRadius,
-            centerX + ballRadius,
-            centerY + ballRadius,
-        )
+        val y = currentBallCenterY()
+        return Rect(x-r, y-r, x+r, y+r)
     }
 
     private fun restartFirstUseTourAfterConfigurationChange() {
+        val ball = view ?: return
         if (tourStage == TourStage.NONE) return
-        val wasShowingCompletion = tourStage == TourStage.COMPLETION
+        val completion = tourStage == TourStage.COMPLETION
         stopTourPulse()
         longPressGuideView?.stop()
         longPressCueOverlay.dismiss()
         tourOverlay.dismiss()
-        if (wasShowingCompletion) {
-            if (arcMenuView != null) dismissArcMenu()
-            view?.postDelayed(
-                { showFirstUseTourCelebration() },
-                TOUR_RESTART_DELAY_MS,
-            )
-            return
-        }
-        if (arcMenuView != null) {
-            tourStage = TourStage.WAITING_FOR_LONG_PRESS
-            dismissArcMenu()
-        } else {
-            tourStage = TourStage.WAITING_FOR_LONG_PRESS
-        }
-        view?.postDelayed({ showMainBallTourStep() }, TOUR_RESTART_DELAY_MS)
+        if (!completion) tourStage = TourStage.WAITING_FOR_LONG_PRESS
+        if (arcMenuView != null) dismissArcMenu()
+        ball.postDelayed({
+            if (view === ball) when (tourStage) {
+                TourStage.WAITING_FOR_LONG_PRESS -> showMainBallTourStep()
+                TourStage.COMPLETION -> showFirstUseTourCelebration()
+                else -> Unit
+            }
+        }, TOUR_RESTART_DELAY_MS)
     }
 
     private fun startTourPulse(target: View?) {
@@ -1014,12 +755,11 @@ class FloatingButtonManager(
         tourPulseTarget = target
         tourPulseAnimator = ValueAnimator.ofFloat(1f, TOUR_PULSE_SCALE).apply {
             duration = TOUR_PULSE_DURATION_MS
-            repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
-            addUpdateListener {
-                val scale = it.animatedValue as Float
-                target.scaleX = scale
-                target.scaleY = scale
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { animation ->
+                target.scaleX = animation.animatedValue as Float
+                target.scaleY = target.scaleX
             }
             start()
         }
@@ -1028,110 +768,53 @@ class FloatingButtonManager(
     private fun stopTourPulse() {
         tourPulseAnimator?.cancel()
         tourPulseAnimator = null
-        tourPulseTarget?.let {
-            it.scaleX = 1f
-            it.scaleY = 1f
-        }
+        tourPulseTarget?.apply { scaleX = 1f; scaleY = 1f }
         tourPulseTarget = null
     }
 
     private fun showCurrentMenuTourStep() {
-        val page = tourPlan.getOrNull(tourPageIndex) ?: run {
-            finishFirstUseTour()
-            return
-        }
-        val target = page.targets.getOrNull(tourTargetIndex) ?: run {
-            finishFirstUseTour()
-            return
-        }
-        val item = tourMenuItems.getOrNull(tourTargetIndex) ?: run {
-            finishFirstUseTour()
-            return
-        }
-        val button = tourMenuButtons.getOrNull(tourTargetIndex) ?: run {
-            finishFirstUseTour()
-            return
-        }
-
-        tourMenuButtons.forEachIndexed { index, menuButton ->
-            menuButton.animate().cancel()
-            menuButton.alpha = if (index == tourTargetIndex) 1f else TOUR_DIMMED_ALPHA
-            menuButton.scaleX = 1f
-            menuButton.scaleY = 1f
-            menuButton.translationX = 0f
-            menuButton.translationY = 0f
-            menuButton.rotation = 0f
-        }
+        val target = tourPlan.getOrNull(tourPageIndex)?.targets?.getOrNull(tourTargetIndex)
+        val item = tourMenuItems.getOrNull(tourTargetIndex)
+        val button = tourMenuButtons.getOrNull(tourTargetIndex)
+        if (target == null || item == null || button == null) { finishFirstUseTour(); return }
+        tourMenuButtons.forEachIndexed { i, v -> resetTourButton(v, if (i == tourTargetIndex) 1f else TOUR_DIMMED_ALPHA) }
         startTourPulse(button)
-
-        val absoluteIndex = FloatingMenuTourPolicy.absoluteStepIndex(
-            pages = tourPlan,
-            pageIndex = tourPageIndex,
-            targetIndex = tourTargetIndex,
-        )
-        val totalSteps = 1 + tourPlan.sumOf { it.targets.size }
-        val actionLabel = when {
-            target is FloatingMenuTourTarget.NextPage ->
-                context.getString(R.string.floating_tour_try_next_page)
-            tourPageIndex == tourPlan.lastIndex &&
-                tourTargetIndex == page.targets.lastIndex ->
-                context.getString(R.string.floating_tour_done)
-            else -> context.getString(R.string.floating_tour_next)
+        val next = FloatingMenuTourPolicy.advance(tourPlan, tourPageIndex, tourTargetIndex)
+        val title = context.getString(item.labelRes)
+        val action = when {
+            target is FloatingMenuTourTarget.NextPage -> R.string.floating_tour_try_next_page
+            next == FloatingMenuTourAdvance.Complete -> R.string.floating_tour_done
+            else -> R.string.floating_tour_next
         }
-        val descriptionRes = when (item.labelRes) {
-            R.string.menu_loop_translate -> R.string.floating_tour_loop_body
+        val body = when (item.labelRes) {
             R.string.menu_pick_region -> R.string.floating_tour_region_body
+            R.string.menu_loop_translate -> R.string.floating_tour_loop_body
             R.string.menu_language_pair -> R.string.floating_tour_language_body
-            R.string.menu_preset_switch -> R.string.floating_tour_preset_body
-            R.string.menu_open_settings -> R.string.floating_tour_settings_body
             R.string.menu_open_main -> R.string.floating_tour_home_body
-            R.string.menu_word_select -> R.string.floating_tour_word_select_body
-            R.string.menu_full_screen_skill -> R.string.floating_tour_full_screen_body
+            R.string.menu_open_settings -> R.string.floating_tour_settings_body
+            R.string.menu_preset_switch -> R.string.floating_tour_preset_body
             R.string.menu_input_translate -> R.string.floating_tour_input_translation_body
-            R.string.menu_next_page -> if (
-                target is FloatingMenuTourTarget.NextPage && target.wrapsToFirstPage
-            ) {
-                R.string.floating_tour_next_page_wrap_body
-            } else {
-                R.string.floating_tour_next_page_body
-            }
+            R.string.menu_full_screen_skill -> R.string.floating_tour_full_screen_body
+            R.string.menu_word_select -> R.string.floating_tour_word_select_body
+            R.string.menu_next_page -> if ((target as? FloatingMenuTourTarget.NextPage)?.wrapsToFirstPage == true)
+                R.string.floating_tour_next_page_wrap_body else R.string.floating_tour_next_page_body
             else -> R.string.floating_tour_generic_item_body
         }
-        tourOverlay.show(
-            anchorCenterY = currentBallCenterY(),
-            progress = context.getString(
-                R.string.floating_tour_progress,
-                absoluteIndex + 1,
-                totalSteps,
-            ),
-            title = context.getString(item.labelRes),
-            body = context.getString(descriptionRes),
-            actionLabel = actionLabel,
-            onAction = { advanceFirstUseTour() },
-            onSkip = { finishFirstUseTour() },
-        )
+        val step = FloatingMenuTourPolicy.absoluteStepIndex(tourPlan, tourPageIndex, tourTargetIndex) + 1
+        tourOverlay.show(currentBallCenterY(), tourProgress(step), title, context.getString(body), context.getString(action),
+            ::advanceFirstUseTour, ::finishFirstUseTour)
     }
 
     private fun advanceFirstUseTour() {
         if (tourStage != TourStage.MENU_ITEMS) return
-        when (
-            val decision = FloatingMenuTourPolicy.advance(
-                pages = tourPlan,
-                pageIndex = tourPageIndex,
-                targetIndex = tourTargetIndex,
-            )
-        ) {
+        when (val next = FloatingMenuTourPolicy.advance(tourPlan, tourPageIndex, tourTargetIndex)) {
             FloatingMenuTourAdvance.Complete -> showFirstUseTourCelebration()
             is FloatingMenuTourAdvance.ShowTarget -> {
-                tourPageIndex = decision.pageIndex
-                tourTargetIndex = decision.targetIndex
+                tourPageIndex = next.pageIndex
+                tourTargetIndex = next.targetIndex
                 showCurrentMenuTourStep()
             }
-            is FloatingMenuTourAdvance.OpenPage -> {
-                stopTourPulse()
-                tourOverlay.dismiss()
-                tourMenuItems.getOrNull(tourTargetIndex)?.onTap?.invoke()
-            }
+            is FloatingMenuTourAdvance.OpenPage -> tourMenuItems.getOrNull(tourTargetIndex)?.onTap?.invoke()
         }
     }
 
@@ -1139,268 +822,148 @@ class FloatingButtonManager(
         if (tourStage == TourStage.NONE) return
         tourStage = TourStage.COMPLETION
         stopTourPulse()
-        tourOverlay.dismiss()
         if (arcMenuView != null) dismissArcMenu()
-        tourOverlay.show(
-            anchorCenterY = currentBallCenterY(),
-            progress = context.getString(R.string.floating_tour_complete_progress),
-            title = context.getString(R.string.floating_tour_complete_title),
-            body = context.getString(R.string.floating_tour_complete_body),
-            actionLabel = context.getString(R.string.floating_tour_start_using),
-            onAction = { finishFirstUseTour() },
-            onSkip = null,
-            celebration = true,
-        )
+        tourOverlay.show(currentBallCenterY(), context.getString(R.string.floating_tour_complete_progress),
+            context.getString(R.string.floating_tour_complete_title), context.getString(R.string.floating_tour_complete_body),
+            context.getString(R.string.floating_tour_start_using), ::finishFirstUseTour, null, celebration = true)
     }
 
-    private fun finishFirstUseTour() {
-        cancelFirstUseTour(markCompleted = true)
-    }
+    private fun finishFirstUseTour() = cancelFirstUseTour(true)
 
-    private fun cancelFirstUseTour(
-        markCompleted: Boolean,
-        dismissMenu: Boolean = true,
-    ) {
-        val wasActive = tourStage != TourStage.NONE
+    private fun cancelFirstUseTour(markCompleted: Boolean, dismissMenu: Boolean = true) {
+        val notify = markCompleted && tourStage != TourStage.NONE
         tourStage = TourStage.NONE
-        tourPlan = emptyList()
         tourPageIndex = 0
         tourTargetIndex = 0
+        tourPlan = emptyList()
         stopTourPulse()
         longPressGuideView?.stop()
         longPressCueOverlay.dismiss()
         tourOverlay.dismiss()
         restoreMenuTourVisuals()
         if (dismissMenu && arcMenuView != null) dismissArcMenu()
-        if (markCompleted && wasActive) onFirstUseTourCompleted()
+        if (notify) onFirstUseTourCompleted()
     }
 
+    private fun resetTourButton(button: View, opacity: Float) = with(button) {
+        animate().cancel()
+        translationX = 0f
+        translationY = 0f
+        rotation = 0f
+        scaleX = 1f
+        scaleY = 1f
+        alpha = opacity
+    }
     private fun restoreMenuTourVisuals() {
-        tourMenuButtons.forEach {
-            it.animate().cancel()
-            it.alpha = MENU_ITEM_ALPHA
-            it.scaleX = 1f
-            it.scaleY = 1f
-            it.translationX = 0f
-            it.translationY = 0f
-            it.rotation = 0f
-        }
-        tourMenuItems = emptyList()
+        tourMenuButtons.forEach { resetTourButton(it, MENU_ITEM_ALPHA) }
         tourMenuButtons = emptyList()
+        tourMenuItems = emptyList()
     }
 
-    private fun arcSpreadFor(itemCount: Int): Double = ArcMenuGeometry.spreadFor(itemCount)
+    private fun ballMetrics() = BallMetrics.of(sizeDp, context.resources.displayMetrics.density)
+    fun menuVerticalSafePx(): Int = ballMetrics().clearance
 
-    /**
-     * 「球中心 cy 到屏幕可见区上 / 下边的最小安全距离」（px，**不含**系统栏 inset）。
-     *
-     * 按按钮**外缘**距 cy 的距离算（`radius * sin(spread) + itemRadius`），保证最远那颗按钮
-     * 完全在可见区内。系统栏 / 导航栏 inset 由调用方再叠加（[menuYRange]）。
-     *
-     * 永远按可配置最大页大小 [FloatingMenu.MAX_PAGE_SIZE] 对应的扇形（当前 ±90°）算最坏情况，
-     * 避免 snapToEdge 和 openArcMenuPage 因实际页按钮数不同导致 verticalSafe 不一致触发死循环 spring。
-     */
-    fun menuVerticalSafePx(): Int {
-        val density = context.resources.displayMetrics.density
-        val ballRadiusPx = (sizeDp.coerceIn(28, 128) / 2f * density).toInt()
-        val itemSize = (sizeDp * 0.85f * density).toInt().coerceAtLeast((40 * density).toInt())
-        val itemRadiusPx = itemSize / 2
-        val gapPx = (28 * density).toInt()
-        val radius = ballRadiusPx + itemRadiusPx + gapPx
-        val maxSpread = arcSpreadFor(FloatingMenu.MAX_PAGE_SIZE)
-        return (radius * Math.sin(maxSpread) + itemRadiusPx).toInt()
-    }
-
-    /**
-     * 球可以放且**不会让菜单按钮被系统栏遮住**的 `params.y` 范围。
-     * 等价于：球中心 cy ∈ [safeTop + menuSafe, screenH - safeBottom - menuSafe]，转回 params.y 坐标系。
-     *
-     * 小屏 / 大球时 lower > upper（不存在满足条件的位置）→ 退化成 [lower, lower]，至少保证球能放下、
-     * 菜单最多被切一点（比挤成一团好）。
-     */
     private fun menuYRange(): IntRange {
         val density = context.resources.displayMetrics.density
-        val (_, screenH) = currentScreenSize()
-        val sys = systemInsetsLtrb()
-        val safeTop = sys[1].coerceAtLeast((30 * density).toInt())
-        val safeBottom = sys[3].coerceAtLeast((48 * density).toInt())
-        val containerH = ((sizeDp.coerceIn(28, 128) * 1.4f) * density).toInt()
-        val menuSafe = menuVerticalSafePx()
-        val lower = safeTop + menuSafe - containerH / 2
-        val upper = screenH - safeBottom - menuSafe - containerH / 2
-        return if (upper >= lower) lower..upper else lower..lower
+        val safe = systemInsetsLtrb()
+        return ballMetrics().allowedY(currentScreenSize().second, safe[1].coerceAtLeast((30 * density).toInt()),
+            safe[3].coerceAtLeast((48 * density).toInt()))
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachTouchListener(target: View, params: WindowManager.LayoutParams) {
         disposeButtonTouchListener?.invoke()
-        // 用系统标准 touchSlop 的 2 倍，避免轻微抖动被误判为"拖动"导致单击丢失
-        val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop * 2f
-        val longPressTimeout = android.view.ViewConfiguration.getLongPressTimeout().toLong()
-
-        var downX = 0f
-        var downY = 0f
-        var initX = 0
-        var initY = 0
-        var pressed = false
-        var moved = false
-        var longPressFired = false
-
-        val longPressRunnable = Runnable {
-            if (pressed && !moved && isCurrentButton(target, params)) {
-                longPressFired = true
-                showArcMenu()
-            }
+        val tracker = BallPointer(ViewConfiguration.get(context).scaledTouchSlop * 2f)
+        val delay = ViewConfiguration.getLongPressTimeout().toLong()
+        val hold = Runnable { if (isCurrentButton(target, params) && tracker.hold()) showArcMenu() }
+        val resumeGuide = Runnable {
+            if (isCurrentButton(target, params) && tourStage == TourStage.WAITING_FOR_LONG_PRESS) showMainBallTourStep()
         }
-        val restartTourRunnable = Runnable {
-            if (isCurrentButton(target, params) && tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
-                showMainBallTourStep()
-            }
-        }
-        fun cancelGesture() {
-            pressed = false
+        fun finish(): BallPointer.State {
             sourceTouchActive = false
-            moved = false
-            longPressFired = false
-            target.removeCallbacks(longPressRunnable)
-            target.removeCallbacks(restartTourRunnable)
+            target.removeCallbacks(hold)
+            target.removeCallbacks(resumeGuide)
+            return tracker.take()
         }
-        val attachmentListener = object : View.OnAttachStateChangeListener {
+        val detached = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
-                cancelGesture()
+                finish()
                 if (view === target) cancelPendingInputTap()
             }
         }
-        target.addOnAttachStateChangeListener(attachmentListener)
-        cancelButtonGesture = ::cancelGesture
+        target.addOnAttachStateChangeListener(detached)
+        cancelButtonGesture = { finish() }
         disposeButtonTouchListener = {
-            cancelGesture()
-            target.removeOnAttachStateChangeListener(attachmentListener)
+            finish()
+            target.removeOnAttachStateChangeListener(detached)
             target.setOnTouchListener(null)
         }
-
-        target.setOnTouchListener { v, ev ->
-            if (!isCurrentButton(target, params)) {
-                cancelGesture()
+        target.setOnTouchListener { _, event ->
+            if (!isCurrentButton(target, params) || tourStage == TourStage.COMPLETION) {
+                finish()
                 return@setOnTouchListener true
             }
-            if (tourStage == TourStage.COMPLETION) {
-                cancelGesture()
-                return@setOnTouchListener true
-            }
-            when (ev.actionMasked) {
+            val guide = tourStage == TourStage.WAITING_FOR_LONG_PRESS
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    cancelGesture()
-                    pressed = true
-                    sourceTouchActive = true
-                    scheduleIdleHide()
-                    // 取消自动贴边倒计时 + 上次的吸边动画 + 待机透明度。**不**立即 wake——
-                    // 否则长按弹菜单时球会从贴边位置缩进 8dp，视觉错位。wake 推迟到拖动开始时。
-                    cancelAutoDock()
-                    snapAnimY?.cancel()
+                    finish()
                     snapAnimX?.cancel()
-                    v.animate().cancel()
-                    v.alpha = 1.0f
-                    downX = ev.rawX
-                    downY = ev.rawY
-                    initX = params.x  // 当前位置（可能还在 dock 状态）
-                    initY = params.y
-                    moved = false
-                    longPressFired = false
-                    if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
-                        longPressGuideView?.beginPress(longPressTimeout)
-                    }
-                    v.postDelayed(longPressRunnable, longPressTimeout)
-                    true
+                    snapAnimY?.cancel()
+                    target.animate().cancel()
+                    target.alpha = 1f
+                    scheduleIdleHide()
+                    cancelAutoDock()
+                    tracker.press(event.rawX, event.rawY, params.x, params.y)
+                    sourceTouchActive = true
+                    if (guide) longPressGuideView?.beginPress(delay)
+                    target.postDelayed(hold, delay)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!pressed) return@setOnTouchListener true
-                    val dx = ev.rawX - downX
-                    val dy = ev.rawY - downY
-                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                        moved = true
-                        v.removeCallbacks(longPressRunnable)
-                        // 第一次确认拖动：**同步**解 dock，不启动 spring（spring 异步会跟手指冲突，把球瞬间拉回边）。
-                        // 球的视觉位置可能瞬间从 container 边变到 container 中心（dock NONE 时 visualCx=width/2），
-                        // 但 X 偏移仅 0.3r ≈ 8dp，几乎无感。
-                        snapAnimX?.cancel()
-                        if (dockSide != DockSide.NONE) setDockSide(DockSide.NONE)
-                        v.alpha = 1.0f
-                        if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
-                            longPressGuideView?.start()
-                            longPressCueOverlay.dismiss()
+                    val wasPending = tracker.state == BallPointer.State.PRESS
+                    val next = tracker.move(event.rawX, event.rawY)
+                    if (next != null) {
+                        if (wasPending) {
+                            target.removeCallbacks(hold)
+                            setDockSide(DockSide.NONE)
+                            if (guide) { longPressGuideView?.start(); longPressCueOverlay.dismiss() }
                         }
-                        initX = params.x  // 用球当前真实位置当拖动起点
-                        downX = ev.rawX
-                        downY = ev.rawY
-                        initY = params.y
+                        params.x = next.first
+                        params.y = next.second
+                        runCatching { wm.updateViewLayout(target, params) }
                     }
-                    if (moved) {
-                        params.x = (initX + dx).toInt()
-                        params.y = (initY + dy).toInt()
-                        runCatching { wm.updateViewLayout(view, params) }
-                    }
-                    true
                 }
-                MotionEvent.ACTION_CANCEL -> {
-                    cancelGesture()
-                    if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
-                        longPressGuideView?.start()
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (finish() == BallPointer.State.DRAG) {
+                        params.x = tracker.origin.first
+                        params.y = tracker.origin.second
+                        runCatching { wm.updateViewLayout(target, params) }
                     }
-                    true
+                    if (guide) longPressGuideView?.start()
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!pressed) return@setOnTouchListener true
-                    pressed = false
-                    sourceTouchActive = false
-                    v.removeCallbacks(longPressRunnable)
-                    // 只要没明显拖动 + 长按 callback 还没烧 → 都算单击
-                    if (!moved && !longPressFired) {
-                        if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
-                            longPressGuideView?.start()
-                        } else {
-                            handleTap()
-                        }
-                    } else if (moved) {
-                        // 拖动后松手 → 弹性吸附到最近的左/右边
-                        snapToEdge()
-                        if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
-                            v.postDelayed(restartTourRunnable, TOUR_RESTART_DELAY_MS)
-                        }
-                    }
-                    true
+                MotionEvent.ACTION_UP -> when (finish()) {
+                    BallPointer.State.PRESS -> if (guide) longPressGuideView?.start() else handleTap()
+                    BallPointer.State.DRAG -> { snapToEdge(); if (guide) target.postDelayed(resumeGuide, TOUR_RESTART_DELAY_MS) }
+                    else -> Unit
                 }
-                else -> false
             }
+            true
         }
     }
 
-    /**
-     * 长按弹弧形菜单入口。流程：
-     *  1) 按 [menuItemOrder] 构造 spec → paginate 切页（每页 [arcMenuPageSize] 项，数量包含
-     *     「下一组」按钮；最后一页的「下一组」回到第一页）；
-     *  2) 估算首页扇形空间，若球当前位置塞不下扇形，先 spring 到「最近的安全位」，再展开。
-     *     这样按钮**不需要缩小、不需要折叠**，避免越界；菜单关闭时 spring 回原位（仿 MIUI 悬浮球）；
-     *  3) 翻页时不回滚球位置（保留腾位状态，下一页用同一位置展开）。
-     */
     private fun handleTap() {
-        if (skill != FloatingSkill.INPUT_TRANSLATE) {
-            cancelPendingInputTap()
-            onSingleTap()
-            return
-        }
-        val now = SystemClock.uptimeMillis()
-        if (inputSingleTapPending && now - lastInputTapAtMs <= INPUT_DOUBLE_TAP_TIMEOUT_MS) {
-            inputTapHandler.removeCallbacks(inputSingleTapRunnable)
-            inputSingleTapPending = false
-            onDoubleTap()
-            return
-        }
-        inputSingleTapPending = true
-        lastInputTapAtMs = now
-        inputTapHandler.removeCallbacks(inputSingleTapRunnable)
-        inputTapHandler.postDelayed(inputSingleTapRunnable, INPUT_DOUBLE_TAP_TIMEOUT_MS)
+        if (skill == FloatingSkill.INPUT_TRANSLATE) {
+            val now = SystemClock.uptimeMillis()
+            if (inputSingleTapPending && now - lastInputTapAtMs in 0..INPUT_DOUBLE_TAP_TIMEOUT_MS) {
+                cancelPendingInputTap()
+                onDoubleTap()
+            } else {
+                if (inputSingleTapPending) { cancelPendingInputTap(); onSingleTap() }
+                lastInputTapAtMs = now
+                inputSingleTapPending = true
+                inputTapHandler.postDelayed(inputSingleTapRunnable, INPUT_DOUBLE_TAP_TIMEOUT_MS)
+            }
+        } else { cancelPendingInputTap(); onSingleTap() }
     }
 
     private fun cancelPendingInputTap() {
@@ -1410,291 +973,145 @@ class FloatingButtonManager(
 
     private fun showArcMenu() = openArcMenuPage(0)
 
-    /** 真正展开某一页菜单（含必要时的腾位 spring）。翻页按钮 / 入口都走这里。 */
+    private fun menuPages(next: (Int) -> Unit): List<List<MenuItem>> {
+        fun afterMenu(action: () -> Unit): () -> Unit = { dismissArcMenu(); action() }
+        val callbacks = MenuItemRegistry.Callbacks(
+            onSwitchToLoop = afterMenu(onSwitchToLoop), onRegion = afterMenu(onMenuPickRegion),
+            onLanguagePair = afterMenu(onMenuLanguagePair), onOpenMain = afterMenu(onMenuOpenMainActivity),
+            onOpenSettings = afterMenu(onMenuOpenSettings), onPresetSwitch = afterMenu(onMenuPresetSwitch),
+            onSwitchToFullScreen = afterMenu { onSwitchSkill(FloatingSkill.FULL_SCREEN) },
+            onSwitchToWordSelect = afterMenu { onSwitchSkill(FloatingSkill.WORD_SELECT) },
+            onSwitchToInputTranslate = afterMenu { onSwitchSkill(FloatingSkill.INPUT_TRANSLATE) })
+        return MenuItemRegistry.paginate(MenuItemRegistry.build(menuItemOrder, skill, callbacks), arcMenuPageSize, next)
+    }
+
     private fun openArcMenuPage(pageIndex: Int) {
-        localeMenuPage = pageIndex
-        android.util.Log.d(TAG_MENU, "openArcMenuPage(page=$pageIndex) arcMenuView=${arcMenuView != null} positionBeforeMenu=$positionBeforeMenu")
-        if (arcMenuView != null) {
-            android.util.Log.d(TAG_MENU, "  skip: arcMenuView already exists")
+        if (arcMenuView != null) return
+        val button = view ?: return
+        val placement = layoutParams ?: return
+        if (!isCurrentButton(button, placement)) return
+        val pages = menuPages { index ->
+            if (tourStage == TourStage.MENU_ITEMS) { stopTourPulse(); tourOverlay.dismiss() }
+            dismissArcMenu(false)
+            button.post { if (isCurrentButton(button, placement)) openArcMenuPage(index) }
+        }
+        localeMenuPage = pageIndex.takeIf { it in pages.indices } ?: 0
+        val items = pages.getOrNull(localeMenuPage)?.takeUnless { it.isEmpty() } ?: return
+        val safe = menuYRange()
+        if (placement.y !in safe && positionBeforeMenu == null) {
+            positionBeforeMenu = placement.x to placement.y
+            springBallToThen(placement.x, placement.y.coerceIn(safe)) {
+                if (isCurrentButton(button, placement)) openArcMenuPage(localeMenuPage)
+            }
             return
         }
-        val params = layoutParams ?: run {
-            android.util.Log.w(TAG_MENU, "  abort: layoutParams null")
-            return
-        }
-        val currentButton = view ?: return
-        if (!isCurrentButton(currentButton, params)) return
-
-        val allItems = MenuItemRegistry.build(
-            ids = menuItemOrder,
-            currentSkill = skill,
-            callbacks = MenuItemRegistry.Callbacks(
-                onSwitchToLoop = { dismissArcMenu(); onSwitchToLoop() },
-                onRegion = { dismissArcMenu(); onMenuPickRegion() },
-                onLanguagePair = { dismissArcMenu(); onMenuLanguagePair() },
-                onOpenMain = { dismissArcMenu(); onMenuOpenMainActivity() },
-                onOpenSettings = { dismissArcMenu(); onMenuOpenSettings() },
-                onPresetSwitch = { dismissArcMenu(); onMenuPresetSwitch() },
-                onSwitchToFullScreen = { dismissArcMenu(); onSwitchSkill(FloatingSkill.FULL_SCREEN) },
-                onSwitchToWordSelect = { dismissArcMenu(); onSwitchSkill(FloatingSkill.WORD_SELECT) },
-                onSwitchToInputTranslate = {
-                    dismissArcMenu()
-                    onSwitchSkill(FloatingSkill.INPUT_TRANSLATE)
-                },
-            )
-        )
-        val pages = MenuItemRegistry.paginate(allItems, pageSize = arcMenuPageSize) { nextIdx ->
-            // 翻页：关菜单但**不**回滚球位（保留腾位状态，下一页用同一位置开），再开下一页
-            if (tourStage == TourStage.MENU_ITEMS) {
-                stopTourPulse()
-                tourOverlay.dismiss()
-            }
-            dismissArcMenu(restorePosition = false)
-            currentButton.post {
-                if (isCurrentButton(currentButton, params)) openArcMenuPage(nextIdx)
-            }
-        }
-        val pageItems = pages.getOrNull(pageIndex) ?: pages.firstOrNull() ?: return
-        if (pageItems.isEmpty()) return
-
-        val density = context.resources.displayMetrics.density
+        val metrics = ballMetrics()
         val (screenW, screenH) = currentScreenSize()
-        val ballRadiusPx = (sizeDp / 2f * density).toInt()
-        val itemSize = (sizeDp * 0.85f * density).toInt().coerceAtLeast((40 * density).toInt())
-        val itemRadiusPx = itemSize / 2
-        val gapPx = (28 * density).toInt()
-        val radius = ballRadiusPx + itemRadiusPx + gapPx
-        val itemCount = pageItems.size
-        // 按当前页实际按钮数动态展开：2/3/4/5/6 项分别为 ±30°/±45°/±54°/±72°/±90°。
-        val spread = arcSpreadFor(itemCount)
-        // 用 snapToEdge 同源 verticalSafe（按 MAX_PAGE_SIZE 最坏情况），避免「snapToEdge 把球贴边
-        // 后 openArcMenuPage 又判定 needsMove」死循环。
-        val verticalSafe = menuVerticalSafePx()
-
-        // 算球当前中心位置
-        val cx = params.x + when (dockSide) {
-            DockSide.LEFT -> ballRadiusPx
-            DockSide.RIGHT -> params.width - ballRadiusPx
-            DockSide.NONE -> params.width / 2
-        }
-        val cy = params.y + params.height / 2
-
-        // 腾位判定（按需）：用 menuYRange() —— 含 status bar / nav bar inset。球当前 y 在 range
-        // 外才 spring；range 内直接展开，不打扰用户。翻页时 positionBeforeMenu != null 跳过 spring。
-        val yRange = menuYRange()
-        val needsMove = params.y < yRange.first || params.y > yRange.last
-        android.util.Log.d(TAG_MENU, "  itemCount=$itemCount params=(${params.x},${params.y},${params.width}x${params.height}) screen=${screenW}x${screenH} dock=$dockSide cy=$cy yRange=$yRange needsMove=$needsMove positionBeforeMenu=$positionBeforeMenu")
-        if (needsMove && positionBeforeMenu == null) {
-            positionBeforeMenu = params.x to params.y
-            val targetY = params.y.coerceIn(yRange.first, yRange.last.coerceAtLeast(yRange.first))
-            android.util.Log.d(TAG_MENU, "  → spring ball y ${params.y} -> $targetY, x unchanged ${params.x}")
-            springBallToThen(params.x, targetY) {
-                if (isCurrentButton(currentButton, params)) {
-                    android.util.Log.d(TAG_MENU, "  ← spring settled, reopen page=$pageIndex")
-                    openArcMenuPage(pageIndex)
-                }
-            }
-            return
-        }
-        val space = radius + itemSize  // legacy 检查仅作 baseAngle 估算输入
-
-        // 选基础朝向：4 角时取对角 45° 反弹（最大可用空间），4 边时取垂直反弹
-        val nearTop = cy - space < 0
-        val nearBottom = cy + space > screenH
-        val nearLeft = cx - space < 0
-        val nearRight = cx + space > screenW
-        val baseAngle: Double = when {
-            nearTop && nearLeft -> Math.PI / 4
-            nearTop && nearRight -> 3 * Math.PI / 4
-            nearBottom && nearLeft -> -Math.PI / 4
-            nearBottom && nearRight -> -3 * Math.PI / 4
-            nearTop -> Math.PI / 2
-            nearBottom -> -Math.PI / 2
-            cx < screenW / 2 -> 0.0
-            else -> Math.PI
-        }
-        // 角度均匀分布在 [baseAngle - spread, baseAngle + spread]
-        val rawAngles = if (itemCount == 1) {
-            doubleArrayOf(baseAngle)
-        } else {
-            DoubleArray(itemCount) { i ->
-                baseAngle - spread + 2 * spread * i / (itemCount - 1)
-            }
-        }
-        val isVertical = Math.abs(Math.sin(baseAngle)) > 0.9
-        val angles = rawAngles.sortedBy {
-            if (isVertical) Math.cos(it) else Math.sin(it)
-        }.toDoubleArray()
-
-        // 全屏背景层：透明可点，点空白关菜单
-        val root = FrameLayout(context).apply {
-            setBackgroundColor(0x00000000)
-            isClickable = true
-            setOnClickListener {
-                if (tourStage == TourStage.NONE) dismissArcMenu()
-            }
-        }
-
-        val iconPad = (itemSize * 0.22f).toInt()
-        val menuButtons = mutableListOf<ImageView>()
-        pageItems.forEachIndexed { idx, item ->
-            val angle = angles[idx]
-            val centerOffsetX = (radius * Math.cos(angle)).toFloat()
-            val centerOffsetY = (radius * Math.sin(angle)).toFloat()
-            val rawLeft = (cx + centerOffsetX - itemSize / 2f).toInt()
-            val rawTop = (cy + centerOffsetY - itemSize / 2f).toInt()
-            val left = rawLeft.coerceIn(0, (screenW - itemSize).coerceAtLeast(0))
-            val top = rawTop.coerceIn(0, (screenH - itemSize).coerceAtLeast(0))
-
-            // 起始 translationX/Y：把按钮视觉起点放在悬浮球中心，动画到目标位置 → "从球里旋出来"的轨迹感
-            val btnCenterX = left + itemSize / 2f
-            val btnCenterY = top + itemSize / 2f
-            val startTransX = cx - btnCenterX
-            val startTransY = cy - btnCenterY
-
-            val btn = ImageView(context).apply {
-                setImageResource(item.iconRes)
+        val center = currentBallBounds()
+        val cx = center.centerX()
+        val cy = center.centerY()
+        val points = ArcMenuGeometry.positions(metrics, items.size, cx, cy, screenW, screenH)
+        val root = FrameLayout(context).apply { setOnClickListener { if (tourStage == TourStage.NONE) dismissArcMenu() } }
+        val controls = items.mapIndexed { index, item ->
+            val (left, top) = points[index]
+            val control = ImageView(context).apply {
+                val pad = (metrics.itemSize * .22f).toInt()
+                setPadding(pad, pad, pad, pad)
                 setBackgroundResource(item.bgRes)
-                setPadding(iconPad, iconPad, iconPad, iconPad)
+                setImageResource(item.iconRes)
                 contentDescription = context.getString(item.labelRes)
-                isClickable = true
+                isFocusable = true
                 setOnClickListener {
-                    if (tourStage == TourStage.MENU_ITEMS) {
-                        if (idx == tourTargetIndex) advanceFirstUseTour()
-                    } else {
-                        item.onTap()
-                    }
+                    if (tourStage != TourStage.MENU_ITEMS) item.onTap()
+                    else if (index == tourTargetIndex) advanceFirstUseTour()
                 }
                 alpha = 0f
-                scaleX = 0.4f
-                scaleY = 0.4f
+                scaleX = .4f
+                scaleY = .4f
                 rotation = -360f
-                translationX = startTransX
-                translationY = startTransY
+                translationX = cx - left - metrics.itemSize / 2f
+                translationY = cy - top - metrics.itemSize / 2f
             }
-            val lp = FrameLayout.LayoutParams(itemSize, itemSize).apply {
+            root.addView(control, FrameLayout.LayoutParams(metrics.itemSize, metrics.itemSize, Gravity.TOP or Gravity.LEFT).apply {
                 leftMargin = left
                 topMargin = top
-            }
-            root.addView(btn, lp)
-            menuButtons += btn
-
-            // 旋出入场：从球中心边旋转边飞出，OvershootInterpolator 让落位时轻微"过冲"再回弹
-            btn.animate()
-                .alpha(MENU_ITEM_ALPHA)
-                .scaleX(1f).scaleY(1f)
-                .rotation(0f)
-                .translationX(0f).translationY(0f)
-                .setStartDelay(50L * idx)
-                .setDuration(380L)
-                .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
-                .start()
+            })
+            control
         }
-
-        val menuParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            overlayType,
-            // FLAG_NOT_FOCUSABLE 即可——不要加 FLAG_NOT_TOUCHABLE，Android 12+ 会把
-            // SYSTEM_ALERT_WINDOW + NOT_TOUCHABLE 视为 untrusted touch 直接拦掉点击。
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 0; y = 0
-            // **必须**与 floating button window 同 cutout mode（这里两者都设 ALWAYS），
-            // 否则两个 window 原点差 (cutout, status bar) → 按钮 root 本地坐标对应的物理位置
-            // 与球物理位置偏 (147, 147)，弧菜单整体歪斜不绕球。
-            allowOverlayInDisplayCutout()
-        }
-        val addResult = runCatching { addSourceView(root, menuParams) }
-        if (addResult.isFailure) {
-            android.util.Log.e(TAG_MENU, "Could not attach the floating menu", addResult.exceptionOrNull())
+        val params = floatingParams(-1, -1)
+        try { addSourceView(root, params) }
+        catch (failure: RuntimeException) {
+            android.util.Log.e(TAG_MENU, "Could not attach the floating menu", failure)
             dismissArcMenu()
             return
         }
         arcMenuView = root
-        android.util.Log.d(TAG_MENU, "  addView root success=${addResult.isSuccess} buttons=${pageItems.size} baseAngle=${"%.2f".format(Math.toDegrees(baseAngle))}° spread=±${"%.2f".format(Math.toDegrees(spread))}°")
-        if (tourStage != TourStage.NONE) {
-            if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
-                tourStage = TourStage.MENU_ITEMS
-            }
-            tourPageIndex = pageIndex
-            tourTargetIndex = 0
-            tourMenuItems = pageItems
-            tourMenuButtons = menuButtons
-            stopTourPulse()
-            longPressGuideView?.stop()
-            longPressCueOverlay.dismiss()
-            tourOverlay.dismiss()
-            showCurrentMenuTourStep()
-        }
+        controls.forEachIndexed { index, control -> control.animate().alpha(MENU_ITEM_ALPHA)
+            .translationX(0f).translationY(0f).rotation(0f).scaleX(1f).scaleY(1f)
+            .setStartDelay(50L * index).setDuration(380L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start() }
+        if (tourStage == TourStage.NONE) return
+        if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) tourStage = TourStage.MENU_ITEMS
+        tourPageIndex = localeMenuPage
+        tourTargetIndex = 0
+        tourMenuItems = items
+        tourMenuButtons = controls
+        stopTourPulse()
+        longPressGuideView?.stop()
+        longPressCueOverlay.dismiss()
+        tourOverlay.dismiss()
+        showCurrentMenuTourStep()
     }
 
+    private fun floatingParams(width: Int, height: Int) = WindowManager.LayoutParams(width, height, overlayType,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT; allowOverlayInDisplayCutout() }
+
     private fun dismissArcMenu(restorePosition: Boolean = true) {
-        android.util.Log.d(TAG_MENU, "dismissArcMenu(restore=$restorePosition) hadView=${arcMenuView != null} positionBeforeMenu=$positionBeforeMenu")
+        val attached = arcMenuView
+        arcMenuView = null
         stopTourPulse()
         restoreMenuTourVisuals()
-        arcMenuView?.let { runCatching { removeSourceView(it) } }
-        arcMenuView = null
+        if (attached != null) runCatching { removeSourceView(attached) }
         if (restorePosition) {
-            positionBeforeMenu?.let { (origX, origY) ->
-                positionBeforeMenu = null
-                android.util.Log.d(TAG_MENU, "  rollback ball to ($origX,$origY)")
-                springBallTo(origX, origY)
-            }
+            val original = positionBeforeMenu
+            positionBeforeMenu = null
+            if (original != null) springBallTo(original.first, original.second)
         }
         scheduleAutoDock()
     }
 
-    /** SpringAnimation 平滑 spring 球到 (targetX, targetY)。供腾位 / 回滚 / 翻页复用。 */
     private fun springBallTo(targetX: Int, targetY: Int) = springBallToThen(targetX, targetY, null)
 
-    /**
-     * spring 球到 (targetX, targetY)，**Y 动画 settle 后**调 [onSettle]。
-     * Y 不需要动（targetY == params.y）时立即 post 一帧后调 onSettle。
-     */
     private fun springBallToThen(targetX: Int, targetY: Int, onSettle: (() -> Unit)?) {
-        val v = view ?: return
+        animateAxis(true, targetX, SpringForce.STIFFNESS_MEDIUM, SpringForce.DAMPING_RATIO_LOW_BOUNCY)
+        animateAxis(false, targetY, SpringForce.STIFFNESS_MEDIUM, SpringForce.DAMPING_RATIO_LOW_BOUNCY, onSettle)
+    }
+
+    private fun animateAxis(horizontal: Boolean, goal: Int, stiffness: Float, damping: Float, settled: (() -> Unit)? = null) {
+        val button = view ?: return
         val params = layoutParams ?: return
-        android.util.Log.d(TAG_MENU, "springBallToThen from (${params.x},${params.y}) -> ($targetX,$targetY) hasOnSettle=${onSettle != null}")
-        snapAnimX?.cancel(); snapAnimY?.cancel()
-        if (targetX != params.x) {
-            snapAnimX = SpringAnimation(FloatValueHolder(params.x.toFloat())).apply {
-                spring = SpringForce(targetX.toFloat()).apply {
-                    dampingRatio = SpringForce.DAMPING_RATIO_LOW_BOUNCY
-                    stiffness = SpringForce.STIFFNESS_MEDIUM
-                }
-                addUpdateListener { _, value, _ ->
-                    params.x = value.toInt()
-                    runCatching { wm.updateViewLayout(v, params) }
-                }
-                start()
-            }
-        }
-        if (targetY == params.y) {
-            // Y 已经在位，X 也不需要动 / 也已经在路上：把 onSettle 推到下一帧避免栈递归
-            if (onSettle != null) v.post(onSettle)
+        if (horizontal) snapAnimX?.cancel() else snapAnimY?.cancel()
+        val start = if (horizontal) params.x else params.y
+        if (start == goal) {
+            if (settled != null) button.post { if (view === button) settled() }
             return
         }
-        snapAnimY = SpringAnimation(FloatValueHolder(params.y.toFloat())).apply {
-            spring = SpringForce(targetY.toFloat()).apply {
-                dampingRatio = SpringForce.DAMPING_RATIO_LOW_BOUNCY
-                stiffness = SpringForce.STIFFNESS_MEDIUM
+        val springAnimation = SpringAnimation(FloatValueHolder(start.toFloat()))
+        springAnimation.spring = SpringForce(goal.toFloat()).also { it.stiffness = stiffness; it.dampingRatio = damping }
+        springAnimation.addUpdateListener { _, value, _ ->
+            if (view === button) {
+                if (horizontal) params.x = value.toInt() else params.y = value.toInt()
+                runCatching { wm.updateViewLayout(button, params) }
             }
-            addUpdateListener { _, value, _ ->
-                params.y = value.toInt()
-                runCatching { wm.updateViewLayout(v, params) }
-            }
-            if (onSettle != null) {
-                addEndListener { _, canceled, value, _ ->
-                    android.util.Log.d(TAG_MENU, "  spring Y end value=$value canceled=$canceled")
-                    if (!canceled) onSettle()
-                }
-            }
-            start()
         }
+        springAnimation.addEndListener { animation, canceled, _, _ ->
+            if (horizontal && snapAnimX === animation) snapAnimX = null
+            if (!horizontal && snapAnimY === animation) snapAnimY = null
+            if (!canceled && view === button) settled?.invoke()
+        }
+        if (horizontal) snapAnimX = springAnimation else snapAnimY = springAnimation
+        springAnimation.start()
     }
 
     private enum class TourStage {
@@ -1705,7 +1122,7 @@ class FloatingButtonManager(
     }
 
     companion object {
-        /** 自动贴边倒计时（ms）。固定 3s，未做成可配（产品决策）。 */
+
         private const val AUTO_DOCK_DELAY_MS: Long = 3000L
         private const val TOUR_START_DELAY_MS: Long = 700L
         private const val TOUR_RESTART_DELAY_MS: Long = 350L
@@ -1715,9 +1132,9 @@ class FloatingButtonManager(
         private val INPUT_DOUBLE_TAP_TIMEOUT_MS: Long =
             ViewConfiguration.getDoubleTapTimeout().toLong()
         private const val INPUT_TRANSLATION_PROGRESS_PERIOD_MS: Long = 900L
-        /** 弧形菜单按钮稳定后的 alpha。略低于 1，给点透明感能透出后面的内容但又不影响图标识别。 */
+
         private const val MENU_ITEM_ALPHA: Float = 0.85f
-        /** 弧菜单调试 logcat tag。`adb logcat -s FBM-Menu:D` 一键过滤。 */
+
         private const val TAG_MENU: String = "FBM-Menu"
     }
 }

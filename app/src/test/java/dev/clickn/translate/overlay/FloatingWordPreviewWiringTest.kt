@@ -12,10 +12,9 @@ class FloatingWordPreviewWiringTest {
     @Test
     fun compactPreview_smoke_hasGroupedEllipsizedLinesAndExplicitDetailsAction() {
         val source = source("app/src/main/java/dev/clickn/translate/overlay/DraggableOverlayWindow.kt")
-        val card = source.substring(
-            source.indexOf("private fun buildWordPreviewCard("),
-            source.indexOf("private fun lockIconRes", source.indexOf("private fun buildWordPreviewCard(")),
-        )
+        assertTrue(source.contains("return compactResultPreview("))
+        val card = source("app/src/main/java/dev/clickn/translate/overlay/ResultPanelSurface.kt")
+            .substringAfter("fun compactResultPreview(")
 
         data class Case(val name: String, val marker: String)
         listOf(
@@ -27,7 +26,7 @@ class FloatingWordPreviewWiringTest {
             Case("speaker follows the shared action color", "valueOf(accentColor)"),
             Case("whole card opens complete details", "setOnClickListener { onOpenDetails() }"),
             Case("visible text action opens complete details", "R.string.floating_word_view_details"),
-            Case("action uses borderless button feedback", "applyBorderlessSelectableBackground()"),
+            Case("action uses borderless button feedback", "previewSelectableBackground()"),
             Case("preview follows translation typography", "applyOverlayTextStyle(style, typeface)"),
             Case("preview follows translation text size", "baseTextSizeSp = textSizeSp.coerceIn"),
             Case("one line is created for every grouped sense", "content.lines.forEachIndexed"),

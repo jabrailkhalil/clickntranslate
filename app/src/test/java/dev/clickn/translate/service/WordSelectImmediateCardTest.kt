@@ -139,11 +139,11 @@ class WordSelectImmediateCardTest {
             ),
             Case(
                 name = "copy action stays hidden until OCR text exists",
-                requiredSource = "copySourceButton?.visibility = if (sourceText.isBlank()) View.GONE else View.VISIBLE",
+                requiredSource = "copySourceButton?.visible(sourceReady)",
             ),
             Case(
                 name = "speech action follows OCR text availability",
-                requiredSource = "speakSourceButton?.visibility = if (",
+                requiredSource = "speakSourceButton?.visible(sourceReady)",
             ),
         )
 

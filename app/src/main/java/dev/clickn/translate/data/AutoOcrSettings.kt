@@ -1,122 +1,116 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
 import dev.clickn.translate.ocr.OcrLanguageCapability
-import kotlinx.serialization.Serializable
 import java.util.Locale
+import kotlinx.serialization.Serializable
 
-/** Only routing choices, never credentials or a second copy of engine configuration. */
 @Serializable
-data class AutoOcrRoute(
-    val engine: OcrEngineKind,
-    val paddleVersion: PaddleModelVersion = PaddleModelVersion.V6_SMALL,
-)
+data class AutoOcrRoute(val engine: OcrEngineKind, val paddleVersion: PaddleModelVersion = PaddleModelVersion.V6_SMALL)
 
 @Serializable
 data class AutoOcrSettings(
     val routes: Map<String, AutoOcrRoute> = emptyMap(),
-    /** Explicitly added rows survive saving even before an OCR override has been selected. */
     val additionalLanguages: List<String> = emptyList(),
 ) {
-    fun normalized() = copy(
-        routes = buildMap {
-            for ((language, route) in routes) {
-                val code = languageKey(language)
-                if (code.isNotEmpty() && code != "auto" && code != "und" && route.engine != OcrEngineKind.ML_KIT_AUTO) {
-                    put(code, route)
-                }
+    fun normalized(): AutoOcrSettings {
+        val overrides = sortedMapOf<String, AutoOcrRoute>()
+        for ((tag, instruction) in routes) {
+            if (instruction.engine != OcrEngineKind.ML_KIT_AUTO) {
+                usableLanguage(tag)?.let { overrides[it] = instruction }
             }
-        }.toSortedMap(),
-        additionalLanguages = additionalLanguages.map(::languageKey)
-            .filter { it.isNotBlank() && it != "auto" && it != "und" }
-            .distinct().sorted(),
-    )
+        }
+        val extra = additionalLanguages.mapNotNullTo(sortedSetOf(), ::usableLanguage)
+        return AutoOcrSettings(overrides, extra.toList())
+    }
 
-    fun routeFor(language: String, arabicPaddleReady: Boolean = false): AutoOcrRoute? =
-        routes[languageKey(language)] ?: defaultRoute(language, arabicPaddleReady)
+    fun routeFor(language: String, arabicPaddleReady: Boolean = false): AutoOcrRoute? {
+        val tag = languageKey(language)
+        return routes[tag] ?: defaultRoute(tag, arabicPaddleReady)
+    }
 
     companion object {
-        fun languageKey(code: String): String = code.trim().replace('_', '-')
-            .lowercase(Locale.ROOT).substringBefore('-').let {
-                when (it) { "iw" -> "he"; "in" -> "id"; "nb" -> "no"; else -> it }
-            }
+        private val aliases = mapOf("nb" to "no", "in" to "id", "iw" to "he")
+        private val direct = mapOf(
+            "ar" to AutoOcrRoute(OcrEngineKind.TESSERACT_ARABIC),
+            "ja" to AutoOcrRoute(OcrEngineKind.ML_KIT_JAPANESE),
+            "ko" to AutoOcrRoute(OcrEngineKind.ML_KIT_KOREAN),
+            "zh" to AutoOcrRoute(OcrEngineKind.ML_KIT_CHINESE),
+        )
+        private val latin = AutoOcrRoute(OcrEngineKind.ML_KIT_LATIN)
+        private val paddle = AutoOcrRoute(OcrEngineKind.PADDLE_ONNX)
+        internal val arabicPaddle = AutoOcrRoute(OcrEngineKind.PADDLE_ONNX, PaddleModelVersion.V5_ARABIC)
 
-        /** Readiness is supplied by the caller; resolving a route never downloads a model. */
+        fun languageKey(code: String): String {
+            val cleaned = code.trim()
+            val end = cleaned.indexOfAny(charArrayOf('-', '_')).takeIf { it >= 0 } ?: cleaned.length
+            val base = cleaned.substring(0, end).lowercase(Locale.ROOT)
+            return aliases[base] ?: base
+        }
+
+        private fun usableLanguage(code: String): String? =
+            languageKey(code).takeUnless { it.isEmpty() || it == "auto" || it == "und" }
+
         fun defaultRoute(language: String, arabicPaddleReady: Boolean = false): AutoOcrRoute? {
-            val code = languageKey(language)
-            if (code.isBlank() || code == "auto" || code == "und") return null
-            if (code == "ar" && arabicPaddleReady) {
-                return AutoOcrRoute(OcrEngineKind.PADDLE_ONNX, PaddleModelVersion.V5_ARABIC)
-            }
-            val engine = when (code) {
-                "zh" -> OcrEngineKind.ML_KIT_CHINESE
-                "ja" -> OcrEngineKind.ML_KIT_JAPANESE
-                "ko" -> OcrEngineKind.ML_KIT_KOREAN
-                "ar" -> OcrEngineKind.TESSERACT_ARABIC
-                else -> OcrEngineKind.ML_KIT_LATIN.takeIf {
-                    OcrLanguageCapability.supports(it, code)
-                }
-            }
-            if (engine != null) return AutoOcrRoute(engine)
-            return AutoOcrRoute(OcrEngineKind.PADDLE_ONNX).takeIf {
-                OcrLanguageCapability.supports(it.engine, code, paddleModelVersion = it.paddleVersion)
-            }
+            val tag = usableLanguage(language) ?: return null
+            if (arabicPaddleReady && tag == "ar") return arabicPaddle
+            return direct[tag]
+                ?: latin.takeIf { OcrLanguageCapability.supports(it.engine, tag) }
+                ?: paddle.takeIf { OcrLanguageCapability.supports(it.engine, tag, paddleModelVersion = it.paddleVersion) }
         }
     }
 }
 
-/** The capability table is shared by the dialog, validation, and runtime dispatch. */
 object AutoOcrRoutingPolicy {
-    val candidates: List<AutoOcrRoute> = OcrEngineCatalog.automaticRoutes()
+    val candidates = OcrEngineCatalog.automaticRoutes()
+
+    private val baidu = BaiduOcrLanguage.entries.filter { it.bcp47 != null }.groupBy { it.bcp47 }
+    private val tencent = TencentOcrLanguage.entries.filter { it.bcp47 != null }
+        .groupBy { AutoOcrSettings.languageKey(requireNotNull(it.bcp47)) }
+
+    private fun Settings.baiduLanguage(tag: String): BaiduOcrLanguage =
+        if (tag == "zh") BaiduOcrLanguage.CHN_ENG else baidu[tag]?.firstOrNull { it.supportedOn(baiduOcrEndpoint) } ?: baiduOcrLanguage
+
+    private fun Settings.tencentLanguage(tag: String): TencentOcrLanguage =
+        if (tag == "en" || tag == "zh") TencentOcrLanguage.AUTO else tencent[tag]?.firstOrNull { it.supportedOn(tencentOcrEndpoint) } ?: tencentOcrLanguage
+
+    private fun AutoOcrRoute.sourceTag(tag: String) = if (engine == OcrEngineKind.TENCENT && tag == "no") "nb" else tag
+    private fun AutoOcrRoute.model() = if (engine == OcrEngineKind.MANGA_OCR_JA) PaddleModelVersion.V6_SMALL else paddleVersion
 
     fun settingsFor(settings: Settings, language: String, route: AutoOcrRoute): Settings {
-        val code = AutoOcrSettings.languageKey(language)
-        return settings.copy(
-            sourceLang = if (route.engine == OcrEngineKind.TENCENT && code == "no") "nb" else code,
-            ocrEngine = route.engine,
-            paddleModelVersion = if (route.engine == OcrEngineKind.MANGA_OCR_JA) {
-                PaddleModelVersion.V6_SMALL
-            } else route.paddleVersion,
-            baiduOcrLanguage = if (code == "zh") BaiduOcrLanguage.CHN_ENG else BaiduOcrLanguage.entries.firstOrNull {
-                it.bcp47 == code && it.supportedOn(settings.baiduOcrEndpoint)
-            } ?: settings.baiduOcrLanguage,
-            tencentOcrLanguage = if (code == "zh" || code == "en") TencentOcrLanguage.AUTO else TencentOcrLanguage.entries.firstOrNull {
-                it.bcp47?.let(AutoOcrSettings::languageKey) == code && it.supportedOn(settings.tencentOcrEndpoint)
-            } ?: settings.tencentOcrLanguage,
-        )
+        val tag = AutoOcrSettings.languageKey(language)
+        return settings.copy(ocrEngine = route.engine, paddleModelVersion = route.model(), sourceLang = route.sourceTag(tag),
+            baiduOcrLanguage = settings.baiduLanguage(tag), tencentOcrLanguage = settings.tencentLanguage(tag))
     }
 
     fun supports(settings: Settings, language: String, route: AutoOcrRoute): Boolean {
         if (route.engine == OcrEngineKind.ML_KIT_AUTO) return false
-        val effective = settingsFor(settings, language, route)
-        return OcrLanguageCapability.supports(effective, effective.sourceLang)
+        val tag = AutoOcrSettings.languageKey(language)
+        return OcrLanguageCapability.supports(route.engine, route.sourceTag(tag),
+            baiduEndpoint = settings.baiduOcrEndpoint, tencentEndpoint = settings.tencentOcrEndpoint,
+            baiduLanguage = settings.baiduLanguage(tag), tencentLanguage = settings.tencentLanguage(tag),
+            paddleModelVersion = route.model())
     }
 
-    fun options(settings: Settings, language: String): List<AutoOcrRoute> =
-        candidates.filter { supports(settings, language, it) }
+    fun options(settings: Settings, language: String): List<AutoOcrRoute> = candidates.filter { supports(settings, language, it) }
 
-    fun configured(settings: Settings, route: AutoOcrRoute): Boolean = when (route.engine) {
-        OcrEngineKind.BAIDU -> settings.baiduOcrApiKey.isNotBlank() && settings.baiduOcrSecretKey.isNotBlank()
-        OcrEngineKind.TENCENT -> settings.tencentSecretId.isNotBlank() && settings.tencentSecretKey.isNotBlank()
-        OcrEngineKind.YOUDAO -> settings.youdaoAppKey.isNotBlank() && settings.youdaoAppSecret.isNotBlank()
-        OcrEngineKind.PADDLE_AI_STUDIO -> settings.paddleAiStudioToken.isNotBlank()
-        OcrEngineKind.UMI_OCR -> settings.umiOcrBaseUrl.isNotBlank()
-        OcrEngineKind.LUNA_OCR -> settings.lunaOcrBaseUrl.isNotBlank()
-        OcrEngineKind.ML_KIT_AUTO -> false
-        else -> true
-    }
+    private val configurationChecks: Map<OcrEngineKind, (Settings) -> Boolean> = mapOf(
+        OcrEngineKind.ML_KIT_AUTO to { false },
+        OcrEngineKind.YOUDAO to { it.youdaoAppKey.isNotBlank() && it.youdaoAppSecret.isNotBlank() },
+        OcrEngineKind.TENCENT to { it.tencentSecretId.isNotBlank() && it.tencentSecretKey.isNotBlank() },
+        OcrEngineKind.BAIDU to { it.baiduOcrApiKey.isNotBlank() && it.baiduOcrSecretKey.isNotBlank() },
+        OcrEngineKind.PADDLE_AI_STUDIO to { it.paddleAiStudioToken.isNotBlank() },
+        OcrEngineKind.LUNA_OCR to { it.lunaOcrBaseUrl.isNotBlank() },
+        OcrEngineKind.UMI_OCR to { it.umiOcrBaseUrl.isNotBlank() },
+    )
+    fun configured(settings: Settings, route: AutoOcrRoute): Boolean = configurationChecks[route.engine]?.invoke(settings) ?: true
 
-    /** Never invent a cloud fallback. An unavailable override falls back to a built-in local route. */
     fun resolve(settings: Settings, language: String, ready: (AutoOcrRoute) -> Boolean): AutoOcrRoute? {
-        // Check the persisted override first: a previously selected Tesseract route
-        // must not be replaced merely because another local model was installed.
-        val selected = settings.autoOcr.routes[AutoOcrSettings.languageKey(language)]
-        if (selected != null && supports(settings, language, selected) &&
-            configured(settings, selected) && ready(selected)) return selected
-        if (AutoOcrSettings.languageKey(language) == "ar") {
-            val paddle = AutoOcrSettings.defaultRoute(language, arabicPaddleReady = true)!!
-            if (supports(settings, language, paddle) && ready(paddle)) return paddle
-        }
-        return AutoOcrSettings.defaultRoute(language)?.takeIf { ready(it) }
+        val tag = AutoOcrSettings.languageKey(language)
+        val requested = settings.autoOcr.routes[tag]?.takeIf { configured(settings, it) && supports(settings, tag, it) }
+        if (requested != null && ready(requested)) return requested
+        val preferred = AutoOcrSettings.arabicPaddle
+        if (tag == "ar" && preferred != requested && ready(preferred)) return preferred
+        val fallback = AutoOcrSettings.defaultRoute(tag) ?: return null
+        return fallback.takeIf { it != requested && ready(it) }
     }
 }

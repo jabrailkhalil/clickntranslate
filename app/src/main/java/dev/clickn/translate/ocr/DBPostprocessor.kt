@@ -3,10 +3,10 @@ package dev.clickn.translate.ocr
 
 import android.graphics.PointF
 import java.util.BitSet
-import kotlin.math.atan2
-import kotlin.math.cos
+
+
 import kotlin.math.hypot
-import kotlin.math.sin
+
 import kotlin.math.sqrt
 
 /**
@@ -70,286 +70,237 @@ object DBPostprocessor {
         return pending
     }
 
-    /**
-     * 主入口：从 prob_map 提取所有候选 Quad（已映射到原图坐标系）。
-     *
-     * @param probMap DBNet 输出 [H][W] 概率图
-     * @param scaleX 把 prob_map X 坐标还原到原图坐标
-     * @param scaleY 把 prob_map Y 坐标还原到原图坐标
-     * @param binThresh 二值化阈值
-     * @param scoreThresh box 平均概率阈值（低于丢）
-     * @param unclipRatio 外扩比例（pyclipper unclip 公式：dist = area * ratio / perim）
-     * @param minSide 旋转矩形短边阈值（prob_map 尺度下像素）
-     */
+
+    private data class Output(val quad: Quad, val split: Boolean)
+
     @JvmOverloads
     fun extractQuads(
-        probMap: Array<FloatArray>,
-        scaleX: Float,
-        scaleY: Float,
-        binThresh: Float,
-        scoreThresh: Float,
-        unclipRatio: Float,
-        minSide: Int = 3,
-        retainSupport: Boolean = false,
-        columnCutValidator: ((Float, Int, Int) -> Boolean)? = null,
+        probMap: Array<FloatArray>, scaleX: Float, scaleY: Float, binThresh: Float,
+        scoreThresh: Float, unclipRatio: Float, minSide: Int = 3,
+        retainSupport: Boolean = false, columnCutValidator: ((Float, Int, Int) -> Boolean)? = null,
     ): List<Quad> {
-        val h = probMap.size
-        val w = probMap.firstOrNull()?.size ?: return emptyList()
-        if (w == 0 || probMap.any { it.size != w } ||
-            !scaleX.isFinite() || scaleX <= 0f || !scaleY.isFinite() || scaleY <= 0f ||
-            !binThresh.isFinite() || !scoreThresh.isFinite() || !unclipRatio.isFinite()) return emptyList()
-        val ink = Array(h) { row ->
-            val values = probMap[row]
-            BitSet(w).apply {
-                for (x in values.indices) if (values[x] >= binThresh && values[x].isFinite()) set(x)
-            }
-        }
-        val result = mutableListOf<Quad>()
-        val splitIndices = mutableSetOf<Int>()
-        val maxUnclip = (minOf(w, h) * 0.05f).coerceAtLeast(4f)
+        val width = probMap.firstOrNull()?.size ?: return emptyList()
+        if (width == 0 || probMap.any { it.size != width } || scaleX <= 0 || scaleY <= 0 ||
+            !scaleX.isFinite() || !scaleY.isFinite() || !binThresh.isFinite() ||
+            !scoreThresh.isFinite() || !unclipRatio.isFinite()) return emptyList()
 
-        for (y0 in 0 until h) {
-            var next = ink[y0].nextSetBit(0)
-            while (next >= 0) {
-                val seed = next
-                val runs = takeComponent(ink, seed, y0)
-                next = ink[y0].nextSetBit(seed)
-                val area = runs.sumOf { it.right - it.left + 1 }
-                if (area < 16) continue
-                // Interior pixels lie on the segment joining the two ends of their run.
-                val ends = ArrayList<IntPoint>(runs.size * 2)
+        val remaining = Array(probMap.size) { row ->
+            BitSet(width).also { bits -> probMap[row].forEachIndexed { x, value ->
+                if (value.isFinite() && value >= binThresh) bits.set(x)
+            } }
+        }
+        val paddingLimit = maxOf(4f, minOf(width, probMap.size) * .05f)
+        val candidates = ArrayList<Output>()
+        fun eligible(box: Quad) = minOf(box.width, box.height) >= minSide && score(probMap, box) >= scoreThresh
+        for ((y, row) in remaining.withIndex()) {
+            forEachComponent(row, remaining, y) { runs ->
+                val count = runs.sumOf { it.right - it.left + 1 }
+                if (count < 16) return@forEachComponent
+                val endpoints = ArrayList<IntPoint>(runs.size * 2)
                 for (run in runs) {
-                    ends.add(IntPoint(run.left, run.y))
-                    if (run.right > run.left) ends.add(IntPoint(run.right, run.y))
+                    endpoints += IntPoint(run.left, run.y)
+                    if (run.left != run.right) endpoints += IntPoint(run.right, run.y)
                 }
-                val hull = convexHull(ends)
-                if (hull.size < 3) continue
-                val quad = minAreaRect(hull) ?: continue
-                val side = minOf(quad.width, quad.height)
-                if (side < minSide) continue
-                val score = boxScore(probMap, quad)
-                if (score < scoreThresh) continue
-                val partition = if (columnCutValidator != null &&
-                    kotlin.math.abs(quad.p1.y - quad.p0.y) < quad.width * 0.1f
-                ) {
-                    val members = IntArray(area)
-                    var at = 0
-                    for (run in runs) for (x in run.left..run.right) members[at++] = run.y * w + x
+                val parent = fit(endpoints)?.takeIf(::eligible) ?: return@forEachComponent
+                val partition = if (columnCutValidator == null ||
+                    kotlin.math.abs(parent.p0.y - parent.p1.y) >= parent.width * .1f) null else {
+                    val members = IntArray(count)
+                    var n = 0
+                    for (run in runs) for (x in run.left..run.right) members[n++] = run.y * width + x
                     PaddleTextColumnSplitPolicy.split(probMap, members, binThresh, columnCutValidator)
-                } else null
-                val childSupports = partition?.members?.map { pixels ->
-                    minAreaRect(convexHull(pixels.map { IntPoint(it % w, it / w) }))
-                }?.takeIf { children -> children.all { it != null && minOf(it.width, it.height) >= minSide && boxScore(probMap, it) >= scoreThresh } }
-                val supports = childSupports?.filterNotNull() ?: listOf(quad)
-                supports.forEachIndexed { childIndex, support ->
-                    var unclipped = unclip(support, unclipRatio, maxUnclip)
-                    if (supports.size > 1) {
-                        // Splitting changes only the cross-column axis. Keep the parent's longitudinal
-                        // extent: detached punctuation may lie beyond a short child's probability core.
-                        val parentCrop = unclip(quad, unclipRatio, maxUnclip)
-                        val xs = listOf(unclipped.p0.x, unclipped.p1.x, unclipped.p2.x, unclipped.p3.x)
-                        unclipped = Quad(
-                            PointF(xs.min(), parentCrop.p0.y), PointF(xs.max(), parentCrop.p1.y),
-                            PointF(xs.max(), parentCrop.p2.y), PointF(xs.min(), parentCrop.p3.y),
-                        )
-                        val l = partition!!.cuts.getOrNull(childIndex - 1) ?: Float.NEGATIVE_INFINITY
-                        val r = partition.cuts.getOrNull(childIndex) ?: Float.POSITIVE_INFINITY
-                        unclipped = clipHorizontal(unclipped, l, r)
-                        splitIndices += result.size
-                    }
-                    val mapped = Quad(
-                        PointF(unclipped.p0.x * scaleX, unclipped.p0.y * scaleY),
-                        PointF(unclipped.p1.x * scaleX, unclipped.p1.y * scaleY),
-                        PointF(unclipped.p2.x * scaleX, unclipped.p2.y * scaleY),
-                        PointF(unclipped.p3.x * scaleX, unclipped.p3.y * scaleY),
-                        support = if (retainSupport || columnCutValidator != null) Quad(
-                            PointF(support.p0.x * scaleX, support.p0.y * scaleY),
-                            PointF(support.p1.x * scaleX, support.p1.y * scaleY),
-                            PointF(support.p2.x * scaleX, support.p2.y * scaleY),
-                            PointF(support.p3.x * scaleX, support.p3.y * scaleY),
-                        ) else null,
-                    )
-                    result.add(mapped)
+                }
+                val children = partition?.members?.mapNotNull { points ->
+                    fit(points.map { IntPoint(it % width, it / width) })?.takeIf(::eligible)
+                }.orEmpty()
+                val split = children.size > 1 && partition != null && children.size == partition.members.size
+                val parentCrop = padded(parent, unclipRatio, paddingLimit)
+                val shapes = if (split) children else listOf(parent)
+                for ((index, support) in shapes.withIndex()) {
+                    val crop = if (split) {
+                        val grown = padded(support, unclipRatio, paddingLimit)
+                        val minX = minOf(grown.p0.x, grown.p1.x, grown.p2.x, grown.p3.x)
+                        val maxX = maxOf(grown.p0.x, grown.p1.x, grown.p2.x, grown.p3.x)
+                        val cuts = requireNotNull(partition).cuts
+                        val lo = cuts.getOrNull(index - 1) ?: Float.NEGATIVE_INFINITY
+                        val hi = cuts.getOrNull(index) ?: Float.POSITIVE_INFINITY
+                        val left = minX.coerceIn(lo, hi)
+                        val right = maxX.coerceIn(lo, hi)
+                        Quad(PointF(left, parentCrop.p0.y), PointF(right, parentCrop.p1.y),
+                            PointF(right, parentCrop.p2.y), PointF(left, parentCrop.p3.y))
+                    } else parentCrop
+                    val core = if (retainSupport || columnCutValidator != null) support.scale(scaleX, scaleY) else null
+                    candidates += Output(crop.scale(scaleX, scaleY).copy(support = core), split)
                 }
             }
         }
-        // An outer child's padding must not reach an already separate neighbouring column.
-        if (splitIndices.isEmpty()) return result
-        return result.mapIndexed { index, crop ->
-            if (index !in splitIndices) return@mapIndexed crop
-            val core = crop.support!!
-            var leftLimit = Float.NEGATIVE_INFINITY
-            var rightLimit = Float.POSITIVE_INFINITY
-            result.forEach { other ->
-                val adjacent = other.support ?: return@forEach
-                if (other === crop) return@forEach
-                val overlap = minOf(core.p3.y, adjacent.p3.y) - maxOf(core.p0.y, adjacent.p0.y)
-                if (overlap < minOf(core.height, adjacent.height) * 0.4f) return@forEach
-                if (adjacent.p1.x < core.p0.x) leftLimit = maxOf(leftLimit, (adjacent.p1.x + core.p0.x) / 2)
-                if (adjacent.p0.x > core.p1.x) rightLimit = minOf(rightLimit, (adjacent.p0.x + core.p1.x) / 2)
-            }
-            clipHorizontal(crop, leftLimit, rightLimit).copy(support = core)
+        return protectNeighborColumns(candidates)
+    }
+
+    private inline fun forEachComponent(row: BitSet, mask: Array<BitSet>, y: Int, handle: (List<PixelRun>) -> Unit) {
+        var column = row.nextSetBit(0)
+        while (column >= 0) {
+            handle(takeComponent(mask, column, y))
+            column = row.nextSetBit(column)
         }
     }
 
-    private fun clipHorizontal(q: Quad, left: Float, right: Float) = Quad(
-        PointF(q.p0.x.coerceIn(left, right), q.p0.y), PointF(q.p1.x.coerceIn(left, right), q.p1.y),
-        PointF(q.p2.x.coerceIn(left, right), q.p2.y), PointF(q.p3.x.coerceIn(left, right), q.p3.y),
-    )
+    private inline fun Quad.mapPoints(convert: (PointF) -> PointF) =
+        Quad(convert(p0), convert(p1), convert(p2), convert(p3))
 
-    /** Andrew monotone chain 凸包，返回逆时针顺序点集。 */
-    private fun convexHull(pts: List<IntPoint>): List<IntPoint> {
-        if (pts.size <= 2) return pts
-        val sorted = pts.distinct().sortedWith(compareBy({ it.x }, { it.y }))
-        if (sorted.size <= 2) return sorted
-        val hull = mutableListOf<IntPoint>()
-        // 下半
-        for (p in sorted) {
-            while (hull.size >= 2 && cross(hull[hull.size - 2], hull[hull.size - 1], p) <= 0) {
-                hull.removeAt(hull.size - 1)
-            }
-            hull.add(p)
+    private fun Quad.scale(x: Float, y: Float) = mapPoints { PointF(it.x * x, it.y * y) }
+
+    private fun protectNeighborColumns(candidates: List<Output>): List<Quad> {
+        if (candidates.none { it.split }) return candidates.map { it.quad }
+        val cores = candidates.mapNotNull { it.quad.support }
+        val leftNeighbors = cores.sortedByDescending { it.p1.x }
+        val rightNeighbors = cores.sortedBy { it.p0.x }
+        return candidates.map { (crop, split) ->
+            if (!split) return@map crop
+            val core = checkNotNull(crop.support)
+            fun touchesVertically(other: Quad) = minOf(core.p3.y, other.p3.y) - maxOf(core.p0.y, other.p0.y) >=
+                .4f * minOf(core.height, other.height)
+            val left = leftNeighbors.firstOrNull { it.p1.x < core.p0.x && touchesVertically(it) }
+            val right = rightNeighbors.firstOrNull { it.p0.x > core.p1.x && touchesVertically(it) }
+            val minX = left?.let { (it.p1.x + core.p0.x) * .5f } ?: Float.NEGATIVE_INFINITY
+            val maxX = right?.let { (it.p0.x + core.p1.x) * .5f } ?: Float.POSITIVE_INFINITY
+            crop.mapPoints { PointF(it.x.coerceIn(minX, maxX), it.y) }.copy(support = core)
         }
-        val lower = hull.size + 1
-        // 上半
-        for (i in sorted.size - 2 downTo 0) {
-            val p = sorted[i]
-            while (hull.size >= lower && cross(hull[hull.size - 2], hull[hull.size - 1], p) <= 0) {
-                hull.removeAt(hull.size - 1)
-            }
-            hull.add(p)
-        }
-        hull.removeAt(hull.size - 1)
-        return hull
     }
 
-    private fun cross(o: IntPoint, a: IntPoint, b: IntPoint): Long =
-        (a.x - o.x).toLong() * (b.y - o.y) - (a.y - o.y).toLong() * (b.x - o.x)
+    /** For each occupied X only the top and bottom samples can lie on the hull. */
+    private fun outline(points: List<IntPoint>): List<IntPoint> {
+        if (points.size < 3) return emptyList()
+        val first = points.minOf { it.x }
+        val last = points.maxOf { it.x }
+        if (first == last) return emptyList()
+        val top = IntArray(last - first + 1) { Int.MAX_VALUE }
+        val bottom = IntArray(top.size) { Int.MIN_VALUE }
+        for ((x, y) in points) {
+            val index = x - first
+            if (y < top[index]) top[index] = y
+            if (y > bottom[index]) bottom[index] = y
+        }
+        fun chain(samples: IntArray, indices: IntProgression, missing: Int): MutableList<IntPoint> {
+            val result = ArrayList<IntPoint>()
+            for (i in indices) {
+                if (samples[i] == missing) continue
+                val point = IntPoint(i + first, samples[i])
+                while (result.size >= 2) {
+                    val a = result[result.lastIndex - 1]
+                    val b = result.last()
+                    val turn = (b.x - a.x).toLong() * (point.y - b.y) -
+                        (b.y - a.y).toLong() * (point.x - b.x)
+                    if (turn > 0) break
+                    result.removeAt(result.lastIndex)
+                }
+                result += point
+            }
+            return result
+        }
+        val upper = chain(top, top.indices, Int.MAX_VALUE)
+        val lower = chain(bottom, bottom.indices.reversed(), Int.MIN_VALUE)
+        if (upper.last() == lower.first()) lower.removeAt(0)
+        if (lower.isNotEmpty() && lower.last() == upper.first()) lower.removeAt(lower.lastIndex)
+        upper.addAll(lower)
+        return upper
+    }
 
-    /**
-     * Rotating calipers 找最小面积外接矩形。
-     * 思路：最小外接矩形必有一边与凸包某条边重合，枚举凸包每条边，按该方向投影所有点找
-     * axis-aligned bbox，取面积最小的。
-     */
-    private fun minAreaRect(hull: List<IntPoint>): Quad? {
+    /** Each supporting vertex advances around the convex polygon at most once per complete rotation. */
+    private fun fit(points: List<IntPoint>): Quad? {
+        val hull = outline(points)
         if (hull.size < 3) return null
-        var bestArea = Double.MAX_VALUE
-        var bestQuad: Quad? = null
-        val n = hull.size
-        for (i in 0 until n) {
-            val a = hull[i]
-            val b = hull[(i + 1) % n]
+        val supports = IntArray(4) { -1 }
+        fun extent(slot: Int, axisX: Double, axisY: Double): Double {
+            fun projection(i: Int) = hull[i].x * axisX + hull[i].y * axisY
+            var i = supports[slot]
+            if (i < 0) {
+                i = hull.indices.maxBy { projection(it) }
+            } else {
+                var n = 0
+                while (++n < hull.size) {
+                    val next = (i + 1) % hull.size
+                    if (projection(next) < projection(i)) break
+                    i = next
+                }
+            }
+            supports[slot] = i
+            return projection(i)
+        }
+        var area = Double.POSITIVE_INFINITY
+        var winner: Quad? = null
+        for ((i, a) in hull.withIndex()) {
+            val b = hull[(i + 1) % hull.size]
             val dx = (b.x - a.x).toDouble()
             val dy = (b.y - a.y).toDouble()
-            val len = sqrt(dx * dx + dy * dy)
-            if (len < 1e-6) continue
-            val ux = dx / len; val uy = dy / len      // 沿边方向单位向量
-            val vx = -uy; val vy = ux                 // 垂直方向单位向量（逆时针 90 度）
-            var minU = Double.MAX_VALUE; var maxU = -Double.MAX_VALUE
-            var minV = Double.MAX_VALUE; var maxV = -Double.MAX_VALUE
-            for (p in hull) {
-                val px = p.x.toDouble(); val py = p.y.toDouble()
-                val u = px * ux + py * uy
-                val v = px * vx + py * vy
-                if (u < minU) minU = u
-                if (u > maxU) maxU = u
-                if (v < minV) minV = v
-                if (v > maxV) maxV = v
-            }
-            val w = maxU - minU; val h = maxV - minV
-            val area = w * h
-            if (area < bestArea && w > 1 && h > 1) {
-                bestArea = area
-                fun toXY(u: Double, v: Double) = PointF(
-                    (u * ux + v * vx).toFloat(),
-                    (u * uy + v * vy).toFloat()
-                )
-                val c00 = toXY(minU, minV)
-                val c10 = toXY(maxU, minV)
-                val c11 = toXY(maxU, maxV)
-                val c01 = toXY(minU, maxV)
-                // 按 left-top / right-top / right-bottom / left-bottom 排序，规则同 PaddleOCR 官方
-                bestQuad = sortCornersLikePaddle(c00, c10, c11, c01)
+            val length = sqrt(dx * dx + dy * dy)
+            val ux = dx / length
+            val uy = dy / length
+            val u0 = -extent(0, -ux, -uy)
+            val u1 = extent(1, ux, uy)
+            val v0 = -extent(2, uy, -ux)
+            val v1 = extent(3, -uy, ux)
+            val footprint = (u1 - u0) * (v1 - v0)
+            if (u1 - u0 <= 1 || v1 - v0 <= 1 || footprint >= area) continue
+            area = footprint
+            fun xy(u: Double, v: Double) = PointF((ux * u - uy * v).toFloat(), (uy * u + ux * v).toFloat())
+            val corners = arrayOf(xy(u0,v0), xy(u1,v0), xy(u1,v1), xy(u0,v1))
+            corners.sortBy { it.x }
+            val (l0, l1, r0, r1) = corners
+            val leftTop = if (l0.y <= l1.y) l0 else l1
+            val rightTop = if (r0.y <= r1.y) r0 else r1
+            winner = Quad(leftTop, rightTop, if (rightTop === r0) r1 else r0, if (leftTop === l0) l1 else l0)
+        }
+        return winner
+    }
+
+    /** One left and one right crossing per scanline of a convex rectangle (pixel-centre convention). */
+    private fun score(image: Array<FloatArray>, box: Quad): Float {
+        val corners = arrayOf(box.p0, box.p1, box.p2, box.p3)
+        val firstRow = maxOf(0, kotlin.math.ceil(corners.minOf { it.y }.toDouble() - .5).toInt())
+        val endRow = minOf(image.size, kotlin.math.ceil(corners.maxOf { it.y }.toDouble() - .5).toInt())
+        if (firstRow >= endRow) return 0f
+        val left = FloatArray(endRow - firstRow) { Float.POSITIVE_INFINITY }
+        val right = FloatArray(left.size) { Float.NEGATIVE_INFINITY }
+        for (i in corners.indices) {
+            val a = corners[i]
+            val b = corners[(i + corners.lastIndex) % corners.size]
+            val from = maxOf(firstRow, kotlin.math.ceil(minOf(a.y, b.y).toDouble() - .5).toInt())
+            val to = minOf(endRow, kotlin.math.ceil(maxOf(a.y, b.y).toDouble() - .5).toInt())
+            for (row in from until to) {
+                val x = (b.x - a.x) * (row + .5f - a.y) / (b.y - a.y) + a.x
+                val k = row - firstRow
+                if (x < left[k]) left[k] = x
+                if (x > right[k]) right[k] = x
             }
         }
-        return bestQuad
-    }
-
-    /**
-     * PaddleOCR 官方的 4 角排序方法：先按 x 升序排，取前 2 为左、后 2 为右；
-     * 左中按 y 升序得到 LT/LB，右中按 y 升序得到 RT/RB。最终顺序：LT, RT, RB, LB。
-     */
-    private fun sortCornersLikePaddle(a: PointF, b: PointF, c: PointF, d: PointF): Quad {
-        val sorted = listOf(a, b, c, d).sortedBy { it.x }
-        val leftPair = sorted.take(2).sortedBy { it.y }
-        val rightPair = sorted.drop(2).sortedBy { it.y }
-        return Quad(leftPair[0], rightPair[0], rightPair[1], leftPair[1])
-    }
-
-    /** prob_map 内 quad 多边形内的像素平均概率（用扫描线快速做）。 */
-    private fun boxScore(probMap: Array<FloatArray>, quad: Quad): Float {
-        val bounds = quad.axisAlignedBounds()
-        val h = probMap.size; val w = probMap[0].size
-        val x0 = bounds[0].coerceAtLeast(0)
-        val y0 = bounds[1].coerceAtLeast(0)
-        val x1 = bounds[2].coerceAtMost(w - 1)
-        val y1 = bounds[3].coerceAtMost(h - 1)
-        if (x1 <= x0 || y1 <= y0) return 0f
-        var sum = 0.0
+        var total = 0.0
         var count = 0
-        val poly = listOf(quad.p0, quad.p1, quad.p2, quad.p3)
-        for (y in y0..y1) {
-            val sampleY = y + 0.5f
-            var left = Float.POSITIVE_INFINITY
-            var right = Float.NEGATIVE_INFINITY
-            var previous = poly.last()
-            for (current in poly) {
-                if ((current.y > sampleY) != (previous.y > sampleY)) {
-                    val x = (previous.x - current.x) * (sampleY - current.y) /
-                        (previous.y - current.y + 1e-9f) + current.x
-                    left = minOf(left, x)
-                    right = maxOf(right, x)
-                }
-                previous = current
+        for (k in left.indices) {
+            val row = image[firstRow + k]
+            val from = maxOf(0, kotlin.math.ceil(left[k].toDouble() - .5).toInt())
+            val end = minOf(row.size, kotlin.math.ceil(right[k].toDouble() - .5).toInt())
+            if (end <= from) continue
+            count += end - from
+            for (x in from until end) {
+                val pixel = row[x]
+                if (pixel.isFinite()) total += pixel
             }
-            if (left >= right) continue
-            // Pixel centers inside the convex quad occupy [left, right), as in the ray-crossing test.
-            val start = maxOf(x0, kotlin.math.ceil(left.toDouble() - 0.5).toInt())
-            val end = minOf(x1 + 1, kotlin.math.ceil(right.toDouble() - 0.5).toInt())
-            for (x in start until end) sum += probMap[y][x]
-            count += (end - start).coerceAtLeast(0)
         }
-        return if (count == 0) 0f else (sum / count).toFloat()
+        return if (count == 0) 0f else (total / count).toFloat()
     }
 
-    /**
-     * 旋转矩形向外扩展：dist = area * ratio / perim（pyclipper 默认行为对矩形等价）。
-     * 实现：沿矩形 u (=p0p1) / v (=p0p3) 方向各扩展 dist。
-     */
-    private fun unclip(quad: Quad, ratio: Float, maxDistance: Float): Quad {
-        val w = quad.width
-        val h = quad.height
-        if (w <= 1f || h <= 1f) return quad
-        val area = w * h
-        val perim = 2 * (w + h)
-        var dist = (area * ratio / perim)
-        if (dist > maxDistance) dist = maxDistance
-        // u 方向（沿 p0->p1）
-        val ux = (quad.p1.x - quad.p0.x) / w
-        val uy = (quad.p1.y - quad.p0.y) / w
-        // v 方向（沿 p0->p3）
-        val vx = (quad.p3.x - quad.p0.x) / h
-        val vy = (quad.p3.y - quad.p0.y) / h
-        fun shift(p: PointF, du: Float, dv: Float) = PointF(
-            p.x + du * ux + dv * vx,
-            p.y + du * uy + dv * vy
-        )
-        return Quad(
-            shift(quad.p0, -dist, -dist),
-            shift(quad.p1, dist, -dist),
-            shift(quad.p2, dist, dist),
-            shift(quad.p3, -dist, dist)
-        )
+    private fun padded(box: Quad, ratio: Float, limit: Float): Quad {
+        val u = box.width
+        val v = box.height
+        if (minOf(u, v) <= 1f) return box
+        val pad = minOf(limit, u * v * ratio / (2f * (u + v)))
+        val ax = (box.p1.x - box.p0.x) / u
+        val ay = (box.p1.y - box.p0.y) / u
+        val bx = (box.p3.x - box.p0.x) / v
+        val by = (box.p3.y - box.p0.y) / v
+        fun corner(p: PointF, along: Float, across: Float) =
+            PointF(p.x + along * ax + across * bx, p.y + along * ay + across * by)
+        return Quad(corner(box.p0, -pad, -pad), corner(box.p1, pad, -pad),
+            corner(box.p2, pad, pad), corner(box.p3, -pad, pad))
     }
-
 }

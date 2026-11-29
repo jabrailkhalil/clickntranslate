@@ -90,7 +90,7 @@ class GalleryTranslationExportContractTest {
             ),
             Case(
                 "metadata is written before copying through the system provider",
-                exporter.indexOf("encodedFile = encodeTranslatedPng(rendered, stagingDirectory)") <
+                exporter.indexOf("encode(painted, file)") >= 0 && exporter.indexOf("encode(painted, file)") <
                     exporter.indexOf("exportReceipts.exportFile(") &&
                     receipts.contains("store.payload(bound).inputStream().use") &&
                     receipts.contains("exportContext.ensureActive()") &&
@@ -128,7 +128,7 @@ class GalleryTranslationExportContractTest {
             Case(
                 "images are rendered sequentially and recycled",
                 exporter.contains("items.forEachIndexed") &&
-                    exporter.contains("rendered") &&
+                    exporter.contains("painted !== source") &&
                     exporter.contains(".recycle()"),
             ),
             Case(

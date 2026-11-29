@@ -23,16 +23,40 @@ class CaptureQuickSettingsPolicyTest {
             assertFalse(source.contains("EXTRA_USE_SHIZUKU"))
             assertFalse(source.contains("createScreenCaptureIntent"))
         }
-        for (marker in listOf("unlockAndRun(startAction)", "if (!CaptureServiceState.running.value)",
+        for (marker in listOf("unlockAndRun(startAction)", "pending.next({ CaptureServiceState.running.value }",
             "PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE",
             "Build.VERSION_CODES.UPSIDE_DOWN_CAKE", "startActivityAndCollapse(pendingIntent)",
             "CaptureService.stopIntent(this)")) assertTrue(marker, tile.contains(marker))
         assertFalse(tile.contains("shizukuCapabilities.availability"))
     }
 
+    @Test fun unlockCallbacksOnlyStartTheLatestPendingActionAndNeverToggleAnExistingSession() {
+        val pending = PendingTileStart()
+        var running = false
+        var starts = 0
+        fun click() = pending.next({ running }) { starts++ }
+        val old = click()
+        val latest = click()
+        old.run()
+        assertEquals(0, starts)
+        latest.run()
+        latest.run()
+        assertEquals(1, starts)
+        val another = click()
+        running = true
+        another.run()
+        running = false
+        another.run()
+        assertEquals(1, starts)
+        val beforeDestroy = click()
+        pending.clear()
+        beforeDestroy.run()
+        assertEquals(1, starts)
+    }
+
     @Test fun tileLaunch_keepsLegacyCallOnlyInPre34Branch() {
         val tile = File("src/main/java/dev/clickn/translate/service/CaptureQuickSettingsTileService.kt").readText()
-        val launch = tile.substringAfter("private fun launchActivity(").substringBefore("private fun updateTileState")
+        val launch = tile.substringAfter("private fun openConsent(").substringBefore("private fun updateTileState")
         assertTrue(launch.contains("if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)"))
         val modern = launch.substringBefore("} else {")
         val legacy = launch.substringAfter("} else {")
@@ -55,8 +79,8 @@ class CaptureQuickSettingsPolicyTest {
         data class Case(val stage: CaptureStartStage, val expected: String, val opensHome: Boolean)
         val cases = listOf(
             Case(CaptureStartStage.WAITING, "Unit", false),
-            Case(CaptureStartStage.PROJECTION, "launcher.launch(intent)", false),
-            Case(CaptureStartStage.OVERLAY_PERMISSION, "openOverlayPermissionSettings(this@CaptureStartRequestActivity)", false),
+            Case(CaptureStartStage.PROJECTION, "projection.launch(picker)", false),
+            Case(CaptureStartStage.OVERLAY_PERMISSION, "overlay.launch(guide)", false),
             Case(CaptureStartStage.SETUP, "finishRequest()", true),
             Case(CaptureStartStage.FINISHED, "finishRequest()", false),
         )

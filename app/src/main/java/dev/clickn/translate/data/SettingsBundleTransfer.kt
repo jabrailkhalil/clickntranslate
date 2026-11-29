@@ -1,29 +1,21 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
+import dev.clickn.translate.glossary.GlossaryTermEntity
+import dev.clickn.translate.glossary.normalizeGlossaryTerm
 import dev.clickn.translate.util.readChunk
-
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PushbackInputStream
-import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
-import dev.clickn.translate.glossary.GlossaryTermEntity
-import dev.clickn.translate.glossary.normalizeGlossaryTerm
-import dev.clickn.translate.util.decodeStrictUtf8
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
 
+@Serializable
 data class SettingsBundleFont(
     val fileName: String,
     val displayName: String,
@@ -64,445 +56,235 @@ data class SettingsBundleImportResult(
     val skippedSettingFieldCount: Int = 0,
 )
 
-/** Cross-device settings package. Authentication credentials are deliberately excluded. */
 object SettingsBundleTransfer {
-    const val DEFAULT_FILE_NAME: String = "clickntranslate-settings.zip"
-    const val MIME_TYPE: String = "application/zip"
-    const val MAX_FONT_COUNT: Int = 32
-    const val MAX_TOTAL_FONT_BYTES: Long = 200L * 1024L * 1024L
-    const val MAX_GLOSSARY_TERM_COUNT: Int = 5_000
+    const val DEFAULT_FILE_NAME = "clickntranslate-settings.zip"
+    const val MIME_TYPE = "application/zip"
+    const val MAX_FONT_COUNT = 32
+    const val MAX_TOTAL_FONT_BYTES = 200L * 1024 * 1024
+    const val MAX_GLOSSARY_TERM_COUNT = 5000
+    private const val manifestName = "manifest.json"
+    private const val manifestLimit = 2 * 1024 * 1024
+    private const val formatId = "clickntranslate.settings"
+    private const val supportedVersion = 3
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
-    private const val FORMAT = "clickntranslate.settings"
-    private const val VERSION = 3
-    private const val MIN_SUPPORTED_VERSION = 1
-    private const val MANIFEST_ENTRY = "manifest.json"
-    private const val FONT_ENTRY_PREFIX = "fonts/"
-    private const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        explicitNulls = false
-        encodeDefaults = true
-    }
-
-    fun portableSettings(settings: Settings): Settings {
-        val output = resolveTranslationOutputSettings(
-            settings.translationOutputFollowRecognition,
-            settings.translationOutputLayout,
-            settings.translationOutputDirection,
-        )
-        val fonts = OverlayFontPolicy.upsertImportedFont(
-            settings.overlayFonts,
-            settings.overlayFontFileName,
-            settings.overlayFontDisplayName,
-        )
-        val presets = TranslationPresetTransfer.planImport(
-            existing = emptyList(),
-            imported = settings.translationPresets.map(::portablePreset),
-        ).importedPresets
-        val activeId = settings.activeTranslationPresetId.takeIf { id ->
-            presets.any { it.id == id }
-        }.orEmpty()
-        val normalized = settings.copy(
-            translationOutputFollowRecognition = output.followRecognition,
-            translationOutputLayout = output.layout,
-            translationOutputDirection = output.direction,
-            overlayFonts = fonts,
-            translationPresets = presets,
-            activeTranslationPresetId = activeId,
-        )
-        return SettingsFieldPolicy.decodePortable(
-            SettingsFieldPolicy.encodePortable(normalized),
-        ).settings
-    }
-
-    fun write(
-        output: OutputStream,
-        settings: Settings,
-        glossaryTerms: List<GlossaryTermEntity> = emptyList(),
-        uiPreferences: PortableUiPreferences? = null,
-        resolveFontFile: (String) -> File?,
-    ): SettingsBundleExportResult = write(output, settings, glossaryTerms, uiPreferences, resolveFontFile, checkpoint = {})
-
-    internal fun write(
-        output: OutputStream,
-        settings: Settings,
-        glossaryTerms: List<GlossaryTermEntity>,
-        uiPreferences: PortableUiPreferences? = null,
-        resolveFontFile: (String) -> File?,
-        checkpoint: () -> Unit,
-    ): SettingsBundleExportResult {
-        checkpoint()
-        uiPreferences?.validate()
-        val portable = portableSettings(settings)
-        val portableGlossary = portableGlossaryTerms(glossaryTerms)
-        require(portable.overlayFonts.size <= MAX_FONT_COUNT) {
-            "Settings export exceeds the $MAX_FONT_COUNT font limit."
-        }
-        val fontSources = portable.overlayFonts.map { font ->
-            val file = requireNotNull(resolveFontFile(font.fileName)?.takeIf(File::isFile)) {
-                "Font file is missing: ${font.displayName.ifBlank { font.fileName }}"
-            }
-            require(file.length() in 1..OverlayFontPolicy.MAX_FONT_BYTES) {
-                "Font file has an invalid size: ${font.displayName.ifBlank { font.fileName }}"
-            }
-            font to file
-        }
-        require(fontSources.sumOf { it.second.length() } <= MAX_TOTAL_FONT_BYTES) {
-            "Settings export fonts exceed ${MAX_TOTAL_FONT_BYTES / 1024 / 1024} MiB."
-        }
-        val manifest = SettingsBundleManifest(
-            format = FORMAT,
-            version = VERSION,
-            minimumReaderVersion = VERSION,
-            settings = json.encodeToJsonElement(
-                SettingsExportV2(SettingsFieldPolicy.encodePortable(portable)),
-            ).jsonObject,
-            fonts = fontSources.map { (font, file) ->
-                SettingsBundleFontManifest(
-                    fileName = font.fileName,
-                    displayName = font.displayName,
-                    byteCount = file.length(),
-                )
-            },
-            glossaryTerms = portableGlossary,
-            uiPreferences = uiPreferences,
-        )
-        val manifestBytes = json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
-        require(manifestBytes.size <= MAX_MANIFEST_BYTES) { "Settings package manifest is too large." }
-
-        ZipOutputStream(output.buffered()).use { zip ->
-            checkpoint()
-            zip.putNextEntry(stableEntry(MANIFEST_ENTRY))
-            zip.write(manifestBytes)
-            zip.closeEntry()
-            fontSources.forEachIndexed { index, (font, file) ->
-                checkpoint()
-                zip.putNextEntry(stableEntry(FONT_ENTRY_PREFIX + font.fileName))
-                file.inputStream().buffered().use { input ->
-                    val buffer = ByteArray(8 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        checkpoint()
-                        val count = input.read(buffer)
-                        checkpoint()
-                        if (count < 0) break
-                        copied += count
-                        require(copied <= manifest.fonts[index].byteCount) {
-                            "Font file changed during settings export."
-                        }
-                        zip.write(buffer, 0, count)
-                    }
-                    require(copied == manifest.fonts[index].byteCount) {
-                        "Font file changed during settings export."
-                    }
-                }
-                zip.closeEntry()
-            }
-        }
-        checkpoint()
-        return SettingsBundleExportResult(
-            presetCount = portable.translationPresets.size,
-            fontCount = fontSources.size,
-            glossaryTermCount = portableGlossary.size,
-        )
-    }
-
-    fun readPreview(input: InputStream): SettingsBundlePreview =
-        readInternal(input, consumeFonts = false) { _, _ -> }
-
-    fun read(
-        input: InputStream,
-        onFont: (SettingsBundleFont, InputStream) -> Unit,
-    ): SettingsBundlePreview = readInternal(input, consumeFonts = true, onFont = onFont)
-
-    internal fun read(
-        input: InputStream,
-        checkpoint: () -> Unit,
-        onFont: (SettingsBundleFont, InputStream) -> Unit,
-    ): SettingsBundlePreview = readInternal(
-        CheckpointInputStream(input, checkpoint), consumeFonts = true, onFont = onFont,
+    // These fields are the cross-version ZIP wire format. V1 stored the settings directly.
+    @Serializable private data class Header(
+        val format: String,
+        val version: Int,
+        val minimumReaderVersion: Int = 1,
+        val settings: JsonObject,
+        val fonts: List<SettingsBundleFont>,
+        val glossaryTerms: List<GlossaryTermEntity> = emptyList(),
+        val uiPreferences: PortableUiPreferences? = null,
     )
 
-    fun mergeImportedSettings(
-        current: Settings,
-        imported: Settings,
-        availableFonts: List<OverlayFontEntry>,
-        fields: Set<String>? = null,
-    ): SettingsBundleMergeResult {
-        val portable = portableSettings(imported)
-        val presetResult = TranslationPresetTransfer.mergeImportedPresets(
-            existing = current.translationPresets,
-            imported = portable.translationPresets,
-        )
-        val normalizedAvailable = OverlayFontPolicy.normalizeImportedFonts(availableFonts)
-        val availableByName = normalizedAvailable.associateBy { it.fileName }
-        val mergedFonts = OverlayFontPolicy.normalizeImportedFonts(
-            current.overlayFonts + portable.overlayFonts.mapNotNull { availableByName[it.fileName] },
-        )
-        val selectedFont = availableByName[portable.overlayFontFileName]
-        val selectsActivePreset = fields == null || "activeTranslationPresetId" in fields
-        val importedActiveName = portable.translationPresets
-            .firstOrNull { selectsActivePreset && it.id == portable.activeTranslationPresetId }
-            ?.name
-        val activeId = importedActiveName?.let { name ->
-            presetResult.presets.firstOrNull {
-                it.name.trim().lowercase(Locale.ROOT) == name.trim().lowercase(Locale.ROOT)
-            }?.id
-        } ?: current.activeTranslationPresetId.takeIf { currentId ->
-            TranslationPresetCatalog.find(presetResult.presets, currentId) != null
-        }.orEmpty()
+    private fun publicFields(settings: Settings): Settings =
+        SettingsFieldPolicy.decodePortable(SettingsFieldPolicy.encodePortable(settings)).settings
 
-        val selectsFont = fields == null || "overlayFontFileName" in fields
-        val merged = SettingsFieldPolicy.applyPortable(
-            current, portable, fields ?: SettingsFieldPolicy.portableFieldNames,
-        ).copy(
-            overlayFontFileName = if (selectsFont) selectedFont?.fileName.orEmpty() else current.overlayFontFileName,
-            overlayFontDisplayName = if (selectsFont) selectedFont?.displayName.orEmpty() else current.overlayFontDisplayName,
-            overlayFonts = mergedFonts,
-            translationPresets = presetResult.presets,
-            activeTranslationPresetId = activeId,
-        )
-        return SettingsBundleMergeResult(merged, presetResult)
-    }
-
-    private fun readInternal(
-        input: InputStream,
-        consumeFonts: Boolean,
-        onFont: (SettingsBundleFont, InputStream) -> Unit,
-    ): SettingsBundlePreview {
-        val source = PushbackInputStream(input.buffered(), 4)
-        val header = ByteArray(4)
-        var read = 0
-        while (read < header.size) {
-            val count = source.read(header, read, header.size - read)
-            if (count < 0) break
-            if (count == 0) {
-                val byte = source.read()
-                if (byte < 0) break
-                header[read++] = byte.toByte()
-            } else read += count
+    fun portableSettings(settings: Settings): Settings {
+        val base = Settings()
+        val shareableProfiles = settings.translationPresets.map { profile ->
+            TranslationPresetCatalog.fromSettings(profile.id, profile.name, profile.shortName,
+                publicFields(profile.applyTo(base)))
         }
-        if (read > 0) source.unread(header, 0, read)
-        val isZip = read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
-        if (!isZip) {
-            val encoded = TranslationPresetTransfer.readUtf8Limited(source)
-            val presets = TranslationPresetTransfer.decodeEncrypted(encoded)
-            return SettingsBundlePreview(
-                settings = null,
-                presets = presets,
-                fonts = emptyList(),
-                glossaryTerms = emptyList(),
-                legacyPresetOnly = true,
-                formatVersion = 0,
-            )
-        }
-
-        ZipInputStream(source).use { zip ->
-            val first = zip.nextEntry ?: error("Settings package is empty.")
-            require(!first.isDirectory && first.name == MANIFEST_ENTRY) {
-                "Settings package manifest must be the first entry."
-            }
-            val manifestText = readEntryUtf8Limited(zip, MAX_MANIFEST_BYTES)
-            zip.closeEntry()
-            val manifest = runCatching {
-                json.decodeFromString<SettingsBundleManifest>(manifestText)
-            }.getOrElse { throw IllegalArgumentException("Invalid settings package manifest.", it) }
-            validateManifest(manifest)
-            val decodedSettings = decodeManifestSettings(manifest)
-            val fonts = manifest.fonts.map {
-                SettingsBundleFont(it.fileName, it.displayName, it.byteCount)
-            }
-            val preview = SettingsBundlePreview(
-                settings = decodedSettings.settings,
-                presets = decodedSettings.settings.translationPresets,
-                fonts = fonts,
-                glossaryTerms = portableGlossaryTerms(manifest.glossaryTerms),
-                legacyPresetOnly = false,
-                formatVersion = manifest.version,
-                skippedSettingFields = decodedSettings.skippedFields,
-                protectedLocalFieldCount = SettingsFieldPolicy.protectedFieldNames.size,
-                appliedSettingFields = decodedSettings.appliedFields,
-                uiPreferences = manifest.uiPreferences,
-            )
-            if (!consumeFonts) return preview
-
-            val expected = fonts.associateBy { FONT_ENTRY_PREFIX + it.fileName }
-            val consumed = mutableSetOf<String>()
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) {
-                    zip.closeEntry()
-                    continue
-                }
-                val descriptor = requireNotNull(expected[entry.name]) {
-                    "Unexpected settings package entry: ${entry.name}"
-                }
-                require(consumed.add(entry.name)) { "Duplicate font entry: ${entry.name}" }
-                val limited = LimitedEntryInputStream(zip, descriptor.byteCount)
-                onFont(descriptor, limited)
-                limited.drain()
-                require(limited.byteCount == descriptor.byteCount) {
-                    "Font entry size does not match manifest: ${descriptor.displayName}"
-                }
-                zip.closeEntry()
-            }
-            require(consumed == expected.keys) { "Settings package is missing one or more font files." }
-            return preview
-        }
-    }
-
-    private fun validateManifest(manifest: SettingsBundleManifest) {
-        require(manifest.format == FORMAT) { "Unsupported settings package format." }
-        require(manifest.version in MIN_SUPPORTED_VERSION..VERSION) {
-            "Unsupported settings package version: ${manifest.version}."
-        }
-        require(manifest.minimumReaderVersion <= VERSION) {
-            "Settings package requires reader version ${manifest.minimumReaderVersion}."
-        }
-        require(manifest.version >= 3 || manifest.uiPreferences == null) {
-            "Interface preferences require a V3 settings package."
-        }
-        manifest.uiPreferences?.validate()
-        require(manifest.fonts.size <= MAX_FONT_COUNT) { "Settings package has too many fonts." }
-        require(manifest.fonts.map { it.fileName }.distinct().size == manifest.fonts.size) {
-            "Settings package contains duplicate fonts."
-        }
-        manifest.fonts.forEach { font ->
-            require(OverlayFontPolicy.normalizeStoredFileName(font.fileName) == font.fileName) {
-                "Settings package contains an invalid font name."
-            }
-            require(font.byteCount in 1..OverlayFontPolicy.MAX_FONT_BYTES) {
-                "Settings package contains an invalid font size."
-            }
-        }
-        require(manifest.fonts.sumOf { it.byteCount } <= MAX_TOTAL_FONT_BYTES) {
-            "Settings package fonts are too large."
-        }
-        require(manifest.glossaryTerms.size <= MAX_GLOSSARY_TERM_COUNT) {
-            "Settings package has too many glossary terms."
-        }
-        portableGlossaryTerms(manifest.glossaryTerms)
-    }
-
-    private fun decodeManifestSettings(manifest: SettingsBundleManifest): SettingsFieldDecodeResult {
-        val values = when (manifest.version) {
-            1 -> manifest.settings
-            2, 3 -> runCatching {
-                json.decodeFromJsonElement<SettingsExportV2>(manifest.settings).values
-            }.getOrElse { throw IllegalArgumentException("Invalid V2 settings payload.", it) }
-            else -> error("Unsupported settings package version: ${manifest.version}")
-        }
-        return SettingsFieldPolicy.decodePortable(values)
+        val profiles = TranslationPresetTransfer.planImport(emptyList(), shareableProfiles).importedPresets
+        val layout = resolveTranslationOutputSettings(settings.translationOutputFollowRecognition,
+            settings.translationOutputLayout, settings.translationOutputDirection)
+        return publicFields(settings.copy(
+            overlayFonts = OverlayFontPolicy.upsertImportedFont(settings.overlayFonts,
+                settings.overlayFontFileName, settings.overlayFontDisplayName),
+            translationPresets = profiles,
+            activeTranslationPresetId = profiles.find { it.id == settings.activeTranslationPresetId }?.id.orEmpty(),
+            translationOutputDirection = layout.direction,
+            translationOutputLayout = layout.layout,
+            translationOutputFollowRecognition = layout.followRecognition,
+        ))
     }
 
     fun portableGlossaryTerms(terms: List<GlossaryTermEntity>): List<GlossaryTermEntity> {
-        require(terms.size <= MAX_GLOSSARY_TERM_COUNT) {
-            "Settings package has too many glossary terms."
-        }
-        return terms.map { term ->
-            require(term.sourceTerm.length in 1..200) { "Glossary source term has an invalid length." }
-            require(term.targetTerm.length in 1..500) { "Glossary target term has an invalid length." }
-            require(term.scopePackage.length <= 255 && term.appLabel.length <= 200) {
-                "Glossary application scope is invalid."
-            }
-            term.copy(
-                id = 0,
-                scopePackage = term.scopePackage.trim(),
-                appLabel = term.appLabel.trim(),
-                sourceLang = term.sourceLang.trim(),
-                targetLang = term.targetLang.trim(),
-                sourceTerm = term.sourceTerm.trim(),
-                normalizedSourceTerm = normalizeGlossaryTerm(term.sourceTerm, term.caseSensitive),
-                targetTerm = term.targetTerm.trim(),
-            )
+        require(terms.size <= MAX_GLOSSARY_TERM_COUNT) { "Settings package has too many glossary terms." }
+        return terms.map { row ->
+            val source = row.sourceTerm.trim()
+            val target = row.targetTerm.trim()
+            require(source.isNotEmpty() && row.sourceTerm.length <= 200) { "Glossary source term has an invalid length." }
+            require(target.isNotEmpty() && row.targetTerm.length <= 500) { "Glossary target term has an invalid length." }
+            require(row.scopePackage.length <= 255 && row.appLabel.length <= 200) { "Glossary application scope is invalid." }
+            row.copy(id = 0, sourceTerm = source, targetTerm = target,
+                normalizedSourceTerm = normalizeGlossaryTerm(source, row.caseSensitive),
+                sourceLang = row.sourceLang.trim(), targetLang = row.targetLang.trim(),
+                scopePackage = row.scopePackage.trim(), appLabel = row.appLabel.trim())
         }
     }
 
-    private fun portablePreset(preset: TranslationPreset): TranslationPreset {
-        // Apply the same allowlist recursively: newly added private connections
-        // must not leak through a preset nested inside an otherwise portable bundle.
-        val portable = SettingsFieldPolicy.decodePortable(
-            SettingsFieldPolicy.encodePortable(preset.applyTo(Settings())),
-        ).settings
-        return TranslationPresetCatalog.fromSettings(
-            id = preset.id,
-            name = preset.name,
-            shortName = preset.shortName,
-            settings = portable,
+    fun mergeImportedSettings(
+        current: Settings, imported: Settings, availableFonts: List<OverlayFontEntry>, fields: Set<String>? = null,
+    ): SettingsBundleMergeResult {
+        val chosen = fields ?: SettingsFieldPolicy.portableFieldNames
+        val source = portableSettings(imported)
+        val profiles = TranslationPresetTransfer.mergeImportedPresets(current.translationPresets, source.translationPresets)
+        val selected = source.translationPresets.find { it.id == source.activeTranslationPresetId }
+        val linked = if (selected != null && "activeTranslationPresetId" in chosen) {
+            val key = selected.name.trim().lowercase(java.util.Locale.ROOT)
+            profiles.presets.find { it.name.trim().lowercase(java.util.Locale.ROOT) == key }?.id
+        } else null
+        val active = linked ?: TranslationPresetCatalog.find(profiles.presets, current.activeTranslationPresetId)?.id.orEmpty()
+        val files = OverlayFontPolicy.normalizeImportedFonts(availableFonts).associateBy(OverlayFontEntry::fileName)
+        val latestFont = files[source.overlayFontFileName]
+        val selectFont = "overlayFontFileName" in chosen
+        val merged = SettingsFieldPolicy.applyPortable(current, source, chosen).copy(
+            translationPresets = profiles.presets, activeTranslationPresetId = active,
+            overlayFonts = OverlayFontPolicy.normalizeImportedFonts(current.overlayFonts + source.overlayFonts.mapNotNull { files[it.fileName] }),
+            overlayFontFileName = if (selectFont) latestFont?.fileName.orEmpty() else current.overlayFontFileName,
+            overlayFontDisplayName = if (selectFont) latestFont?.displayName.orEmpty() else current.overlayFontDisplayName,
         )
+        return SettingsBundleMergeResult(merged, profiles)
     }
 
-    private fun readEntryUtf8Limited(input: InputStream, maxBytes: Int): String =
-        readBoundedTransferText(input, maxBytes, "Settings package manifest is too large.")
+    fun write(output: OutputStream, settings: Settings, glossaryTerms: List<GlossaryTermEntity> = emptyList(),
+              uiPreferences: PortableUiPreferences? = null, resolveFontFile: (String) -> File?): SettingsBundleExportResult =
+        write(output, settings, glossaryTerms, uiPreferences, resolveFontFile) {}
 
-    private fun stableEntry(name: String): ZipEntry = ZipEntry(name).apply { time = 0L }
-}
-
-private class CheckpointInputStream(
-    input: InputStream,
-    private val checkpoint: () -> Unit,
-) : FilterInputStream(input) {
-    override fun read(): Int {
+    internal fun write(output: OutputStream, settings: Settings, glossaryTerms: List<GlossaryTermEntity>,
+                       uiPreferences: PortableUiPreferences? = null, resolveFontFile: (String) -> File?,
+                       checkpoint: () -> Unit): SettingsBundleExportResult {
         checkpoint()
-        return super.read().also { checkpoint() }
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        uiPreferences?.validate()
+        val shared = portableSettings(settings)
+        val glossary = portableGlossaryTerms(glossaryTerms)
+        require(shared.overlayFonts.size <= MAX_FONT_COUNT) { "Settings export exceeds the $MAX_FONT_COUNT font limit." }
+        val files = shared.overlayFonts.associate { entry ->
+            val path = requireNotNull(resolveFontFile(entry.fileName)?.takeIf { it.isFile }) {
+                "Font file is missing: ${entry.displayName}"
+            }
+            val size = path.length()
+            require(size in 1..OverlayFontPolicy.MAX_FONT_BYTES) { "Font file has an invalid size: ${entry.displayName}" }
+            SettingsBundleFont(entry.fileName, entry.displayName, size) to path
+        }
+        require(files.keys.sumOf(SettingsBundleFont::byteCount) <= MAX_TOTAL_FONT_BYTES) { "Settings export fonts exceed 200 MiB." }
+        val header = Header(formatId, supportedVersion, supportedVersion, JsonObject(mapOf(
+            "values" to SettingsFieldPolicy.encodePortable(shared))), files.keys.toList(), glossary, uiPreferences)
+        val manifest = json.encodeToString(Header.serializer(), header).toByteArray(Charsets.UTF_8)
+        require(manifest.size <= manifestLimit) { "Settings package manifest is too large." }
         checkpoint()
-        return super.read(buffer, offset, length).also { checkpoint() }
+        ZipOutputStream(output.buffered()).use { zip ->
+            fun entry(name: String, body: () -> Unit) {
+                zip.putNextEntry(ZipEntry(name).apply { time = 0L })
+                body()
+                zip.closeEntry()
+            }
+            entry(manifestName) { zip.write(manifest) }
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            for ((font, path) in files) entry("fonts/${font.fileName}") {
+                path.inputStream().use { input ->
+                    var remaining = font.byteCount
+                    while (true) {
+                        checkpoint()
+                        val count = input.readChunk(buffer)
+                        if (count < 0) break
+                        remaining -= count
+                        require(remaining >= 0) { "Font file changed during settings export." }
+                        zip.write(buffer, 0, count)
+                    }
+                    require(remaining == 0L) { "Font file changed during settings export." }
+                }
+            }
+        }
+        checkpoint()
+        return SettingsBundleExportResult(shared.translationPresets.size, files.size, glossary.size)
     }
-}
+fun readPreview(input: InputStream): SettingsBundlePreview = open(input, null)
 
-@Serializable
-private data class SettingsBundleManifest(
-    val format: String,
-    val version: Int,
-    val minimumReaderVersion: Int = 1,
-    val settings: JsonObject,
-    val fonts: List<SettingsBundleFontManifest>,
-    val glossaryTerms: List<GlossaryTermEntity> = emptyList(),
-    val uiPreferences: PortableUiPreferences? = null,
-)
+    fun read(input: InputStream, onFont: (SettingsBundleFont, InputStream) -> Unit): SettingsBundlePreview =
+        open(input, onFont)
 
-@Serializable
-private data class SettingsExportV2(
-    val values: JsonObject,
-)
-
-@Serializable
-private data class SettingsBundleFontManifest(
-    val fileName: String,
-    val displayName: String,
-    val byteCount: Long,
-)
-
-private class LimitedEntryInputStream(
-    input: InputStream,
-    private val expectedBytes: Long,
-) : FilterInputStream(input) {
-    var byteCount: Long = 0
-        private set
-
-    override fun read(): Int {
-        val value = super.read()
-        if (value >= 0) record(1)
-        return value
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val count = super.read(buffer, offset, length)
-        if (count > 0) record(count)
-        return count
+    internal fun read(input: InputStream, checkpoint: () -> Unit,
+                      onFont: (SettingsBundleFont, InputStream) -> Unit): SettingsBundlePreview {
+        val checked = object : FilterInputStream(input) {
+            override fun read(): Int { checkpoint(); return super.read().also { checkpoint() } }
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                checkpoint()
+                return super.read(bytes, offset, length).also { checkpoint() }
+            }
+        }
+        return open(checked, onFont)
     }
 
-    fun drain() {
-        val buffer = ByteArray(8 * 1024)
-        while (readChunk(buffer) >= 0) Unit
+    private fun open(input: InputStream, reader: ((SettingsBundleFont, InputStream) -> Unit)?): SettingsBundlePreview {
+        val stream = PushbackInputStream(input, 2)
+        val first = stream.read()
+        val second = if (first == 'P'.code) stream.read() else -1
+        if (second >= 0) stream.unread(second)
+        if (first >= 0) stream.unread(first)
+        if (first != 'P'.code || second != 'K'.code) {
+            val profiles = TranslationPresetTransfer.decodeEncrypted(TranslationPresetTransfer.readUtf8Limited(stream))
+            return SettingsBundlePreview(null, profiles, emptyList(), emptyList(), legacyPresetOnly = true)
+        }
+        return ZipInputStream(stream.buffered()).use { zip ->
+            val entry = zip.nextEntry ?: error("Settings package is empty.")
+            require(entry.name == manifestName && !entry.isDirectory) { "Settings package manifest must be the first entry." }
+            val content = readBoundedTransferText(zip, manifestLimit, "Settings package manifest is too large.")
+            val header = try { json.decodeFromString(Header.serializer(), content) }
+            catch (e: IllegalArgumentException) { throw IllegalArgumentException("Invalid settings package manifest.", e) }
+            val snapshot = inspect(header)
+            if (reader != null) {
+                val pending = snapshot.fonts.associateBy { "fonts/${it.fileName}" }.toMutableMap()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val next = zip.nextEntry ?: break
+                    if (next.isDirectory) {
+                        require(zip.read() < 0) { "A settings package directory contains data." }
+                        continue
+                    }
+                    val font = requireNotNull(pending.remove(next.name)) { "Unexpected or duplicate settings package entry: ${next.name}" }
+                    val source = FontEntryReader(zip, font.byteCount)
+                    reader(font, source)
+                    while (source.readChunk(buffer) >= 0) Unit
+                    require(source.remaining == 0L) { "Font entry size does not match manifest: ${font.displayName}" }
+                }
+                require(pending.isEmpty()) { "Settings package is missing one or more font files." }
+            }
+            snapshot
+        }
     }
 
-    private fun record(count: Int) {
-        byteCount += count
-        require(byteCount <= expectedBytes) { "Font entry exceeds its declared size." }
+    private fun inspect(header: Header): SettingsBundlePreview {
+        require(header.format == formatId) { "Unsupported settings package format." }
+        require(header.version in 1..supportedVersion) { "Unsupported settings package version: ${header.version}." }
+        require(header.minimumReaderVersion <= supportedVersion) { "Settings package requires reader version ${header.minimumReaderVersion}." }
+        require(header.version >= 3 || header.uiPreferences == null) { "Interface preferences require a V3 settings package." }
+        header.uiPreferences?.validate()
+        require(header.fonts.size <= MAX_FONT_COUNT) { "Settings package has too many fonts." }
+        var bytes = 0L
+        val names = HashSet<String>()
+        for (entry in header.fonts) {
+            require(names.add(entry.fileName)) { "Settings package contains duplicate fonts." }
+            require(entry.fileName == OverlayFontPolicy.normalizeStoredFileName(entry.fileName)) { "Settings package contains an invalid font name." }
+            require(entry.byteCount in 1..OverlayFontPolicy.MAX_FONT_BYTES) { "Settings package contains an invalid font size." }
+            bytes += entry.byteCount
+        }
+        require(bytes <= MAX_TOTAL_FONT_BYTES) { "Settings package fonts are too large." }
+        val glossary = portableGlossaryTerms(header.glossaryTerms)
+        val values = if (header.version == 1) header.settings else requireNotNull(header.settings["values"] as? JsonObject) {
+            "Invalid V2 settings payload."
+        }
+        val fields = SettingsFieldPolicy.decodePortable(values)
+        return SettingsBundlePreview(fields.settings, fields.settings.translationPresets, header.fonts, glossary,
+            legacyPresetOnly = false, formatVersion = header.version, skippedSettingFields = fields.skippedFields,
+            protectedLocalFieldCount = SettingsFieldPolicy.protectedFieldNames.size, appliedSettingFields = fields.appliedFields,
+            uiPreferences = header.uiPreferences)
+    }
+
+    // Only the archive reader owns the ZIP. Consumers may close or partially read an individual font.
+    private class FontEntryReader(private val zip: InputStream, declared: Long) : InputStream() {
+        var remaining = declared
+            private set
+        override fun read(): Int = zip.read().also { if (it >= 0) consumed(1) }
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+            zip.read(bytes, offset, length).also { if (it > 0) consumed(it) }
+        private fun consumed(count: Int) {
+            remaining -= count
+            require(remaining >= 0) { "Font entry exceeds its declared size." }
+        }
     }
 }

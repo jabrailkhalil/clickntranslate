@@ -128,6 +128,23 @@ class PermissionCommandRunnerTest {
         }
     }
 
+    @Test fun replacementOrDeadBindersIgnoreAnOlderProbeEvenWhenTheOldReplySaysReady() {
+        val store = BinderPrivilegeStatus(true)
+        val old = store.ticket()
+        store.changed(false)
+        store.observed(old, true, true)
+        assertFalse(store.alive.value)
+        assertFalse(store.shell.value)
+        store.changed(true)
+        store.observed(old, false, false)
+        assertTrue(store.alive.value)
+        assertFalse(store.shell.value)
+        store.observed(store.ticket(), true, true)
+        assertTrue(store.shell.value)
+        store.denied()
+        assertFalse(store.shell.value)
+    }
+
     @Test fun bothPermissionCommandsUseSharedRunnerAndDedicatedShizukuApi() {
         val root = File("src/main/java/dev/clickn/translate/shizuku")
         val manager = File(root, "ShizukuManager.kt").readText()

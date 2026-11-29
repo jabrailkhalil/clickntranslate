@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 import dev.clickn.translate.data.SettingsImportRecoveryGate
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.emptyFlow
 
 @Serializable
@@ -99,147 +101,84 @@ interface TranslationGlossaryDao {
     @Query("DELETE FROM translation_glossary_terms")
     suspend fun deleteAll()
 
+
     @Transaction
-    suspend fun replaceConflict(
-        originalId: Long,
-        conflictingId: Long,
-        replacement: GlossaryTermEntity,
-    ): Long {
-        return if (originalId == 0L) {
-            update(replacement.copy(id = conflictingId))
-            conflictingId
-        } else {
-            delete(conflictingId)
-            update(replacement.copy(id = originalId))
-            originalId
-        }
+    suspend fun replaceConflict(originalId: Long, conflictingId: Long, replacement: GlossaryTermEntity): Long {
+        val destination = originalId.takeUnless { it == 0L } ?: conflictingId
+        if (destination != conflictingId) delete(conflictingId)
+        update(replacement.copy(id = destination))
+        return destination
     }
 
     @Transaction
     suspend fun importTermsAtomically(terms: List<GlossaryTermEntity>): Int =
-        importTermsAtomically(terms, journal = null)
+        importTermsAtomically(terms, null)
 
     @Transaction
-    suspend fun importTermsAtomically(
-        terms: List<GlossaryTermEntity>,
-        journal: GlossaryImportRollback?,
-    ): Int {
+    suspend fun importTermsAtomically(terms: List<GlossaryTermEntity>, journal: GlossaryImportRollback?): Int {
         journal?.begin()
         try {
-            terms.forEach { term ->
-                val now = System.currentTimeMillis()
-                val normalizedSource = normalizeGlossaryTerm(term.sourceTerm, term.caseSensitive)
-                require(normalizedSource.isNotBlank()) { "Source term is empty." }
-                require(term.targetTerm.isNotBlank()) { "Target term is empty." }
-                val existing = findTerm(
-                    scopePackage = term.scopePackage,
-                    sourceLang = term.sourceLang,
-                    targetLang = term.targetLang,
-                    normalizedSourceTerm = normalizedSource,
-                    caseSensitive = term.caseSensitive,
-                )
-                val normalized = term.copy(
-                    id = existing?.id ?: 0,
-                    sourceTerm = term.sourceTerm.trim(),
-                    normalizedSourceTerm = normalizedSource,
-                    targetTerm = term.targetTerm.trim(),
-                    createdAtMs = existing?.createdAtMs ?: now,
-                    updatedAtMs = now,
-                )
-                if (existing == null) {
-                    val id = insert(normalized)
-                    journal?.record(null, normalized.copy(id = id))
-                } else {
-                    update(normalized)
-                    journal?.record(existing, normalized)
-                }
+            for (input in terms) {
+                val row = input.preparedForStorage()
+                val previous = lookup(row)
+                val saved = writeRow(row, previous, fromImport = true)
+                journal?.record(previous, saved)
             }
             journal?.persistBeforeCommit()
-            return terms.size
-        } catch (error: Throwable) {
-            // Room rolls this transaction back; do not retain an uncommitted journal.
+        } catch (failure: Throwable) {
             journal?.discard()
-            throw error
+            throw failure
         }
+        return terms.size
     }
 
     @Transaction
     suspend fun rollbackSettingsImportAtomically(journal: GlossaryImportRollback) {
-        val changes = journal.reverseChanges()
-        if (changes.isEmpty()) return
-        val current = listAll().associateBy { it.id }.toMutableMap()
-        val externallyChanged = mutableSetOf<Long>()
-        changes.forEach { change ->
-            val id = change.after.id
-            if (id in externallyChanged) return@forEach
-            if (current[id] != change.after) {
-                // A later edit/deletion owns this ID. Do not undo an earlier import
-                // of the same ID even if that earlier value happens to match it.
-                externallyChanged += id
-                return@forEach
+        val history = journal.reverseChanges()
+        if (history.isEmpty()) return
+        val snapshots = listAll().associateByTo(HashMap()) { it.id }
+        for ((before, after) in history) {
+            val id = after.id
+            // Removing a diverged row from our working set protects every earlier change to it.
+            if (snapshots[id] != after) {
+                snapshots.remove(id)
+                continue
             }
-            val before = change.before
-            if (before == null) {
-                delete(id)
-                current.remove(id)
-            } else {
+            if (before != null) {
                 update(before)
-                current[id] = before
+                snapshots[id] = before
+            } else {
+                delete(id)
+                snapshots.remove(id)
             }
         }
     }
 
     @Transaction
     suspend fun importUserTermsAtomically(
-        terms: List<GlossaryTermEntity>,
-        conflictPolicy: GlossaryImportConflictPolicy,
+        terms: List<GlossaryTermEntity>, conflictPolicy: GlossaryImportConflictPolicy,
     ): GlossaryImportCommitResult {
-        var inserted = 0
-        var overwritten = 0
-        var skipped = 0
-        terms.forEach { term ->
-            val now = System.currentTimeMillis()
-            val normalizedSource = normalizeGlossaryTerm(term.sourceTerm, term.caseSensitive)
-            require(normalizedSource.isNotBlank()) { "Source term is empty." }
-            require(term.targetTerm.isNotBlank()) { "Target term is empty." }
-            require(term.sourceTerm.trim().length <= GLOSSARY_IMPORT_MAX_SOURCE_LENGTH) {
-                "Source term is too long."
+        var newRows = 0
+        var kept = 0
+        for (input in terms) {
+            val row = input.preparedForStorage()
+            require(row.sourceTerm.length <= GLOSSARY_IMPORT_MAX_SOURCE_LENGTH) { "Source term is too long." }
+            require(row.targetTerm.length <= GLOSSARY_IMPORT_MAX_TARGET_LENGTH) { "Target term is too long." }
+            val earlier = lookup(row)
+            if (earlier != null && conflictPolicy == GlossaryImportConflictPolicy.SKIP) {
+                kept++
+                continue
             }
-            require(term.targetTerm.trim().length <= GLOSSARY_IMPORT_MAX_TARGET_LENGTH) {
-                "Target term is too long."
-            }
-            val existing = findTerm(
-                scopePackage = term.scopePackage,
-                sourceLang = term.sourceLang,
-                targetLang = term.targetLang,
-                normalizedSourceTerm = normalizedSource,
-                caseSensitive = term.caseSensitive,
-            )
-            val normalized = term.copy(
-                id = existing?.id ?: 0,
-                sourceTerm = term.sourceTerm.trim(),
-                normalizedSourceTerm = normalizedSource,
-                targetTerm = term.targetTerm.trim(),
-                createdAtMs = existing?.createdAtMs ?: now,
-                updatedAtMs = now,
-            )
-            when {
-                existing == null -> {
-                    insert(normalized)
-                    inserted++
-                }
-                conflictPolicy == GlossaryImportConflictPolicy.SKIP -> skipped++
-                else -> {
-                    update(normalized)
-                    overwritten++
-                }
-            }
+            writeRow(row, earlier, fromImport = true)
+            if (earlier == null) newRows++
         }
-        return GlossaryImportCommitResult(
-            inserted = inserted,
-            overwritten = overwritten,
-            skipped = skipped,
-        )
+        return GlossaryImportCommitResult(inserted = newRows, overwritten = terms.size - kept - newRows, skipped = kept)
+    }
+
+    @Transaction
+    suspend fun saveTerm(term: GlossaryTermEntity): Long {
+        val row = term.preparedForStorage()
+        return writeRow(row, lookup(row), fromImport = false).id
     }
 
     @Transaction
@@ -247,6 +186,32 @@ interface TranslationGlossaryDao {
         deleteAll()
         if (terms.isNotEmpty()) insertAll(terms)
     }
+}
+
+private fun GlossaryTermEntity.preparedForStorage(): GlossaryTermEntity {
+    val source = sourceTerm.trim()
+    val target = targetTerm.trim()
+    require(source.isNotEmpty()) { "Source term is empty." }
+    require(target.isNotEmpty()) { "Target term is empty." }
+    return copy(sourceTerm = source, targetTerm = target, normalizedSourceTerm = normalizeGlossaryTerm(source, caseSensitive))
+}
+
+private suspend fun TranslationGlossaryDao.lookup(term: GlossaryTermEntity) =
+    findTerm(term.scopePackage, term.sourceLang, term.targetLang, term.normalizedSourceTerm, term.caseSensitive)
+
+private suspend fun TranslationGlossaryDao.writeRow(
+    input: GlossaryTermEntity, previous: GlossaryTermEntity?, fromImport: Boolean,
+): GlossaryTermEntity {
+    val now = System.currentTimeMillis()
+    val id = previous?.id ?: if (fromImport) 0L else input.id
+    val row = input.copy(
+        id = id,
+        createdAtMs = previous?.createdAtMs ?: if (id == 0L) now else input.createdAtMs,
+        updatedAtMs = now,
+    )
+    if (id == 0L) return row.copy(id = insert(row))
+    update(row)
+    return row
 }
 
 class GlossaryTypeConverters {
@@ -273,64 +238,52 @@ data class GlossaryMatch(
 
 internal object GlossaryMatcher {
     fun match(
-        source: String,
-        sourceLang: String,
-        targetLang: String,
-        packageName: String?,
-        terms: List<GlossaryTermEntity>,
-        maxTerms: Int = 20,
-        maxCharacters: Int = 2_000,
+        source: String, sourceLang: String, targetLang: String, packageName: String?,
+        terms: List<GlossaryTermEntity>, maxTerms: Int = 20, maxCharacters: Int = 2_000,
     ): List<GlossaryMatch> {
-        if (source.isBlank() || maxTerms <= 0 || maxCharacters <= 0) return emptyList()
-        val foldedSource by lazy(LazyThreadSafetyMode.NONE) { normalizeGlossaryTerm(source, false) }
-        val scoped = terms.asSequence()
-            .filter(GlossaryTermEntity::enabled)
-            .filter { it.category != GlossaryTermCategory.PRESERVE_SOURCE }
-            .filter { it.scopePackage.isEmpty() || it.scopePackage == packageName }
-            .filter { languageMatches(it.sourceLang, sourceLang, allowAuto = true) }
-            .filter { languageMatches(it.targetLang, targetLang, allowAuto = false) }
-            .filter { term ->
-                if (term.caseSensitive) source.contains(term.sourceTerm)
-                else foldedSource.contains(term.normalizedSourceTerm)
+        if (source.isBlank() || maxTerms < 1 || maxCharacters < 1) return emptyList()
+        val from = sourceLang.trim()
+        val into = targetLang.trim()
+        val autoSource = from.equals("auto", ignoreCase = true)
+        val folded by lazy(LazyThreadSafetyMode.NONE) { normalizeGlossaryTerm(source, false) }
+        val priority = compareByDescending<GlossaryTermEntity> { it.scopePackage.isNotEmpty() }
+            .thenByDescending { it.sourceTerm.length }
+            .thenByDescending { it.updatedAtMs }
+        val preferred = HashMap<Pair<String, Boolean>, IndexedValue<GlossaryTermEntity>>()
+        for ((index, term) in terms.withIndex()) {
+            if (!term.enabled || term.category == GlossaryTermCategory.PRESERVE_SOURCE) continue
+            if (term.scopePackage.isNotEmpty() && term.scopePackage != packageName) continue
+            val language = term.sourceLang.trim()
+            if (!autoSource && !language.equals("auto", true) && !language.equals(from, true)) continue
+            if (!term.targetLang.trim().equals(into, true)) continue
+            val matches = if (term.caseSensitive) source.contains(term.sourceTerm) else folded.contains(term.normalizedSourceTerm)
+            if (!matches) continue
+            val key = term.normalizedSourceTerm to term.caseSensitive
+            val earlier = preferred[key]
+            if (earlier == null || priority.compare(term, earlier.value) < 0) {
+                preferred[key] = IndexedValue(index, term)
             }
-            .sortedWith(
-                compareByDescending<GlossaryTermEntity> {
-                    packageName?.let { currentPackage -> it.scopePackage == currentPackage } == true
-                }
-                    .thenByDescending { it.sourceTerm.length }
-                    .thenByDescending(GlossaryTermEntity::updatedAtMs)
-            )
-            .distinctBy { it.normalizedSourceTerm to it.caseSensitive }
-
-        var usedCharacters = 0L
-        val result = mutableListOf<GlossaryMatch>()
-        for (term in scoped) {
-            val cost = term.sourceTerm.length.toLong() + term.targetTerm.length
-            if (result.size >= maxTerms) break
-            if (usedCharacters + cost > maxCharacters) continue
-            usedCharacters += cost
-            result += GlossaryMatch(
-                sourceTerm = term.sourceTerm,
-                targetTerm = term.targetTerm,
-                category = term.category,
-                appSpecific = term.scopePackage.isNotEmpty(),
-            )
         }
-        return result
-    }
 
-    private fun languageMatches(term: String, requested: String, allowAuto: Boolean): Boolean {
-        val normalizedTerm = term.trim()
-        val normalizedRequested = requested.trim()
-        if (allowAuto && normalizedTerm.equals("auto", ignoreCase = true)) return true
-        if (allowAuto && normalizedRequested.equals("auto", ignoreCase = true)) return true
-        return normalizedTerm.equals(normalizedRequested, ignoreCase = true)
+        var remaining = maxCharacters.toLong()
+        return buildList {
+            // Stable order among equal-ranked winners also preserves the database's source order.
+            val winnerOrder = compareBy<IndexedValue<GlossaryTermEntity>, GlossaryTermEntity>(priority) { it.value }
+                .thenBy { it.index }
+            for ((_, term) in preferred.values.sortedWith(winnerOrder)) {
+                val cost = term.sourceTerm.length.toLong() + term.targetTerm.length
+                if (cost > remaining) continue
+                add(GlossaryMatch(term.sourceTerm, term.targetTerm, term.category, term.scopePackage.isNotEmpty()))
+                remaining -= cost
+                if (size == maxTerms) break
+            }
+        }
     }
 }
 
 fun normalizeGlossaryTerm(value: String, caseSensitive: Boolean): String {
-    val normalized = Normalizer.normalize(value.trim(), Normalizer.Form.NFC)
-    return if (caseSensitive) normalized else normalized.lowercase(Locale.ROOT)
+    val canonical = Normalizer.normalize(value.trim(), Normalizer.Form.NFC)
+    return if (caseSensitive) canonical else canonical.lowercase(Locale.ROOT)
 }
 
 @Singleton
@@ -343,123 +296,69 @@ class TranslationGlossaryRepository @Inject constructor(
         recoveryGate?.awaitReady()
         return action()
     }
+
     private val bundledSounds: Set<String> by lazy {
-        context?.assets?.open(SOURCE_PRESERVATION_ASSET)?.bufferedReader()?.useLines { lines ->
-            lines.map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.toSet()
+        context?.assets?.open("source_preservation_ja.txt")?.bufferedReader()?.use { reader ->
+            reader.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && it.first() != '#' }.toSet()
         }.orEmpty()
     }
-    private val legacySeedInstalled: Boolean get() = context?.getSharedPreferences(
-        SOURCE_PRESERVATION_PREFS, Context.MODE_PRIVATE,
-    )?.getBoolean(SOURCE_PRESERVATION_SEED_V1, false) == true
+    private val seedMigration = Mutex()
 
-    @Synchronized
-    private fun userTerms(terms: List<GlossaryTermEntity>): List<GlossaryTermEntity> {
-        if (!legacySeedInstalled) return terms
-        val prefs = requireNotNull(context).getSharedPreferences(SOURCE_PRESERVATION_PREFS, Context.MODE_PRIVATE)
-        val legacyIds = prefs.getStringSet("legacy_seed_ids_v2", null) ?: terms
-            .filter { SourcePresetPolicy.isUntouchedLegacySeed(it, bundledSounds) }
-            .map { it.id.toString() }.toSet().also { ids ->
-                prefs.edit().putStringSet("legacy_seed_ids_v2", ids).apply()
-            }
-        return terms.filterNot {
-            it.id.toString() in legacyIds && SourcePresetPolicy.isUntouchedLegacySeed(it, bundledSounds)
+    private suspend fun userTerms(rows: List<GlossaryTermEntity>): List<GlossaryTermEntity> {
+        val preferences = context?.getSharedPreferences("source_preservation_presets", Context.MODE_PRIVATE) ?: return rows
+        if (!preferences.getBoolean("ja_manga_sfx_v1", false)) return rows
+        val ids = preferences.getStringSet("legacy_seed_ids_v2", null) ?: seedMigration.withLock {
+            preferences.getStringSet("legacy_seed_ids_v2", null) ?: dao.listAll().asSequence()
+                .filter { SourcePresetPolicy.isUntouchedLegacySeed(it, bundledSounds) }
+                .map { it.id.toString() }.toSet()
+                .also { preferences.edit().putStringSet("legacy_seed_ids_v2", it).apply() }
         }
+        return rows.filterNot { it.id.toString() in ids && SourcePresetPolicy.isUntouchedLegacySeed(it, bundledSounds) }
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun observeAll(): Flow<List<GlossaryTermEntity>> = recoveryGate?.state?.flatMapLatest { status ->
-        if (status == dev.clickn.translate.data.SettingsImportRecoveryState.READY) dao.observeAll().map(::userTerms) else emptyFlow()
-    } ?: dao.observeAll().map(::userTerms)
+    fun observeAll(): Flow<List<GlossaryTermEntity>> {
+        val rows = dao.observeAll().map(::userTerms)
+        return recoveryGate?.state?.flatMapLatest { state ->
+            if (state == dev.clickn.translate.data.SettingsImportRecoveryState.READY) rows else emptyFlow()
+        } ?: rows
+    }
 
-    suspend fun listAll(): List<GlossaryTermEntity> = afterRecovery { userTerms(dao.listAll()) }
-
-    suspend fun listEnabled(): List<GlossaryTermEntity> = afterRecovery { userTerms(dao.listEnabled()) }
+    suspend fun listAll() = afterRecovery { userTerms(dao.listAll()) }
+    suspend fun listEnabled() = afterRecovery { userTerms(dao.listEnabled()) }
 
     suspend fun preservationTerms(includeMangaSounds: Boolean): List<GlossaryTermEntity> =
         SourcePresetPolicy.activeTerms(listAll(), bundledSounds, includeMangaSounds)
 
-    suspend fun matchingTerms(
-        source: String,
-        sourceLang: String,
-        targetLang: String,
-        packageName: String?,
-    ): List<GlossaryMatch> = GlossaryMatcher.match(
-        source = source,
-        sourceLang = sourceLang,
-        targetLang = targetLang,
-        packageName = packageName,
-        terms = listEnabled(),
-    )
+    suspend fun matchingTerms(source: String, sourceLang: String, targetLang: String, packageName: String?) =
+        GlossaryMatcher.match(source, sourceLang, targetLang, packageName, listEnabled())
 
-    suspend fun upsert(term: GlossaryTermEntity): Long {
-        recoveryGate?.awaitReady()
-        val now = System.currentTimeMillis()
-        val normalizedSource = normalizeGlossaryTerm(term.sourceTerm, term.caseSensitive)
-        require(normalizedSource.isNotBlank()) { "Source term is empty." }
-        require(term.targetTerm.isNotBlank()) { "Target term is empty." }
-        val existing = dao.findTerm(
-            scopePackage = term.scopePackage,
-            sourceLang = term.sourceLang,
-            targetLang = term.targetLang,
-            normalizedSourceTerm = normalizedSource,
-            caseSensitive = term.caseSensitive,
-        )
-        val normalized = term.copy(
-            id = existing?.id ?: term.id,
-            sourceTerm = term.sourceTerm.trim(),
-            normalizedSourceTerm = normalizedSource,
-            targetTerm = term.targetTerm.trim(),
-            createdAtMs = existing?.createdAtMs ?: if (term.id == 0L) now else term.createdAtMs,
-            updatedAtMs = now,
-        )
-        return if (normalized.id == 0L) {
-            dao.insert(normalized)
-        } else {
-            dao.update(normalized)
-            normalized.id
-        }
-    }
+    suspend fun upsert(term: GlossaryTermEntity): Long = afterRecovery { dao.saveTerm(term) }
 
-    suspend fun findConflict(term: GlossaryTermEntity): GlossaryTermEntity? {
-        recoveryGate?.awaitReady()
-        val normalizedSource = normalizeGlossaryTerm(term.sourceTerm, term.caseSensitive)
-        if (normalizedSource.isBlank()) return null
-        return dao.findTerm(
-            scopePackage = term.scopePackage,
-            sourceLang = term.sourceLang,
-            targetLang = term.targetLang,
-            normalizedSourceTerm = normalizedSource,
-            caseSensitive = term.caseSensitive,
-        )?.takeIf { it.id != term.id && userTerms(listOf(it)).isNotEmpty() }
+    suspend fun findConflict(term: GlossaryTermEntity): GlossaryTermEntity? = afterRecovery {
+        if (term.sourceTerm.isBlank()) return@afterRecovery null
+        val key = normalizeGlossaryTerm(term.sourceTerm, term.caseSensitive)
+        val hit = dao.lookup(term.copy(normalizedSourceTerm = key)) ?: return@afterRecovery null
+        if (hit.id == term.id) null else userTerms(listOf(hit)).firstOrNull()
     }
 
     suspend fun overwriteConflict(term: GlossaryTermEntity): Long {
-        val conflict = findConflict(term) ?: return upsert(term)
-        val now = System.currentTimeMillis()
-        val normalizedSource = normalizeGlossaryTerm(term.sourceTerm, term.caseSensitive)
-        val replacement = term.copy(
-            sourceTerm = term.sourceTerm.trim(),
-            normalizedSourceTerm = normalizedSource,
-            targetTerm = term.targetTerm.trim(),
-            createdAtMs = if (term.id == 0L) conflict.createdAtMs else term.createdAtMs,
-            updatedAtMs = now,
+        val clash = findConflict(term) ?: return upsert(term)
+        val row = term.preparedForStorage().copy(
+            createdAtMs = if (term.id != 0L) term.createdAtMs else clash.createdAtMs,
+            updatedAtMs = System.currentTimeMillis(),
         )
-        return dao.replaceConflict(
-            originalId = term.id,
-            conflictingId = conflict.id,
-            replacement = replacement,
-        )
+        return dao.replaceConflict(term.id, clash.id, row)
     }
 
     suspend fun delete(id: Long) = afterRecovery { dao.delete(id) }
 
     suspend fun importTerms(terms: List<GlossaryTermEntity>): Int =
-        afterRecovery { dao.importTermsAtomically(terms.map { it.copy(id = 0) }) }
+        afterRecovery { dao.importTermsAtomically(terms) }
 
     internal suspend fun importTermsForSettingsImport(
         terms: List<GlossaryTermEntity>,
         journal: GlossaryImportRollback,
-    ): Int = afterRecovery { dao.importTermsAtomically(terms.map { it.copy(id = 0) }, journal) }
+    ): Int = afterRecovery { dao.importTermsAtomically(terms, journal) }
 
     internal suspend fun rollbackSettingsImport(journal: GlossaryImportRollback) =
         afterRecovery { dao.rollbackSettingsImportAtomically(journal) }
@@ -472,16 +371,10 @@ class TranslationGlossaryRepository @Inject constructor(
         terms: List<GlossaryTermEntity>,
         conflictPolicy: GlossaryImportConflictPolicy,
     ): GlossaryImportCommitResult = afterRecovery { dao.importUserTermsAtomically(
-        terms = terms.map { it.copy(id = 0) },
+        terms = terms,
         conflictPolicy = conflictPolicy,
     ) }
 
     suspend fun restoreTerms(terms: List<GlossaryTermEntity>) = afterRecovery { dao.replaceAllAtomically(terms) }
 
-    private companion object {
-        const val SOURCE_PRESERVATION_PREFS = "source_preservation_presets"
-        const val SOURCE_PRESERVATION_SEED_V1 = "ja_manga_sfx_v1"
-        const val SOURCE_PRESERVATION_ASSET = "source_preservation_ja.txt"
-        const val SOURCE_PRESERVATION_TARGET = "*"
-    }
 }

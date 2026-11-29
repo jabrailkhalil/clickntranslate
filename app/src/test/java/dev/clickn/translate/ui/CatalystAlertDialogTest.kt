@@ -42,11 +42,11 @@ class CatalystAlertDialogTest {
             Case("custom Compose dialog", "Dialog("),
             Case("custom window width", "DialogProperties(usePlatformDefaultWidth = false)"),
             Case("shared zinc palette", "FloatingMenuTourPalette.colors("),
-            Case("zinc surface", "color = surfaceColor"),
-            Case("zinc border", "BorderStroke(1.dp, borderColor)"),
+            Case("zinc surface", "color = colors.surface"),
+            Case("zinc border", "BorderStroke(1.dp, colors.outline)"),
             Case("Catalyst corner radius", "RoundedCornerShape(8.dp)"),
             Case("bounded height", ".heightIn(max = maxHeight)"),
-            Case("scrolling content", "baseModifier.verticalScroll(rememberScrollState())"),
+            Case("scrolling content", "body.verticalScroll(rememberScrollState())"),
             Case("fixed responsive actions", "FlowRow("),
         ).forEach { case ->
             assertTrue(case.name, source.contains(case.marker))

@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,6 +58,8 @@ import dev.clickn.translate.dictionary.DictionaryPackId
 import dev.clickn.translate.dictionary.DictionaryPackInstallResult
 import dev.clickn.translate.dictionary.DictionaryPackStatus
 import dev.clickn.translate.dictionary.supportsOnlineDictionaryLookup
+
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -68,111 +69,89 @@ fun DictionaryLibraryScreen(
     onBack: () -> Unit,
     viewModel: DictionaryLibraryViewModel = hiltViewModel(),
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
+    val messages = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val statuses by viewModel.packStatuses.collectAsState()
     val visibleStatuses = remember(statuses) { visibleDictionaryPackStatuses(statuses) }
-    var pendingImportName by rememberSaveable { mutableStateOf<String?>(null) }
-    var importJob by remember { mutableStateOf<Job?>(null) }
-    var importing by remember { mutableStateOf(false) }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val id = DictionaryPackId.entries.firstOrNull { it.name == pendingImportName }
-        pendingImportName = null
-        if (uri != null && id != null) {
-            importing = true
-            importJob = scope.launch {
-                val result = try {
-                    viewModel.importPack(uri, id)
+    var requestedPack by rememberSaveable { mutableStateOf<String?>(null) }
+    var transfer by remember { mutableStateOf<Job?>(null) }
+
+    fun notify(message: Int) {
+        scope.launch { messages.showSnackbar(context.getString(message)) }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { document ->
+        val pack = DictionaryPackId.entries.find { it.name == requestedPack }
+        requestedPack = null
+        if (document != null && pack != null && transfer == null) {
+            // Publish the job before executing it, even when the provider responds synchronously.
+            val work = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val message = when (val outcome = viewModel.importPack(document, pack)) {
+                        is DictionaryPackInstallResult.Success -> R.string.dictionary_pack_imported
+                        is DictionaryPackInstallResult.Failure -> dictionaryPackFailureMessageResource(outcome.kind)
+                    }
+                    notify(message)
                 } finally {
-                    importing = false
-                    importJob = null
+                    transfer = null
                     viewModel.refresh()
                 }
-                when (result) {
-                    is DictionaryPackInstallResult.Success -> snackbar.showSnackbar(
-                        context.getString(R.string.dictionary_pack_imported)
-                    )
-                    is DictionaryPackInstallResult.Failure -> snackbar.showSnackbar(
-                        context.getString(dictionaryPackFailureMessageResource(result.kind))
-                    )
-                }
             }
+            transfer = work
+            work.start()
         }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = messages) },
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.dictionary_library_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
+                    IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back)) }
                 },
+                title = { Text(text = stringResource(R.string.dictionary_library_title)) },
                 actions = {
-                    if (importing) {
-                        TextButton(onClick = { importJob?.cancel() }) {
-                            Text(stringResource(android.R.string.cancel))
-                        }
+                    transfer?.let { job ->
+                        TextButton(onClick = { job.cancel() }) { Text(stringResource(android.R.string.cancel)) }
                     }
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
+    ) { insets ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxSize().padding(insets),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            item {
+            item(key = "mode") {
                 DictionaryModeGroup(
-                    mode = settings.dictionaryLookupMode,
-                    tapLookupEnabled = settings.dictionaryTapLookupEnabled,
-                    onlineAvailable = supportsOnlineDictionaryLookup(settings.translatorEngine),
-                    onTapLookupEnabledChange = viewModel::setTapLookupEnabled,
-                    onSelect = { mode ->
-                        scope.launch {
-                            if (!viewModel.selectMode(mode)) {
-                                snackbar.showSnackbar(
-                                    context.getString(R.string.dictionary_online_unavailable)
-                                )
-                            }
-                        }
-                    },
-                )
-            }
-            if (importing) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    settings.dictionaryLookupMode,
+                    supportsOnlineDictionaryLookup(settings.translatorEngine),
+                    settings.dictionaryTapLookupEnabled,
+                    viewModel::setTapLookupEnabled,
+                ) { choice ->
+                    scope.launch {
+                        if (!viewModel.selectMode(choice)) notify(R.string.dictionary_online_unavailable)
                     }
                 }
             }
-            item {
+            if (transfer != null) item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            item(key = "packs") {
                 DictionaryPackGroup(
                     statuses = visibleStatuses,
-                    enabled = !importing,
-                    onImport = { status ->
-                        pendingImportName = status.spec.id.name
-                        importLauncher.launch(
-                            // Providers disagree on MIME types for .bin/.db; validate the actual SQLite format.
-                            arrayOf("*/*")
-                        )
+                    canEdit = transfer == null && requestedPack == null,
+                    importPack = { id ->
+                        if (requestedPack == null && transfer == null) {
+                            requestedPack = id.name
+                            picker.launch(arrayOf("*/*"))
+                        }
                     },
-                    onDelete = { status ->
+                    removePack = { id ->
                         scope.launch {
-                            val deleted = viewModel.deletePack(status.spec.id)
-                            snackbar.showSnackbar(
-                                context.getString(
-                                    if (deleted) R.string.dictionary_pack_deleted
-                                    else R.string.dictionary_pack_delete_failed
-                                )
-                            )
+                            val success = viewModel.deletePack(id)
+                            notify(if (success) R.string.dictionary_pack_deleted else R.string.dictionary_pack_delete_failed)
                         }
                     },
                 )
@@ -183,34 +162,24 @@ fun DictionaryLibraryScreen(
 
 @Composable
 private fun DictionaryModeGroup(
-    mode: DictionaryLookupMode,
-    tapLookupEnabled: Boolean,
+    selected: DictionaryLookupMode,
     onlineAvailable: Boolean,
-    onTapLookupEnabledChange: (Boolean) -> Unit,
-    onSelect: (DictionaryLookupMode) -> Unit,
+    tapEnabled: Boolean,
+    updateTap: (Boolean) -> Unit,
+    choose: (DictionaryLookupMode) -> Unit,
 ) {
-    DictionarySectionCard(title = stringResource(R.string.dictionary_lookup_source)) {
+    DictionarySectionCard(R.string.dictionary_lookup_source) {
         Column {
             SwitchRow(
                 label = stringResource(R.string.dictionary_tap_lookup_enabled),
-                checked = tapLookupEnabled,
+                checked = tapEnabled,
+                onChange = updateTap,
                 helpText = stringResource(R.string.dictionary_tap_lookup_enabled_summary),
-                onChange = onTapLookupEnabledChange,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            DictionaryLookupMode.entries.forEachIndexed { index, option ->
-                DictionaryModeRow(
-                    option = option,
-                    selected = mode == option,
-                    onlineAvailable = onlineAvailable,
-                    onClick = { onSelect(option) },
-                )
-                if (index != DictionaryLookupMode.entries.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 44.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-                }
+            DictionaryLookupMode.entries.forEachIndexed { index, entry ->
+                if (index > 0) DictionaryDivider(44)
+                DictionaryModeRow(entry, selected == entry, onlineAvailable) { choose(entry) }
             }
         }
     }
@@ -223,80 +192,46 @@ internal fun DictionaryModeRow(
     onlineAvailable: Boolean,
     onClick: () -> Unit,
 ) {
-    val isOffline = option == DictionaryLookupMode.OFFLINE
-    val supportingText = when {
-        isOffline -> R.string.dictionary_mode_offline_summary
+    val offline = option == DictionaryLookupMode.OFFLINE
+    val label = if (offline) R.string.dictionary_mode_offline else R.string.dictionary_mode_online
+    val detail = when {
+        offline -> R.string.dictionary_mode_offline_summary
         onlineAvailable -> R.string.dictionary_mode_online_summary
         else -> R.string.dictionary_online_unavailable
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = stringResource(
-                    if (isOffline) R.string.dictionary_mode_offline
-                    else R.string.dictionary_mode_online
-                ),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = stringResource(supportingText),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+    val touchArea = Modifier.fillMaxWidth()
+        .selectable(selected, role = Role.RadioButton, onClick = onClick)
+        .padding(vertical = 8.dp)
+    Row(touchArea, verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(onClick = null, selected = selected)
+        DictionaryLabels(
+            Modifier.weight(1f).padding(horizontal = 8.dp),
+            stringResource(label), stringResource(detail),
+        )
     }
 }
 
-/** Hide unfinished language entries only in the library UI; installed packs remain intact. */
-internal fun visibleDictionaryPackStatuses(statuses: List<DictionaryPackStatus>): List<DictionaryPackStatus> =
-    statuses.filter { it.spec.id == DictionaryPackId.ECDICT }
+internal fun visibleDictionaryPackStatuses(statuses: List<DictionaryPackStatus>) =
+    statuses.filter { pack -> pack.spec.id == DictionaryPackId.ECDICT }
 
 @Composable
 private fun DictionaryPackGroup(
     statuses: List<DictionaryPackStatus>,
-    enabled: Boolean,
-    onImport: (DictionaryPackStatus) -> Unit,
-    onDelete: (DictionaryPackStatus) -> Unit,
+    canEdit: Boolean,
+    importPack: (DictionaryPackId) -> Unit,
+    removePack: (DictionaryPackId) -> Unit,
 ) {
-    DictionarySectionCard(title = stringResource(R.string.dictionary_offline_packs)) {
+    DictionarySectionCard(R.string.dictionary_offline_packs) {
         Column {
             if (statuses.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.dictionary_pack_checking),
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    stringResource(R.string.dictionary_pack_checking), Modifier.padding(vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else {
-                statuses.forEachIndexed { index, status ->
-                    DictionaryPackRow(
-                        status = status,
-                        enabled = enabled,
-                        onImport = { onImport(status) },
-                        onDelete = { onDelete(status) },
-                    )
-                    if (index != statuses.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 52.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
-                    }
-                }
+            }
+            statuses.forEachIndexed { index, pack ->
+                if (index > 0) DictionaryDivider(52)
+                DictionaryPackRow(pack, canEdit, importPack, removePack)
             }
         }
     }
@@ -305,113 +240,77 @@ private fun DictionaryPackGroup(
 @Composable
 private fun DictionaryPackRow(
     status: DictionaryPackStatus,
-    enabled: Boolean,
-    onImport: () -> Unit,
-    onDelete: () -> Unit,
+    canEdit: Boolean,
+    importPack: (DictionaryPackId) -> Unit,
+    removePack: (DictionaryPackId) -> Unit,
 ) {
-    val statusText = when {
-        status.invalidReason != null || status.invalidKind != null -> stringResource(
-            dictionaryPackFailureMessageResource(status.invalidKind ?: DictionaryPackFailureKind.UNKNOWN)
-        )
+    val id = status.spec.id
+    val damaged = status.invalidReason != null || status.invalidKind != null
+    val message = when {
+        damaged -> stringResource(dictionaryPackFailureMessageResource(status.invalidKind ?: DictionaryPackFailureKind.UNKNOWN))
         status.installed -> stringResource(R.string.dictionary_pack_installed)
         else -> stringResource(R.string.dictionary_pack_not_installed)
-    }.orEmpty()
-    val badge = when (status.spec.id) {
-        DictionaryPackId.ECDICT -> "EN"
-        DictionaryPackId.JMDICT -> "日"
-        DictionaryPackId.KOREAN_BASIC -> "한"
     }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(
-            modifier = Modifier.size(40.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
+    val palette = MaterialTheme.colorScheme
+    val tint = when {
+        damaged -> palette.error
+        status.installed -> palette.primary
+        else -> palette.onSurfaceVariant
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val badge = when (id) {
+            DictionaryPackId.ECDICT -> "EN"
+            DictionaryPackId.JMDICT -> "日"
+            DictionaryPackId.KOREAN_BASIC -> "한"
+        }
+        Surface(modifier = Modifier.size(40.dp), shape = CircleShape,
+            color = palette.secondaryContainer, contentColor = palette.onSecondaryContainer) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(badge, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
             }
         }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp, end = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = status.spec.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = when {
-                    status.invalidReason != null || status.invalidKind != null -> MaterialTheme.colorScheme.error
-                    status.installed -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (status.installed || status.invalidReason != null || status.invalidKind != null) {
-            IconButton(onClick = onDelete, enabled = enabled) {
-                Icon(
-                    imageVector = Icons.Default.DeleteOutline,
-                    contentDescription = stringResource(R.string.dictionary_pack_delete),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        DictionaryLabels(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp),
+            status.spec.displayName, message, tint, compact = true)
+        if (damaged || status.installed) {
+            IconButton(onClick = { removePack(id) }, enabled = canEdit) {
+                Icon(Icons.Default.DeleteOutline, stringResource(R.string.dictionary_pack_delete), tint = palette.onSurfaceVariant)
             }
         }
-        TextButton(onClick = onImport, enabled = enabled) {
-            Text(
-                text = stringResource(
-                    if (status.installed) R.string.dictionary_pack_action_replace
-                    else R.string.dictionary_pack_action_import
-                ),
-                maxLines = 1,
-            )
-        }
+        val action = if (status.installed) R.string.dictionary_pack_action_replace else R.string.dictionary_pack_action_import
+        TextButton(onClick = { importPack(id) }, enabled = canEdit) { Text(stringResource(action), maxLines = 1) }
     }
 }
 
 @Composable
-private fun DictionarySectionCard(
-    title: String,
-    content: @Composable () -> Unit,
+private fun DictionaryLabels(
+    modifier: Modifier, title: String, subtitle: String,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    compact: Boolean = false,
 ) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
+            maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = color,
+            maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun DictionaryDivider(start: Int) {
+    HorizontalDivider(Modifier.padding(start = start.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun DictionarySectionCard(title: Int, content: @Composable () -> Unit) {
+    val palette = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        colors = CardDefaults.cardColors(containerColor = palette.surface, contentColor = palette.onSurface),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(title), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
             content()
         }
     }

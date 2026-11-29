@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.app.Dialog
@@ -6,10 +5,9 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.os.Build
 import android.text.InputType
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.Window
@@ -22,439 +20,189 @@ import android.widget.ScrollView
 import android.widget.TextView
 import dev.clickn.translate.R
 import dev.clickn.translate.translate.TranslationMemoryScope
+import timber.log.Timber
 
-data class TranslationCorrectionRequest(
-    val observedSource: String,
-    val translation: String,
-)
-
+data class TranslationCorrectionRequest(val observedSource: String, val translation: String)
+data class TranslationCorrectionGlossaryDraft(val sourceTerm: String, val targetTerm: String)
 data class TranslationCorrectionDraft(
-    val observedSource: String,
-    val correctedSource: String,
-    val correctedTranslation: String,
-    val rememberTranslation: Boolean,
-    val glossary: TranslationCorrectionGlossaryDraft?,
+    val observedSource: String, val correctedSource: String, val correctedTranslation: String,
+    val rememberTranslation: Boolean, val glossary: TranslationCorrectionGlossaryDraft?,
 )
 
-data class TranslationCorrectionGlossaryDraft(
-    val sourceTerm: String,
-    val targetTerm: String,
-)
-
-internal fun buildTranslationCorrectionGlossaryDraft(
-    enabled: Boolean,
-    sourceTerm: String,
-    targetTerm: String,
-): TranslationCorrectionGlossaryDraft? {
+internal fun buildTranslationCorrectionGlossaryDraft(enabled: Boolean, sourceTerm: String, targetTerm: String): TranslationCorrectionGlossaryDraft? {
     if (!enabled) return null
-    require(sourceTerm.isNotBlank()) { "Glossary source term is empty." }
-    require(targetTerm.isNotBlank()) { "Glossary target term is empty." }
-    return TranslationCorrectionGlossaryDraft(
-        sourceTerm = sourceTerm.trim(),
-        targetTerm = targetTerm.trim(),
-    )
+    val pair = TranslationCorrectionGlossaryDraft(sourceTerm.trim(), targetTerm.trim())
+    require(pair.sourceTerm.isNotEmpty()) { "Glossary source term is empty." }
+    require(pair.targetTerm.isNotEmpty()) { "Glossary target term is empty." }
+    return pair
 }
 
-internal fun isTranslationCorrectionActionAvailable(
-    isFinal: Boolean,
-    source: String?,
-    translation: String?,
-): Boolean =
-    isFinal &&
-        !source.isNullOrBlank() &&
-        isTranslationBlockTextActionable(translation)
+internal fun isTranslationCorrectionActionAvailable(isFinal: Boolean, source: String?, translation: String?) =
+    !source.isNullOrBlank() && isFinal && isTranslationBlockTextActionable(translation)
 
-class TranslationCorrectionOverlay(
-    private val context: Context,
-) {
-    private var dialog: Dialog? = null
-
-    fun isShown(): Boolean = dialog?.isShowing == true
-
-    fun dismiss() {
-        val current = dialog
-        dialog = null
-        runCatching { current?.dismiss() }
+internal enum class CorrectionInput(val error: Int) {
+    SOURCE(R.string.translation_correction_source_required), TRANSLATION(R.string.translation_correction_translation_required),
+    TERM(R.string.translation_correction_glossary_source_required), MEANING(R.string.translation_correction_glossary_target_required),
+}
+internal fun missingCorrectionInput(source: String, translation: String, glossary: Boolean, term: String, meaning: String): CorrectionInput? =
+    when {
+        source.isBlank() -> CorrectionInput.SOURCE
+        translation.isBlank() -> CorrectionInput.TRANSLATION
+        glossary && term.isBlank() -> CorrectionInput.TERM
+        glossary && meaning.isBlank() -> CorrectionInput.MEANING
+        else -> null
     }
 
-    fun show(
-        request: TranslationCorrectionRequest,
-        scope: TranslationMemoryScope?,
-        onSave: (TranslationCorrectionDraft) -> Unit,
-    ) {
-        dismiss()
-        val density = context.resources.displayMetrics.density
-        val palette = FloatingMenuTourPalette.colors(
-            nightMode = context.resources.configuration.uiMode and
-                Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
-        )
-        val horizontalPadding = (16 * density).toInt()
-        val contentPadding = (24 * density).toInt()
-        val actionPadding = (12 * density).toInt()
+class TranslationCorrectionOverlay(private val context: Context) {
+    private var current: Dialog? = null
+    fun isShown() = current?.isShowing == true
+    fun dismiss() {
+        val held = current
+        current = null
+        try { held?.dismiss() } catch (closed: RuntimeException) { Timber.i(closed) }
+    }
 
-        val sourceInput = editor(
-            hint = context.getString(R.string.translation_correction_source_hint),
-            value = request.observedSource,
-            palette = palette,
-            density = density,
-        )
-        val translationInput = editor(
-            hint = context.getString(R.string.translation_correction_translation_hint),
-            value = request.translation,
-            palette = palette,
-            density = density,
-        )
-        val remember = checkbox(
-            label = context.getString(R.string.translation_correction_remember),
-            checked = true,
-            palette = palette,
-        )
-        val applicationScope = scope?.takeIf { it.packageName.isNotBlank() }
-        val quickGlossary = checkbox(
-            label = applicationScope?.let {
-                context.getString(R.string.translation_correction_glossary_format, it.appLabel)
-            } ?: context.getString(R.string.translation_correction_glossary_global),
-            checked = false,
-            palette = palette,
-        )
-        val glossarySourceInput = termEditor(
-            hint = context.getString(R.string.translation_correction_glossary_source_hint),
-            palette = palette,
-            density = density,
-        )
-        val glossaryTargetInput = termEditor(
-            hint = context.getString(R.string.translation_correction_glossary_target_hint),
-            palette = palette,
-            density = density,
-        )
-        val glossaryFields = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding((32 * density).toInt(), 0, 0, (4 * density).toInt())
-            addView(glossarySourceInput, matchWidth())
-            addView(spacer((8 * density).toInt()))
-            addView(glossaryTargetInput, matchWidth())
+    @Suppress("DEPRECATION")
+    fun show(request: TranslationCorrectionRequest, scope: TranslationMemoryScope?, onSave: (TranslationCorrectionDraft) -> Unit) {
+        dismiss()
+        val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val colors = FloatingMenuTourPalette.colors(dark)
+        val unit = context.resources.displayMetrics.density
+        fun px(dp: Int) = (unit * dp).toInt()
+        fun text(label: Int, color: Int, size: Int) = TextView(context).apply { setText(label); setTextColor(color); textSize = size.toFloat() }
+        fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        fun add(parent: LinearLayout, view: View, gap: Int = 0) {
+            parent.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(gap) })
         }
-        quickGlossary.setOnCheckedChangeListener { _, checked ->
-            if (checked) {
-                if (glossarySourceInput.text.isBlank()) {
-                    glossarySourceInput.setText(sourceInput.text.toString().trim())
-                }
-                if (glossaryTargetInput.text.isBlank()) {
-                    glossaryTargetInput.setText(translationInput.text.toString().trim())
-                }
-            }
+        fun field(hint: Int, initial: String = "", single: Boolean = false) = EditText(context).apply {
+            setHint(hint)
+            setText(initial)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or if (single) 0 else InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            if (single) setSingleLine(true)
+            minLines = if (single) 1 else 2
+            maxLines = if (single) 1 else 6
+            textSize = 15f
+            setTextColor(colors.text)
+            setHintTextColor(colors.secondaryText)
+            backgroundTintList = ColorStateList.valueOf(colors.border)
+            setPadding(px(12), px(8), px(12), px(8))
+        }
+        fun check(label: String, checked: Boolean) = CheckBox(context).apply {
+            text = label
+            isChecked = checked
+            setTextColor(colors.text)
+            textSize = 14f
+            buttonTintList = ColorStateList.valueOf(colors.accent)
+        }
+        fun note(id: Int) = text(id, colors.secondaryText, 13).apply { setPaddingRelative(px(32), 0, 0, px(4)) }
+        fun button(label: Int, foreground: Int, brush: Int, edge: Int) = text(label, foreground, 14).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(14), px(9), px(14), px(9))
+            background = roundedOverlay(brush, 6 * unit).apply { setStroke(px(1).coerceAtLeast(1), edge) }
+        }
+
+        val source = field(R.string.translation_correction_source_hint, request.observedSource)
+        val output = field(R.string.translation_correction_translation_hint, request.translation)
+        val term = field(R.string.translation_correction_glossary_source_hint, single = true)
+        val meaning = field(R.string.translation_correction_glossary_target_hint, single = true)
+        val remember = check(context.getString(R.string.translation_correction_remember), checked = true)
+        val app = scope?.takeIf { it.packageName.isNotBlank() }
+        val glossaryLabel = if (app == null) context.getString(R.string.translation_correction_glossary_global)
+            else context.getString(R.string.translation_correction_glossary_format, app.appLabel)
+        val glossary = check(glossaryLabel, checked = false)
+        val glossaryFields = column().apply {
+            setPaddingRelative(px(32), 0, 0, px(4))
+            add(this, term)
+            add(this, meaning, 8)
+            visibility = View.GONE
+        }
+        glossary.setOnCheckedChangeListener { _, checked ->
+            if (checked && term.text.isNullOrBlank()) term.setText(source.text.toString().trim())
+            if (checked && meaning.text.isNullOrBlank()) meaning.setText(output.text.toString().trim())
             glossaryFields.visibility = if (checked) View.VISIBLE else View.GONE
         }
 
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(sourceInput, matchWidth())
-            addView(spacer((12 * density).toInt()))
-            addView(translationInput, matchWidth())
-            addView(spacer((12 * density).toInt()))
-            addView(remember, matchWidth())
-            addView(TextView(context).apply {
-                text = context.getString(R.string.translation_correction_remember_summary)
-                setTextColor(palette.secondaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding((32 * density).toInt(), 0, 0, (4 * density).toInt())
-            })
-            addView(quickGlossary, matchWidth())
-            addView(TextView(context).apply {
-                text = context.getString(R.string.translation_correction_glossary_summary)
-                setTextColor(palette.secondaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding((32 * density).toInt(), 0, 0, (4 * density).toInt())
-            })
-            addView(glossaryFields, matchWidth())
+        val fields = column().apply {
+            add(this, source)
+            add(this, output, 12)
+            add(this, remember, 12)
+            add(this, note(R.string.translation_correction_remember_summary))
+            add(this, glossary)
+            add(this, note(R.string.translation_correction_glossary_summary))
+            add(this, glossaryFields)
         }
-        val scroll = ScrollView(context).apply {
-            isFillViewport = false
-            addView(
-                content,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-        }
-        val column = object : LinearLayout(context) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val maxHeight = View.MeasureSpec.getSize(heightMeasureSpec)
-                val scrollParams = scroll.layoutParams as? LinearLayout.LayoutParams
-                if (scrollParams == null || maxHeight <= 0) {
-                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-                    return
+        val scroll = ScrollView(context).apply { addView(fields) }
+        val cancel = button(R.string.translation_correction_cancel, colors.text, Color.TRANSPARENT, colors.border)
+        cancel.setOnClickListener { dismiss() }
+        val save = button(R.string.translation_correction_save, colors.actionText, colors.accent, colors.accent)
+        save.setOnClickListener {
+            val original = source.text.toString().trim()
+            val translated = output.text.toString().trim()
+            val sourceTerm = term.text.toString()
+            val targetTerm = meaning.text.toString()
+            val missing = missingCorrectionInput(original, translated, glossary.isChecked, sourceTerm, targetTerm)
+            if (missing != null) {
+                val invalid = when (missing) {
+                    CorrectionInput.SOURCE -> source
+                    CorrectionInput.TRANSLATION -> output
+                    CorrectionInput.TERM -> term
+                    CorrectionInput.MEANING -> meaning
                 }
-                scrollParams.height = LinearLayout.LayoutParams.WRAP_CONTENT
-                scrollParams.weight = 0f
-                super.onMeasure(
-                    widthMeasureSpec,
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                )
-                if (measuredHeight > maxHeight) {
-                    scrollParams.height = 0
-                    scrollParams.weight = 1f
-                    super.onMeasure(
-                        widthMeasureSpec,
-                        View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.EXACTLY),
-                    )
-                }
-            }
-        }.apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(context).apply {
-                text = context.getString(R.string.translation_correction_title)
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(contentPadding, contentPadding, contentPadding, (16 * density).toInt())
-            })
-            addView(
-                scroll,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    leftMargin = contentPadding
-                    rightMargin = contentPadding
-                },
-            )
-        }
-        val actions = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(actionPadding, actionPadding, actionPadding, actionPadding)
-        }
-        val cancel = actionButton(
-            label = context.getString(R.string.translation_correction_cancel),
-            foreground = palette.text,
-            background = Color.TRANSPARENT,
-            border = palette.border,
-            density = density,
-        ).apply {
-            setOnClickListener { dismiss() }
-        }
-        val save = actionButton(
-            label = context.getString(R.string.translation_correction_save),
-            foreground = palette.actionText,
-            background = palette.accent,
-            border = palette.accent,
-            density = density,
-        ).apply {
-            setOnClickListener {
-                val correctedSource = sourceInput.text.toString().trim()
-                val correctedTranslation = translationInput.text.toString().trim()
-                if (correctedSource.isBlank()) {
-                    sourceInput.error = context.getString(R.string.translation_correction_source_required)
-                    sourceInput.requestFocus()
-                    return@setOnClickListener
-                }
-                if (correctedTranslation.isBlank()) {
-                    translationInput.error =
-                        context.getString(R.string.translation_correction_translation_required)
-                    translationInput.requestFocus()
-                    return@setOnClickListener
-                }
-                if (quickGlossary.isChecked && glossarySourceInput.text.isNullOrBlank()) {
-                    glossarySourceInput.error =
-                        context.getString(R.string.translation_correction_glossary_source_required)
-                    glossarySourceInput.requestFocus()
-                    return@setOnClickListener
-                }
-                if (quickGlossary.isChecked && glossaryTargetInput.text.isNullOrBlank()) {
-                    glossaryTargetInput.error =
-                        context.getString(R.string.translation_correction_glossary_target_required)
-                    glossaryTargetInput.requestFocus()
-                    return@setOnClickListener
-                }
-                onSave(
-                    TranslationCorrectionDraft(
-                        observedSource = request.observedSource,
-                        correctedSource = correctedSource,
-                        correctedTranslation = correctedTranslation,
-                        rememberTranslation = remember.isChecked,
-                        glossary = buildTranslationCorrectionGlossaryDraft(
-                            enabled = quickGlossary.isChecked,
-                            sourceTerm = glossarySourceInput.text.toString(),
-                            targetTerm = glossaryTargetInput.text.toString(),
-                        ),
-                    )
-                )
+                invalid.error = context.getString(missing.error)
+                invalid.requestFocus()
+            } else {
+                onSave(TranslationCorrectionDraft(request.observedSource, original, translated,
+                    rememberTranslation = remember.isChecked,
+                    glossary = buildTranslationCorrectionGlossaryDraft(glossary.isChecked, sourceTerm, targetTerm)))
                 dismiss()
             }
         }
-        actions.addView(cancel)
-        actions.addView(spacer((8 * density).toInt()))
-        actions.addView(save)
-        column.addView(
-            actions,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ),
-        )
-
-        val shell = object : FrameLayout(context) {
+        val actions = LinearLayout(context).apply {
+            gravity = Gravity.END
+            setPadding(px(12), px(12), px(12), px(12))
+            addView(cancel)
+            addView(save, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
+        }
+        val panel = object : LinearLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val screenWidth = View.MeasureSpec.getSize(widthMeasureSpec)
-                val screenHeight = View.MeasureSpec.getSize(heightMeasureSpec)
-                val maxWidth = minOf(screenWidth - horizontalPadding * 2, (560 * density).toInt())
-                    .coerceAtLeast(1)
-                val maxHeight = minOf(
-                    (screenHeight * 0.85f).toInt(),
-                    (640 * density).toInt(),
-                ).coerceAtLeast(1)
-                super.onMeasure(
-                    View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST),
-                )
+                val width = minOf(px(560), MeasureSpec.getSize(widthMeasureSpec)).coerceAtLeast(1)
+                val height = minOf(px(640), (MeasureSpec.getSize(heightMeasureSpec) * .85f).toInt()).coerceAtLeast(1)
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
             }
         }.apply {
-            background = GradientDrawable().apply {
-                cornerRadius = 8 * density
-                setColor(palette.surface)
-                setStroke((1 * density).toInt().coerceAtLeast(1), palette.border)
-            }
-            elevation = 8 * density
+            orientation = LinearLayout.VERTICAL
             isClickable = true
-            setOnClickListener { }
-            addView(
-                column,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                ),
-            )
+            elevation = 8 * unit
+            background = roundedOverlay(colors.surface, 8 * unit).apply { setStroke(px(1).coerceAtLeast(1), colors.border) }
+            add(this, text(R.string.translation_correction_title, colors.text, 21).apply {
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(px(24), px(24), px(24), px(16))
+            })
+            addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f).apply { leftMargin = px(24); rightMargin = px(24) })
+            add(this, actions)
         }
         val backdrop = FrameLayout(context).apply {
+            setPadding(px(16), px(16), px(16), px(16))
             setBackgroundColor(0x66000000)
-            setPadding(horizontalPadding, horizontalPadding, horizontalPadding, horizontalPadding)
-            isClickable = true
             setOnClickListener { dismiss() }
-            addView(
-                shell,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.CENTER,
-                ),
-            )
+            addView(panel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         }
-
-        val host = Dialog(context, R.style.Theme_ClickTranslate_Transparent)
-        host.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        host.setCancelable(true)
-        host.setContentView(backdrop)
-        val window = requireNotNull(host.window)
-        window.setType(overlayWindowType())
-        window.setBackgroundDrawableResource(android.R.color.transparent)
+        val popup = Dialog(context, R.style.Theme_ClickTranslate_Transparent)
+        popup.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        popup.setContentView(backdrop)
+        popup.setOnDismissListener { if (current === popup) current = null }
+        val window = requireNotNull(popup.window)
+        window.setType(if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        host.setOnDismissListener {
-            if (dialog === host) dialog = null
-        }
+        window.setBackgroundDrawableResource(android.R.color.transparent)
         try {
-            host.show()
-            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            dialog = host
+            popup.show()
+            window.setLayout(-1, -1)
+            current = popup
         } catch (failure: RuntimeException) {
-            runCatching { host.dismiss() }
-            timber.log.Timber.w(failure, "Could not attach the correction editor")
+            runCatching { popup.dismiss() }
+            Timber.w(failure, "Correction editor window unavailable")
         }
     }
-
-    private fun editor(
-        hint: String,
-        value: String,
-        palette: FloatingMenuTourColors,
-        density: Float,
-    ): EditText = EditText(context).apply {
-        this.hint = hint
-        setText(value)
-        setTextColor(palette.text)
-        setHintTextColor(palette.secondaryText)
-        backgroundTintList = ColorStateList.valueOf(palette.border)
-        inputType = InputType.TYPE_CLASS_TEXT or
-            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        minLines = 2
-        maxLines = 6
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        setPadding(
-            (12 * density).toInt(),
-            (8 * density).toInt(),
-            (12 * density).toInt(),
-            (8 * density).toInt(),
-        )
-    }
-
-    private fun termEditor(
-        hint: String,
-        palette: FloatingMenuTourColors,
-        density: Float,
-    ): EditText = editor(
-        hint = hint,
-        value = "",
-        palette = palette,
-        density = density,
-    ).apply {
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        minLines = 1
-        maxLines = 1
-        isSingleLine = true
-    }
-
-    private fun checkbox(
-        label: String,
-        checked: Boolean,
-        palette: FloatingMenuTourColors,
-    ): CheckBox = CheckBox(context).apply {
-        text = label
-        isChecked = checked
-        setTextColor(palette.text)
-        buttonTintList = ColorStateList.valueOf(palette.accent)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-    }
-
-    private fun actionButton(
-        label: String,
-        foreground: Int,
-        background: Int,
-        border: Int,
-        density: Float,
-    ): TextView = TextView(context).apply {
-        text = label
-        setTextColor(foreground)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        gravity = Gravity.CENTER
-        val horizontal = (14 * density).toInt()
-        val vertical = (9 * density).toInt()
-        setPadding(horizontal, vertical, horizontal, vertical)
-        this.background = GradientDrawable().apply {
-            cornerRadius = 6 * density
-            setColor(background)
-            setStroke((1 * density).toInt().coerceAtLeast(1), border)
-        }
-        isClickable = true
-    }
-
-    private fun spacer(size: Int): View = View(context).apply {
-        layoutParams = LinearLayout.LayoutParams(size, size)
-    }
-
-    private fun matchWidth(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        )
-
-    private fun overlayWindowType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
 }

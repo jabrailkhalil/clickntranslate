@@ -136,17 +136,33 @@ class AppPermissionPreparationTest {
             assertTrue(path, ui.contains("ACTION_ACCESSIBILITY_SETTINGS"))
         }
         val coordinator = source("shizuku/AppPermissionCoordinator.kt")
-        val entry = coordinator.substringAfter("suspend fun configureIfReady(): AppPermissionResult {")
-            .substringBefore("private fun hasReadyShizuku")
-        assertTrue(entry.contains("if (!hasReadyShizuku()) return currentState().result()"))
-        assertTrue(entry.indexOf("if (!hasReadyShizuku())") < entry.indexOf("return configure(requireAlreadyReady = true)"))
-        val readyOnly = coordinator.substringAfter("if (requireAlreadyReady) {").substringBefore("} else {")
-        assertTrue(readyOnly.contains("verifyShellPrivilegeAsync()"))
-        assertTrue(readyOnly.contains("hasReadyShizuku()"))
-        assertTrue(coordinator.contains("shizuku.isServiceRunning() && shizuku.hasPermission() && shizuku.shellPrivilegeOk.value"))
-        assertFalse("manual entry must not request Shizuku permission", readyOnly.contains("ensureReady()"))
-        assertTrue(coordinator.contains("mutex.withLock"))
-        assertTrue(coordinator.contains("prepareMissingAppPermissions("))
+        val manual = coordinator.substringAfter("suspend fun configureIfReady(): AppPermissionResult {")
+            .substringBefore("private fun ready()")
+        assertTrue(manual.contains("if (!ready()) return currentState().result()"))
+        assertTrue(manual.contains("verifyShellPrivilegeAsync()"))
+        assertFalse(manual.contains("requestPermission("))
+        assertFalse(manual.contains("ensureReady"))
+        assertTrue(coordinator.contains("prepare(shizuku::ensureReady)"))
+        assertTrue(coordinator.contains("admission.withLock"))
         assertTrue(source("shizuku/AppPermissionPreparation.kt").contains("waitForRetry: suspend () -> Unit = { delay(100) }"))
+    }
+
+    @Test fun concurrentServiceEditsPreserveOtherAppsAndNeverRewriteAnAlreadyEnabledEntry() = runBlocking {
+        suspend fun result(reads: List<String?>): Pair<Boolean, List<String>> {
+            val input = reads.iterator()
+            val writes = mutableListOf<String>()
+            val enabled = updateServiceMembership(
+                read = { input.next() },
+                includeOwn = { withAccessibilityService(it, "app.owned", "app.owned.Accessibility") },
+                write = { writes.add(it) },
+            )
+            return enabled to writes
+        }
+        val mine = "app.owned/app.owned.Accessibility"
+        assertEquals(true to emptyList<String>(), result(listOf(" ${mine} ")))
+        assertEquals(true to listOf("other/.A:new/.B:${mine}"), result(listOf("other/.A", "other/.A:new/.B", "other/.A:new/.B")))
+        assertEquals(true to emptyList<String>(), result(listOf("other/.A", "other/.A:${mine}")))
+        assertEquals(false to emptyList<String>(), result(listOf("one/.A", null)))
+        assertEquals(false to emptyList<String>(), result(listOf("one/.A", "two/.B", "three/.C", "four/.D")))
     }
 }

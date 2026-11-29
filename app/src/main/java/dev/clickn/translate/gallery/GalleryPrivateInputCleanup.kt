@@ -73,6 +73,17 @@ internal fun removeOrphanGalleryInputs(
     references: List<GalleryPrivateInputReference>,
     checkpoint: () -> Unit = {},
 ) {
+    removeUnreferencedGalleryInputs(filesDir, references, null, checkpoint)
+}
+
+/** Limit explicit task deletion to its own UUID, retaining inputs still referenced by legacy jobs. */
+internal fun removeGalleryInputsForTask(filesDir: Path, taskId: String, references: List<GalleryPrivateInputReference>) {
+    if (canonicalUuid(taskId)) removeUnreferencedGalleryInputs(filesDir, references, taskId) {}
+}
+
+private fun removeUnreferencedGalleryInputs(
+    filesDir: Path, references: List<GalleryPrivateInputReference>, onlyTask: String?, checkpoint: () -> Unit,
+) {
     val files = filesDir.toAbsolutePath().normalize()
     val root = files.resolve("gallery_translation")
     if (!Files.isDirectory(root, NOFOLLOW_LINKS) || Files.isSymbolicLink(files)) return
@@ -90,23 +101,25 @@ internal fun removeOrphanGalleryInputs(
         if (!referenceHasOnlyUnlinkedParents(normalized, files)) return
         paths.add(normalized)
     }
-    Files.newDirectoryStream(root).use { children ->
-        for (child in children) {
-            checkpoint()
-            val candidate = child.toAbsolutePath().normalize()
-            if (candidate.parent != root || !canonicalUuid(candidate.fileName.toString())) continue
-            if (candidate.fileName.toString() in taskIds) continue // Every status, even an empty task.
-            if (paths.any { it.startsWith(candidate) || candidate.startsWith(it) }) continue
-            if (!Files.isDirectory(candidate, NOFOLLOW_LINKS)) continue
-            try {
-                if (plainPrivateTree(candidate, checkpoint)) deletePlainPrivateTree(root, candidate, checkpoint)
-            } catch (_: IOException) {
-                // Leave an unreadable candidate in place; never guess or broaden ownership.
-            } catch (_: SecurityException) {
-                // Other candidates remain independently eligible.
-            }
+    val candidates = if (onlyTask == null) null else root.resolve(onlyTask)
+    fun removeIfOwned(child: Path) {
+        checkpoint()
+        val candidate = child.toAbsolutePath().normalize()
+        if (candidate.parent != root || !canonicalUuid(candidate.fileName.toString())) return
+        if (candidate.fileName.toString() in taskIds) return // Every status, even an empty task.
+        if (paths.any { it.startsWith(candidate) || candidate.startsWith(it) }) return
+        if (!Files.isDirectory(candidate, NOFOLLOW_LINKS)) return
+        try {
+            if (plainPrivateTree(candidate, checkpoint)) deletePlainPrivateTree(root, candidate, checkpoint)
+        } catch (_: IOException) {
+            // Leave an unreadable candidate in place; never guess or broaden ownership.
+        } catch (_: SecurityException) {
+            // Other candidates remain independently eligible.
         }
     }
+    if (candidates == null) {
+        Files.newDirectoryStream(root).use { children -> children.forEach(::removeIfOwned) }
+    } else removeIfOwned(candidates)
 }
 
 private fun canonicalUuid(name: String): Boolean =

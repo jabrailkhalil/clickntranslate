@@ -294,48 +294,7 @@ class SettingsRepository internal constructor(
     private var defaultDictionaryPromptProvider: () -> String = {
         context.getString(R.string.default_dictionary_prompt)
     }
-    private val secureStringKeys = listOf(
-        Keys.LingvaUrl, Keys.LibreUrl, Keys.LibreKey, Keys.MyMemoryEmail,
-        Keys.BaseUrl,
-        Keys.ApiKey,
-        Keys.AnthropicBaseUrl,
-        Keys.AnthropicApiKey,
-        Keys.Prompt,
-        Keys.OpenAiRequestOptions,
-        Keys.BaiduKey,
-        Keys.BaiduSecret,
-        Keys.TencentId,
-        Keys.TencentKey,
-        Keys.PaddleMirror,
-        Keys.MangaOcrMirror,
-        Keys.OrientationModelMirror,
-        Keys.DeeplKey,
-        Keys.DeeplBaseUrl,
-        Keys.DeeplCustomToken,
-        Keys.NiuTransApiKey,
-        Keys.NiuTransAppId,
-        Keys.YoudaoAppKey,
-        Keys.YoudaoAppSecret,
-        Keys.PaddleAiStudioToken,
-        Keys.VolcAccessKeyId,
-        Keys.VolcSecretAccessKey,
-        Keys.BaiduFanyiAppId,
-        Keys.BaiduFanyiSecretKey,
-        Keys.UmiOcrBaseUrl,
-        Keys.LunaOcrBaseUrl,
-        Keys.TtsHttpBaseUrl,
-        Keys.TtsHttpBearerToken,
-        Keys.TtsVolcengineBaseUrl,
-        Keys.TtsVolcengineApiKey,
-        Keys.TtsMiniMaxBaseUrl,
-        Keys.TtsMiniMaxApiKey,
-        Keys.TtsMimoBaseUrl,
-        Keys.TtsMimoApiKey,
-        Keys.CleartextHosts,
-        Keys.DictionaryPrompt,
-        Keys.LocalLlmMirror,
-        Keys.TranslationPresets
-    )
+    private val secureStringKeys get() = protectedFields.keys
 
     internal val selectionSnapshots: Flow<TranslationSelectionSnapshot> = settingsStore.data
         .map { prefs -> TranslationSelectionSnapshot(prefs.toSettings(), TranslationSelectionRevision.read(prefs)) }
@@ -788,690 +747,589 @@ class SettingsRepository internal constructor(
         }
     }
 
+    private class StoredField<T>(
+        val load: (Preferences, Settings) -> T,
+    )
+
+    private object Fields {
+        private val writers = ArrayList<(MutablePreferences, Settings) -> Unit>()
+
+        fun write(prefs: MutablePreferences, settings: Settings) {
+            for (writer in writers) writer(prefs, settings)
+        }
+
+        private fun <T> field(
+            load: (Preferences, Settings) -> T,
+            save: (MutablePreferences, Settings) -> Unit,
+        ): StoredField<T> {
+            writers.add(save)
+            return StoredField(load)
+        }
+
+        private fun <T : Any> value(
+            key: Preferences.Key<T>,
+            pick: (Settings) -> T,
+            normalize: (T) -> T = { it },
+        ): StoredField<T> = field(
+            { store, defaults -> normalize(store[key] ?: pick(defaults)) },
+            { store, next -> store[key] = normalize(pick(next)) },
+        )
+
+        private inline fun <reified E : Enum<E>> choice(
+            key: Preferences.Key<String>,
+            noinline pick: (Settings) -> E,
+            legacyKey: Preferences.Key<String>? = null,
+            aliases: Map<String, E> = emptyMap(),
+        ): StoredField<E> {
+            val names = enumValues<E>().associateBy { it.name } + aliases
+            return field(
+                { store, defaults -> names[store[key] ?: legacyKey?.let { store[it] }] ?: pick(defaults) },
+                { store, settings -> store[key] = pick(settings).name },
+            )
+        }
+
+        private fun csv(key: Preferences.Key<String>, pick: (Settings) -> List<String>) = field(
+            { store, defaults -> store[key]?.let { splitNames(it) } ?: pick(defaults) },
+            { store, next -> store[key] = pick(next).joinToString(",") },
+        )
+
+        private fun splitNames(raw: String): List<String> =
+            raw.splitToSequence(',').map(String::trim).filter(String::isNotEmpty).toList()
+
+        private val olderLanguages = mapOf("AUTO" to "auto", "JA" to "ja", "ZH" to "zh-CN", "EN" to "en", "KO" to "ko")
+        val sourceLang = field(
+            { store, defaults -> (store[Keys.SourceLang] ?: defaults.sourceLang).let { olderLanguages[it] ?: it } },
+            { store, settings -> store[Keys.SourceLang] = settings.sourceLang },
+        )
+        val ttsProvider = field(
+            { store, defaults -> parseTtsProvider(store[Keys.TtsProvider].orEmpty(), defaults.ttsProvider) },
+            { store, settings -> store[Keys.TtsProvider] = settings.ttsProvider.name },
+        )
+        val retryFailedTranslation = field(
+            { store, defaults -> store[Keys.RetryFailedTranslation] ?: store[Keys.LegacyRetryEmptyTranslation] ?: defaults.retryFailedTranslation },
+            { store, settings ->
+                store[Keys.RetryFailedTranslation] = settings.retryFailedTranslation
+                store.remove(Keys.LegacyRetryEmptyTranslation)
+            },
+        )
+        val mangaSoundEffectsEnabled = field(
+            { store, _ -> store[Keys.MangaSoundEffectsEnabled] ?: false },
+            { store, settings -> store[Keys.MangaSoundEffectsEnabled] = settings.mangaSoundEffectsEnabled },
+        )
+        private val menuIds = MenuItemId.entries.associateBy { it.name }
+        val floatingMenuItemOrder = field(
+            { store, defaults ->
+                val known = store[Keys.FloatingMenuOrder]?.let { raw -> splitNames(raw).mapNotNull(menuIds::get) }
+                if (known.isNullOrEmpty()) defaults.floatingMenuItemOrder else FloatingMenu.normalizeOrder(known.distinct())
+            },
+            { store, settings -> store[Keys.FloatingMenuOrder] = settings.floatingMenuItemOrder.joinToString(",") { it.name } },
+        )
+        val customBorderStyle = choice(Keys.CustomBorderStyle, Settings::customBorderStyle, Keys.LegacyFloatingWindowBorderStyle)
+        val renderMode = choice(Keys.RenderModeKey, Settings::renderMode, aliases = mapOf("BANNER" to RenderMode.FLOATING_WINDOW))
+        val ttsMimoModel = choice(Keys.TtsMimoModel, Settings::ttsMimoModel)
+        val pinnedLanguages = csv(Keys.PinnedLangs, Settings::pinnedLanguages)
+        val mlKitRecentSourceLanguages = csv(Keys.MlKitRecentSourceLanguages, Settings::mlKitRecentSourceLanguages)
+        val preprocess = field(
+            { store, defaults ->
+                val base = defaults.preprocess
+                PreprocessOptions(store[Keys.Upscale] ?: base.upscale2x, store[Keys.Invert] ?: base.invert, store[Keys.Binarize] ?: base.binarize)
+            },
+            { store, settings ->
+                val options = settings.preprocess
+                store[Keys.Upscale] = options.upscale2x
+                store[Keys.Invert] = options.invert
+                store[Keys.Binarize] = options.binarize
+            },
+        )
+        private val orientations = dev.clickn.translate.ocr.TextOrientation.entries.associateBy { it.name }
+        val manualTextOrientation = field(
+            { store, _ -> orientations[store[Keys.ManualTextOrient]] },
+            { store, settings ->
+                val orientation = settings.manualTextOrientation
+                if (orientation == null) store.remove(Keys.ManualTextOrient) else store[Keys.ManualTextOrient] = orientation.name
+            },
+        )
+        val model = value(Keys.Model, Settings::model)
+        val anthropicModel = value(Keys.AnthropicModel, Settings::anthropicModel)
+        val targetLang = value(Keys.TargetLang, Settings::targetLang)
+        val ocrEngine = choice(Keys.OcrEngine, Settings::ocrEngine)
+        val captureLoopIntervalMs = value(Keys.LoopInterval, Settings::captureLoopIntervalMs)
+        val loopTriggerMode = choice(Keys.LoopTriggerMode, Settings::loopTriggerMode)
+        val loopSkipSimilarFrames = value(Keys.LoopSkipSimilarFrames, Settings::loopSkipSimilarFrames)
+        val loopTextRegionMode = choice(Keys.LoopTextRegionMode, Settings::loopTextRegionMode)
+        val loopTranslateRegionOnly = value(Keys.LoopTranslateRegionOnly, Settings::loopTranslateRegionOnly)
+        val developerOptionsEnabled = value(Keys.DeveloperOptionsEnabled, Settings::developerOptionsEnabled)
+        val performanceOverlayEnabled = value(Keys.PerformanceOverlayEnabled, Settings::performanceOverlayEnabled)
+        val ocrScreenshotSavingEnabled = value(Keys.OcrScreenshotSavingEnabled, Settings::ocrScreenshotSavingEnabled)
+        val disableTranslationCache = value(Keys.DisableTranslationCache, Settings::disableTranslationCache)
+        val batchCumulativeCompletionTimeEnabled = value(Keys.BatchCumulativeCompletionTimeEnabled, Settings::batchCumulativeCompletionTimeEnabled)
+        val shareEntireScreen = value(Keys.ShareEntireScreen, Settings::shareEntireScreen)
+        val translationContextMode = choice(Keys.TranslationContextMode, Settings::translationContextMode)
+        val ocrRedBoxModeEnabled = value(Keys.OcrRedBoxModeEnabled, Settings::ocrRedBoxModeEnabled)
+        val ocrRedBoxShowSourceText = value(Keys.OcrRedBoxShowSourceText, Settings::ocrRedBoxShowSourceText)
+        val ocrRedBoxShowTranslation = value(Keys.OcrRedBoxShowTranslation, Settings::ocrRedBoxShowTranslation)
+        val overlayStyleMode = choice(Keys.OverlayStyleMode, Settings::overlayStyleMode)
+        val overlayTextSizeSp = value(Keys.TextSize, Settings::overlayTextSizeSp)
+        val overlayAlpha = value(Keys.Alpha, Settings::overlayAlpha)
+        val overlayFontFileName = value(Keys.OverlayFontFileName, Settings::overlayFontFileName)
+        val overlayFontDisplayName = value(Keys.OverlayFontDisplayName, Settings::overlayFontDisplayName)
+        val captureRegionSavedScreenW = value(Keys.RegionSavedW, Settings::captureRegionSavedScreenW)
+        val captureRegionSavedScreenH = value(Keys.RegionSavedH, Settings::captureRegionSavedScreenH)
+        val captureRegionBorderEnabled = value(Keys.RegionBorderEnabled, Settings::captureRegionBorderEnabled)
+        val captureRegionHideOnCapture = value(Keys.RegionHideOnCapture, Settings::captureRegionHideOnCapture)
+        val captureRegionBorderColor = value(Keys.RegionBorderColor, Settings::captureRegionBorderColor)
+        val captureRegionBorderStyle = choice(Keys.RegionBorderStyle, Settings::captureRegionBorderStyle)
+        val captureRegionAdjustmentEnabled = value(Keys.RegionAdjustmentEnabled, Settings::captureRegionAdjustmentEnabled)
+        val streamingTranslate = value(Keys.Streaming, Settings::streamingTranslate)
+        val ttsEnabled = value(Keys.TtsEnabled, Settings::ttsEnabled)
+        val ttsVoice = value(Keys.TtsVoice, Settings::ttsVoice)
+        val ttsEmotion = value(Keys.TtsEmotion, Settings::ttsEmotion)
+        val ttsHttpResponseMode = choice(Keys.TtsHttpResponseMode, Settings::ttsHttpResponseMode)
+        val ttsVolcengineResource = choice(Keys.TtsVolcengineResource, Settings::ttsVolcengineResource)
+        val ttsVolcengineSpeaker = value(Keys.TtsVolcengineSpeaker, Settings::ttsVolcengineSpeaker)
+        val ttsVolcengineModel = value(Keys.TtsVolcengineModel, Settings::ttsVolcengineModel)
+        val ttsVolcengineContext = value(Keys.TtsVolcengineContext, Settings::ttsVolcengineContext)
+        val ttsVolcengineToneFidelity = value(Keys.TtsVolcengineToneFidelity, Settings::ttsVolcengineToneFidelity)
+        val ttsMiniMaxModel = choice(Keys.TtsMiniMaxModel, Settings::ttsMiniMaxModel)
+        val ttsMiniMaxVoice = value(Keys.TtsMiniMaxVoice, Settings::ttsMiniMaxVoice)
+        val ttsMiniMaxEmotion = value(Keys.TtsMiniMaxEmotion, Settings::ttsMiniMaxEmotion)
+        val ttsMimoVoice = value(Keys.TtsMimoVoice, Settings::ttsMimoVoice)
+        val ttsMimoVoiceSampleUri = value(Keys.TtsMimoVoiceSampleUri, Settings::ttsMimoVoiceSampleUri)
+        val translationBlockInteractionMode = choice(Keys.TranslationBlockInteractionMode, Settings::translationBlockInteractionMode)
+        val a11yVolumeTrigger = value(Keys.A11yVolume, Settings::a11yVolumeTrigger)
+        val tencentRegion = value(Keys.TencentRegion, Settings::tencentRegion)
+        val overlayPlacement = choice(Keys.Placement, Settings::overlayPlacement)
+        val paddleModelVersion = choice(Keys.PaddleVersion, Settings::paddleModelVersion)
+        val paddleDetectionProfile = choice(Keys.PaddleDetectionProfile, Settings::paddleDetectionProfile)
+        val overlayOffsetX = value(Keys.OffsetX, Settings::overlayOffsetX)
+        val overlayOffsetY = value(Keys.OffsetY, Settings::overlayOffsetY)
+        val overlayTheme = choice(Keys.ThemeKey, Settings::overlayTheme)
+        val customBgColor = value(Keys.CustomBg, Settings::customBgColor)
+        val customFgColor = value(Keys.CustomFg, Settings::customFgColor)
+        val customBorderColor = value(Keys.CustomBorder, Settings::customBorderColor)
+        val customBorderWidth = value(Keys.CustomBorderW, Settings::customBorderWidth)
+        val translatorEngine = choice(Keys.TranslatorEng, Settings::translatorEngine)
+        val translationGlossaryEnabled = value(Keys.TranslationGlossaryEnabled, Settings::translationGlossaryEnabled)
+        val sourcePreservationEnabled = value(Keys.SourcePreservationEnabled, Settings::sourcePreservationEnabled)
+        val translationMemoryEnabled = value(Keys.TranslationMemoryEnabled, Settings::translationMemoryEnabled)
+        val foregroundAppDetectionMode = choice(Keys.ForegroundAppDetectionMode, Settings::foregroundAppDetectionMode)
+        val sendAppNameToTranslator = value(Keys.SendAppNameToTranslator, Settings::sendAppNameToTranslator)
+        val deeplPro = value(Keys.DeeplPro, Settings::deeplPro)
+        val deeplProtocol = choice(Keys.DeeplProtocol, Settings::deeplProtocol)
+        val deeplBearerAuth = value(Keys.DeeplBearerAuth, Settings::deeplBearerAuth)
+        val niuTransMode = choice(Keys.NiuTransMode, Settings::niuTransMode)
+        val niuTransTermLibraryId = value(Keys.NiuTransTermLibraryId, Settings::niuTransTermLibraryId)
+        val niuTransMemoryLibraryId = value(Keys.NiuTransMemoryLibraryId, Settings::niuTransMemoryLibraryId)
+        val floatingButtonSizeDp = value(Keys.FloatingSize, Settings::floatingButtonSizeDp)
+        val floatingButtonX = value(Keys.FloatingX, Settings::floatingButtonX)
+        val floatingButtonY = value(Keys.FloatingY, Settings::floatingButtonY)
+        val floatingButtonSnapToEdge = value(Keys.FloatingSnapEdge, Settings::floatingButtonSnapToEdge)
+        val floatingButtonAutoDock = value(Keys.FloatingAutoDock, Settings::floatingButtonAutoDock)
+        val floatingButtonDockInsetDp = value(Keys.FloatingDockInset, Settings::floatingButtonDockInsetDp)
+        val floatingWindowX = value(Keys.FloatingWindowX, Settings::floatingWindowX)
+        val floatingWindowY = value(Keys.FloatingWindowY, Settings::floatingWindowY)
+        val floatingWindowWidthDp = value(Keys.FloatingWindowW, Settings::floatingWindowWidthDp)
+        val floatingWindowHeightDp = value(Keys.FloatingWindowH, Settings::floatingWindowHeightDp)
+        val floatingWindowContentMode = choice(Keys.FloatingWindowContentMode, Settings::floatingWindowContentMode)
+        val floatingWindowLocked = value(Keys.FloatingWindowLocked, Settings::floatingWindowLocked)
+        val floatingWindowAutoHideWhenObstructing = value(Keys.FloatingWindowAutoHideWhenObstructing, Settings::floatingWindowAutoHideWhenObstructing)
+        val overlayAllowWrap = value(Keys.OverlayWrap, Settings::overlayAllowWrap)
+        val overlayAvoidCollision = value(Keys.OverlayCollision, Settings::overlayAvoidCollision)
+        val baiduOcrEndpoint = choice(Keys.BaiduEndpoint, Settings::baiduOcrEndpoint)
+        val baiduOcrLanguage = choice(Keys.BaiduLanguage, Settings::baiduOcrLanguage)
+        val tencentOcrEndpoint = choice(Keys.TencentEndpoint, Settings::tencentOcrEndpoint)
+        val tencentOcrLanguage = choice(Keys.TencentLanguage, Settings::tencentOcrLanguage)
+        val apiTimeoutSeconds = value(Keys.ApiTimeoutSec, Settings::apiTimeoutSeconds)
+        val mergeAdjacentBlocks = value(Keys.MergeAdjacent, Settings::mergeAdjacentBlocks)
+        val mergeStrength = choice(Keys.MergeStrengthKey, Settings::mergeStrength)
+        val textOrientationAutoDetect = value(Keys.TextOrientAutoDetect, Settings::textOrientationAutoDetect)
+        val captureContentOrientation = choice(Keys.CaptureContentOrientation, Settings::captureContentOrientation)
+        val volcRegion = value(Keys.VolcRegion, Settings::volcRegion)
+        val activeTranslationPresetId = value(Keys.ActiveTranslationPresetId, Settings::activeTranslationPresetId)
+        val floatingButtonSkill = choice(Keys.FloatingSkillKey, Settings::floatingButtonSkill)
+        val inputTranslationDoubleAction = choice(Keys.InputTranslationDoubleAction, Settings::inputTranslationDoubleAction)
+        val wordSelectPreciseAdjust = value(Keys.WordSelectPreciseAdjust, Settings::wordSelectPreciseAdjust)
+        val wordSelectCardMode = value(Keys.WordSelectCardMode, Settings::wordSelectCardMode)
+        val wordSelectExtractOnly = value(Keys.WordSelectExtractOnly, Settings::wordSelectExtractOnly)
+        val wordSelectRememberRegion = value(Keys.WordSelectRememberRegion, Settings::wordSelectRememberRegion)
+        val wordSelectLastRegionSavedScreenW = value(Keys.WordSelectLastRegionSavedW, Settings::wordSelectLastRegionSavedScreenW)
+        val wordSelectLastRegionSavedScreenH = value(Keys.WordSelectLastRegionSavedH, Settings::wordSelectLastRegionSavedScreenH)
+        val dictionaryLookupMode = choice(Keys.DictionaryLookupMode, Settings::dictionaryLookupMode)
+        val dictionaryTapLookupEnabled = value(Keys.DictionaryTapLookupEnabled, Settings::dictionaryTapLookupEnabled)
+        val localLlmContextSize = value(Keys.LocalLlmCtxSize, Settings::localLlmContextSize)
+        val localLlmMaxNewTokens = value(Keys.LocalLlmMaxNewTokens, Settings::localLlmMaxNewTokens)
+        val localLlmMirror = choice(Keys.LocalLlmMirrorChoice, Settings::localLlmMirror)
+        val dbnetProbThresh = value(Keys.DbnetProbThresh, Settings::dbnetProbThresh)
+        val dbnetBoxScoreThresh = value(Keys.DbnetBoxScoreThresh, Settings::dbnetBoxScoreThresh)
+        val dbnetUnclipRatio = value(Keys.DbnetUnclipRatio, Settings::dbnetUnclipRatio)
+        val mangaOcrDbnetUnclipRatio = value(Keys.MangaOcrDbnetUnclipRatio, Settings::mangaOcrDbnetUnclipRatio)
+        val loopTextStableDurationMs = value(Keys.LoopTextStableDuration, Settings::loopTextStableDurationMs, ::normalizeLoopTextStableDuration)
+        val loopFrameSimilarityThreshold = value(Keys.LoopFrameSimilarityThreshold, Settings::loopFrameSimilarityThreshold, ::normalizeLoopFrameSimilarity)
+        val captureRegionBorderWidthDp = value(Keys.RegionBorderWidth, Settings::captureRegionBorderWidthDp, ::normalizedCaptureRegionBorderWidthDp)
+        val floatingButtonAlpha = value(Keys.FloatingAlpha, Settings::floatingButtonAlpha, ::normalizedFloatingButtonAlpha)
+        val arcMenuPageSize = value(Keys.ArcMenuPageSize, Settings::arcMenuPageSize, FloatingMenu::coercePageSize)
+        val ttsSpeed = value(Keys.TtsSpeed, Settings::ttsSpeed, { it.coerceIn(0.25f, 4f) })
+        val ttsPitch = value(Keys.TtsPitch, Settings::ttsPitch, { it.coerceIn(0.25f, 4f) })
+        val ttsGainDb = value(Keys.TtsGainDb, Settings::ttsGainDb, { it.coerceIn(MIN_TTS_PLAYBACK_GAIN_DB, MAX_TTS_PLAYBACK_GAIN_DB) })
+        val ttsVolcenginePitch = value(Keys.TtsVolcenginePitch, Settings::ttsVolcenginePitch, { it.coerceIn(-12, 12) })
+        val ttsMiniMaxPitch = value(Keys.TtsMiniMaxPitch, Settings::ttsMiniMaxPitch, { it.coerceIn(-12, 12) })
+        val ttsMiniMaxSpeed = value(Keys.TtsMiniMaxSpeed, Settings::ttsMiniMaxSpeed, { it.coerceIn(0.5f, 2f) })
+    }
+
+    private inline fun <reified T> decodePreference(raw: String?): T? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            json.decodeFromString<T>(raw)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun MutablePreferences.writeStructured(settings: Settings) {
+        this[Keys.AutoOcr] = json.encodeToString(settings.autoOcr.normalized())
+        this[Keys.OverlayTextStyle] = json.encodeToString(settings.overlayTextStyle.normalized())
+        this[Keys.OverlayFonts] = json.encodeToString(OverlayFontPolicy.normalizeImportedFonts(settings.overlayFonts))
+        fun region(value: CaptureRegion?) = value?.let { json.encodeToString(it) }.orEmpty()
+        this[Keys.Region] = region(settings.captureRegion)
+        this[Keys.WordSelectLastRegion] = region(settings.wordSelectLastRegion)
+        this[Keys.TtsMimoPresetInstruction] = settings.ttsMimoInstruction
+        this[Keys.TtsMimoVoiceDesignPrompt] = settings.ttsMimoVoiceDesignPrompt
+        this[Keys.TtsMimoVoiceCloneInstruction] = settings.ttsMimoVoiceCloneInstruction
+        remove(Keys.TtsMimoInstruction)
+        val plan = resolveTranslationOutputSettings(settings.translationOutputFollowRecognition,
+            settings.translationOutputLayout, settings.translationOutputDirection)
+        this[Keys.TranslationOutputFollowRecognition] = plan.followRecognition
+        this[Keys.TranslationOutputLayout] = plan.layout.name
+        this[Keys.TranslationOutputDirection] = plan.direction.name
+        this[Keys.BubbleClusterGap] = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP
+        this[Keys.MangaOcrCropPaddingPx] = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX
+    }
+
+    private val protectedFields = mapOf<Preferences.Key<String>, (Settings) -> String>(
+        Keys.BaseUrl to Settings::baseUrl,
+        Keys.ApiKey to Settings::apiKey,
+        Keys.AnthropicBaseUrl to Settings::anthropicBaseUrl,
+        Keys.AnthropicApiKey to Settings::anthropicApiKey,
+        Keys.Prompt to Settings::promptTemplate,
+        Keys.TtsHttpBaseUrl to Settings::ttsHttpBaseUrl,
+        Keys.TtsHttpBearerToken to Settings::ttsHttpBearerToken,
+        Keys.TtsVolcengineBaseUrl to Settings::ttsVolcengineBaseUrl,
+        Keys.TtsVolcengineApiKey to Settings::ttsVolcengineApiKey,
+        Keys.TtsMiniMaxBaseUrl to Settings::ttsMiniMaxBaseUrl,
+        Keys.TtsMiniMaxApiKey to Settings::ttsMiniMaxApiKey,
+        Keys.TtsMimoBaseUrl to Settings::ttsMimoBaseUrl,
+        Keys.TtsMimoApiKey to Settings::ttsMimoApiKey,
+        Keys.BaiduKey to Settings::baiduOcrApiKey,
+        Keys.BaiduSecret to Settings::baiduOcrSecretKey,
+        Keys.TencentId to Settings::tencentSecretId,
+        Keys.TencentKey to Settings::tencentSecretKey,
+        Keys.PaddleMirror to Settings::paddleModelMirrorUrl,
+        Keys.MangaOcrMirror to Settings::mangaOcrModelMirrorUrl,
+        Keys.OrientationModelMirror to Settings::orientationModelMirrorUrl,
+        Keys.LingvaUrl to Settings::lingvaBaseUrl,
+        Keys.LibreUrl to Settings::libreTranslateBaseUrl,
+        Keys.LibreKey to Settings::libreTranslateApiKey,
+        Keys.MyMemoryEmail to Settings::myMemoryEmail,
+        Keys.DeeplKey to Settings::deeplApiKey,
+        Keys.DeeplBaseUrl to Settings::deeplBaseUrl,
+        Keys.DeeplCustomToken to Settings::deeplCustomToken,
+        Keys.NiuTransApiKey to Settings::niuTransApiKey,
+        Keys.NiuTransAppId to Settings::niuTransAppId,
+        Keys.UmiOcrBaseUrl to Settings::umiOcrBaseUrl,
+        Keys.LunaOcrBaseUrl to Settings::lunaOcrBaseUrl,
+        Keys.PaddleAiStudioToken to Settings::paddleAiStudioToken,
+        Keys.YoudaoAppKey to Settings::youdaoAppKey,
+        Keys.YoudaoAppSecret to Settings::youdaoAppSecret,
+        Keys.VolcAccessKeyId to Settings::volcAccessKeyId,
+        Keys.VolcSecretAccessKey to Settings::volcSecretAccessKey,
+        Keys.BaiduFanyiAppId to Settings::baiduFanyiAppId,
+        Keys.BaiduFanyiSecretKey to Settings::baiduFanyiSecretKey,
+        Keys.DictionaryPrompt to Settings::dictionaryPrompt,
+        Keys.LocalLlmMirror to Settings::localLlmMirrorUrl,
+        Keys.OpenAiRequestOptions to { json.encodeToString(it.openAiRequestOptions.normalized()) },
+        Keys.CleartextHosts to { CleartextHostPolicy.normalize(it.cleartextAllowedHosts).joinToString("\n") },
+        Keys.TranslationPresets to { settings ->
+            json.encodeToString(settings.translationPresets.filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }
+                .map(MangaOcrAdvancedSettingsPolicy::normalize))
+        },
+    )
+
+    private fun MutablePreferences.writeProtectedFields(previous: Settings, next: Settings) {
+        val locked by lazy(LazyThreadSafetyMode.NONE) { hasUnreadableBinding() }
+        for ((key, encode) in protectedFields) {
+            val candidate = encode(next)
+            val existing = this[key]
+            val changed = candidate != encode(previous)
+            if (changed && locked) throw SecureSettingsUnavailableException()
+            if (existing != null) {
+                if (!changed && key in credentialStringKeys) {
+                    migrateLegacyValue(key, existing)
+                    continue
+                }
+                if (secretCodec.isEncrypted(existing)) {
+                    if (!changed) continue
+                    if (secretCodec.decodeStored(existing) == null) throw SecureSettingsUnavailableException()
+                }
+            }
+            putSecure(key, candidate)
+        }
+    }
+
     private suspend fun updateWithPreferences(
         readBack: Boolean = false,
         rollback: SettingsImportRollback? = null,
         explicitTranslationChoice: Boolean = false,
         transform: (Settings, MutablePreferences) -> Settings?,
     ): Settings = withContext(Dispatchers.IO) {
-        var committed: Settings? = null
+        lateinit var result: Settings
         settingsStore.edit { prefs ->
-            val beforeImport = if (rollback != null) prefs.asMap().toMap() else null
+            val oldPreferences = rollback?.let { prefs.asMap().toMap() }
             val current = prefs.toSettings()
-            val requested = transform(current, prefs)
-            if (requested == null) {
-                committed = current
+            val change = transform(current, prefs)
+            if (change == null) {
+                result = current
                 return@edit
             }
-            val languageSafe = if (
-                translationLanguageCodesConflict(requested.sourceLang, requested.targetLang)
-            ) {
-                requested.copy(
-                    sourceLang = current.sourceLang,
-                    targetLang = current.targetLang,
-                )
-            } else {
-                requested
-            }
-            val next = MangaOcrSettingsPolicy.normalize(languageSafe)
-            val hasUnreadableBinding by lazy { prefs.hasUnreadableBinding() }
-            fun writeProtected(key: Preferences.Key<String>, read: (Settings) -> String) {
-                val value = read(next)
-                val stored = prefs[key]
-                val changed = read(current) != value
-                if (changed && hasUnreadableBinding) throw SecureSettingsUnavailableException()
-                if (!changed && stored != null && key in credentialStringKeys) {
-                    prefs.migrateLegacyValue(key, stored)
-                    return
+            val next = MangaOcrSettingsPolicy.normalize(
+                if (translationLanguageCodesConflict(change.sourceLang, change.targetLang))
+                    change.copy(sourceLang = current.sourceLang, targetLang = current.targetLang) else change,
+            )
+            if (current.translationPresets !== next.translationPresets) {
+                val keep = next.translationPresets.mapTo(HashSet()) { it.id }
+                for (profile in current.translationPresets) {
+                    if (profile.id !in keep) prefs.remove(presetCredentialKey(profile.id))
                 }
-                if (stored != null && secretCodec.isEncrypted(stored)) {
-                    // A locked Keystore makes reads return UI defaults. An edit to a different
-                    // setting must leave the original ciphertext and its endpoint untouched.
-                    if (!changed) return
-                    if (secretCodec.decodeStored(stored) == null) throw SecureSettingsUnavailableException()
-                }
-                prefs.putSecure(key, value)
             }
-            val remainingPresetIds = next.translationPresets.mapTo(mutableSetOf()) { it.id }
-            current.translationPresets.filterNot { it.id in remainingPresetIds }
-                .forEach { prefs.remove(presetCredentialKey(it.id)) }
-            writeProtected(Keys.BaseUrl, Settings::baseUrl)
-            writeProtected(Keys.ApiKey, Settings::apiKey)
-            prefs[Keys.Model] = next.model
-            writeProtected(Keys.AnthropicBaseUrl, Settings::anthropicBaseUrl)
-            writeProtected(Keys.AnthropicApiKey, Settings::anthropicApiKey)
-            prefs[Keys.AnthropicModel] = next.anthropicModel
-            prefs[Keys.SourceLang] = next.sourceLang
-            prefs[Keys.TargetLang] = next.targetLang
-            writeProtected(Keys.Prompt, Settings::promptTemplate)
-            writeProtected(Keys.OpenAiRequestOptions) { json.encodeToString(it.openAiRequestOptions.normalized()) }
-            prefs[Keys.OcrEngine] = next.ocrEngine.name
-            prefs[Keys.AutoOcr] = json.encodeToString(AutoOcrSettings.serializer(), next.autoOcr.normalized())
-            prefs[Keys.LoopInterval] = next.captureLoopIntervalMs
-            prefs[Keys.LoopTriggerMode] = next.loopTriggerMode.name
-            prefs[Keys.LoopTextStableDuration] =
-                normalizeLoopTextStableDuration(next.loopTextStableDurationMs)
-            prefs[Keys.LoopSkipSimilarFrames] = next.loopSkipSimilarFrames
-            prefs[Keys.LoopFrameSimilarityThreshold] =
-                normalizeLoopFrameSimilarity(next.loopFrameSimilarityThreshold)
-            prefs[Keys.LoopTextRegionMode] = next.loopTextRegionMode.name
-            prefs[Keys.LoopTranslateRegionOnly] = next.loopTranslateRegionOnly
-            prefs[Keys.DeveloperOptionsEnabled] = next.developerOptionsEnabled
-            prefs[Keys.ShareEntireScreen] = next.shareEntireScreen
-            prefs[Keys.PerformanceOverlayEnabled] = next.performanceOverlayEnabled
-            prefs[Keys.OcrScreenshotSavingEnabled] = next.ocrScreenshotSavingEnabled
-            prefs[Keys.DisableTranslationCache] = next.disableTranslationCache
-            prefs[Keys.BatchCumulativeCompletionTimeEnabled] =
-                next.batchCumulativeCompletionTimeEnabled
-            prefs[Keys.TranslationContextMode] = next.translationContextMode.name
-            prefs[Keys.OcrRedBoxModeEnabled] = next.ocrRedBoxModeEnabled
-            prefs[Keys.OcrRedBoxShowSourceText] = next.ocrRedBoxShowSourceText
-            prefs[Keys.OcrRedBoxShowTranslation] = next.ocrRedBoxShowTranslation
-            prefs[Keys.OverlayStyleMode] = next.overlayStyleMode.name
-            prefs[Keys.TextSize] = next.overlayTextSizeSp
-            prefs[Keys.OverlayTextStyle] = json.encodeToString(next.overlayTextStyle.normalized())
-            prefs[Keys.Alpha] = next.overlayAlpha
-            prefs[Keys.OverlayFontFileName] = next.overlayFontFileName
-            prefs[Keys.OverlayFontDisplayName] = next.overlayFontDisplayName
-            prefs[Keys.OverlayFonts] = json.encodeToString(
-                OverlayFontPolicy.normalizeImportedFonts(next.overlayFonts)
-            )
-            prefs[Keys.Region] = next.captureRegion?.let { json.encodeToString(it) } ?: ""
-            prefs[Keys.RegionSavedW] = next.captureRegionSavedScreenW
-            prefs[Keys.RegionSavedH] = next.captureRegionSavedScreenH
-            prefs[Keys.RegionBorderEnabled] = next.captureRegionBorderEnabled
-            prefs[Keys.RegionHideOnCapture] = next.captureRegionHideOnCapture
-            prefs[Keys.RegionBorderColor] = next.captureRegionBorderColor
-            prefs[Keys.RegionBorderWidth] =
-                normalizedCaptureRegionBorderWidthDp(next.captureRegionBorderWidthDp)
-            prefs[Keys.RegionBorderStyle] = next.captureRegionBorderStyle.name
-            prefs[Keys.RegionAdjustmentEnabled] = next.captureRegionAdjustmentEnabled
-            prefs[Keys.Streaming] = next.streamingTranslate
-            prefs[Keys.RetryFailedTranslation] = next.retryFailedTranslation
-            prefs.remove(Keys.LegacyRetryEmptyTranslation)
-            prefs[Keys.TtsEnabled] = next.ttsEnabled
-            prefs[Keys.TtsProvider] = next.ttsProvider.name
-            prefs[Keys.TtsVoice] = next.ttsVoice
-            prefs[Keys.TtsEmotion] = next.ttsEmotion
-            prefs[Keys.TtsSpeed] = next.ttsSpeed.coerceIn(0.25f, 4.0f)
-            prefs[Keys.TtsPitch] = next.ttsPitch.coerceIn(0.25f, 4.0f)
-            prefs[Keys.TtsGainDb] = next.ttsGainDb.coerceIn(
-                MIN_TTS_PLAYBACK_GAIN_DB,
-                MAX_TTS_PLAYBACK_GAIN_DB,
-            )
-            writeProtected(Keys.TtsHttpBaseUrl, Settings::ttsHttpBaseUrl)
-            writeProtected(Keys.TtsHttpBearerToken, Settings::ttsHttpBearerToken)
-            prefs[Keys.TtsHttpResponseMode] = next.ttsHttpResponseMode.name
-            prefs[Keys.TtsVolcengineResource] = next.ttsVolcengineResource.name
-            writeProtected(Keys.TtsVolcengineBaseUrl, Settings::ttsVolcengineBaseUrl)
-            writeProtected(Keys.TtsVolcengineApiKey, Settings::ttsVolcengineApiKey)
-            prefs[Keys.TtsVolcengineSpeaker] = next.ttsVolcengineSpeaker
-            prefs[Keys.TtsVolcengineModel] = next.ttsVolcengineModel
-            prefs[Keys.TtsVolcengineContext] = next.ttsVolcengineContext
-            prefs[Keys.TtsVolcenginePitch] = next.ttsVolcenginePitch.coerceIn(-12, 12)
-            prefs[Keys.TtsVolcengineToneFidelity] = next.ttsVolcengineToneFidelity
-            prefs[Keys.TtsMiniMaxModel] = next.ttsMiniMaxModel.name
-            writeProtected(Keys.TtsMiniMaxBaseUrl, Settings::ttsMiniMaxBaseUrl)
-            writeProtected(Keys.TtsMiniMaxApiKey, Settings::ttsMiniMaxApiKey)
-            prefs[Keys.TtsMiniMaxVoice] = next.ttsMiniMaxVoice
-            prefs[Keys.TtsMiniMaxEmotion] = next.ttsMiniMaxEmotion
-            prefs[Keys.TtsMiniMaxSpeed] = next.ttsMiniMaxSpeed.coerceIn(0.5f, 2.0f)
-            prefs[Keys.TtsMiniMaxPitch] = next.ttsMiniMaxPitch.coerceIn(-12, 12)
-            prefs[Keys.TtsMimoModel] = next.ttsMimoModel.name
-            writeProtected(Keys.TtsMimoBaseUrl, Settings::ttsMimoBaseUrl)
-            writeProtected(Keys.TtsMimoApiKey, Settings::ttsMimoApiKey)
-            prefs[Keys.TtsMimoVoice] = next.ttsMimoVoice
-            prefs[Keys.TtsMimoPresetInstruction] = next.ttsMimoInstruction
-            prefs[Keys.TtsMimoVoiceDesignPrompt] = next.ttsMimoVoiceDesignPrompt
-            prefs[Keys.TtsMimoVoiceCloneInstruction] = next.ttsMimoVoiceCloneInstruction
-            prefs.remove(Keys.TtsMimoInstruction)
-            prefs[Keys.TtsMimoVoiceSampleUri] = next.ttsMimoVoiceSampleUri
-            prefs[Keys.RenderModeKey] = next.renderMode.name
-            prefs[Keys.TranslationBlockInteractionMode] = next.translationBlockInteractionMode.name
-            prefs[Keys.Upscale] = next.preprocess.upscale2x
-            prefs[Keys.Invert] = next.preprocess.invert
-            prefs[Keys.Binarize] = next.preprocess.binarize
-            writeProtected(Keys.BaiduKey, Settings::baiduOcrApiKey)
-            writeProtected(Keys.BaiduSecret, Settings::baiduOcrSecretKey)
-            prefs[Keys.A11yVolume] = next.a11yVolumeTrigger
-            writeProtected(Keys.TencentId, Settings::tencentSecretId)
-            writeProtected(Keys.TencentKey, Settings::tencentSecretKey)
-            prefs[Keys.TencentRegion] = next.tencentRegion
-            prefs[Keys.Placement] = next.overlayPlacement.name
-            prefs[Keys.PaddleVersion] = next.paddleModelVersion.name
-            prefs[Keys.PaddleDetectionProfile] = next.paddleDetectionProfile.name
-            writeProtected(Keys.PaddleMirror, Settings::paddleModelMirrorUrl)
-            writeProtected(Keys.MangaOcrMirror, Settings::mangaOcrModelMirrorUrl)
-            writeProtected(Keys.OrientationModelMirror, Settings::orientationModelMirrorUrl)
-            prefs[Keys.OffsetX] = next.overlayOffsetX
-            prefs[Keys.OffsetY] = next.overlayOffsetY
-            prefs[Keys.ThemeKey] = next.overlayTheme.name
-            prefs[Keys.CustomBg] = next.customBgColor
-            prefs[Keys.CustomFg] = next.customFgColor
-            prefs[Keys.CustomBorder] = next.customBorderColor
-            prefs[Keys.CustomBorderW] = next.customBorderWidth
-            prefs[Keys.TranslatorEng] = next.translatorEngine.name
-            prefs[Keys.TranslationGlossaryEnabled] = next.translationGlossaryEnabled
-            prefs[Keys.SourcePreservationEnabled] = next.sourcePreservationEnabled
-            prefs[Keys.MangaSoundEffectsEnabled] = next.mangaSoundEffectsEnabled
-            prefs[Keys.TranslationMemoryEnabled] = next.translationMemoryEnabled
-            prefs[Keys.ForegroundAppDetectionMode] = next.foregroundAppDetectionMode.name
-            prefs[Keys.SendAppNameToTranslator] = next.sendAppNameToTranslator
-            writeProtected(Keys.LingvaUrl, Settings::lingvaBaseUrl)
-            writeProtected(Keys.LibreUrl, Settings::libreTranslateBaseUrl)
-            writeProtected(Keys.LibreKey, Settings::libreTranslateApiKey)
-            writeProtected(Keys.MyMemoryEmail, Settings::myMemoryEmail)
-            writeProtected(Keys.DeeplKey, Settings::deeplApiKey)
-            prefs[Keys.DeeplPro] = next.deeplPro
-            prefs[Keys.DeeplProtocol] = next.deeplProtocol.name
-            writeProtected(Keys.DeeplBaseUrl, Settings::deeplBaseUrl)
-            prefs[Keys.DeeplBearerAuth] = next.deeplBearerAuth
-            writeProtected(Keys.DeeplCustomToken, Settings::deeplCustomToken)
-            prefs[Keys.NiuTransMode] = next.niuTransMode.name
-            writeProtected(Keys.NiuTransApiKey, Settings::niuTransApiKey)
-            writeProtected(Keys.NiuTransAppId, Settings::niuTransAppId)
-            prefs[Keys.NiuTransTermLibraryId] = next.niuTransTermLibraryId
-            prefs[Keys.NiuTransMemoryLibraryId] = next.niuTransMemoryLibraryId
-            prefs[Keys.FloatingSize] = next.floatingButtonSizeDp
-            prefs[Keys.FloatingAlpha] = normalizedFloatingButtonAlpha(next.floatingButtonAlpha)
-            prefs[Keys.FloatingX] = next.floatingButtonX
-            prefs[Keys.FloatingY] = next.floatingButtonY
-            prefs[Keys.FloatingSnapEdge] = next.floatingButtonSnapToEdge
-            prefs[Keys.FloatingAutoDock] = next.floatingButtonAutoDock
-            prefs[Keys.FloatingDockInset] = next.floatingButtonDockInsetDp
-            prefs[Keys.FloatingWindowX] = next.floatingWindowX
-            prefs[Keys.FloatingWindowY] = next.floatingWindowY
-            prefs[Keys.FloatingWindowW] = next.floatingWindowWidthDp
-            prefs[Keys.FloatingWindowH] = next.floatingWindowHeightDp
-            prefs[Keys.FloatingWindowContentMode] = next.floatingWindowContentMode.name
-            prefs[Keys.FloatingWindowLocked] = next.floatingWindowLocked
-            prefs[Keys.FloatingWindowAutoHideWhenObstructing] =
-                next.floatingWindowAutoHideWhenObstructing
-            prefs[Keys.CustomBorderStyle] = next.customBorderStyle.name
-            prefs[Keys.PinnedLangs] = next.pinnedLanguages.joinToString(",")
-            prefs[Keys.MlKitRecentSourceLanguages] = next.mlKitRecentSourceLanguages.joinToString(",")
-            prefs[Keys.OverlayWrap] = next.overlayAllowWrap
-            prefs[Keys.OverlayCollision] = next.overlayAvoidCollision
-            prefs[Keys.BaiduEndpoint] = next.baiduOcrEndpoint.name
-            prefs[Keys.BaiduLanguage] = next.baiduOcrLanguage.name
-            writeProtected(Keys.UmiOcrBaseUrl, Settings::umiOcrBaseUrl)
-            writeProtected(Keys.LunaOcrBaseUrl, Settings::lunaOcrBaseUrl)
-            writeProtected(Keys.PaddleAiStudioToken, Settings::paddleAiStudioToken)
-            prefs[Keys.TencentEndpoint] = next.tencentOcrEndpoint.name
-            prefs[Keys.TencentLanguage] = next.tencentOcrLanguage.name
-            prefs[Keys.ApiTimeoutSec] = next.apiTimeoutSeconds
-            prefs[Keys.MergeAdjacent] = next.mergeAdjacentBlocks
-            prefs[Keys.MergeStrengthKey] = next.mergeStrength.name
-            prefs[Keys.TextOrientAutoDetect] = next.textOrientationAutoDetect
-            prefs[Keys.CaptureContentOrientation] = next.captureContentOrientation.name
-            // null 用 remove 而非写空串：toSettings 用 runCatching valueOf 解析，空串会 fallback 到 null
-            // 但显式 remove 让 DataStore 文件更干净，未来 grep 无歧义
-            next.manualTextOrientation?.let { prefs[Keys.ManualTextOrient] = it.name }
-                ?: prefs.remove(Keys.ManualTextOrient)
-            val translationOutput = resolveTranslationOutputSettings(
-                next.translationOutputFollowRecognition,
-                next.translationOutputLayout,
-                next.translationOutputDirection,
-            )
-            prefs[Keys.TranslationOutputFollowRecognition] = translationOutput.followRecognition
-            prefs[Keys.TranslationOutputLayout] = translationOutput.layout.name
-            prefs[Keys.TranslationOutputDirection] = translationOutput.direction.name
-            writeProtected(Keys.YoudaoAppKey, Settings::youdaoAppKey)
-            writeProtected(Keys.YoudaoAppSecret, Settings::youdaoAppSecret)
-            writeProtected(Keys.VolcAccessKeyId, Settings::volcAccessKeyId)
-            writeProtected(Keys.VolcSecretAccessKey, Settings::volcSecretAccessKey)
-            prefs[Keys.VolcRegion] = next.volcRegion
-            writeProtected(Keys.BaiduFanyiAppId, Settings::baiduFanyiAppId)
-            writeProtected(Keys.BaiduFanyiSecretKey, Settings::baiduFanyiSecretKey)
-            writeProtected(Keys.CleartextHosts) { CleartextHostPolicy.normalize(it.cleartextAllowedHosts).joinToString("\n") }
-            prefs[Keys.FloatingMenuOrder] = next.floatingMenuItemOrder.joinToString(",") { it.name }
-            prefs[Keys.ArcMenuPageSize] = FloatingMenu.coercePageSize(next.arcMenuPageSize)
-            writeProtected(Keys.TranslationPresets) { settings ->
-                json.encodeToString(
-                    settings.translationPresets
-                        .map(MangaOcrAdvancedSettingsPolicy::normalize)
-                        .filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }
-                )
-            }
-            prefs[Keys.ActiveTranslationPresetId] = next.activeTranslationPresetId
-            prefs[Keys.FloatingSkillKey] = next.floatingButtonSkill.name
-            prefs[Keys.InputTranslationDoubleAction] = next.inputTranslationDoubleAction.name
-            prefs[Keys.WordSelectPreciseAdjust] = next.wordSelectPreciseAdjust
-            prefs[Keys.WordSelectCardMode] = next.wordSelectCardMode
-            prefs[Keys.WordSelectExtractOnly] = next.wordSelectExtractOnly
-            prefs[Keys.WordSelectRememberRegion] = next.wordSelectRememberRegion
-            prefs[Keys.WordSelectLastRegion] = next.wordSelectLastRegion?.let { json.encodeToString(it) } ?: ""
-            prefs[Keys.WordSelectLastRegionSavedW] = next.wordSelectLastRegionSavedScreenW
-            prefs[Keys.WordSelectLastRegionSavedH] = next.wordSelectLastRegionSavedScreenH
-            prefs[Keys.DictionaryLookupMode] = next.dictionaryLookupMode.name
-            prefs[Keys.DictionaryTapLookupEnabled] = next.dictionaryTapLookupEnabled
-            writeProtected(Keys.DictionaryPrompt, Settings::dictionaryPrompt)
-            prefs[Keys.LocalLlmCtxSize] = next.localLlmContextSize
-            prefs[Keys.LocalLlmMaxNewTokens] = next.localLlmMaxNewTokens
-            prefs[Keys.LocalLlmMirrorChoice] = next.localLlmMirror.name
-            writeProtected(Keys.LocalLlmMirror, Settings::localLlmMirrorUrl)
-            prefs[Keys.DbnetProbThresh] = next.dbnetProbThresh
-            prefs[Keys.DbnetBoxScoreThresh] = next.dbnetBoxScoreThresh
-            prefs[Keys.DbnetUnclipRatio] = next.dbnetUnclipRatio
-            prefs[Keys.MangaOcrDbnetUnclipRatio] = next.mangaOcrDbnetUnclipRatio
-            prefs[Keys.BubbleClusterGap] = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP
-            prefs[Keys.MangaOcrCropPaddingPx] = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX
-            committed = if (readBack) prefs.toSettings() else next
-            if (beforeImport != null) rollback?.record(beforeImport, prefs.asMap().toMap())
-            // Checkpoints compensate setting values; they must never rewind selection ownership.
+            prefs.writeProtectedFields(current, next)
+            Fields.write(prefs, next)
+            prefs.writeStructured(next)
+            result = if (readBack) prefs.toSettings() else next
+            if (oldPreferences != null) rollback.record(oldPreferences, prefs.asMap().toMap())
             TranslationSelectionRevision.record(prefs, current, next, explicitTranslationChoice)
         }
-        requireNotNull(committed)
+        result
     }
 
     private fun Preferences.toSettings(): Settings {
-        val default = defaultSettingsProvider()
-        val openAiAddress = providerAddress(Keys.BaseUrl, default.baseUrl)
-        val anthropicAddress = providerAddress(Keys.AnthropicBaseUrl, default.anthropicBaseUrl)
-        val libreAddress = providerAddress(Keys.LibreUrl, default.libreTranslateBaseUrl)
-        val deeplAddress = providerAddress(Keys.DeeplBaseUrl, default.deeplBaseUrl)
-        val ttsHttpAddress = providerAddress(Keys.TtsHttpBaseUrl, default.ttsHttpBaseUrl)
-        val volcengineAddress = providerAddress(Keys.TtsVolcengineBaseUrl, default.ttsVolcengineBaseUrl)
-        val miniMaxAddress = providerAddress(Keys.TtsMiniMaxBaseUrl, default.ttsMiniMaxBaseUrl)
-        val mimoAddress = providerAddress(Keys.TtsMimoBaseUrl, default.ttsMimoBaseUrl)
-        val storedTranslationOutputLayout = runCatching {
-            TranslationOutputLayout.valueOf(this[Keys.TranslationOutputLayout] ?: "")
-        }.getOrDefault(default.translationOutputLayout)
-        val storedTranslationOutputDirection = runCatching {
-            TranslationOutputDirection.valueOf(this[Keys.TranslationOutputDirection] ?: "")
-        }.getOrDefault(default.translationOutputDirection)
-        val translationOutput = resolveTranslationOutputSettings(
-            storedFollowRecognition = this[Keys.TranslationOutputFollowRecognition],
-            layout = storedTranslationOutputLayout,
-            direction = storedTranslationOutputDirection,
+        val defaults = defaultSettingsProvider()
+        fun <T> read(property: StoredField<T>) = property.load(this, defaults)
+        val output = resolveTranslationOutputSettings(
+            this[Keys.TranslationOutputFollowRecognition],
+            TranslationOutputLayout.entries.firstOrNull { it.name == this[Keys.TranslationOutputLayout] } ?: defaults.translationOutputLayout,
+            TranslationOutputDirection.entries.firstOrNull { it.name == this[Keys.TranslationOutputDirection] } ?: defaults.translationOutputDirection,
         )
-        val storedMimoModel = runCatching {
-            MimoTtsModel.valueOf(this[Keys.TtsMimoModel] ?: "")
-        }.getOrDefault(default.ttsMimoModel)
-        val mimoInstructions = resolveMimoInstructionValues(
-            model = storedMimoModel,
-            legacy = this[Keys.TtsMimoInstruction],
-            preset = this[Keys.TtsMimoPresetInstruction],
-            voiceDesign = this[Keys.TtsMimoVoiceDesignPrompt],
-            voiceClone = this[Keys.TtsMimoVoiceCloneInstruction],
-        )
+        val mimoModel = read(Fields.ttsMimoModel)
+        val instructions = resolveMimoInstructionValues(mimoModel, this[Keys.TtsMimoInstruction],
+            this[Keys.TtsMimoPresetInstruction], this[Keys.TtsMimoVoiceDesignPrompt], this[Keys.TtsMimoVoiceCloneInstruction])
+        val baseUrl = providerAddress(Keys.BaseUrl, defaults.baseUrl)
+        val anthropicBaseUrl = providerAddress(Keys.AnthropicBaseUrl, defaults.anthropicBaseUrl)
+        val ttsHttpBaseUrl = providerAddress(Keys.TtsHttpBaseUrl, defaults.ttsHttpBaseUrl)
+        val ttsVolcengineBaseUrl = providerAddress(Keys.TtsVolcengineBaseUrl, defaults.ttsVolcengineBaseUrl)
+        val ttsMiniMaxBaseUrl = providerAddress(Keys.TtsMiniMaxBaseUrl, defaults.ttsMiniMaxBaseUrl)
+        val ttsMimoBaseUrl = providerAddress(Keys.TtsMimoBaseUrl, defaults.ttsMimoBaseUrl)
+        val libreTranslateBaseUrl = providerAddress(Keys.LibreUrl, defaults.libreTranslateBaseUrl)
+        val deeplBaseUrl = providerAddress(Keys.DeeplBaseUrl, defaults.deeplBaseUrl)
+        val lingvaBaseUrl = providerAddress(Keys.LingvaUrl, defaults.lingvaBaseUrl)
+        val storedProfiles = secureString(Keys.TranslationPresets, "")
+        val profiles = if (storedProfiles.isBlank()) defaults.translationPresets else
+            decodePreference<List<TranslationPreset>>(storedProfiles).orEmpty().filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }
+
+        // Settings supplies empty runtimeTranslationContext, runtimeTranslationPromptContext,
+        // runtimeTranslationVisualContext, runtimeTranslationScopePackage and runtimeTranslationScopeLabel for each read.
         return MangaOcrSettingsPolicy.normalize(Settings(
-            baseUrl = openAiAddress.orEmpty(),
-            apiKey = providerKey(Keys.ApiKey, openAiAddress, default.apiKey),
-            model = this[Keys.Model] ?: default.model,
-            anthropicBaseUrl = anthropicAddress.orEmpty(),
-            anthropicApiKey = providerKey(Keys.AnthropicApiKey, anthropicAddress, default.anthropicApiKey),
-            anthropicModel = this[Keys.AnthropicModel] ?: default.anthropicModel,
-            // 兼容 0.1.x 旧用户：那时 sourceLang 用 enum.name（"AUTO"/"JA"/...）保存。
-            // 新版改为 BCP-47 tag（"auto"/"ja"/...）。读出时若是旧大写值，按 mapping 转回。
-            sourceLang = (this[Keys.SourceLang] ?: default.sourceLang).let { raw ->
-                when (raw) {
-                    "AUTO" -> "auto"; "JA" -> "ja"; "ZH" -> "zh-CN"
-                    "EN" -> "en"; "KO" -> "ko"
-                    else -> raw
-                }
-            },
-            targetLang = this[Keys.TargetLang] ?: default.targetLang,
-            // 首次启动（Keys.Prompt 不存在）使用资源里的本地化默认 prompt（中文系统给中文，英文给英文）。
-            // 用户保存过自己的 prompt 后这里读到自己的，不会被覆盖。
+            deeplPro = read(Fields.deeplPro),
+            floatingMenuItemOrder = read(Fields.floatingMenuItemOrder),
+            wordSelectCardMode = read(Fields.wordSelectCardMode),
+            dictionaryTapLookupEnabled = read(Fields.dictionaryTapLookupEnabled),
+            loopTextStableDurationMs = read(Fields.loopTextStableDurationMs),
+            model = read(Fields.model),
+            ttsMiniMaxEmotion = read(Fields.ttsMiniMaxEmotion),
+            localLlmContextSize = read(Fields.localLlmContextSize),
+            overlayAllowWrap = read(Fields.overlayAllowWrap),
+            dbnetProbThresh = read(Fields.dbnetProbThresh),
+            dbnetUnclipRatio = read(Fields.dbnetUnclipRatio),
+            ttsMiniMaxSpeed = read(Fields.ttsMiniMaxSpeed),
+            captureRegionBorderColor = read(Fields.captureRegionBorderColor),
+            captureRegionAdjustmentEnabled = read(Fields.captureRegionAdjustmentEnabled),
+            floatingButtonDockInsetDp = read(Fields.floatingButtonDockInsetDp),
+            translationBlockInteractionMode = read(Fields.translationBlockInteractionMode),
+            mergeAdjacentBlocks = read(Fields.mergeAdjacentBlocks),
+            niuTransTermLibraryId = read(Fields.niuTransTermLibraryId),
+            captureContentOrientation = read(Fields.captureContentOrientation),
+            textOrientationAutoDetect = read(Fields.textOrientationAutoDetect),
+            mangaSoundEffectsEnabled = read(Fields.mangaSoundEffectsEnabled),
+            pinnedLanguages = read(Fields.pinnedLanguages),
+            batchCumulativeCompletionTimeEnabled = read(Fields.batchCumulativeCompletionTimeEnabled),
+            overlayTheme = read(Fields.overlayTheme),
+            translationGlossaryEnabled = read(Fields.translationGlossaryEnabled),
+            floatingWindowY = read(Fields.floatingWindowY),
+            ttsSpeed = read(Fields.ttsSpeed),
+            wordSelectExtractOnly = read(Fields.wordSelectExtractOnly),
+            overlayAlpha = read(Fields.overlayAlpha),
+            niuTransMemoryLibraryId = read(Fields.niuTransMemoryLibraryId),
+            ttsHttpResponseMode = read(Fields.ttsHttpResponseMode),
+            wordSelectRememberRegion = read(Fields.wordSelectRememberRegion),
+            dictionaryLookupMode = read(Fields.dictionaryLookupMode),
+            targetLang = read(Fields.targetLang),
+            arcMenuPageSize = read(Fields.arcMenuPageSize),
+            ocrRedBoxModeEnabled = read(Fields.ocrRedBoxModeEnabled),
+            loopTextRegionMode = read(Fields.loopTextRegionMode),
+            floatingButtonAlpha = read(Fields.floatingButtonAlpha),
+            tencentRegion = read(Fields.tencentRegion),
+            ttsMimoVoice = read(Fields.ttsMimoVoice),
+            ttsVolcengineResource = read(Fields.ttsVolcengineResource),
+            sourcePreservationEnabled = read(Fields.sourcePreservationEnabled),
+            a11yVolumeTrigger = read(Fields.a11yVolumeTrigger),
+            ocrRedBoxShowTranslation = read(Fields.ocrRedBoxShowTranslation),
+            floatingButtonSizeDp = read(Fields.floatingButtonSizeDp),
+            floatingWindowHeightDp = read(Fields.floatingWindowHeightDp),
+            floatingButtonY = read(Fields.floatingButtonY),
+            mlKitRecentSourceLanguages = read(Fields.mlKitRecentSourceLanguages),
+            mergeStrength = read(Fields.mergeStrength),
+            floatingWindowLocked = read(Fields.floatingWindowLocked),
+            deeplProtocol = read(Fields.deeplProtocol),
+            ttsMiniMaxModel = read(Fields.ttsMiniMaxModel),
+            ttsVolcengineModel = read(Fields.ttsVolcengineModel),
+            floatingWindowX = read(Fields.floatingWindowX),
+            floatingButtonX = read(Fields.floatingButtonX),
+            loopSkipSimilarFrames = read(Fields.loopSkipSimilarFrames),
+            disableTranslationCache = read(Fields.disableTranslationCache),
+            wordSelectPreciseAdjust = read(Fields.wordSelectPreciseAdjust),
+            volcRegion = read(Fields.volcRegion),
+            paddleDetectionProfile = read(Fields.paddleDetectionProfile),
+            loopTriggerMode = read(Fields.loopTriggerMode),
+            overlayTextSizeSp = read(Fields.overlayTextSizeSp),
+            retryFailedTranslation = read(Fields.retryFailedTranslation),
+            ttsGainDb = read(Fields.ttsGainDb),
+            developerOptionsEnabled = read(Fields.developerOptionsEnabled),
+            overlayOffsetY = read(Fields.overlayOffsetY),
+            streamingTranslate = read(Fields.streamingTranslate),
+            wordSelectLastRegionSavedScreenW = read(Fields.wordSelectLastRegionSavedScreenW),
+            overlayFontFileName = read(Fields.overlayFontFileName),
+            ocrRedBoxShowSourceText = read(Fields.ocrRedBoxShowSourceText),
+            overlayPlacement = read(Fields.overlayPlacement),
+            customBgColor = read(Fields.customBgColor),
+            ttsVolcengineSpeaker = read(Fields.ttsVolcengineSpeaker),
+            activeTranslationPresetId = read(Fields.activeTranslationPresetId),
+            floatingButtonSkill = read(Fields.floatingButtonSkill),
+            sourceLang = read(Fields.sourceLang),
+            tencentOcrLanguage = read(Fields.tencentOcrLanguage),
+            ttsVoice = read(Fields.ttsVoice),
+            floatingButtonAutoDock = read(Fields.floatingButtonAutoDock),
+            mangaOcrDbnetUnclipRatio = read(Fields.mangaOcrDbnetUnclipRatio),
+            renderMode = read(Fields.renderMode),
+            localLlmMaxNewTokens = read(Fields.localLlmMaxNewTokens),
+            translatorEngine = read(Fields.translatorEngine),
+            ttsMiniMaxPitch = read(Fields.ttsMiniMaxPitch),
+            customFgColor = read(Fields.customFgColor),
+            floatingButtonSnapToEdge = read(Fields.floatingButtonSnapToEdge),
+            floatingWindowContentMode = read(Fields.floatingWindowContentMode),
+            tencentOcrEndpoint = read(Fields.tencentOcrEndpoint),
+            loopTranslateRegionOnly = read(Fields.loopTranslateRegionOnly),
+            ttsEmotion = read(Fields.ttsEmotion),
+            translationMemoryEnabled = read(Fields.translationMemoryEnabled),
+            floatingWindowAutoHideWhenObstructing = read(Fields.floatingWindowAutoHideWhenObstructing),
+            ttsVolcengineToneFidelity = read(Fields.ttsVolcengineToneFidelity),
+            ttsMiniMaxVoice = read(Fields.ttsMiniMaxVoice),
+            manualTextOrientation = read(Fields.manualTextOrientation),
+            translationContextMode = read(Fields.translationContextMode),
+            baiduOcrEndpoint = read(Fields.baiduOcrEndpoint),
+            ttsEnabled = read(Fields.ttsEnabled),
+            captureRegionSavedScreenW = read(Fields.captureRegionSavedScreenW),
+            niuTransMode = read(Fields.niuTransMode),
+            dbnetBoxScoreThresh = read(Fields.dbnetBoxScoreThresh),
+            captureRegionBorderStyle = read(Fields.captureRegionBorderStyle),
+            floatingWindowWidthDp = read(Fields.floatingWindowWidthDp),
+            overlayAvoidCollision = read(Fields.overlayAvoidCollision),
+            overlayFontDisplayName = read(Fields.overlayFontDisplayName),
+            loopFrameSimilarityThreshold = read(Fields.loopFrameSimilarityThreshold),
+            ttsProvider = read(Fields.ttsProvider),
+            customBorderColor = read(Fields.customBorderColor),
+            customBorderWidth = read(Fields.customBorderWidth),
+            foregroundAppDetectionMode = read(Fields.foregroundAppDetectionMode),
+            overlayStyleMode = read(Fields.overlayStyleMode),
+            ttsMimoVoiceSampleUri = read(Fields.ttsMimoVoiceSampleUri),
+            preprocess = read(Fields.preprocess),
+            anthropicModel = read(Fields.anthropicModel),
+            paddleModelVersion = read(Fields.paddleModelVersion),
+            baiduOcrLanguage = read(Fields.baiduOcrLanguage),
+            shareEntireScreen = read(Fields.shareEntireScreen),
+            inputTranslationDoubleAction = read(Fields.inputTranslationDoubleAction),
+            deeplBearerAuth = read(Fields.deeplBearerAuth),
+            overlayOffsetX = read(Fields.overlayOffsetX),
+            sendAppNameToTranslator = read(Fields.sendAppNameToTranslator),
+            wordSelectLastRegionSavedScreenH = read(Fields.wordSelectLastRegionSavedScreenH),
+            captureRegionSavedScreenH = read(Fields.captureRegionSavedScreenH),
+            ocrEngine = read(Fields.ocrEngine),
+            captureRegionHideOnCapture = read(Fields.captureRegionHideOnCapture),
+            ocrScreenshotSavingEnabled = read(Fields.ocrScreenshotSavingEnabled),
+            ttsPitch = read(Fields.ttsPitch),
+            captureLoopIntervalMs = read(Fields.captureLoopIntervalMs),
+            customBorderStyle = read(Fields.customBorderStyle),
+            ttsVolcengineContext = read(Fields.ttsVolcengineContext),
+            apiTimeoutSeconds = read(Fields.apiTimeoutSeconds),
+            ttsVolcenginePitch = read(Fields.ttsVolcenginePitch),
+            captureRegionBorderWidthDp = read(Fields.captureRegionBorderWidthDp),
+            localLlmMirror = read(Fields.localLlmMirror),
+            performanceOverlayEnabled = read(Fields.performanceOverlayEnabled),
+            captureRegionBorderEnabled = read(Fields.captureRegionBorderEnabled),
+            baseUrl = baseUrl.orEmpty(),
+            anthropicBaseUrl = anthropicBaseUrl.orEmpty(),
+            ttsHttpBaseUrl = ttsHttpBaseUrl.orEmpty(),
+            ttsVolcengineBaseUrl = ttsVolcengineBaseUrl.orEmpty(),
+            ttsMiniMaxBaseUrl = ttsMiniMaxBaseUrl.orEmpty(),
+            ttsMimoBaseUrl = ttsMimoBaseUrl.orEmpty(),
+            libreTranslateBaseUrl = libreTranslateBaseUrl.orEmpty(),
+            deeplBaseUrl = deeplBaseUrl.orEmpty(),
+            lingvaBaseUrl = lingvaBaseUrl.orEmpty(),
+            apiKey = providerKey(Keys.ApiKey, baseUrl, defaults.apiKey),
+            anthropicApiKey = providerKey(Keys.AnthropicApiKey, anthropicBaseUrl, defaults.anthropicApiKey),
+            ttsHttpBearerToken = providerKey(Keys.TtsHttpBearerToken, ttsHttpBaseUrl, defaults.ttsHttpBearerToken),
+            ttsVolcengineApiKey = providerKey(Keys.TtsVolcengineApiKey, ttsVolcengineBaseUrl, defaults.ttsVolcengineApiKey),
+            ttsMiniMaxApiKey = providerKey(Keys.TtsMiniMaxApiKey, ttsMiniMaxBaseUrl, defaults.ttsMiniMaxApiKey),
+            ttsMimoApiKey = providerKey(Keys.TtsMimoApiKey, ttsMimoBaseUrl, defaults.ttsMimoApiKey),
+            libreTranslateApiKey = providerKey(Keys.LibreKey, libreTranslateBaseUrl, defaults.libreTranslateApiKey),
+            deeplApiKey = providerKey(Keys.DeeplKey, deeplBaseUrl, defaults.deeplApiKey),
+            deeplCustomToken = providerKey(Keys.DeeplCustomToken, deeplBaseUrl, defaults.deeplCustomToken),
             promptTemplate = secureString(Keys.Prompt, defaultPromptProvider()),
-            openAiRequestOptions = secureString(Keys.OpenAiRequestOptions, "")
-                .takeIf(String::isNotBlank)
-                ?.let { raw ->
-                    runCatching { json.decodeFromString<OpenAiRequestOptions>(raw).normalized() }
-                        .getOrNull()
-                }
-                ?: default.openAiRequestOptions,
-            ocrEngine = runCatching { OcrEngineKind.valueOf(this[Keys.OcrEngine] ?: "") }
-                .getOrDefault(default.ocrEngine),
-            autoOcr = runCatching {
-                json.decodeFromString<AutoOcrSettings>(this[Keys.AutoOcr] ?: "{}").normalized()
-            }.getOrDefault(default.autoOcr),
-            captureLoopIntervalMs = this[Keys.LoopInterval] ?: default.captureLoopIntervalMs,
-            loopTriggerMode = this[Keys.LoopTriggerMode]
-                ?.let { runCatching { LoopTriggerMode.valueOf(it) }.getOrNull() }
-                ?: default.loopTriggerMode,
-            loopTextStableDurationMs = normalizeLoopTextStableDuration(
-                this[Keys.LoopTextStableDuration] ?: default.loopTextStableDurationMs
-            ),
-            loopSkipSimilarFrames = this[Keys.LoopSkipSimilarFrames] ?: default.loopSkipSimilarFrames,
-            loopFrameSimilarityThreshold = normalizeLoopFrameSimilarity(
-                this[Keys.LoopFrameSimilarityThreshold] ?: default.loopFrameSimilarityThreshold
-            ),
-            loopTextRegionMode = this[Keys.LoopTextRegionMode]
-                ?.let { runCatching { LoopTextRegionMode.valueOf(it) }.getOrNull() }
-                ?: default.loopTextRegionMode,
-            loopTranslateRegionOnly = this[Keys.LoopTranslateRegionOnly]
-                ?: default.loopTranslateRegionOnly,
-            developerOptionsEnabled = this[Keys.DeveloperOptionsEnabled]
-                ?: default.developerOptionsEnabled,
-            performanceOverlayEnabled = this[Keys.PerformanceOverlayEnabled]
-                ?: default.performanceOverlayEnabled,
-            ocrScreenshotSavingEnabled = this[Keys.OcrScreenshotSavingEnabled]
-                ?: default.ocrScreenshotSavingEnabled,
-            disableTranslationCache = this[Keys.DisableTranslationCache]
-                ?: default.disableTranslationCache,
-            batchCumulativeCompletionTimeEnabled =
-                this[Keys.BatchCumulativeCompletionTimeEnabled]
-                    ?: default.batchCumulativeCompletionTimeEnabled,
-            shareEntireScreen = this[Keys.ShareEntireScreen] ?: default.shareEntireScreen,
-            translationContextMode = runCatching {
-                TranslationContextMode.valueOf(this[Keys.TranslationContextMode].orEmpty())
-            }.getOrDefault(default.translationContextMode),
-            ocrRedBoxModeEnabled = this[Keys.OcrRedBoxModeEnabled]
-                ?: default.ocrRedBoxModeEnabled,
-            ocrRedBoxShowSourceText = this[Keys.OcrRedBoxShowSourceText]
-                ?: default.ocrRedBoxShowSourceText,
-            ocrRedBoxShowTranslation = this[Keys.OcrRedBoxShowTranslation]
-                ?: default.ocrRedBoxShowTranslation,
-            overlayStyleMode = runCatching {
-                OverlayStyleMode.valueOf(this[Keys.OverlayStyleMode] ?: "")
-            }.getOrDefault(default.overlayStyleMode),
-            overlayTextSizeSp = this[Keys.TextSize] ?: default.overlayTextSizeSp,
-            overlayTextStyle = this[Keys.OverlayTextStyle]
-                ?.takeIf { it.isNotBlank() }
-                ?.let { raw ->
-                    runCatching { json.decodeFromString<OverlayTextStyle>(raw).normalized() }.getOrNull()
-                }
-                ?: default.overlayTextStyle,
-            overlayAlpha = this[Keys.Alpha] ?: default.overlayAlpha,
-            overlayFontFileName = this[Keys.OverlayFontFileName] ?: default.overlayFontFileName,
-            overlayFontDisplayName = this[Keys.OverlayFontDisplayName] ?: default.overlayFontDisplayName,
-            overlayFonts = this[Keys.OverlayFonts]
-                ?.takeIf { it.isNotBlank() }
-                ?.let { raw ->
-                    runCatching {
-                        OverlayFontPolicy.normalizeImportedFonts(
-                            json.decodeFromString<List<OverlayFontEntry>>(raw)
-                        )
-                    }.getOrNull()
-                }
-                ?: default.overlayFonts,
-            captureRegion = this[Keys.Region]?.takeIf { it.isNotBlank() }?.let {
-                runCatching { json.decodeFromString<CaptureRegion>(it) }.getOrNull()
-            },
-            captureRegionSavedScreenW = this[Keys.RegionSavedW] ?: default.captureRegionSavedScreenW,
-            captureRegionSavedScreenH = this[Keys.RegionSavedH] ?: default.captureRegionSavedScreenH,
-            captureRegionBorderEnabled = this[Keys.RegionBorderEnabled]
-                ?: default.captureRegionBorderEnabled,
-            captureRegionHideOnCapture = this[Keys.RegionHideOnCapture]
-                ?: default.captureRegionHideOnCapture,
-            captureRegionBorderColor = this[Keys.RegionBorderColor]
-                ?: default.captureRegionBorderColor,
-            captureRegionBorderWidthDp = normalizedCaptureRegionBorderWidthDp(
-                this[Keys.RegionBorderWidth] ?: default.captureRegionBorderWidthDp,
-            ),
-            captureRegionBorderStyle = runCatching {
-                CaptureRegionBorderStyle.valueOf(this[Keys.RegionBorderStyle] ?: "")
-            }.getOrDefault(default.captureRegionBorderStyle),
-            captureRegionAdjustmentEnabled = this[Keys.RegionAdjustmentEnabled]
-                ?: default.captureRegionAdjustmentEnabled,
-            streamingTranslate = this[Keys.Streaming] ?: default.streamingTranslate,
-            retryFailedTranslation = this[Keys.RetryFailedTranslation]
-                ?: this[Keys.LegacyRetryEmptyTranslation]
-                ?: default.retryFailedTranslation,
-            ttsEnabled = this[Keys.TtsEnabled] ?: default.ttsEnabled,
-            ttsProvider = parseTtsProvider(this[Keys.TtsProvider].orEmpty(), default.ttsProvider),
-            ttsVoice = this[Keys.TtsVoice] ?: default.ttsVoice,
-            ttsEmotion = this[Keys.TtsEmotion] ?: default.ttsEmotion,
-            ttsSpeed = (this[Keys.TtsSpeed] ?: default.ttsSpeed).coerceIn(0.25f, 4.0f),
-            ttsPitch = (this[Keys.TtsPitch] ?: default.ttsPitch).coerceIn(0.25f, 4.0f),
-            ttsGainDb = (this[Keys.TtsGainDb] ?: default.ttsGainDb).coerceIn(
-                MIN_TTS_PLAYBACK_GAIN_DB,
-                MAX_TTS_PLAYBACK_GAIN_DB,
-            ),
-            ttsHttpBaseUrl = ttsHttpAddress.orEmpty(),
-            ttsHttpBearerToken = providerKey(Keys.TtsHttpBearerToken, ttsHttpAddress, default.ttsHttpBearerToken),
-            ttsHttpResponseMode = runCatching {
-                TtsHttpResponseMode.valueOf(this[Keys.TtsHttpResponseMode] ?: "")
-            }.getOrDefault(default.ttsHttpResponseMode),
-            ttsVolcengineResource = runCatching {
-                VolcengineTtsResource.valueOf(this[Keys.TtsVolcengineResource] ?: "")
-            }.getOrDefault(default.ttsVolcengineResource),
-            ttsVolcengineBaseUrl = volcengineAddress.orEmpty(),
-            ttsVolcengineApiKey = providerKey(Keys.TtsVolcengineApiKey, volcengineAddress, default.ttsVolcengineApiKey),
-            ttsVolcengineSpeaker = this[Keys.TtsVolcengineSpeaker]
-                ?: default.ttsVolcengineSpeaker,
-            ttsVolcengineModel = this[Keys.TtsVolcengineModel] ?: default.ttsVolcengineModel,
-            ttsVolcengineContext = this[Keys.TtsVolcengineContext]
-                ?: default.ttsVolcengineContext,
-            ttsVolcenginePitch = (this[Keys.TtsVolcenginePitch]
-                ?: default.ttsVolcenginePitch).coerceIn(-12, 12),
-            ttsVolcengineToneFidelity = this[Keys.TtsVolcengineToneFidelity]
-                ?: default.ttsVolcengineToneFidelity,
-            ttsMiniMaxModel = runCatching {
-                MiniMaxTtsModel.valueOf(this[Keys.TtsMiniMaxModel] ?: "")
-            }.getOrDefault(default.ttsMiniMaxModel),
-            ttsMiniMaxBaseUrl = miniMaxAddress.orEmpty(),
-            ttsMiniMaxApiKey = providerKey(Keys.TtsMiniMaxApiKey, miniMaxAddress, default.ttsMiniMaxApiKey),
-            ttsMiniMaxVoice = this[Keys.TtsMiniMaxVoice] ?: default.ttsMiniMaxVoice,
-            ttsMiniMaxEmotion = this[Keys.TtsMiniMaxEmotion] ?: default.ttsMiniMaxEmotion,
-            ttsMiniMaxSpeed = (this[Keys.TtsMiniMaxSpeed] ?: default.ttsMiniMaxSpeed)
-                .coerceIn(0.5f, 2.0f),
-            ttsMiniMaxPitch = (this[Keys.TtsMiniMaxPitch] ?: default.ttsMiniMaxPitch)
-                .coerceIn(-12, 12),
-            ttsMimoModel = storedMimoModel,
-            ttsMimoBaseUrl = mimoAddress.orEmpty(),
-            ttsMimoApiKey = providerKey(Keys.TtsMimoApiKey, mimoAddress, default.ttsMimoApiKey),
-            ttsMimoVoice = this[Keys.TtsMimoVoice] ?: default.ttsMimoVoice,
-            ttsMimoInstruction = mimoInstructions.preset,
-            ttsMimoVoiceDesignPrompt = mimoInstructions.voiceDesign,
-            ttsMimoVoiceCloneInstruction = mimoInstructions.voiceClone,
-            ttsMimoVoiceSampleUri = this[Keys.TtsMimoVoiceSampleUri]
-                ?: default.ttsMimoVoiceSampleUri,
-            // 0.3.x 之前 RenderMode 叫 BANNER，0.4 改名为 FLOATING_WINDOW。silent migrate 老值。
-            renderMode = (this[Keys.RenderModeKey] ?: "").let { raw ->
-                runCatching { RenderMode.valueOf(raw) }.getOrElse {
-                    if (raw == "BANNER") RenderMode.FLOATING_WINDOW else default.renderMode
-                }
-            },
-            translationBlockInteractionMode = runCatching {
-                TranslationBlockInteractionMode.valueOf(this[Keys.TranslationBlockInteractionMode] ?: "")
-            }.getOrDefault(default.translationBlockInteractionMode),
-            preprocess = PreprocessOptions(
-                upscale2x = this[Keys.Upscale] ?: default.preprocess.upscale2x,
-                invert = this[Keys.Invert] ?: default.preprocess.invert,
-                binarize = this[Keys.Binarize] ?: default.preprocess.binarize
-            ),
-            baiduOcrApiKey = secureString(Keys.BaiduKey, default.baiduOcrApiKey),
-            baiduOcrSecretKey = secureString(Keys.BaiduSecret, default.baiduOcrSecretKey),
-            a11yVolumeTrigger = this[Keys.A11yVolume] ?: default.a11yVolumeTrigger,
-            tencentSecretId = secureString(Keys.TencentId, default.tencentSecretId),
-            tencentSecretKey = secureString(Keys.TencentKey, default.tencentSecretKey),
-            tencentRegion = this[Keys.TencentRegion] ?: default.tencentRegion,
-            overlayPlacement = runCatching { OverlayPlacement.valueOf(this[Keys.Placement] ?: "") }
-                .getOrDefault(default.overlayPlacement),
-            paddleModelVersion = runCatching { PaddleModelVersion.valueOf(this[Keys.PaddleVersion] ?: "") }
-                .getOrDefault(default.paddleModelVersion),
-            paddleDetectionProfile = runCatching {
-                PaddleDetectionProfile.valueOf(this[Keys.PaddleDetectionProfile] ?: "")
-            }.getOrDefault(default.paddleDetectionProfile),
-            paddleModelMirrorUrl = secureString(Keys.PaddleMirror, default.paddleModelMirrorUrl),
-            mangaOcrModelMirrorUrl = secureString(Keys.MangaOcrMirror, default.mangaOcrModelMirrorUrl),
-            orientationModelMirrorUrl = secureString(
-                Keys.OrientationModelMirror,
-                default.orientationModelMirrorUrl
-            ),
-            overlayOffsetX = this[Keys.OffsetX] ?: default.overlayOffsetX,
-            overlayOffsetY = this[Keys.OffsetY] ?: default.overlayOffsetY,
-            overlayTheme = runCatching { OverlayTheme.valueOf(this[Keys.ThemeKey] ?: "") }
-                .getOrDefault(default.overlayTheme),
-            customBgColor = this[Keys.CustomBg] ?: default.customBgColor,
-            customFgColor = this[Keys.CustomFg] ?: default.customFgColor,
-            customBorderColor = this[Keys.CustomBorder] ?: default.customBorderColor,
-            customBorderWidth = this[Keys.CustomBorderW] ?: default.customBorderWidth,
-            translatorEngine = runCatching { TranslatorEngine.valueOf(this[Keys.TranslatorEng] ?: "") }
-                .getOrDefault(default.translatorEngine),
-            translationGlossaryEnabled = this[Keys.TranslationGlossaryEnabled]
-                ?: default.translationGlossaryEnabled,
-            sourcePreservationEnabled = this[Keys.SourcePreservationEnabled]
-                ?: default.sourcePreservationEnabled,
-            mangaSoundEffectsEnabled = this[Keys.MangaSoundEffectsEnabled] ?: false,
-            translationMemoryEnabled = this[Keys.TranslationMemoryEnabled]
-                ?: default.translationMemoryEnabled,
-            foregroundAppDetectionMode = runCatching {
-                ForegroundAppDetectionMode.valueOf(this[Keys.ForegroundAppDetectionMode] ?: "")
-            }.getOrDefault(default.foregroundAppDetectionMode),
-            sendAppNameToTranslator = this[Keys.SendAppNameToTranslator]
-                ?: default.sendAppNameToTranslator,
-            lingvaBaseUrl = providerAddress(Keys.LingvaUrl, default.lingvaBaseUrl).orEmpty(),
-            libreTranslateBaseUrl = libreAddress.orEmpty(),
-            libreTranslateApiKey = providerKey(Keys.LibreKey, libreAddress, default.libreTranslateApiKey),
-            myMemoryEmail = secureString(Keys.MyMemoryEmail, default.myMemoryEmail),
-            deeplApiKey = providerKey(Keys.DeeplKey, deeplAddress, default.deeplApiKey),
-            deeplPro = this[Keys.DeeplPro] ?: default.deeplPro,
-            deeplProtocol = runCatching { DeeplProtocol.valueOf(this[Keys.DeeplProtocol] ?: "") }
-                .getOrDefault(default.deeplProtocol),
-            deeplBaseUrl = deeplAddress.orEmpty(),
-            deeplBearerAuth = this[Keys.DeeplBearerAuth] ?: default.deeplBearerAuth,
-            deeplCustomToken = providerKey(Keys.DeeplCustomToken, deeplAddress, default.deeplCustomToken),
-            niuTransMode = runCatching { NiuTransMode.valueOf(this[Keys.NiuTransMode] ?: "") }
-                .getOrDefault(default.niuTransMode),
-            niuTransApiKey = secureString(Keys.NiuTransApiKey, default.niuTransApiKey),
-            niuTransAppId = secureString(Keys.NiuTransAppId, default.niuTransAppId),
-            niuTransTermLibraryId = this[Keys.NiuTransTermLibraryId]
-                ?: default.niuTransTermLibraryId,
-            niuTransMemoryLibraryId = this[Keys.NiuTransMemoryLibraryId]
-                ?: default.niuTransMemoryLibraryId,
-            floatingButtonSizeDp = this[Keys.FloatingSize] ?: default.floatingButtonSizeDp,
-            floatingButtonAlpha = normalizedFloatingButtonAlpha(this[Keys.FloatingAlpha] ?: default.floatingButtonAlpha),
-            floatingButtonX = this[Keys.FloatingX] ?: default.floatingButtonX,
-            floatingButtonY = this[Keys.FloatingY] ?: default.floatingButtonY,
-            floatingButtonSnapToEdge = this[Keys.FloatingSnapEdge] ?: default.floatingButtonSnapToEdge,
-            floatingButtonAutoDock = this[Keys.FloatingAutoDock] ?: default.floatingButtonAutoDock,
-            floatingButtonDockInsetDp = this[Keys.FloatingDockInset] ?: default.floatingButtonDockInsetDp,
-            floatingWindowX = this[Keys.FloatingWindowX] ?: default.floatingWindowX,
-            floatingWindowY = this[Keys.FloatingWindowY] ?: default.floatingWindowY,
-            floatingWindowWidthDp = this[Keys.FloatingWindowW] ?: default.floatingWindowWidthDp,
-            floatingWindowHeightDp = this[Keys.FloatingWindowH] ?: default.floatingWindowHeightDp,
-            floatingWindowContentMode = runCatching {
-                FloatingWindowContentMode.valueOf(this[Keys.FloatingWindowContentMode] ?: "")
-            }.getOrDefault(default.floatingWindowContentMode),
-            floatingWindowLocked = this[Keys.FloatingWindowLocked] ?: default.floatingWindowLocked,
-            floatingWindowAutoHideWhenObstructing =
-                this[Keys.FloatingWindowAutoHideWhenObstructing]
-                    ?: default.floatingWindowAutoHideWhenObstructing,
-            customBorderStyle = runCatching {
-                BorderStyle.valueOf(this[Keys.CustomBorderStyle] ?: this[Keys.LegacyFloatingWindowBorderStyle] ?: "")
-            }.getOrDefault(default.customBorderStyle),
-            pinnedLanguages = this[Keys.PinnedLangs]
-                ?.split(',')
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?: default.pinnedLanguages,
-            mlKitRecentSourceLanguages = this[Keys.MlKitRecentSourceLanguages]
-                ?.split(',')
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?: default.mlKitRecentSourceLanguages,
-            overlayAllowWrap = this[Keys.OverlayWrap] ?: default.overlayAllowWrap,
-            overlayAvoidCollision = this[Keys.OverlayCollision] ?: default.overlayAvoidCollision,
-            baiduOcrEndpoint = runCatching { BaiduOcrEndpoint.valueOf(this[Keys.BaiduEndpoint] ?: "") }
-                .getOrDefault(default.baiduOcrEndpoint),
-            baiduOcrLanguage = runCatching { BaiduOcrLanguage.valueOf(this[Keys.BaiduLanguage] ?: "") }
-                .getOrDefault(default.baiduOcrLanguage),
-            umiOcrBaseUrl = secureString(Keys.UmiOcrBaseUrl, default.umiOcrBaseUrl),
-            lunaOcrBaseUrl = secureString(Keys.LunaOcrBaseUrl, default.lunaOcrBaseUrl),
-            paddleAiStudioToken = secureString(Keys.PaddleAiStudioToken, default.paddleAiStudioToken),
-            tencentOcrEndpoint = runCatching { TencentOcrEndpoint.valueOf(this[Keys.TencentEndpoint] ?: "") }
-                .getOrDefault(default.tencentOcrEndpoint),
-            tencentOcrLanguage = runCatching { TencentOcrLanguage.valueOf(this[Keys.TencentLanguage] ?: "") }
-                .getOrDefault(default.tencentOcrLanguage),
-            apiTimeoutSeconds = this[Keys.ApiTimeoutSec] ?: default.apiTimeoutSeconds,
-            mergeAdjacentBlocks = this[Keys.MergeAdjacent] ?: default.mergeAdjacentBlocks,
-            mergeStrength = runCatching { MergeStrength.valueOf(this[Keys.MergeStrengthKey] ?: "") }
-                .getOrDefault(default.mergeStrength),
-            textOrientationAutoDetect = this[Keys.TextOrientAutoDetect] ?: default.textOrientationAutoDetect,
-            captureContentOrientation = runCatching {
-                CaptureContentOrientation.valueOf(this[Keys.CaptureContentOrientation] ?: "")
-            }.getOrDefault(default.captureContentOrientation),
-            manualTextOrientation = this[Keys.ManualTextOrient]
-                ?.let { raw ->
-                    runCatching { dev.clickn.translate.ocr.TextOrientation.valueOf(raw) }.getOrNull()
-                },
-            translationOutputFollowRecognition = translationOutput.followRecognition,
-            translationOutputLayout = translationOutput.layout,
-            translationOutputDirection = translationOutput.direction,
-            youdaoAppKey = secureString(Keys.YoudaoAppKey, default.youdaoAppKey),
-            youdaoAppSecret = secureString(Keys.YoudaoAppSecret, default.youdaoAppSecret),
-            volcAccessKeyId = secureString(Keys.VolcAccessKeyId, default.volcAccessKeyId),
-            volcSecretAccessKey = secureString(Keys.VolcSecretAccessKey, default.volcSecretAccessKey),
-            volcRegion = this[Keys.VolcRegion] ?: default.volcRegion,
-            baiduFanyiAppId = secureString(Keys.BaiduFanyiAppId, default.baiduFanyiAppId),
-            baiduFanyiSecretKey = secureString(Keys.BaiduFanyiSecretKey, default.baiduFanyiSecretKey),
-            cleartextAllowedHosts = secureString(
-                Keys.CleartextHosts,
-                default.cleartextAllowedHosts.joinToString("\n")
-            )
-                .split('\n')
-                .let(CleartextHostPolicy::normalize),
-            // 弧菜单按钮顺序：脏数据 / 未知 id silently 丢弃；丢失的已知 id 自动补齐到末尾，
-            // 保证 ALL_ORDER 里所有 id 都出现一次。这样后续新版本加新菜单项，老用户也能看到。
-            floatingMenuItemOrder = run {
-                val raw = this[Keys.FloatingMenuOrder]
-                if (raw.isNullOrBlank()) return@run default.floatingMenuItemOrder
-                val parsed = raw.split(',')
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .mapNotNull { tok -> runCatching { MenuItemId.valueOf(tok) }.getOrNull() }
-                    .distinct()
-                if (parsed.isEmpty()) return@run default.floatingMenuItemOrder
-                FloatingMenu.normalizeOrder(parsed)
-            },
-            arcMenuPageSize = FloatingMenu.coercePageSize(
-                this[Keys.ArcMenuPageSize] ?: default.arcMenuPageSize
-            ),
-            translationPresets = secureString(Keys.TranslationPresets, "")
-                .takeIf { it.isNotBlank() }
-                ?.let { raw ->
-                    runCatching { json.decodeFromString<List<TranslationPreset>>(raw) }
-                        .getOrDefault(emptyList())
-                        .filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }
-                }
-                ?: default.translationPresets,
-            activeTranslationPresetId = this[Keys.ActiveTranslationPresetId]
-                ?: default.activeTranslationPresetId,
-            floatingButtonSkill = runCatching { FloatingSkill.valueOf(this[Keys.FloatingSkillKey] ?: "") }
-                .getOrDefault(default.floatingButtonSkill),
-            inputTranslationDoubleAction = runCatching {
-                InputTranslationDoubleAction.valueOf(
-                    this[Keys.InputTranslationDoubleAction].orEmpty()
-                )
-            }.getOrDefault(default.inputTranslationDoubleAction),
-            wordSelectPreciseAdjust = this[Keys.WordSelectPreciseAdjust] ?: default.wordSelectPreciseAdjust,
-            wordSelectCardMode = this[Keys.WordSelectCardMode] ?: default.wordSelectCardMode,
-            wordSelectExtractOnly = this[Keys.WordSelectExtractOnly] ?: default.wordSelectExtractOnly,
-            wordSelectRememberRegion = this[Keys.WordSelectRememberRegion] ?: default.wordSelectRememberRegion,
-            wordSelectLastRegion = this[Keys.WordSelectLastRegion]?.takeIf { it.isNotBlank() }?.let {
-                runCatching { json.decodeFromString<CaptureRegion>(it) }.getOrNull()
-            },
-            wordSelectLastRegionSavedScreenW = this[Keys.WordSelectLastRegionSavedW] ?: default.wordSelectLastRegionSavedScreenW,
-            wordSelectLastRegionSavedScreenH = this[Keys.WordSelectLastRegionSavedH] ?: default.wordSelectLastRegionSavedScreenH,
-            dictionaryLookupMode = runCatching {
-                DictionaryLookupMode.valueOf(this[Keys.DictionaryLookupMode].orEmpty())
-            }.getOrDefault(default.dictionaryLookupMode),
-            dictionaryTapLookupEnabled = this[Keys.DictionaryTapLookupEnabled]
-                ?: default.dictionaryTapLookupEnabled,
-            dictionaryPrompt = secureString(
-                Keys.DictionaryPrompt,
-                defaultDictionaryPromptProvider()
-            ),
-            localLlmContextSize = this[Keys.LocalLlmCtxSize] ?: default.localLlmContextSize,
-            localLlmMaxNewTokens = this[Keys.LocalLlmMaxNewTokens] ?: default.localLlmMaxNewTokens,
-            localLlmMirror = runCatching { LlmMirrorChoice.valueOf(this[Keys.LocalLlmMirrorChoice] ?: "") }
-                .getOrDefault(default.localLlmMirror),
-            localLlmMirrorUrl = secureString(Keys.LocalLlmMirror, default.localLlmMirrorUrl),
-            dbnetProbThresh = this[Keys.DbnetProbThresh] ?: default.dbnetProbThresh,
-            dbnetBoxScoreThresh = this[Keys.DbnetBoxScoreThresh] ?: default.dbnetBoxScoreThresh,
-            dbnetUnclipRatio = this[Keys.DbnetUnclipRatio] ?: default.dbnetUnclipRatio,
-            mangaOcrDbnetUnclipRatio = this[Keys.MangaOcrDbnetUnclipRatio]
-                ?: default.mangaOcrDbnetUnclipRatio,
+            baiduOcrApiKey = secureString(Keys.BaiduKey, defaults.baiduOcrApiKey),
+            baiduOcrSecretKey = secureString(Keys.BaiduSecret, defaults.baiduOcrSecretKey),
+            tencentSecretId = secureString(Keys.TencentId, defaults.tencentSecretId),
+            tencentSecretKey = secureString(Keys.TencentKey, defaults.tencentSecretKey),
+            paddleModelMirrorUrl = secureString(Keys.PaddleMirror, defaults.paddleModelMirrorUrl),
+            mangaOcrModelMirrorUrl = secureString(Keys.MangaOcrMirror, defaults.mangaOcrModelMirrorUrl),
+            orientationModelMirrorUrl = secureString(Keys.OrientationModelMirror, defaults.orientationModelMirrorUrl),
+            myMemoryEmail = secureString(Keys.MyMemoryEmail, defaults.myMemoryEmail),
+            niuTransApiKey = secureString(Keys.NiuTransApiKey, defaults.niuTransApiKey),
+            niuTransAppId = secureString(Keys.NiuTransAppId, defaults.niuTransAppId),
+            umiOcrBaseUrl = secureString(Keys.UmiOcrBaseUrl, defaults.umiOcrBaseUrl),
+            lunaOcrBaseUrl = secureString(Keys.LunaOcrBaseUrl, defaults.lunaOcrBaseUrl),
+            paddleAiStudioToken = secureString(Keys.PaddleAiStudioToken, defaults.paddleAiStudioToken),
+            youdaoAppKey = secureString(Keys.YoudaoAppKey, defaults.youdaoAppKey),
+            youdaoAppSecret = secureString(Keys.YoudaoAppSecret, defaults.youdaoAppSecret),
+            volcAccessKeyId = secureString(Keys.VolcAccessKeyId, defaults.volcAccessKeyId),
+            volcSecretAccessKey = secureString(Keys.VolcSecretAccessKey, defaults.volcSecretAccessKey),
+            baiduFanyiAppId = secureString(Keys.BaiduFanyiAppId, defaults.baiduFanyiAppId),
+            baiduFanyiSecretKey = secureString(Keys.BaiduFanyiSecretKey, defaults.baiduFanyiSecretKey),
+            dictionaryPrompt = secureString(Keys.DictionaryPrompt, defaultDictionaryPromptProvider()),
+            localLlmMirrorUrl = secureString(Keys.LocalLlmMirror, defaults.localLlmMirrorUrl),
+            openAiRequestOptions = decodePreference<OpenAiRequestOptions>(secureString(Keys.OpenAiRequestOptions, ""))?.normalized() ?: defaults.openAiRequestOptions,
+            autoOcr = decodePreference<AutoOcrSettings>(this[Keys.AutoOcr] ?: "{}")?.normalized() ?: defaults.autoOcr,
+            overlayTextStyle = decodePreference<OverlayTextStyle>(this[Keys.OverlayTextStyle])?.normalized() ?: defaults.overlayTextStyle,
+            overlayFonts = decodePreference<List<OverlayFontEntry>>(this[Keys.OverlayFonts])?.let(OverlayFontPolicy::normalizeImportedFonts) ?: defaults.overlayFonts,
+            captureRegion = decodePreference<CaptureRegion>(this[Keys.Region]),
+            wordSelectLastRegion = decodePreference<CaptureRegion>(this[Keys.WordSelectLastRegion]),
+            ttsMimoModel = mimoModel,
+            ttsMimoInstruction = instructions.preset,
+            ttsMimoVoiceDesignPrompt = instructions.voiceDesign,
+            ttsMimoVoiceCloneInstruction = instructions.voiceClone,
+            translationOutputFollowRecognition = output.followRecognition,
+            translationOutputDirection = output.direction,
+            translationOutputLayout = output.layout,
+            cleartextAllowedHosts = CleartextHostPolicy.normalize(secureString(Keys.CleartextHosts, defaults.cleartextAllowedHosts.joinToString("\n")).split('\n')),
+            translationPresets = profiles,
             bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
-            mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX
-            // runtimeTranslationContext, runtimeTranslationPromptContext,
-            // runtimeTranslationVisualContext,
-            // runtimeTranslationScopePackage, and runtimeTranslationScopeLabel are request-scoped
-            // and deliberately never persisted.
+            mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX,
         ))
     }
 }
@@ -1489,17 +1347,11 @@ internal fun resolveMimoInstructionValues(
     voiceDesign: String?,
     voiceClone: String?,
 ): MimoInstructionValues {
-    if (preset != null || voiceDesign != null || voiceClone != null) {
-        return MimoInstructionValues(
-            preset = preset.orEmpty(),
-            voiceDesign = voiceDesign.orEmpty(),
-            voiceClone = voiceClone.orEmpty(),
-        )
+    val current = MimoInstructionValues(preset.orEmpty(), voiceDesign.orEmpty(), voiceClone.orEmpty())
+    if (legacy == null || preset != null || voiceDesign != null || voiceClone != null) return current
+    return when (model) {
+        MimoTtsModel.PRESET -> current.copy(preset = legacy)
+        MimoTtsModel.VOICE_DESIGN -> current.copy(voiceDesign = legacy)
+        MimoTtsModel.VOICE_CLONE -> current.copy(voiceClone = legacy)
     }
-    val oldValue = legacy.orEmpty()
-    return MimoInstructionValues(
-        preset = oldValue.takeIf { model == MimoTtsModel.PRESET }.orEmpty(),
-        voiceDesign = oldValue.takeIf { model == MimoTtsModel.VOICE_DESIGN }.orEmpty(),
-        voiceClone = oldValue.takeIf { model == MimoTtsModel.VOICE_CLONE }.orEmpty(),
-    )
 }

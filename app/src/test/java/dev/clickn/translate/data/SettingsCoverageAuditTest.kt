@@ -73,7 +73,7 @@ class SettingsCoverageAuditTest {
         val settingsScreenSource = sourceFile("src/main/java/dev/clickn/translate/ui/SettingsScreen.kt").readText()
         val snapshotSource = slice(
             settingsScreenSource,
-            startMarker = "fun buildTranslationPresetSnapshot()",
+            startMarker = "fun buildSnapshot()",
             endMarker = "fun currentTranslationPresetHash()",
         )
 
@@ -111,7 +111,7 @@ class SettingsCoverageAuditTest {
         val settingsScreenSource = sourceFile("src/main/java/dev/clickn/translate/ui/SettingsScreen.kt").readText()
         val snapshotSource = slice(
             settingsScreenSource,
-            startMarker = "fun buildSettingsTransferSnapshot()",
+            startMarker = "fun buildSnapshot()",
             endMarker = "fun currentTranslationPresetHash()",
         )
         val exportSource = slice(

@@ -45,12 +45,12 @@ class MangaMixedScriptCorrectionWiringTest {
             Case(
                 "Paddle batches only requested detected quads",
                 paddle,
-                "indexedQuads = distinctIndices.mapNotNull",
+                "val targeted = requested.mapNotNull",
             ),
             Case(
                 "Paddle maps each batch result back by member index",
                 paddle,
-                "recognizedByIndex[memberIndex]",
+                "paddleRecognizedText(rows[id])",
             ),
             Case(
                 "Paddle does line recognition instead of whole-bubble CTC",

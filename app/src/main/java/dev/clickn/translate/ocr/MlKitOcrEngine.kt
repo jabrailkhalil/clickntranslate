@@ -6,10 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.os.SystemClock
-import dev.clickn.translate.BuildConfig
-import dev.clickn.translate.data.OcrEngineKind
-import dev.clickn.translate.data.Settings
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -17,530 +15,238 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.clickn.translate.BuildConfig
+import dev.clickn.translate.data.OcrEngineKind
+import dev.clickn.translate.data.Settings
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-/** Google ML Kit on-device Text Recognition v2. */
 @Singleton
-class MlKitOcrEngine @Inject constructor(
-    @ApplicationContext private val context: Context,
-) : OcrEngine {
+class MlKitOcrEngine @Inject constructor(@ApplicationContext private val context: Context) : OcrEngine {
+    private enum class Script(val tag: String) { LATIN("latin"), JAPANESE("ja"), CHINESE("zh"), KOREAN("ko") }
 
-    private val latin = BorrowedScriptClient(TextRecognizer::close) {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    }
-    private val japanese = BorrowedScriptClient(TextRecognizer::close) {
-        TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
-    }
-    private val chinese = BorrowedScriptClient(TextRecognizer::close) {
-        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-    }
-    private val korean = BorrowedScriptClient(TextRecognizer::close) {
-        TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
-    }
-
-    override suspend fun recognize(bitmap: Bitmap, kind: OcrEngineKind): List<TextBlock> =
-        recognizeInternal(bitmap, kind)
-
-    override suspend fun recognize(
-        bitmap: Bitmap,
-        kind: OcrEngineKind,
-        settings: Settings,
-    ): List<TextBlock> = recognizeInternal(bitmap, kind, prepareParagraphs = !settings.mergeAdjacentBlocks)
-
-    private suspend fun recognizeInternal(
-        bitmap: Bitmap,
-        kind: OcrEngineKind,
-        prepareParagraphs: Boolean = true,
-    ): List<TextBlock> {
-        val raw = when (kind) {
-            OcrEngineKind.ML_KIT_LATIN -> runRecognizer(latin, bitmap, "latin", "full")
-            OcrEngineKind.ML_KIT_JAPANESE -> recognizeJapanese(bitmap)
-            OcrEngineKind.ML_KIT_CHINESE -> runRecognizer(chinese, bitmap, "zh", "full")
-            OcrEngineKind.ML_KIT_KOREAN -> runRecognizer(korean, bitmap, "ko", "full")
-            OcrEngineKind.ML_KIT_AUTO -> autoRecognize(bitmap)
-            OcrEngineKind.TESSERACT_ARABIC -> error("Tesseract must be dispatched through RoutingOcrEngine")
-            OcrEngineKind.BAIDU,
-            OcrEngineKind.TENCENT,
-            OcrEngineKind.YOUDAO,
-            OcrEngineKind.PADDLE_AI_STUDIO,
-            OcrEngineKind.UMI_OCR,
-            OcrEngineKind.LUNA_OCR,
-            OcrEngineKind.PADDLE_ONNX,
-            OcrEngineKind.MANGA_OCR_JA -> autoRecognize(bitmap)
-        }
-        // Explicit geometric merge (including Floating ALL) keeps its original
-        // atomic input. Japanese glyph/column recognition remains unchanged.
-        return if (prepareParagraphs && kind in setOf(OcrEngineKind.ML_KIT_LATIN,
-                OcrEngineKind.ML_KIT_CHINESE, OcrEngineKind.ML_KIT_KOREAN)) {
-            prepareMlKitParagraphBlocks(raw)
-        } else raw
-    }
-
-    private suspend fun recognizeJapanese(bitmap: Bitmap): List<TextBlock> {
-        val plan = MlKitJapaneseInputPolicy.plan(bitmap.width, bitmap.height)
-        val prepared = if (plan.changed) {
-            Bitmap.createScaledBitmap(bitmap, plan.outputWidth, plan.outputHeight, true)
-        } else {
-            bitmap
-        }
-        Timber.i(
-            "ML Kit Japanese input input=%dx%d processed=%dx%d scaleX=%.3f scaleY=%.3f",
-            plan.inputWidth,
-            plan.inputHeight,
-            plan.outputWidth,
-            plan.outputHeight,
-            plan.scaleX,
-            plan.scaleY,
-        )
-        return try {
-            val glyphs = mutableListOf<MlKitJapaneseGlyph>()
-            val firstPass = runRecognizer(
-                recognizer = japanese,
-                bitmap = prepared,
-                lang = "ja",
-                origin = "full",
-                japaneseGlyphCollector = glyphs,
-            )
-            val visibleResult = if (BuildConfig.DEBUG) {
-                runJapaneseColumnShadowRecognition(
-                    bitmap = prepared,
-                    firstPass = firstPass,
-                    glyphs = glyphs,
-                )
-            } else {
-                firstPass
+    // Each install constructs four small leases. Only a requested script opens an SDK client.
+    private val clients = Script.entries.associateWith { script ->
+        BorrowedScriptClient(TextRecognizer::close) {
+            when (script) {
+                Script.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+                Script.CHINESE -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+                Script.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+                Script.LATIN -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             }
-            if (plan.changed) {
-                visibleResult.map { block -> block.mapRects(plan::mapRectToInput) }
-            } else {
-                visibleResult
-            }
-        } finally {
-            if (prepared !== bitmap && !prepared.isRecycled) prepared.recycle()
+        }
+    }
+    private val debugImages by lazy { JapaneseDebugImages(File(context.externalCacheDir ?: context.cacheDir, "mlkit_japanese_shadow")) }
+
+    override suspend fun recognize(bitmap: Bitmap, kind: OcrEngineKind) = recognizeFrame(bitmap, kind, true)
+
+    override suspend fun recognize(bitmap: Bitmap, kind: OcrEngineKind, settings: Settings) =
+        recognizeFrame(bitmap, kind, !settings.mergeAdjacentBlocks)
+
+    private suspend fun recognizeFrame(image: Bitmap, kind: OcrEngineKind, group: Boolean): List<TextBlock> {
+        val script = when (kind) {
+            OcrEngineKind.ML_KIT_LATIN -> Script.LATIN
+            OcrEngineKind.ML_KIT_CHINESE -> Script.CHINESE
+            OcrEngineKind.ML_KIT_KOREAN -> Script.KOREAN
+            OcrEngineKind.TESSERACT_ARABIC -> error("Arabic recognition requires the configured Tesseract route")
+            else -> Script.JAPANESE // Also the bootstrap pass for automatic script selection.
+        }
+        if (script == Script.JAPANESE) return recognizeJapanese(image)
+        val rows = readSdk(image, script)
+        return if (group) prepareMlKitParagraphBlocks(rows) else rows
+    }
+
+    private suspend fun recognizeJapanese(input: Bitmap): List<TextBlock> {
+        val sizing = MlKitJapaneseInputPolicy.plan(input.width, input.height)
+        return input.derived({ if (sizing.changed) Bitmap.createScaledBitmap(it, sizing.outputWidth, sizing.outputHeight, true) else it }) { image ->
+            val visible = if (BuildConfig.DEBUG) {
+                val glyphs = ArrayList<MlKitJapaneseGlyph>()
+                val lines = readSdk(image, Script.JAPANESE, glyphs)
+                repairJapanese(image, lines, glyphs)
+            } else readSdk(image, Script.JAPANESE)
+            if (!sizing.changed) visible else visible.map { it.copy(
+                boundingBox = sizing.mapRectToInput(it.boundingBox), sourceBoxes = it.sourceBoxes.map(sizing::mapRectToInput)) }
         }
     }
 
-    private suspend fun autoRecognize(bitmap: Bitmap): List<TextBlock> {
-        // Bootstrap only. AutomaticOcrRecognizer owns language ID and engine selection;
-        // this primitive must not run a second independent routing policy.
-        return recognizeJapanese(bitmap)
-    }
-
-    private suspend fun runRecognizer(
-        recognizer: BorrowedScriptClient<TextRecognizer>,
-        bitmap: Bitmap,
-        lang: String,
-        origin: String,
-        japaneseGlyphCollector: MutableList<MlKitJapaneseGlyph>? = null,
-    ): List<TextBlock> = finishBorrowedOcrWork { recognizer.withClient { client ->
-        val input = InputImage.fromBitmap(bitmap, 0)
-        val startedAt = SystemClock.elapsedRealtime()
-        val result = client.process(input).await()
-        withContext(Dispatchers.Default) {
-            var lineCount = 0
-            var outputIndex = 0
-            var elementCount = 0
-            var symbolCount = 0
-            val blocks = result.textBlocks.flatMapIndexed { blockIndex, block ->
-                elementCount += block.lines.sumOf { it.elements.size }
-                symbolCount += block.lines.sumOf { line -> line.elements.sumOf { it.symbols.size } }
-                val lines = block.lines.mapNotNull { line ->
-                    val bbox = line.boundingBox ?: return@mapNotNull null
-                    val text = line.text.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val sourceLineIndex = outputIndex++
-                    val language = MlKitTextResultPolicy.effectiveLanguage(
-                        detectedLineLanguage = line.recognizedLanguage,
-                        detectedBlockLanguage = block.recognizedLanguage,
-                        configuredLanguage = lang,
-                    )
-                    val symbolBounds = line.elements.flatMap { element ->
-                        element.symbols.mapNotNull { symbol -> symbol.boundingBox?.let(::Rect) }
+    private suspend fun readSdk(image: Bitmap, script: Script, glyphs: MutableList<MlKitJapaneseGlyph>? = null): List<TextBlock> {
+        val started = SystemClock.elapsedRealtime()
+        val result = finishBorrowedOcrWork { clients.getValue(script).withClient { recognizer ->
+            recognizer.process(InputImage.fromBitmap(image, 0)).await()
+        } }
+        return withContext(Dispatchers.Default) {
+            val rows = buildList {
+                for ((parent, block) in result.textBlocks.withIndex()) {
+                    val initial = size
+                    for (line in block.lines) {
+                        val row = sdkLine(line, block.recognizedLanguage, script.tag, parent, size, glyphs)
+                        if (row != null) add(row)
                     }
-                    japaneseGlyphCollector?.addAll(
-                        symbolBounds.map { symbolBoundsItem ->
-                            MlKitJapaneseGlyph(
-                                bounds = symbolBoundsItem.toGeometryRect(),
-                                sourceLineIndex = sourceLineIndex,
-                            )
-                        },
-                    )
-                    val symbolCenters = symbolBounds.map { symbolBoundsItem ->
-                        symbolBoundsItem.centerPoint()
-                    }
-                    val elementCenters = line.elements.mapNotNull { element ->
-                        element.boundingBox?.centerPoint()
-                    }
-                    val geometryPoints = symbolCenters.takeIf { it.size >= 2 } ?: elementCenters
-                    lineCount++
-                    TextBlock(
-                        text = text,
-                        boundingBox = Rect(bbox),
-                        confidence = MlKitTextResultPolicy.confidence(
-                            lineConfidence = line.confidence,
-                            elementConfidences = line.elements.map { it.confidence },
-                        ),
-                        recognizedLanguage = language,
-                        layoutOrientation = MlKitTextResultPolicy.layoutOrientation(
-                            width = bbox.width(),
-                            height = bbox.height(),
-                            angleDegrees = line.angle,
-                            languageTag = language,
-                            geometryPoints = geometryPoints,
-                        ),
-                        sourceBoxes = listOf(Rect(bbox)),
-                        parentRegionId = blockIndex,
-                        regionGranularity = TextRegionGranularity.LINE,
-                    )
-                }
-                if (lines.isNotEmpty()) {
-                    lines
-                } else {
-                    val bbox = block.boundingBox
-                    val text = block.text.takeIf { it.isNotBlank() }
-                    if (bbox == null || text == null) {
-                        emptyList()
-                    } else {
-                        val language = MlKitTextResultPolicy.effectiveLanguage(
-                            detectedLineLanguage = null,
-                            detectedBlockLanguage = block.recognizedLanguage,
-                            configuredLanguage = lang,
-                        )
-                        listOf(
-                            TextBlock(
-                                text = text,
-                                boundingBox = Rect(bbox),
-                                confidence = 0f,
-                                recognizedLanguage = language,
-                                layoutOrientation = MlKitTextResultPolicy.layoutOrientation(
-                                    width = bbox.width(),
-                                    height = bbox.height(),
-                                    angleDegrees = 0f,
-                                    languageTag = language,
-                                ),
-                                sourceBoxes = listOf(Rect(bbox)),
-                                parentRegionId = blockIndex,
-                                regionGranularity = TextRegionGranularity.PARAGRAPH,
-                            )
-                        ).also { outputIndex++ }
+                    if (size == initial && block.text.isNotBlank()) block.boundingBox?.let { box ->
+                        val language = MlKitTextResultPolicy.effectiveLanguage(null, block.recognizedLanguage, script.tag)
+                        add(sdkBlock(block.text, box, language, parent, 0f, 0f, emptyList(), TextRegionGranularity.PARAGRAPH))
                     }
                 }
             }
-            val elapsedMs = SystemClock.elapsedRealtime() - startedAt
-            val confidenceValues = blocks.map { it.confidence }
-            Timber.i(
-                "ML Kit recognize done lang=%s origin=%s image=%dx%d elapsed=%dms blocks=%d lines=%d elements=%d symbols=%d output=%d confidenceMin=%.3f confidenceMean=%.3f confidenceMax=%.3f",
-                lang,
-                origin,
-                input.width,
-                input.height,
-                elapsedMs,
-                result.textBlocks.size,
-                lineCount,
-                elementCount,
-                symbolCount,
-                blocks.size,
-                confidenceValues.minOrNull() ?: 0f,
-                confidenceValues.average().takeIf { it.isFinite() } ?: 0.0,
-                confidenceValues.maxOrNull() ?: 0f,
-            )
-            blocks
+            Timber.i("ML Kit %s %dx%d returned %d rows in %d ms", script.tag, image.width, image.height,
+                rows.size, SystemClock.elapsedRealtime() - started)
+            rows
         }
-    } }
-
-    /**
-     * Debug-only repair path for pages whose symbol geometry strongly disagrees with the
-     * first-pass line orientation. Every candidate gets one isolated upright pass; rotations are
-     * attempted only when the structural output policy rejects that result.
-     */
-    private suspend fun runJapaneseColumnShadowRecognition(
-        bitmap: Bitmap,
-        firstPass: List<TextBlock>,
-        glyphs: List<MlKitJapaneseGlyph>,
-    ): List<TextBlock> {
-        val columnPlan = MlKitJapaneseColumnPolicy.plan(
-            glyphs = glyphs,
-            lineOrientations = firstPass.map(TextBlock::layoutOrientation),
-        )
-        val regions = MlKitJapaneseRegionPolicy.expand(
-            columns = columnPlan.columns,
-            lineBounds = firstPass.map { block -> block.boundingBox.toGeometryRect() },
-        )
-        Timber.i(
-            "ML Kit Japanese shadow plan glyphs=%d columns=%d regions=%d verticalCoverage=%.3f horizontalCoverage=%.3f verticalScore=%.3f horizontalScore=%.3f horizontalLineRatio=%.3f run=%s reason=%s firstPass=%s",
-            glyphs.size,
-            columnPlan.columns.size,
-            regions.size,
-            columnPlan.verticalCoverage,
-            columnPlan.horizontalCoverage,
-            columnPlan.verticalScore,
-            columnPlan.horizontalScore,
-            columnPlan.horizontalLineRatio,
-            columnPlan.shouldRunShadowRecognition,
-            columnPlan.reason,
-            firstPass.debugText(),
-        )
-        if (!columnPlan.shouldRunShadowRecognition) return firstPass
-
-        val outputDirectory = File(
-            context.externalCacheDir ?: context.cacheDir,
-            "mlkit_japanese_shadow",
-        ).apply { mkdirs() }
-        outputDirectory.listFiles()
-            ?.filter { file -> file.isFile && file.extension.equals("png", ignoreCase = true) }
-            ?.forEach { file -> runCatching { file.delete() } }
-
-        val repairs = mutableListOf<MlKitJapaneseShadowRepair>()
-        regions.forEachIndexed { index, candidate ->
-            val repair = runCatching {
-                runJapaneseColumnShadowCandidate(
-                    bitmap = bitmap,
-                    firstPass = firstPass,
-                    candidate = candidate,
-                    candidateIndex = index,
-                    outputDirectory = outputDirectory,
-                )
-            }.onFailure { error ->
-                Timber.w(error, "ML Kit Japanese shadow region failed index=%d", index)
-            }.getOrNull()
-            if (repair != null) repairs += repair
-        }
-        val repaired = MlKitJapaneseShadowRepairPolicy.apply(firstPass, repairs)
-        Timber.i(
-            "ML Kit Japanese shadow complete visibleResult=accepted-shadow-repairs repairedRegions=%d replacedLines=%d outputDir=%s",
-            repairs.size,
-            repairs.sumOf { repair -> repair.sourceLineIndices.size },
-            outputDirectory.absolutePath,
-        )
-        return repaired
     }
 
-    private suspend fun runJapaneseColumnShadowCandidate(
-        bitmap: Bitmap,
-        firstPass: List<TextBlock>,
-        candidate: MlKitJapaneseColumnCandidate,
-        candidateIndex: Int,
-        outputDirectory: File,
-    ): MlKitJapaneseShadowRepair? {
-        val cropPlan = MlKitJapaneseColumnCropPolicy.plan(
-            candidate = candidate,
-            imageWidth = bitmap.width,
-            imageHeight = bitmap.height,
-        )
-        val source = cropPlan.sourceBounds
-        val cropped = Bitmap.createBitmap(bitmap, source.left, source.top, source.width, source.height)
-        val normalized = if (cropPlan.changed) {
-            Bitmap.createScaledBitmap(cropped, cropPlan.outputWidth, cropPlan.outputHeight, true)
-        } else {
-            cropped
+    private fun sdkLine(line: Text.Line, blockLanguage: String?, configured: String, parent: Int,
+                        index: Int, glyphs: MutableList<MlKitJapaneseGlyph>?): TextBlock? {
+        val box = line.boundingBox ?: return null
+        if (line.text.isBlank()) return null
+        val centers = ArrayList<MlKitGeometryPoint>()
+        val elements = line.elements
+        for (element in elements) for (symbol in element.symbols) symbol.boundingBox?.let {
+            centers.add(it.midpoint())
+            glyphs?.add(MlKitJapaneseGlyph(it.geometry(), index))
         }
-        if (normalized !== cropped && cropped !== bitmap && !cropped.isRecycled) cropped.recycle()
+        val points = if (centers.size >= 2) centers else elements.mapNotNull { it.boundingBox?.midpoint() }
+        val language = MlKitTextResultPolicy.effectiveLanguage(line.recognizedLanguage, blockLanguage, configured)
+        return sdkBlock(line.text, box, language, parent, line.angle,
+            MlKitTextResultPolicy.confidence(line.confidence, elements.map { it.confidence }), points, TextRegionGranularity.LINE)
+    }
 
-        try {
-            val variants = mutableListOf<MlKitJapaneseShadowVariant>()
-            variants += recognizeJapaneseShadowVariant(
-                normalized = normalized,
-                rotation = 0,
-                candidate = candidate,
-                candidateIndex = candidateIndex,
-                source = source,
-                outputDirectory = outputDirectory,
-            )
-            var selection = MlKitJapaneseShadowSelectionPolicy.select(
-                variants = variants,
-                evidenceGlyphCount = candidate.memberIndices.size,
-                cropWidth = normalized.width,
-                cropHeight = normalized.height,
-            )
-            while (true) {
-                val fallbackRotation = when (MlKitJapaneseRotationFallbackPolicy.next(selection)) {
-                    MlKitJapaneseRotationFallback.CLOCKWISE -> 90
-                    MlKitJapaneseRotationFallback.COUNTERCLOCKWISE -> -90
-                    MlKitJapaneseRotationFallback.STOP -> break
+    private fun sdkBlock(text: String, box: Rect, language: String, parent: Int, angle: Float,
+                         confidence: Float, points: List<MlKitGeometryPoint>, kind: TextRegionGranularity): TextBlock =
+        TextBlock(text = text, boundingBox = Rect(box), confidence = confidence, recognizedLanguage = language,
+            layoutOrientation = MlKitTextResultPolicy.layoutOrientation(box.width(), box.height(), angle, language, points),
+            sourceBoxes = listOf(Rect(box)), parentRegionId = parent, regionGranularity = kind)
+
+    private suspend fun repairJapanese(image: Bitmap, first: List<TextBlock>, glyphs: List<MlKitJapaneseGlyph>): List<TextBlock> {
+        val plan = MlKitJapaneseColumnPolicy.plan(glyphs, first.map { it.layoutOrientation })
+        if (!plan.shouldRunShadowRecognition) return first
+        val regions = MlKitJapaneseRegionPolicy.expand(plan.columns, first.map { it.boundingBox.geometry() })
+        val revision = withContext(Dispatchers.IO) { debugImages.begin() }
+        val repairs = ArrayList<MlKitJapaneseShadowRepair>()
+        for ((index, region) in regions.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            try {
+                repairRegion(image, first, region, index, revision)?.let(repairs::add)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Timber.w(failure, "Could not refine Japanese column %d", index + 1)
+            }
+        }
+        return MlKitJapaneseShadowRepairPolicy.apply(first, repairs)
+    }
+
+    private suspend fun repairRegion(image: Bitmap, original: List<TextBlock>, candidate: MlKitJapaneseColumnCandidate,
+                                     index: Int, revision: Long): MlKitJapaneseShadowRepair? {
+        val lines = candidate.sourceLineIndices.asSequence().filter { it in original.indices }.distinct().sorted().toList()
+        if (lines.isEmpty()) return null
+        val crop = MlKitJapaneseColumnCropPolicy.plan(candidate, image.width, image.height)
+        val box = crop.sourceBounds
+        return image.derived({ Bitmap.createBitmap(it, box.left, box.top, box.width, box.height) }) { cut ->
+            cut.derived({ if (crop.changed) Bitmap.createScaledBitmap(it, crop.outputWidth, crop.outputHeight, true) else it }) { upright ->
+                val best = chooseReading(upright, candidate.memberIndices.size, index, revision)
+                if (best == null || best.retainedBlocks.isEmpty()) null else {
+                    val kept = best.retainedBlocks
+                    val coordinates = kept.map { row -> MlKitJapaneseShadowRepairPolicy.mapNormalizedRectToSource(
+                        row.boundingBox.geometry(), box, upright.width, upright.height).rect() }
+                    val parents = lines.map { original[it] }
+                    val replacement = TextBlock(text = buildString {
+                        for (row in kept) for (c in row.text) if (c != '\n' && c != '\r') append(c)
+                    }, boundingBox = candidate.bounds.rect(), confidence = best.confidence, recognizedLanguage = "ja",
+                        layoutOrientation = TextOrientation.VERTICAL_RTL, sourceBoxes = coordinates,
+                        parentRegionId = parents.map { it.parentRegionId }.distinct().singleOrNull(),
+                        bubbleGroupId = parents.map { it.bubbleGroupId }.distinct().singleOrNull(),
+                        regionGranularity = TextRegionGranularity.PARAGRAPH)
+                    MlKitJapaneseShadowRepair(lines, replacement, best.score)
                 }
-                variants += recognizeJapaneseShadowVariant(
-                    normalized = normalized,
-                    rotation = fallbackRotation,
-                    candidate = candidate,
-                    candidateIndex = candidateIndex,
-                    source = source,
-                    outputDirectory = outputDirectory,
-                )
-                selection = MlKitJapaneseShadowSelectionPolicy.select(
-                    variants = variants,
-                    evidenceGlyphCount = candidate.memberIndices.size,
-                    cropWidth = normalized.width,
-                    cropHeight = normalized.height,
-                )
             }
-
-            Timber.i(
-                "ML Kit Japanese shadow selection index=%d attempts=%d selectedRotation=%s selectedText=%s evaluations=%s",
-                candidateIndex,
-                variants.size,
-                selection.selected?.rotationDegrees?.toString() ?: "none",
-                selection.selected?.retainedBlocks?.debugText().orEmpty(),
-                selection.evaluations.joinToString(separator = " | ") { evaluation ->
-                    "rotation=${evaluation.rotationDegrees},accepted=${evaluation.accepted},score=${"%.3f".format(evaluation.score)},completeness=${"%.3f".format(evaluation.completeness)},vertical=${"%.3f".format(evaluation.verticalCharacterRatio)},confidence=${"%.3f".format(evaluation.confidence)},kept=${evaluation.retainedBlocks.debugText()},nonVertical=${evaluation.nonVerticalBlocks.debugText()},annotation=${evaluation.annotationBlocks.debugText()},edge=${evaluation.edgeFragmentBlocks.debugText()}"
-                },
-            )
-            val selected = selection.selected ?: return null
-            val sourceLineIndices = candidate.sourceLineIndices
-                .filter(firstPass.indices::contains)
-                .distinct()
-                .sorted()
-            if (sourceLineIndices.isEmpty() || selected.retainedBlocks.isEmpty()) return null
-            val selectedSourceBlocks = sourceLineIndices.map(firstPass::get)
-            val normalizedWidth = normalized.width
-            val normalizedHeight = normalized.height
-            val mappedSourceBoxes = selected.retainedBlocks.map { block ->
-                val mapped = MlKitJapaneseShadowRepairPolicy.mapNormalizedRectToSource(
-                    rect = block.boundingBox.toGeometryRect(),
-                    sourceBounds = source,
-                    normalizedWidth = normalizedWidth,
-                    normalizedHeight = normalizedHeight,
-                )
-                mapped.toAndroidRect()
-            }
-            val commonParentRegionId = selectedSourceBlocks.map(TextBlock::parentRegionId)
-                .distinct()
-                .singleOrNull()
-            val commonBubbleGroupId = selectedSourceBlocks.map(TextBlock::bubbleGroupId)
-                .distinct()
-                .singleOrNull()
-            return MlKitJapaneseShadowRepair(
-                sourceLineIndices = sourceLineIndices,
-                replacement = TextBlock(
-                    text = selected.retainedBlocks.joinToString(separator = "") { block ->
-                        block.text.replace("\r", "").replace("\n", "")
-                    },
-                    boundingBox = candidate.bounds.toAndroidRect(),
-                    confidence = selected.confidence,
-                    recognizedLanguage = "ja",
-                    layoutOrientation = TextOrientation.VERTICAL_RTL,
-                    sourceBoxes = mappedSourceBoxes,
-                    bubbleGroupId = commonBubbleGroupId,
-                    parentRegionId = commonParentRegionId,
-                    regionGranularity = TextRegionGranularity.PARAGRAPH,
-                ),
-                score = selected.score,
-            )
-        } finally {
-            if (normalized !== bitmap && !normalized.isRecycled) normalized.recycle()
         }
     }
 
-    private suspend fun recognizeJapaneseShadowVariant(
-        normalized: Bitmap,
-        rotation: Int,
-        candidate: MlKitJapaneseColumnCandidate,
-        candidateIndex: Int,
-        source: MlKitGeometryRect,
-        outputDirectory: File,
-    ): MlKitJapaneseShadowVariant {
-        val variant = normalized.rotated(rotation)
-        val suffix = when (rotation) {
-            90 -> "cw"
-            -90 -> "ccw"
-            else -> "upright"
-        }
-        val outputFile = File(
-            outputDirectory,
-            "region_${(candidateIndex + 1).toString().padStart(2, '0')}_$suffix.png",
-        )
-        try {
-            outputFile.outputStream().buffered().use { stream ->
-                check(variant.compress(Bitmap.CompressFormat.PNG, 100, stream))
+    private suspend fun chooseReading(upright: Bitmap, evidence: Int, index: Int, revision: Long): MlKitJapaneseShadowVariantEvaluation? {
+        val variants = ArrayList<MlKitJapaneseShadowVariant>(3)
+        var rotation = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val reading = upright.derived({ source ->
+                if (rotation == 0) source else Bitmap.createBitmap(source, 0, 0, source.width, source.height,
+                    Matrix().apply { setRotate(rotation.toFloat()) }, true)
+            }) { rotated ->
+                val name = when (rotation) { 90 -> "cw"; -90 -> "ccw"; else -> "upright" }
+                withContext(Dispatchers.IO) { debugImages.save(revision, "region_${(index + 1).toString().padStart(2, '0')}_$name.png", rotated) }
+                val result = readSdk(rotated, Script.JAPANESE)
+                MlKitJapaneseShadowReadingPolicy.orderVerticalRtl(result, upright.width, upright.height, rotation)
             }
-            val shadow = runRecognizer(
-                recognizer = japanese,
-                bitmap = variant,
-                lang = "ja",
-                origin = "shadow-region-${candidateIndex + 1}-$suffix",
-            )
-            val orderedShadow = MlKitJapaneseShadowReadingPolicy.orderVerticalRtl(
-                blocks = shadow,
-                uprightWidth = normalized.width,
-                uprightHeight = normalized.height,
-                rotationDegrees = rotation,
-            )
-            val result = MlKitJapaneseShadowVariant(
-                rotationDegrees = rotation,
-                blocks = orderedShadow,
-            )
-            Timber.i(
-                "ML Kit Japanese shadow result index=%d rotation=%d members=%d sourceLines=%d source=[%d,%d,%d,%d] image=%dx%d file=%s confidenceMean=%.3f rawText=%s orderedText=%s orderedGeometry=%s",
-                candidateIndex,
-                rotation,
-                candidate.memberIndices.size,
-                candidate.sourceLineIndices.size,
-                source.left,
-                source.top,
-                source.right,
-                source.bottom,
-                variant.width,
-                variant.height,
-                outputFile.absolutePath,
-                shadow.map(TextBlock::confidence).average().takeIf { it.isFinite() } ?: 0.0,
-                shadow.debugText(),
-                orderedShadow.debugText(),
-                orderedShadow.debugGeometry(),
-            )
-            return result
-        } finally {
-            if (variant !== normalized && !variant.isRecycled) variant.recycle()
+            Timber.d("Japanese column %d rotation %d upright geometry %s", index + 1, rotation,
+                reading.joinToString(limit = 20) { it.boundingBox.toShortString() })
+            variants += MlKitJapaneseShadowVariant(rotation, reading)
+            val choice = MlKitJapaneseShadowSelectionPolicy.select(variants, evidence, upright.width, upright.height)
+            rotation = when (MlKitJapaneseRotationFallbackPolicy.next(choice)) {
+                MlKitJapaneseRotationFallback.STOP -> return choice.selected
+                MlKitJapaneseRotationFallback.CLOCKWISE -> 90
+                MlKitJapaneseRotationFallback.COUNTERCLOCKWISE -> -90
+            }
         }
     }
 
-    private fun MlKitGeometryRect.toAndroidRect(): Rect = Rect().apply {
-        left = this@toAndroidRect.left
-        top = this@toAndroidRect.top
-        right = this@toAndroidRect.right
-        bottom = this@toAndroidRect.bottom
-    }
+    private inline fun <R> Bitmap.derived(allocate: (Bitmap) -> Bitmap, consume: (Bitmap) -> R): R =
+        withOcrDerivative(this, allocate, Bitmap::recycle, consume)
 
-    private fun Bitmap.rotated(degrees: Int): Bitmap {
-        if (degrees == 0) return this
-        val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
-        return Bitmap.createBitmap(this, 0, 0, width, height, matrix, true)
-    }
-
-    private fun List<TextBlock>.debugText(): String = joinToString(separator = " | ") { block ->
-        block.text.replace('\n', ' ').replace('\r', ' ')
-    }.take(1_200)
-
-    private fun List<TextBlock>.debugGeometry(): String = joinToString(separator = " | ") { block ->
-        val box = block.boundingBox
-        "${block.text.replace('\n', ' ').replace('\r', ' ')}@[${box.left},${box.top},${box.right},${box.bottom}]"
-    }.take(2_000)
-
-    private fun Rect.centerPoint(): MlKitGeometryPoint = MlKitGeometryPoint(
-        x = exactCenterX(),
-        y = exactCenterY(),
-    )
-
-    private fun Rect.toGeometryRect(): MlKitGeometryRect = MlKitGeometryRect(
-        left = left,
-        top = top,
-        right = right,
-        bottom = bottom,
-    )
-
-    private fun TextBlock.mapRects(mapper: (Rect) -> Rect): TextBlock = copy(
-        boundingBox = mapper(boundingBox),
-        sourceBoxes = sourceBoxes.map(mapper),
-    )
+    private fun Rect.midpoint() = MlKitGeometryPoint(exactCenterX(), exactCenterY())
+    private fun Rect.geometry() = MlKitGeometryRect(left, top, right, bottom)
+    private fun MlKitGeometryRect.rect() = Rect(left, top, right, bottom)
 
     override fun close() {
-        runCatching { latin.close() }
-        runCatching { japanese.close() }
-        runCatching { chinese.close() }
-        runCatching { korean.close() }
+        for (lease in clients.values) runCatching { lease.close() }.onFailure { Timber.w(it, "ML Kit close failed") }
+    }
+}
+
+/** Android may return the input for an unchanged crop or size. */
+internal inline fun <T : Any, R> withOcrDerivative(input: T, allocate: (T) -> T, dispose: (T) -> Unit,
+                                                      consume: (T) -> R): R {
+    val derived = allocate(input)
+    try { return consume(derived) }
+    finally { if (derived !== input) dispose(derived) }
+}
+
+private class JapaneseDebugImages(private val directory: File) {
+    private var revision = 0L
+    @Synchronized fun begin(): Long {
+        revision++
+        try {
+            if (directory.mkdirs() || directory.isDirectory) directory.listFiles()?.forEach {
+                if (it.isFile && it.extension.equals("png", true)) it.delete()
+            }
+        } catch (error: SecurityException) {
+            Timber.d(error, "Debug image directory is unavailable")
+        }
+        return revision
+    }
+
+    fun save(id: Long, name: String, image: Bitmap) {
+        var temporary: File? = null
+        try {
+            val file = File.createTempFile("column-", ".partial", directory)
+            temporary = file
+            val encoded = file.outputStream().buffered().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            synchronized(this) {
+                if (encoded && revision == id && !file.renameTo(File(directory, name))) Timber.d("Debug image unavailable: %s", name)
+            }
+        } catch (error: IOException) {
+            Timber.d(error, "Could not store Japanese recognition diagnostics")
+        } catch (error: SecurityException) {
+            Timber.d(error, "Cannot access Japanese recognition diagnostics")
+        } finally {
+            runCatching { temporary?.delete() }
+        }
     }
 }
 

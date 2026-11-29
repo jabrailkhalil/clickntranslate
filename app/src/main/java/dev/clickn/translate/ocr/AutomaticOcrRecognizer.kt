@@ -26,6 +26,45 @@ import timber.log.Timber
 
 internal data class AutomaticOcrResult(val blocks: List<TextBlock>, val manga: Boolean = false)
 
+/** A capture-local bounded memo, including negative guesses. Passing Arabic from its own recognizer bypasses ML Kit. */
+internal class FrameLanguageGuesses(private val detect: suspend (String) -> String?) {
+    private val seen = HashMap<String, String?>()
+    suspend fun forText(text: String, reported: String?): String? {
+        if (reported == "ar") return "ar"
+        val key = text.take(1000)
+        if (seen.containsKey(key)) return seen[key]
+        if (seen.size == 128) return null
+        return detect(key).also { seen[key] = it }
+    }
+}
+
+private class FrameLabels(val settings: Settings, identify: suspend (String) -> String?) {
+    val wholePage = PageTranslationGroupingPolicy.shouldMergeAll(
+        settings.renderMode, settings.mergeAdjacentBlocks, settings.mergeStrength)
+    private val guesses = FrameLanguageGuesses(identify)
+    private var firstFreeParent = 0
+
+    private suspend fun withLanguages(blocks: List<TextBlock>): List<TextBlock> = blocks.map { block ->
+        val lang = guesses.forText(block.text, block.recognizedLanguage)
+        if (block.recognizedLanguage == lang) block else block.copy(recognizedLanguage = lang)
+    }
+
+    suspend fun fromPass(raw: List<TextBlock>): List<TextBlock> {
+        val tagged = withLanguages(raw)
+        if (wholePage) {
+            // A group number is local to its engine call, including any later refinement call.
+            val localParents = mutableMapOf<Int, Int>()
+            return tagged.map { block ->
+                val parent = block.parentRegionId
+                if (parent == null) block else block.copy(parentRegionId = localParents.getOrPut(parent) { firstFreeParent++ })
+            }
+        }
+        if (settings.mergeAdjacentBlocks) return tagged
+        val paragraphs = prepareAutomaticEnglishParagraphBlocks(tagged)
+        return if (paragraphs == tagged) tagged else withLanguages(paragraphs)
+    }
+}
+
 @Singleton
 class AutomaticOcrRecognizer @Inject constructor(
     private val mlKit: MlKitOcrEngine,
@@ -34,169 +73,98 @@ class AutomaticOcrRecognizer @Inject constructor(
     private val tesseractModels: TesseractModelStore,
     @ApplicationContext private val context: Context,
 ) {
-    // Share the limit across screen and photo requests. Each SDK task borrows the frame until it drains.
-    private val bootstrapPermits = Semaphore(
-        if (context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true) 1 else 2,
-    )
+    private val parallelism = Semaphore(if (context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true) 1 else 2)
 
     internal suspend fun recognize(
-        bitmap: Bitmap,
-        settings: Settings,
-        recognize: suspend (Bitmap, OcrEngineKind, Settings) -> List<TextBlock>,
+        bitmap: Bitmap, settings: Settings, recognize: suspend (Bitmap, OcrEngineKind, Settings) -> List<TextBlock>,
     ): AutomaticOcrResult {
+        val labels = FrameLabels(settings, identifier::identify)
+        val arabic = AutoOcrRoute(OcrEngineKind.PADDLE_ONNX, PaddleModelVersion.V5_ARABIC)
+        val installed = mutableMapOf<AutoOcrRoute, Boolean>()
+        fun installedRoute(route: AutoOcrRoute): Boolean = installed.getOrPut(route) {
+            when (route.engine) {
+                OcrEngineKind.PADDLE_ONNX -> readiness.paddle(route.paddleVersion).ready
+                OcrEngineKind.MANGA_OCR_JA -> readiness.mangaOcr().ready
+                OcrEngineKind.TESSERACT_ARABIC -> tesseractModels.state.value.ready
+                else -> true
+            }
+        }
         tesseractModels.refresh()
-        val tesseractReady = tesseractModels.state.value.ready
-        val arabicPaddleRoute = AutoOcrRoute(OcrEngineKind.PADDLE_ONNX, PaddleModelVersion.V5_ARABIC)
-        val arabicPaddleReady = withContext(Dispatchers.IO) {
-            readiness.paddle(arabicPaddleRoute.paddleVersion).ready
-        }
-        if (!tesseractReady && !arabicPaddleReady && requiresArabicOcrBootstrap(settings))
+        val tess = tesseractModels.state.value.ready
+        val paddle = withContext(Dispatchers.IO) { installedRoute(arabic) }
+        if (!paddle && !tess && requiresArabicOcrBootstrap(settings))
             throw ModelNotReadyException(context.getString(R.string.settings_tesseract_models_missing))
-        // Per-invocation caches only: concurrent gallery/screen jobs and page turns cannot share a language guess.
-        val ready = mutableMapOf(arabicPaddleRoute to arabicPaddleReady)
-        suspend fun route(language: String): AutoOcrRoute? = withContext(Dispatchers.IO) {
-            AutoOcrRoutingPolicy.resolve(settings, language) { choice ->
-                ready.getOrPut(choice) {
-                    when (choice.engine) {
-                        OcrEngineKind.PADDLE_ONNX -> readiness.paddle(choice.paddleVersion).ready
-                        OcrEngineKind.MANGA_OCR_JA -> readiness.mangaOcr().ready
-                        OcrEngineKind.TESSERACT_ARABIC -> tesseractModels.state.value.ready
-                        else -> true
-                    }
-                }
-            }
-        }
-        // Translation source language must not bypass automatic OCR language detection.
-        val languageCache = mutableMapOf<String, String?>()
-        suspend fun tagLanguages(blocks: List<TextBlock>): List<TextBlock> = blocks.map { block ->
-            // Cache is bounded to this frame, with bounded samples. Never retain screenshot text globally.
-            val sample = block.text.take(1000)
-            val language = when {
-                block.recognizedLanguage == "ar" -> "ar"
-                languageCache.containsKey(sample) -> languageCache[sample]
-                languageCache.size >= 128 -> null
-                else -> identifier.identify(sample).also { languageCache[sample] = it }
-            }
-            block.copy(recognizedLanguage = language)
-        }
-        val wholePage = PageTranslationGroupingPolicy.shouldMergeAll(
-            settings.renderMode, settings.mergeAdjacentBlocks, settings.mergeStrength)
-        var nextPageParent = 0
-        suspend fun tag(blocks: List<TextBlock>): List<TextBlock> {
-            val tagged = tagLanguages(blocks)
-            if (wholePage) {
-                // Native parent 0 from two recognizers describes two unrelated regions.
-                // Scope parents per pass before mixing so wrapped columns retain their evidence.
-                val passParents = mutableMapOf<Int, Int>()
-                return tagged.map { block ->
-                    val parent = block.parentRegionId ?: return@map block
-                    block.copy(parentRegionId = passParents.getOrPut(parent) { nextPageParent++ })
-                }
-            }
-            if (settings.mergeAdjacentBlocks) return tagged
-            // Native parent IDs still belong to this one recognizer pass here. Preparing
-            // after mixing would either lose that evidence or confuse equal IDs from two
-            // engines. Language ID also makes short English wraps eligible when the text
-            // recognizer supplied only its generic Latin-script fallback.
-            val paragraphs = prepareAutomaticEnglishParagraphBlocks(tagged)
-            return if (paragraphs == tagged) tagged else tagLanguages(paragraphs)
-        }
-        fun evidence(blocks: List<TextBlock>) = blocks.map {
-            AutoOcrEvidence(it.text, it.recognizedLanguage, it.confidence)
-        }
 
-        // Run independent ML Kit passes with bounded overlap. Consume them in the existing
-        // order because tagging shares a per-frame cache and merging uses deterministic ties.
-        val candidates = autoOcrBootstrapEngines(tesseractReady, arabicPaddleReady)
+        val order = autoOcrBootstrapEngines(tess, paddle)
         val passes = coroutineScope {
-            val mlKitPasses = candidates
-                .filterNot { it == OcrEngineKind.TESSERACT_ARABIC || it == OcrEngineKind.PADDLE_ONNX }
-                .associateWith { kind ->
-                    async {
-                        bootstrapPermits.withPermit { mlKit.recognize(bitmap, kind, settings) }
-                    }
+            // Only the on-device script recognizers overlap. The optional Arabic recognizer follows them.
+            val deferred = order.map { engine ->
+                when (engine) {
+                    OcrEngineKind.TESSERACT_ARABIC, OcrEngineKind.PADDLE_ONNX -> null
+                    else -> async { parallelism.withPermit { mlKit.recognize(bitmap, engine, settings) } }
                 }
-            val results = linkedMapOf<OcrEngineKind, List<TextBlock>>()
-            for (kind in candidates) {
-                val mlKitPass = mlKitPasses[kind]
-                val blocks = if (mlKitPass != null) {
-                    tag(mlKitPass.await())
-                } else {
-                    val bootstrapSettings = settings.copy(
-                        sourceLang = "auto",
-                        paddleModelVersion = if (kind == OcrEngineKind.PADDLE_ONNX) {
-                            arabicPaddleRoute.paddleVersion
-                        } else settings.paddleModelVersion,
-                    )
-                    try {
-                        tag(recognize(bitmap, kind, bootstrapSettings))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (missing: ModelNotReadyException) {
-                        if (requiresArabicOcrBootstrap(settings)) throw missing
-                        continue // An optional Arabic model can disappear while work is queued.
-                    }
-                }
-                results[kind] = blocks
-                if (settings.developerOptionsEnabled) Timber.tag("AutoOCR").d("candidate=%s blocks=%d score=%.3f languages=%s", kind,
-                    blocks.size, AutoOcrLanguagePolicy.score(evidence(blocks)),
-                    blocks.map { it.recognizedLanguage }.distinct())
             }
-            results
+            val result = LinkedHashMap<OcrEngineKind, List<TextBlock>>()
+            for ((i, engine) in order.withIndex()) {
+                val samples = deferred[i]?.await() ?: try {
+                    val version = if (engine == OcrEngineKind.PADDLE_ONNX) arabic.paddleVersion else settings.paddleModelVersion
+                    recognize(bitmap, engine, settings.copy(sourceLang = "auto", paddleModelVersion = version))
+                } catch (unavailable: ModelNotReadyException) {
+                    if (requiresArabicOcrBootstrap(settings)) throw unavailable
+                    continue
+                }
+                val marked = labels.fromPass(samples)
+                result[engine] = marked
+                if (settings.developerOptionsEnabled) Timber.tag("AutoOCR").d(
+                    "candidate=%s blocks=%d score=%.3f languages=%s", engine, marked.size,
+                    AutoOcrLanguagePolicy.score(marked.map(::evidence)), marked.map { it.recognizedLanguage }.distinct())
+            }
+            result
         }
-        val best = selectAutoOcrRegions(passes.values.flatten(),
-            { AutoOcrEvidence(it.text, it.recognizedLanguage, it.confidence) }, ::overlaps)
-        if (best.isEmpty()) return AutomaticOcrResult(best)
-
-        // Keep only one counter per script. TextBlocks and their crop geometry are already retained in best.
-        val languageSizes = linkedMapOf<String, Long>()
-        for (block in best) {
-            val language = block.recognizedLanguage ?: continue
-            languageSizes[language] = (languageSizes[language] ?: 0L) + block.text.length
+        val preliminary = unique(passes.values.flatten())
+        if (preliminary.isEmpty()) return AutomaticOcrResult(emptyList())
+        val weights = LinkedHashMap<String, Long>()
+        for (block in preliminary) {
+            val lang = block.recognizedLanguage ?: continue
+            weights[lang] = weights.getOrDefault(lang, 0L) + block.text.length
         }
-        var result = best
-        var usedManga = false
-        // One refinement per detected language, never recursive Auto calls or an unbounded retry queue.
-        for ((language) in languageSizes.entries.sortedByDescending { it.value }.take(4)) {
-            val selected = route(language) ?: continue
-            val effective = AutoOcrRoutingPolicy.settingsFor(settings, language, selected)
-            val refined = try {
-                // The Arabic bootstrap does not cache another Paddle recognizer's
-                // output. Other languages may select a different installed pack.
-                passes[selected.engine]?.takeIf {
-                    selected.engine != OcrEngineKind.PADDLE_ONNX || selected == arabicPaddleRoute
-                } ?: tag(recognize(bitmap, selected.engine, effective))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
+        var output = preliminary
+        var manga = false
+        for (entry in weights.entries.sortedByDescending { it.value }.take(4)) {
+            val language = entry.key
+            val route = withContext(Dispatchers.IO) { AutoOcrRoutingPolicy.resolve(settings, language, ::installedRoute) } ?: continue
+            val reuse = route.engine != OcrEngineKind.PADDLE_ONNX || route == arabic
+            val existing = if (reuse) passes[route.engine] else null
+            val candidates = try {
+                existing ?: labels.fromPass(recognize(bitmap, route.engine, AutoOcrRoutingPolicy.settingsFor(settings, language, route)))
+            } catch (cancel: CancellationException) {
+                throw cancel
             } catch (error: Exception) {
-                Timber.tag("AutoOCR").w(error, "Refinement failed language=%s engine=%s; keep bootstrap", language, selected.engine)
+                Timber.tag("AutoOCR").w(error, "Refinement failed language=%s engine=%s", language, route.engine)
                 continue
             }
-            val selectedRefinements = selectAutoOcrRegions(refined,
-                { AutoOcrEvidence(it.text, it.recognizedLanguage, it.confidence) }, ::overlaps)
-            val usable = completeAutoOcrRefinements(result, selectedRefinements, language,
-                { AutoOcrEvidence(it.text, it.recognizedLanguage, it.confidence) }, ::overlaps,
-                covers = { old, replacements ->
-                    fun sourceRects(block: TextBlock) = block.sourceBoxes.ifEmpty { listOf(block.boundingBox) }
-                        .map { MergeDebugRect(it.left, it.top, it.right, it.bottom) }
-                    coversAutoOcrSourceRects(sourceRects(old), replacements.flatMap(::sourceRects))
-                })
-            val replaced = replaceAutoOcrRegions(result, usable, language, { it.recognizedLanguage }, ::overlaps)
-            Timber.tag("AutoOCR").i("refinement language=%s original=%d selected=%d accepted=%d final=%d",
-                language, result.size, selectedRefinements.size, usable.size, replaced.size)
-            if (replaced != result) {
-                result = replaced
-                usedManga = usedManga || selected.engine == OcrEngineKind.MANGA_OCR_JA
+            val selected = unique(candidates)
+            val valid = completeAutoOcrRefinements(output, selected, language, ::evidence, ::overlaps) { old, new ->
+                coversAutoOcrSourceRects(footprint(old), new.flatMap(::footprint))
+            }
+            val replaced = replaceAutoOcrRegions(output, valid, language, { it.recognizedLanguage }, ::overlaps)
+            if (replaced != output) {
+                manga = manga || route.engine == OcrEngineKind.MANGA_OCR_JA
+                output = replaced
             }
         }
-        Timber.tag("AutoOCR").i("bootstrap=regions passes=%d languages=%s blocks=%d", passes.size, languageSizes.keys, result.size)
-        val mixed = if (wholePage) result else result.map { it.copy(parentRegionId = null) }
-        return AutomaticOcrResult(mixed.sortedWith(compareBy({ it.boundingBox.top }, { it.boundingBox.left })), usedManga)
+        val sorted = output.sortedWith(compareBy({ it.boundingBox.top }, { it.boundingBox.left }))
+        return AutomaticOcrResult(if (labels.wholePage) sorted else sorted.map {
+            if (it.parentRegionId == null) it else it.copy(parentRegionId = null)
+        }, manga)
     }
 
-    private fun overlaps(a: TextBlock, b: TextBlock): Boolean {
-        return automaticRegionsOverlap(a.boundingBox, b.boundingBox, { it.left }, { it.top }, { it.right }, { it.bottom })
-    }
+    private fun unique(blocks: List<TextBlock>) = selectAutoOcrRegions(blocks, ::evidence, ::overlaps)
+    private fun evidence(block: TextBlock) = AutoOcrEvidence(block.text, block.recognizedLanguage, block.confidence)
+    private fun footprint(block: TextBlock) = block.sourceBoxes.ifEmpty { listOf(block.boundingBox) }
+        .map { MergeDebugRect(it.left, it.top, it.right, it.bottom) }
+    private fun overlaps(left: TextBlock, right: TextBlock) =
+        automaticRegionsOverlap(left.boundingBox, right.boundingBox, { it.left }, { it.top }, { it.right }, { it.bottom })
 }
 
 internal inline fun <T> automaticRegionsOverlap(a: T, b: T, left: (T) -> Int, top: (T) -> Int,

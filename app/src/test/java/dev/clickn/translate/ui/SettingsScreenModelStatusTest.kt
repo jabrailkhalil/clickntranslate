@@ -1075,17 +1075,17 @@ class SettingsScreenModelStatusTest {
             Case(
                 name = "settings save call passes full imported font list",
                 source = settingsScreen,
-                expectedPattern = Regex("""viewModel\.save\([\s\S]*?overlayFonts = overlayFontEntries"""),
+                expectedPattern = Regex("""val submittedDraft = buildSnapshot\(\)[\s\S]*?viewModel\.saveForm\(submittedBaseline, submittedDraft\)"""),
             ),
             Case(
                 name = "view model save accepts full imported font list",
                 source = settingsViewModel,
-                expectedPattern = Regex("""overlayFonts: List<OverlayFontEntry>"""),
+                expectedPattern = Regex("""suspend fun saveForm\(baseline: Settings, draft: Settings\)"""),
             ),
             Case(
                 name = "view model update preserves full imported font list",
                 source = settingsViewModel,
-                expectedPattern = Regex("""overlayFonts = overlayFonts"""),
+                expectedPattern = Regex("""repo\.saveEditorChanges\(baseline, input, normalized\.copy\(activeTranslationPresetId = selected\)\)"""),
             ),
             Case(
                 name = "repository has a dedicated json key for imported font list",
@@ -1095,12 +1095,12 @@ class SettingsScreenModelStatusTest {
             Case(
                 name = "repository writes normalized imported font list",
                 source = settingsRepository,
-                expectedPattern = Regex("""json\.encodeToString\(\s*OverlayFontPolicy\.normalizeImportedFonts\(next\.overlayFonts\)"""),
+                expectedPattern = Regex("""json\.encodeToString\(\s*OverlayFontPolicy\.normalizeImportedFonts\(settings\.overlayFonts\)"""),
             ),
             Case(
                 name = "repository reads normalized imported font list",
                 source = settingsRepository,
-                expectedPattern = Regex("""json\.decodeFromString<List<OverlayFontEntry>>\(raw\)"""),
+                expectedPattern = Regex("""decodePreference<List<OverlayFontEntry>>\(this\[Keys\.OverlayFonts\]\)\?\.let\(OverlayFontPolicy::normalizeImportedFonts\)"""),
             ),
         )
 

@@ -32,8 +32,8 @@ class TranslationLibraryMasterSwitchTest {
             "memory toggles inverse enabled state" to page.contains("viewModel.setMemoryEnabled(!it)"),
             "terms persistence" to vm.contains("it.copy(translationGlossaryEnabled = enabled)"),
             "memory persistence" to vm.contains("it.copy(translationMemoryEnabled = enabled)"),
-            "stored memory flag" to repository.contains("prefs[Keys.TranslationMemoryEnabled] = next.translationMemoryEnabled"),
-            "read memory flag" to repository.contains("translationMemoryEnabled = this[Keys.TranslationMemoryEnabled]"),
+            "stored memory flag" to repository.contains("value(Keys.TranslationMemoryEnabled, Settings::translationMemoryEnabled)"),
+            "read memory flag" to repository.contains("translationMemoryEnabled = read(Fields.translationMemoryEnabled)"),
             "terms existing common gate" to source("glossary/TranslationContextResolver.kt").contains("if (settings.translationGlossaryEnabled)"),
             "memory list keeps master visible when empty" to source("ui/TranslationMemoryPane.kt").contains("item(key = \"memory-master\") { masterSwitch() }"),
         ).forEach { (name, passed) -> assertTrue(name, passed) }

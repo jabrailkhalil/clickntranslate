@@ -1,19 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.gallery
 
-import androidx.room.Dao
-import androidx.room.Database
-import androidx.room.Entity
-import androidx.room.ForeignKey
-import androidx.room.Index
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
-import androidx.room.PrimaryKey
-import androidx.room.Query
-import androidx.room.RoomDatabase
-import androidx.room.Transaction
-import androidx.room.TypeConverter
-import androidx.room.TypeConverters
+import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "gallery_translation_tasks")
@@ -82,56 +69,62 @@ data class GalleryProgressRow(
     val failed: Int,
     val canceled: Int = 0,
     val partial: Int = 0,
-)
+) {
+    fun snapshot() = GalleryTaskProgress(total, succeeded, failed, canceled, partial)
+}
+
+
+private const val TASK = "gallery_translation_tasks"
+private const val ITEM = "gallery_translation_items"
+private const val ACTIVE = "status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY')"
+private const val ENDED = "status IN ('PARTIAL', 'FAILED', 'SUCCEEDED')"
+private const val OWNED = "taskId IN (SELECT id FROM $TASK WHERE $ACTIVE)"
+private const val FINAL_OWNER = "taskId IN (SELECT id FROM $TASK WHERE $ENDED)"
+private const val REVISION = "updatedAtMs = MAX(:now, updatedAtMs + 1)"
+private const val CLAIM = "id = :itemId AND updatedAtMs = :expectedVersion AND status = 'RUNNING' AND $OWNED"
+private const val RETRY = "status = 'QUEUED', attemptCount = 0, errorMessage = '', $REVISION"
+private const val TASK_BY_ID = "SELECT * FROM $TASK WHERE id = :taskId"
+private const val TASKS_NEWEST = "SELECT * FROM $TASK ORDER BY createdAtMs DESC"
+private const val TASK_IMAGES = "SELECT * FROM $ITEM WHERE taskId = :taskId ORDER BY position ASC"
+private const val IMAGE_BY_ID = "SELECT * FROM $ITEM WHERE id = :itemId"
 
 @Dao
 interface GalleryTranslationDao {
-    @Query("SELECT id AS taskId, '' AS localPath FROM gallery_translation_tasks " +
-        "UNION ALL SELECT taskId, localPath FROM gallery_translation_items WHERE localPath != ''")
-    suspend fun privateInputReferences(): List<GalleryPrivateInputReference>
-
-    @Query("SELECT * FROM gallery_translation_tasks ORDER BY createdAtMs DESC")
-    fun observeTasks(): Flow<List<GalleryTranslationTaskEntity>>
-
-    @Query("SELECT * FROM gallery_translation_tasks ORDER BY createdAtMs DESC LIMIT 1")
-    fun observeLatestTask(): Flow<GalleryTranslationTaskEntity?>
-
-    @Query(
-        "SELECT * FROM gallery_translation_tasks " +
-            "ORDER BY CASE WHEN status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY') " +
-            "THEN 0 ELSE 1 END, createdAtMs DESC LIMIT 1"
-    )
-    fun observeFeaturedTask(): Flow<GalleryTranslationTaskEntity?>
-
-    @Query("SELECT * FROM gallery_translation_tasks WHERE id = :taskId LIMIT 1")
+    @Query("""$TASK_BY_ID""")
     fun observeTask(taskId: String): Flow<GalleryTranslationTaskEntity?>
 
-    @Query("SELECT * FROM gallery_translation_tasks WHERE id = :taskId LIMIT 1")
+    @Query("""$TASK_BY_ID""")
     suspend fun getTask(taskId: String): GalleryTranslationTaskEntity?
 
-    @Query(
-        "SELECT * FROM gallery_translation_items WHERE taskId = :taskId " +
-            "ORDER BY position"
-    )
-    fun observeItems(taskId: String): Flow<List<GalleryTranslationItemEntity>>
+    @Query("""$TASKS_NEWEST""")
+    fun observeTasks(): Flow<List<GalleryTranslationTaskEntity>>
 
-    @Query(
-        "SELECT * FROM gallery_translation_items WHERE taskId = :taskId " +
-            "ORDER BY position"
-    )
+    @Query("""$TASKS_NEWEST LIMIT 1""")
+    fun observeLatestTask(): Flow<GalleryTranslationTaskEntity?>
+
+    @Query("""SELECT * FROM $TASK ORDER BY ($ACTIVE) DESC, createdAtMs DESC LIMIT 1""")
+    fun observeFeaturedTask(): Flow<GalleryTranslationTaskEntity?>
+
+    @Query("""$TASK_IMAGES""")
     suspend fun getItems(taskId: String): List<GalleryTranslationItemEntity>
 
-    @Query("SELECT * FROM gallery_translation_items WHERE id = :itemId LIMIT 1")
+    @Query("""$TASK_IMAGES""")
+    fun observeItems(taskId: String): Flow<List<GalleryTranslationItemEntity>>
+
+    @Query("""$IMAGE_BY_ID""")
     suspend fun getItem(itemId: String): GalleryTranslationItemEntity?
 
-    @Query("SELECT * FROM gallery_translation_items WHERE id = :itemId LIMIT 1")
+    @Query("""$IMAGE_BY_ID""")
     fun observeItem(itemId: String): Flow<GalleryTranslationItemEntity?>
 
-    @Query(
-        "SELECT * FROM gallery_translation_items WHERE taskId = :taskId " +
-            "AND status = 'QUEUED' ORDER BY position LIMIT 1"
-    )
+    @Query("""SELECT * FROM $ITEM WHERE status = 'QUEUED' AND taskId = :taskId ORDER BY position LIMIT 1""")
     suspend fun nextPendingItem(taskId: String): GalleryTranslationItemEntity?
+
+    @Query("""SELECT COUNT(1) FROM $ITEM WHERE sourceUri = :sourceUri""")
+    suspend fun countSourceUriReferences(sourceUri: String): Int
+
+    @Query("""SELECT taskId, localPath FROM $ITEM WHERE length(localPath) > 0 UNION ALL SELECT id AS taskId, '' AS localPath FROM $TASK""")
+    suspend fun privateInputReferences(): List<GalleryPrivateInputReference>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTask(task: GalleryTranslationTaskEntity)
@@ -144,27 +137,21 @@ interface GalleryTranslationDao {
         task: GalleryTranslationTaskEntity,
         items: List<GalleryTranslationItemEntity>,
     ) {
+        require(items.all { it.taskId == task.id }) { "Gallery images must belong to their imported task." }
         insertTask(task)
-        insertItems(items)
+        if (items.isNotEmpty()) insertItems(items)
     }
 
-    @Query(
-        "UPDATE gallery_translation_tasks SET status = :status, " +
-            "startedAtMs = COALESCE(startedAtMs, :now), finishedAtMs = NULL, lastError = '' " +
-            "WHERE id = :taskId AND status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY')"
-    )
+    @Query("""DELETE FROM $TASK WHERE id = :taskId""")
+    suspend fun deleteTask(taskId: String)
+
+    @Query("""UPDATE $TASK SET finishedAtMs = NULL, lastError = '', startedAtMs = IFNULL(startedAtMs, :now), status = :status WHERE $ACTIVE AND id = :taskId""")
     suspend fun markTaskRunning(taskId: String, status: GalleryTaskStatus, now: Long): Int
 
-    @Query(
-        "UPDATE gallery_translation_tasks SET status = 'WAITING_RETRY', " +
-            "currentItemName = '', lastError = :lastError WHERE id = :taskId AND status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY')"
-    )
+    @Query("""UPDATE $TASK SET lastError = :lastError, currentItemName = '', status = 'WAITING_RETRY' WHERE $ACTIVE AND id = :taskId""")
     suspend fun markTaskWaitingRetry(taskId: String, lastError: String)
 
-    @Query(
-        "UPDATE gallery_translation_tasks SET status = :status, finishedAtMs = :finishedAtMs, " +
-            "currentItemName = '', lastError = :lastError WHERE id = :taskId AND status != 'CANCELED'"
-    )
+    @Query("""UPDATE $TASK SET finishedAtMs = :finishedAtMs, status = :status, lastError = :lastError, currentItemName = '' WHERE id = :taskId AND status <> 'CANCELED'""")
     suspend fun finishTask(
         taskId: String,
         status: GalleryTaskStatus,
@@ -172,63 +159,41 @@ interface GalleryTranslationDao {
         lastError: String,
     ): Int
 
-    @Query(
-        "UPDATE gallery_translation_tasks SET status = 'CANCELED', finishedAtMs = MAX(COALESCE(finishedAtMs, 0) + 1, :now), " +
-            "currentItemName = '' WHERE id = :taskId"
-    )
+    @Query("""UPDATE $TASK SET currentItemName = '', status = 'CANCELED', finishedAtMs = MAX(:now, IFNULL(finishedAtMs, 0) + 1) WHERE id = :taskId""")
     suspend fun cancelTask(taskId: String, now: Long)
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = 'CANCELED', updatedAtMs = MAX(updatedAtMs + 1, :now) " +
-            "WHERE taskId = :taskId AND status IN ('QUEUED', 'RUNNING')"
-    )
+    @Query("""UPDATE $ITEM SET $REVISION, status = 'CANCELED' WHERE status IN ('RUNNING', 'QUEUED') AND taskId = :taskId""")
     suspend fun cancelPendingItems(taskId: String, now: Long)
 
     @Transaction
     suspend fun cancelTaskAndItems(taskId: String, now: Long) {
-        cancelTask(taskId, now)
         cancelPendingItems(taskId, now)
+        cancelTask(taskId, now)
     }
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = 'QUEUED', updatedAtMs = MAX(updatedAtMs + 1, :now) " +
-            "WHERE taskId = :taskId AND status = 'RUNNING' AND EXISTS " +
-            "(SELECT 1 FROM gallery_translation_tasks t WHERE t.id = :taskId AND t.status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY'))"
-    )
+    @Query("""UPDATE $ITEM SET $REVISION, status = 'QUEUED' WHERE status = 'RUNNING' AND taskId = :taskId AND $OWNED""")
     suspend fun resetInterruptedItems(taskId: String, now: Long)
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = 'RUNNING', " +
-            "attemptCount = attemptCount + 1, errorMessage = '', updatedAtMs = MAX(updatedAtMs + 1, :now) " +
-            "WHERE id = :itemId AND taskId = :taskId AND status = 'QUEUED' AND updatedAtMs = :expectedVersion " +
-            "AND EXISTS (SELECT 1 FROM gallery_translation_tasks t WHERE t.id = :taskId " +
-            "AND t.status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY'))"
-    )
+    @Query("""UPDATE $ITEM SET errorMessage = '', attemptCount = attemptCount + 1, $REVISION, status = 'RUNNING'
+        WHERE updatedAtMs = :expectedVersion AND id = :itemId AND taskId = :taskId AND status = 'QUEUED' AND $OWNED""")
     suspend fun markItemRunning(itemId: String, taskId: String, expectedVersion: Long, now: Long): Int
 
-    /** Claim and read its monotonic version in one Room transaction. No new schema column is needed. */
-    @Transaction
-    suspend fun claimItem(item: GalleryTranslationItemEntity, now: Long): GalleryTranslationItemEntity? {
-        if (markItemRunning(item.id, item.taskId, item.updatedAtMs, now) != 1) return null
-        updateCurrentItem(item.taskId, item.displayName)
-        return getItem(item.id)
-    }
-
-    @Query(
-        "UPDATE gallery_translation_tasks SET currentItemName = :displayName WHERE id = :taskId AND status != 'CANCELED'"
-    )
+    @Query("""UPDATE $TASK SET currentItemName = :displayName WHERE $ACTIVE AND id = :taskId""")
     suspend fun updateCurrentItem(taskId: String, displayName: String)
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = :status, " +
-            "originalWidth = :originalWidth, originalHeight = :originalHeight, " +
-            "processedWidth = :processedWidth, processedHeight = :processedHeight, " +
-            "sourceText = :sourceText, translatedText = :translatedText, " +
-            "segmentsJson = :segmentsJson, errorMessage = '', updatedAtMs = MAX(updatedAtMs + 1, :now) " +
-            "WHERE id = :itemId AND status = 'RUNNING' AND updatedAtMs = :expectedVersion " +
-            "AND EXISTS (SELECT 1 FROM gallery_translation_tasks t WHERE t.id = gallery_translation_items.taskId " +
-            "AND t.status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY'))"
-    )
+    @Transaction
+    suspend fun claimItem(item: GalleryTranslationItemEntity, now: Long): GalleryTranslationItemEntity? {
+        val updated = markItemRunning(item.id, item.taskId, item.updatedAtMs, now)
+        if (updated == 0) return null
+        val claimed = getItem(item.id) ?: error("Gallery item disappeared during claim")
+        updateCurrentItem(claimed.taskId, claimed.displayName)
+        return claimed
+    }
+
+    @Query("""UPDATE $ITEM SET $REVISION, status = :status, errorMessage = '',
+        segmentsJson = :segmentsJson, sourceText = :sourceText, translatedText = :translatedText,
+        processedWidth = :processedWidth, processedHeight = :processedHeight,
+        originalWidth = :originalWidth, originalHeight = :originalHeight WHERE $CLAIM""")
     suspend fun completeItem(
         itemId: String,
         expectedVersion: Long,
@@ -243,12 +208,18 @@ interface GalleryTranslationDao {
         status: GalleryItemStatus = GalleryItemStatus.SUCCEEDED,
     ): Int
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = :status, errorMessage = :message, " +
-            "updatedAtMs = MAX(updatedAtMs + 1, :now) WHERE id = :itemId AND status = 'RUNNING' " +
-            "AND updatedAtMs = :expectedVersion AND EXISTS (SELECT 1 FROM gallery_translation_tasks t " +
-            "WHERE t.id = gallery_translation_items.taskId AND t.status IN ('QUEUED', 'RUNNING', 'WAITING_RETRY'))"
-    )
+    @Transaction
+    suspend fun publishResult(
+        itemId: String, expectedVersion: Long, originalWidth: Int, originalHeight: Int,
+        processedWidth: Int, processedHeight: Int, sourceText: String, translatedText: String,
+        segmentsJson: String, now: Long, status: GalleryItemStatus,
+    ): GalleryTranslationItemEntity? {
+        val changed = completeItem(itemId, expectedVersion, originalWidth, originalHeight, processedWidth, processedHeight,
+            sourceText, translatedText, segmentsJson, now, status)
+        return if (changed == 1) getItem(itemId) else null
+    }
+
+    @Query("""UPDATE $ITEM SET $REVISION, status = :status, errorMessage = :message WHERE $CLAIM""")
     suspend fun markItemFailed(
         itemId: String,
         expectedVersion: Long,
@@ -257,21 +228,15 @@ interface GalleryTranslationDao {
         now: Long,
     ): Int
 
-    @Query(
-        "SELECT COUNT(*) AS total, " +
-            "COALESCE(SUM(CASE WHEN status = 'SUCCEEDED' THEN 1 ELSE 0 END), 0) AS succeeded, " +
-            "COALESCE(SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END), 0) AS failed, " +
-            "COALESCE(SUM(CASE WHEN status = 'CANCELED' THEN 1 ELSE 0 END), 0) AS canceled " +
-            ", COALESCE(SUM(CASE WHEN status = 'FAILED' AND translatedText != '' THEN 1 ELSE 0 END), 0) AS partial " +
-            "FROM gallery_translation_items WHERE taskId = :taskId"
-    )
+    @Query("""SELECT COUNT(*) AS total, COUNT(CASE WHEN status = 'SUCCEEDED' THEN 1 END) AS succeeded,
+        COUNT(CASE WHEN status = 'CANCELED' THEN 1 END) AS canceled,
+        COUNT(CASE WHEN status = 'FAILED' THEN 1 END) AS failed,
+        COUNT(CASE WHEN status = 'FAILED' AND length(translatedText) > 0 THEN 1 END) AS partial
+        FROM $ITEM WHERE taskId = :taskId""")
     suspend fun progress(taskId: String): GalleryProgressRow
 
-    @Query(
-        "UPDATE gallery_translation_tasks SET totalCount = :total, " +
-            "completedCount = :completed, successCount = :succeeded, failedCount = :failed, " +
-            "lastError = CASE WHEN status = 'CANCELED' THEN lastError ELSE :lastError END WHERE id = :taskId"
-    )
+    @Query("""UPDATE $TASK SET totalCount = :total, successCount = :succeeded, failedCount = :failed,
+        completedCount = :completed, lastError = CASE status WHEN 'CANCELED' THEN lastError ELSE :lastError END WHERE id = :taskId""")
     suspend fun updateProgress(
         taskId: String,
         total: Int,
@@ -281,141 +246,102 @@ interface GalleryTranslationDao {
         lastError: String,
     )
 
-    /** Read counters and persist their snapshot together, including during a retry or cancellation. */
     @Transaction
     suspend fun refreshTaskProgress(taskId: String, lastError: String): GalleryTaskProgress {
-        val row = progress(taskId)
-        val snapshot = GalleryTaskProgress(row.total, row.succeeded, row.failed, row.canceled, row.partial)
-        updateProgress(taskId, snapshot.total, snapshot.completed, snapshot.succeeded, snapshot.failed, lastError)
-        return snapshot
+        return progress(taskId).snapshot().also { totals ->
+            updateProgress(taskId, totals.total, totals.completed, totals.succeeded, totals.failed, lastError)
+        }
     }
 
     @Transaction
     suspend fun finishIfComplete(taskId: String, lastError: String, now: Long): Boolean {
-        val task = getTask(taskId) ?: return false
-        if (!canProcessGalleryTask(task.status)) return false
-        val snapshot = refreshTaskProgress(taskId, lastError)
-        val status = GalleryTranslationWorkPolicy.terminalStatus(snapshot, canceled = false)
-        if (status == GalleryTaskStatus.RUNNING) return false
-        return finishTask(taskId, status, now, lastError) == 1
+        if (getTask(taskId)?.status?.canRun != true) return false
+        val counts = refreshTaskProgress(taskId, lastError)
+        val terminal = GalleryTranslationWorkPolicy.terminalStatus(counts, false)
+        return !terminal.canRun && finishTask(taskId, terminal, now, lastError) > 0
     }
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = 'QUEUED', errorMessage = '', " +
-            "attemptCount = 0, updatedAtMs = MAX(updatedAtMs + 1, :now) WHERE taskId = :taskId AND status = 'FAILED'"
-    )
+    @Query("""UPDATE $ITEM SET $RETRY WHERE status = 'FAILED' AND taskId = :taskId""")
     suspend fun resetFailedItems(taskId: String, now: Long): Int
 
-    @Query(
-        "UPDATE gallery_translation_tasks SET status = 'QUEUED', startedAtMs = :now, finishedAtMs = NULL, " +
-            "lastError = '', currentItemName = '', " +
-            "totalCount = (SELECT COUNT(*) FROM gallery_translation_items WHERE taskId = :taskId), " +
-            "completedCount = (SELECT COUNT(*) FROM gallery_translation_items WHERE taskId = :taskId AND status IN ('SUCCEEDED', 'FAILED')), " +
-            "successCount = (SELECT COUNT(*) FROM gallery_translation_items WHERE taskId = :taskId AND status = 'SUCCEEDED'), " +
-            "failedCount = (SELECT COUNT(*) FROM gallery_translation_items WHERE taskId = :taskId AND status = 'FAILED') " +
-            "WHERE id = :taskId"
-    )
-    suspend fun resetTaskForRetry(taskId: String, now: Long)
+    @Query("""UPDATE $ITEM SET $RETRY WHERE updatedAtMs = :expectedVersion AND id = :itemId AND status = 'FAILED' AND taskId = :taskId""")
+    suspend fun resetFailedItemIfUnchanged(taskId: String, itemId: String, expectedVersion: Long, now: Long): Int
+
+    @Query("""UPDATE $TASK SET currentItemName = '', lastError = '', finishedAtMs = NULL, startedAtMs = :now, status = 'QUEUED' WHERE id = :taskId""")
+    suspend fun beginRetryInterval(taskId: String, now: Long)
+
+    @Transaction
+    suspend fun resetTaskForRetry(taskId: String, now: Long) {
+        beginRetryInterval(taskId, now)
+        refreshTaskProgress(taskId, "")
+    }
 
     @Transaction
     suspend fun resetFailedTask(taskId: String, now: Long): Int {
-        val count = resetFailedItems(taskId, now)
-        if (count > 0) resetTaskForRetry(taskId, now)
-        return count
+        val reset = resetFailedItems(taskId, now)
+        if (reset != 0) resetTaskForRetry(taskId, now)
+        return reset
     }
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = 'FAILED', errorMessage = :message, " +
-            "updatedAtMs = MAX(updatedAtMs + 1, :now) WHERE taskId = :taskId " +
-            "AND status IN ('QUEUED', 'RUNNING') AND EXISTS (SELECT 1 FROM gallery_translation_tasks t " +
-            "WHERE t.id = :taskId AND t.status != 'CANCELED')"
-    )
+    @Query("""UPDATE $ITEM SET $REVISION, status = 'FAILED', errorMessage = :message WHERE status IN ('RUNNING', 'QUEUED')
+        AND taskId = :taskId AND taskId IN (SELECT id FROM $TASK WHERE status <> 'CANCELED')""")
     suspend fun failPendingConfiguration(taskId: String, message: String, now: Long)
 
-    @Query(
-        "UPDATE gallery_translation_items SET status = 'QUEUED', errorMessage = '', attemptCount = 0, " +
-            "updatedAtMs = MAX(updatedAtMs + 1, :now) WHERE taskId = :taskId AND id = :itemId " +
-            "AND status = 'FAILED' AND updatedAtMs = :expectedVersion"
-    )
-    suspend fun resetFailedItemIfUnchanged(taskId: String, itemId: String, expectedVersion: Long, now: Long): Int
+    @Query("""SELECT id, updatedAtMs AS version FROM $ITEM WHERE taskId = :taskId AND status = 'FAILED' ORDER BY position""")
+    suspend fun retryableRows(taskId: String): List<GalleryRetryItem>
 
     @Transaction
     suspend fun failedRetrySelection(taskId: String): GalleryRetrySelection? {
-        val task = getTask(taskId) ?: return null
-        if (task.status !in setOf(GalleryTaskStatus.FAILED, GalleryTaskStatus.PARTIAL, GalleryTaskStatus.CANCELED)) return null
-        val finishedAt = task.finishedAtMs ?: return null
-        val items = getItems(taskId).filter { it.status == GalleryItemStatus.FAILED }
-            .map { GalleryRetryItem(it.id, it.updatedAtMs) }
-        return items.takeIf { it.isNotEmpty() }?.let { GalleryRetrySelection(task.status, finishedAt, it) }
+        val task = getTask(taskId)?.takeIf { it.status.canRetryFailures } ?: return null
+        val stamp = task.finishedAtMs ?: return null
+        val failures = retryableRows(taskId)
+        return if (failures.isEmpty()) null else GalleryRetrySelection(task.status, stamp, failures)
     }
 
-    /** Replaying a WorkRequest cannot reset a newer failure or undo a subsequent user cancellation. */
     @Transaction
     suspend fun resetSelectedFailures(taskId: String, selection: GalleryRetrySelection, now: Long): Int {
-        val task = getTask(taskId) ?: return 0
-        if (task.status != selection.taskStatus || task.finishedAtMs != selection.finishedAtMs) return 0
-        var changed = 0
-        selection.items.forEach { changed += resetFailedItemIfUnchanged(taskId, it.id, it.version, now) }
-        if (changed > 0) resetTaskForRetry(taskId, now)
-        return changed
+        val owner = getTask(taskId) ?: return 0
+        if (!owner.status.canRetryFailures || owner.status != selection.taskStatus || owner.finishedAtMs != selection.finishedAtMs) return 0
+        val admitted = selection.items.sumOf { item -> resetFailedItemIfUnchanged(taskId, item.id, item.version, now) }
+        if (admitted != 0) resetTaskForRetry(taskId, now)
+        return admitted
     }
 
-    @Query("SELECT i.* FROM gallery_translation_items i JOIN gallery_translation_tasks t ON t.id = i.taskId " +
-        "WHERE i.status = 'SUCCEEDED' AND i.id > :afterId AND t.status IN ('SUCCEEDED','PARTIAL','FAILED') " +
-        "ORDER BY i.id LIMIT 32")
+    @Query("""SELECT * FROM $ITEM WHERE id > :afterId AND status = 'SUCCEEDED' AND $FINAL_OWNER ORDER BY id LIMIT 32""")
     suspend fun legacyCompletedResults(afterId: String): List<GalleryTranslationItemEntity>
 
-    @Query("UPDATE gallery_translation_items SET status = 'FAILED', errorMessage = :message, " +
-        "updatedAtMs = MAX(updatedAtMs + 1, :now) WHERE id = :itemId AND status = 'SUCCEEDED' AND updatedAtMs = :expectedVersion " +
-        "AND EXISTS (SELECT 1 FROM gallery_translation_tasks t WHERE t.id = gallery_translation_items.taskId " +
-        "AND t.status IN ('SUCCEEDED','PARTIAL','FAILED'))")
+    @Query("""UPDATE $ITEM SET $REVISION, status = 'FAILED', errorMessage = :message
+        WHERE updatedAtMs = :expectedVersion AND id = :itemId AND status = 'SUCCEEDED' AND $FINAL_OWNER""")
     suspend fun reclassifyIncompleteResult(itemId: String, expectedVersion: Long, message: String, now: Long): Int
 
-    @Query("UPDATE gallery_translation_tasks SET status = :status, totalCount = :total, completedCount = :completed, " +
-        "successCount = :succeeded, failedCount = :failed, lastError = :message WHERE id = :taskId " +
-        "AND status IN ('SUCCEEDED','PARTIAL','FAILED')")
+    @Query("""UPDATE $TASK SET lastError = :message, status = :status, successCount = :succeeded,
+        failedCount = :failed, completedCount = :completed, totalCount = :total WHERE $ENDED AND id = :taskId""")
     suspend fun repairTerminalSummary(taskId: String, status: GalleryTaskStatus, total: Int,
         completed: Int, succeeded: Int, failed: Int, message: String)
 
-    /** Repair only terminal metadata; retained content, finish time and canceled tasks stay intact. */
     @Transaction
     suspend fun repairIncompleteResult(item: GalleryTranslationItemEntity, message: String, now: Long): Boolean {
-        if (reclassifyIncompleteResult(item.id, item.updatedAtMs, message, now) != 1) return false
-        val row = progress(item.taskId)
-        val summary = GalleryTaskProgress(row.total, row.succeeded, row.failed, row.canceled, row.partial)
-        repairTerminalSummary(item.taskId, GalleryTranslationWorkPolicy.terminalStatus(summary, false),
-            summary.total, summary.completed, summary.succeeded, summary.failed, message)
+        val changed = reclassifyIncompleteResult(item.id, item.updatedAtMs, message, now)
+        if (changed == 0) return false
+        val tally = progress(item.taskId).snapshot()
+        val state = GalleryTranslationWorkPolicy.terminalStatus(tally, false)
+        repairTerminalSummary(item.taskId, state, tally.total, tally.completed, tally.succeeded, tally.failed, message)
         return true
     }
 
-    @Query("SELECT COUNT(*) FROM gallery_translation_items WHERE sourceUri = :sourceUri")
-    suspend fun countSourceUriReferences(sourceUri: String): Int
-
-    @Query("DELETE FROM gallery_translation_tasks WHERE id = :taskId")
-    suspend fun deleteTask(taskId: String)
 }
 
 class GalleryTranslationTypeConverters {
-    @TypeConverter
-    fun fromTaskStatus(value: GalleryTaskStatus): String = value.name
+    private val tasks = GalleryTaskStatus.entries.associateBy { it.name }
+    private val items = GalleryItemStatus.entries.associateBy { it.name }
 
-    @TypeConverter
-    fun toTaskStatus(value: String): GalleryTaskStatus =
-        GalleryTaskStatus.entries.firstOrNull { it.name == value } ?: GalleryTaskStatus.FAILED
-
-    @TypeConverter
-    fun fromItemStatus(value: GalleryItemStatus): String = value.name
-
-    @TypeConverter
-    fun toItemStatus(value: String): GalleryItemStatus =
-        GalleryItemStatus.entries.firstOrNull { it.name == value } ?: GalleryItemStatus.FAILED
+    @TypeConverter fun fromTaskStatus(value: GalleryTaskStatus) = value.name
+    @TypeConverter fun toTaskStatus(value: String) = tasks[value] ?: GalleryTaskStatus.FAILED
+    @TypeConverter fun fromItemStatus(value: GalleryItemStatus) = value.name
+    @TypeConverter fun toItemStatus(value: String) = items[value] ?: GalleryItemStatus.FAILED
 }
 
-@Database(
-    entities = [GalleryTranslationTaskEntity::class, GalleryTranslationItemEntity::class],
-    version = 1,
-    exportSchema = false,
-)
+@Database(entities = [GalleryTranslationTaskEntity::class, GalleryTranslationItemEntity::class], version = 1, exportSchema = false)
 @TypeConverters(GalleryTranslationTypeConverters::class)
 abstract class GalleryTranslationDatabase : RoomDatabase() {
     abstract fun galleryTranslationDao(): GalleryTranslationDao

@@ -16,19 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
 
-/**
- * 端侧 llama.cpp Translator 通用基类。把 [LlamaEngineHolder] 的 token-by-token Flow 拼成
- * 累积译文（符合 [Translator.translateStream] 的"每次发射全量当前译文"约定）。
- *
- * 具体引擎（[HyMt2Translator] / [SakuraGalTranslator]）只负责：
- * - 声明绑定哪个 [LlmModelKind]；
- * - 给出 system prompt（HY-MT 无 / Sakura 有翻译角色约束）；
- * - 给出 user prompt（Hy-MT2 使用官方翻译模板；Sakura 使用 ACGN 翻译模板）。
- *
- * 当前 binding 的生成接口只直接接收最大输出长度；模型专用采样参数由
- * [dev.clickn.translate.llm.LocalLlmSamplingPolicy] 在加载模型前传给 native 层。
- * [Settings.localLlmContextSize] 用作批译的逻辑 token 预算，不改变 native context 的物理容量。
- */
+/** Adapts token streams and native batches to the application's text, streaming and OCR contracts. */
 abstract class LocalLlamaTranslator(
     protected val holder: LlamaEngineHolder,
     private val cache: TranslationCache,
@@ -37,83 +25,33 @@ abstract class LocalLlamaTranslator(
 
     protected abstract val modelKind: LlmModelKind
 
-    /**
-     * 该引擎要不要 system prompt。返回 null 表示不设（Hy-MT2 走纯 user prompt）。
-     *
-     * **必须返回静态字符串**——binding 的 [com.arm.aichat.InferenceEngine.setSystemPrompt] 是
-     * 一次性 API：loadModel 后只能调用唯一一次（_readyForSystemPrompt 标志位用过即弃）。
-     * 所以我们让 system prompt 跟 [modelKind] 绑定，loadModel 时由 [LlamaEngineHolder]
-     * 立即调一次后续就不再调；不能依赖运行时 settings 改变 system prompt（变了也无法重设）。
-     */
+    /** Selected when loading the model; individual requests can customize only the user prompt. */
     protected abstract val systemPrompt: String?
-
     protected abstract fun buildUserPrompt(source: String, settings: Settings): String
 
-    /** Trims only the oldest continuous-history turns and measures with the loaded model tokenizer. */
-    protected suspend fun trimContinuousHistoryForPrompts(
-        promptSources: List<String>,
-        settings: Settings,
-    ): Settings {
+/** Fit history with the model's tokenizer, keeping the most recent complete turns. */
+    protected suspend fun trimContinuousHistoryForPrompts(promptSources: List<String>, settings: Settings): Settings {
         val context = settings.runtimeTranslationPromptContext
-        if (
-            settings.translationContextMode != TranslationContextMode.CONTINUOUS_CONTEXT ||
-            context.previousFrame.isEmpty() ||
-            promptSources.isEmpty()
-        ) return settings
+        val history = context.previousFrame
+        if (settings.translationContextMode != TranslationContextMode.CONTINUOUS_CONTEXT || history.isEmpty() || promptSources.isEmpty()) return settings
         return holder.withEngineSession(modelKind, systemPrompt) {
-            val capacity = minOf(
-                settings.localLlmContextSize,
-                LlamaPromptMetrics.contextSizeTokens(),
-            )
-            val maxPromptTokens = (
-                capacity - settings.localLlmMaxNewTokens - CONTINUOUS_CONTEXT_HEADROOM_TOKENS
-                ).coerceAtLeast(0)
-            val withoutHistory = settings.copy(
-                runtimeTranslationPromptContext = context.copy(previousFrame = emptyList()),
-            )
-            val basePromptTokens = promptSources.maxOf { source ->
-                LlamaPromptMetrics.countUserPromptTokens(
-                    runtimePrompt(buildUserPrompt(source, withoutHistory), withoutHistory)
-                )
+            val capacity = minOf(settings.localLlmContextSize, LlamaPromptMetrics.contextSizeTokens())
+            val allowance = (capacity.toLong() - settings.localLlmMaxNewTokens - CONTINUOUS_CONTEXT_HEADROOM_TOKENS)
+                .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            fun count(source: String, candidate: Settings): Int =
+                LlamaPromptMetrics.countUserPromptTokens(runtimePrompt(buildUserPrompt(source, candidate), candidate))
+            val empty = settings.copy(runtimeTranslationPromptContext = context.copy(previousFrame = emptyList()))
+            val base = promptSources.maxOf { count(it, empty) }
+            val shortlist = DialogueHistoryTokenBudgetPolicy.selectNewest(history, (allowance - base).coerceAtLeast(0)) { turn ->
+                val text = turn.translation?.let { "Source: ${turn.source}\nTranslation: $it" } ?: "Source: ${turn.source}"
+                LlamaPromptMetrics.countTextTokens(text)
             }
-            val selected = DialogueHistoryTokenBudgetPolicy.selectNewest(
-                turns = context.previousFrame,
-                maxTokens = (maxPromptTokens - basePromptTokens).coerceAtLeast(0),
-                tokenCount = { turn ->
-                    LlamaPromptMetrics.countTextTokens(
-                        buildString {
-                            append("Source: ").append(turn.source)
-                            turn.translation?.let { append("\nTranslation: ").append(it) }
-                        }
-                    )
-                },
-            ).toMutableList()
-            var candidate = settings.copy(
-                runtimeTranslationPromptContext = context.copy(previousFrame = selected),
-            )
-            while (selected.isNotEmpty()) {
-                val fits = promptSources.all { source ->
-                    LlamaPromptMetrics.countUserPromptTokens(
-                        runtimePrompt(buildUserPrompt(source, candidate), candidate)
-                    ) <= maxPromptTokens
-                }
-                if (fits) break
-                selected.removeAt(0)
-                candidate = settings.copy(
-                    runtimeTranslationPromptContext = context.copy(previousFrame = selected),
-                )
+            for (offset in shortlist.indices) {
+                val tail = shortlist.subList(offset, shortlist.size)
+                val withTurns = settings.copy(runtimeTranslationPromptContext = context.copy(previousFrame = tail))
+                if (promptSources.all { count(it, withTurns) <= allowance }) return@withEngineSession withTurns
             }
-            Timber.tag(PERF_TAG).i(
-                "continuous history budget kind=%s capacity=%d maxPrompt=%d basePrompt=%d turns=%d/%d trimmed=%d",
-                modelKind.name,
-                capacity,
-                maxPromptTokens,
-                basePromptTokens,
-                selected.size,
-                context.previousFrame.size,
-                context.previousFrame.size - selected.size,
-            )
-            candidate
+            empty
         }
     }
 
@@ -218,349 +156,167 @@ abstract class LocalLlamaTranslator(
         settings: Settings,
         onUpdate: (BatchTranslationUpdate) -> Unit,
     ): List<String?> {
-        if (sources.isEmpty()) return emptyList()
-
-        val results = MutableList<String?>(sources.size) { null }
-        val emitted = BooleanArray(sources.size)
-        fun publish(index: Int, text: String?, elapsedMs: Long) {
-            if (index !in results.indices || emitted[index]) return
-            emitted[index] = true
-            onUpdate(
-                BatchTranslationUpdate(
-                    index = index,
-                    text = text,
-                    elapsedMs = elapsedMs.coerceAtLeast(0L),
-                )
-            )
-        }
-        val pendingByKey = linkedMapOf<String, BatchPending>()
-        var cacheHits = 0
-        sources.forEachIndexed { index, source ->
+        val delivery = LocalBatchDelivery(sources.size, onUpdate)
+        val waiting = LinkedHashMap<String, BatchPending>()
+        for ((index, source) in sources.withIndex()) {
             if (source.isBlank()) {
-                publish(index, null, 0L)
-                return@forEachIndexed
+                delivery.finish(index, null, 0)
+                continue
             }
-            val individualPrompt = runtimePrompt(buildUserPrompt(source, settings), settings)
-            val key = cacheKey(source, settings, individualPrompt)
-            val cached = cache.get(key, settings)?.let { value ->
-                validatedCachedOutput(
-                    source = source,
-                    userPrompt = individualPrompt,
-                    cached = value,
-                    cacheKey = key,
-                    settings = settings,
-                )
+            val prompt = runtimePrompt(buildUserPrompt(source, settings), settings)
+            val key = cacheKey(source, settings, prompt)
+            val existing = waiting[key]
+            if (existing != null) {
+                existing.resultIndexes.add(index)
+                continue
             }
-            if (cached != null) {
-                results[index] = cached
-                cacheHits += 1
-                publish(index, cached, 0L)
-            } else {
-                pendingByKey.getOrPut(key) {
-                    BatchPending(
-                        source = source,
-                        individualPrompt = individualPrompt,
-                        cacheKey = key,
-                    )
-                }.resultIndexes += index
-            }
+            val item = BatchPending(source, prompt, key, mutableListOf(index))
+            val hit = cachedItem(item, settings)
+            if (hit == null) waiting[key] = item else delivery.finish(index, hit, 0)
         }
-        if (pendingByKey.isEmpty()) return results
-
-        val modelReadyStartedAt = SystemClock.elapsedRealtime()
+        if (waiting.isEmpty()) return delivery.results
+        val queued = SystemClock.elapsedRealtime()
         holder.withEngineSession(modelKind, systemPrompt) { engine ->
-            val sessionReadyAt = SystemClock.elapsedRealtime()
-            val modelReadyMs = InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt)
-            val queuedAt = sessionReadyAt
-            val pending = pendingByKey.values.filter { item ->
-                val cached = cache.get(item.cacheKey, settings)?.let { value ->
-                    validatedCachedOutput(
-                        source = item.source,
-                        userPrompt = item.individualPrompt,
-                        cached = value,
-                        cacheKey = item.cacheKey,
-                        settings = settings,
-                    )
-                }
-                if (cached == null) {
-                    true
-                } else {
-                    item.resultIndexes.forEach {
-                        results[it] = cached
-                        publish(it, cached, 0L)
-                    }
-                    cacheHits += item.resultIndexes.size
-                    false
-                }
+            val ready = SystemClock.elapsedRealtime()
+            val pending = waiting.values.filter { item ->
+                val value = cachedItem(item, settings)
+                if (value != null) delivery.finish(item.resultIndexes, value, 0)
+                value == null
             }
             if (pending.isEmpty()) return@withEngineSession
-
-            val engineContextTokens = LlamaPromptMetrics.contextSizeTokens()
-            val nativePromptBatchTokens = LlamaPromptMetrics.batchSizeTokens()
-            val nativeSequenceCapacity = LlamaPromptMetrics.sequenceCapacity()
-            val systemPromptTokens = LlamaPromptMetrics.systemPromptTokens()
-            val selectedBatchSize = LocalLlmNativeBatchPolicy.selectedBatchSize(
-                requested = BuildConfig.LOCAL_LLM_BATCH_SIZE,
-                nativeSequenceCapacity = nativeSequenceCapacity,
-            )
-            val plans = LocalLlmNativeBatchPolicy.plan(
-                items = pending,
-                requestedBatchSize = BuildConfig.LOCAL_LLM_BATCH_SIZE,
-                configuredContextTokens = settings.localLlmContextSize,
-                engineContextTokens = engineContextTokens,
-                systemPromptTokens = systemPromptTokens,
-                nativePromptBatchTokens = nativePromptBatchTokens,
-                nativeSequenceCapacity = nativeSequenceCapacity,
-                maxNewTokensPerItem = settings.localLlmMaxNewTokens,
-                promptTokenCount = { item ->
-                    LlamaPromptMetrics.countUserPromptTokens(item.individualPrompt)
-                },
-                effectivePromptTokenCount = { group ->
-                    LlamaPromptMetrics.effectiveUserPromptBatchTokens(
-                        group.map { item -> item.individualPrompt }.toTypedArray(),
-                    )
-                },
-            )
-            Timber.tag(PERF_TAG).i(
-                "native batch plan kind=%s segments=%d configured=B%d selected=B%d unique=%d cacheHits=%d " +
-                    "groups=%d nativeGroups=%d configuredContext=%d engineContext=%d " +
-                    "systemTokens=%d promptBatchTokens=%d sequenceCapacity=%d",
-                modelKind.name,
-                sources.size,
-                BuildConfig.LOCAL_LLM_BATCH_SIZE,
-                selectedBatchSize,
-                pending.size,
-                cacheHits,
-                plans.size,
-                plans.count { it.nativeBatch },
-                settings.localLlmContextSize,
-                engineContextTokens,
-                systemPromptTokens,
-                nativePromptBatchTokens,
-                nativeSequenceCapacity,
-            )
-
-            val outputRecoveries = mutableListOf<BatchOutputRecovery>()
-            var firstRequest = true
-            plans.forEachIndexed { groupIndex, plan ->
-                val requestQueuedAt = if (firstRequest) queuedAt else SystemClock.elapsedRealtime()
-                val requestModelReadyMs = if (firstRequest) modelReadyMs else 0L
-                firstRequest = false
-                if (!plan.nativeBatch) {
-                    val item = plan.items.single()
-                    val itemStartedAt = SystemClock.elapsedRealtime()
-                    val translated = generateLocked(
-                        engine = engine,
-                        userPrompt = item.individualPrompt,
-                        predictLength = settings.localLlmMaxNewTokens,
-                        mode = "native-single",
-                        sourceForLog = item.source,
-                        modelReadyMs = requestModelReadyMs,
-                        queuedAt = requestQueuedAt,
-                    )
-                    acceptBatchResultOrQueueRecovery(
-                        item = item,
-                        translated = translated,
-                        results = results,
-                        settings = settings,
-                        elapsedMs = InferenceTiming.elapsedMs(
-                            itemStartedAt,
-                            SystemClock.elapsedRealtime(),
-                        ),
-                        publish = ::publish,
-                        recoveries = outputRecoveries,
-                    )
-                    return@forEachIndexed
-                }
-
-                val startedAt = SystemClock.elapsedRealtime()
-                val lineCaps = plan.items.map { item ->
-                    nativeBatchMaxOutputLines(
-                        source = item.source,
-                        userPrompt = item.individualPrompt,
-                        settings = settings,
-                    ).coerceAtLeast(0)
-                }
-                val nativeResult = LlamaMultiSequence.generateWithMetrics(
-                    prompts = plan.items.map { it.individualPrompt },
-                    predictLengths = List(plan.items.size) { settings.localLlmMaxNewTokens },
-                    maxOutputLines = lineCaps,
-                    markLimitAsInvalid = markNativeBatchLineLimitAsInvalid && lineCaps.any { it > 0 },
-                )
-                val outputs = nativeResult?.outputs?.map { output -> output.trim().ifBlank { null } }
-                val finishedAt = SystemClock.elapsedRealtime()
-                if (outputs != null && performanceDiagnostics.isPerformanceOverlayEnabled()) {
-                    nativeResult?.metrics?.let { metrics ->
-                        performanceDiagnostics.recordLlmInferencePhases(
-                            initMs = metrics.initMs,
-                            prefillMs = metrics.prefillMs,
-                            decodeMs = metrics.decodeMs,
-                            totalMs = metrics.totalMs,
-                            inputTokens = metrics.inputTokens,
-                            outputTokens = metrics.outputTokens,
-                        )
-                    } ?: performanceDiagnostics.recordLlmInference(
-                            firstTokenMs = null,
-                            totalMs = InferenceTiming.elapsedMs(startedAt, finishedAt),
-                            inputTokens = systemPromptTokens + plan.decodedPromptTokens,
-                            outputTokens = outputs.filterNotNull().sumOf { output ->
-                                LlamaPromptMetrics.countTextTokens(
-                                    output.replace(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL, "")
-                                ).coerceAtLeast(0)
-                            },
-                            initMs = requestModelReadyMs.toDouble(),
-                        )
-                }
-                Timber.tag(PERF_TAG).i(
-                    "native batch result kind=%s group=%d/%d B=%d promptTokens=%d " +
-                        "decodedPromptTokens=%d requiredKv=%d lineCaps=%s " +
-                        "modelReadyMs=%d queueMs=%d totalMs=%d success=%s",
-                    modelKind.name,
-                    groupIndex + 1,
-                    plans.size,
-                    plan.items.size,
-                    plan.promptTokens,
-                    plan.decodedPromptTokens,
-                    plan.requiredKvTokens,
-                    lineCaps,
-                    requestModelReadyMs,
-                    InferenceTiming.elapsedMs(requestQueuedAt, startedAt),
-                    InferenceTiming.elapsedMs(startedAt, finishedAt),
-                    outputs != null,
-                )
-                if (outputs != null) {
-                    val groupElapsedMs = InferenceTiming.elapsedMs(startedAt, finishedAt)
-                    plan.items.zip(outputs).forEach { (item, translated) ->
-                        acceptBatchResultOrQueueRecovery(
-                            item = item,
-                            translated = translated,
-                            results = results,
-                            settings = settings,
-                            elapsedMs = groupElapsedMs,
-                            publish = ::publish,
-                            recoveries = outputRecoveries,
-                        )
-                    }
+            val plans = planBatch(pending, settings)
+            val retry = ArrayList<BatchOutputRecovery>()
+            fun accept(item: BatchPending, value: String?, elapsed: Long) {
+                val review = reviewOutput(item.source, item.individualPrompt, value, settings, "batch-initial")
+                val rejected = review.rejection
+                if (rejected != null && settings.retryFailedTranslation) {
+                    retry.add(BatchOutputRecovery(item, rejected, elapsed))
                 } else {
-                    Timber.tag(PERF_TAG).w(
-                        "native batch fallback kind=%s group=%d items=%d reason=native_failure",
-                        modelKind.name,
-                        groupIndex + 1,
-                        plan.items.size,
-                    )
-                    plan.items.forEach { item ->
-                        val itemStartedAt = SystemClock.elapsedRealtime()
-                        val translated = generateLocked(
-                            engine = engine,
-                            userPrompt = item.individualPrompt,
-                            predictLength = settings.localLlmMaxNewTokens,
-                            mode = "native-fallback",
-                            sourceForLog = item.source,
-                            modelReadyMs = 0L,
-                            queuedAt = SystemClock.elapsedRealtime(),
-                        )
-                        acceptBatchResultOrQueueRecovery(
-                            item = item,
-                            translated = translated,
-                            results = results,
-                            settings = settings,
-                            elapsedMs = InferenceTiming.elapsedMs(
-                                itemStartedAt,
-                                SystemClock.elapsedRealtime(),
-                            ),
-                            publish = ::publish,
-                            recoveries = outputRecoveries,
-                        )
-                    }
+                    val outcome = if (rejected == null) review.accepted() else terminalFallback(rejected, item.source, "batch-initial")
+                    publishBatch(delivery, item, outcome, settings, elapsed)
                 }
             }
-            outputRecoveries.forEach { recovery ->
-                val recoveryStartedAt = SystemClock.elapsedRealtime()
-                val translated = recoverRejectedOutputLocked(
-                    engine = engine,
-                    source = recovery.item.source,
-                    rejectedUserPrompt = recovery.item.individualPrompt,
-                    rejection = recovery.rejection,
-                    settings = settings,
-                )
-                applyBatchResult(
-                    item = recovery.item,
-                    translated = translated.text,
-                    results = results,
-                    settings = settings,
-                    elapsedMs = recovery.initialElapsedMs + InferenceTiming.elapsedMs(
-                        recoveryStartedAt,
-                        SystemClock.elapsedRealtime(),
-                    ),
-                    publish = ::publish,
-                    cacheable = translated.cacheable,
-                )
+
+            for ((groupIndex, group) in plans.withIndex()) {
+                val loadTime = if (groupIndex == 0) InferenceTiming.elapsedMs(queued, ready) else 0
+                val started = SystemClock.elapsedRealtime()
+                val parallel = if (group.nativeBatch) generateGroup(group, settings, started, loadTime) else null
+                if (parallel != null) {
+                    val elapsed = InferenceTiming.elapsedMs(started, SystemClock.elapsedRealtime())
+                    group.items.forEachIndexed { index, item -> accept(item, parallel[index], elapsed) }
+                    continue
+                }
+                for (item in group.items) {
+                    val start = SystemClock.elapsedRealtime()
+                    val output = generateLocked(engine, item.individualPrompt, settings.localLlmMaxNewTokens,
+                        if (group.nativeBatch) "native-fallback" else "native-single", item.source,
+                        if (group.nativeBatch) 0 else loadTime, if (groupIndex == 0 && !group.nativeBatch) ready else start)
+                    accept(item, output, InferenceTiming.elapsedMs(start, SystemClock.elapsedRealtime()))
+                }
+            }
+            for ((item, reason, initialElapsed) in retry) {
+                val start = SystemClock.elapsedRealtime()
+                val answer = recoverRejectedOutputLocked(engine, item.source, item.individualPrompt, reason, settings)
+                publishBatch(delivery, item, answer, settings,
+                    initialElapsed + InferenceTiming.elapsedMs(start, SystemClock.elapsedRealtime()))
             }
             holder.touch()
         }
-        return results
+        return delivery.results
     }
 
-    override suspend fun translate(source: String, settings: Settings): String? =
-        generateSelection(source, settings, emit = null)
+    private fun cachedItem(item: BatchPending, settings: Settings): String? =
+        cache.get(item.cacheKey, settings)?.let {
+            validatedCachedOutput(item.source, item.individualPrompt, it, item.cacheKey, settings)
+        }
+
+    private fun publishBatch(
+        delivery: LocalBatchDelivery, item: BatchPending, answer: ResolvedGeneratedOutput, settings: Settings, elapsed: Long,
+    ) {
+        if (answer.cacheable && answer.text != null) cache.put(item.cacheKey, answer.text, settings)
+        delivery.finish(item.resultIndexes, answer.text, elapsed)
+    }
+
+    private fun planBatch(items: List<BatchPending>, settings: Settings): List<LocalLlmNativeBatchPlan<BatchPending>> =
+        LocalLlmNativeBatchPolicy.plan(items, BuildConfig.LOCAL_LLM_BATCH_SIZE, settings.localLlmContextSize,
+            LlamaPromptMetrics.contextSizeTokens(), LlamaPromptMetrics.systemPromptTokens(), LlamaPromptMetrics.batchSizeTokens(),
+            LlamaPromptMetrics.sequenceCapacity(), settings.localLlmMaxNewTokens,
+            { LlamaPromptMetrics.countUserPromptTokens(it.individualPrompt) },
+            { group -> LlamaPromptMetrics.effectiveUserPromptBatchTokens(Array(group.size) { group[it].individualPrompt }) })
+
+    private suspend fun generateGroup(
+        group: LocalLlmNativeBatchPlan<BatchPending>, settings: Settings, started: Long, loadTime: Long,
+    ): List<String?>? {
+        val items = group.items
+        val lineCaps = items.map { nativeBatchMaxOutputLines(it.source, it.individualPrompt, settings).coerceAtLeast(0) }
+        val result = LlamaMultiSequence.generateWithMetrics(
+            prompts = items.map(BatchPending::individualPrompt),
+            predictLengths = List(items.size) { settings.localLlmMaxNewTokens },
+            maxOutputLines = lineCaps,
+            markLimitAsInvalid = markNativeBatchLineLimitAsInvalid && lineCaps.any { it > 0 },
+        )
+        val elapsed = InferenceTiming.elapsedMs(started, SystemClock.elapsedRealtime())
+        Timber.tag(PERF_TAG).i("native batch kind=%s size=%d tokens=%d kv=%d ms=%d success=%s",
+            modelKind.name, items.size, group.decodedPromptTokens, group.requiredKvTokens, elapsed, result != null)
+        if (result == null || result.outputs.size != items.size) return null
+        recordBatchMetrics(result, elapsed, loadTime) { LlamaPromptMetrics.systemPromptTokens() + group.decodedPromptTokens }
+        return result.outputs.map { it.trim().takeIf(String::isNotEmpty) }
+    }
+
+    private inline fun recordBatchMetrics(result: LlamaMultiSequence.Result, elapsed: Long, loadTime: Long, inputCount: () -> Int) {
+        if (!performanceDiagnostics.isPerformanceOverlayEnabled()) return
+        val stats = result.metrics
+        if (stats != null) {
+            performanceDiagnostics.recordLlmInferencePhases(stats.initMs, stats.prefillMs, stats.decodeMs,
+                stats.totalMs, stats.inputTokens, stats.outputTokens)
+        } else {
+            val outputTokens = result.outputs.sumOf { text ->
+                LlamaPromptMetrics.countTextTokens(text.replace(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL, "")).coerceAtLeast(0)
+            }
+            performanceDiagnostics.recordLlmInference(firstTokenMs = null, totalMs = elapsed,
+                inputTokens = inputCount(), outputTokens = outputTokens, initMs = loadTime.toDouble())
+        }
+    }
+
+override suspend fun translate(source: String, settings: Settings): String? = selection(source, settings, null)
 
     override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
-        generateSelection(source, settings, emit = { text -> emit(text) })
+        selection(source, settings) { emit(it) }
     }
 
-    private suspend fun generateSelection(source: String, settings: Settings, emit: (suspend (String) -> Unit)?): String? {
+    private suspend fun selection(source: String, settings: Settings, publish: (suspend (String) -> Unit)?): String? {
         if (source.isBlank()) return null
         val prompt = runtimePrompt(buildUserPrompt(source, settings), settings)
         val key = cacheKey(source, settings, prompt)
-        val mode = if (emit == null) "full" else "stream"
-
-        fun recalled(): String? = cache.get(key, settings)?.let { value ->
-            validatedCachedOutput(source, prompt, value, key, settings)
+        fun lookup() = cache.get(key, settings)?.let { validatedCachedOutput(source, prompt, it, key, settings) }
+        val early = lookup()
+        if (early != null) {
+            publish?.invoke(early)
+            return early
         }
-        recalled()?.let {
-            Timber.tag(PERF_TAG).i("cache hit kind=%s mode=%s inputChars=%d", modelKind.name, mode, source.length)
-            emit?.invoke(it)
-            return it
-        }
-        val requested = SystemClock.elapsedRealtime()
+        val queued = SystemClock.elapsedRealtime()
         return holder.withEngineSession(modelKind, systemPrompt) { engine ->
             val ready = SystemClock.elapsedRealtime()
-            // A matching request may have completed while we waited for the model.
-            recalled()?.let {
-                Timber.tag(PERF_TAG).i("cache hit kind=%s mode=%s afterQueueMs=%d inputChars=%d",
-                    modelKind.name, mode, InferenceTiming.elapsedMs(requested, ready), source.length)
-                emit?.invoke(it)
-                return@withEngineSession it
+            val available = lookup()
+            if (available != null) {
+                publish?.invoke(available)
+                return@withEngineSession available
             }
-            val generated = StringBuilder()
-            var pieces = 0
-            var first: Long? = null
-            val started = SystemClock.elapsedRealtime()
-            engine.sendUserPrompt(prompt, settings.localLlmMaxNewTokens).collect { token ->
-                if (pieces++ == 0) first = SystemClock.elapsedRealtime()
-                generated.append(token)
-                if (!bufferGeneratedOutputUntilValidated) emit?.invoke(generated.toString())
-            }
-            logGeneration(mode = mode, source = source, userPrompt = prompt, outputChars = generated.length,
-                modelReadyMs = InferenceTiming.elapsedMs(requested, ready), queuedAt = ready, startedAt = started,
-                firstOutputAt = first, finishedAt = SystemClock.elapsedRealtime(), outputPieces = pieces,
-                maxNewTokens = settings.localLlmMaxNewTokens)
-            holder.touch()
-            val decision = validateAndRecoverOutputLocked(
-                engine, source, prompt, generated.toString().trim().takeIf(String::isNotEmpty), settings,
+            val generated = generateLockedResult(
+                engine, prompt, settings.localLlmMaxNewTokens, if (publish == null) "full" else "stream",
+                source, InferenceTiming.elapsedMs(queued, ready), ready,
+                partial = if (bufferGeneratedOutputUntilValidated) null else publish,
             )
-            decision.text?.also {
-                if (bufferGeneratedOutputUntilValidated) emit?.invoke(it)
-                if (decision.cacheable) cache.put(key, it, settings)
-            }
+            holder.touch()
+            val outcome = validateAndRecoverOutputLocked(engine, source, prompt, generated.text, settings)
+            val text = outcome.text ?: return@withEngineSession null
+            if (bufferGeneratedOutputUntilValidated) publish?.invoke(text)
+            if (outcome.cacheable) cache.put(key, text, settings)
+            text
         }
     }
 
-    protected data class GenerationResult(
-        val text: String?,
-        val outputPieces: Int,
-        val hitTokenLimit: Boolean,
-    )
+    protected data class GenerationResult(val text: String?, val outputPieces: Int, val hitTokenLimit: Boolean)
 
     protected data class UncachedGenerationRequest(
         val userPrompt: String,
@@ -570,480 +326,130 @@ abstract class LocalLlamaTranslator(
         val maxOutputLines: Int = 0,
     )
 
-    protected suspend fun generateUncached(
-        userPrompt: String,
-        sourceForLog: String,
-        settings: Settings,
-        mode: String,
-    ): String? = generateUncachedResult(userPrompt, sourceForLog, settings, mode).text
+    protected suspend fun generateUncached(userPrompt: String, sourceForLog: String, settings: Settings, mode: String): String? =
+        generateUncachedResult(userPrompt, sourceForLog, settings, mode).text
 
     protected suspend fun generateUncachedResult(
-        userPrompt: String,
-        sourceForLog: String,
-        settings: Settings,
-        mode: String,
+        userPrompt: String, sourceForLog: String, settings: Settings, mode: String,
         predictLength: Int = settings.localLlmMaxNewTokens,
     ): GenerationResult {
-        val modelReadyStartedAt = SystemClock.elapsedRealtime()
+        val queued = SystemClock.elapsedRealtime()
         return holder.withEngineSession(modelKind, systemPrompt) { engine ->
-            val sessionReadyAt = SystemClock.elapsedRealtime()
-            val modelReadyMs = InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt)
-            val queuedAt = sessionReadyAt
-            generateLockedResult(
-                engine = engine,
-                userPrompt = runtimePrompt(userPrompt, settings),
-                predictLength = predictLength,
-                mode = mode,
-                sourceForLog = sourceForLog,
-                modelReadyMs = modelReadyMs,
-                queuedAt = queuedAt,
-            ).also { holder.touch() }
+            val ready = SystemClock.elapsedRealtime()
+            generateLockedResult(engine, runtimePrompt(userPrompt, settings), predictLength, mode, sourceForLog,
+                InferenceTiming.elapsedMs(queued, ready), ready).also { holder.touch() }
         }
     }
 
-    /**
-     * Generates one or more independent requests in the same native decode loop. Strict limit
-     * markers are only used by callers that already reject structurally truncated output.
-     */
     protected suspend fun generateUncachedBatchResults(
-        requests: List<UncachedGenerationRequest>,
-        settings: Settings,
-        markLimitAsInvalid: Boolean,
+        requests: List<UncachedGenerationRequest>, settings: Settings, markLimitAsInvalid: Boolean,
     ): List<GenerationResult>? {
         if (requests.isEmpty()) return emptyList()
-        val modelReadyStartedAt = SystemClock.elapsedRealtime()
+        val queued = SystemClock.elapsedRealtime()
         return holder.withEngineSession(modelKind, systemPrompt) {
-            val sessionReadyAt = SystemClock.elapsedRealtime()
-            val startedAt = SystemClock.elapsedRealtime()
+            val started = SystemClock.elapsedRealtime()
             val prompts = requests.map { runtimePrompt(it.userPrompt, settings) }
-            val nativeResult = LlamaMultiSequence.generateWithMetrics(
-                prompts = prompts,
-                predictLengths = requests.map { it.predictLength.coerceAtLeast(1) },
-                maxOutputLines = requests.map { it.maxOutputLines.coerceAtLeast(0) },
-                markLimitAsInvalid = markLimitAsInvalid,
-            ) ?: return@withEngineSession null
-            val outputs = nativeResult.outputs
-            val finishedAt = SystemClock.elapsedRealtime()
-            if (performanceDiagnostics.isPerformanceOverlayEnabled()) {
-                nativeResult.metrics?.let { metrics ->
-                    performanceDiagnostics.recordLlmInferencePhases(
-                        initMs = metrics.initMs,
-                        prefillMs = metrics.prefillMs,
-                        decodeMs = metrics.decodeMs,
-                        totalMs = metrics.totalMs,
-                        inputTokens = metrics.inputTokens,
-                        outputTokens = metrics.outputTokens,
-                    )
-                } ?: performanceDiagnostics.recordLlmInference(
-                        firstTokenMs = null,
-                        totalMs = InferenceTiming.elapsedMs(startedAt, finishedAt),
-                        inputTokens = LlamaPromptMetrics.systemPromptTokens() +
-                            LlamaPromptMetrics.effectiveUserPromptBatchTokens(prompts.toTypedArray()),
-                        outputTokens = outputs.sumOf { output ->
-                            LlamaPromptMetrics.countTextTokens(
-                                output.replace(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL, "")
-                            ).coerceAtLeast(0)
-                        },
-                        initMs = InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt).toDouble(),
-                    )
+            val result = LlamaMultiSequence.generateWithMetrics(prompts, requests.map { it.predictLength.coerceAtLeast(1) },
+                requests.map { it.maxOutputLines.coerceAtLeast(0) }, markLimitAsInvalid) ?: return@withEngineSession null
+            if (result.outputs.size != requests.size) return@withEngineSession null
+            val elapsed = InferenceTiming.elapsedMs(started, SystemClock.elapsedRealtime())
+            recordBatchMetrics(result, elapsed, InferenceTiming.elapsedMs(queued, started)) {
+                LlamaPromptMetrics.systemPromptTokens() + LlamaPromptMetrics.effectiveUserPromptBatchTokens(prompts.toTypedArray())
             }
-            Timber.tag(PERF_TAG).i(
-                "native strict batch kind=%s B=%d modelReadyMs=%d totalMs=%d lineCaps=%s",
-                modelKind.name,
-                requests.size,
-                InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt),
-                InferenceTiming.elapsedMs(startedAt, finishedAt),
-                requests.map(UncachedGenerationRequest::maxOutputLines),
-            )
             holder.touch()
-            outputs.mapIndexed { index, raw ->
-                val request = requests[index]
-                val hitTokenLimit = raw.contains(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL)
-                GenerationResult(
-                    text = raw.trim().ifBlank { null },
-                    outputPieces = if (hitTokenLimit) request.predictLength else 0,
-                    hitTokenLimit = hitTokenLimit,
-                )
+            result.outputs.mapIndexed { index, raw ->
+                val limited = LlamaMultiSequence.TOKEN_LIMIT_SENTINEL in raw
+                GenerationResult(raw.trim().takeIf(String::isNotEmpty), if (limited) requests[index].predictLength else 0, limited)
             }
         }
     }
 
     private suspend fun generateLocked(
-        engine: InferenceEngine,
-        userPrompt: String,
-        predictLength: Int,
-        mode: String,
-        sourceForLog: String,
-        modelReadyMs: Long,
-        queuedAt: Long,
-    ): String? = generateLockedResult(
-        engine = engine,
-        userPrompt = userPrompt,
-        predictLength = predictLength,
-        mode = mode,
-        sourceForLog = sourceForLog,
-        modelReadyMs = modelReadyMs,
-        queuedAt = queuedAt,
-    ).text
+        engine: InferenceEngine, userPrompt: String, predictLength: Int, mode: String,
+        sourceForLog: String, modelReadyMs: Long, queuedAt: Long,
+    ): String? = generateLockedResult(engine, userPrompt, predictLength, mode, sourceForLog, modelReadyMs, queuedAt).text
 
     private suspend fun generateLockedResult(
-        engine: InferenceEngine,
-        userPrompt: String,
-        predictLength: Int,
-        mode: String,
-        sourceForLog: String,
-        modelReadyMs: Long,
-        queuedAt: Long,
+        engine: InferenceEngine, userPrompt: String, predictLength: Int, mode: String, sourceForLog: String,
+        modelReadyMs: Long, queuedAt: Long, partial: (suspend (String) -> Unit)? = null,
     ): GenerationResult {
-        val startedAt = SystemClock.elapsedRealtime()
-        val output = StringBuilder()
-        var firstOutputAt: Long? = null
-        var outputPieces = 0
-        engine.sendUserPrompt(userPrompt, predictLength.coerceAtLeast(1)).collect { token ->
-            if (firstOutputAt == null) firstOutputAt = SystemClock.elapsedRealtime()
-            outputPieces += 1
-            output.append(token)
+        val start = SystemClock.elapsedRealtime()
+        var first: Long? = null
+        var pieces = 0
+        val assembled = StringBuilder()
+        engine.sendUserPrompt(userPrompt, predictLength.coerceAtLeast(1)).collect { piece ->
+            if (pieces == 0) first = SystemClock.elapsedRealtime()
+            pieces++
+            assembled.append(piece)
+            if (partial != null) partial(assembled.toString())
         }
-        val finishedAt = SystemClock.elapsedRealtime()
-        logGeneration(
-            mode = mode,
-            source = sourceForLog,
-            userPrompt = userPrompt,
-            outputChars = output.length,
-            modelReadyMs = modelReadyMs,
-            queuedAt = queuedAt,
-            startedAt = startedAt,
-            firstOutputAt = firstOutputAt,
-            finishedAt = finishedAt,
-            outputPieces = outputPieces,
-            maxNewTokens = predictLength,
-        )
-        return GenerationResult(
-            text = output.toString().trim().ifBlank { null },
-            outputPieces = outputPieces,
-            hitTokenLimit = outputPieces >= predictLength,
-        )
+        logGeneration(mode, sourceForLog, userPrompt, assembled.length, modelReadyMs, queuedAt, start,
+            first, SystemClock.elapsedRealtime(), pieces, predictLength)
+        return GenerationResult(assembled.toString().trim().takeIf(String::isNotEmpty), pieces, pieces >= predictLength)
     }
 
-    private fun validatedCachedOutput(
-        source: String,
-        userPrompt: String,
-        cached: String,
-        cacheKey: String,
-        settings: Settings,
-    ): String? {
-        val normalizedCached = normalizeGeneratedOutputIfNeeded(source, cached, userPrompt, settings)
-        return when (val validation = outputValidation(source, normalizedCached, userPrompt, settings)) {
-            GeneratedOutputValidation.Accepted -> normalizedCached
-            is GeneratedOutputValidation.Invalid -> {
-                cache.remove(cacheKey)
-                logOutputPolicyRejection(
-                    phase = "cache",
-                    source = source,
-                    output = normalizedCached,
-                    rejection = validation,
-                )
-                null
-            }
+private data class OutputReview(val normalized: String?, val rejection: GeneratedOutputValidation.Invalid?) {
+        fun accepted() = ResolvedGeneratedOutput(normalized, cacheable = normalized != null && rejection == null)
+    }
+
+    private fun reviewOutput(
+        source: String, prompt: String, output: String?, settings: Settings, phase: String,
+    ): OutputReview {
+        if (output == null) return OutputReview(null, GeneratedOutputValidation.Rejected("EMPTY"))
+        val text = normalizeGeneratedOutputIfNeeded(source, output, prompt, settings)
+        val verdict = outputValidation(source, text, prompt, settings)
+        if (verdict is GeneratedOutputValidation.Invalid) {
+            logOutputPolicyRejection(phase, source, text, verdict)
+            return OutputReview(text, verdict)
         }
+        return OutputReview(text, null)
+    }
+
+    private fun validatedCachedOutput(source: String, userPrompt: String, cached: String, cacheKey: String, settings: Settings): String? {
+        val review = reviewOutput(source, userPrompt, cached, settings, "cache")
+        if (review.rejection == null) return review.normalized
+        cache.remove(cacheKey)
+        return null
     }
 
     private suspend fun validateAndRecoverOutputLocked(
-        engine: InferenceEngine,
-        source: String,
-        userPrompt: String,
-        generated: String?,
-        settings: Settings,
+        engine: InferenceEngine, source: String, userPrompt: String, generated: String?, settings: Settings,
     ): ResolvedGeneratedOutput {
-        val normalizedGenerated = generated?.let {
-            normalizeGeneratedOutputIfNeeded(source, it, userPrompt, settings)
-        }
-        if (normalizedGenerated == null) {
-            if (!settings.retryFailedTranslation) return ResolvedGeneratedOutput.FAILED
-            return recoverRejectedOutputLocked(
-                engine = engine,
-                source = source,
-                rejectedUserPrompt = userPrompt,
-                rejection = GeneratedOutputValidation.Rejected(reason = "EMPTY"),
-                settings = settings,
-            )
-        }
-        return when (
-            val validation = outputValidation(source, normalizedGenerated, userPrompt, settings)
-        ) {
-            GeneratedOutputValidation.Accepted -> ResolvedGeneratedOutput(normalizedGenerated, cacheable = true)
-            is GeneratedOutputValidation.Retryable -> {
-                logOutputPolicyRejection(
-                    phase = "initial-retryable",
-                    source = source,
-                    output = normalizedGenerated,
-                    rejection = validation,
-                )
-                if (settings.retryFailedTranslation) {
-                    recoverRejectedOutputLocked(
-                        engine = engine,
-                        source = source,
-                        rejectedUserPrompt = userPrompt,
-                        rejection = validation,
-                        settings = settings,
-                    )
-                } else {
-                    logPreservedSource(validation, source, phase = "initial")
-                    ResolvedGeneratedOutput(validation.fallbackText, cacheable = false)
-                }
-            }
-            is GeneratedOutputValidation.Rejected -> {
-                logOutputPolicyRejection(
-                    phase = "initial",
-                    source = source,
-                    output = normalizedGenerated,
-                    rejection = validation,
-                )
-                if (settings.retryFailedTranslation) {
-                    recoverRejectedOutputLocked(
-                        engine = engine,
-                        source = source,
-                        rejectedUserPrompt = userPrompt,
-                        rejection = validation,
-                        settings = settings,
-                    )
-                } else {
-                    Timber.tag(PERF_TAG).i(
-                        "output policy retry skipped kind=%s reason=%s inputChars=%d setting=disabled",
-                        modelKind.name,
-                        validation.reason,
-                        source.length,
-                    )
-                    ResolvedGeneratedOutput.FAILED
-                }
-            }
-        }
-    }
-
-    private fun acceptBatchResultOrQueueRecovery(
-        item: BatchPending,
-        translated: String?,
-        results: MutableList<String?>,
-        settings: Settings,
-        elapsedMs: Long,
-        publish: (Int, String?, Long) -> Unit,
-        recoveries: MutableList<BatchOutputRecovery>,
-    ) {
-        val normalizedTranslated = translated?.let {
-            normalizeGeneratedOutputIfNeeded(item.source, it, item.individualPrompt, settings)
-        }
-        if (normalizedTranslated == null) {
-            if (settings.retryFailedTranslation) {
-                recoveries += BatchOutputRecovery(
-                    item = item,
-                    rejection = GeneratedOutputValidation.Rejected(reason = "EMPTY"),
-                    initialElapsedMs = elapsedMs,
-                )
-            } else {
-                applyBatchResult(item, null, results, settings, elapsedMs, publish)
-            }
-            return
-        }
-        when (val validation = outputValidation(
-            item.source,
-            normalizedTranslated,
-            item.individualPrompt,
-            settings,
-        )) {
-            GeneratedOutputValidation.Accepted ->
-                applyBatchResult(item, normalizedTranslated, results, settings, elapsedMs, publish)
-            is GeneratedOutputValidation.Retryable -> {
-                logOutputPolicyRejection(
-                    phase = "batch-initial-retryable",
-                    source = item.source,
-                    output = normalizedTranslated,
-                    rejection = validation,
-                )
-                if (settings.retryFailedTranslation) {
-                    recoveries += BatchOutputRecovery(
-                        item = item,
-                        rejection = validation,
-                        initialElapsedMs = elapsedMs,
-                    )
-                } else {
-                    logPreservedSource(validation, item.source, phase = "batch-initial")
-                    applyBatchResult(
-                        item = item,
-                        translated = validation.fallbackText,
-                        results = results,
-                        settings = settings,
-                        elapsedMs = elapsedMs,
-                        publish = publish,
-                        cacheable = false,
-                    )
-                }
-            }
-            is GeneratedOutputValidation.Rejected -> {
-                logOutputPolicyRejection(
-                    phase = "batch-initial",
-                    source = item.source,
-                    output = normalizedTranslated,
-                    rejection = validation,
-                )
-                if (settings.retryFailedTranslation) {
-                    recoveries += BatchOutputRecovery(
-                        item = item,
-                        rejection = validation,
-                        initialElapsedMs = elapsedMs,
-                    )
-                } else {
-                    applyBatchResult(item, null, results, settings, elapsedMs, publish)
-                }
-            }
-        }
+        val review = reviewOutput(source, userPrompt, generated, settings, "initial")
+        val reason = review.rejection ?: return review.accepted()
+        return if (settings.retryFailedTranslation) recoverRejectedOutputLocked(engine, source, userPrompt, reason, settings)
+        else terminalFallback(reason, source, "initial")
     }
 
     private suspend fun recoverRejectedOutputLocked(
-        engine: InferenceEngine,
-        source: String,
-        rejectedUserPrompt: String,
-        rejection: GeneratedOutputValidation.Invalid,
-        settings: Settings,
+        engine: InferenceEngine, source: String, rejectedUserPrompt: String, rejection: GeneratedOutputValidation.Invalid, settings: Settings,
     ): ResolvedGeneratedOutput {
-        val recoveryPrompt = outputRecoveryPrompt(
-            source = source,
-            rejectedUserPrompt = rejectedUserPrompt,
-            settings = settings,
-            rejection = rejection,
-        )?.let { runtimePrompt(it, settings) }
-        if (recoveryPrompt == null) {
-            Timber.tag(PERF_TAG).w(
-                "output policy fail-closed kind=%s reason=%s inputChars=%d recovery=unavailable",
-                modelKind.name,
-                rejection.reason,
-                source.length,
-            )
-            return terminalFallback(rejection, source, phase = "recovery-unavailable")
+        val instruction = outputRecoveryPrompt(source, rejectedUserPrompt, settings, rejection)
+            ?: return terminalFallback(rejection, source, "recovery-unavailable")
+        val prompt = runtimePrompt(instruction, settings)
+        val retried = generateLocked(engine, prompt, settings.localLlmMaxNewTokens, "output-policy-retry", source, 0,
+            SystemClock.elapsedRealtime()) ?: return terminalFallback(rejection, source, "recovery-empty")
+        val review = reviewOutput(source, prompt, retried, settings, "retry")
+        val reason = review.rejection ?: return review.accepted()
+        return terminalFallback(reason, source, "retry")
+    }
+
+    private fun terminalFallback(reason: GeneratedOutputValidation.Invalid, source: String, phase: String): ResolvedGeneratedOutput {
+        if (reason is GeneratedOutputValidation.Retryable) {
+            Timber.tag(PERF_TAG).i("preserve source kind=%s phase=%s reason=%s chars=%d",
+                modelKind.name, phase, reason.reason, source.length)
+            return ResolvedGeneratedOutput(reason.fallbackText, cacheable = false)
         }
-
-        val rawRecovered = generateLocked(
-            engine = engine,
-            userPrompt = recoveryPrompt,
-            predictLength = settings.localLlmMaxNewTokens,
-            mode = "output-policy-retry",
-            sourceForLog = source,
-            modelReadyMs = 0L,
-            queuedAt = SystemClock.elapsedRealtime(),
-        ) ?: return terminalFallback(rejection, source, phase = "recovery-empty")
-        val recovered = normalizeGeneratedOutputIfNeeded(
-            source = source,
-            output = rawRecovered,
-            userPrompt = recoveryPrompt,
-            settings = settings,
-        )
-        return when (val retryValidation = outputValidation(source, recovered, recoveryPrompt, settings)) {
-            GeneratedOutputValidation.Accepted -> {
-                Timber.tag(PERF_TAG).i(
-                    "output policy recovered kind=%s reason=%s inputChars=%d outputChars=%d",
-                    modelKind.name,
-                    rejection.reason,
-                    source.length,
-                    recovered.length,
-                )
-                ResolvedGeneratedOutput(recovered, cacheable = true)
-            }
-            is GeneratedOutputValidation.Retryable -> {
-                logOutputPolicyRejection(
-                    phase = "retry-retryable",
-                    source = source,
-                    output = recovered,
-                    rejection = retryValidation,
-                )
-                terminalFallback(retryValidation, source, phase = "retry")
-            }
-            is GeneratedOutputValidation.Rejected -> {
-                logOutputPolicyRejection(
-                    phase = "retry",
-                    source = source,
-                    output = recovered,
-                    rejection = retryValidation,
-                )
-                ResolvedGeneratedOutput.FAILED
-            }
-        }
+        return ResolvedGeneratedOutput.FAILED
     }
 
-    private fun terminalFallback(
-        validation: GeneratedOutputValidation.Invalid,
-        source: String,
-        phase: String,
-    ): ResolvedGeneratedOutput = when (validation) {
-        is GeneratedOutputValidation.Retryable -> {
-            logPreservedSource(validation, source, phase)
-            ResolvedGeneratedOutput(validation.fallbackText, cacheable = false)
-        }
-        is GeneratedOutputValidation.Rejected -> ResolvedGeneratedOutput.FAILED
+    private fun logOutputPolicyRejection(phase: String, source: String, output: String, rejection: GeneratedOutputValidation.Invalid) {
+        Timber.tag(PERF_TAG).w("rejected kind=%s phase=%s reason=%s sourceChars=%d resultChars=%d",
+            modelKind.name, phase, rejection.reason, source.length, output.length)
     }
 
-    private fun logPreservedSource(
-        validation: GeneratedOutputValidation.Retryable,
-        source: String,
-        phase: String,
-    ) {
-        Timber.tag(PERF_TAG).i(
-            "output policy preserve source kind=%s phase=%s reason=%s inputChars=%d cacheable=false",
-            modelKind.name,
-            phase,
-            validation.reason,
-            source.length,
-        )
-    }
-
-    private fun logOutputPolicyRejection(
-        phase: String,
-        source: String,
-        output: String,
-        rejection: GeneratedOutputValidation.Invalid,
-    ) {
-        Timber.tag(PERF_TAG).w(
-            "output policy rejected kind=%s phase=%s reason=%s inputChars=%d outputChars=%d",
-            modelKind.name,
-            phase,
-            rejection.reason,
-            source.length,
-            output.length,
-        )
-    }
-
-    private fun normalizeGeneratedOutputIfNeeded(
-        source: String,
-        output: String,
-        userPrompt: String,
-        settings: Settings,
-    ): String {
-        val normalized = normalizeGeneratedOutput(source, output, userPrompt, settings)
-        if (normalized != output) {
-            Timber.tag(PERF_TAG).i(
-                "output policy normalized kind=%s inputChars=%d rawOutputChars=%d outputChars=%d",
-                modelKind.name,
-                source.length,
-                output.length,
-                normalized.length,
-            )
-        }
-        return normalized
-    }
-
-    private fun applyBatchResult(
-        item: BatchPending,
-        translated: String?,
-        results: MutableList<String?>,
-        settings: Settings,
-        elapsedMs: Long,
-        publish: (Int, String?, Long) -> Unit,
-        cacheable: Boolean = true,
-    ) {
-        translated?.let { if (cacheable) cache.put(item.cacheKey, it, settings) }
-        localLlmBatchResultUpdates(item.resultIndexes, translated, elapsedMs).forEach { update ->
-            results[update.index] = update.text
-            publish(update.index, update.text, update.elapsedMs ?: elapsedMs)
-        }
-    }
+    private fun normalizeGeneratedOutputIfNeeded(source: String, output: String, userPrompt: String, settings: Settings): String =
+        normalizeGeneratedOutput(source, output, userPrompt, settings)
 
     private fun logGeneration(
         mode: String,
@@ -1112,14 +518,18 @@ abstract class LocalLlamaTranslator(
             settings.runtimeTranslationContext + "\n\n" + basePrompt
         }
 
-    override suspend fun testConnection(settings: Settings): TestResult = runCatching {
-        if (!holder.isDeviceCapable()) {
-            return@runCatching TestResult(success = false, message = "Android 13+ required")
+    override suspend fun testConnection(settings: Settings): TestResult {
+        if (!holder.isDeviceCapable()) return TestResult(false, "Android 13+ required")
+        return try {
+            holder.withEngineSession(modelKind, systemPrompt) { }
+            TestResult(true, "Model loaded: ${modelKind.displayName}")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            TestResult(false, "${failure.javaClass.simpleName}: ${failure.message}")
+        } catch (missingBackend: LinkageError) {
+            TestResult(false, "${missingBackend.javaClass.simpleName}: ${missingBackend.message}")
         }
-        holder.withEngineSession(modelKind, systemPrompt) { }
-        TestResult(success = true, message = "Model loaded: ${modelKind.displayName}")
-    }.getOrElse { t ->
-        TestResult(success = false, message = "${t.javaClass.simpleName}: ${t.message}")
     }
 
     private data class BatchPending(
@@ -1140,5 +550,22 @@ abstract class LocalLlamaTranslator(
         private const val PREWARM_SOURCE = "こんにちは"
         private const val PREWARM_PREDICT_LENGTH = 1
         private const val CONTINUOUS_CONTEXT_HEADROOM_TOKENS = 64
+    }
+}
+
+/** Each OCR position, including repeated text or an empty result, completes exactly once. */
+internal class LocalBatchDelivery(size: Int, private val notify: (BatchTranslationUpdate) -> Unit) {
+    val results = MutableList<String?>(size) { null }
+    private val finished = BooleanArray(size)
+
+    fun finish(index: Int, text: String?, elapsed: Long) {
+        if (finished[index]) return
+        finished[index] = true
+        results[index] = text
+        notify(BatchTranslationUpdate(index, text, elapsedMs = elapsed.coerceAtLeast(0)))
+    }
+
+    fun finish(indices: Iterable<Int>, text: String?, elapsed: Long) {
+        indices.forEach { finish(it, text, elapsed) }
     }
 }

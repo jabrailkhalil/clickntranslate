@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import androidx.compose.foundation.BorderStroke
@@ -15,13 +14,14 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,6 +32,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.clickn.translate.overlay.FloatingMenuTourPalette
+
+internal fun catalystDialogMaxHeightDp(screenHeightDp: Int): Float =
+    (screenHeightDp.coerceAtLeast(0) * 0.85f).coerceAtMost(640f)
+
+private fun ColorScheme.forAlert(): ColorScheme {
+    val ink = FloatingMenuTourPalette.colors(background.luminance() < .5f)
+    val fill = Color(ink.surface)
+    val text = Color(ink.text)
+    val edge = Color(ink.border)
+    return copy(surface = fill, background = fill, primary = Color(ink.accent),
+        onPrimary = Color(ink.actionText), onSurface = text, onBackground = text,
+        onSurfaceVariant = Color(ink.secondaryText), outline = edge, outlineVariant = edge)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -46,112 +59,40 @@ internal fun CatalystAlertDialog(
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     contentScrollable: Boolean = true,
 ) {
-    val baseColors = MaterialTheme.colorScheme
-    val palette = FloatingMenuTourPalette.colors(
-        nightMode = baseColors.background.luminance() < 0.5f,
-    )
-    val surfaceColor = Color(palette.surface)
-    val textColor = Color(palette.text)
-    val secondaryTextColor = Color(palette.secondaryText)
-    val accentColor = Color(palette.accent)
-    val actionTextColor = Color(palette.actionText)
-    val borderColor = Color(palette.border)
-    val dialogColors = remember(baseColors, palette) {
-        baseColors.copy(
-            primary = accentColor,
-            onPrimary = actionTextColor,
-            background = surfaceColor,
-            surface = surfaceColor,
-            onBackground = textColor,
-            onSurface = textColor,
-            onSurfaceVariant = secondaryTextColor,
-            outline = borderColor,
-            outlineVariant = borderColor,
-        )
-    }
+    val original = MaterialTheme.colorScheme
+    val colors = remember(original) { original.forAlert() }
     val maxHeight = catalystDialogMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
-
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = properties,
-    ) {
-        MaterialTheme(colorScheme = dialogColors) {
-            Surface(
-                modifier = Modifier
-                    .wrapContentWidth()
-                    .padding(horizontal = 16.dp)
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    .heightIn(max = maxHeight)
-                    .then(modifier),
-                shape = RoundedCornerShape(8.dp),
-                color = surfaceColor,
-                contentColor = textColor,
-                border = BorderStroke(1.dp, borderColor),
-                shadowElevation = 8.dp,
-            ) {
+    val surfaceModifier = Modifier.wrapContentWidth().padding(horizontal = 16.dp)
+        .widthIn(max = 560.dp).fillMaxWidth().heightIn(max = maxHeight).then(modifier)
+    Dialog(onDismissRequest, properties) {
+        MaterialTheme(colorScheme = colors) {
+            Surface(modifier = surfaceModifier, shape = RoundedCornerShape(8.dp), color = colors.surface,
+                border = BorderStroke(1.dp, colors.outline), contentColor = colors.onSurface, shadowElevation = 8.dp) {
                 Column {
-                    icon?.let { iconContent ->
-                        CompositionLocalProvider(LocalContentColor provides accentColor) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 24.dp, top = 24.dp, end = 24.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                iconContent()
+                    if (icon != null) {
+                        CompositionLocalProvider(LocalContentColor provides colors.primary) {
+                            Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 24.dp),
+                                contentAlignment = Alignment.Center) { icon() }
+                        }
+                    }
+                    if (title != null) {
+                        Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp,
+                            top = if (icon == null) 24.dp else 16.dp, bottom = 16.dp)) {
+                            ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), title)
+                        }
+                    }
+                    if (text != null) {
+                        val body = Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 24.dp)
+                        val layout = if (contentScrollable) body.verticalScroll(rememberScrollState()) else body
+                        Box(layout) {
+                            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
+                                ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                             }
                         }
                     }
-                    title?.let { titleContent ->
-                        CompositionLocalProvider(LocalContentColor provides textColor) {
-                            ProvideTextStyle(
-                                MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            start = 24.dp,
-                                            top = if (icon == null) 24.dp else 16.dp,
-                                            end = 24.dp,
-                                            bottom = 16.dp,
-                                        ),
-                                ) {
-                                    titleContent()
-                                }
-                            }
-                        }
-                    }
-                    text?.let { textContent ->
-                        CompositionLocalProvider(LocalContentColor provides secondaryTextColor) {
-                            ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                                val contentModifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp)
-                                    .let { baseModifier ->
-                                        if (contentScrollable) {
-                                            baseModifier.verticalScroll(rememberScrollState())
-                                        } else {
-                                            baseModifier
-                                        }
-                                    }
-                                Box(modifier = contentModifier) {
-                                    textContent()
-                                }
-                            }
-                        }
-                    }
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         dismissButton?.invoke()
                         confirmButton()
                     }
@@ -160,12 +101,3 @@ internal fun CatalystAlertDialog(
         }
     }
 }
-
-private const val CATALYST_DIALOG_MAX_HEIGHT_DP = 640f
-private const val CATALYST_DIALOG_MAX_SCREEN_HEIGHT_FRACTION = 0.85f
-
-internal fun catalystDialogMaxHeightDp(screenHeightDp: Int): Float =
-    minOf(
-        CATALYST_DIALOG_MAX_HEIGHT_DP,
-        screenHeightDp * CATALYST_DIALOG_MAX_SCREEN_HEIGHT_FRACTION,
-    )

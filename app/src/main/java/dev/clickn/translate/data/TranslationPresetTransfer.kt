@@ -1,10 +1,7 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
-import dev.clickn.translate.util.readChunk
-
 import dev.clickn.translate.util.decodeStrictUtf8
-
+import dev.clickn.translate.util.readChunk
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
@@ -15,278 +12,150 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-data class TranslationPresetImportPlan(
-    val importedPresets: List<TranslationPreset>,
-    val importedCount: Int,
-    val overwrittenNames: List<String>,
-    val addedNames: List<String>,
-)
+data class TranslationPresetImportPlan(val importedPresets: List<TranslationPreset>, val importedCount: Int,
+    val overwrittenNames: List<String>, val addedNames: List<String>)
 
-data class TranslationPresetImportResult(
-    val presets: List<TranslationPreset>,
-    val importedCount: Int,
-    val overwrittenNames: List<String>,
-    val addedNames: List<String>,
-)
+data class TranslationPresetImportResult(val presets: List<TranslationPreset>, val importedCount: Int,
+    val overwrittenNames: List<String>, val addedNames: List<String>)
 
 object TranslationPresetTransfer {
-    const val DEFAULT_FILE_NAME: String = "clickntranslate-presets.ctpresets"
-    const val MAX_FILE_BYTES: Int = 2 * 1024 * 1024
-    const val MAX_PRESET_COUNT: Int = 100
+    const val DEFAULT_FILE_NAME = "clickntranslate-presets.ctpresets"
+    const val MAX_FILE_BYTES = 2 * 1024 * 1024
+    const val MAX_PRESET_COUNT = 100
 
-    private const val FORMAT = "clickntranslate.translation-presets"
-    private const val EXPORT_VERSION = 1
-    private const val ENVELOPE_VERSION = 1
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val GCM_TAG_BITS = 128
-    private const val NONCE_BYTES = 12
-    private const val KEY_PURPOSE = "clickntranslate_translation_preset_export_v1"
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        explicitNulls = false
+    // The field names and authentication parameters are part of the V1 file format.
+    @Serializable private data class Envelope(
+        val format: String, val version: Int, val algorithm: String, val nonce: String, val ciphertext: String,
+    )
+    @Serializable private data class Payload(val version: Int, val presets: List<TranslationPreset>)
+    private const val format = "clickntranslate.translation-presets"
+    private const val transformation = "AES/GCM/NoPadding"
+    private val codec = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val random = SecureRandom()
+    private val key by lazy {
+        val material = "clickntranslate_translation_preset_export_v1".toByteArray(Charsets.UTF_8)
+        SecretKeySpec(MessageDigest.getInstance("SHA-256").digest(material), "AES")
     }
-    private val secureRandom = SecureRandom()
+
+    private fun cipher(mode: Int, iv: ByteArray): Cipher = Cipher.getInstance(transformation).apply {
+        init(mode, key, GCMParameterSpec(128, iv))
+        updateAAD(format.toByteArray(Charsets.UTF_8))
+    }
 
     fun encodeEncrypted(presets: List<TranslationPreset>): String {
-        val preparedPresets = prepareImportedPresets(presets)
-        require(preparedPresets.size <= MAX_PRESET_COUNT) {
-            "Preset export exceeds the $MAX_PRESET_COUNT item limit."
-        }
-        val payload = TranslationPresetExportPayload(
-            version = EXPORT_VERSION,
-            presets = preparedPresets
-        )
-        val plainText = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-        val nonce = ByteArray(NONCE_BYTES).also(secureRandom::nextBytes)
-        val encrypted = crypt(Cipher.ENCRYPT_MODE, nonce, plainText)
-        val encoded = json.encodeToString(
-            TranslationPresetEncryptedEnvelope(
-                format = FORMAT,
-                version = ENVELOPE_VERSION,
-                algorithm = TRANSFORMATION,
-                nonce = Base64.getEncoder().encodeToString(nonce),
-                ciphertext = Base64.getEncoder().encodeToString(encrypted),
-            )
-        )
-        require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES) {
-            "Preset export exceeds the ${MAX_FILE_BYTES / 1024} KiB file limit."
-        }
+        val entries = normalize(presets)
+        checkCount(entries.size)
+        val plaintext = codec.encodeToString(Payload.serializer(), Payload(1, entries)).toByteArray(Charsets.UTF_8)
+        val iv = ByteArray(12).also(random::nextBytes)
+        val bytes = cipher(Cipher.ENCRYPT_MODE, iv).doFinal(plaintext)
+        val base64 = Base64.getEncoder()
+        val encoded = codec.encodeToString(Envelope.serializer(),
+            Envelope(format, 1, transformation, base64.encodeToString(iv), base64.encodeToString(bytes)))
+        // The generated envelope uses ASCII only, including the Base64 payload.
+        require(encoded.length <= MAX_FILE_BYTES) { "Preset export exceeds the ${MAX_FILE_BYTES / 1024} KiB file limit." }
         return encoded
     }
 
+    private inline fun <T> decodePart(reason: String, read: () -> T): T =
+        try { read() } catch (e: Exception) { throw IllegalArgumentException(reason, e) }
+
     fun decodeEncrypted(text: String): List<TranslationPreset> {
-        require(text.length <= MAX_FILE_BYTES && text.toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES) {
-            "Preset export file is too large."
+        require(text.length <= MAX_FILE_BYTES && text.toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES) { "Preset export file is too large." }
+        val envelope = decodePart("Invalid preset export file.") { codec.decodeFromString(Envelope.serializer(), text) }
+        require(envelope.format == format) { "Unsupported preset export format." }
+        require(envelope.version == 1) { "Unsupported preset export version." }
+        require(envelope.algorithm == transformation) { "Unsupported preset export encryption." }
+        val decoder = Base64.getDecoder()
+        val iv = decodePart("Invalid preset export nonce.") { decoder.decode(envelope.nonce) }
+        require(iv.size == 12) { "Invalid preset export nonce." }
+        val data = decodePart("Invalid preset export ciphertext.") { decoder.decode(envelope.ciphertext) }
+        val plain = decodePart("Preset export decrypt failed.") { cipher(Cipher.DECRYPT_MODE, iv).doFinal(data) }
+        val payload = decodePart("Invalid preset export payload.") {
+            codec.decodeFromString(Payload.serializer(), decodeStrictUtf8(plain).removePrefix("\uFEFF"))
         }
-        val envelope = runCatching {
-            json.decodeFromString<TranslationPresetEncryptedEnvelope>(text)
-        }.getOrElse {
-            throw IllegalArgumentException("Invalid preset export file.", it)
-        }
-        require(envelope.format == FORMAT) { "Unsupported preset export format." }
-        require(envelope.version == ENVELOPE_VERSION) { "Unsupported preset export version." }
-        require(envelope.algorithm == TRANSFORMATION) { "Unsupported preset export encryption." }
-
-        val nonce = runCatching { Base64.getDecoder().decode(envelope.nonce) }.getOrElse {
-            throw IllegalArgumentException("Invalid preset export nonce.", it)
-        }
-        require(nonce.size == NONCE_BYTES) { "Invalid preset export nonce." }
-        val ciphertext = runCatching { Base64.getDecoder().decode(envelope.ciphertext) }.getOrElse {
-            throw IllegalArgumentException("Invalid preset export ciphertext.", it)
-        }
-        val plainText = runCatching { crypt(Cipher.DECRYPT_MODE, nonce, ciphertext) }.getOrElse {
-            throw IllegalArgumentException("Preset export decrypt failed.", it)
-        }
-        val payload = runCatching {
-            json.decodeFromString<TranslationPresetExportPayload>(decodeStrictUtf8(plainText).removePrefix("\uFEFF"))
-        }.getOrElse {
-            throw IllegalArgumentException("Invalid preset export payload.", it)
-        }
-        require(payload.version == EXPORT_VERSION) { "Unsupported preset payload version." }
-        require(payload.presets.size <= MAX_PRESET_COUNT) {
-            "Preset export exceeds the $MAX_PRESET_COUNT item limit."
-        }
-        return prepareImportedPresets(payload.presets)
+        require(payload.version == 1) { "Unsupported preset payload version." }
+        checkCount(payload.presets.size)
+        return normalize(payload.presets)
     }
 
-    fun readUtf8Limited(input: InputStream, maxBytes: Int = MAX_FILE_BYTES): String {
-        return readBoundedTransferText(input, maxBytes, "Preset export file is too large.")
+    fun readUtf8Limited(input: InputStream, maxBytes: Int = MAX_FILE_BYTES) =
+        readBoundedTransferText(input, maxBytes, "Preset export file is too large.")
+
+    private fun checkCount(count: Int) {
+        require(count <= MAX_PRESET_COUNT) { "Preset export exceeds the $MAX_PRESET_COUNT item limit." }
     }
 
-    fun planImport(
-        existing: List<TranslationPreset>,
-        imported: List<TranslationPreset>,
-    ): TranslationPresetImportPlan {
-        val prepared = prepareImportedPresets(imported)
-        val existingNames = existing.asSequence()
-            .filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }
-            .associateBy { normalizedName(it.name) }
-        val overwritten = prepared.mapNotNull { preset ->
-            existingNames[normalizedName(preset.name)]?.name
+    private fun identity(name: String) = name.trim().lowercase(Locale.ROOT)
+
+    private fun normalize(source: List<TranslationPreset>): List<TranslationPreset> {
+        if (source.isEmpty()) return emptyList()
+        val defaults = Settings()
+        val byName = LinkedHashMap<String, TranslationPreset>()
+        for (entry in source) {
+            val title = entry.name.trim()
+            if (title.isEmpty() || TranslationPresetCatalog.isBuiltIn(entry.id)) continue
+            val portable = TranslationPresetCatalog.fromSettings(entry.id.trim(), title,
+                entry.shortName.trim().ifEmpty { title.take(8) }, entry.applyTo(defaults))
+            byName[identity(title)] = portable
         }
-        val added = prepared.mapNotNull { preset ->
-            preset.name.takeIf { normalizedName(it) !in existingNames }
-        }
-        return TranslationPresetImportPlan(
-            importedPresets = prepared,
-            importedCount = prepared.size,
-            overwrittenNames = overwritten,
-            addedNames = added,
-        )
+        return byName.values.toList()
     }
 
-    fun mergeImportedPresets(
-        existing: List<TranslationPreset>,
-        imported: List<TranslationPreset>,
-    ): TranslationPresetImportResult {
-        val prepared = prepareImportedPresets(imported)
-        val next = existing
-            .filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }
-            .toMutableList()
-        val usedIds = next.mapTo(mutableSetOf()) { it.id }
-        val overwritten = mutableListOf<String>()
+    fun planImport(existing: List<TranslationPreset>, imported: List<TranslationPreset>): TranslationPresetImportPlan {
+        val source = normalize(imported)
+        val savedNames = existing.asSequence().filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }
+            .associate { identity(it.name) to it.name }
         val added = mutableListOf<String>()
+        val replaced = mutableListOf<String>()
+        source.forEach { entry ->
+            val oldName = savedNames[identity(entry.name)]
+            if (oldName == null) added += entry.name else replaced += oldName
+        }
+        return TranslationPresetImportPlan(source, source.size, replaced, added)
+    }
 
-        prepared.forEach { importedPreset ->
-            val existingIndex = next.indexOfFirst {
-                normalizedName(it.name) == normalizedName(importedPreset.name)
-            }
-            if (existingIndex >= 0) {
-                val existingPreset = next[existingIndex]
-                overwritten += existingPreset.name
-                next[existingIndex] = normalizePreset(
-                    importedPreset.copy(
-                        id = existingPreset.id,
-                        name = existingPreset.name,
-                        shortName = existingPreset.shortName.ifBlank {
-                            translationPresetShortName(existingPreset.name)
-                        },
-                    )
-                )
+    fun mergeImportedPresets(existing: List<TranslationPreset>, imported: List<TranslationPreset>): TranslationPresetImportResult {
+        val incoming = normalize(imported)
+        val output = existing.filterNot { TranslationPresetCatalog.isBuiltIn(it.id) }.toMutableList()
+        val ids = output.mapTo(hashSetOf(), TranslationPreset::id)
+        val positions = HashMap<String, Int>(output.size)
+        output.forEachIndexed { index, item -> positions.putIfAbsent(identity(item.name), index) }
+        val added = mutableListOf<String>()
+        val replaced = mutableListOf<String>()
+        for (entry in incoming) {
+            val name = identity(entry.name)
+            val index = positions[name]
+            if (index == null) {
+                val id = importedId(entry, ids)
+                positions[name] = output.size
+                ids.add(id)
+                output.add(entry.copy(id = id))
+                added.add(entry.name)
             } else {
-                val newId = uniqueImportedId(importedPreset, usedIds)
-                usedIds += newId
-                val addedPreset = normalizePreset(importedPreset.copy(id = newId))
-                next += addedPreset
-                added += addedPreset.name
+                val saved = output[index]
+                output[index] = entry.copy(id = saved.id, name = saved.name,
+                    shortName = saved.shortName.ifBlank { saved.name.take(8) })
+                replaced.add(saved.name)
             }
         }
-
-        return TranslationPresetImportResult(
-            presets = next,
-            importedCount = prepared.size,
-            overwrittenNames = overwritten,
-            addedNames = added,
-        )
+        return TranslationPresetImportResult(output, incoming.size, replaced, added)
     }
 
-    private fun prepareImportedPresets(presets: List<TranslationPreset>): List<TranslationPreset> {
-        val uniqueByName = linkedMapOf<String, TranslationPreset>()
-        presets.forEach { preset ->
-            if (TranslationPresetCatalog.isBuiltIn(preset.id)) return@forEach
-            val name = normalizedDisplayName(preset.name) ?: return@forEach
-            val cleaned = preset.copy(
-                id = preset.id.trim(),
-                name = name,
-                shortName = preset.shortName.trim().ifBlank { translationPresetShortName(name) },
-            )
-            uniqueByName[normalizedName(name)] = normalizePreset(cleaned)
+    private fun importedId(preset: TranslationPreset, used: Set<String>): String {
+        if (preset.id.isNotEmpty() && preset.id !in used && !TranslationPresetCatalog.isBuiltIn(preset.id)) return preset.id
+        val hash = MessageDigest.getInstance("SHA-256")
+        for (part in listOf(preset.name, preset.settingsHash, preset.model)) {
+            hash.update("${part.length}:$part|".toByteArray(Charsets.UTF_8))
         }
-        return uniqueByName.values.toList()
+        val prefix = "custom_imported_" + hash.digest().take(6).joinToString("") { "%02x".format(Locale.ROOT, it) }
+        var result = prefix
+        var count = 1
+        while (result in used || TranslationPresetCatalog.isBuiltIn(result)) result = prefix + "_" + ++count
+        return result
     }
-
-    private fun normalizePreset(preset: TranslationPreset): TranslationPreset =
-        TranslationPresetCatalog.fromSettings(
-            id = preset.id,
-            name = preset.name,
-            shortName = preset.shortName.ifBlank { translationPresetShortName(preset.name) },
-            settings = preset.applyTo(Settings())
-        )
-
-    private fun uniqueImportedId(
-        preset: TranslationPreset,
-        usedIds: Set<String>,
-    ): String {
-        val importedId = preset.id.trim()
-        if (
-            importedId.isNotBlank() &&
-            importedId !in usedIds &&
-            !TranslationPresetCatalog.isBuiltIn(importedId)
-        ) {
-            return importedId
-        }
-        val hash = sha256(preset.name, preset.settingsHash, preset.model).take(12)
-        var candidate = "custom_imported_$hash"
-        var suffix = 2
-        while (candidate in usedIds || TranslationPresetCatalog.isBuiltIn(candidate)) {
-            candidate = "custom_imported_${hash}_$suffix"
-            suffix++
-        }
-        return candidate
-    }
-
-    private fun crypt(mode: Int, nonce: ByteArray, input: ByteArray): ByteArray {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(mode, transferKey(), GCMParameterSpec(GCM_TAG_BITS, nonce))
-        cipher.updateAAD(FORMAT.toByteArray(Charsets.UTF_8))
-        return cipher.doFinal(input)
-    }
-
-    private fun transferKey(): SecretKeySpec =
-        SecretKeySpec(
-            MessageDigest.getInstance("SHA-256")
-                .digest(KEY_PURPOSE.toByteArray(Charsets.UTF_8)),
-            "AES"
-        )
-
-    private fun sha256(vararg parts: Any?): String {
-        val source = buildString {
-            parts.forEach { part ->
-                val value = part?.toString().orEmpty()
-                append(value.length)
-                append(':')
-                append(value)
-                append('|')
-            }
-        }
-        val bytes = MessageDigest.getInstance("SHA-256")
-            .digest(source.toByteArray(Charsets.UTF_8))
-        return buildString(bytes.size * 2) {
-            bytes.forEach { byte ->
-                append(((byte.toInt() and 0xff) + 0x100).toString(16).substring(1))
-            }
-        }
-    }
-
-    private fun normalizedDisplayName(name: String): String? =
-        name.trim().takeIf { it.isNotEmpty() }
-
-    private fun normalizedName(name: String): String =
-        name.trim().lowercase(Locale.ROOT)
-
-    private fun translationPresetShortName(name: String): String =
-        name.take(8)
 }
-
-@Serializable
-private data class TranslationPresetExportPayload(
-    val version: Int,
-    val presets: List<TranslationPreset>,
-)
-
-@Serializable
-private data class TranslationPresetEncryptedEnvelope(
-    val format: String,
-    val version: Int,
-    val algorithm: String,
-    val nonce: String,
-    val ciphertext: String,
-)
 
 internal fun readBoundedTransferText(input: InputStream, maxBytes: Int, tooLarge: String): String {
     require(maxBytes > 0) { "maxBytes must be positive." }

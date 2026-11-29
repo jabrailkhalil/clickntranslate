@@ -99,7 +99,7 @@ class DictionaryLibraryWiringTest {
                 "app/src/main/java/dev/clickn/translate/overlay/TranslationCardOverlay.kt",
                 listOf(
                     "setSourceWordLookupEnabled",
-                    "if (!sourceWordLookupEnabled)",
+                    "event.actionMasked == MotionEvent.ACTION_UP && sourceWordLookupEnabled",
                     "settings.dictionaryTapLookupEnabled",
                 ),
             ),
@@ -116,7 +116,7 @@ class DictionaryLibraryWiringTest {
             SourceExpectation(
                 "persistent setting",
                 "app/src/main/java/dev/clickn/translate/data/SettingsRepository.kt",
-                listOf("dictionary_tap_lookup_enabled", "next.dictionaryTapLookupEnabled"),
+                listOf("dictionary_tap_lookup_enabled", "value(Keys.DictionaryTapLookupEnabled, Settings::dictionaryTapLookupEnabled)"),
             ),
         )
         cases.forEach { case ->

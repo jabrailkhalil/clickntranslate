@@ -160,9 +160,11 @@ class AutoOcrUiWiringTest {
         assertTrue(routing.contains("if (kind == OcrEngineKind.ML_KIT_AUTO)"))
         assertTrue(routing.contains("automatic.recognize(bitmap, settings, ::recognizeRaw)"))
         val capture = source("service/CaptureService.kt")
-        listOf("preEngine", "newEngine").forEach {
-            assertTrue(it, capture.contains("val $it = if (effectiveEngine == OcrEngineKind.ML_KIT_AUTO) null"))
-        }
+        val page = capture.substringAfter("private suspend fun recognizeCapturePage(").substringBefore("private fun cropIfNeeded(")
+        assertTrue(page.contains("val effectiveEngine = settings.ocrEngine"))
+        assertTrue(page.contains("ocrEngine.recognize(preprocessed, effectiveEngine, settings)"))
+        assertTrue(page.contains("rerunOcrRotated180(preprocessed, effectiveEngine, settings, diagId)"))
+        assertFalse("page orientation must never switch the selected engine", page.contains("OrientationRouting.resolveEngine"))
     }
 
     private fun source(path: String): String = listOf(

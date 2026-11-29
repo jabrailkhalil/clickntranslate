@@ -49,11 +49,11 @@ class TranslationVisualPipelineWiringTest {
             ),
             Case(
                 name = "OpenAI page visual order contract",
-                path = "app/src/main/java/dev/clickn/translate/translate/OpenAiTranslator.kt",
+                path = "app/src/main/java/dev/clickn/translate/translate/RemoteLlmSession.kt",
                 requiredMarkers = listOf(
                     "VisualTranslationPromptPolicy.buildSystemSuffix(",
                     "VisualTranslationResponsePolicy.validateAndNormalize(",
-                    "result.orderedIds",
+                    "parsed.orderedIds",
                 ),
             ),
             Case(
@@ -66,11 +66,11 @@ class TranslationVisualPipelineWiringTest {
             ),
             Case(
                 name = "Anthropic page visual order contract",
-                path = "app/src/main/java/dev/clickn/translate/translate/AnthropicTranslator.kt",
+                path = "app/src/main/java/dev/clickn/translate/translate/RemoteLlmSession.kt",
                 requiredMarkers = listOf(
                     "VisualTranslationPromptPolicy.buildSystemSuffix(",
                     "VisualTranslationResponsePolicy.validateAndNormalize(",
-                    "result.orderedIds",
+                    "parsed.orderedIds",
                 ),
             ),
         ).forEach { case ->

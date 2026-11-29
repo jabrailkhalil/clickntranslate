@@ -202,192 +202,106 @@ class ProcessTextTranslateActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun startReadOnlyOverlay(text: String) {
-
-        val app = dev.clickn.translate.data.AppLocalePrefs.live(applicationContext)
-        val appScope = (application as ClickTranslateApp).appScope
-        val translatingLabel = getString(R.string.process_text_translating)
-        val failedLabel = getString(R.string.process_text_translate_failed)
-        val engineFailedFmt = getString(R.string.log_msg_translate_failed_format)
-        val operation = Job(appScope.coroutineContext[Job])
-        appScope.launch(operation) {
-            var ownedCard: TranslationCardOverlay? = null
-            try {
-                val settings = settingsRepository.get()
-                val speechEngine = ttsEngine
-                val speechLogRepository = logRepository
-                val playbackSessionId = "process-text:${System.nanoTime()}"
-                fun speechAction(
-                    role: ProcessTextSpeechRole,
-                    playbackKey: String = role.name.lowercase(),
-                ): TtsPlaybackAction? {
-                    if (!settings.ttsEnabled) return null
-                    val playbackId = "$playbackSessionId:$playbackKey"
-                    fun dispatch(spokenText: String, toggle: Boolean) {
-                        appScope.launch(Dispatchers.Main.immediate) {
-                            runCatching {
-                                val spokenSettings = processTextSpeechSettings(settings, role)
-                                if (role == ProcessTextSpeechRole.SOURCE) {
-                                    if (toggle) speechEngine.toggleSource(spokenText, spokenSettings, playbackId)
-                                    else speechEngine.speakSource(spokenText, spokenSettings, playbackId)
-                                } else if (toggle) {
-                                    speechEngine.toggle(spokenText, spokenSettings, playbackId)
-                                } else {
-                                    speechEngine.speak(spokenText, spokenSettings, playbackId)
-                                }
-                            }.onFailure { error ->
-                                if (error is CancellationException) throw error
-                                Timber.w(error, "PROCESS_TEXT %s TTS failed", role.name.lowercase())
-                                speechLogRepository.warn(
-                                    LogRepository.Category.TRANSLATE,
-                                    ttsFailureMessage(error),
-                                )
-                                Toast.makeText(
-                                    app,
-                                    app.ttsFailureMessage(error),
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            }
-                        }
-                    }
-                    return TtsPlaybackAction(
-                        playbackId = playbackId,
-                        playbackState = speechEngine.playbackState,
-                        onToggle = { spokenText -> dispatch(spokenText, true) },
-                        onStart = { spokenText -> dispatch(spokenText, false) },
-                    )
-                }
-                val sourceSpeech = speechAction(ProcessTextSpeechRole.SOURCE)
-                val translationSpeech = speechAction(ProcessTextSpeechRole.TRANSLATION)
-                val dictionarySpeech = speechAction(
-                    role = ProcessTextSpeechRole.TRANSLATION,
-                    playbackKey = "dictionary",
-                )
-
-                var renderingCard = false
-                val onDismissed = { speechEngine.stop() }
-                val card = TranslationCardOverlay(
-                    context = app,
-                    onDismissed = {
-                        onDismissed()
-                        if (!renderingCard) operation.cancel()
-                    },
-                )
-                ownedCard = card
-                withContext(Dispatchers.Main) {
-                    renderingCard = true
-                    try { card.show(
-                        sourceText = text,
-                        translation = translatingLabel,
-                        loading = true,
-                        wordResult = null,
-                        settings = settings,
-                        onSpeakSource = sourceSpeech,
-                    ) } finally { renderingCard = false }
-                    if (!card.isShown()) {
-                        Toast.makeText(app, failedLabel, Toast.LENGTH_LONG).show()
-                        operation.cancel()
-                    }
-                }
-                val translateStartedAt = System.currentTimeMillis()
-                val dictionaryTerm = WordHeuristic.manuallySelectedDictionaryTermOrNull(
-                    text = text,
-                    sourceLang = settings.sourceLang,
-                    translatorEngine = settings.translatorEngine,
-                )
-                Timber.i(
-                    "PROCESS_TEXT dictionary engine=%s sourceLang=%s selectedLength=%d eligible=%s termLength=%d",
-                    settings.translatorEngine.name,
-                    settings.sourceLang,
-                    text.length,
-                    dictionaryTerm != null,
-                    dictionaryTerm?.length ?: 0,
-                )
-                val outcome = WordSelectTranslationCoordinator(translator).execute(
-                    source = text,
-                    settings = settings,
-                    dictionaryTerm = dictionaryTerm,
-                    onPartialTranslation = { partial ->
-                        withContext(Dispatchers.Main) { card.updateTranslation(partial) }
-                    },
-                    onWordResult = { result ->
-                        withContext(Dispatchers.Main) { card.updateWordResult(result) }
-                    },
-                )
-                currentCoroutineContext().ensureActive()
-                outcome.dictionaryError?.let { error ->
-                    Timber.w(error, "PROCESS_TEXT dictionary request failed")
-                    logRepository.warn(
-                        LogRepository.Category.TRANSLATE,
-                        "Dictionary lookup failed: ${error.javaClass.simpleName}: " +
-                            error.message.orEmpty().take(160),
-                    )
-                }
-                outcome.translationError?.let { error ->
-                    Timber.w(error, "PROCESS_TEXT translate failed")
-                    logRepository.error(
-                        LogRepository.Category.TRANSLATE,
-                        String.format(engineFailedFmt, settings.translatorEngine.name),
-                        error,
-                        elapsedMs = elapsedSince(translateStartedAt),
-                    )
-                }
-                val presentation = processTextTranslationPresentation(outcome, failedLabel)
-                Timber.i(
-                    "PROCESS_TEXT dictionary parsed=%s phonetic=%s pos=%d definitions=%d notes=%d examples=%d",
-                    outcome.wordResult != null,
-                    outcome.wordResult?.phonetic?.isNotBlank() == true,
-                    outcome.wordResult?.effectivePartsOfSpeech()?.size ?: 0,
-                    outcome.wordResult?.effectiveDefinitions()?.size ?: 0,
-                    outcome.wordResult?.difficultyNotes?.size ?: 0,
-                    outcome.wordResult?.examples?.size ?: 0,
-                )
-                if (!presentation.translationSucceeded && outcome.translationError == null) {
-                    logRepository.error(
-                        LogRepository.Category.TRANSLATE,
-                        String.format(engineFailedFmt, settings.translatorEngine.name),
-                        elapsedMs = elapsedSince(translateStartedAt),
-                    )
-                }
-                if (presentation.translationSucceeded) {
-                    logRepository.pair(
-                        LogRepository.Category.TRANSLATE,
-                        text,
-                        presentation.translation,
-                        elapsedMs = elapsedSince(translateStartedAt),
-                    )
-                }
-                withContext(Dispatchers.Main) {
-                    if (!card.isShown()) return@withContext
-                    renderingCard = true
-                    try { card.show(
-                        sourceText = text,
-                        translation = presentation.translation,
-                        wordResult = outcome.wordResult,
-                        settings = settings,
-                        onSpeakSource = sourceSpeech,
-                        onSpeakTranslation = translationSpeech.takeIf {
-                            presentation.translationSucceeded
-                        },
-                        onSpeakDictionary = dictionarySpeech.takeIf { outcome.wordResult != null },
-                    ) } finally { renderingCard = false }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Timber.w(error, "PROCESS_TEXT presentation failed")
-                withContext(Dispatchers.Main) {
-                    ownedCard?.dismiss()
-                    Toast.makeText(app, failedLabel, Toast.LENGTH_LONG).show()
-                }
-            } finally { operation.complete() }
-        }
+private fun startReadOnlyOverlay(text: String) {
+        val application = application as ClickTranslateApp
+        SelectionOverlay(dev.clickn.translate.data.AppLocalePrefs.live(application), application.appScope,
+            translator, settingsRepository, logRepository, ttsEngine).show(text)
     }
 
     private companion object { const val REVIEW_STARTED = "process-text-review-started" }
+}
 
-    private fun elapsedSince(startMs: Long): Long =
-        (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+/** The host activity can finish as soon as Android's read-only selection has been handed off. */
+private class SelectionOverlay(
+    private val app: android.content.Context,
+    private val appScope: CoroutineScope,
+    private val translator: Translator,
+    private val repository: SettingsRepository,
+    private val logRepository: LogRepository,
+    private val speechEngine: TtsEngine,
+) {
+    fun show(source: String) {
+        appScope.launch(Dispatchers.Main.immediate) {
+            val owner = currentCoroutineContext()[Job] ?: return@launch
+            var refreshing = false
+            val onDismissed = { speechEngine.stop() }
+            val card = TranslationCardOverlay(app) {
+                if (!refreshing) { onDismissed(); owner.cancel() }
+            }
+            fun update(render: () -> Unit) {
+                refreshing = true
+                try { render() } finally { refreshing = false }
+            }
+            try {
+                val settings = repository.get()
+                val session = "process-text:${System.nanoTime()}"
+                val sourceSpeech = speech(settings, ProcessTextSpeechRole.SOURCE, "$session:source")
+                val translationSpeech = speech(settings, ProcessTextSpeechRole.TRANSLATION, "$session:translation")
+                val dictionarySpeech = speech(settings, ProcessTextSpeechRole.TRANSLATION, "$session:dictionary")
+                val failed = app.getString(R.string.process_text_translate_failed)
+                update {
+                    card.show(source, app.getString(R.string.process_text_translating), null, settings,
+                        loading = true, onSpeakSource = sourceSpeech)
+                }
+                if (!card.isShown()) {
+                    Toast.makeText(app, failed, Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val started = System.nanoTime()
+                val outcome = WordSelectTranslationCoordinator(translator).execute(source, settings,
+                    WordHeuristic.manuallySelectedDictionaryTermOrNull(source, settings.sourceLang, settings.translatorEngine),
+                    onPartialTranslation = { withContext(Dispatchers.Main.immediate) { card.updateTranslation(it) } },
+                    onWordResult = { withContext(Dispatchers.Main.immediate) { card.updateWordResult(it) } })
+                currentCoroutineContext().ensureActive()
+                val presentation = processTextTranslationPresentation(outcome, failed)
+                val delay = (System.nanoTime() - started) / 1_000_000
+                outcome.dictionaryError?.let { error ->
+                    logRepository.warn(LogRepository.Category.TRANSLATE, "Dictionary lookup failed: ${error.javaClass.simpleName}: ${error.message.orEmpty().take(160)}")
+                }
+                if (!presentation.translationSucceeded || outcome.translationError != null) {
+                    logRepository.error(LogRepository.Category.TRANSLATE,
+                        app.getString(R.string.log_msg_translate_failed_format, settings.translatorEngine.name), outcome.translationError, elapsedMs = delay)
+                }
+                if (presentation.translationSucceeded) {
+                    logRepository.pair(LogRepository.Category.TRANSLATE, source, presentation.translation, elapsedMs = delay)
+                }
+                if (card.isShown()) update {
+                    card.show(sourceText = source, translation = presentation.translation, wordResult = outcome.wordResult,
+                        settings = settings, onSpeakSource = sourceSpeech,
+                        onSpeakTranslation = translationSpeech.takeIf { presentation.translationSucceeded },
+                        onSpeakDictionary = dictionarySpeech.takeIf { outcome.wordResult != null })
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                Timber.w(failure, "Cannot show a selection translation")
+                card.dismiss()
+                Toast.makeText(app, R.string.process_text_translate_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun speech(settings: dev.clickn.translate.data.Settings, role: ProcessTextSpeechRole, playbackId: String): TtsPlaybackAction? {
+        if (!settings.ttsEnabled) return null
+        val spokenSettings = processTextSpeechSettings(settings, role)
+        fun play(spokenText: String, toggle: Boolean) {
+            appScope.launch(Dispatchers.Main.immediate) {
+                try {
+                    when (role) {
+                        ProcessTextSpeechRole.SOURCE -> if (toggle) speechEngine.toggleSource(spokenText, spokenSettings, playbackId)
+                            else speechEngine.speakSource(spokenText, spokenSettings, playbackId)
+                        ProcessTextSpeechRole.TRANSLATION -> if (toggle) speechEngine.toggle(spokenText, spokenSettings, playbackId)
+                            else speechEngine.speak(spokenText, spokenSettings, playbackId)
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) {
+                    logRepository.warn(LogRepository.Category.TRANSLATE, app.ttsFailureMessage(error))
+                    Toast.makeText(app, app.ttsFailureMessage(error), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        return TtsPlaybackAction(playbackId, playbackState = speechEngine.playbackState,
+            onToggle = { play(it, true) }, onStart = { play(it, false) })
+    }
 }
 
 internal sealed interface ProcessTextInput {
@@ -430,29 +344,20 @@ internal data class ProcessTextTranslationPresentation(
     val translationSucceeded: Boolean,
 )
 
-internal fun processTextTranslationPresentation(
-    outcome: WordSelectTranslationOutcome,
-    failureText: String,
-): ProcessTextTranslationPresentation {
-    val dictionaryFallback = outcome.wordResult?.fallbackTranslation
-        ?: outcome.wordResult?.effectiveDefinitions()?.firstOrNull()
-    val translation = outcome.translation?.takeIf(String::isNotBlank)
-        ?: dictionaryFallback?.takeIf(String::isNotBlank)
-    return ProcessTextTranslationPresentation(
-        translation = translation ?: failureText,
-        translationSucceeded = translation != null,
-    )
+internal fun processTextTranslationPresentation(outcome: WordSelectTranslationOutcome, failureText: String): ProcessTextTranslationPresentation {
+    val answer = outcome.translation?.takeIf(String::isNotBlank)
+    if (answer != null) return ProcessTextTranslationPresentation(answer, true)
+    val word = outcome.wordResult
+    val replacement = word?.fallbackTranslation ?: word?.effectiveDefinitions()?.firstOrNull()
+    return if (replacement.isNullOrBlank()) ProcessTextTranslationPresentation(failureText, false)
+        else ProcessTextTranslationPresentation(replacement, true)
 }
 
-internal fun processTextSpeechSettings(
-    settings: dev.clickn.translate.data.Settings,
-    role: ProcessTextSpeechRole,
-): dev.clickn.translate.data.Settings = settings.copy(
-    targetLang = when (role) {
-        ProcessTextSpeechRole.SOURCE -> settings.sourceLang
-        ProcessTextSpeechRole.TRANSLATION -> settings.targetLang
-    },
-)
+internal fun processTextSpeechSettings(settings: dev.clickn.translate.data.Settings,
+                                      role: ProcessTextSpeechRole): dev.clickn.translate.data.Settings {
+    if (role == ProcessTextSpeechRole.TRANSLATION || settings.sourceLang == settings.targetLang) return settings
+    return settings.copy(targetLang = settings.sourceLang)
+}
 
 internal const val PROCESS_TEXT_MAX_LENGTH = 20_000
 

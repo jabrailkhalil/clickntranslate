@@ -4,7 +4,7 @@ package dev.clickn.translate.shizuku
 import android.content.pm.PackageManager
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -23,163 +23,120 @@ import rikka.shizuku.Shizuku
 import timber.log.Timber
 import kotlin.coroutines.resume
 
-/**
- * Shizuku 权限与可用性管理。
- *
- * Shizuku 服务安装后通过 ADB / 无线调试启动，本 App 调用 [Shizuku.requestPermission] 申请使用其 IBinder。
- * 拿到权限后可以用 [Shizuku.newProcess] 在 shell uid 下执行 `screencap -p`，实现免 MediaProjection 弹窗截屏。
- */
+/** State confirmed on one Binder connection must not leak into its replacement. */
+internal class BinderPrivilegeStatus(initial: Boolean) {
+    private var generation = 0L
+    private val connection = MutableStateFlow(initial)
+    private val privilege = MutableStateFlow(false)
+    val alive: StateFlow<Boolean> = connection.asStateFlow()
+    val shell: StateFlow<Boolean> = privilege.asStateFlow()
+
+    @Synchronized fun changed(connected: Boolean) {
+        generation++
+        privilege.value = false
+        connection.value = connected
+    }
+
+    @Synchronized fun ticket(): Long = generation
+
+    @Synchronized fun observed(ticket: Long, connected: Boolean, authorized: Boolean) {
+        if (ticket != generation) return
+        if (!connected) privilege.value = false
+        connection.value = connected
+        privilege.value = connected && authorized
+    }
+
+    @Synchronized fun denied() { privilege.value = false }
+}
+
 @Singleton
 class ShizukuManager @Inject constructor() {
+    private val state = BinderPrivilegeStatus(isServiceRunning())
+    val binderAlive get() = state.alive
+    val shellPrivilegeOk get() = state.shell
 
-    private val permissionRequests = AtomicInteger(0xC4A)
-    private val binderRevision = AtomicLong()
+    private val callbacks = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val verification = Mutex()
     private val permissionMutex = Mutex()
-
-    private val _binderAlive = MutableStateFlow(safePingBinder())
-    /**
-     * Shizuku binder 是否仍存活。Shizuku 进程被杀 / 服务停了 / 没配对都会触发变化。
-     * UI 应当 collect 这个 flow，binder 死了立即把"就绪"切回"未运行"。仅靠 lifecycle ON_RESUME
-     * 探测会漏掉「app 一直前台但 Shizuku 被外部停了」的场景。
-     */
-    val binderAlive: StateFlow<Boolean> = _binderAlive.asStateFlow()
-
-    private val _shellPrivilegeOk = MutableStateFlow(false)
-    /**
-     * 已授权的 Shizuku 服务是否以 shell/root 身份运行。
-     * `pingBinder()` 仅表示 IPC 通道可用；通过官方 getUid() 验证服务身份，
-     * 不额外启动 shell 命令。实际截屏或设置权限仍需分别检查执行结果。
-     */
-    val shellPrivilegeOk: StateFlow<Boolean> = _shellPrivilegeOk.asStateFlow()
-
-    private val verifyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val verifyMutex = Mutex()
+    private val permissionRequests = AtomicInteger(0xC4A)
 
     init {
+        // Sticky delivery covers a connection arriving between the synchronous probe and registration.
         runCatching {
-            Shizuku.addBinderReceivedListener {
-                binderRevision.incrementAndGet()
-                _shellPrivilegeOk.value = false
-                _binderAlive.value = true
-                verifyScope.launch { verifyShellPrivilegeAsync() }
+            Shizuku.addBinderDeadListener { state.changed(false) }
+            Shizuku.addBinderReceivedListenerSticky {
+                state.changed(true)
+                refreshShellPrivilege()
             }
-            Shizuku.addBinderDeadListener {
-                binderRevision.incrementAndGet()
-                _binderAlive.value = false
-                _shellPrivilegeOk.value = false
-            }
-        }
-        if (_binderAlive.value) {
-            verifyScope.launch { verifyShellPrivilegeAsync() }
         }
     }
 
-    private fun safePingBinder(): Boolean = try { Shizuku.pingBinder() } catch (t: Throwable) { false }
+    fun isServiceRunning() = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
 
-    /**
-     * 检查 Binder、应用授权和服务 UID；不通过额外子进程探测。
-     */
+    fun hasPermission() = isServiceRunning() && runCatching {
+        Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    fun refreshShellPrivilege() { callbacks.launch { verifyShellPrivilegeAsync() } }
+
     suspend fun verifyShellPrivilegeAsync() = withContext(Dispatchers.IO) {
-        verifyMutex.withLock {
-            val revision = binderRevision.get()
-            val ok = runCatching {
-                val binderAlive = safePingBinder()
-                _binderAlive.value = binderAlive
-                if (!binderAlive) return@runCatching false
-                if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return@runCatching false
-                val uid = Shizuku.getUid()
-                val pass = uid == 2000 || uid == 0
-                if (!pass) Timber.w("[shizuku-verify] privilege check failed: uid=%d", uid)
-                pass
-            }.getOrElse { t ->
-                Timber.w(t, "[shizuku-verify] verify threw")
-                false
-            }
-            // A verification begun for a previous Binder must never resurrect READY after death.
-            val stillAlive = safePingBinder()
-            _binderAlive.value = stillAlive
-            _shellPrivilegeOk.value = ok && stillAlive && revision == binderRevision.get() && hasPermission()
+        verification.withLock {
+            val ticket = state.ticket()
+            val authorized = hasPermission() && runCatching {
+                when (Shizuku.getUid()) { 0, 2000 -> true; else -> false }
+            }.getOrDefault(false)
+            state.observed(ticket, isServiceRunning(), authorized && hasPermission())
         }
-    }
-
-    fun refreshShellPrivilege() {
-        verifyScope.launch { verifyShellPrivilegeAsync() }
     }
 
     suspend fun ensureReady(): Boolean {
-        if (!requestPermission()) return false
-        verifyShellPrivilegeAsync()
-        return shellPrivilegeOk.value
+        if (requestPermission()) {
+            verifyShellPrivilegeAsync()
+            return shellPrivilegeOk.value
+        }
+        return false
     }
 
-    /**
-     * Enables this app's SYSTEM_ALERT_WINDOW app-op with the already authorized shell identity.
-     * The caller must still verify [android.provider.Settings.canDrawOverlays], because an OEM may
-     * accept the command without making the public permission state effective.
-     */
-    suspend fun grantOverlayPermission(packageName: String, user: String = "current"): Boolean = withContext(Dispatchers.IO) {
-        if (!isServiceRunning() || !hasPermission() || !shellPrivilegeOk.value) {
-            return@withContext false
-        }
+    suspend fun grantOverlayPermission(packageName: String, user: String = "current"): Boolean =
         executePermissionCommand(overlayPermissionAppOpsCommand(packageName, user)) != null
+
+    internal suspend fun executeSettingsCommand(command: Array<String>): String? {
+        // This adapter only owns the current profile's accessibility-service list.
+        require(command.size in 6..7 && command[0] == "settings" && command[1] == "--user" &&
+            command[2].toIntOrNull()?.let { it >= 0 } == true && command[4] == "secure" &&
+            command[5] == "enabled_accessibility_services" &&
+            (command[3] == "get" && command.size == 6 || command[3] == "put" && command.size == 7))
+        return executePermissionCommand(command)
     }
 
-    /** Only settings get/put for this app's accessibility configuration; never log service lists. */
-    internal suspend fun executeSettingsCommand(command: Array<String>): String? = withContext(Dispatchers.IO) {
-        require(command.firstOrNull() == "settings")
-        executePermissionCommand(command)
-    }
-
-    private suspend fun executePermissionCommand(command: Array<String>): String? {
-        if (!isServiceRunning() || !hasPermission() || !shellPrivilegeOk.value) return null
+    private suspend fun executePermissionCommand(command: Array<String>): String? = withContext(Dispatchers.IO) {
+        if (!shellPrivilegeOk.value || !hasPermission()) return@withContext null
+        val ticket = state.ticket()
         try {
-            val process = invokeNewProcessReflective(command) as? Process ?: return null
-            val result = runPermissionCommand(process)
-            return when {
-                result == null -> {
-                    Timber.w("[shizuku-permissions] %s command timed out", command.first())
-                    null
-                }
-                result.exitCode != 0 -> {
-                    Timber.w("[shizuku-permissions] %s command failed exit=%d", command.first(), result.exitCode)
-                    null
-                }
-                else -> result.output
-            }
-        } catch (error: CancellationException) {
-            throw error
+            val process = openProcess(command) ?: return@withContext null
+            val reply = runPermissionCommand(process)
+            if (reply == null || reply.exitCode != 0 || ticket != state.ticket()) null else reply.output
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (error: Exception) {
-            Timber.w(error, "[shizuku-permissions] %s command failed", command.first())
-            return null
+            Timber.w(error, "Shizuku permission request failed: %s", command.first())
+            null
         }
     }
 
-    /** 反射调用 `Shizuku.newProcess`——同 [dev.clickn.translate.capture.ShizukuScreenshotter.invokeNewProcess]。
-     *  暂时各保留一份，免引入 helper 类。 */
-    private fun invokeNewProcessReflective(cmd: Array<String>): Any? {
-        val cls = Shizuku::class.java
-        val method = runCatching {
-            cls.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
-        }.getOrNull() ?: cls.declaredMethods.firstOrNull { it.name == "newProcess" } ?: return null
-        method.isAccessible = true
-        return method.invoke(null, cmd, null, null)
+    private fun openProcess(arguments: Array<String>): Process? =
+        processMethod?.invoke(null, arguments, null, null) as? Process
+
+    private companion object {
+        // Older Shizuku clients expose this direct-argv overload only on the binary API.
+        val processMethod by lazy {
+            runCatching {
+                Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java,
+                    Array<String>::class.java, String::class.java).apply { isAccessible = true }
+            }.getOrNull()
+        }
     }
 
-    /** Shizuku 服务是否就绪（用户已通过 ADB / 无线调试启动）。 */
-    fun isServiceRunning(): Boolean = safePingBinder()
-
-    /** 当前是否已被 Shizuku 授予权限。 */
-    fun hasPermission(): Boolean = try {
-        if (!isServiceRunning()) false
-        else Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    } catch (t: Throwable) {
-        false
-    }
-
-    /**
-     * 请求 Shizuku 权限。挂起到用户授权 / 拒绝。
-     * 返回 true = 授权成功，false = 拒绝 / 未就绪。
-     */
     suspend fun requestPermission(): Boolean = permissionMutex.withLock {
         withContext(Dispatchers.Main.immediate) {
             if (!isServiceRunning()) return@withContext false
@@ -196,7 +153,7 @@ class ShizukuManager @Inject constructor() {
                     val delivered = AtomicBoolean(false)
                     fun finish(granted: Boolean) {
                         if (!delivered.compareAndSet(false, true)) return
-                        if (!granted) _shellPrivilegeOk.value = false
+                        if (!granted) state.denied()
                         continuation.resume(granted)
                     }
                     val permission = Shizuku.OnRequestPermissionResultListener { code, result ->
@@ -216,7 +173,7 @@ class ShizukuManager @Inject constructor() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _shellPrivilegeOk.value = false
+                state.denied()
                 false
             } finally {
                 // Cleanup on the main dispatcher also covers cancellation or partial listener registration.

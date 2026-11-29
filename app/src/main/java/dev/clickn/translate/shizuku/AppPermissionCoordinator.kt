@@ -4,66 +4,51 @@ package dev.clickn.translate.shizuku
 import android.content.Context
 import android.os.Process
 import android.provider.Settings
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.trigger.AccessibilityServiceStatus
 import dev.clickn.translate.trigger.ClickTranslateAccessibilityService
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import timber.log.Timber
 
-/** Explicit user action only. No Binder listener or background auto-reenable. */
 @Singleton
 class AppPermissionCoordinator @Inject constructor(
     @ApplicationContext private val context: Context,
     private val shizuku: ShizukuManager,
 ) {
-    private val mutex = Mutex()
+    private val admission = Mutex()
 
-    suspend fun configure(): AppPermissionResult = configure(requireAlreadyReady = false)
+    /** Called from the user's Shizuku setup action, which may show its consent dialog. */
+    suspend fun configure(): AppPermissionResult = prepare(shizuku::ensureReady)
 
-    /** Manual accessibility entries must open Settings immediately if Shizuku is not ready. */
+    /** An accessibility shortcut must fall back to system Settings without prompting for Shizuku. */
     suspend fun configureIfReady(): AppPermissionResult {
-        // Do not wait behind another grant operation when Shizuku is already unavailable.
-        if (!hasReadyShizuku()) return currentState().result()
-        return configure(requireAlreadyReady = true)
+        if (!ready()) return currentState().result()
+        return prepare {
+            shizuku.verifyShellPrivilegeAsync()
+            ready()
+        }
     }
 
-    private fun hasReadyShizuku() =
-        shizuku.isServiceRunning() && shizuku.hasPermission() && shizuku.shellPrivilegeOk.value
+    private fun ready() = shizuku.shellPrivilegeOk.value && shizuku.hasPermission() && shizuku.isServiceRunning()
 
-    private suspend fun configure(requireAlreadyReady: Boolean): AppPermissionResult = mutex.withLock {
-        val userId = Process.myUid() / 100_000
+    private suspend fun prepare(authorize: suspend () -> Boolean): AppPermissionResult = admission.withLock {
+        val user = Process.myUid() / 100_000
         prepareMissingAppPermissions(
             readState = ::currentState,
-            ensureShizukuReady = {
-                if (requireAlreadyReady) {
-                    shizuku.verifyShellPrivilegeAsync()
-                    hasReadyShizuku()
-                } else {
-                    shizuku.ensureReady()
-                }
-            },
-            grantOverlay = {
-                shizuku.grantOverlayPermission(context.packageName, userId.toString())
-            },
+            ensureShizukuReady = authorize,
+            grantOverlay = { shizuku.grantOverlayPermission(context.packageName, user.toString()) },
             enableAccessibility = {
-                val previous = shizuku.executeSettingsCommand(accessibilitySettingsCommand(userId))
-                if (previous != null) {
-                    val merged = withAccessibilityService(previous, context.packageName,
-                        ClickTranslateAccessibilityService::class.java.name)
-                    // Another settings screen can enable the service between the initial check and this read.
-                    // Avoid rewriting Android's service list and restarting connected accessibility clients.
-                    merged == previous.trim() || shizuku.executeSettingsCommand(accessibilitySettingsCommand(userId, merged)) != null
-                } else {
-                    false
-                }
+                updateServiceMembership(
+                    read = { shizuku.executeSettingsCommand(accessibilitySettingsCommand(user)) },
+                    includeOwn = { previous ->
+                        withAccessibilityService(previous, context.packageName, ClickTranslateAccessibilityService::class.java.name)
+                    },
+                    write = { merged -> shizuku.executeSettingsCommand(accessibilitySettingsCommand(user, merged)) != null },
+                )
             },
-        ).also {
-            Timber.i("[shizuku-permissions] overlay=%s accessibilityConnected=%s",
-                it.overlayGranted, it.accessibilityConnected)
-        }
+        )
     }
 
     internal fun currentState() = AppPermissionState(
@@ -71,4 +56,22 @@ class AppPermissionCoordinator @Inject constructor(
         accessibilityEnabled = AccessibilityServiceStatus.isEnabled(context),
         accessibilityConnected = ClickTranslateAccessibilityService.isConnected(),
     )
+}
+
+/** Settings offers no compare-and-set. Re-read shared membership before writing a merged list. */
+internal suspend fun updateServiceMembership(
+    read: suspend () -> String?,
+    includeOwn: (String) -> String,
+    write: suspend (String) -> Boolean,
+): Boolean {
+    var observed = read()?.trim() ?: return false
+    repeat(3) {
+        val wanted = includeOwn(observed)
+        if (wanted == observed) return true
+        val live = read()?.trim() ?: return false
+        if (live == observed) return write(wanted)
+        observed = live
+    }
+    // The system screen or another app is still editing this list. Leave its latest choice intact.
+    return includeOwn(observed) == observed
 }

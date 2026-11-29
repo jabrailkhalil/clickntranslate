@@ -689,4 +689,18 @@ class RoutingOcrEngineMergeDebugTest {
             }
         }
     }
+    @Test fun punctuationNearTwoSpeechBubblesUsesOnlyItsOwnBubble() {
+        val right = VerticalTerminalPunctuationBlock("こんにちは", MergeDebugRect(60, 0, 80, 100), bubbleId = 1)
+        val left = VerticalTerminalPunctuationBlock("ありがとう", MergeDebugRect(65, 2, 85, 102), bubbleId = 2)
+        val firstStop = VerticalTerminalPunctuationBlock("。", MergeDebugRect(70, 97, 73, 100), bubbleId = 2)
+        val thirdStop = firstStop.copy(bubbleId = 3)
+        assertEquals(mapOf(1 to listOf(2)), verticalTerminalPunctuationAttachments(listOf(right, left, firstStop, thirdStop), 30))
+    }
+
+    @Test fun hugeCoordinatesCannotTurnAWholePanelIntoLowConfidenceNoise() {
+        val panel = MergeDebugRect(Int.MIN_VALUE, 3, Int.MAX_VALUE, 75_000)
+        assertEquals(Int.MAX_VALUE, panel.width)
+        org.junit.Assert.assertFalse(shouldDropPreDirectionOcrNoise("!", 0f, panel, 75_000))
+        org.junit.Assert.assertFalse(shouldDropVerticalOcrNoise("!", 0f, panel, 75_000))
+    }
 }

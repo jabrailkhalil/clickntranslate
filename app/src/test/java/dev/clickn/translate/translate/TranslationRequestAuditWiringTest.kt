@@ -1,51 +1,35 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
-import java.io.File
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import dev.clickn.translate.BuildConfig
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.Assert.*
 import org.junit.Test
+import timber.log.Timber
 
 class TranslationRequestAuditWiringTest {
-
-    @Test
-    fun debugAudit_tableDriven_coversRemoteLlmTranslationRequests() {
-        val audit = source("app/src/main/java/dev/clickn/translate/translate/TranslationRequestAudit.kt")
-        val openAi = source("app/src/main/java/dev/clickn/translate/translate/OpenAiTranslator.kt")
-        val anthropic = source("app/src/main/java/dev/clickn/translate/translate/AnthropicTranslator.kt")
-
-        data class Case(val name: String, val content: String, val marker: String)
-        listOf(
-            Case("release builds are excluded", audit, "!BuildConfig.DEBUG"),
-            Case("audit has one count header", audit, "outbound request=%s engine=%s kind=%s stream=%s"),
-            Case("audit logs ordered body parts", audit, "bodyPart=%d/%d body=%s"),
-            Case("response audit has one count header", audit, "inbound request=%s engine=%s kind=translation_batch bodyChars=%d"),
-            Case("OpenAI contextual batch logs raw response", openAi, "engine = \"OPENAI\",\n                    body = translated"),
-            Case("Anthropic contextual batch logs raw response", anthropic, "engine = \"ANTHROPIC\",\n                    body = translated"),
-            Case("OpenAI normal translation", openAi, "\"OPENAI\", \"translation\", false"),
-            Case("OpenAI streaming translation", openAi, "\"OPENAI\", \"translation\", true"),
-            Case("OpenAI contextual batch follows the streaming switch", openAi, "\"OPENAI\", \"translation_batch\", stream"),
-            Case("OpenAI dictionary distinguishes compact requests", openAi, "if (compact) \"dictionary_compact\" else \"dictionary\""),
-            Case("Anthropic normal translation", anthropic, "\"ANTHROPIC\", \"translation\", false"),
-            Case("Anthropic streaming translation", anthropic, "\"ANTHROPIC\", \"translation\", true"),
-            Case("Anthropic contextual batch follows the streaming switch", anthropic, "\"ANTHROPIC\", \"translation_batch\", stream"),
-            Case("Anthropic dictionary distinguishes compact requests", anthropic, "if (compact) \"dictionary_compact\" else \"dictionary\""),
-        ).forEach { case -> assertTrue(case.name, case.content.contains(case.marker)) }
-
-        assertEquals("OpenAI has exactly four audited translation paths", 4, openAi.count("TranslationRequestAudit.log("))
-        assertEquals("Anthropic has exactly four audited translation paths", 4, anthropic.count("TranslationRequestAudit.log("))
-        assertEquals("OpenAI has one structured response audit", 1, openAi.count("TranslationRequestAudit.logStructuredResponse("))
-        assertEquals("Anthropic has one structured response audit", 1, anthropic.count("TranslationRequestAudit.logStructuredResponse("))
-        assertFalse("headers are never inspected", audit.contains("request.headers"))
-        assertFalse("authorization is never logged", audit.contains("Authorization"))
-        assertFalse("API keys are never accepted", audit.contains("apiKey"))
+    @Test fun remoteRequestsReportTheirKindAndNeverWriteHeadersToDiagnostics() {
+        val output = mutableListOf<String>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { output += message }
+        }
+        val wire = Request.Builder().url("https://test.invalid/v1?token=keep-private").header("Authorization", "secret-value")
+            .post("test-body".toRequestBody()).build()
+        Timber.plant(tree)
+        try {
+            for (family in RemoteLlmFamily.entries) for (kind in RemoteLlmAction.entries) {
+                for (stream in if (kind == RemoteLlmAction.TEXT || kind == RemoteLlmAction.PAGE) listOf(false, true) else listOf(false)) {
+                    output.clear()
+                    val trace = RemoteExchange(family, kind, stream)
+                    trace.outbound(wire)
+                    if (kind == RemoteLlmAction.PAGE) trace.inboundPage("whole-response")
+                    if (!BuildConfig.DEBUG) { assertTrue(output.isEmpty()); continue }
+                    assertTrue(output.any { it.contains("engine=${family.name} kind=${kind.wireName} stream=$stream") })
+                    assertTrue(output.any { "test-body" in it })
+                    assertEquals(kind == RemoteLlmAction.PAGE, output.any { "whole-response" in it })
+                    assertFalse(output.any { "secret-value" in it || "keep-private" in it || "Authorization" in it })
+                }
+            }
+        } finally { Timber.uproot(tree) }
     }
-
-    private fun String.count(value: String): Int = windowed(value.length).count { it == value }
-
-    private fun source(path: String): String = listOf(
-        File("../$path"),
-        File(path),
-    ).firstOrNull(File::isFile)?.readText()?.replace("\r\n", "\n") ?: error("Source not found: $path")
 }

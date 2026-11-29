@@ -64,4 +64,26 @@ class MediaProjectionLifetimeTest {
         assertNull("Callback failed", callbackFailure.get())
         assertEquals(1, releases.get()); assertEquals(1, notifications.get())
     }
+    @Test fun failedNewSurfaceRetiresOnlyCandidateAndRestoresWorkingReader() {
+        val calls = mutableListOf<String>()
+        val ok = rebindProjectionReader("old", "new", attach = {
+            calls += "attach $it"
+            if (it == "new") throw IllegalStateException()
+        }, dispose = { calls += "close $it" }, onLostSurface = { calls += "stop" }) { calls += "publish $it" }
+        org.junit.Assert.assertFalse(ok)
+        org.junit.Assert.assertEquals(listOf("attach new", "attach old", "close new"), calls)
+    }
+
+    @Test fun rejectedRestoreStopsTheProjectionWhileSuccessPublishesBeforeClosing() {
+        val events = mutableListOf<String>()
+        val failed = rebindProjectionReader(1, 2, attach = { throw IllegalStateException() },
+            dispose = { events += "close$it" }, onLostSurface = { events += "stop" }) { events += "publish$it" }
+        org.junit.Assert.assertFalse(failed)
+        org.junit.Assert.assertEquals(listOf("stop", "close2"), events)
+        events.clear()
+        val success = rebindProjectionReader(1, 2, attach = { events += "attach$it" },
+            dispose = { events += "close$it" }, onLostSurface = { events += "stop" }) { events += "publish$it" }
+        org.junit.Assert.assertTrue(success)
+        org.junit.Assert.assertEquals(listOf("attach2", "publish2", "close1"), events)
+    }
 }

@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.gallery
 
 import android.content.ContentResolver
@@ -6,15 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import dev.clickn.translate.data.Settings
-import dev.clickn.translate.data.AppLocalePrefs
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.SettingsRepository
 import dev.clickn.translate.data.TranslationPreset
 import dev.clickn.translate.data.TranslationPresetCatalog
-import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,25 +22,22 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 
 internal fun galleryTaskMatchingPreset(settings: Settings): TranslationPreset? {
-    val savedPresets = TranslationPresetCatalog.all(settings.translationPresets)
-        .filterNot { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
-    val settingsHash = TranslationPresetCatalog.hashForSettings(settings)
-    return savedPresets.firstOrNull {
-        it.id == settings.activeTranslationPresetId &&
-            TranslationPresetCatalog.matchesHash(it, settingsHash)
-    } ?: savedPresets.firstOrNull {
-        TranslationPresetCatalog.matchesHash(it, settingsHash)
+    val hash = TranslationPresetCatalog.hashForSettings(settings)
+    var first: TranslationPreset? = null
+    for (preset in TranslationPresetCatalog.all(settings.translationPresets)) {
+        if (preset.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID || !TranslationPresetCatalog.matchesHash(preset, hash)) continue
+        if (preset.id == settings.activeTranslationPresetId) return preset
+        if (first == null) first = preset
     }
+    return first
 }
 
 @Singleton
@@ -53,242 +48,123 @@ class GalleryTranslationRepository @Inject constructor(
     private val translatedPreviewStore: GalleryTranslatedPreviewStore,
     private val json: Json,
 ) {
-    private val legacyResultRepair = GalleryLegacyResultRepair(dao, json) { translated, total ->
-        AppLocalePrefs.live(context).getString(R.string.gallery_item_partial_error, translated, total)
+    private val inputs get() = context.filesDir.toPath()
+    private val resolver get() = context.contentResolver
+    private val repairs = GalleryLegacyResultRepair(dao, json) { done, total ->
+        AppLocalePrefs.live(context).getString(R.string.gallery_item_partial_error, done, total)
     }
 
-    private fun <T> afterInputCleanup(upstream: Flow<T>): Flow<T> = flow {
-        GalleryPrivateInputAccess.prepare(context.filesDir.toPath(), dao::privateInputReferences)
-        legacyResultRepair.run()
-        emitAll(upstream)
-    }.flowOn(Dispatchers.IO)
+    private suspend fun prepareReads() {
+        GalleryPrivateInputAccess.prepare(inputs, dao::privateInputReferences)
+        repairs.run()
+    }
 
-    fun observeTasks(): Flow<List<GalleryTranslationTaskEntity>> = afterInputCleanup(dao.observeTasks())
-
-    fun observeLatestTask(): Flow<GalleryTranslationTaskEntity?> = afterInputCleanup(dao.observeLatestTask())
-
-    fun observeFeaturedTask(): Flow<GalleryTranslationTaskEntity?> = afterInputCleanup(dao.observeFeaturedTask())
-
-    fun observeTask(taskId: String): Flow<GalleryTranslationTaskEntity?> = afterInputCleanup(dao.observeTask(taskId))
-
-    fun observeItems(taskId: String): Flow<List<GalleryTranslationItemEntity>> =
-        afterInputCleanup(dao.observeItems(taskId))
-
-    fun observeItem(itemId: String): Flow<GalleryTranslationItemEntity?> = afterInputCleanup(dao.observeItem(itemId))
+    private fun <T> Flow<T>.prepared() = onStart { prepareReads() }.flowOn(Dispatchers.IO)
+    fun observeTasks() = dao.observeTasks().prepared()
+    fun observeLatestTask() = dao.observeLatestTask().prepared()
+    fun observeFeaturedTask() = dao.observeFeaturedTask().prepared()
+    fun observeTask(taskId: String) = dao.observeTask(taskId).prepared()
+    fun observeItems(taskId: String) = dao.observeItems(taskId).prepared()
+    fun observeItem(itemId: String) = dao.observeItem(itemId).prepared()
 
     suspend fun getTask(taskId: String): GalleryTranslationTaskEntity? {
-        GalleryPrivateInputAccess.prepare(context.filesDir.toPath(), dao::privateInputReferences)
-        legacyResultRepair.run()
+        prepareReads()
         return dao.getTask(taskId)
     }
 
     suspend fun getItems(taskId: String): List<GalleryTranslationItemEntity> {
-        GalleryPrivateInputAccess.prepare(context.filesDir.toPath(), dao::privateInputReferences)
-        legacyResultRepair.run()
+        prepareReads()
         return dao.getItems(taskId)
     }
 
-    suspend fun createTask(
-        uriStrings: List<String>,
-        settingsSnapshot: Settings? = null,
-    ): GalleryPreparedTask {
-        val taskId = UUID.randomUUID().toString()
-        var enteredPublication = false
-        return try {
-            GalleryPrivateInputAccess.publication(context.filesDir.toPath(), dao::privateInputReferences) {
-                enteredPublication = true
-                createTask(taskId, uriStrings, settingsSnapshot)
+    suspend fun createTask(uriStrings: List<String>, settingsSnapshot: Settings? = null): GalleryPreparedTask {
+        val sources = GalleryTranslationWorkPolicy.normalizeSelection(uriStrings)
+        require(sources.isNotEmpty()) { "No images selected." }
+        val id = UUID.randomUUID().toString()
+        var touched = false
+        try {
+            return GalleryPrivateInputAccess.publication(inputs, dao::privateInputReferences) {
+                touched = true
+                val settings = settingsSnapshot ?: settingsRepository.get()
+                val selected = galleryTaskMatchingPreset(settings)
+                val preset = TranslationPresetCatalog.fromSettings("gallery_$id", selected?.name.orEmpty(), selected?.shortName.orEmpty(), settings)
+                val time = System.currentTimeMillis()
+                val images = sources.mapIndexed { index, source -> importImage(id, index, source, time) }
+                val failures = images.filter { it.status == GalleryItemStatus.FAILED }
+                val record = GalleryTranslationTaskEntity(id = id, createdAtMs = time, sourceLang = settings.sourceLang,
+                    targetLang = settings.targetLang, ocrEngine = settings.ocrEngine.name, translatorEngine = settings.translatorEngine.name,
+                    presetName = selected?.name.orEmpty(), settingsSnapshotJson = json.encodeToString(preset), totalCount = images.size,
+                    completedCount = failures.size, failedCount = failures.size, lastError = failures.firstOrNull()?.errorMessage.orEmpty())
+                currentCoroutineContext().ensureActive()
+                settingsRepository.rememberSnapshotCredentials(preset, settings)
+                dao.insertTaskWithItems(record, images)
+                GalleryPreparedTask(id, record.sourceLang, record.targetLang, settings.ocrEngine, settings.translatorEngine, images.size)
             }
-        } catch (error: Throwable) {
-            // Also covers cancellation on the IO -> caller handoff after Room commits.
-            // No worker is enqueued until this method has returned its prepared task.
-            if (enteredPublication) withContext(NonCancellable + Dispatchers.IO) {
-                GalleryPrivateInputAccess.rollback {
-                    val removed = runCatching { dao.deleteTask(taskId) }
-                        .onFailure { Timber.w(it, "Unable to roll back gallery task %s", taskId) }
-                        .isSuccess
-                    if (removed) {
-                        runCatching { settingsRepository.forgetSnapshotCredentials("gallery_$taskId") }
-                            .onFailure { Timber.w(it, "Unable to remove gallery snapshot %s", taskId) }
-                        runCatching {
-                            File(context.filesDir, "$TASK_FILES_DIR/$taskId").deleteRecursively()
-                        }.onFailure { Timber.w(it, "Unable to remove gallery import files %s", taskId) }
-                    }
+        } catch (problem: Throwable) {
+            // Publication may commit just as the dispatch back to the requester is canceled.
+            if (touched) withContext(NonCancellable) {
+                try { removeTask(id) } catch (cleanup: Exception) {
+                    problem.addSuppressed(cleanup)
+                    Timber.w(cleanup, "Failed to roll back gallery import %s", id)
                 }
             }
-            throw error
+            throw problem
         }
-    }
-
-    private suspend fun createTask(
-        taskId: String,
-        uriStrings: List<String>,
-        settingsSnapshot: Settings?,
-    ): GalleryPreparedTask = withContext(Dispatchers.IO) {
-        val selected = GalleryTranslationWorkPolicy.normalizeSelection(uriStrings)
-        require(selected.isNotEmpty()) { "No images selected." }
-
-        val now = System.currentTimeMillis()
-        val settings = settingsSnapshot ?: settingsRepository.get()
-        val activePreset = galleryTaskMatchingPreset(settings)
-        val snapshot = TranslationPresetCatalog.fromSettings(
-            id = "gallery_$taskId",
-            name = activePreset?.name.orEmpty(),
-            shortName = activePreset?.shortName.orEmpty(),
-            settings = settings,
-        )
-        val items = selected.mapIndexed { index, uriString ->
-            prepareItem(
-                taskId = taskId,
-                position = index,
-                uriString = uriString,
-                now = now,
-            )
-        }
-        val failedCount = items.count { it.status == GalleryItemStatus.FAILED }
-        val task = GalleryTranslationTaskEntity(
-            id = taskId,
-            createdAtMs = now,
-            sourceLang = settings.sourceLang,
-            targetLang = settings.targetLang,
-            ocrEngine = settings.ocrEngine.name,
-            translatorEngine = settings.translatorEngine.name,
-            presetName = activePreset?.name.orEmpty(),
-            settingsSnapshotJson = json.encodeToString(snapshot),
-            totalCount = items.size,
-            completedCount = failedCount,
-            failedCount = failedCount,
-            lastError = items.firstOrNull { it.status == GalleryItemStatus.FAILED }
-                ?.errorMessage
-                .orEmpty(),
-        )
-        currentCoroutineContext().ensureActive()
-        settingsRepository.rememberSnapshotCredentials(snapshot, settings)
-        dao.insertTaskWithItems(task, items)
-        GalleryPreparedTask(
-            id = taskId,
-            sourceLang = settings.sourceLang,
-            targetLang = settings.targetLang,
-            ocrEngine = settings.ocrEngine,
-            translatorEngine = settings.translatorEngine,
-            imageCount = items.size,
-        )
     }
 
     suspend fun settingsForTask(task: GalleryTranslationTaskEntity): Settings {
-        // Decode and validate the persisted route before resolving any credentials.
         val snapshot = decodeGalleryTaskSnapshot(task, json)
         return settingsRepository.settingsForSnapshot(snapshot).copy(
-            // Gallery work has no active foreground game. Global glossary entries remain
-            // available, while app-specific memory must not attach to whichever app happens
-            // to be visible when WorkManager starts.
-            sendAppNameToTranslator = false,
-            runtimeTranslationScopePackage = task.scopePackage,
+            sendAppNameToTranslator = false, runtimeTranslationScopePackage = task.scopePackage,
             runtimeTranslationScopeLabel = task.scopeLabel,
         )
     }
 
-    internal fun exportRenderModeForTask(task: GalleryTranslationTaskEntity): GalleryExportRenderMode =
-        runCatching {
-            val snapshot = json.decodeFromString<TranslationPreset>(task.settingsSnapshotJson)
-            galleryExportRenderMode(snapshot.renderMode, snapshot.overlayStyleMode)
-        }.getOrElse {
-            Timber.w(it, "Gallery task %s has an invalid export render snapshot", task.id)
-            GalleryExportRenderMode.FIXED_BLOCKS
-        }
-
-    suspend fun resetInterruptedItems(taskId: String) {
-        dao.resetInterruptedItems(taskId, System.currentTimeMillis())
+    internal fun exportRenderModeForTask(task: GalleryTranslationTaskEntity): GalleryExportRenderMode = try {
+        val preset = json.decodeFromString<TranslationPreset>(task.settingsSnapshotJson)
+        galleryExportRenderMode(preset.renderMode, preset.overlayStyleMode)
+    } catch (invalid: IllegalArgumentException) {
+        Timber.w(invalid, "Invalid gallery export settings for %s", task.id)
+        GalleryExportRenderMode.FIXED_BLOCKS
     }
 
-    suspend fun markTaskRunning(taskId: String): Boolean =
-        dao.markTaskRunning(taskId, GalleryTaskStatus.RUNNING, System.currentTimeMillis()) == 1
+    suspend fun resetInterruptedItems(taskId: String) = dao.resetInterruptedItems(taskId, System.currentTimeMillis())
+    suspend fun markTaskRunning(taskId: String) = dao.markTaskRunning(taskId, GalleryTaskStatus.RUNNING, System.currentTimeMillis()) > 0
+    suspend fun markTaskWaitingRetry(taskId: String, lastError: String) = dao.markTaskWaitingRetry(taskId, lastError)
+    suspend fun nextPendingItem(taskId: String) = dao.nextPendingItem(taskId)
 
-    suspend fun markTaskWaitingRetry(taskId: String, lastError: String) {
-        dao.markTaskWaitingRetry(taskId, lastError)
-    }
-
-    suspend fun nextPendingItem(taskId: String): GalleryTranslationItemEntity? =
-        dao.nextPendingItem(taskId)
-
-    suspend fun markItemRunning(
-        taskId: String,
-        item: GalleryTranslationItemEntity,
-    ): GalleryTranslationItemEntity? {
-        require(item.taskId == taskId)
+    suspend fun markItemRunning(taskId: String, item: GalleryTranslationItemEntity): GalleryTranslationItemEntity? {
+        require(taskId == item.taskId)
         return dao.claimItem(item, System.currentTimeMillis())
     }
 
-    suspend fun completeItem(
-        itemId: String,
-        expectedVersion: Long,
-        decoded: GalleryDecodedImage,
-        processedWidth: Int,
-        processedHeight: Int,
-        segments: List<GalleryTranslationSegment>,
-    ): GalleryTranslationItemEntity? {
+    suspend fun completeItem(itemId: String, expectedVersion: Long, decoded: GalleryDecodedImage,
+        processedWidth: Int, processedHeight: Int, segments: List<GalleryTranslationSegment>): GalleryTranslationItemEntity? {
         require(GallerySegmentRecovery.missingIndices(segments).isEmpty()) { "An incomplete image cannot be marked complete." }
-        return persistItemResult(itemId, expectedVersion, decoded, processedWidth, processedHeight, segments,
-            GalleryItemStatus.SUCCEEDED)
+        return storeResult(itemId, expectedVersion, decoded, processedWidth, processedHeight, segments, GalleryItemStatus.SUCCEEDED)
     }
 
-    /** Remains RUNNING so interruption recovery can reclaim the saved recognition/results. */
-    internal suspend fun checkpointIncompleteItem(
-        itemId: String,
-        expectedVersion: Long,
-        decoded: GalleryDecodedImage,
-        processedWidth: Int,
-        processedHeight: Int,
-        segments: List<GalleryTranslationSegment>,
-    ): GalleryTranslationItemEntity? = persistItemResult(itemId, expectedVersion, decoded,
-        processedWidth, processedHeight, segments, GalleryItemStatus.RUNNING)
+    internal suspend fun checkpointIncompleteItem(itemId: String, expectedVersion: Long, decoded: GalleryDecodedImage,
+        processedWidth: Int, processedHeight: Int, segments: List<GalleryTranslationSegment>) =
+        storeResult(itemId, expectedVersion, decoded, processedWidth, processedHeight, segments, GalleryItemStatus.RUNNING)
 
-    private suspend fun persistItemResult(
-        itemId: String,
-        expectedVersion: Long,
-        decoded: GalleryDecodedImage,
-        processedWidth: Int,
-        processedHeight: Int,
-        segments: List<GalleryTranslationSegment>,
-        status: GalleryItemStatus,
-    ): GalleryTranslationItemEntity? {
-        val changed = dao.completeItem(
-            itemId = itemId,
-            expectedVersion = expectedVersion,
-            originalWidth = decoded.originalWidth,
-            originalHeight = decoded.originalHeight,
-            processedWidth = processedWidth,
-            processedHeight = processedHeight,
-            sourceText = segments.joinToString("\n") { it.sourceText },
-            translatedText = segments.filter { it.translatedText.isNotBlank() }.joinToString("\n") { it.translatedText },
-            segmentsJson = json.encodeToString(segments),
-            now = System.currentTimeMillis(),
-            status = status,
-        )
-        return if (changed == 1) dao.getItem(itemId) else null
+    private suspend fun storeResult(id: String, revision: Long, image: GalleryDecodedImage, width: Int, height: Int,
+        segments: List<GalleryTranslationSegment>, state: GalleryItemStatus): GalleryTranslationItemEntity? {
+        val source = segments.joinToString("\n", transform = GalleryTranslationSegment::sourceText)
+        val result = segments.asSequence().map { it.translatedText }.filter(String::isNotBlank).joinToString("\n")
+        return dao.publishResult(id, revision, image.originalWidth, image.originalHeight, width, height, source, result,
+            json.encodeToString(segments), System.currentTimeMillis(), state)
     }
 
-    suspend fun markItemFailure(
-        itemId: String,
-        expectedVersion: Long,
-        retry: Boolean,
-        message: String,
-    ): Boolean = dao.markItemFailed(
-            itemId = itemId,
-            expectedVersion = expectedVersion,
-            status = if (retry) GalleryItemStatus.QUEUED else GalleryItemStatus.FAILED,
-            message = message,
-            now = System.currentTimeMillis(),
-        ) == 1
+    suspend fun markItemFailure(itemId: String, expectedVersion: Long, retry: Boolean, message: String): Boolean {
+        val state = if (retry) GalleryItemStatus.QUEUED else GalleryItemStatus.FAILED
+        return dao.markItemFailed(itemId, expectedVersion, state, message, System.currentTimeMillis()) > 0
+    }
 
-
-    suspend fun refreshProgress(taskId: String, lastError: String = ""): GalleryTaskProgress =
-        dao.refreshTaskProgress(taskId, lastError)
-
+    suspend fun refreshProgress(taskId: String, lastError: String = "") = dao.refreshTaskProgress(taskId, lastError)
     suspend fun finishTask(taskId: String, lastError: String = ""): GalleryTaskStatus {
-        if (dao.finishIfComplete(taskId, lastError, System.currentTimeMillis())) {
-            legacyResultRepair.repairTask(taskId)
-        }
+        val finished = dao.finishIfComplete(taskId, lastError, System.currentTimeMillis())
+        if (finished) repairs.repairTask(taskId)
         return dao.getTask(taskId)?.status ?: GalleryTaskStatus.CANCELED
     }
 
@@ -302,164 +178,96 @@ class GalleryTranslationRepository @Inject constructor(
         refreshProgress(taskId)
     }
 
-    suspend fun failedRetrySelection(taskId: String): GalleryRetrySelection? = dao.failedRetrySelection(taskId)
-
-    suspend fun resetSelectedFailures(taskId: String, selection: GalleryRetrySelection): Int =
+    suspend fun failedRetrySelection(taskId: String) = dao.failedRetrySelection(taskId)
+    suspend fun resetSelectedFailures(taskId: String, selection: GalleryRetrySelection) =
         dao.resetSelectedFailures(taskId, selection, System.currentTimeMillis())
+    suspend fun resetFailedTask(taskId: String) = dao.resetFailedTask(taskId, System.currentTimeMillis())
 
-    suspend fun resetFailedTask(taskId: String): Int =
-        dao.resetFailedTask(taskId, System.currentTimeMillis())
+    suspend fun deleteTask(taskId: String) = removeTask(taskId)
 
-    suspend fun deleteTask(taskId: String) = withContext(Dispatchers.IO) {
-        val items = dao.getItems(taskId)
-        dao.deleteTask(taskId)
-        // Once the durable task has gone, caller cancellation must not strand its private files.
+    private suspend fun removeTask(id: String) = GalleryPrivateInputAccess.rollback {
+        val legacyUris = dao.getItems(id).asSequence().filter { it.localPath.isBlank() }
+            .map { it.sourceUri }.filter(String::isNotBlank).toSet()
+        currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
+            dao.deleteTask(id)
             try {
-                settingsRepository.forgetSnapshotCredentials("gallery_$taskId")
+                settingsRepository.forgetSnapshotCredentials("gallery_$id")
             } finally {
                 try {
-                    items.filter { it.localPath.isBlank() }.map(GalleryTranslationItemEntity::sourceUri)
-                        .filter(String::isNotBlank)
-                        .distinct()
-                        .forEach { sourceUri ->
-                            if (dao.countSourceUriReferences(sourceUri) == 0) {
-                                runCatching {
-                                    context.contentResolver.releasePersistableUriPermission(
-                                        Uri.parse(sourceUri), Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                                    )
-                                }
-                            }
-                        }
+                    for (value in legacyUris) if (dao.countSourceUriReferences(value) == 0) release(Uri.parse(value))
                 } finally {
                     try {
-                        File(context.filesDir, "$TASK_FILES_DIR/$taskId").deleteRecursively()
+                        removeGalleryInputsForTask(inputs, id, dao.privateInputReferences())
                     } finally {
-                        translatedPreviewStore.deleteTask(taskId)
+                        translatedPreviewStore.deleteTask(id)
                     }
                 }
             }
         }
     }
 
-    private suspend fun prepareItem(
-        taskId: String,
-        position: Int,
-        uriString: String,
-        now: Long,
-    ): GalleryTranslationItemEntity {
-        val importContext = currentCoroutineContext()
-        importContext.ensureActive()
-        val uri = Uri.parse(uriString)
-        val itemId = UUID.randomUUID().toString()
-        val displayName = displayName(uri).ifBlank { "image_${position + 1}" }
-        val hadPersistedGrant = runCatching {
-            context.contentResolver.persistedUriPermissions.any { it.isReadPermission && it.uri == uri }
-        }.getOrDefault(false)
-        val persistable = hadPersistedGrant || persistReadPermission(uri)
-        // Only a grant acquired for this copy may be released. Existing/legacy grants are borrowed.
-        return try {
-            importContext.ensureActive()
-            var intendedLocalPath = ""
-            runCatching {
-                val targetDir = File(context.filesDir, "$TASK_FILES_DIR/$taskId/source").apply {
-                    check(mkdirs() || isDirectory)
-                }
-                val extension = displayName.substringAfterLast('.', "")
-                    .takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
-                    ?.let { ".$it" }
-                    .orEmpty()
-                val target = File(targetDir, "$itemId$extension")
-                intendedLocalPath = target.absolutePath
-                val copyBudget = galleryImageCopyBudget(persistable, targetDir.usableSpace)
-                try {
-                    context.contentResolver.openInputStream(uri).use { input ->
-                        requireNotNull(input) { "Cannot open selected image." }
-                        FileOutputStream(target).use { output ->
-                            copyGalleryImage(input, output, maxBytes = copyBudget, checkpoint = {
-                                importContext.ensureActive()
-                                if (targetDir.usableSpace <= GALLERY_COPY_STORAGE_RESERVE) {
-                                    throw java.io.IOException("Not enough free space to copy the selected image.")
-                                }
-                            })
-                            output.fd.sync()
-                        }
-                    }
-                    importContext.ensureActive()
-                } catch (error: Exception) {
-                    target.delete()
-                    throw error
-                }
-                GalleryTranslationItemEntity(
-                    id = itemId,
-                    taskId = taskId,
-                    position = position,
-                    sourceUri = uriString,
-                    localPath = target.absolutePath,
-                    displayName = displayName,
-                    updatedAtMs = now,
-                )
-            }.getOrElse { error ->
-                if (error is CancellationException) throw error
-                GalleryTranslationItemEntity(
-                    id = itemId,
-                    taskId = taskId,
-                    position = position,
-                    sourceUri = uriString,
-                    localPath = intendedLocalPath.ifBlank {
-                        File(context.filesDir, "$TASK_FILES_DIR/$taskId/source/$itemId.missing").absolutePath
-                    },
-                    displayName = displayName,
-                    status = GalleryItemStatus.FAILED,
-                    errorMessage = error.message ?: error.javaClass.simpleName,
-                    updatedAtMs = now,
-                )
-            }
-        } finally {
-            if (persistable && !hadPersistedGrant) {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }.onFailure { Timber.w("Unable to release an owned temporary gallery read grant") }
-                }
-            }
-        }
-    }
-
-    private fun persistReadPermission(uri: Uri): Boolean {
-        if (uri.scheme == ContentResolver.SCHEME_FILE) return false
-        return runCatching {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
+    private suspend fun importImage(task: String, position: Int, address: String, time: Long): GalleryTranslationItemEntity {
+        val operation = currentCoroutineContext()
+        operation.ensureActive()
+        val uri = Uri.parse(address)
+        val id = UUID.randomUUID().toString()
+        val label = fileName(uri).ifBlank { "image_${position + 1}" }
+        val directory = context.filesDir.resolve("gallery_translation").resolve(task).resolve("source")
+        val destination = directory.resolve(id + extension(label))
+        val base = GalleryTranslationItemEntity(id = id, taskId = task, position = position, sourceUri = address,
+            localPath = destination.absolutePath, displayName = label, updatedAtMs = time)
+        val borrowed = runCatching { resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission } }.getOrDefault(false)
+        val acquired = !borrowed && uri.scheme != ContentResolver.SCHEME_FILE && try {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             true
-        }.getOrElse {
-            Timber.i(it, "URI permission could not be persisted; applying the fallback copy budget")
+        } catch (failure: Exception) {
+            Timber.i("Gallery input uses temporary read access")
             false
         }
-    }
-
-    private fun displayName(uri: Uri): String {
-        if (uri.scheme == ContentResolver.SCHEME_FILE) {
-            return uri.lastPathSegment.orEmpty()
+        try {
+            operation.ensureActive()
+            check(directory.isDirectory || directory.mkdirs()) { "Cannot open the gallery input folder." }
+            val limit = galleryImageCopyBudget(borrowed || acquired, directory.usableSpace)
+            checkNotNull(resolver.openInputStream(uri)) { "Cannot open selected image." }.use { input ->
+                destination.outputStream().use { output ->
+                    copyGalleryImage(input, output, limit) {
+                        operation.ensureActive()
+                        if (directory.usableSpace <= GALLERY_COPY_STORAGE_RESERVE) throw IOException("Not enough free space to copy the selected image.")
+                    }
+                    output.fd.sync()
+                }
+            }
+            operation.ensureActive()
+            return base
+        } catch (canceled: CancellationException) {
+            destination.delete()
+            throw canceled
+        } catch (failure: Exception) {
+            destination.delete()
+            return base.copy(status = GalleryItemStatus.FAILED, errorMessage = failure.message ?: failure.javaClass.simpleName)
+        } finally {
+            if (acquired) release(uri)
         }
-        return runCatching {
-            context.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use ""
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) cursor.getString(index).orEmpty() else ""
-            }.orEmpty()
-        }.getOrDefault("")
     }
 
-    private companion object {
-        const val TASK_FILES_DIR = "gallery_translation"
+    private fun release(uri: Uri) {
+        try { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        catch (problem: RuntimeException) { Timber.i(problem, "Gallery read grant unavailable at release") }
+    }
+
+    private fun fileName(uri: Uri): String {
+        if (uri.scheme == ContentResolver.SCHEME_FILE) return uri.lastPathSegment.orEmpty()
+        return try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { rows ->
+                val name = rows.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (name >= 0 && rows.moveToFirst()) rows.getString(name) else null
+            }.orEmpty()
+        } catch (error: RuntimeException) { "" }
+    }
+
+    private fun extension(label: String): String {
+        val value = label.substringAfterLast('.', "")
+        return if (value.length in 1..8 && value.all { it in '0'..'9' || it in 'A'..'Z' || it in 'a'..'z' }) ".$value" else ""
     }
 }

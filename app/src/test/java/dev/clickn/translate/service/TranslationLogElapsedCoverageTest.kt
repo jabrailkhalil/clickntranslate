@@ -16,7 +16,7 @@ class TranslationLogElapsedCoverageTest {
         )
 
         val cases = listOf(
-            Case("src/main/java/dev/clickn/translate/service/CaptureService.kt", expectedPairCalls = 6),
+            Case("src/main/java/dev/clickn/translate/service/CaptureService.kt", expectedPairCalls = 5),
             Case("src/main/java/dev/clickn/translate/translate/ProcessTextTranslateActivity.kt", expectedPairCalls = 1),
         )
 

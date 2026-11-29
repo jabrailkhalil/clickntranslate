@@ -13,294 +13,223 @@ import android.os.HandlerThread
 import android.os.Looper
 import dev.clickn.translate.util.VerticalDiagnosticLog
 import dev.clickn.translate.util.physicalDisplaySize
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
-import java.nio.ByteBuffer
 import timber.log.Timber
 
-/** MediaProjection + VirtualDisplay + ImageReader screenshot implementation. */
 class MediaProjectionScreenshotter(
     private val context: Context,
     private val projection: MediaProjection,
     private val onCaptureSizeChanged: (Int, Int) -> Unit = { _, _ -> },
     onProjectionStopped: () -> Unit = {},
 ) : Screenshotter {
+    private data class Output(val reader: ImageReader, val display: VirtualDisplay)
 
     private val density = context.resources.configuration.densityDpi
-    private val handlerThread = HandlerThread("MediaProjection-Capture").apply { start() }
-    private val handler = Handler(handlerThread.looper)
-    private val captureDispatcher = handler.asCoroutineDispatcher("MediaProjection-Capture")
-    private val captureMutex = Mutex()
-    private val startupLock = Any()
-    // Accessed only on the capture handler; this is the withContext child, not its caller.
-    private var activeCapture: Job? = null
-
-    @Volatile private var width = 0
-    @Volatile private var height = 0
-
-    @Volatile private var imageReader: ImageReader? = null
-    @Volatile private var virtualDisplay: VirtualDisplay? = null
-    private val lifetime = MediaProjectionLifetime(::releaseResources, onProjectionStopped)
-
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            Timber.i("MediaProjection stopped by system / user")
-            lifetime.systemStopped()
-        }
+    private val worker = HandlerThread("MediaProjection-Capture").apply { start() }
+    private val handler = Handler(worker.looper)
+    private val dispatcher = handler.asCoroutineDispatcher()
+    private val captureTurn = Mutex()
+    private val startup = Any()
+    @Volatile private var output: Output? = null
+    private var frameWait: Job? = null // Main thread never touches the outstanding image/reader.
+    private val lifetime = MediaProjectionLifetime(::dispose, onProjectionStopped)
+    private val callback = object : MediaProjection.Callback() {
+        override fun onStop() = lifetime.systemStopped()
 
         override fun onCapturedContentResize(width: Int, height: Int) {
             if (lifetime.isReleased) return
-            // Report the source geometry even when the output surface already has this size.
-            // The owner deduplicates the initial callback and repeated notifications.
             onCaptureSizeChanged(width, height)
-            VerticalDiagnosticLog.i(
-                "mediaProjection callback resize target=${width}x$height " +
-                    "current=${this@MediaProjectionScreenshotter.width}x${this@MediaProjectionScreenshotter.height}"
-            )
             resizeProjection(width, height, "capturedContentResize")
         }
     }
 
-    /** The caller owns this instance before any platform setup can fail. */
-    internal fun start() = synchronized(startupLock) {
-        check(!lifetime.isReleased && imageReader == null) { "Projection cannot be started again" }
-        // Keep MediaProjection and overlay windows in the same full-display coordinate space.
-        val physicalSize = physicalDisplaySize(context)
-        width = physicalSize.width
-        height = physicalSize.height
+    override val isReady: Boolean get() = output != null && !lifetime.isReleased
 
-        projection.registerCallback(projectionCallback, handler)
-
-        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        imageReader = reader
-        virtualDisplay = checkNotNull(projection.createVirtualDisplay(
-            "Click'n'Translate截屏",
-            width,
-            height,
-            density,
-            MediaProjectionCaptureConfig.virtualDisplayFlags,
-            reader.surface,
-            null,
-            handler,
-        )) { "MediaProjection did not create a virtual display" }
-        Timber.i(
-            "MediaProjection ready: ${width}x$height @ $density dpi " +
-                "flags=${MediaProjectionCaptureConfig.virtualDisplayFlags}"
-        )
-        VerticalDiagnosticLog.i(
-            "mediaProjection ready configured=${width}x$height densityDpi=$density " +
-                "flags=${MediaProjectionCaptureConfig.virtualDisplayFlags}"
-        )
+    internal fun start() = synchronized(startup) {
+        check(!lifetime.isReleased && output == null) { "Capture projection is already started or closed" }
+        val size = physicalDisplaySize(context)
+        var reader: ImageReader? = null
+        try {
+            projection.registerCallback(callback, handler)
+            val created = newReader(size.width, size.height)
+            reader = created
+            val display = checkNotNull(projection.createVirtualDisplay("Click'n'Translate", created.width, created.height,
+                density, MediaProjectionCaptureConfig.virtualDisplayFlags, created.surface, null, handler))
+            output = Output(created, display)
+            reader = null
+            VerticalDiagnosticLog.i("mediaProjection initialized " + diagnosticSummary())
+        } catch (failure: Throwable) {
+            reader?.let(::closeReader)
+            lifetime.release()
+            throw failure
+        }
     }
 
-    override val isReady: Boolean
-        get() = !lifetime.isReleased && virtualDisplay != null
-
-    internal fun diagnosticSummary(): String =
-        "configured=${width}x$height densityDpi=$density ready=$isReady"
+    internal fun diagnosticSummary(): String {
+        val current = output?.reader
+        return "configured=${current?.width ?: 0}x${current?.height ?: 0} densityDpi=$density ready=$isReady"
+    }
 
     internal fun resizeProjection(targetWidth: Int, targetHeight: Int, reason: String) {
-        if (lifetime.isReleased) return
-        VerticalDiagnosticLog.i(
-            "mediaProjection resize requested reason=$reason current=${width}x$height " +
-                "target=${targetWidth}x$targetHeight"
-        )
-        handler.post { resizeProjectionOnHandler(targetWidth, targetHeight, reason) }
+        if (!lifetime.isReleased) handler.post { resizeProjectionOnHandler(targetWidth, targetHeight, reason) }
     }
 
     private fun resizeProjectionOnHandler(targetWidth: Int, targetHeight: Int, reason: String) {
-        if (lifetime.isReleased || !shouldResizeProjection(width, height, targetWidth, targetHeight)) return
-        val display = virtualDisplay ?: return
-        val oldReader = imageReader
-        val newReader = runCatching {
-            ImageReader.newInstance(targetWidth, targetHeight, PixelFormat.RGBA_8888, 2)
-        }.onFailure {
-            VerticalDiagnosticLog.w(it, "mediaProjection resize reader create failed reason=$reason")
-        }.getOrNull() ?: return
-
-        val resized = runCatching {
-            display.setSurface(null)
-            display.resize(targetWidth, targetHeight, density)
-            display.setSurface(newReader.surface)
-        }.onFailure {
-            // Attaching the new reader can fail after the display already accepted its new size.
-            val restored = runCatching {
-                display.resize(width, height, density)
-                display.setSurface(oldReader?.surface)
+        val before = output ?: return
+        val reader = before.reader
+        if (lifetime.isReleased || !shouldResizeProjection(reader.width, reader.height, targetWidth, targetHeight)) return
+        try {
+            // A projection consent token is good for one VirtualDisplay. Rebind its surface
+            // under the same worker that owns capture and teardown, even after rotating twice.
+            val resized = rebindProjectionReader(reader, newReader(targetWidth, targetHeight),
+                attach = { candidate ->
+                    before.display.surface = null
+                    before.display.resize(candidate.width, candidate.height, density)
+                    before.display.surface = candidate.surface
+                },
+                dispose = ::closeReader, onLostSurface = lifetime::systemStopped) { active ->
+                output = Output(active, before.display)
+                frameWait?.cancel(CancellationException("Output changed"))
             }
-            if (restored.isFailure) lifetime.systemStopped()
-            VerticalDiagnosticLog.w(
-                it,
-                "mediaProjection resize failed reason=$reason current=${width}x$height " +
-                    "target=${targetWidth}x$targetHeight"
-            )
-        }.isSuccess
-        if (!resized) {
-            newReader.close()
-            return
+            VerticalDiagnosticLog.i("mediaProjection resize reason=$reason replaced=$resized " + diagnosticSummary())
+        } catch (error: Exception) {
+            Timber.w(error, "Could not allocate projection reader (%s)", reason)
         }
-
-        imageReader = newReader
-        width = targetWidth
-        height = targetHeight
-        activeCapture?.cancel(CancellationException("MediaProjection reader resized"))
-        runCatching { oldReader?.setOnImageAvailableListener(null, null) }
-        runCatching { oldReader?.close() }
-        VerticalDiagnosticLog.i(
-            "mediaProjection resized reason=$reason configured=${width}x$height densityDpi=$density"
-        )
     }
 
-    override suspend fun capture(): Bitmap? = captureFrame(minTimestampNanos = null)
+    override suspend fun capture(): Bitmap? = readFrame(null)
+    override suspend fun captureAfter(minTimestampNanos: Long): Bitmap? = readFrame(minTimestampNanos)
 
-    /**
-     * SurfaceFlinger's VirtualDisplay/Surface queues use CLOCK_MONOTONIC, as does
-     * Android's System.nanoTime. ImageReader preserves that producer timestamp.
-     * This comparison is specific to this producer, not to arbitrary Image sources.
-     */
-    override suspend fun captureAfter(minTimestampNanos: Long): Bitmap? =
-        captureFrame(minTimestampNanos)
-
-    private suspend fun captureFrame(minTimestampNanos: Long?): Bitmap? = captureMutex.withLock {
-        var ownedBitmap: Bitmap? = null
-        var capturedReader: ImageReader? = null
+    private suspend fun readFrame(after: Long?): Bitmap? = captureTurn.withLock {
+        var owned: Bitmap? = null
+        var requested: Output? = null
         try {
-            val bitmap = withContext(captureDispatcher) {
-                if (!isReady) return@withContext null
-                val reader = imageReader ?: return@withContext null
-                capturedReader = reader
-                val captureJob = currentCoroutineContext().job
-                activeCapture = captureJob
-                try {
-                    val image = awaitNextImage(reader, minTimestampNanos) ?: return@withContext null
+            withContext(dispatcher) {
+                coroutineScope {
+                    val slot = output ?: return@coroutineScope
+                    if (!isReady) return@coroutineScope
+                    requested = slot
+                    frameWait = currentCoroutineContext().job
                     try {
-                        currentCoroutineContext().ensureActive()
-                        if (!isReady || imageReader !== reader) return@withContext null
-                        // Copy on the same HandlerThread that retires readers. A
-                        // resize/release cannot invalidate the planes during copying.
-                        imageToBitmap(image).also { ownedBitmap = it }
+                        val image = awaitImage(slot, after) ?: return@coroutineScope
+                        image.use {
+                            currentCoroutineContext().ensureActive()
+                            if (isReady && output === slot) owned = copyRgba(image)
+                        }
                     } finally {
-                        image.close()
+                        frameWait = null
                     }
-                } finally {
-                    if (activeCapture === captureJob) activeCapture = null
                 }
             }
             currentCoroutineContext().ensureActive()
-            if (!isReady || imageReader !== capturedReader) return@withLock null
-            ownedBitmap = null // Ownership passes to the caller only after dispatch.
-            bitmap
-        } catch (cancelled: CancellationException) {
-            currentCoroutineContext().ensureActive() // Preserve caller cancellation.
-            if (lifetime.isReleased || imageReader !== capturedReader) return@withLock null
-            throw cancelled
+            if (isReady && output === requested) owned.also { owned = null } else null
+        } catch (stopped: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (isReady && requested === output) throw stopped
+            null
         } finally {
-            // withContext may cancel after creating the Bitmap, before returning it.
-            ownedBitmap?.recycle()
+            // The return dispatch can be cancelled after the pixel copy completed.
+            owned?.recycle()
         }
     }
 
-    private suspend fun awaitNextImage(reader: ImageReader, minTimestampNanos: Long?): Image? {
-        val image = awaitLatestFrame(
-            source = object : LatestFrameSource<Image> {
-                override fun acquireLatest(): Image? = acquireLatestImageOrNull(reader)
+    private suspend fun awaitImage(slot: Output, after: Long?): Image? {
+        val reader = slot.reader
+        val source = object : LatestFrameSource<Image> {
+            override fun acquireLatest(): Image? = try {
+                reader.acquireLatestImage()
+            } catch (retired: IllegalStateException) {
+                Timber.d(retired, "Projection reader retired")
+                null
+            }
 
-                override fun setOnFrameAvailableListener(listener: (() -> Unit)?) {
-                    val callback = listener
-                    val imageListener = callback?.let {
-                        ImageReader.OnImageAvailableListener { callback() }
-                    }
-                    // Cancellation may detach from another thread after a resize
-                    // has already closed this particular reader.
-                    runCatching {
-                        if (callback == null || (!lifetime.isReleased && imageReader === reader)) {
-                            reader.setOnImageAvailableListener(imageListener, handler)
-                        }
-                    }.onFailure { Timber.d(it, "MediaProjection reader listener retired") }
+            override fun setOnFrameAvailableListener(listener: (() -> Unit)?) {
+                val target = listener?.let { onFrame -> ImageReader.OnImageAvailableListener { onFrame() } }
+                if (target != null && (!isReady || output !== slot)) return
+                try {
+                    reader.setOnImageAvailableListener(target, handler)
+                } catch (retired: IllegalStateException) {
+                    Timber.d(retired, "Detached from a retired projection reader")
                 }
-            },
-            timeoutMs = NEXT_FRAME_TIMEOUT_MS,
-            closeUndelivered = { it.close() },
-            acceptFrame = {
-                !lifetime.isReleased && imageReader === reader &&
-                    (minTimestampNanos == null || it.timestamp > minTimestampNanos)
-            },
-            finalDrainOnTimeout = minTimestampNanos == null,
-        )
-        if (image == null) {
-            Timber.w("Timed out waiting for next MediaProjection frame")
+            }
         }
-        return image
+        return awaitLatestFrame(source, timeoutMs = 2000L, closeUndelivered = Image::close,
+            acceptFrame = { isReady && output === slot && (after == null || it.timestamp > after) },
+            finalDrainOnTimeout = after == null)
     }
 
-    private fun acquireLatestImageOrNull(reader: ImageReader): Image? =
-        runCatching { reader.acquireLatestImage() }
-            .onFailure { Timber.w(it, "Failed to acquire latest MediaProjection frame") }
-            .getOrNull()
-
-    private fun imageToBitmap(image: Image): Bitmap {
-        val plane = image.planes[0]
-        val pixels = mediaProjectionRgbaPixels(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
-        val frame = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+    private fun copyRgba(image: Image): Bitmap {
+        val plane = image.planes.first()
+        val data = mediaProjectionRgbaPixels(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
+        val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
         try {
-            frame.copyPixelsFromBuffer(pixels)
+            bitmap.copyPixelsFromBuffer(data)
+            return bitmap
         } catch (failure: Throwable) {
-            frame.recycle()
+            bitmap.recycle()
             throw failure
         }
-        VerticalDiagnosticLog.i("mediaProjection frame image=${image.width}x${image.height} configured=${width}x$height " +
-            "pixelStride=${plane.pixelStride} rowStride=${plane.rowStride}")
-        return frame
+    }
+
+    private fun newReader(width: Int, height: Int) = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+
+    private fun closeReader(reader: ImageReader) {
+        runCatching { reader.setOnImageAvailableListener(null, null) }
+        runCatching { reader.close() }.onFailure { Timber.w(it, "Projection reader close failed") }
     }
 
     override fun release() = lifetime.release()
 
-    private fun releaseResources() {
-        // Never close a reader while a capture on its worker is copying planes.
-        if (Looper.myLooper() == handler.looper) {
-            releaseResourcesOnHandler()
-        } else if (!handler.post(::releaseResourcesOnHandler)) {
-            // A stopped worker cannot still own an image copy.
-            releaseResourcesOnHandler()
-        }
+    private fun dispose() {
+        if (Looper.myLooper() == handler.looper || !handler.post(::releaseOnWorker)) releaseOnWorker()
     }
 
-    private fun releaseResourcesOnHandler() = synchronized(startupLock) {
-        // Cancel before quitting: Handler.quitSafely removes future timeout tasks.
-        // Leaving a frame wait alive here could otherwise strand its continuation.
-        activeCapture?.cancel(CancellationException("MediaProjection released"))
-        try {
-            virtualDisplay?.release()
-        } catch (t: Throwable) {
-            Timber.w(t, "VirtualDisplay release failed")
+    private fun releaseOnWorker() = synchronized(startup) {
+        val previous = output
+        output = null
+        frameWait?.cancel(CancellationException("Projection stopped"))
+        if (previous != null) {
+            runCatching { previous.display.release() }.onFailure { Timber.w(it, "Projection display release failed") }
+            closeReader(previous.reader)
         }
-        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
-        try {
-            imageReader?.close()
-        } catch (t: Throwable) {
-            Timber.w(t, "ImageReader close failed")
-        }
-        runCatching { projection.unregisterCallback(projectionCallback) }
-            .onFailure { Timber.w(it, "MediaProjection callback removal failed") }
-        runCatching { projection.stop() }
-            .onFailure { Timber.w(it, "MediaProjection stop failed") }
-        handlerThread.quitSafely()
-        virtualDisplay = null
-        imageReader = null
-        Timber.i("MediaProjectionScreenshotter released")
+        runCatching { projection.unregisterCallback(callback) }
+        runCatching { projection.stop() }.onFailure { Timber.w(it, "Projection stop failed") }
+        worker.quitSafely()
+        Unit
     }
+}
 
-    private companion object {
-        const val NEXT_FRAME_TIMEOUT_MS = 2_000L
+/** The active reader owns its platform surface until the replacement attaches successfully. */
+internal inline fun <R> rebindProjectionReader(
+    current: R, candidate: R, attach: (R) -> Unit, dispose: (R) -> Unit,
+    onLostSurface: () -> Unit, publish: (R) -> Unit,
+): Boolean {
+    try {
+        attach(candidate)
+    } catch (rejected: Exception) {
+        try {
+            attach(current)
+        } catch (cannotRestore: Exception) {
+            onLostSurface()
+        } finally {
+            dispose(candidate)
+        }
+        return false
     }
+    publish(candidate)
+    dispose(current)
+    return true
 }
 
 /** Resource ownership only; the platform callback stays in the real screenshotter above. */

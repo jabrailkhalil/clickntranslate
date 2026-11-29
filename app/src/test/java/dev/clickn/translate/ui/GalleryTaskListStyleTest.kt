@@ -16,7 +16,10 @@ class GalleryTaskListStyleTest {
         val start = source.indexOf("private fun GalleryTaskCard(")
         val end = source.indexOf("private fun GalleryTaskSummary(", start)
         assertTrue("task list card block exists", start >= 0 && end > start)
-        val taskCard = source.substring(start, end)
+        val shell = source.substringAfter("private fun GalleryOutline(").substringBefore("private fun GalleryTaskCard(")
+        val route = source.substring(start, end)
+        assertTrue("task row uses the shared clickable surface", route.contains("GalleryOutline(onOpen)"))
+        val taskCard = shell + route
 
         data class Case(
             val name: String,
@@ -68,7 +71,11 @@ class GalleryTaskListStyleTest {
         val start = source.indexOf("private fun GalleryTaskSummary(")
         val end = source.indexOf("private fun GalleryTaskProgressSummary(", start)
         assertTrue("task result summary block exists", start >= 0 && end > start)
-        val summary = source.substring(start, end)
+        val sourceOfSummary = source.substring(start, end)
+        assertTrue(sourceOfSummary.contains("GalleryOutline {") && sourceOfSummary.contains("GalleryTaskHeading(task, showTime = true)"))
+        val shell = source.substringAfter("private fun GalleryOutline(").substringBefore("private fun GalleryTaskCard(")
+        val title = source.substringAfter("private fun GalleryTaskHeading(").substringBefore("private fun GalleryTaskSettingsSummary(")
+        val summary = shell + title + sourceOfSummary
 
         data class Case(
             val name: String,
@@ -119,7 +126,7 @@ class GalleryTaskListStyleTest {
             ),
             Case(
                 "summary title aligns with the top status line",
-                "verticalAlignment = Alignment.Top",
+                "verticalAlignment = if (showTime) Alignment.Top",
                 true,
             ),
             Case(
@@ -181,7 +188,8 @@ class GalleryTaskListStyleTest {
             source.indexOf("fun GalleryTranslationTaskDetailScreen("),
             source.indexOf("private fun GalleryTaskCard("),
         )
-        val resultItem = source.substring(
+        val outline = source.substringAfter("private fun GalleryOutline(").substringBefore("private fun GalleryTaskCard(")
+        val resultItem = outline + source.substring(
             source.indexOf("fun GalleryResultItem("),
             source.indexOf("private fun GalleryResultTextSection("),
         )
@@ -221,6 +229,7 @@ class GalleryTaskListStyleTest {
                     detail.indexOf("stickyHeader(key = \"gallery-result-tabs\")") <
                     detail.indexOf("items(filteredItems"),
             ),
+            Case("result uses gallery outline", resultItem.contains("GalleryOutline {")),
             Case(
                 "result item uses the white theme surface",
                 resultItem.contains(

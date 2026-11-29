@@ -12,6 +12,7 @@ class TranslationBlockCopyOverlayUiAuditTest {
         val overlaySource = sourceFile(
             "src/main/java/dev/clickn/translate/overlay/TranslationBlockCopyOverlay.kt",
         ).readText()
+        val surface = sourceFile("src/main/java/dev/clickn/translate/overlay/ResultPanelSurface.kt").readText()
         val cardSource = sourceFile(
             "src/main/java/dev/clickn/translate/overlay/TranslationCardOverlay.kt",
         ).readText()
@@ -38,9 +39,9 @@ class TranslationBlockCopyOverlayUiAuditTest {
             Case("translation selection uses target language", serviceSource, "role = \"block_translation_selection\""),
             Case("source title speaker reads the full source", overlaySource, "speechText = sourceText"),
             Case("translation title speaker reads the full translation", overlaySource, "speechText = translation"),
-            Case("title speakers use the compact shared metrics", overlaySource, "translationCardSpeechButtonMetrics(density)"),
-            Case("title speakers use the verified Material icon", overlaySource, "R.drawable.ic_volume_up"),
-            Case("title speakers bind live playback state", overlaySource, "bindTtsPlaybackState(action"),
+            Case("title speakers use the compact shared metrics", surface, "translationCardSpeechButtonMetrics(density)"),
+            Case("title speakers use the verified Material icon", surface, "R.drawable.ic_volume_up"),
+            Case("title speakers bind live playback state", surface, "bindTtsPlaybackState(action"),
         ).forEach { case ->
             assertTrue(case.name, case.source.contains(case.marker))
         }
@@ -56,7 +57,7 @@ class TranslationBlockCopyOverlayUiAuditTest {
         assertTrue(
             "copy actions remain below the scrolling text",
             overlaySource.indexOf("panel.addView(actionRow)") >
-                overlaySource.indexOf("panel.addView(\n            scrollView"),
+                overlaySource.indexOf("surface.body(body)"),
         )
         assertFalse(
             "word-selection result card must not own block-copy rendering",

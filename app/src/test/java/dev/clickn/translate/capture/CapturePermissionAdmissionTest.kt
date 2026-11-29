@@ -101,4 +101,15 @@ class CapturePermissionAdmissionTest {
         host.finish()
         assertFalse(host.consumeProjectionResult())
     }
+    @Test fun restartKeepsOnlyAnUndeliveredSetupAndNeverReplaysAProjection() {
+        val completed = CapturePendingPermission.FINISHED
+        assertEquals(CaptureStartStage.SETUP, restoredCaptureStage(completed, setupPending = true))
+        assertEquals(CaptureStartStage.FINISHED, restoredCaptureStage(completed, setupPending = false))
+        assertEquals(CaptureStartStage.PROJECTION,
+            restoredCaptureStage(CapturePendingPermission.PROJECTION, setupPending = true))
+        val restored = CapturePermissionAdmission(CapturePermissionSnapshot(CapturePendingPermission.PROJECTION))
+        assertFalse(restored.beginProjection())
+        assertTrue(restored.consumeProjectionResult())
+        assertFalse(restored.consumeProjectionResult())
+    }
 }

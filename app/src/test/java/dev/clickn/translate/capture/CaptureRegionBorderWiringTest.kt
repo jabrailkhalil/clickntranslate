@@ -113,7 +113,7 @@ class CaptureRegionBorderWiringTest {
     fun overlaySmoke_isTouchThroughWhenLockedAndRestrictsAdjustmentTouchesToHandles() {
         val overlay = sourceFile("src/main/java/dev/clickn/translate/overlay/CaptureRegionBorderOverlay.kt").readText()
         val picker = sourceFile("src/main/java/dev/clickn/translate/overlay/RegionPickerOverlay.kt").readText()
-        val dragFrame = slice(overlay, "private fun updateDraggedRegion", "private fun resize")
+        val dragFrame = slice(overlay, "private fun preview(frame:", "private fun onTouch(")
 
         data class Case(val name: String, val marker: String)
         listOf(
@@ -122,16 +122,13 @@ class CaptureRegionBorderWiringTest {
             Case("touch through", "WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE"),
             Case("adjustment does not make the whole screen modal", "WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL"),
             Case("only small handles receive touches", "five small overlay windows"),
-            Case("center handle moves", "CaptureRegionDragKind.MOVE -> movedCaptureRegion"),
-            Case("corner handles resize", "CaptureRegionDragKind.BOTTOM_RIGHT -> resize"),
-            Case("four direction icon", "drawFourDirectionArrow"),
             Case("Android maximum pass-through opacity", "const val MAX_TOUCH_THROUGH_ALPHA: Float = 0.8f"),
             Case("solid style", "CaptureRegionBorderStyle.SOLID -> null"),
             Case("dashed style", "CaptureRegionBorderStyle.DASHED -> DashPathEffect"),
             Case("dotted style", "CaptureRegionBorderStyle.DOTTED -> DashPathEffect"),
         ).forEach { case -> assertTrue(case.name, overlay.contains(case.marker)) }
 
-        assertTrue("drag preview redraws the single border view", dragFrame.contains("updateAdjustmentPreview"))
+        assertTrue("drag preview redraws the single border view", dragFrame.contains("borderView?.update(frame)"))
         assertFalse("drag frame must not relayout handle windows", dragFrame.contains("updateViewLayout"))
         assertTrue("drag redraw is coalesced to display frames", overlay.contains("postInvalidateOnAnimation()"))
         assertTrue("handle windows sync only after adjustment", overlay.contains("syncHandlePositions(adjusted)"))

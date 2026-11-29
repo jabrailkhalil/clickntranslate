@@ -10,14 +10,14 @@ class PaddleRecognitionCropWiringTest {
         val path = "src/main/java/dev/clickn/translate/ocr/PaddleOcrEngine.kt"
         val source = listOf(File(path), File("app/$path")).first { it.isFile }.readText()
         val body = source.substringAfter("private fun refineKoreanRecognitionCrops(").substringBefore("private fun prepareRecognitionCrop(")
-        assertTrue(body.contains("loadedVersion != PaddleModelVersion.V5_KOREAN"))
+        assertTrue(source.contains("if (model.version == PaddleModelVersion.V5_KOREAN)"))
         assertTrue(body.contains("PaddleRecognitionCropPolicy.shouldRefine(original.score)"))
         assertTrue(body.contains("val support = quad.support ?: continue"))
         assertTrue(body.contains("PaddleRecognitionCropPolicy.Budget()"))
-        assertTrue(body.contains("if (accepted) results[item.boxIndex] = candidate"))
+        assertTrue(body.contains("results[row.boxIndex] = candidate"))
         assertTrue(body.contains("candidate.text.isNotBlank()"))
         assertTrue(body.contains("catch (cancelled: kotlinx.coroutines.CancellationException)"))
-        assertTrue(body.contains("candidateCrop?.let"))
+        assertTrue(body.contains("withOcrDerivative(crop,"))
         listOf("detectQuads(", "sorted[", "sourceBoxes =", "boundingBox =", "shapeAwareSessionStore")
             .forEach { assertFalse(it, body.contains(it)) }
         assertEquals(1, "refineKoreanRecognitionCrops(prepared,".toRegex(RegexOption.LITERAL).findAll(source).count())

@@ -9,6 +9,28 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LoopRoiSamplingIntegrationTest {
+    @Test fun androidFullImageCropKeepsItsOriginalUsableAfterRecognitionAndCancellation() {
+        val writable = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        writable.eraseColor(android.graphics.Color.MAGENTA)
+        val input = requireNotNull(writable.copy(Bitmap.Config.ARGB_8888, false))
+        writable.recycle()
+        try {
+            for (cancelled in listOf(false, true)) {
+                try {
+                    dev.clickn.translate.service.useCaptureDerivative(input,
+                        { Bitmap.createBitmap(it, 0, 0, it.width, it.height) }, Bitmap::recycle) { area ->
+                        assertEquals(android.graphics.Color.MAGENTA, area.getPixel(1, 1))
+                        if (cancelled) throw kotlinx.coroutines.CancellationException("ROI cancelled")
+                    }
+                } catch (failure: kotlinx.coroutines.CancellationException) {
+                    assertTrue(cancelled)
+                }
+                assertFalse(input.isRecycled)
+                assertEquals(android.graphics.Color.MAGENTA, input.getPixel(1, 1))
+            }
+        } finally { input.recycle() }
+    }
+
     @Test fun combinedCropAndScaleSamplesTheSelectedRegionAndKeepsTheCallerBitmap() {
         val input = Bitmap.createBitmap(187, 93, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(input.width * input.height) { index ->

@@ -1,536 +1,237 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import dev.clickn.translate.R
-import dev.clickn.translate.capture.CaptureRegion
-import dev.clickn.translate.capture.CaptureRegionBorderStyle
-import dev.clickn.translate.capture.CaptureRegionResizeCorner
-import dev.clickn.translate.capture.captureRegionBorderRect
-import dev.clickn.translate.capture.movedCaptureRegion
-import dev.clickn.translate.capture.normalizedCaptureRegionBorderWidthDp
-import dev.clickn.translate.capture.resizedCaptureRegion
-import dev.clickn.translate.capture.shouldShowCaptureRegionBorder
-import dev.clickn.translate.capture.shouldHideCaptureRegionBorder
+import dev.clickn.translate.capture.*
 import dev.clickn.translate.data.Settings
+import dev.clickn.translate.util.physicalDisplaySize
+import timber.log.Timber
 import kotlin.math.roundToInt
 
-private enum class CaptureRegionDragKind {
-    TOP_LEFT,
-    TOP_RIGHT,
-    BOTTOM_LEFT,
-    BOTTOM_RIGHT,
-    // Added last so the central handle remains reachable when a very small region overlaps handles.
-    MOVE,
+internal enum class BorderControl(val corner: CaptureRegionResizeCorner?) {
+    NW(CaptureRegionResizeCorner.TOP_LEFT), NE(CaptureRegionResizeCorner.TOP_RIGHT),
+    SW(CaptureRegionResizeCorner.BOTTOM_LEFT), SE(CaptureRegionResizeCorner.BOTTOM_RIGHT), CENTER(null);
+
+    fun center(r: CaptureRegion): Pair<Int, Int> {
+        val x = when (this) { NW, SW -> r.left; NE, SE -> r.right; CENTER -> r.left + r.width / 2 }
+        val y = when (this) { NW, NE -> r.top; SW, SE -> r.bottom; CENTER -> r.top + r.height / 2 }
+        return x to y
+    }
+
+    fun adjust(r: CaptureRegion, dx: Int, dy: Int, w: Int, h: Int, minimum: Int): CaptureRegion? =
+        if (corner == null) movedCaptureRegion(r, dx, dy, w, h) else resizedCaptureRegion(r, corner, dx, dy, w, h, minimum)
 }
 
-/**
- * Outlines the active screenshot region. The border remains fully touch-through. When adjustment is
- * enabled, five small overlay windows provide one move handle and four resize handles without
- * turning the entire screen or capture region into a touch-blocking window.
- */
-internal class CaptureRegionBorderOverlay(
-    private val context: Context,
-    private val onRegionAdjusted: (CaptureRegion, Int, Int) -> Unit = { _, _, _ -> },
-) {
+private const val MAX_TOUCH_THROUGH_ALPHA: Float = 0.8f
 
+internal class CaptureRegionBorderOverlay(private val context: Context,
+    private val onRegionAdjusted: (CaptureRegion, Int, Int) -> Unit = { _, _, _ -> }) {
     private val density = context.resources.displayMetrics.density
-    private val overlayType: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    } else {
-        @Suppress("DEPRECATION")
-        WindowManager.LayoutParams.TYPE_PHONE
+    @Suppress("DEPRECATION")
+    private val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+    private val windows by lazy {
+        val base = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (Build.VERSION.SDK_INT < 31) base else runCatching {
+            val displays = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val display = displays.getDisplay(Display.DEFAULT_DISPLAY)
+            if (display == null) base else context.createWindowContext(display, type, null).getSystemService(WindowManager::class.java) ?: base
+        }.getOrElse { base }
     }
+    private val visibility = sourceCaptureViewVisibility()
+    private var borderView: RegionDrawing? = null
+    private val handles = linkedMapOf<BorderControl, View>()
+    private var region: CaptureRegion? = null
+    private var width = 0
+    private var height = 0
+    private var capture = false
+    private var editor = false
+    private var wordPicker = false
+    private var autoHideOnCapture = true
+    private data class Gesture(val kind: BorderControl, val original: CaptureRegion, val x: Float, val y: Float)
+    private var drag: Gesture? = null
 
-    private val wm: WindowManager by lazy {
-        val defaultWm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@lazy defaultWm
-        runCatching {
-            val displayManager = context.getSystemService(Context.DISPLAY_SERVICE)
-                as android.hardware.display.DisplayManager
-            val display = displayManager.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-                ?: return@runCatching defaultWm
-            context.createWindowContext(display, overlayType, null)
-                .getSystemService(WindowManager::class.java) ?: defaultWm
-        }.getOrElse { defaultWm }
+    fun canObserveSource() = drag == null
+    fun hideForSourceObservation() = visibility.hideForSourceObservation()
+    private fun requested() = if (shouldHideCaptureRegionBorder(capture, editor, wordPicker, autoHideOnCapture = autoHideOnCapture)) View.INVISIBLE else View.VISIBLE
+    private fun sync() {
+        val value = requested()
+        borderView?.let { visibility.setDesired(it, value) }
+        handles.values.forEach { visibility.setDesired(it, value) }
     }
-
-    private var borderView: CaptureRegionBorderView? = null
-    private val sourceVisibility = sourceCaptureViewVisibility()
-
-    fun canObserveSource(): Boolean = dragAnchor == null
-
-    fun hideForSourceObservation(): SourceObservationLease = sourceVisibility.hideForSourceObservation()
-
-    private fun addSourceView(view: View, params: WindowManager.LayoutParams) {
-        sourceVisibility.track(view, desiredSourceVisibility())
-        try { wm.addView(view, params) }
-        catch (failure: Throwable) { sourceVisibility.untrack(view); throw failure }
+    fun setHiddenForCapture(hidden: Boolean): Boolean {
+        if (capture == hidden) return false
+        val wasVisible = borderView?.visibility == View.VISIBLE
+        capture = hidden
+        sync()
+        return wasVisible && borderView?.visibility != View.VISIBLE
     }
-
-    private fun removeSourceView(view: View) {
-        sourceVisibility.untrack(view)
-        wm.removeView(view)
-    }
-    private val adjustmentViews = mutableMapOf<CaptureRegionDragKind, CaptureRegionHandleView>()
-    private var hiddenForCapture: Boolean = false
-    private var autoHideOnCapture: Boolean = true
-    private var hiddenForEditor: Boolean = false
-    private var hiddenForWordSelect: Boolean = false
-    private var adjustmentRegion: CaptureRegion? = null
-    private var adjustmentScreenWidth: Int = 0
-    private var adjustmentScreenHeight: Int = 0
-    private var dragAnchor: CaptureRegion? = null
-    private var dragDownRawX: Float = 0f
-    private var dragDownRawY: Float = 0f
+    fun setHiddenForEditor(hidden: Boolean) { editor = hidden; sync() }
+    fun setHiddenForWordSelect(hidden: Boolean) { wordPicker = hidden; sync() }
 
     fun applySettings(settings: Settings) {
         autoHideOnCapture = settings.captureRegionHideOnCapture
-        val region = settings.captureRegion
-        if (!shouldShowCaptureRegionBorder(settings.captureRegionBorderEnabled, region)) {
-            hide()
-            return
-        }
-
-        val currentRegion = checkNotNull(region)
-        val (screenWidth, screenHeight) = physicalScreenSize()
-        val view = borderView ?: CaptureRegionBorderView(context)
-        view.configure(
-            region = currentRegion,
-            color = settings.captureRegionBorderColor,
-            widthDp = settings.captureRegionBorderWidthDp,
-            style = settings.captureRegionBorderStyle,
-            adjustmentEnabled = settings.captureRegionAdjustmentEnabled,
-        )
-        val params = borderLayoutParams(screenWidth, screenHeight)
+        val saved = settings.captureRegion
+        if (!shouldShowCaptureRegionBorder(settings.captureRegionBorderEnabled, saved) || saved == null) { hide(); return }
+        val display = physicalDisplaySize(context)
+        width = display.width
+        height = display.height
+        region = saved
+        val border = borderView ?: RegionDrawing(context)
+        border.appearance(settings, saved)
+        val canvasParams = params(width, height, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE).apply { alpha = MAX_TOUCH_THROUGH_ALPHA }
         if (borderView == null) {
-            try {
-                addSourceView(view, params)
-            } catch (failure: RuntimeException) {
-                timber.log.Timber.w(failure, "Could not attach the capture region border")
-                return
+            if (!attach(border, canvasParams)) return
+            borderView = border
+        } else layout(border, canvasParams)
+        if (settings.captureRegionAdjustmentEnabled) {
+            // Only these five small overlay windows consume input. The central control is added last.
+            for (kind in BorderControl.entries) {
+                val existing = handles[kind]
+                val size = ((if (kind == BorderControl.CENTER) 52 else 40) * density).roundToInt().coerceAtLeast(1)
+                val hit = placement(kind, saved, size)
+                if (existing != null) layout(existing, hit) else {
+                    val touch = View(context)
+                    touch.isClickable = true
+                    touch.contentDescription = context.getString(if (kind == BorderControl.CENTER) R.string.capture_region_move_handle else R.string.capture_region_resize_handle)
+                    touch.setOnTouchListener { _, event -> onTouch(kind, event) }
+                    if (attach(touch, hit)) handles[kind] = touch
+                }
             }
-            borderView = view
-        } else {
-            runCatching { wm.updateViewLayout(view, params) }
-        }
-
-        syncAdjustmentHandles(
-            enabled = settings.captureRegionAdjustmentEnabled,
-            region = currentRegion,
-            screenWidth = screenWidth,
-            screenHeight = screenHeight,
-        )
-        syncVisibility()
+        } else clearHandles()
+        sync()
     }
 
-    /** Update existing geometry immediately after a commit; the settings flow supplies style. */
     fun applyCommittedRegion(region: CaptureRegion?) {
-        if (region == null) {
-            hide()
-        } else {
-            updateAdjustmentPreview(region)
-            syncHandlePositions(region)
+        if (region == null) { hide(); return }
+        drag = null
+        preview(region)
+        syncHandlePositions(region)
+    }
+    fun hide() { clearHandles(); borderView?.let(::remove); borderView = null; region = null }
+    private fun clearHandles() { drag = null; handles.values.forEach(::remove); handles.clear() }
+
+    private fun attach(view: View, params: WindowManager.LayoutParams): Boolean {
+        visibility.track(view, requested())
+        return try { windows.addView(view, params); true } catch (error: RuntimeException) {
+            visibility.untrack(view)
+            Timber.w(error, "Capture border window unavailable")
+            false
         }
     }
+    private fun layout(view: View, p: WindowManager.LayoutParams) { runCatching { windows.updateViewLayout(view, p) } }
+    private fun remove(view: View) { visibility.untrack(view); runCatching { windows.removeView(view) } }
 
-    fun setHiddenForCapture(hidden: Boolean): Boolean {
-        if (hiddenForCapture == hidden) return false
-        val wasVisible = borderView?.visibility == View.VISIBLE
-        hiddenForCapture = hidden
-        syncVisibility()
-        return wasVisible && borderView?.visibility != View.VISIBLE
+    private fun params(w: Int, h: Int, mode: Int) = WindowManager.LayoutParams(w, h, type,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or mode,
+        PixelFormat.TRANSLUCENT).apply {
+        // Capture coordinates always use the physical top-left, including on RTL devices.
+        gravity = Gravity.TOP or Gravity.LEFT
+        allowOverlayInDisplayCutout()
+        if (Build.VERSION.SDK_INT >= 30) { fitInsetsTypes = 0; fitInsetsSides = 0 }
     }
 
-    fun setHiddenForEditor(hidden: Boolean) {
-        if (hiddenForEditor == hidden) return
-        hiddenForEditor = hidden
-        syncVisibility()
-    }
-
-    fun setHiddenForWordSelect(hidden: Boolean) {
-        if (hiddenForWordSelect == hidden) return
-        hiddenForWordSelect = hidden
-        syncVisibility()
-    }
-
-    fun hide() {
-        borderView?.let { runCatching { removeSourceView(it) } }
-        borderView = null
-        removeAdjustmentHandles()
-        adjustmentRegion = null
-        dragAnchor = null
-    }
-
-    private fun syncVisibility() {
-        val visibility = desiredSourceVisibility()
-        borderView?.let { sourceVisibility.setDesired(it, visibility) }
-        adjustmentViews.values.forEach { sourceVisibility.setDesired(it, visibility) }
-    }
-
-    private fun desiredSourceVisibility(): Int = if (
-            shouldHideCaptureRegionBorder(
-                hiddenForCapture = hiddenForCapture,
-                hiddenForEditor = hiddenForEditor,
-                hiddenForWordSelect = hiddenForWordSelect,
-                autoHideOnCapture = autoHideOnCapture,
-            )
-        ) View.INVISIBLE else View.VISIBLE
-
-    private fun syncAdjustmentHandles(
-        enabled: Boolean,
-        region: CaptureRegion,
-        screenWidth: Int,
-        screenHeight: Int,
-    ) {
-        adjustmentRegion = region
-        adjustmentScreenWidth = screenWidth
-        adjustmentScreenHeight = screenHeight
-        if (!enabled) {
-            removeAdjustmentHandles()
-            return
-        }
-
-        CaptureRegionDragKind.entries.forEach { kind ->
-            val existing = adjustmentViews[kind]
-            if (existing == null) {
-                val handle = CaptureRegionHandleView(context, kind).apply {
-                    setOnTouchListener { _, event -> onHandleTouch(kind, event) }
-                }
-                val added = runCatching {
-                    addSourceView(
-                        handle,
-                        handleLayoutParams(kind, region, screenWidth, screenHeight),
-                    )
-                }.isSuccess
-                if (added) adjustmentViews[kind] = handle
-            } else {
-                runCatching {
-                    wm.updateViewLayout(
-                        existing,
-                        handleLayoutParams(kind, region, screenWidth, screenHeight),
-                    )
-                }
-            }
+    private fun placement(kind: BorderControl, frame: CaptureRegion, size: Int): WindowManager.LayoutParams {
+        val (cx, cy) = kind.center(frame)
+        return params(size, size, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL).apply {
+            x = (cx - size / 2).coerceIn(0, (this@CaptureRegionBorderOverlay.width - size).coerceAtLeast(0))
+            y = (cy - size / 2).coerceIn(0, (this@CaptureRegionBorderOverlay.height - size).coerceAtLeast(0))
         }
     }
-
-    private fun onHandleTouch(kind: CaptureRegionDragKind, event: MotionEvent): Boolean {
+    private fun syncHandlePositions(frame: CaptureRegion) {
+        handles.forEach { (kind, view) ->
+            val size = ((if (kind == BorderControl.CENTER) 52 else 40) * density).roundToInt().coerceAtLeast(1)
+            layout(view, placement(kind, frame, size))
+        }
+    }
+    private fun preview(frame: CaptureRegion) {
+        region = frame
+        borderView?.update(frame)
+    }
+    private fun onTouch(kind: BorderControl, event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val original = region ?: return false
+            drag = Gesture(kind, original, event.rawX, event.rawY)
+            return true
+        }
+        val start = drag?.takeIf { it.kind == kind } ?: return false
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                dragAnchor = adjustmentRegion ?: return false
-                dragDownRawX = event.rawX
-                dragDownRawY = event.rawY
-            }
-            MotionEvent.ACTION_MOVE -> updateDraggedRegion(kind, event.rawX, event.rawY)
-            MotionEvent.ACTION_UP -> {
-                updateDraggedRegion(kind, event.rawX, event.rawY)
-                val anchor = dragAnchor
-                val adjusted = adjustmentRegion
-                dragAnchor = null
-                if (anchor != null && adjusted != null && adjusted != anchor) {
-                    syncHandlePositions(adjusted)
-                    onRegionAdjusted(adjusted, adjustmentScreenWidth, adjustmentScreenHeight)
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                val adjusted = start.kind.adjust(start.original, (event.rawX - start.x).roundToInt(), (event.rawY - start.y).roundToInt(),
+                    width, height, (40 * density).roundToInt()) ?: start.original
+                if (adjusted != region) preview(adjusted)
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    drag = null
+                    if (adjusted != start.original) {
+                        syncHandlePositions(adjusted)
+                        onRegionAdjusted(adjusted, width, height)
+                    }
                 }
             }
-            MotionEvent.ACTION_CANCEL -> {
-                dragAnchor?.let {
-                    updateAdjustmentPreview(it)
-                    syncHandlePositions(it)
-                }
-                dragAnchor = null
-            }
+            MotionEvent.ACTION_CANCEL -> { drag = null; preview(start.original); syncHandlePositions(start.original) }
         }
         return true
     }
-
-    private fun updateDraggedRegion(kind: CaptureRegionDragKind, rawX: Float, rawY: Float) {
-        val anchor = dragAnchor ?: return
-        val dx = (rawX - dragDownRawX).roundToInt()
-        val dy = (rawY - dragDownRawY).roundToInt()
-        val next = when (kind) {
-            CaptureRegionDragKind.MOVE -> movedCaptureRegion(
-                region = anchor,
-                deltaX = dx,
-                deltaY = dy,
-                screenWidth = adjustmentScreenWidth,
-                screenHeight = adjustmentScreenHeight,
-            )
-            CaptureRegionDragKind.TOP_LEFT -> resize(anchor, CaptureRegionResizeCorner.TOP_LEFT, dx, dy)
-            CaptureRegionDragKind.TOP_RIGHT -> resize(anchor, CaptureRegionResizeCorner.TOP_RIGHT, dx, dy)
-            CaptureRegionDragKind.BOTTOM_LEFT -> resize(anchor, CaptureRegionResizeCorner.BOTTOM_LEFT, dx, dy)
-            CaptureRegionDragKind.BOTTOM_RIGHT -> resize(anchor, CaptureRegionResizeCorner.BOTTOM_RIGHT, dx, dy)
-        }
-        if (next != null && next != adjustmentRegion) updateAdjustmentPreview(next)
-    }
-
-    private fun resize(
-        anchor: CaptureRegion,
-        corner: CaptureRegionResizeCorner,
-        dx: Int,
-        dy: Int,
-    ): CaptureRegion? = resizedCaptureRegion(
-        region = anchor,
-        corner = corner,
-        deltaX = dx,
-        deltaY = dy,
-        screenWidth = adjustmentScreenWidth,
-        screenHeight = adjustmentScreenHeight,
-        minSidePx = (40f * density).roundToInt(),
-    )
-
-    private fun updateAdjustmentPreview(region: CaptureRegion) {
-        adjustmentRegion = region
-        borderView?.updateRegion(region)
-    }
-
-    /** Window relayouts are intentionally deferred until the gesture ends. */
-    private fun syncHandlePositions(region: CaptureRegion) {
-        adjustmentViews.forEach { (kind, view) ->
-            runCatching {
-                wm.updateViewLayout(
-                    view,
-                    handleLayoutParams(
-                        kind,
-                        region,
-                        adjustmentScreenWidth,
-                        adjustmentScreenHeight,
-                    ),
-                )
-            }
-        }
-    }
-
-    private fun removeAdjustmentHandles() {
-        adjustmentViews.values.forEach { runCatching { removeSourceView(it) } }
-        adjustmentViews.clear()
-    }
-
-    private fun borderLayoutParams(width: Int, height: Int): WindowManager.LayoutParams =
-        baseLayoutParams(
-            width = width,
-            height = height,
-            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        ).apply {
-            x = 0
-            y = 0
-            alpha = MAX_TOUCH_THROUGH_ALPHA
-        }
-
-    private fun handleLayoutParams(
-        kind: CaptureRegionDragKind,
-        region: CaptureRegion,
-        screenWidth: Int,
-        screenHeight: Int,
-    ): WindowManager.LayoutParams {
-        val size = ((if (kind == CaptureRegionDragKind.MOVE) 52f else 40f) * density)
-            .roundToInt()
-            .coerceAtLeast(1)
-        val (centerX, centerY) = handleCenter(kind, region)
-        return baseLayoutParams(
-            width = size,
-            height = size,
-            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        ).apply {
-            x = (centerX - size / 2).coerceIn(0, (screenWidth - size).coerceAtLeast(0))
-            y = (centerY - size / 2).coerceIn(0, (screenHeight - size).coerceAtLeast(0))
-        }
-    }
-
-    private fun handleCenter(
-        kind: CaptureRegionDragKind,
-        region: CaptureRegion,
-    ): Pair<Int, Int> = when (kind) {
-        CaptureRegionDragKind.MOVE ->
-            ((region.left + region.right) / 2) to ((region.top + region.bottom) / 2)
-        CaptureRegionDragKind.TOP_LEFT -> region.left to region.top
-        CaptureRegionDragKind.TOP_RIGHT -> region.right to region.top
-        CaptureRegionDragKind.BOTTOM_LEFT -> region.left to region.bottom
-        CaptureRegionDragKind.BOTTOM_RIGHT -> region.right to region.bottom
-    }
-
-    private fun baseLayoutParams(
-        width: Int,
-        height: Int,
-        flags: Int,
-    ): WindowManager.LayoutParams = WindowManager.LayoutParams(
-        width,
-        height,
-        overlayType,
-        flags,
-        PixelFormat.TRANSLUCENT,
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        allowOverlayInDisplayCutout()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            fitInsetsTypes = 0
-            fitInsetsSides = 0
-        }
-    }
-
-    private fun physicalScreenSize(): Pair<Int, Int> {
-        val size = dev.clickn.translate.util.physicalDisplaySize(context)
-        return size.width to size.height
-    }
-
-    private companion object {
-        const val MAX_TOUCH_THROUGH_ALPHA: Float = 0.8f
-    }
 }
 
-private class CaptureRegionBorderView(context: Context) : View(context) {
-    private val density = resources.displayMetrics.density
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-    }
-    private val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-        style = Paint.Style.FILL
-    }
-    private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2.5f * density
-    }
-    private val moveHandleHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xE6FFFFFF.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 5f * density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val moveHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2.5f * density
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val moveHandlePath = Path()
-    private var region: CaptureRegion? = null
-    private var adjustmentEnabled: Boolean = false
-
-    fun configure(
-        region: CaptureRegion,
-        color: Int,
-        widthDp: Int,
-        style: CaptureRegionBorderStyle,
-        adjustmentEnabled: Boolean,
-    ) {
-        this.region = region
-        this.adjustmentEnabled = adjustmentEnabled
-        paint.color = color
-        handleStrokePaint.color = color
-        moveHandlePaint.color = color
-        paint.strokeWidth = normalizedCaptureRegionBorderWidthDp(widthDp) * density
-        paint.strokeCap = if (style == CaptureRegionBorderStyle.DOTTED) {
-            Paint.Cap.ROUND
-        } else {
-            Paint.Cap.BUTT
+private class RegionDrawing(context: Context) : View(context) {
+    private val unit = resources.displayMetrics.density
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val controls = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * unit; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val halo = Paint(controls).apply { color = 0xe6ffffff.toInt(); strokeWidth = 5 * unit }
+    private val arrows = Path().apply {
+        val arm = 15 * unit
+        val head = 5 * unit
+        for ((dx, dy) in listOf(1 to 0, -1 to 0, 0 to -1, 0 to 1)) {
+            val x = dx * arm
+            val y = dy * arm
+            moveTo(0f, 0f); lineTo(x, y)
+            moveTo(x - dx * head - dy * head, y - dy * head + dx * head)
+            lineTo(x, y); lineTo(x - dx * head + dy * head, y - dy * head - dx * head)
         }
-        paint.pathEffect = when (style) {
+    }
+    private var edit = false
+    private var frame: CaptureRegion? = null
+    fun appearance(settings: Settings, r: CaptureRegion) {
+        outline.color = settings.captureRegionBorderColor
+        controls.color = outline.color
+        outline.strokeWidth = normalizedCaptureRegionBorderWidthDp(settings.captureRegionBorderWidthDp) * unit
+        outline.strokeCap = if (settings.captureRegionBorderStyle == CaptureRegionBorderStyle.DOTTED) Paint.Cap.ROUND else Paint.Cap.BUTT
+        outline.pathEffect = when (settings.captureRegionBorderStyle) {
             CaptureRegionBorderStyle.SOLID -> null
-            CaptureRegionBorderStyle.DASHED -> DashPathEffect(
-                floatArrayOf(10f * density, 6f * density),
-                0f,
-            )
-            CaptureRegionBorderStyle.DOTTED -> DashPathEffect(
-                floatArrayOf(0.1f, paint.strokeWidth * 2f),
-                0f,
-            )
+            CaptureRegionBorderStyle.DASHED -> DashPathEffect(floatArrayOf(10 * unit, 6 * unit), 0f)
+            CaptureRegionBorderStyle.DOTTED -> DashPathEffect(floatArrayOf(.1f, outline.strokeWidth * 2), 0f)
         }
-        invalidate()
+        edit = settings.captureRegionAdjustmentEnabled
+        update(r)
     }
-
-    fun updateRegion(region: CaptureRegion) {
-        this.region = region
-        postInvalidateOnAnimation()
-    }
-
+    fun update(r: CaptureRegion) { frame = r; postInvalidateOnAnimation() }
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val currentRegion = region ?: return
-        val rect = captureRegionBorderRect(
-            region = currentRegion,
-            viewportWidth = width,
-            viewportHeight = height,
-            strokeWidthPx = paint.strokeWidth,
-        ) ?: return
-        canvas.drawRect(rect.left, rect.top, rect.right, rect.bottom, paint)
-        if (adjustmentEnabled) drawAdjustmentHandles(canvas, currentRegion)
-    }
-
-    private fun drawAdjustmentHandles(canvas: Canvas, currentRegion: CaptureRegion) {
-        val corners = listOf(
-            currentRegion.left.toFloat() to currentRegion.top.toFloat(),
-            currentRegion.right.toFloat() to currentRegion.top.toFloat(),
-            currentRegion.left.toFloat() to currentRegion.bottom.toFloat(),
-            currentRegion.right.toFloat() to currentRegion.bottom.toFloat(),
-        )
-        val cornerRadius = 7f * density
-        corners.forEach { (x, y) ->
-            canvas.drawCircle(x, y, cornerRadius, handleFillPaint)
-            canvas.drawCircle(x, y, cornerRadius, handleStrokePaint)
+        val r = frame ?: return
+        val b = captureRegionBorderRect(r, width, height, outline.strokeWidth) ?: return
+        canvas.drawRect(b.left, b.top, b.right, b.bottom, outline)
+        if (!edit) return
+        fun corner(x: Int, y: Int) {
+            canvas.drawCircle(x.toFloat(), y.toFloat(), 7 * unit, white)
+            canvas.drawCircle(x.toFloat(), y.toFloat(), 7 * unit, controls)
         }
-
-        val cx = (currentRegion.left + currentRegion.right) / 2f
-        val cy = (currentRegion.top + currentRegion.bottom) / 2f
-        drawFourDirectionArrow(canvas, cx, cy)
-    }
-
-    private fun drawFourDirectionArrow(canvas: Canvas, cx: Float, cy: Float) {
-        val arm = 15f * density
-        val arrow = 5f * density
-        moveHandlePath.reset()
-        moveHandlePath.moveTo(cx - arm, cy)
-        moveHandlePath.lineTo(cx + arm, cy)
-        moveHandlePath.moveTo(cx - arm, cy)
-        moveHandlePath.lineTo(cx - arm + arrow, cy - arrow)
-        moveHandlePath.moveTo(cx - arm, cy)
-        moveHandlePath.lineTo(cx - arm + arrow, cy + arrow)
-        moveHandlePath.moveTo(cx + arm, cy)
-        moveHandlePath.lineTo(cx + arm - arrow, cy - arrow)
-        moveHandlePath.moveTo(cx + arm, cy)
-        moveHandlePath.lineTo(cx + arm - arrow, cy + arrow)
-        moveHandlePath.moveTo(cx, cy - arm)
-        moveHandlePath.lineTo(cx, cy + arm)
-        moveHandlePath.moveTo(cx, cy - arm)
-        moveHandlePath.lineTo(cx - arrow, cy - arm + arrow)
-        moveHandlePath.moveTo(cx, cy - arm)
-        moveHandlePath.lineTo(cx + arrow, cy - arm + arrow)
-        moveHandlePath.moveTo(cx, cy + arm)
-        moveHandlePath.lineTo(cx - arrow, cy + arm - arrow)
-        moveHandlePath.moveTo(cx, cy + arm)
-        moveHandlePath.lineTo(cx + arrow, cy + arm - arrow)
-        canvas.drawPath(moveHandlePath, moveHandleHaloPaint)
-        canvas.drawPath(moveHandlePath, moveHandlePaint)
-    }
-}
-
-private class CaptureRegionHandleView(
-    context: Context,
-    private val kind: CaptureRegionDragKind,
-) : View(context) {
-    init {
-        isClickable = true
-        contentDescription = context.getString(
-            if (kind == CaptureRegionDragKind.MOVE) {
-                R.string.capture_region_move_handle
-            } else {
-                R.string.capture_region_resize_handle
-            }
-        )
+        corner(r.left, r.top); corner(r.right, r.top); corner(r.left, r.bottom); corner(r.right, r.bottom)
+        canvas.save()
+        canvas.translate(r.left + r.width / 2f, r.top + r.height / 2f)
+        canvas.drawPath(arrows, halo); canvas.drawPath(arrows, controls)
+        canvas.restore()
     }
 }

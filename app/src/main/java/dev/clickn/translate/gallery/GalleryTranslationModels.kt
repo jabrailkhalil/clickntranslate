@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.gallery
 
 import android.graphics.Rect
@@ -6,45 +5,29 @@ import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.ocr.TextBlock
 import dev.clickn.translate.ocr.TextOrientation
+import dev.clickn.translate.ocr.TextRegionGranularity
 import kotlinx.serialization.Serializable
 
+/** Names and order are part of the task database and of the WorkManager retry format. */
 enum class GalleryTaskStatus {
-    QUEUED,
-    RUNNING,
-    WAITING_RETRY,
-    PARTIAL,
-    SUCCEEDED,
-    FAILED,
-    CANCELED,
+    QUEUED, RUNNING, WAITING_RETRY, PARTIAL, SUCCEEDED, FAILED, CANCELED;
+
+    internal val canRun: Boolean get() = this == QUEUED || this == RUNNING || this == WAITING_RETRY
+    internal val canRetryFailures: Boolean get() = this == PARTIAL || this == FAILED || this == CANCELED
 }
 
-enum class GalleryItemStatus {
-    QUEUED,
-    RUNNING,
-    SUCCEEDED,
-    FAILED,
-    CANCELED,
-}
+enum class GalleryItemStatus { QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELED }
 
 @Serializable
-data class GalleryRect(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int,
-) {
-    fun toAndroidRect(): Rect = Rect(left, top, right, bottom)
+data class GalleryRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    fun toAndroidRect() = Rect(left, top, right, bottom)
 
     companion object {
-        fun from(rect: Rect): GalleryRect = GalleryRect(
-            left = rect.left,
-            top = rect.top,
-            right = rect.right,
-            bottom = rect.bottom,
-        )
+        fun from(rect: Rect) = GalleryRect(rect.left, rect.top, rect.right, rect.bottom)
     }
 }
 
+/** Persisted coordinates always refer to the processed image. Older JSON lacks optional OCR metadata. */
 @Serializable
 data class GalleryTranslationSegment(
     val sourceText: String,
@@ -60,27 +43,25 @@ data class GalleryTranslationSegment(
     val regionGranularity: String? = null,
     val presentationRotationDegrees: Int = 0,
 ) {
+    internal fun toRecognizedBlock(): TextBlock {
+        val direction = TextOrientation.entries.find { it.name == layoutOrientation }
+        val kind = TextRegionGranularity.entries.find { it.name == regionGranularity }
+        return TextBlock(sourceText, boundingBox.toAndroidRect(), confidence = confidence, recognizedLanguage = recognizedLanguage,
+            sourceBoxes = sourceBoxes.map { it.toAndroidRect() }, layoutOrientation = direction, bubbleGroupId = bubbleGroupId,
+            regionId = regionId, parentRegionId = parentRegionId, regionGranularity = kind ?: TextRegionGranularity.UNKNOWN,
+            presentationRotationDegrees = presentationRotationDegrees)
+    }
+
     companion object {
-        fun from(block: TextBlock, translation: String?): GalleryTranslationSegment =
-            GalleryTranslationSegment(
-                sourceText = block.text,
-                translatedText = translation.orEmpty(),
-                boundingBox = GalleryRect.from(block.boundingBox),
-                sourceBoxes = block.sourceBoxes
-                    .ifEmpty { listOf(block.boundingBox) }
-                    .map(GalleryRect::from),
-                // Some recognizers omit the score. Keep the recognized text JSON-serializable.
-                confidence = block.confidence.takeIf(Float::isFinite) ?: 0f,
-                recognizedLanguage = block.recognizedLanguage,
-                layoutOrientation = block.layoutOrientation
-                    ?.takeUnless { it == TextOrientation.UNKNOWN }
-                    ?.name,
-                bubbleGroupId = block.bubbleGroupId,
-                regionId = block.regionId,
-                parentRegionId = block.parentRegionId,
-                regionGranularity = block.regionGranularity.name,
-                presentationRotationDegrees = block.presentationRotationDegrees,
-            )
+        fun from(block: TextBlock, translation: String?): GalleryTranslationSegment {
+            val region = GalleryRect.from(block.boundingBox)
+            val parts = if (block.sourceBoxes.isEmpty()) listOf(region) else block.sourceBoxes.map(GalleryRect::from)
+            val direction = block.layoutOrientation?.name.takeUnless { it == TextOrientation.UNKNOWN.name }
+            val score = if (block.confidence.isFinite()) block.confidence else 0f
+            return GalleryTranslationSegment(block.text, translation.orEmpty(), region, parts, score, block.recognizedLanguage,
+                direction, block.bubbleGroupId, block.regionId, block.parentRegionId, block.regionGranularity.name,
+                block.presentationRotationDegrees)
+        }
     }
 }
 
@@ -89,10 +70,10 @@ data class GalleryTaskProgress(
     val succeeded: Int,
     val failed: Int,
     val canceled: Int = 0,
-    /** Subset of failed images with useful translated blocks; still eligible for retry. */
+    /** Failed rows can still have translated segments and can be retried. */
     val partial: Int = 0,
 ) {
-    val completed: Int get() = succeeded + failed
+    val completed get() = succeeded + failed
 }
 
 data class GalleryPreparedTask(

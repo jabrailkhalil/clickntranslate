@@ -6,6 +6,15 @@ import org.junit.Test
 
 class GlossaryMatcherTest {
     @Test
+    fun equallyRankedScopeWinnersKeepTheirOwnInputOrder() {
+        val global = term("Cat", "global", updated = 1)
+        val dog = term("Dog", "dog", scope = "game", updated = 4)
+        val cat = term("Cat", "cat", scope = "game", updated = 4)
+        val matches = GlossaryMatcher.match("cat dog", "en", "zh-CN", "game", listOf(global, dog, cat, cat))
+        assertEquals(listOf("dog", "cat"), matches.map { it.targetTerm })
+    }
+
+    @Test
     fun matching_cases() {
         val terms = listOf(
             term("Alice", "爱丽丝", scope = "", updated = 1),

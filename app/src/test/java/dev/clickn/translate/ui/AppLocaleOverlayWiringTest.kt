@@ -14,7 +14,7 @@ class AppLocaleOverlayWiringTest {
             "capture/RegionPickerActivity" to "AppLocalePrefs.wrap(newBase)",
             "translate/ProcessTextTranslateActivity" to "AppLocalePrefs.wrap(newBase)",
             "service/CaptureService" to "AppLocalePrefs.live(newBase)",
-            "translate/ProcessTextTranslateActivity" to "AppLocalePrefs.live(applicationContext)",
+            "translate/ProcessTextTranslateActivity" to "AppLocalePrefs.live(application)",
         ).forEach { (path, call) -> assertTrue(path, source(path).contains(call)) }
     }
 

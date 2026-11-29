@@ -5,6 +5,12 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+import dev.clickn.translate.data.PaddleModelVersion
+import dev.clickn.translate.llm.LlmModelKind
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,19 +19,27 @@ import org.junit.Test
 class ModelDownloadNetworkPolicyTest {
     @Test
     fun settingsNetworkProbe_onlyChecksManagedModelSources_tableDriven() {
-        val source = java.io.File("src/main/java/dev/clickn/translate/download/ModelDownloadNetworkTester.kt").readText()
-        val configuredProbe = source.substringAfter("internal suspend fun probeConfiguredSources()")
-            .substringBefore("private suspend fun sourceUrl")
-        val targets = Regex("ModelDownloadNetworkTarget\\.(\\w+) to").findAll(configuredProbe)
-            .map { it.groupValues[1] }.toList()
-        assertEquals(listOf("LOCAL_LLM", "PADDLE_OCR", "MANGA_OCR"), targets)
-        listOf(
-            "llmInstaller.downloadProbeUrl(LlmModelKind.SAKURA_1_5B_Q4)",
-            "paddleInstaller.downloadProbeUrl(settings.paddleModelVersion)",
-            "mangaOcrInstaller.downloadProbeUrl()",
-        ).forEach { assertTrue(it, configuredProbe.contains(it)) }
-        listOf("GOOGLE_ML_KIT", "GOOGLE_CONNECTIVITY_URL", "https://www.google.com/").forEach {
-            assertFalse(it, source.contains(it))
+        for (paddle in PaddleModelVersion.entries) {
+            assertEquals(listOf(ModelDownloadSpec.llm(LlmModelKind.SAKURA_1_5B_Q4),
+                ModelDownloadSpec.paddle(paddle), ModelDownloadSpec.mangaOcr()),
+                ModelDownloadNetworkPolicy.configuredModels(paddle))
+        }
+    }
+
+    @Test
+    fun finalHostStatusAndActualPayloadDetermineTheReportedResult() {
+        val request = Request.Builder().url("https://mirror.example.org/model").build()
+        for ((status, body, expectedFailure) in listOf(
+            Triple(206, "x", null), Triple(200, "", ModelDownloadNetworkFailureKind.CONNECTION),
+            Triple(403, "unavailable", ModelDownloadNetworkFailureKind.HTTP))) {
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status)
+                .message("fixture").body(body.toResponseBody()).build().use { reply ->
+                    val result = ModelDownloadNetworkPolicy.response(ModelDownloadNetworkTarget.PADDLE_OCR, reply, System.nanoTime())
+                    assertEquals("mirror.example.org", result.host)
+                    assertEquals(status, result.httpCode)
+                    assertEquals(expectedFailure, result.failureKind)
+                    assertEquals(expectedFailure == null, result.successful)
+                }
         }
     }
 

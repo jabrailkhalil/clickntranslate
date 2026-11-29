@@ -83,7 +83,15 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
     }
     Scaffold(
         topBar = { TopAppBar(title = {
-            Text(stringResource(if (showingHelp) R.string.mobile_help else R.string.setup_title))
+            if (showingHelp) {
+                Column(Modifier.testTag("help-heading")) {
+                    Text(stringResource(R.string.mobile_help))
+                    Text(stringResource(R.string.settings_about_version_format, BuildConfig.VERSION_NAME),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Text(stringResource(R.string.setup_title))
+            }
         }, navigationIcon = {
             if (step > MobileSetupSteps.LANGUAGE) IconButton(onClick = { step-- }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.setup_previous))
@@ -99,11 +107,6 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
                         setupLanguagePairReady(settings) && captureModeInitialized),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("setup-next")) {
                         Text(stringResource(if (step < MobileSetupSteps.LANGUAGES) R.string.setup_next else R.string.setup_finish))
-                    }
-                    if (showingHelp) {
-                        Text(stringResource(R.string.settings_about_version_format, BuildConfig.VERSION_NAME),
-                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

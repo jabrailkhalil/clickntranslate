@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.download
 
 import dev.clickn.translate.data.PaddleModelVersion
@@ -8,18 +7,16 @@ import dev.clickn.translate.llm.LocalLlmDeviceCapability
 import dev.clickn.translate.ocr.MangaOcrModelInstaller
 import dev.clickn.translate.ocr.OrientationModelInstaller
 import dev.clickn.translate.ocr.PaddleModelInstaller
-import dev.clickn.translate.ocr.TesseractModelStore
 import dev.clickn.translate.ocr.TesseractModelFiles
-import dev.clickn.translate.translate.MlKitOnDeviceTranslator
+import dev.clickn.translate.ocr.TesseractModelStore
 import dev.clickn.translate.translate.MlKitLanguagePolicy
+import dev.clickn.translate.translate.MlKitOnDeviceTranslator
+import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
-enum class ModelReadinessState {
-    READY,
-    MISSING,
-    UNSUPPORTED,
-}
+enum class ModelReadinessState { READY, MISSING, UNSUPPORTED }
 
 data class ModelReadiness(
     val spec: ModelDownloadSpec,
@@ -27,25 +24,15 @@ data class ModelReadiness(
     val supported: Boolean,
     val totalBytes: Long = 0L,
 ) {
-    val state: ModelReadinessState
-        get() = when {
-            !supported -> ModelReadinessState.UNSUPPORTED
-            installed -> ModelReadinessState.READY
-            else -> ModelReadinessState.MISSING
-        }
-
-    val ready: Boolean
-        get() = state == ModelReadinessState.READY
-
-    val downloadable: Boolean
-        get() = state == ModelReadinessState.MISSING
+    val ready: Boolean get() = installed && supported
+    val downloadable: Boolean get() = supported && !installed
+    val state: ModelReadinessState get() = when {
+        ready -> ModelReadinessState.READY
+        downloadable -> ModelReadinessState.MISSING
+        else -> ModelReadinessState.UNSUPPORTED
+    }
 }
 
-/**
- * Shared model readiness boundary for onboarding, settings and download completion checks.
- * Installers remain responsible for validating their own file formats; this class makes every
- * caller consume those validations and the same runtime compatibility rule.
- */
 @Singleton
 class ModelReadinessChecker @Inject constructor(
     private val paddleInstaller: PaddleModelInstaller,
@@ -56,99 +43,60 @@ class ModelReadinessChecker @Inject constructor(
     private val tesseractModels: TesseractModelStore,
     private val mlKit: MlKitOnDeviceTranslator,
 ) {
-    private val languageModels = MlKitReadinessInventory()
+    private val languages = MlKitReadinessInventory()
 
-    fun invalidateMlKitInventory() = languageModels.invalidate()
-
-    /** Only an explicit readiness check queries the SDK. */
-    suspend fun refresh(specs: List<ModelDownloadSpec>) {
-        if (specs.any { it.type == ModelDownloadType.TESSERACT_ARABIC }) tesseractModels.refresh()
-        if (specs.any { it.type == ModelDownloadType.ML_KIT_TRANSLATION }) {
-            languageModels.refresh { mlKit.getDownloadedLanguageModels() }
-        }
+    fun checkArtifact(spec: ModelDownloadSpec): ModelReadiness {
+        val bytes = installedBytes(spec)
+        val usableOnDevice = spec.type != ModelDownloadType.LLM || isLocalLlmSupported()
+        return ModelReadiness(spec, installed = bytes != null, supported = usableOnDevice, totalBytes = bytes ?: 0L)
     }
 
-    fun check(spec: ModelDownloadSpec): ModelReadiness =
-        modelReadinessWithDependencies(spec, ::checkArtifact)
-
-    /** Downloads skip valid files independently even when another required component is missing. */
-    fun checkArtifact(spec: ModelDownloadSpec): ModelReadiness = when (spec.type) {
-        ModelDownloadType.TESSERACT_ARABIC -> ModelReadiness(spec, tesseractModels.state.value.ready, true,
-            if (tesseractModels.state.value.ready) TesseractModelFiles.models.sumOf { it.bytes } else 0L)
+    // A present model with an unreported size (ML Kit) has zero bytes; a missing model has no size.
+    private fun installedBytes(spec: ModelDownloadSpec): Long? = when (spec.type) {
+        ModelDownloadType.PADDLE ->
+            paddleInstaller.checkInstalled(PaddleModelVersion.valueOf(spec.variant))?.totalBytes
+        ModelDownloadType.ORIENTATION -> orientationModelInstaller.checkFullyInstalled()?.totalBytes
+        ModelDownloadType.LLM -> llmInstaller.checkInstalled(LlmModelKind.valueOf(spec.variant))?.length()
+        ModelDownloadType.MANGA_OCR -> mangaOcrInstaller.checkInstalled()?.run {
+            listOf(encoder, decoder, vocab, config, generationConfig, preprocessorConfig, specialTokensMap).sumOf(File::length)
+        }
+        ModelDownloadType.TESSERACT_ARABIC -> if (tesseractModels.state.value.ready) {
+            TesseractModelFiles.models.sumOf { it.bytes }
+        } else null
         ModelDownloadType.ML_KIT_TRANSLATION -> {
-            val (source, target) = spec.mlKitLanguages()
-            ModelReadiness(spec, source == target || languageModels.installed.containsAll(
-                MlKitLanguagePolicy.requiredDownloadLanguages(source, target)), true)
-        }
-        ModelDownloadType.PADDLE -> {
-            val files = paddleInstaller.checkInstalled(PaddleModelVersion.valueOf(spec.variant))
-            ModelReadiness(
-                spec = spec,
-                installed = files != null,
-                supported = true,
-                totalBytes = files?.totalBytes ?: 0L,
-            )
-        }
-        ModelDownloadType.MANGA_OCR -> {
-            val files = mangaOcrInstaller.checkInstalled()
-            ModelReadiness(
-                spec = spec,
-                installed = files != null,
-                supported = true,
-                totalBytes = files?.let {
-                    it.encoder.length() + it.decoder.length() + it.vocab.length() +
-                        it.config.length() + it.generationConfig.length() +
-                        it.preprocessorConfig.length() + it.specialTokensMap.length()
-                } ?: 0L,
-            )
-        }
-        ModelDownloadType.ORIENTATION -> {
-            val files = orientationModelInstaller.checkFullyInstalled()
-            ModelReadiness(
-                spec = spec,
-                installed = files != null,
-                supported = true,
-                totalBytes = files?.totalBytes ?: 0L,
-            )
-        }
-        ModelDownloadType.LLM -> {
-            val file = llmInstaller.checkInstalled(LlmModelKind.valueOf(spec.variant))
-            ModelReadiness(
-                spec = spec,
-                installed = file != null,
-                supported = localLlmDeviceCapability.isSupported(),
-                totalBytes = file?.length() ?: 0L,
-            )
+            val (from, to) = spec.mlKitLanguages()
+            val available = from == to || languages.installed.containsAll(MlKitLanguagePolicy.requiredDownloadLanguages(from, to))
+            if (available) 0L else null
         }
     }
 
-    fun paddle(version: PaddleModelVersion): ModelReadiness =
-        check(ModelDownloadSpec.paddle(version))
+    suspend fun refresh(specs: List<ModelDownloadSpec>) {
+        val requested = specs.mapTo(mutableSetOf()) { it.type }
+        if (ModelDownloadType.TESSERACT_ARABIC in requested) tesseractModels.refresh()
+        if (ModelDownloadType.ML_KIT_TRANSLATION in requested) languages.refresh { mlKit.getDownloadedLanguageModels() }
+    }
 
+    fun invalidateMlKitInventory() = languages.invalidate()
+    fun check(spec: ModelDownloadSpec): ModelReadiness = modelReadinessWithDependencies(spec, ::checkArtifact)
+    fun llm(kind: LlmModelKind) = check(ModelDownloadSpec.llm(kind))
+    fun paddle(version: PaddleModelVersion) = check(ModelDownloadSpec.paddle(version))
+    fun orientation() = check(ModelDownloadSpec.orientation())
+    fun tesseractArabic() = check(ModelDownloadSpec.tesseractArabic())
     fun mangaOcr(): ModelReadiness = check(ModelDownloadSpec.mangaOcr())
-
-    fun orientation(): ModelReadiness = check(ModelDownloadSpec.orientation())
-    fun tesseractArabic(): ModelReadiness = check(ModelDownloadSpec.tesseractArabic())
-
-    fun llm(kind: LlmModelKind): ModelReadiness = check(ModelDownloadSpec.llm(kind))
-
-    fun isLocalLlmSupported(): Boolean = localLlmDeviceCapability.isSupported()
+    fun isLocalLlmSupported() = localLlmDeviceCapability.isSupported()
 }
 
-/** Discard obsolete SDK snapshots when a deletion or another refresh overlaps this read. */
 internal class MlKitReadinessInventory {
-    @Volatile var installed: Set<String> = emptySet()
-        private set
-    private var generation = 0L
+    private class Snapshot(val codes: Set<String>)
+    private val latest = AtomicReference(Snapshot(emptySet()))
+    val installed: Set<String> get() = latest.get().codes
 
-    @Synchronized fun invalidate() {
-        generation++
-        installed = emptySet()
-    }
+    fun invalidate() { latest.set(Snapshot(emptySet())) }
 
     suspend fun refresh(query: suspend () -> Set<String>) {
-        val token = synchronized(this) { ++generation }
-        val snapshot = query().toSet()
-        synchronized(this) { if (generation == token) installed = snapshot }
+        // Starting a read supersedes older reads while its previous result remains available.
+        val ticket = latest.updateAndGet { Snapshot(it.codes) }
+        val result = query().toSet()
+        latest.compareAndSet(ticket, Snapshot(result))
     }
 }

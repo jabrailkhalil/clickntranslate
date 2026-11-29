@@ -288,6 +288,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.height
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import dev.clickn.translate.translate.MlKitDownloadPhase
 import dev.clickn.translate.translate.MlKitModelDownloadState
@@ -1066,9 +1067,11 @@ fun SettingsScreen(
             mlKitMissingModelsPrompt = null
             mlKitModelStatePair = state.pair
             mlKitModelsReady = true
-            mlKitDownloadedLanguageModels = runCatching {
-                viewModel.getDownloadedMlKitLanguageModels()
-            }.getOrDefault(mlKitDownloadedLanguageModels)
+            editorInventoryOrNull(viewModel::getDownloadedMlKitLanguageModels)?.let { inventory ->
+                if (state.pair == (sourceLang to targetLang) && translatorEngine == TranslatorEngine.GOOGLE_ML_KIT) {
+                    mlKitDownloadedLanguageModels = inventory
+                }
+            }
         }
     }
 
@@ -1077,8 +1080,15 @@ fun SettingsScreen(
         modelNetworkTestRunning = true
         modelNetworkTestResults = emptyList()
         scope.launch {
-            modelNetworkTestResults = viewModel.testModelDownloadNetwork()
-            modelNetworkTestRunning = false
+            try {
+                modelNetworkTestResults = viewModel.testModelDownloadNetwork()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                snackbarHostState.showSnackbar(failure.localizedMessage ?: failure.javaClass.simpleName)
+            } finally {
+                modelNetworkTestRunning = false
+            }
         }
     }
 
@@ -1087,6 +1097,8 @@ fun SettingsScreen(
     // 类型转换跟 doSave 保持一致（textSize.toInt() / loopInterval.toLongOrNull() 等）。
     fun buildSnapshot(): Settings = (initialSettings ?: Settings()).copy(
         translationPresets = translationPresets,
+        bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
+        mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX,
         activeTranslationPresetId = activeTranslationPresetId,
         pinnedLanguages = pinnedLanguages,
         overlayFontFileName = overlayFontFileName,
@@ -1250,47 +1262,21 @@ fun SettingsScreen(
         mergeStrength = mergeStrength,
         translationContextMode = translationContextMode,
         cleartextAllowedHosts = cleartextHostsWithLocalOcrUrls(
-            parseCleartextHosts(cleartextHostsText),
-            umiOcrBaseUrl,
-            lunaOcrBaseUrl,
-            ttsHttpBaseUrl
+            parseCleartextHosts(cleartextHostsText), umiOcrBaseUrl, lunaOcrBaseUrl,
+            ttsHttpBaseUrl, ttsMiniMaxBaseUrl, ttsMimoBaseUrl, ttsVolcengineBaseUrl,
         )
     )
 
-    fun buildTranslationPresetSnapshot(): Settings = buildSnapshot().copy(
-        customBorderStyle = customBorderStyle,
-        overlayFontFileName = overlayFontFileName,
-        overlayFontDisplayName = overlayFontDisplayName,
-        dictionaryPrompt = dictionaryPrompt,
-        paddleModelVersion = paddleModelVersion,
-        paddleDetectionProfile = paddleDetectionProfile,
-        textOrientationAutoDetect = textOrientAutoDetect,
-        captureContentOrientation = captureContentOrientation,
-        manualTextOrientation = manualTextOrient,
-        translationOutputFollowRecognition = translationOutputFollowRecognition,
-        translationOutputLayout = translationOutputLayout,
-        translationOutputDirection = translationOutputDirection,
-        translationGlossaryEnabled = translationGlossaryEnabled,
-        sendAppNameToTranslator = sendAppNameToTranslator,
-        dbnetProbThresh = dbnetProb,
-        dbnetBoxScoreThresh = dbnetScore,
-        dbnetUnclipRatio = dbnetUnclip,
-        mangaOcrDbnetUnclipRatio = mangaOcrDbnetUnclip,
-        bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
-        mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX
-    )
-
-    fun buildSettingsTransferSnapshot(): Settings = buildTranslationPresetSnapshot().copy(
-        foregroundAppDetectionMode = foregroundAppDetectionMode,
-    )
-
-    fun currentTranslationPresetHash(): String =
-        TranslationPresetCatalog.hashForSettings(buildTranslationPresetSnapshot())
+    val presetForm by remember(localLlmDeviceCapable) { derivedStateOf { buildSnapshot() } }
+    val formCredentials = remember(presetForm) { dev.clickn.translate.data.PresetCredentialPolicy.capture("", presetForm) }
+    val presetHash by remember(localLlmDeviceCapable) { derivedStateOf { TranslationPresetCatalog.hashForSettings(presetForm) } }
+    fun buildTranslationPresetSnapshot(): Settings = presetForm
+    fun buildSettingsTransferSnapshot(): Settings = presetForm
+    fun currentTranslationPresetHash(): String = presetHash
 
     fun currentMatchingTranslationPresetId(settingsHash: String = currentTranslationPresetHash()): String {
         val presets = TranslationPresetCatalog.all(translationPresets)
-        val credentialSnapshot = dev.clickn.translate.data.PresetCredentialPolicy.capture("", buildTranslationPresetSnapshot())
-        if (credentialMatchSnapshot != credentialSnapshot) return ""
+        if (credentialMatchSnapshot != formCredentials) return ""
         val activeMatch = presets.firstOrNull {
             it.id == activeTranslationPresetId && it.id in credentialMatchedPresetIds &&
                 TranslationPresetCatalog.matchesHash(it, settingsHash)
@@ -1876,12 +1862,15 @@ fun SettingsScreen(
     val searchFocusRequester = remember { FocusRequester() }
     val searchTargetRegistry = remember { SettingsSearchTargetRegistry() }
 
-    val credentialForm = buildTranslationPresetSnapshot()
-    val credentialFormSnapshot = dev.clickn.translate.data.PresetCredentialPolicy.capture("", credentialForm)
-    LaunchedEffect(initialSettings, translationPresets, credentialFormSnapshot) {
+    LaunchedEffect(initialSettings, translationPresets, formCredentials) {
         if (initialSettings == null) return@LaunchedEffect
-        credentialMatchedPresetIds = viewModel.matchingCredentialPresetIds(credentialForm)
-        credentialMatchSnapshot = credentialFormSnapshot
+        val checked = presetForm
+        val matches = viewModel.matchingCredentialPresetIds(checked)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (dev.clickn.translate.data.PresetCredentialPolicy.capture("", presetForm) == formCredentials) {
+            credentialMatchedPresetIds = matches
+            credentialMatchSnapshot = formCredentials
+        }
     }
 
     suspend fun downloadModelsForPreset(
@@ -1974,122 +1963,7 @@ fun SettingsScreen(
         try {
             val submittedBaseline = checkNotNull(formBaseline)
             val submittedDraft = buildSnapshot()
-            val saved = viewModel.save(
-                baseline = submittedBaseline,
-                draft = submittedDraft,
-                autoOcr = autoOcr,
-                baseUrl = baseUrl, apiKey = apiKey, model = model,
-                anthropicBaseUrl = anthropicBaseUrl,
-                anthropicApiKey = anthropicApiKey,
-                anthropicModel = anthropicModel,
-                targetLang = targetLang, sourceLang = sourceLang, prompt = prompt,
-                openAiRequestOptions = openAiRequestOptions,
-                textSize = textSize.toInt(), alpha = alpha,
-                overlayTextStyle = overlayTextStyle,
-                loopMs = loopInterval.toLongOrNull() ?: 2000L,
-                loopTriggerMode = loopTriggerMode,
-                loopTextStableDurationMs = loopTextStableDurationMs,
-                loopSkipSimilarFrames = loopSkipSimilarFrames,
-                loopFrameSimilarityThreshold = loopFrameSimilarityThreshold,
-                loopTextRegionMode = loopTextRegionMode,
-                loopTranslateRegionOnly = loopTranslateRegionOnly,
-                developerOptionsEnabled = developerOptionsEnabled,
-                performanceOverlayEnabled = performanceOverlayEnabled,
-                ocrScreenshotSavingEnabled = ocrScreenshotSavingEnabled,
-                disableTranslationCache = disableTranslationCache,
-                batchCumulativeCompletionTimeEnabled = batchCumulativeCompletionTimeEnabled,
-                shareEntireScreen = shareEntireScreen,
-                ocrRedBoxModeEnabled = ocrRedBoxModeEnabled,
-                ocrRedBoxShowSourceText = ocrRedBoxShowSourceText,
-                ocrRedBoxShowTranslation = ocrRedBoxShowTranslation,
-                streaming = streaming,
-                retryFailedTranslation = retryFailedTranslation,
-                ttsEnabled = ttsEnabled,
-                ttsProvider = ttsProvider,
-                ttsVoice = ttsVoice,
-                ttsEmotion = ttsEmotion,
-                ttsSpeed = ttsSpeed,
-                ttsPitch = ttsPitch,
-                ttsGainDb = ttsGainDb,
-                ttsHttpBaseUrl = ttsHttpBaseUrl,
-                ttsHttpBearerToken = ttsHttpBearerToken,
-                ttsHttpResponseMode = ttsHttpResponseMode,
-                ttsVolcengineResource = ttsVolcengineResource,
-                ttsVolcengineBaseUrl = ttsVolcengineBaseUrl,
-                ttsVolcengineApiKey = ttsVolcengineApiKey,
-                ttsVolcengineSpeaker = ttsVolcengineSpeaker,
-                ttsVolcengineModel = ttsVolcengineModel,
-                ttsVolcengineContext = ttsVolcengineContext,
-                ttsVolcenginePitch = ttsVolcenginePitch,
-                ttsVolcengineToneFidelity = ttsVolcengineToneFidelity,
-                ttsMiniMaxModel = ttsMiniMaxModel,
-                ttsMiniMaxBaseUrl = ttsMiniMaxBaseUrl,
-                ttsMiniMaxApiKey = ttsMiniMaxApiKey,
-                ttsMiniMaxVoice = ttsMiniMaxVoice,
-                ttsMiniMaxEmotion = ttsMiniMaxEmotion,
-                ttsMiniMaxSpeed = ttsMiniMaxSpeed,
-                ttsMiniMaxPitch = ttsMiniMaxPitch,
-                ttsMimoModel = ttsMimoModel,
-                ttsMimoBaseUrl = ttsMimoBaseUrl,
-                ttsMimoApiKey = ttsMimoApiKey,
-                ttsMimoVoice = ttsMimoVoice,
-                ttsMimoInstruction = ttsMimoInstruction,
-                ttsMimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt,
-                ttsMimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction,
-                ttsMimoVoiceSampleUri = ttsMimoVoiceSampleUri,
-                renderMode = renderMode,
-                translationBlockInteractionMode = translationBlockInteractionMode,
-                placement = placement,
-                overlayStyleMode = overlayStyleMode,
-                overlayTheme = overlayTheme,
-                customBg = customBg, customFg = customFg,
-                customBorder = customBorder, customBorderW = customBorderW.toInt(),
-                offsetX = offsetX.toInt(), offsetY = offsetY.toInt(),
-                ocrEngine = ocrEngine,
-                baiduKey = baiduKey, baiduSecret = baiduSecret, baiduEndpoint = baiduEndpoint,
-                baiduLanguage = baiduLanguage,
-                umiOcrBaseUrl = umiOcrBaseUrl,
-                lunaOcrBaseUrl = lunaOcrBaseUrl,
-                paddleAiStudioToken = paddleAiStudioToken,
-                tencentId = tencentId, tencentKey = tencentKey, tencentRegion = tencentRegion,
-                tencentEndpoint = tencentEndpoint,
-                tencentLanguage = tencentLanguage,
-                preprocess = PreprocessOptions(preUpscale, preInvert, preBinarize),
-                a11yVolume = a11yVolume,
-                floatingButtonSizeDp = floatingSize.toInt(),
-                floatingButtonAlpha = floatingAlpha,
-                floatingButtonSnapToEdge = floatingSnapEdge,
-                floatingButtonAutoDock = floatingAutoDock,
-                floatingButtonDockInsetDp = floatingDockInset.toInt(),
-                allowWrap = allowWrap,
-                avoidCollision = avoidCollision,
-                apiTimeoutSeconds = apiTimeoutSec.toInt(),
-                mergeAdjacentBlocks = mergeAdjacent,
-                mergeStrength = mergeStrength,
-                translationContextMode = translationContextMode,
-                cleartextAllowedHosts = parseCleartextHosts(cleartextHostsText),
-                translatorEngine = effectiveTranslatorEngine(),
-                deeplKey = deeplKey,
-                deeplPro = deeplPro,
-                deeplProtocol = deeplProtocol,
-                deeplBaseUrl = deeplBaseUrl,
-                deeplBearerAuth = deeplBearerAuth,
-                deeplCustomToken = deeplCustomToken,
-                niuTransMode = niuTransMode,
-                niuTransApiKey = niuTransApiKey,
-                niuTransAppId = niuTransAppId,
-                niuTransTermLibraryId = niuTransTermLibraryId,
-                niuTransMemoryLibraryId = niuTransMemoryLibraryId,
-                youdaoAppKey = youdaoAppKey,
-                youdaoAppSecret = youdaoAppSecret,
-                volcAccessKeyId = volcAk,
-                volcSecretAccessKey = volcSk,
-                volcRegion = volcRegion,
-                baiduFanyiAppId = baiduFanyiAppId,
-                baiduFanyiSecretKey = baiduFanyiSecret,
-                overlayFonts = overlayFontEntries,
-                activeTranslationPresetId = currentMatchingTranslationPresetId(),
-            )
+            val saved = viewModel.saveForm(submittedBaseline, submittedDraft)
             // Keep any new edits made while the disk write was in flight.
             val continued = rebaseSettingsEditingSnapshot(
                 SettingsEditingSnapshot(submittedDraft, buildSnapshot()), saved,
@@ -2111,8 +1985,7 @@ fun SettingsScreen(
             helpText = stringResource(R.string.settings_translation_preset_desc)
         ) {
             val presetSnapshot = buildTranslationPresetSnapshot()
-            val presetHash = TranslationPresetCatalog.hashForSettings(presetSnapshot)
-            val matchingPresetId = currentMatchingTranslationPresetId(presetHash)
+            val matchingPresetId = currentMatchingTranslationPresetId()
             val unsavedPresetName = stringResource(R.string.settings_translation_preset_unsaved_name)
             val unsavedPreset = if (initialSettings != null && matchingPresetId.isBlank()) {
                 TranslationPresetCatalog.fromSettings(
@@ -2437,22 +2310,8 @@ fun SettingsScreen(
         }
     }
 
-    val currentTranslationPresetHash = currentTranslationPresetHash()
-    val matchingTranslationPresetId = currentMatchingTranslationPresetId(currentTranslationPresetHash)
-    LaunchedEffect(
-        initialSettings,
-        activeTranslationPresetId,
-        translationPresets,
-        currentTranslationPresetHash,
-        credentialMatchSnapshot,
-        credentialMatchedPresetIds,
-    ) {
-        if (initialSettings == null) return@LaunchedEffect
-        if (credentialMatchSnapshot != credentialFormSnapshot) return@LaunchedEffect
-        if (activeTranslationPresetId != matchingTranslationPresetId) {
-            activeTranslationPresetId = matchingTranslationPresetId
-            viewModel.setActiveTranslationPreset(matchingTranslationPresetId)
-        }
+    LaunchedEffect(initialSettings) {
+        initialSettings?.let { viewModel.reconcileStoredPreset(it) }
     }
 
     if (showUnsavedDialog) {
@@ -3119,42 +2978,23 @@ fun SettingsScreen(
             mlKitDownloadedLanguageModels = emptySet()
             return@LaunchedEffect
         }
-        mlKitDownloadedLanguageModels = runCatching {
-            viewModel.getDownloadedMlKitLanguageModels()
-        }.getOrDefault(emptySet())
-        presetMlKitDownloadedLanguages = mlKitDownloadedLanguageModels
-        if (
-            sourceLang.isBlank() ||
-            sourceLang.equals(Languages.AUTO.code, ignoreCase = true) ||
-            targetLang.isBlank() ||
-            targetLang.equals(Languages.AUTO.code, ignoreCase = true) ||
-            !MlKitLanguagePolicy.isSupportedLanguageTag(sourceLang) ||
-            !MlKitLanguagePolicy.isSupportedLanguageTag(targetLang)
-        ) {
-            mlKitModelStatePair = null
-            mlKitModelsReady = null
-            mlKitMissingModelsPrompt = null
-            return@LaunchedEffect
-        }
-        val pair = sourceLang to targetLang
+        val requested = sourceLang to targetLang
         mlKitModelStatePair = null
         mlKitModelsReady = null
         mlKitMissingModelsPrompt = null
-        val missingResult = runCatching {
-            viewModel.getMissingMlKitLanguageModels(pair.first, pair.second)
-        }
-        val missingLanguages = missingResult.getOrDefault(emptySet())
-        mlKitModelsReady = missingResult.isSuccess && missingLanguages.isEmpty()
-        mlKitModelStatePair = pair
-        if (
-            missingResult.isSuccess &&
-            missingLanguages.isNotEmpty() &&
-            mlKitModelPromptDismissedPair != pair
-        ) {
-            mlKitMissingModelsPrompt = MlKitMissingModelsPrompt(
-                pair = pair,
-                missingLanguages = missingLanguages,
-            )
+        val inventory = loadEditorMlKitInventory(requested.first, requested.second, viewModel::getDownloadedMlKitLanguageModels)
+        if (requested != (sourceLang to targetLang) || translatorEngine != TranslatorEngine.GOOGLE_ML_KIT ||
+            mlKitModelDeleteRunning) return@LaunchedEffect
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            inventory.installed?.let {
+                mlKitDownloadedLanguageModels = it
+                presetMlKitDownloadedLanguages = it
+            }
+            mlKitModelStatePair = inventory.pair
+            mlKitModelsReady = inventory.missing?.isEmpty()
+            if (inventory.pair != null && !inventory.missing.isNullOrEmpty() && mlKitModelPromptDismissedPair != requested) {
+                mlKitMissingModelsPrompt = MlKitMissingModelsPrompt(requested, inventory.missing)
+            }
         }
     }
     LaunchedEffect(
@@ -3182,8 +3022,8 @@ fun SettingsScreen(
             systemTtsVoicesLoading = false
         }
     }
-    val modelDownloadStateKey = modelDownloadWorkInfos.map { it.id to it.state }
-    val modelDownloadStageKey = unfinishedModelDownloads.map { info ->
+    val modelDownloadStateKey = remember(modelDownloadWorkInfos) { modelDownloadWorkInfos.map { it.id to it.state } }
+    val modelDownloadStageKey = remember(unfinishedModelDownloads) { unfinishedModelDownloads.map { info ->
         ModelDownloadSpec.decode(
             info.progress.getString(
                 dev.clickn.translate.download.ModelDownloadWorker.KEY_CURRENT_SPEC
@@ -3192,6 +3032,7 @@ fun SettingsScreen(
             dev.clickn.translate.download.ModelDownloadWorker.KEY_BATCH_INDEX,
             0,
         )
+    }
     }
     val modelReadinessRequest = remember(translatorEngine, paddleModelVersion, translationPresets) {
         settingsModelReadinessRequest(
@@ -3555,7 +3396,7 @@ fun SettingsScreen(
     // Keep the snapshot reader as one capture. Calling the local function from
     // Scaffold content otherwise adds every form delegate to its constructor,
     // exceeding DEX's 255 argument-word limit as settings grow.
-    val readFormSnapshot: () -> Settings = ::buildSnapshot
+    val readFormSnapshot: () -> Settings = { presetForm }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -3772,9 +3613,7 @@ fun SettingsScreen(
                         onClick = {
                             showMlKitMoreLanguages = true
                             scope.launch {
-                                mlKitDownloadedLanguageModels = runCatching {
-                                    viewModel.getDownloadedMlKitLanguageModels()
-                                }.getOrDefault(mlKitDownloadedLanguageModels)
+                                editorInventoryOrNull(viewModel::getDownloadedMlKitLanguageModels)?.let { mlKitDownloadedLanguageModels = it }
                             }
                         },
                         label = { Text(stringResource(R.string.settings_on_device_translation_more)) },
@@ -4346,37 +4185,7 @@ fun SettingsScreen(
                 TranslatorConnectionTestPanel(
                     inputKey = readFormSnapshot(),
                     onTest = {
-                        viewModel.testTranslator(
-                                        translatorEngine = translatorEngine,
-                                        baseUrl = baseUrl,
-                                        apiKey = apiKey,
-                                        model = model,
-                                        anthropicBaseUrl = anthropicBaseUrl,
-                                        anthropicApiKey = anthropicApiKey,
-                                        anthropicModel = anthropicModel,
-                                        deeplKey = deeplKey,
-                                        deeplPro = deeplPro,
-                                        deeplProtocol = deeplProtocol,
-                                        deeplBaseUrl = deeplBaseUrl,
-                                        deeplBearerAuth = deeplBearerAuth,
-                                        deeplCustomToken = deeplCustomToken,
-                                        niuTransMode = niuTransMode,
-                                        niuTransApiKey = niuTransApiKey,
-                                        niuTransAppId = niuTransAppId,
-                                        niuTransTermLibraryId = niuTransTermLibraryId,
-                                        niuTransMemoryLibraryId = niuTransMemoryLibraryId,
-                                        youdaoAppKey = youdaoAppKey,
-                                        youdaoAppSecret = youdaoAppSecret,
-                                        apiTimeoutSeconds = apiTimeoutSec.toInt(),
-                                        volcAccessKeyId = volcAk,
-                                        volcSecretAccessKey = volcSk,
-                                        volcRegion = volcRegion,
-                                        baiduFanyiAppId = baiduFanyiAppId,
-                                        baiduFanyiSecretKey = baiduFanyiSecret,
-                                        tencentSecretId = tencentId,
-                                        tencentSecretKey = tencentKey,
-                                        tencentRegion = tencentRegion
-                        )
+                        viewModel.testTranslationForm(readFormSnapshot())
                     },
                     onModels = { fetchedModels = it },
                 )
@@ -12464,4 +12273,40 @@ private fun LlmMirrorRadioRow(
         )
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 4.dp))
     }
+}
+
+internal data class EditorMlKitInventory(
+    val installed: Set<String>?,
+    val pair: Pair<String, String>?,
+    val missing: Set<String>?,
+)
+
+internal suspend fun <T> editorInventoryOrNull(fetch: suspend () -> T): T? {
+    val value = try {
+        fetch()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+    return value
+}
+
+internal suspend fun loadEditorMlKitInventory(
+    source: String, target: String, fetch: suspend () -> Set<String>,
+): EditorMlKitInventory {
+    val installed = editorInventoryOrNull(fetch)
+    val valid = listOf(source, target).all { it.isNotBlank() && !it.equals(Languages.AUTO.code, ignoreCase = true) &&
+        MlKitLanguagePolicy.isSupportedLanguageTag(it) }
+    if (!valid) return EditorMlKitInventory(installed, null, null)
+    val pair = source to target
+    val needed = MlKitLanguagePolicy.requiredDownloadLanguages(MlKitLanguagePolicy.resolveConfiguredSource(source),
+        MlKitLanguagePolicy.resolveTarget(target))
+    val missing = when {
+        needed.isEmpty() -> emptySet()
+        installed == null -> null
+        else -> needed - installed
+    }
+    return EditorMlKitInventory(installed, pair, missing)
 }

@@ -20,7 +20,7 @@ class MlKitRecentSourceLanguageTest {
                 .contains("viewModel.rememberMlKitSourceLanguage($argument)"))
         }
         assertFalse(screen.contains("mlKitRecentSourceLanguages = mlKitRecentSources"))
-        val save = viewModel.substringAfter("suspend fun save(")
+        val save = viewModel.substringAfter("suspend fun saveForm(").substringBefore("suspend fun reconcileStoredPreset(")
         assertFalse(save.contains("mlKitRecentSourceLanguages"))
         val remember = viewModel.substringAfter("internal fun rememberMlKitSourceLanguage(")
             .substringBefore("private val autoOcrSettingsSaver")

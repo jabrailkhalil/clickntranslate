@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.gallery
 
 import android.app.NotificationChannel
@@ -9,310 +8,41 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
 import dev.clickn.translate.R
-import dev.clickn.translate.data.RenderMode
 import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.data.RenderMode
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.needsRawBitmap
 import dev.clickn.translate.ocr.BitmapPreprocessor
 import dev.clickn.translate.ocr.RoutingOcrEngine
 import dev.clickn.translate.ocr.TextBlock
-import dev.clickn.translate.ocr.TextOrientation
-import dev.clickn.translate.ocr.TextRegionGranularity
 import dev.clickn.translate.translate.RoutingTranslator
 import dev.clickn.translate.translate.TranslationVisualContextPreparer
 import dev.clickn.translate.translate.TranslationVisualDebugStore
 import dev.clickn.translate.ui.MainActivity
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import timber.log.Timber
 import kotlinx.serialization.json.Json
-import kotlin.math.ceil
-import kotlin.math.floor
+import timber.log.Timber
 
 @HiltWorker
 class GalleryTranslationWorker @AssistedInject constructor(
-    @Assisted appContext: Context,
-    @Assisted workerParams: WorkerParameters,
-    private val repository: GalleryTranslationRepository,
-    private val imageDecoder: GalleryImageDecoder,
-    private val ocrEngine: RoutingOcrEngine,
-    private val translator: RoutingTranslator,
-    private val translatedPreviewStore: GalleryTranslatedPreviewStore,
-    private val json: Json,
+    @Assisted appContext: Context, @Assisted workerParams: WorkerParameters,
+    private val repository: GalleryTranslationRepository, private val imageDecoder: GalleryImageDecoder,
+    private val ocrEngine: RoutingOcrEngine, private val translator: RoutingTranslator,
+    private val translatedPreviewStore: GalleryTranslatedPreviewStore, private val json: Json,
 ) : CoroutineWorker(appContext, workerParams) {
-
-    private val translationVisualDebugStore by lazy {
-        TranslationVisualDebugStore.forContext(applicationContext)
-    }
-
-    override suspend fun doWork(): Result {
-        val taskId = inputData.getString(KEY_TASK_ID).orEmpty()
-        if (taskId.isBlank()) return Result.failure()
-        val retryIds = inputData.getStringArray(KEY_RETRY_ITEM_IDS).orEmpty()
-        val retryVersions = inputData.getLongArray(KEY_RETRY_ITEM_VERSIONS) ?: LongArray(0)
-        if (retryIds.size != retryVersions.size || retryIds.size > GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK ||
-            retryIds.toSet().size != retryIds.size
-        ) return Result.failure()
-        if (retryIds.isNotEmpty()) {
-            val expectedStatus = GalleryTaskStatus.entries.firstOrNull {
-                it.name == inputData.getString(KEY_RETRY_TASK_STATUS)
-            } ?: return Result.failure()
-            if (expectedStatus !in setOf(GalleryTaskStatus.FAILED, GalleryTaskStatus.PARTIAL, GalleryTaskStatus.CANCELED)) {
-                return Result.failure()
-            }
-            repository.resetSelectedFailures(taskId, GalleryRetrySelection(
-                taskStatus = expectedStatus,
-                finishedAtMs = inputData.getLong(KEY_RETRY_TASK_FINISHED_AT, 0L),
-                items = retryIds.indices.map { GalleryRetryItem(retryIds[it], retryVersions[it]) },
-            ))
-        }
-        val task = repository.getTask(taskId) ?: return Result.failure()
-        if (!canProcessGalleryTask(task.status)) return Result.success()
-
-        val settings = try {
-            repository.settingsForTask(task)
-        } catch (invalid: GalleryTaskSnapshotException) {
-            repository.failTaskConfiguration(taskId, requireNotNull(invalid.message))
-            return Result.failure()
-        }
-        val useForeground = GalleryTranslationWorkPolicy.shouldUseForeground(
-            imageCount = task.totalCount,
-            translatorEngine = settings.translatorEngine,
-        )
-        if (useForeground) {
-            setForeground(createForegroundInfo(task, task.completedCount))
-        }
-
-        repository.resetInterruptedItems(taskId)
-        if (!repository.markTaskRunning(taskId)) return Result.success()
-        Timber.i("Gallery translation started task=%s images=%d", taskId, task.totalCount)
-
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val latestTask = repository.getTask(taskId) ?: return Result.failure()
-            if (latestTask.status == GalleryTaskStatus.CANCELED) return Result.success()
-            val pending = repository.nextPendingItem(taskId) ?: break
-            val item = repository.markItemRunning(taskId, pending) ?: continue
-
-            try {
-                processItem(item, settings)
-                val progress = repository.refreshProgress(taskId)
-                if (useForeground) {
-                    setForeground(createForegroundInfo(latestTask, progress.completed))
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                val message = error.message?.take(500) ?: error.javaClass.simpleName
-                val nextAttemptCount = item.attemptCount
-                val retry = if (
-                    error is IncompleteTranslationException ||
-                    error is TranslationRequestException
-                ) {
-                    GalleryTranslationWorkPolicy.shouldRetryFailedTranslation(
-                        enabled = settings.retryFailedTranslation &&
-                            !translator.handlesTranslationFailureRetry(settings),
-                        attemptCount = nextAttemptCount,
-                    )
-                } else {
-                    GalleryTranslationWorkPolicy.shouldRetry(error, nextAttemptCount)
-                }
-                Timber.w(
-                    error,
-                    "Gallery translation item failed task=%s item=%s retry=%s attempt=%d",
-                    taskId,
-                    item.id,
-                    retry,
-                    nextAttemptCount,
-                )
-                val failedVersion = (error as? IncompleteTranslationException)?.resultVersion ?: item.updatedAtMs
-                if (!repository.markItemFailure(item.id, failedVersion, retry, message)) continue
-                repository.refreshProgress(taskId, message)
-                if (retry) {
-                    repository.markTaskWaitingRetry(taskId, message)
-                    return Result.retry()
-                }
-            }
-        }
-
-        currentCoroutineContext().ensureActive()
-        val status = repository.finishTask(taskId)
-        Timber.i("Gallery translation finished task=%s status=%s", taskId, status)
-        return Result.success()
-    }
-
-    private suspend fun processItem(
-        item: GalleryTranslationItemEntity,
-        settings: Settings,
-    ) {
-        val workContext = currentCoroutineContext()
-        var decoded: GalleryDecodedImage? = null
-        var preprocessed: Bitmap? = null
-        try {
-            decoded = imageDecoder.decode(item, checkpoint = { workContext.ensureActive() })
-            workContext.ensureActive()
-            val saved = GallerySegmentRecovery.resume(item, decoded.bitmap.width, decoded.bitmap.height, json)
-            val segments = if (translator.isEndToEndFor(settings)) {
-                if (saved != null && GallerySegmentRecovery.missingIndices(saved).isEmpty()) saved else {
-                    val fresh = translateOrThrow {
-                        translator.ocrAndTranslate(decoded.bitmap, settings)
-                    }.map { (block, text) -> GalleryTranslationSegment.from(block, text) }
-                    GallerySegmentRecovery.mergeImageOnlyResult(saved, fresh)
-                }
-            } else {
-                val preprocessOptions = if (settings.ocrEngine.needsRawBitmap) {
-                    settings.preprocess.copy(invert = false, binarize = false)
-                } else {
-                    settings.preprocess
-                }
-                val blocks = saved?.map(::restoreGalleryTextBlock) ?: run {
-                    val ocrInput = BitmapPreprocessor.apply(decoded.bitmap, preprocessOptions)
-                    preprocessed = ocrInput
-                    val rawBlocks = try {
-                        ocrEngine.recognizeWithSettings(bitmap = ocrInput, kind = settings.ocrEngine, settings = settings)
-                    } finally {
-                        if (ocrInput !== decoded.bitmap && !ocrInput.isRecycled) ocrInput.recycle()
-                        preprocessed = null
-                    }
-                    workContext.ensureActive()
-                    if (preprocessOptions.upscale2x) rawBlocks.map(::downscaleGalleryOcrBlock) else rawBlocks
-                }
-                if (blocks.isEmpty()) throw NoTextDetectedException()
-                val visualPreparation = withContext(Dispatchers.Default) {
-                    TranslationVisualContextPreparer.prepare(
-                        bitmap = decoded.bitmap,
-                        blocks = blocks,
-                        settings = settings,
-                        presentation = RenderMode.BLOCKS,
-                        combineIntoSingleOutput = false,
-                        origin = "gallery-${item.id}",
-                        debugStore = translationVisualDebugStore,
-                    )
-                }
-                visualPreparation.context?.let { visual ->
-                    Timber.i(
-                        "Gallery visual context item=%s image=%dx%d bytes=%d sha256=%s debugPath=%s",
-                        item.id,
-                        visual.width,
-                        visual.height,
-                        visual.byteCount,
-                        visual.sha256,
-                        visualPreparation.debugArtifact?.absolutePath ?: "none",
-                    )
-                }
-                GallerySegmentRecovery.translateMissing(saved ?: blocks.map { GalleryTranslationSegment.from(it, null) }) { pending ->
-                    translateOrThrow { translator.translateBatch(pending, visualPreparation.settings) }
-                }
-            }
-            if (segments.isEmpty() || segments.all { it.sourceText.isBlank() && it.translatedText.isBlank() }) throw NoTextDetectedException()
-            val missing = GallerySegmentRecovery.missingIndices(segments)
-            if (missing.isNotEmpty()) {
-                workContext.ensureActive()
-                val progress = repository.checkpointIncompleteItem(item.id, item.updatedAtMs, decoded,
-                    decoded.bitmap.width, decoded.bitmap.height, segments) ?: return
-                val total = segments.count { it.sourceText.isNotBlank() }
-                throw IncompleteTranslationException(progress.updatedAtMs,
-                    AppLocalePrefs.live(applicationContext).getString(R.string.gallery_item_partial_error,
-                        total - missing.size, total))
-            }
-            workContext.ensureActive()
-            val completed = repository.completeItem(
-                itemId = item.id,
-                expectedVersion = item.updatedAtMs,
-                decoded = decoded,
-                processedWidth = decoded.bitmap.width,
-                processedHeight = decoded.bitmap.height,
-                segments = segments,
-            ) ?: return
-            // A cancelled/replaced claim cannot warm a cache for a result it did not commit.
-            workContext.ensureActive()
-            translatedPreviewStore.storeTranslatedPreview(
-                item = completed,
-                source = decoded.bitmap,
-                processedWidth = decoded.bitmap.width,
-                processedHeight = decoded.bitmap.height,
-                segments = segments,
-                settings = settings,
-            )
-        } finally {
-            preprocessed?.takeIf { it !== decoded?.bitmap && !it.isRecycled }?.recycle()
-            decoded?.bitmap?.takeIf { !it.isRecycled }?.recycle()
-        }
-    }
-
-    private suspend fun <T> translateOrThrow(block: suspend () -> T): T = try {
-        block()
-    } catch (cancellation: CancellationException) {
-        throw cancellation
-    } catch (error: Throwable) {
-        throw TranslationRequestException(error)
-    }
-
-    private fun createForegroundInfo(
-        task: GalleryTranslationTaskEntity,
-        completed: Int,
-    ): ForegroundInfo {
-        val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    NOTIFICATION_CHANNEL_ID,
-                    applicationContext.getString(R.string.gallery_notification_channel),
-                    NotificationManager.IMPORTANCE_LOW,
-                )
-            )
-        }
-        val openTasks = PendingIntent.getActivity(
-            applicationContext,
-            task.id.hashCode(),
-            Intent(applicationContext, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_START_ROUTE, ROUTE_GALLERY_TASKS)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val progressText = applicationContext.getString(
-            R.string.gallery_notification_progress,
-            completed,
-            task.totalCount,
-        )
-        val notification = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_gallery)
-            .setContentTitle(applicationContext.getString(R.string.gallery_notification_title))
-            .setContentText(progressText)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setContentIntent(openTasks)
-            .setProgress(task.totalCount, completed, false)
-            .build()
-        val notificationId = NOTIFICATION_ID_BASE + (task.id.hashCode() and 0x0FFF)
-        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            ForegroundInfo(
-                notificationId,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            ForegroundInfo(notificationId, notification)
-        }
-    }
-
-    private class NoTextDetectedException : IllegalStateException("No text detected.")
-    private class IncompleteTranslationException(val resultVersion: Long, message: String) : IllegalStateException(message)
-    private class TranslationRequestException(cause: Throwable) :
-        IllegalStateException(cause.message ?: cause.javaClass.simpleName, cause)
-
     companion object {
         const val KEY_TASK_ID = "task_id"
         const val KEY_RETRY_ITEM_IDS = "retry_item_ids"
@@ -320,39 +50,166 @@ class GalleryTranslationWorker @AssistedInject constructor(
         const val KEY_RETRY_TASK_STATUS = "retry_task_status"
         const val KEY_RETRY_TASK_FINISHED_AT = "retry_task_finished_at"
         const val ROUTE_GALLERY_TASKS = "GalleryTasks"
-        private const val NOTIFICATION_CHANNEL_ID = "gallery_translation"
-        private const val NOTIFICATION_ID_BASE = 6100
+        private const val CHANNEL = "gallery_translation"
+    }
+
+    private val labels by lazy { AppLocalePrefs.live(applicationContext) }
+    private val visualLog by lazy { TranslationVisualDebugStore.forContext(applicationContext) }
+
+    override suspend fun doWork(): Result {
+        val ticket = GalleryWorkTicket.read(inputData) ?: return Result.failure()
+        val id = ticket.taskId
+        ticket.retry?.let { repository.resetSelectedFailures(id, it) }
+        val task = repository.getTask(id) ?: return Result.failure()
+        if (!task.status.canRun) return Result.success()
+        val configuration = try { repository.settingsForTask(task) }
+        catch (broken: GalleryTaskSnapshotException) {
+            repository.failTaskConfiguration(id, broken.message ?: "Invalid gallery settings")
+            return Result.failure()
+        }
+        val notify = GalleryTranslationWorkPolicy.shouldUseForeground(task.totalCount, configuration.translatorEngine)
+        if (notify) setForeground(notification(task, task.completedCount))
+        repository.resetInterruptedItems(id)
+        if (!repository.markTaskRunning(id)) return Result.success()
+
+        Timber.i("Processing gallery job %s (%d images)", id, task.totalCount)
+        val job = currentCoroutineContext()
+        while (true) {
+            job.ensureActive()
+            val current = repository.getTask(id) ?: return Result.failure()
+            if (!current.status.canRun) return Result.success()
+            val candidate = repository.nextPendingItem(id) ?: break
+            val claim = repository.markItemRunning(id, candidate) ?: continue
+            val failure = try {
+                process(claim, configuration)
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) { error }
+            if (failure == null) {
+                val counts = repository.refreshProgress(id)
+                if (notify) setForeground(notification(current, counts.completed))
+            } else if (recordFailure(id, claim, configuration, failure)) return Result.retry()
+        }
+        job.ensureActive()
+        Timber.i("Gallery job %s finished with %s", id, repository.finishTask(id))
+        return Result.success()
+    }
+
+    private class RequestFailure(cause: Throwable) : Exception(cause.message ?: cause.javaClass.simpleName, cause)
+    private class Untranslated(val version: Long, message: String) : Exception(message)
+
+    private suspend fun recordFailure(taskId: String, item: GalleryTranslationItemEntity, settings: Settings, why: Throwable): Boolean {
+        val message = (why.message ?: why.javaClass.simpleName).take(500)
+        val retry = when (why) {
+            is RequestFailure, is Untranslated -> GalleryTranslationWorkPolicy.shouldRetryFailedTranslation(
+                settings.retryFailedTranslation && !translator.handlesTranslationFailureRetry(settings), item.attemptCount)
+            else -> GalleryTranslationWorkPolicy.shouldRetry(why, item.attemptCount)
+        }
+        val version = (why as? Untranslated)?.version ?: item.updatedAtMs
+        Timber.w(why, "Gallery job %s item %s, attempt %d, retry %s", taskId, item.id, item.attemptCount, retry)
+        if (!repository.markItemFailure(item.id, version, retry, message)) return false
+        repository.refreshProgress(taskId, message)
+        if (retry) repository.markTaskWaitingRetry(taskId, message)
+        return retry
+    }
+
+    private suspend fun <T> request(block: suspend () -> T): T = try { block() }
+    catch (cancelled: CancellationException) { throw cancelled }
+    catch (error: Throwable) { throw RequestFailure(error) }
+
+    private suspend fun process(item: GalleryTranslationItemEntity, settings: Settings) {
+        val scope = currentCoroutineContext()
+        val decoded = imageDecoder.decode(item, checkpoint = { scope.ensureActive() })
+        val source = decoded.bitmap
+        try {
+            scope.ensureActive()
+            val segments = translatedSegments(item, source, settings)
+            val pending = GallerySegmentRecovery.missingIndices(segments)
+            require(segments.any { it.sourceText.isNotBlank() || it.translatedText.isNotBlank() }) { "No text detected." }
+            scope.ensureActive()
+            if (pending.isNotEmpty()) {
+                val saved = repository.checkpointIncompleteItem(item.id, item.updatedAtMs, decoded, source.width, source.height, segments) ?: return
+                val total = segments.count { it.sourceText.isNotBlank() }
+                throw Untranslated(saved.updatedAtMs, labels.getString(R.string.gallery_item_partial_error, total - pending.size, total))
+            }
+            val completed = repository.completeItem(item.id, item.updatedAtMs, decoded, source.width, source.height, segments) ?: return
+            scope.ensureActive()
+            translatedPreviewStore.storeTranslatedPreview(item = completed, source = source, processedWidth = source.width,
+                processedHeight = source.height, segments = segments, settings = settings)
+        } finally {
+            if (!source.isRecycled) source.recycle()
+        }
+    }
+
+    private suspend fun translatedSegments(item: GalleryTranslationItemEntity, image: Bitmap,
+        settings: Settings): List<GalleryTranslationSegment> {
+        val saved = GallerySegmentRecovery.resume(item, image.width, image.height, json)
+        if (saved != null && GallerySegmentRecovery.missingIndices(saved).isEmpty()) return saved
+        if (translator.isEndToEndFor(settings)) {
+            val result = request { translator.ocrAndTranslate(image, settings) }
+            return GallerySegmentRecovery.mergeImageOnlyResult(saved, result.map { (source, translation) -> GalleryTranslationSegment.from(source, translation) })
+        }
+        val blocks = saved?.map(GalleryTranslationSegment::toRecognizedBlock) ?: recognize(image, settings)
+        if (blocks.isEmpty()) return emptyList()
+        val visualPreparation = withContext(Dispatchers.Default) {
+            TranslationVisualContextPreparer.prepare(bitmap = image, blocks = blocks, settings = settings,
+                presentation = RenderMode.BLOCKS, combineIntoSingleOutput = false, origin = "gallery-${item.id}", debugStore = visualLog)
+        }
+        visualPreparation.context?.let {
+            Timber.i("Gallery image context %s %dx%d (%d bytes) sha256=%s diagnostics=%s", item.id, it.width, it.height,
+                it.byteCount, it.sha256, visualPreparation.debugArtifact?.absolutePath.orEmpty())
+        }
+        val checkpoint = saved ?: blocks.map { GalleryTranslationSegment.from(it, null) }
+        return GallerySegmentRecovery.translateMissing(checkpoint) { missingText ->
+            request { translator.translateBatch(missingText, visualPreparation.settings) }
+        }
+    }
+
+    private suspend fun recognize(source: Bitmap, settings: Settings): List<TextBlock> {
+        val filter = settings.preprocess.let {
+            if (settings.ocrEngine.needsRawBitmap) it.copy(invert = false, binarize = false) else it
+        }
+        val image = BitmapPreprocessor.apply(source, filter)
+        try {
+            val found = ocrEngine.recognizeWithSettings(image, settings.ocrEngine, settings = settings)
+            currentCoroutineContext().ensureActive()
+            return if (filter.upscale2x) found.map(::downscaleGalleryOcrBlock) else found
+        } finally { if (image !== source && !image.isRecycled) image.recycle() }
+    }
+
+    private fun notification(task: GalleryTranslationTaskEntity, finished: Int): ForegroundInfo {
+        val manager = applicationContext.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(CHANNEL) == null) {
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, labels.getString(R.string.gallery_notification_channel), NotificationManager.IMPORTANCE_LOW))
+        }
+        val route = Intent(applicationContext, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_START_ROUTE, ROUTE_GALLERY_TASKS)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = PendingIntent.getActivity(applicationContext, task.id.hashCode(), route,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val progress = NotificationCompat.Builder(applicationContext, CHANNEL).apply {
+            setContentIntent(open)
+            setSmallIcon(android.R.drawable.ic_menu_gallery)
+            setContentTitle(labels.getString(R.string.gallery_notification_title))
+            setContentText(labels.getString(R.string.gallery_notification_progress, finished, task.totalCount))
+            setProgress(task.totalCount, finished, false)
+            setOnlyAlertOnce(true)
+            setOngoing(true)
+        }.build()
+        val id = 6100 + (task.id.hashCode() and 0xfff)
+        return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) ForegroundInfo(id, progress)
+            else ForegroundInfo(id, progress, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 }
 
-internal fun restoreGalleryTextBlock(segment: GalleryTranslationSegment): TextBlock = TextBlock(
-    text = segment.sourceText,
-    boundingBox = segment.boundingBox.toAndroidRect(),
-    sourceBoxes = segment.sourceBoxes.map(GalleryRect::toAndroidRect),
-    confidence = segment.confidence,
-    recognizedLanguage = segment.recognizedLanguage,
-    layoutOrientation = segment.layoutOrientation?.let { value -> TextOrientation.entries.firstOrNull { it.name == value } },
-    bubbleGroupId = segment.bubbleGroupId,
-    regionId = segment.regionId,
-    parentRegionId = segment.parentRegionId,
-    regionGranularity = TextRegionGranularity.entries.firstOrNull { it.name == segment.regionGranularity }
-        ?: TextRegionGranularity.UNKNOWN,
-    presentationRotationDegrees = segment.presentationRotationDegrees,
-)
+internal fun restoreGalleryTextBlock(segment: GalleryTranslationSegment) = segment.toRecognizedBlock()
 
+/** Round outward, including odd negative detector coordinates, to retain the full original glyph. */
 internal fun downscaleGalleryOcrBlock(block: TextBlock): TextBlock {
-    fun Rect.half(): Rect = Rect(
-        floor(left / 2.0).toInt(), floor(top / 2.0).toInt(),
-        ceil(right / 2.0).toInt(), ceil(bottom / 2.0).toInt(),
-    )
-    return block.copy(
-        boundingBox = block.boundingBox.half(),
-        sourceBoxes = block.sourceBoxes.map { it.half() },
-    )
+    fun scale(rect: Rect): Rect = Rect(rect.left shr 1, rect.top shr 1,
+        (rect.right shr 1) + (rect.right and 1), (rect.bottom shr 1) + (rect.bottom and 1))
+    return block.copy(boundingBox = scale(block.boundingBox), sourceBoxes = block.sourceBoxes.map(::scale))
 }
 
-/** Replayed work may outlive its Room task, including an already completed retry. */
-internal fun canProcessGalleryTask(status: GalleryTaskStatus): Boolean = when (status) {
-    GalleryTaskStatus.QUEUED, GalleryTaskStatus.RUNNING, GalleryTaskStatus.WAITING_RETRY -> true
-    else -> false
-}
+internal fun canProcessGalleryTask(status: GalleryTaskStatus) = status.canRun

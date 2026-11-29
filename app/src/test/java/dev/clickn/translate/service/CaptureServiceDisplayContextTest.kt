@@ -51,9 +51,9 @@ class CaptureServiceDisplayContextTest {
                 screenshotterSource,
                 "override fun onCapturedContentResize(width: Int, height: Int)"
             ),
-            Case("resize existing virtual display", resizeFunction, "display.resize(targetWidth, targetHeight, density)"),
-            Case("attach resized ImageReader surface", resizeFunction, "display.setSurface(newReader.surface)"),
-            Case("replace active ImageReader", resizeFunction, "imageReader = newReader")
+            Case("resize existing virtual display", resizeFunction, "before.display.resize(candidate.width, candidate.height, density)"),
+            Case("attach resized ImageReader surface", resizeFunction, "before.display.surface = candidate.surface"),
+            Case("replace active ImageReader", resizeFunction, "output = Output(active, before.display)")
         )
 
         cases.forEach { case ->

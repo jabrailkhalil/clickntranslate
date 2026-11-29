@@ -68,7 +68,8 @@ class CloudConnectionUiContractTest {
             "no wrap" to link.contains("softWrap = false"),
             "ellipsis" to link.contains("overflow = TextOverflow.Ellipsis"),
             "button after model" to (cloud.indexOf("TranslatorConnectionTestPanel(") > cloud.indexOf("value = draft.cloudModel")),
-            "both layouts wired" to (Regex("onTestCloudConnection = viewModel::testCloudConnection").findAll(setup).count() == 2),
+            "both layouts use the same connection action" to (setup.contains("onTestCloudConnection = viewModel::testCloudConnection")
+                && Regex("page\\(Modifier\\.weight\\(1f\\)\\)").findAll(setup).count() == 2),
             "settings shared panel" to source("ui/SettingsScreen.kt").contains("TranslatorConnectionTestPanel("),
             "settings shared tester" to source("ui/SettingsViewModel.kt").contains("return connectionTester.test(temp)"),
             "setup shared tester" to testMethod.contains("connectionTester.test(OnboardingPolicy.apply(settingsRepository.get(), draft))"),

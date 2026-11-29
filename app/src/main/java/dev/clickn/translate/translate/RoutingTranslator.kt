@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import android.graphics.Bitmap
@@ -14,12 +13,8 @@ import dev.clickn.translate.util.RuntimePerformanceStage
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import timber.log.Timber
 
-/** 按 [Settings.translatorEngine] 路由到用户选择的翻译引擎。 */
 @Singleton
 class RoutingTranslator @Inject constructor(
     private val openAi: OpenAiTranslator,
@@ -40,447 +35,166 @@ class RoutingTranslator @Inject constructor(
     private val translationMemory: TranslationMemoryService,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
 ) : Translator {
+private val backends = mapOf(
+        TranslatorEngine.ANTHROPIC to anthropic, TranslatorEngine.OPENAI to openAi, TranslatorEngine.DEEPL to deepl,
+        TranslatorEngine.LINGVA to community, TranslatorEngine.MYMEMORY to community, TranslatorEngine.LIBRETRANSLATE to community,
+        TranslatorEngine.GOOGLE to google, TranslatorEngine.GOOGLE_ML_KIT to googleMlKit, TranslatorEngine.NIUTRANS to niuTrans,
+        TranslatorEngine.VOLC to volc, TranslatorEngine.BAIDU_FANYI to baiduFanyi, TranslatorEngine.TENCENT to tencent,
+        TranslatorEngine.YOUDAO_PICTRANS to youdaoPicTrans,
+    )
+
+    private fun engineFor(settings: Settings): Translator = when (settings.translatorEngine) {
+        TranslatorEngine.LOCAL_SAKURA -> if (shouldUseLocalSakura(settings.sourceLang, settings.targetLang,
+                llamaEngineHolder.isDeviceCapable())) sakura else openAi
+        TranslatorEngine.LOCAL_HY_MT2 -> if (shouldUseLocalHyMt2(llamaEngineHolder.isDeviceCapable())) hyMt2 else openAi
+        else -> backends.getValue(settings.translatorEngine)
+    }
+
+    internal companion object {
+        fun supportsSakuraSource(sourceLang: String) = sourceLang.trim().substringBefore('-').equals("ja", ignoreCase = true)
+        fun supportsSakuraTarget(targetLang: String) = targetLang.trim().equals("zh-CN", ignoreCase = true)
+        fun shouldUseLocalSakura(sourceLang: String, targetLang: String, deviceCapable: Boolean) =
+            deviceCapable && supportsSakuraSource(sourceLang) && supportsSakuraTarget(targetLang)
+        fun shouldUseLocalHyMt2(deviceCapable: Boolean) = deviceCapable
+    }
+
+    private fun localText(text: String, settings: Settings): String =
+        ChineseScriptNormalizer.normalizeForTarget(text, settings.targetLang)
+
+    private suspend inline fun <T> timed(source: String, settings: Settings, kind: String, action: () -> T): T {
+        val start = SystemClock.elapsedRealtime()
+        val result = action()
+        performanceDiagnostics.observe(stage = RuntimePerformanceStage.TRANSLATION, elapsedMs =
+            (SystemClock.elapsedRealtime() - start).coerceAtLeast(0L), operationKey = RuntimePerformanceKeyPolicy.text(
+                "${settings.translatorEngine.name}/${settings.translationContextMode.name}/$kind", 1, source.length))
+        return result
+    }
+
+    private fun immediate(source: String, settings: Settings, recalled: String?): String? = when {
+        recalled != null -> localText(recalled, settings)
+        shouldPassthroughNumericTranslation(source) -> source
+        else -> null
+    }
+
     override suspend fun translate(source: String, settings: Settings): String? {
         performanceDiagnostics.beginTranslation()
-        translationMemory.recall(source, settings)?.let { memory ->
-            return normalizePlain(memory.correctedTranslation, settings)
-        }
-        if (shouldPassthroughNumericTranslation(source)) {
-            logNumericPassthrough(stage = "translate", count = 1, total = 1)
-            return source
-        }
-        val enriched = translationContextResolver.enrich(source, settings)
-        val startedAt = SystemClock.elapsedRealtime()
-        val translated = engineFor(enriched).translate(source, enriched)
-        performanceDiagnostics.observe(
-            stage = RuntimePerformanceStage.TRANSLATION,
-            operationKey = RuntimePerformanceKeyPolicy.text(
-                operation = "${enriched.translatorEngine.name}/${enriched.translationContextMode.name}/single",
-                itemCount = 1,
-                characterCount = source.length,
-            ),
-            elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L),
-        )
-        return normalizeText(
-            text = translated,
-            settings = enriched,
-            stage = "translate"
-        )
+        val existing = translationMemory.recall(source, settings)
+        immediate(source, settings, existing?.correctedTranslation)?.let { return it }
+        val request = translationContextResolver.enrich(source, settings)
+        val answer = timed(source, request, "single") { engineFor(request).translate(source, request) }
+        return answer?.let { localText(it, request) }
     }
 
-    override fun translateStream(source: String, settings: Settings): Flow<String> =
-        flow {
-            performanceDiagnostics.beginTranslation()
-            translationMemory.recall(source, settings)?.let { memory ->
-                emit(memory.correctedTranslation)
-                return@flow
-            }
-            if (shouldPassthroughNumericTranslation(source)) {
-                logNumericPassthrough(stage = "stream", count = 1, total = 1)
-                emit(source)
-                return@flow
-            }
-            val enriched = translationContextResolver.enrich(source, settings)
-            val startedAt = SystemClock.elapsedRealtime()
-            var completed = false
-            try {
-                emitAll(engineFor(enriched).translateStream(source, enriched))
-                completed = true
-            } finally {
-                if (completed) {
-                    performanceDiagnostics.observe(
-                        stage = RuntimePerformanceStage.TRANSLATION,
-                        operationKey = RuntimePerformanceKeyPolicy.text(
-                            operation = "${enriched.translatorEngine.name}/${enriched.translationContextMode.name}/stream",
-                            itemCount = 1,
-                            characterCount = source.length,
-                        ),
-                        elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L),
-                    )
-                }
+    override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
+        performanceDiagnostics.beginTranslation()
+        val existing = translationMemory.recall(source, settings)
+        val quick = immediate(source, settings, existing?.correctedTranslation)
+        if (quick != null) emit(quick) else {
+            val request = translationContextResolver.enrich(source, settings)
+            timed(source, request, "stream") {
+                engineFor(request).translateStream(source, request).collect { emit(localText(it, request)) }
             }
         }
-            .map { ChineseScriptNormalizer.normalizeForTarget(it, settings.targetLang) }
-
-    /** RoutingTranslator 把 prefersBatch 直接转发到当前 settings 选中的引擎。 */
-    override val prefersBatch: Boolean
-        get() = false // 不能静态判断；调用方应该用 [prefersBatchFor]
-
-    fun prefersBatchFor(settings: Settings): Boolean {
-        val engine = engineFor(settings)
-        return if (engine === niuTrans) niuTrans.prefersBatch(settings) else engine.prefersBatch
     }
 
-    fun supportsStructuredContextBatchFor(settings: Settings): Boolean =
-        engineFor(settings).supportsStructuredContextBatch
+    fun prefersBatchFor(settings: Settings): Boolean = engineFor(settings).let {
+        if (it === niuTrans) niuTrans.prefersBatch(settings) else it.prefersBatch
+    }
+    fun supportsStructuredContextBatchFor(settings: Settings) = engineFor(settings).supportsStructuredContextBatch
+    override fun handlesTranslationFailureRetry(settings: Settings) = engineFor(settings).handlesTranslationFailureRetry(settings)
+    fun isEndToEndFor(settings: Settings) = engineFor(settings).isEndToEnd
+    override suspend fun testConnection(settings: Settings) = engineFor(settings).testConnection(settings)
 
-    override fun handlesTranslationFailureRetry(settings: Settings): Boolean =
-        engineFor(settings).handlesTranslationFailureRetry(settings)
-
-    suspend fun downloadMlKitLanguagePair(sourceLang: String, targetLang: String, timeoutSeconds: Int) {
+    suspend fun downloadMlKitLanguagePair(sourceLang: String, targetLang: String, timeoutSeconds: Int) =
         googleMlKit.ensureLanguagePairModelsDownloaded(sourceLang, targetLang, timeoutSeconds)
-    }
-
-    suspend fun areMlKitLanguagePairModelsDownloaded(
-        sourceLang: String,
-        targetLang: String,
-    ): Boolean = googleMlKit.areLanguagePairModelsDownloaded(sourceLang, targetLang)
-
-    suspend fun getMissingMlKitLanguageModels(
-        sourceLang: String,
-        targetLang: String,
-    ): Set<String> = googleMlKit.getMissingLanguageModels(sourceLang, targetLang)
-
-    suspend fun getDownloadedMlKitLanguageModels(): Set<String> =
-        googleMlKit.getDownloadedLanguageModels()
-
+    suspend fun areMlKitLanguagePairModelsDownloaded(sourceLang: String, targetLang: String) =
+        googleMlKit.areLanguagePairModelsDownloaded(sourceLang, targetLang)
+    suspend fun getMissingMlKitLanguageModels(sourceLang: String, targetLang: String) =
+        googleMlKit.getMissingLanguageModels(sourceLang, targetLang)
+    suspend fun getDownloadedMlKitLanguageModels() = googleMlKit.getDownloadedLanguageModels()
     suspend fun deleteMlKitSourceLanguageModel(sourceLang: String, targetLang: String) =
         googleMlKit.deleteSourceLanguageModel(sourceLang, targetLang)
 
     internal suspend fun prewarmLocalModel(settings: Settings): LocalLlmPrewarmResult {
-        val local = engineFor(settings) as? LocalLlamaTranslator
-        val installed = local?.isPrewarmModelInstalled() == true
-        val decision = LocalLlmPrewarmPolicy.decide(
-            routedToLocalModel = local != null,
-            modelInstalled = installed,
-        )
-        if (decision == LocalLlmPrewarmDecision.PREWARM) {
-            checkNotNull(local).prewarm(settings)
-        }
-        return LocalLlmPrewarmResult(
-            decision = decision,
-            modelKind = local?.prewarmModelKind?.name,
-        )
+        val engine = engineFor(settings) as? LocalLlamaTranslator
+        val decision = LocalLlmPrewarmPolicy.decide(engine != null, engine?.isPrewarmModelInstalled() ?: false)
+        if (decision == LocalLlmPrewarmDecision.PREWARM) requireNotNull(engine).prewarm(settings)
+        return LocalLlmPrewarmResult(decision, engine?.prewarmModelKind?.name)
     }
 
-    override suspend fun translateBatch(
-        sources: List<String>,
-        settings: Settings,
-    ): List<String?> = translateBatchIncremental(sources, settings) { }
+    override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> =
+        translateBatchIncremental(sources, settings) {}
 
-    override suspend fun translateBatchIncremental(
-        sources: List<String>,
-        settings: Settings,
-        onUpdate: (BatchTranslationUpdate) -> Unit,
-    ): List<String?> {
+    override suspend fun translateBatchIncremental(sources: List<String>, settings: Settings,
+                                                  onUpdate: (BatchTranslationUpdate) -> Unit): List<String?> {
         if (sources.isEmpty()) return emptyList()
         performanceDiagnostics.beginTranslation()
-        val selectedEngine = engineFor(settings)
-        val promptScope = selectedEngine.batchPromptScope(settings)
-        Timber.tag("TranslationBatch").i(
-            "route engine=%s contextMode=%s promptScope=%s sources=%d",
-            settings.translatorEngine.name,
-            settings.translationContextMode.name,
-            promptScope.name,
-            sources.size,
-        )
-        if (promptScope == BatchPromptScope.SHARED_PAGE) {
-            return translateFullContextBatch(sources, settings, onUpdate)
+        val promptScope = engineFor(settings).batchPromptScope(settings)
+        val memory = translationMemory.recallBatch(sources, settings)
+        val ready = sources.mapIndexed { i, text -> immediate(text, settings, memory.getOrNull(i)?.correctedTranslation) }
+        val plan = RoutedBatch(sources, ready, promptScope == BatchPromptScope.SHARED_PAGE, onUpdate)
+        plan.deliverAvailable()
+        if (plan.input.isEmpty()) return ready
+        val request = translationContextResolver.enrich(plan.input.joinToString("\n"), settings)
+        val engine = engineFor(request)
+        val result = engine.translateBatchIncremental(plan.input, request) { event ->
+            plan.deliverBackend(event) { localText(it, request) }
         }
-        val memoryMatches = translationMemory.recallBatch(sources, settings)
-        val result = MutableList<String?>(sources.size) { null }
-        val misses = ArrayList<Int>()
-        val numeric = ArrayList<Int>()
-        for ((i, source) in sources.withIndex()) {
-            val correction = memoryMatches.getOrNull(i)
-            if (correction != null) {
-                val text = normalizePlain(correction.correctedTranslation, settings)
-                result[i] = text
-                onUpdate(BatchTranslationUpdate(i, text, 0))
-            } else if (shouldPassthroughNumericTranslation(source)) numeric += i
-            else misses += i
+        return plan.finish(result) { localText(it, request) }
+    }
+
+    override suspend fun ocrAndTranslate(bitmap: Bitmap, settings: Settings): List<Pair<TextBlock, String>> {
+        performanceDiagnostics.beginTranslation()
+        val recognized = engineFor(settings).ocrAndTranslate(bitmap, settings)
+        val corrections = translationMemory.recallBatch(recognized.map { it.first.text }, settings)
+        return recognized.mapIndexed { i, (block, translated) ->
+            block to localText(corrections.getOrNull(i)?.correctedTranslation ?: translated, settings)
         }
-        if (numeric.isNotEmpty()) logNumericPassthrough("batch", numeric.size, sources.size)
-        for (i in numeric) {
-            result[i] = sources[i]
-            onUpdate(BatchTranslationUpdate(i, sources[i], 0))
+    }
+
+    override suspend fun translateWord(source: String, settings: Settings): WordResult? = word(source, settings, compact = false)
+    override suspend fun translateWordCompact(source: String, settings: Settings): WordResult? = word(source, settings, compact = true)
+    private suspend fun word(source: String, settings: Settings, compact: Boolean): WordResult? {
+        performanceDiagnostics.beginTranslation()
+        val request = translationContextResolver.enrich(source, settings)
+        val engine = engineFor(request)
+        val answer = if (compact) engine.translateWordCompact(source, request) else engine.translateWord(source, request)
+        if (answer == null || ChineseScriptNormalizer.targetScriptFor(request.targetLang) == null) return answer
+        fun localize(s: String) = localText(s, request)
+        return answer.copy(examples = answer.examples.map { it.copy(dst = localize(it.dst)) },
+            fallbackTranslation = answer.fallbackTranslation?.let(::localize), pos = answer.pos.map(::localize),
+            difficultyNotes = answer.difficultyNotes.map(::localize), definitions = answer.definitions.map(::localize),
+            senses = answer.senses.map { it.copy(formNote = localize(it.formNote), definitions = it.definitions.map(::localize)) })
+    }
+}
+
+/** Shared prompts receive the full page; isolated prompts receive only source rows requiring translation. */
+internal class RoutedBatch(sources: List<String>, private val ready: List<String?>, shared: Boolean,
+                           private val send: (BatchTranslationUpdate) -> Unit) {
+    private val rows = when {
+        ready.all { it != null } -> emptyList()
+        shared -> sources.indices.toList()
+        else -> sources.indices.filter { ready[it] == null }
+    }
+    val input: List<String> = if (rows.size == sources.size) sources else rows.map(sources::get)
+    private val sent = BatchTranslationProgressState(sources.size)
+
+    fun deliverAvailable() {
+        ready.forEachIndexed { i, text -> if (text != null && sent.accept(i)) send(BatchTranslationUpdate(i, text, 0)) }
+    }
+
+    fun deliverBackend(event: BatchTranslationUpdate, normalize: (String) -> String) {
+        val i = rows.getOrNull(event.index) ?: return
+        if (sent.accept(i)) send(event.copy(index = i, text = ready[i] ?: event.text?.let(normalize)))
+    }
+
+    fun finish(backend: List<String?>, normalize: (String) -> String): List<String?> {
+        val result = ready.toMutableList()
+        rows.forEachIndexed { index, i ->
+            val text = ready[i] ?: backend.getOrNull(index)?.let(normalize)
+            result[i] = text
+            if (sent.accept(i)) send(BatchTranslationUpdate(i, text))
         }
-        if (misses.isEmpty()) return result
-        val input = misses.map(sources::get)
-        val enriched = translationContextResolver.enrich(input.joinToString("\n"), settings)
-        val emitted = BatchTranslationProgressState(misses.size)
-        val backend = engineFor(enriched).translateBatchIncremental(input, enriched) { update ->
-            if (emitted.accept(update.index)) {
-                onUpdate(update.copy(index = misses[update.index], text = update.text?.let { normalizePlain(it, enriched) }))
-            }
-        }
-        val normalized = normalizeBatch(backend, enriched, "batch")
-        misses.forEachIndexed { i, index -> result[index] = normalized.getOrNull(i) }
         return result
-    }
-
-    private suspend fun translateFullContextBatch(
-        sources: List<String>,
-        settings: Settings,
-        onUpdate: (BatchTranslationUpdate) -> Unit,
-    ): List<String?> {
-        val memoryMatches = translationMemory.recallBatch(sources, settings)
-        val overrides = MutableList<String?>(sources.size) { null }
-        for (index in sources.indices) {
-            val match = memoryMatches.getOrNull(index) ?: continue
-            overrides[index] = normalizePlain(match.correctedTranslation, settings)
-        }
-
-        var passthroughCount = 0
-        sources.forEachIndexed { index, source ->
-            if (overrides[index] == null && shouldPassthroughNumericTranslation(source)) {
-                overrides[index] = source
-                passthroughCount += 1
-            }
-        }
-        if (passthroughCount > 0) {
-            logNumericPassthrough(
-                stage = "full-context-batch",
-                count = passthroughCount,
-                total = sources.size,
-            )
-        }
-
-        val results = MutableList<String?>(sources.size) { null }
-        val progress = BatchTranslationProgressState(sources.size)
-        overrides.forEachIndexed { index, text ->
-            if (text != null && progress.accept(index)) {
-                results[index] = text
-                onUpdate(BatchTranslationUpdate(index = index, text = text, elapsedMs = 0L))
-            }
-        }
-        if (overrides.all { it != null }) return results
-
-        val enriched = translationContextResolver.enrich(sources.joinToString("\n"), settings)
-        val rawResults = engineFor(enriched).translateBatchIncremental(
-            sources = sources,
-            settings = enriched,
-        ) { update ->
-            val index = update.index
-            if (index !in sources.indices || !progress.accept(index)) return@translateBatchIncremental
-            val text = overrides[index] ?: update.text?.let { normalizePlain(it, enriched) }
-            results[index] = text
-            onUpdate(update.copy(text = text))
-        }
-        val normalizedResults = normalizeBatch(
-            texts = rawResults,
-            settings = enriched,
-            stage = "full-context-batch",
-        )
-        sources.indices.forEach { index ->
-            val text = overrides[index] ?: normalizedResults.getOrNull(index)
-            results[index] = text
-            if (progress.accept(index)) {
-                onUpdate(BatchTranslationUpdate(index = index, text = text))
-            }
-        }
-        return results
-    }
-
-    override suspend fun testConnection(settings: Settings): TestResult =
-        engineFor(settings).testConnection(settings)
-
-    override val isEndToEnd: Boolean get() = false
-    /** RoutingTranslator 的 isEndToEnd 不能静态判，调用方应用 [isEndToEndFor]。 */
-    fun isEndToEndFor(settings: Settings): Boolean = engineFor(settings).isEndToEnd
-
-    override suspend fun ocrAndTranslate(
-        bitmap: Bitmap,
-        settings: Settings
-    ): List<Pair<TextBlock, String>> {
-        performanceDiagnostics.beginTranslation()
-        val normalized = normalizeOcrTranslations(
-            results = engineFor(settings).ocrAndTranslate(bitmap, settings),
-            settings = settings
-        )
-        val memoryMatches = translationMemory.recallBatch(
-            sources = normalized.map { it.first.text },
-            settings = settings,
-        )
-        return normalized.mapIndexed { index, pair ->
-            val memory = memoryMatches.getOrNull(index)
-            if (memory == null) pair
-            else pair.first to normalizePlain(memory.correctedTranslation, settings)
-        }
-    }
-
-    override suspend fun translateWord(source: String, settings: Settings): WordResult? {
-        performanceDiagnostics.beginTranslation()
-        val enriched = translationContextResolver.enrich(source, settings)
-        return engineFor(enriched).translateWord(source, enriched)
-            ?.let { normalizeWordResult(it, enriched) }
-    }
-
-    override suspend fun translateWordCompact(source: String, settings: Settings): WordResult? {
-        performanceDiagnostics.beginTranslation()
-        val enriched = translationContextResolver.enrich(source, settings)
-        return engineFor(enriched).translateWordCompact(source, enriched)
-            ?.let { normalizeWordResult(it, enriched) }
-    }
-
-    private fun normalizeText(text: String?, settings: Settings, stage: String): String? {
-        val raw = text ?: return null
-        val normalized = normalizePlain(raw, settings)
-        if (normalized != raw) {
-            logNormalization(stage, settings.targetLang, 1, 1, raw, normalized)
-        }
-        return normalized
-    }
-
-    private fun normalizeBatch(
-        texts: List<String?>,
-        settings: Settings,
-        stage: String,
-    ): List<String?> {
-        var changed = 0
-        var firstBefore: String? = null
-        var firstAfter: String? = null
-        val normalized = texts.map { raw ->
-            if (raw == null) {
-                null
-            } else {
-                val next = normalizePlain(raw, settings)
-                if (next != raw) {
-                    changed += 1
-                    if (firstBefore == null) {
-                        firstBefore = raw
-                        firstAfter = next
-                    }
-                }
-                next
-            }
-        }
-        if (changed > 0) {
-            logNormalization(stage, settings.targetLang, changed, texts.size, firstBefore.orEmpty(), firstAfter.orEmpty())
-        }
-        return normalized
-    }
-
-    private fun normalizeOcrTranslations(
-        results: List<Pair<TextBlock, String>>,
-        settings: Settings,
-    ): List<Pair<TextBlock, String>> {
-        var changed = 0
-        var firstBefore: String? = null
-        var firstAfter: String? = null
-        val normalized = results.map { (block, raw) ->
-            val next = normalizePlain(raw, settings)
-            if (next != raw) {
-                changed += 1
-                if (firstBefore == null) {
-                    firstBefore = raw
-                    firstAfter = next
-                }
-            }
-            block to next
-        }
-        if (changed > 0) {
-            logNormalization("ocrAndTranslate", settings.targetLang, changed, results.size, firstBefore.orEmpty(), firstAfter.orEmpty())
-        }
-        return normalized
-    }
-
-    private fun normalizeWordResult(result: WordResult, settings: Settings): WordResult {
-        if (ChineseScriptNormalizer.targetScriptFor(settings.targetLang) == null) return result
-        val normalized = result.copy(
-            pos = result.pos.map { normalizePlain(it, settings) },
-            definitions = result.definitions.map { normalizePlain(it, settings) },
-            senses = result.senses.map { sense ->
-                sense.copy(
-                    definitions = sense.definitions.map { normalizePlain(it, settings) },
-                    formNote = normalizePlain(sense.formNote, settings),
-                )
-            },
-            difficultyNotes = result.difficultyNotes.map { normalizePlain(it, settings) },
-            examples = result.examples.map { example ->
-                example.copy(dst = normalizePlain(example.dst, settings))
-            },
-            fallbackTranslation = result.fallbackTranslation?.let { normalizePlain(it, settings) }
-        )
-        if (normalized != result) {
-            val before = result.fallbackTranslation ?: result.effectiveDefinitions().firstOrNull().orEmpty()
-            val after = normalized.fallbackTranslation ?: normalized.effectiveDefinitions().firstOrNull().orEmpty()
-            logNormalization("word", settings.targetLang, 1, 1, before, after)
-        }
-        return normalized
-    }
-
-    private fun normalizePlain(text: String, settings: Settings): String =
-        ChineseScriptNormalizer.normalizeForTarget(text, settings.targetLang)
-
-    private fun logNormalization(
-        stage: String,
-        targetLang: String,
-        changed: Int,
-        total: Int,
-        before: String,
-        after: String,
-    ) {
-        Timber.tag("ZhScript").i(
-            "[%s] target=%s script=%s changed=%d/%d before=%s after=%s",
-            stage,
-            targetLang,
-            ChineseScriptNormalizer.targetScriptFor(targetLang),
-            changed,
-            total,
-            preview(before),
-            preview(after)
-        )
-    }
-
-    private fun logNumericPassthrough(stage: String, count: Int, total: Int) {
-        Timber.tag("TranslationPolicy").i(
-            "numeric passthrough stage=%s count=%d total=%d",
-            stage,
-            count,
-            total,
-        )
-    }
-
-    private fun preview(text: String): String =
-        text.replace('\n', ' ').replace('\r', ' ').take(80)
-
-    private fun engineFor(settings: Settings): Translator = when (settings.translatorEngine) {
-        TranslatorEngine.OPENAI -> openAi
-        TranslatorEngine.ANTHROPIC -> anthropic
-        TranslatorEngine.DEEPL -> deepl
-        TranslatorEngine.NIUTRANS -> niuTrans
-        TranslatorEngine.YOUDAO_PICTRANS -> youdaoPicTrans
-        TranslatorEngine.GOOGLE -> google
-        TranslatorEngine.LINGVA, TranslatorEngine.MYMEMORY, TranslatorEngine.LIBRETRANSLATE -> community
-        TranslatorEngine.GOOGLE_ML_KIT -> googleMlKit
-        TranslatorEngine.VOLC -> volc
-        TranslatorEngine.BAIDU_FANYI -> baiduFanyi
-        TranslatorEngine.TENCENT -> tencent
-        // Sakura is fixed to Japanese -> Simplified Chinese; unsupported pairs fall back to OpenAI-compatible LLM.
-        // HY-MT 已从枚举移除（PR 未合主线），软回退目标改为 openAi。
-        TranslatorEngine.LOCAL_SAKURA ->
-            if (shouldUseLocalSakura(settings.sourceLang, settings.targetLang, llamaEngineHolder.isDeviceCapable())) {
-                sakura
-            } else {
-                openAi
-            }
-        TranslatorEngine.LOCAL_HY_MT2 ->
-            if (shouldUseLocalHyMt2(llamaEngineHolder.isDeviceCapable())) {
-                hyMt2
-            } else {
-                openAi
-            }
-    }
-
-    internal companion object {
-        fun shouldUseLocalSakura(
-            sourceLang: String,
-            targetLang: String,
-            deviceCapable: Boolean,
-        ): Boolean {
-            return deviceCapable && supportsSakuraSource(sourceLang) && supportsSakuraTarget(targetLang)
-        }
-
-        fun supportsSakuraSource(sourceLang: String): Boolean {
-            val normalized = sourceLang.trim().lowercase()
-            return normalized == "ja" || normalized.startsWith("ja-")
-        }
-
-        fun supportsSakuraTarget(targetLang: String): Boolean {
-            return targetLang.trim().equals("zh-CN", ignoreCase = true)
-        }
-
-        fun shouldUseLocalHyMt2(deviceCapable: Boolean): Boolean = deviceCapable
     }
 }

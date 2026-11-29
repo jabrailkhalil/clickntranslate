@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
 import android.annotation.SuppressLint
@@ -129,7 +128,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.lifecycle.viewModelScope
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Languages
@@ -234,7 +234,7 @@ fun GalleryTranslationConfirmScreen(
             )
         }
     }
-    val activity = LocalViewModelStoreOwner.current as? Activity
+    val activity = remember(context) { galleryHostActivity(context) }
     DisposableEffect(importSession, activity) {
         onDispose { if (activity?.isChangingConfigurations != true) importSession.close() }
     }
@@ -317,256 +317,107 @@ fun GalleryTranslationConfirmScreen(
         )
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.gallery_confirm_title)) },
-                navigationIcon = {
-                    IconButton(onClick = ::leave) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(16.dp),
-        ) {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.gallery_confirm_settings),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            settings?.let { current ->
-                                Text(
-                                    stringResource(
-                                        R.string.gallery_confirm_language,
-                                        Languages.nameOf(context, current.sourceLang),
-                                        Languages.nameOf(context, current.targetLang),
-                                    )
-                                )
-                                Text(
-                                    stringResource(
-                                        R.string.gallery_confirm_ocr,
-                                        stringResource(ocrEngineLabelRes(current.ocrEngine)),
-                                    )
-                                )
-                                Text(
-                                    stringResource(
-                                        R.string.gallery_confirm_translator,
-                                        stringResource(
-                                            translatorEngineLabelRes(current.translatorEngine)
-                                        ),
-                                    )
-                                )
-                            } ?: CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                            Column {
-                                HorizontalDivider()
-                                AnimatedVisibility(
-                                    visible = showPresetSwitcher,
-                                    enter = expandVertically(
-                                        animationSpec = tween(
-                                            durationMillis = 220,
-                                            easing = FastOutSlowInEasing,
-                                        ),
-                                        expandFrom = Alignment.Top,
-                                    ),
-                                    exit = shrinkVertically(
-                                        animationSpec = tween(
-                                            durationMillis = 220,
-                                            easing = FastOutSlowInEasing,
-                                        ),
-                                        shrinkTowards = Alignment.Top,
-                                    ),
-                                ) {
-                                    Column {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        GalleryPresetSwitcher(
-                                            settings = settings,
-                                            viewModel = presetViewModel,
-                                            snackbarHostState = snackbarHostState,
-                                            enabled = !creating,
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(
-                                            interactionSource = remember {
-                                                MutableInteractionSource()
-                                            },
-                                            indication = null,
-                                            enabled = !creating,
-                                            role = Role.Button,
-                                            onClick = {
-                                                showPresetSwitcher = !showPresetSwitcher
-                                            },
-                                        )
-                                        .padding(vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = if (showPresetSwitcher) {
-                                            Icons.Default.KeyboardArrowUp
-                                        } else {
-                                            Icons.Default.KeyboardArrowDown
-                                        },
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            if (showPresetSwitcher) {
-                                                R.string.gallery_confirm_hide_presets
-                                            } else {
-                                                R.string.gallery_confirm_show_presets
-                                            }
-                                        ),
-                                        modifier = Modifier.padding(start = 2.dp),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, topBar = {
+        TopAppBar(title = { Text(stringResource(R.string.gallery_confirm_title)) }, navigationIcon = { GalleryBack(::leave) })
+    }) { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).padding(16.dp)) {
+            LazyColumn(modifier = Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                item("settings") {
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(stringResource(R.string.gallery_confirm_settings), style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold)
+                            val current = settings
+                            if (current == null) CircularProgressIndicator(Modifier.size(24.dp)) else {
+                                Text(stringResource(R.string.gallery_confirm_language, Languages.nameOf(context, current.sourceLang),
+                                    Languages.nameOf(context, current.targetLang)))
+                                Text(stringResource(R.string.gallery_confirm_ocr, stringResource(ocrEngineLabelRes(current.ocrEngine))))
+                                Text(stringResource(R.string.gallery_confirm_translator, stringResource(translatorEngineLabelRes(current.translatorEngine))))
                             }
+                            GalleryPresetDisclosure(showPresetSwitcher, !creating, content = {
+                                GalleryPresetSwitcher(settings, presetViewModel, snackbarHostState, !creating)
+                            }) { showPresetSwitcher = !showPresetSwitcher }
                         }
                     }
                 }
-                item {
-                    Text(
-                        text = pluralStringResource(R.plurals.gallery_confirm_count, selectedUris.size, selectedUris.size),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                item("count") {
+                    Text(pluralStringResource(R.plurals.gallery_confirm_count, selectedUris.size, selectedUris.size),
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 }
-                item {
+                item("photos") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (selectedUris.isEmpty()) {
-                            Text(
-                                stringResource(R.string.gallery_confirm_empty_selection),
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val spacing = 8.dp
+                        if (selectedUris.isEmpty()) Text(stringResource(R.string.gallery_confirm_empty_selection),
+                            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
                             val columnCount = galleryThumbnailColumnCount(maxWidth.value)
-                            val itemWidth = galleryThumbnailWidthDp(
-                                availableWidthDp = maxWidth.value,
-                                columnCount = columnCount,
-                            ).dp
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(spacing),
-                                verticalArrangement = Arrangement.spacedBy(spacing),
-                                maxItemsInEachRow = columnCount,
-                            ) {
-                                selectedUris.forEachIndexed { index, uri ->
-                                    key(uri) {
-                                        GallerySelectedThumbnail(
-                                            uriString = uri,
-                                            index = index,
-                                            enabled = !creating,
-                                            imageDecoder = viewModel.imageDecoder,
-                                            modifier = Modifier.width(itemWidth),
-                                            onPreview = { previewIndex = index },
-                                            onRemove = {
-                                                onSelectionChanged(
-                                                    GalleryTranslationWorkPolicy.removeSelection(
-                                                        current = selectedUris,
-                                                        uriString = uri,
-                                                    )
-                                                )
-                                            },
-                                        )
+                            val tile = Modifier.width(galleryThumbnailWidthDp(maxWidth.value, columnCount).dp)
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = columnCount) {
+                                selectedUris.forEachIndexed { index, uri -> key(uri) {
+                                    GallerySelectedThumbnail(uri, index, !creating, viewModel.imageDecoder, tile,
+                                        onPreview = { previewIndex = index },
+                                        onRemove = { onSelectionChanged(GalleryTranslationWorkPolicy.removeSelection(selectedUris, uri)) })
+                                } }
+                                if (selectedUris.size < GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK)
+                                    GalleryAddImageTile(tile, !creating) {
+                                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                     }
-                                }
-                                if (
-                                    selectedUris.size <
-                                    GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK
-                                ) {
-                                    GalleryAddImageTile(
-                                        modifier = Modifier.width(itemWidth),
-                                        enabled = !creating,
-                                        onClick = {
-                                            picker.launch(
-                                                PickVisualMediaRequest(
-                                                    ActivityResultContracts.PickVisualMedia.ImageOnly
-                                                )
-                                            )
-                                        },
-                                    )
-                                }
                             }
                         }
                     }
                 }
-                if (errorMessage.isNotBlank()) {
-                    item {
-                        Text(
-                            stringResource(R.string.gallery_confirm_error, errorMessage),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                if (errorMessage.isNotBlank()) item("error") {
+                    Text(stringResource(R.string.gallery_confirm_error, errorMessage), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            Button(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                enabled = selectedUris.isNotEmpty() && settings != null && !creating,
-                onClick = {
-                    val current = settings ?: return@Button
-                    val submission = GallerySubmission(selectedUris.toList(), current)
-                    if (submission.uris.size >= GalleryTranslationWorkPolicy.FOREGROUND_IMAGE_THRESHOLD) {
-                        importSession.pendingSubmission = submission
-                    } else {
-                        startSubmission(submission)
-                    }
-                },
-            ) {
+            Button(onClick = {
+                val current = settings ?: return@Button
+                val submission = GallerySubmission(selectedUris.toList(), current)
+                if (submission.uris.size >= GalleryTranslationWorkPolicy.FOREGROUND_IMAGE_THRESHOLD)
+                    importSession.pendingSubmission = submission
+                else startSubmission(submission)
+            }, modifier = Modifier.fillMaxWidth().height(56.dp), enabled = !creating && selectedUris.isNotEmpty() && settings != null) {
                 if (creating) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        stringResource(R.string.gallery_confirm_creating),
-                        modifier = Modifier.padding(start = 10.dp),
-                    )
-                } else {
-                    Text(stringResource(R.string.gallery_confirm_create))
-                }
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.gallery_confirm_creating), Modifier.padding(start = 10.dp))
+                } else Text(stringResource(R.string.gallery_confirm_create))
             }
+        }
+    }
+}
+
+internal tailrec fun galleryHostActivity(value: Context): Activity? = when (value) {
+    is Activity -> value
+    is ContextWrapper -> if (value.baseContext === value) null else galleryHostActivity(value.baseContext)
+    else -> null
+}
+
+@Composable
+private fun GalleryBack(back: () -> Unit) {
+    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back)) }
+}
+
+@Composable
+internal fun GalleryPresetDisclosure(expanded: Boolean, enabled: Boolean, content: @Composable () -> Unit, toggle: () -> Unit) {
+    Column {
+        HorizontalDivider()
+        val transition = tween<androidx.compose.ui.unit.IntSize>(durationMillis = 220, easing = FastOutSlowInEasing)
+        AnimatedVisibility(expanded, enter = expandVertically(animationSpec = transition, expandFrom = Alignment.Top),
+            exit = shrinkVertically(animationSpec = transition, shrinkTowards = Alignment.Top)) {
+            Column { Spacer(modifier = Modifier.height(10.dp)); content() }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button,
+            interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = toggle).padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null,
+                Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(stringResource(if (expanded) R.string.gallery_confirm_hide_presets else R.string.gallery_confirm_show_presets),
+                Modifier.padding(start = 2.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -585,174 +436,60 @@ private fun GalleryPresetSwitcher(
         settings?.let { presetCarouselPlans(it, unsavedPresetName) }
     }
     val presets = plans?.presets.orEmpty()
-    var modelIssues by remember {
-        mutableStateOf<Map<String, List<TranslationPresetModelIssue>>?>(null)
-    }
-    var pendingPresetSwitch by remember { mutableStateOf<TranslationPreset?>(null) }
-    var pendingSaveBeforePresetSwitch by remember { mutableStateOf<TranslationPreset?>(null) }
-    var pendingPresetSaveName by rememberSaveable { mutableStateOf("") }
-    val presetNotReadyMessage =
-        stringResource(R.string.main_preset_models_not_ready_message)
-
-    LaunchedEffect(presets) {
-        modelIssues = viewModel.presetModelIssues(presets)
-    }
-
-    val applyPresetNow: (TranslationPreset) -> Unit = { preset ->
+    val active = plans?.currentPresetId.orEmpty()
+    var unavailable by remember { mutableStateOf<Map<String, List<TranslationPresetModelIssue>>?>(null) }
+    val unavailableHint = stringResource(R.string.main_preset_models_not_ready_message)
+    var switchTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    var saveName by rememberSaveable { mutableStateOf("") }
+    val target = presets.find { it.id == switchTarget }
+    LaunchedEffect(presets) { unavailable = viewModel.presetModelIssues(presets) }
+    fun cancelSwitch() { switchTarget = null; naming = false; saveName = "" }
+    fun apply(target: TranslationPreset, before: TranslationPreset? = null) {
+        cancelSwitch()
         scope.launchPresetEdit(context) {
-            if (!viewModel.applyTranslationPreset(preset.id)) {
-                modelIssues = viewModel.presetModelIssues(presets)
-                snackbarHostState.showSnackbar(presetNotReadyMessage)
+            val changed = if (before == null) viewModel.applyTranslationPreset(target.id)
+                else viewModel.saveTranslationPresetAndApply(presetToSave = before, targetId = target.id)
+            if (!changed) {
+                unavailable = viewModel.presetModelIssues(presets)
+                snackbarHostState.showSnackbar(unavailableHint)
             }
         }
     }
-
-    pendingPresetSwitch?.let { target ->
-        CatalystAlertDialog(
-            onDismissRequest = { pendingPresetSwitch = null },
-            title = { Text(stringResource(R.string.main_preset_unsaved_switch_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.main_preset_unsaved_switch_message,
-                        translationPresetDisplayName(target),
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingPresetSwitch = null
-                        pendingPresetSaveName = ""
-                        pendingSaveBeforePresetSwitch = target
-                    }
-                ) {
-                    Text(stringResource(R.string.main_preset_save_then_apply))
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            pendingPresetSwitch = null
-                            applyPresetNow(target)
-                        }
-                    ) {
-                        Text(stringResource(R.string.main_preset_discard_then_apply))
-                    }
-                    TextButton(onClick = { pendingPresetSwitch = null }) {
-                        Text(stringResource(R.string.main_preset_switch_cancel))
-                    }
-                }
-            },
-        )
-    }
-
-    pendingSaveBeforePresetSwitch?.let { target ->
-        val draft = presets.firstOrNull {
-            it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID
-        }
-        val existingPresetNames = presets
-            .filterNot { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
-            .map { translationPresetDisplayName(it) }
-        val duplicateName = translationPresetNameExists(
-            pendingPresetSaveName,
-            existingPresetNames,
-        )
-        val saveNameValid =
-            normalizedTranslationPresetName(pendingPresetSaveName) != null && !duplicateName
-        CatalystAlertDialog(
-            onDismissRequest = {
-                pendingSaveBeforePresetSwitch = null
-                pendingPresetSaveName = ""
-            },
-            title = {
-                Text(stringResource(R.string.settings_translation_preset_save_dialog_title))
-            },
-            text = {
-                OutlinedTextField(
-                    value = pendingPresetSaveName,
-                    onValueChange = { pendingPresetSaveName = it },
+    if (target != null && enabled) {
+        if (naming) {
+            val draft = presets.find { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
+            val names = presets.filter { it.id != TranslationPresetCatalog.UNSAVED_DRAFT_ID }.map { translationPresetDisplayName(it) }
+            val duplicate = translationPresetNameExists(saveName, names)
+            CatalystAlertDialog(onDismissRequest = ::cancelSwitch,
+                title = { Text(stringResource(R.string.settings_translation_preset_save_dialog_title)) },
+                text = { OutlinedTextField(value = saveName, onValueChange = { saveName = it },
                     label = { Text(stringResource(R.string.settings_translation_preset_name)) },
-                    placeholder = {
-                        Text(stringResource(R.string.settings_translation_preset_name_placeholder))
-                    },
-                    isError = duplicateName,
-                    supportingText = if (duplicateName) {
-                        {
-                            Text(
-                                stringResource(
-                                    R.string.settings_translation_preset_name_duplicate
-                                )
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = saveNameValid && draft != null,
-                    onClick = {
-                        val presetToSave = draft?.let {
-                            namedTranslationPresetOrNull(
-                                preset = it,
-                                nameInput = pendingPresetSaveName,
-                                id = newCustomPresetId(),
-                            )
-                        } ?: return@TextButton
-                        pendingSaveBeforePresetSwitch = null
-                        pendingPresetSaveName = ""
-                        scope.launchPresetEdit(context) {
-                            if (!viewModel.saveTranslationPresetAndApply(
-                                    presetToSave = presetToSave,
-                                    targetId = target.id,
-                                )
-                            ) {
-                                modelIssues = viewModel.presetModelIssues(presets)
-                                snackbarHostState.showSnackbar(presetNotReadyMessage)
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.main_preset_save_then_apply))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        pendingSaveBeforePresetSwitch = null
-                        pendingPresetSaveName = ""
+                    placeholder = { Text(stringResource(R.string.settings_translation_preset_name_placeholder)) },
+                    isError = duplicate, supportingText = if (duplicate) { { Text(stringResource(R.string.settings_translation_preset_name_duplicate)) } } else null,
+                    singleLine = true, modifier = Modifier.fillMaxWidth()) },
+                confirmButton = {
+                    TextButton(enabled = draft != null && !duplicate && normalizedTranslationPresetName(saveName) != null,
+                        onClick = { draft?.let { namedTranslationPresetOrNull(it, saveName, newCustomPresetId()) }?.let { apply(target, it) } }) {
+                        Text(stringResource(R.string.main_preset_save_then_apply))
                     }
-                ) {
-                    Text(stringResource(R.string.main_preset_switch_cancel))
-                }
-            },
-        )
+                }, dismissButton = { TextButton(onClick = ::cancelSwitch) { Text(stringResource(R.string.main_preset_switch_cancel)) } })
+        } else {
+            CatalystAlertDialog(onDismissRequest = ::cancelSwitch, title = { Text(stringResource(R.string.main_preset_unsaved_switch_title)) },
+                text = { Text(stringResource(R.string.main_preset_unsaved_switch_message, translationPresetDisplayName(target))) },
+                confirmButton = { TextButton(onClick = { naming = true; saveName = "" }) { Text(stringResource(R.string.main_preset_save_then_apply)) } },
+                dismissButton = { Row {
+                    TextButton(onClick = { apply(target) }) { Text(stringResource(R.string.main_preset_discard_then_apply)) }
+                    TextButton(onClick = ::cancelSwitch) { Text(stringResource(R.string.main_preset_switch_cancel)) }
+                } })
+        }
     }
-
-    PresetCarousel(
-        presets = presets,
-        activePresetId = plans?.currentPresetId.orEmpty(),
-        modelIssuesByPreset = modelIssues,
-        onPresetSelected = { preset ->
-            if (enabled && shouldConfirmUnsavedPresetSwitch(
-                    currentPresetId = plans?.currentPresetId.orEmpty(),
-                    targetPresetId = preset.id,
-                )
-            ) {
-                pendingPresetSwitch = preset
-            } else if (enabled) {
-                applyPresetNow(preset)
-            }
-        },
-        onPresetBlocked = {
-            if (enabled) scope.launch { snackbarHostState.showSnackbar(presetNotReadyMessage) }
-        },
-    )
+    PresetCarousel(presets, activePresetId = active, modelIssuesByPreset = unavailable, onPresetSelected = { chosen ->
+        if (enabled) {
+            if (shouldConfirmUnsavedPresetSwitch(active, chosen.id)) { naming = false; switchTarget = chosen.id }
+            else apply(chosen)
+        }
+    }, onPresetBlocked = { if (enabled) scope.launch { snackbarHostState.showSnackbar(unavailableHint) } })
 }
 
 internal fun galleryThumbnailColumnCount(
@@ -790,99 +527,35 @@ private fun GallerySelectedThumbnail(
     onPreview: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val bitmap by produceState<android.graphics.Bitmap?>(
-        initialValue = null,
-        key1 = uriString,
-    ) {
-        value = loadGalleryBitmap {
-            imageDecoder.decodeThumbnail(uriString, localPath = "")
-        }
+    val bitmap by produceState<android.graphics.Bitmap?>(null, uriString, imageDecoder) {
+        value = loadGalleryBitmap { imageDecoder.decodeThumbnail(uriString, "") }
     }
-    val description = stringResource(R.string.gallery_preview_selected_name, index + 1)
-    Card(
-        onClick = onPreview,
-        enabled = enabled,
-        modifier = modifier.aspectRatio(1f).semantics { contentDescription = description },
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+    val label = stringResource(R.string.gallery_preview_selected_name, index + 1)
+    Card(onClick = onPreview, enabled = enabled, modifier = modifier.aspectRatio(1f).semantics { contentDescription = label },
+        shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Box(Modifier.fillMaxSize()) {
-            bitmap?.let {
-                Image(
-                    bitmap = it.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-            }
-            IconButton(
-                onClick = onRemove,
-                enabled = enabled,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(36.dp),
-            ) {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = stringResource(
-                        R.string.gallery_confirm_remove_photo,
-                        index + 1,
-                    ),
-                    tint = MaterialTheme.colorScheme.error,
-                )
+            bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            IconButton(onClick = onRemove, enabled = enabled, modifier = Modifier.align(Alignment.TopEnd).size(36.dp)) {
+                Icon(Icons.Default.Delete, stringResource(R.string.gallery_confirm_remove_photo, index + 1), tint = MaterialTheme.colorScheme.error)
             }
         }
     }
 }
 
 @Composable
-private fun GalleryAddImageTile(
-    modifier: Modifier,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val borderColor = MaterialTheme.colorScheme.outlineVariant
-    val shape = RoundedCornerShape(8.dp)
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.aspectRatio(1f),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val strokeWidth = 1.dp.toPx()
-                    val inset = strokeWidth / 2f
-                    drawRoundRect(
-                        color = borderColor,
-                        topLeft = Offset(inset, inset),
-                        size = Size(
-                            width = size.width - strokeWidth,
-                            height = size.height - strokeWidth,
-                        ),
-                        cornerRadius = CornerRadius(8.dp.toPx()),
-                        style = Stroke(
-                            width = strokeWidth,
-                            pathEffect = PathEffect.dashPathEffect(
-                                intervals = floatArrayOf(6.dp.toPx(), 4.dp.toPx()),
-                            ),
-                        ),
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = stringResource(R.string.gallery_confirm_add_photos),
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp),
-            )
+private fun GalleryAddImageTile(modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier.aspectRatio(1f),
+        shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surface) {
+        Box(Modifier.fillMaxSize().drawBehind {
+            val strokeWidth = 1.dp.toPx()
+            val half = strokeWidth / 2
+            drawRoundRect(line, Offset(half, half), Size((size.width-strokeWidth).coerceAtLeast(0f), (size.height-strokeWidth).coerceAtLeast(0f)),
+                CornerRadius(8.dp.toPx()), style = Stroke(strokeWidth, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))))
+        }, contentAlignment = Alignment.Center) {
+            Icon(imageVector = Icons.Default.Add, contentDescription = stringResource(R.string.gallery_confirm_add_photos),
+                modifier = Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -895,64 +568,55 @@ fun GalleryTranslationTasksScreen(
     viewModel: GalleryTranslationViewModel = hiltViewModel(),
 ) {
     val tasks by viewModel.tasks.collectAsState(initial = emptyList())
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(
-            GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK
-        )
-    ) { uris ->
-        if (uris.isNotEmpty()) onImagesSelected(uris.map(Uri::toString))
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK)) {
+        if (it.isNotEmpty()) onImagesSelected(it.map(Uri::toString))
     }
     BackHandler(onBack = onBack)
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.gallery_tasks_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = {
-                            picker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }
-                    ) {
-                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
-                        Text(
-                            stringResource(R.string.gallery_tasks_new),
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(stringResource(R.string.gallery_tasks_title)) }, navigationIcon = { GalleryBack(onBack) },
+            actions = { TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                Icon(Icons.Default.AddPhotoAlternate, null)
+                Text(stringResource(R.string.gallery_tasks_new), Modifier.padding(start = 4.dp))
+            } })
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
             GalleryExportRecoverySection(viewModel, modifier = Modifier.padding(horizontal = 16.dp))
-            if (tasks.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().weight(1f).padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(stringResource(R.string.gallery_tasks_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().weight(1f),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(tasks, key = GalleryTranslationTaskEntity::id) { task ->
-                        GalleryTaskCard(task = task, onOpen = { onOpenTask(task.id) })
-                    }
-                }
+            if (tasks.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.gallery_tasks_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(tasks, key = GalleryTranslationTaskEntity::id) { task -> GalleryTaskCard(task) { onOpenTask(task.id) } }
             }
         }
     }
+}
+
+internal class GalleryExportSession(private val scope: CoroutineScope) {
+    class Report(val task: String, val result: dev.clickn.translate.gallery.GalleryExportResult?, val error: String?)
+    var activeTask by mutableStateOf<String?>(null)
+        private set
+    var progress by mutableStateOf<GalleryExportProgress?>(null)
+        private set
+    var report by mutableStateOf<Report?>(null)
+        private set
+    fun start(task: String, estimate: Int,
+        write: suspend ((GalleryExportProgress) -> Unit) -> dev.clickn.translate.gallery.GalleryExportResult): Boolean {
+        if (activeTask != null) return false
+        activeTask = task
+        progress = GalleryExportProgress(0, estimate, "")
+        report = null
+        scope.launch {
+            try {
+                report = Report(task, write { progress = it }, null)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                report = Report(task, null, error.message ?: error.javaClass.simpleName)
+            } finally { progress = null; activeTask = null }
+        }
+        return true
+    }
+    fun consume(value: Report) { if (report === value) report = null }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -963,70 +627,37 @@ fun GalleryTranslationTaskDetailScreen(
     onDeleted: () -> Unit,
     viewModel: GalleryTranslationViewModel = hiltViewModel(),
 ) {
-    val taskFlow = remember(taskId) { viewModel.observeTask(taskId) }
-    val itemFlow = remember(taskId) { viewModel.observeItems(taskId) }
+    val taskFlow = remember(taskId, viewModel) { viewModel.observeTask(taskId) }
+    val itemFlow = remember(taskId, viewModel) { viewModel.observeItems(taskId) }
     val task by taskFlow.collectAsState(initial = null)
     val items by itemFlow.collectAsState(initial = emptyList())
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var showCancelDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by rememberSaveable(taskId) { mutableStateOf(false) }
+    var showCancelDialog by rememberSaveable(taskId) { mutableStateOf(false) }
     var actionsExpanded by remember { mutableStateOf(false) }
     var previewItemId by rememberSaveable(taskId) { mutableStateOf<String?>(null) }
-    var exportProgress by remember { mutableStateOf<GalleryExportProgress?>(null) }
     var resultFilterIndex by rememberSaveable(taskId) { mutableIntStateOf(0) }
-    val resultFilter = GalleryResultFilter.entries
-        .getOrElse(resultFilterIndex) { GalleryResultFilter.ALL }
-    val filteredItems = items.filter { item ->
-        galleryResultFilterMatches(resultFilter, item.status)
+    val resultFilter = GalleryResultFilter.entries.getOrNull(resultFilterIndex) ?: GalleryResultFilter.ALL
+    val filteredItems = remember(items, resultFilter) { items.filter { galleryResultFilterMatches(resultFilter, it.status) } }
+    val previewItems = filteredItems.filterNot { galleryResultThumbnailShowsProcessing(it.status) }
+    val exports = viewModel.exportSession
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) exports.start(taskId, task?.successCount ?: 0) { progress -> viewModel.exportTask(taskId, uri, progress) }
     }
-    val previewItems = filteredItems.filterNot { item ->
-        galleryResultThumbnailShowsProcessing(item.status)
-    }
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null && exportProgress == null) {
-            scope.launch {
-                exportProgress = GalleryExportProgress(
-                    completed = 0,
-                    total = task?.successCount ?: 0,
-                    displayName = "",
-                )
-                try {
-                    val result = viewModel.exportTask(
-                        taskId = taskId,
-                        treeUri = treeUri,
-                        onProgress = { progress -> exportProgress = progress },
-                    )
-                    val message = when {
-                        result.total == 0 -> context.getString(R.string.gallery_export_empty)
-                        result.failed == 0 -> context.getString(
-                            R.string.gallery_export_success,
-                            result.exported,
-                        )
-                        else -> context.getString(
-                            R.string.gallery_export_partial,
-                            result.exported,
-                            result.failed,
-                        )
-                    }
-                    snackbarHostState.showSnackbar(message)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (error: Throwable) {
-                    snackbarHostState.showSnackbar(
-                        context.getString(
-                            R.string.gallery_export_failed,
-                            error.message ?: error.javaClass.simpleName,
-                        )
-                    )
-                } finally {
-                    exportProgress = null
-                }
-            }
+    val report = exports.report
+    LaunchedEffect(report, taskId) {
+        if (report == null || report.task != taskId) return@LaunchedEffect
+        val stats = report.result
+        val message = when {
+            stats == null -> context.getString(R.string.gallery_export_failed, report.error)
+            stats.total == 0 -> context.getString(R.string.gallery_export_empty)
+            stats.failed > 0 -> context.getString(R.string.gallery_export_partial, stats.exported, stats.failed)
+            else -> context.getString(R.string.gallery_export_success, stats.exported)
         }
+        snackbarHostState.showSnackbar(message)
+        exports.consume(report)
     }
     BackHandler(onBack = onBack)
     previewItemId?.let { selectedId ->
@@ -1049,211 +680,67 @@ fun GalleryTranslationTaskDetailScreen(
         }
     }
 
-    if (showDeleteDialog) {
-        CatalystAlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(stringResource(R.string.gallery_task_delete_title)) },
-            text = { Text(stringResource(R.string.gallery_task_delete_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                        scope.launch {
-                            viewModel.delete(taskId)
-                            onDeleted()
-                        }
-                    }
-                ) {
-                    Text(
-                        stringResource(R.string.gallery_task_delete),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-            },
-        )
+    if (showDeleteDialog) GalleryTaskDecision(R.string.gallery_task_delete_title, R.string.gallery_task_delete_message,
+        R.string.gallery_task_delete, close = { showDeleteDialog = false }) {
+        scope.launch { viewModel.delete(taskId); onDeleted() }
     }
-    if (showCancelDialog) {
-        CatalystAlertDialog(
-            onDismissRequest = { showCancelDialog = false },
-            title = { Text(stringResource(R.string.gallery_task_cancel_title)) },
-            text = { Text(stringResource(R.string.gallery_task_cancel_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showCancelDialog = false
-                        scope.launch { viewModel.cancel(taskId) }
-                    }
-                ) {
-                    Text(
-                        stringResource(R.string.gallery_task_cancel),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCancelDialog = false }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-            },
-        )
-    }
+    if (showCancelDialog) GalleryTaskDecision(R.string.gallery_task_cancel_title, R.string.gallery_task_cancel_message,
+        R.string.gallery_task_cancel, close = { showCancelDialog = false }) { scope.launch { viewModel.cancel(taskId) } }
 
     val currentTask = task
     val exportRenderMode = currentTask?.let(viewModel::exportRenderModeForTask)
-    val currentExportProgress = exportProgress
+    val currentExportProgress = exports.progress.takeIf { exports.activeTask == taskId }
     val canExport = currentTask != null &&
         exportRenderMode != null &&
         galleryCanExport(currentTask.status, currentTask.successCount, exportRenderMode)
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.gallery_task_detail_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, topBar = {
+        TopAppBar(title = { Text(stringResource(R.string.gallery_task_detail_title)) }, navigationIcon = { GalleryBack(onBack) },
+            actions = { Box {
+                IconButton(onClick = { actionsExpanded = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.gallery_task_more_actions)) }
+                DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
+                    val exportLabel = when {
+                        currentExportProgress != null -> stringResource(R.string.gallery_exporting, currentExportProgress.completed, currentExportProgress.total)
+                        exportRenderMode == GalleryExportRenderMode.UNSUPPORTED_FLOATING -> stringResource(R.string.gallery_export_text_action)
+                        else -> stringResource(R.string.gallery_export_action)
                     }
-                },
-                actions = {
-                    Box {
-                        IconButton(onClick = { actionsExpanded = true }) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = stringResource(
-                                    R.string.gallery_task_more_actions
-                                ),
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = actionsExpanded,
-                            onDismissRequest = { actionsExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    when {
-                                        exportRenderMode ==
-                                            GalleryExportRenderMode.UNSUPPORTED_FLOATING -> {
-                                            Text(
-                                                stringResource(
-                                                    R.string.gallery_export_text_action
-                                                )
-                                            )
-                                        }
-                                        currentExportProgress != null -> {
-                                            Text(
-                                                stringResource(
-                                                    R.string.gallery_exporting,
-                                                    currentExportProgress.completed,
-                                                    currentExportProgress.total,
-                                                )
-                                            )
-                                        }
-                                        else -> {
-                                            Text(stringResource(R.string.gallery_export_action))
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    actionsExpanded = false
-                                    exportLauncher.launch(null)
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Download, contentDescription = null)
-                                },
-                                enabled = canExport && currentExportProgress == null,
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(R.string.gallery_task_delete),
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                },
-                                onClick = {
-                                    actionsExpanded = false
-                                    showDeleteDialog = true
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        if (currentTask == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(stringResource(R.string.gallery_task_missing))
-            }
-            return@Scaffold
-        }
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "export-recovery") {
-                GalleryExportRecoverySection(viewModel, enabled = currentExportProgress == null,
-                    modifier = Modifier.padding(horizontal = 16.dp))
-            }
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                ) {
-                    GalleryTaskSummary(
-                        task = currentTask,
-                        onCancel = { showCancelDialog = true },
-                        onRetry = {
-                            scope.launch { viewModel.retryFailed(currentTask.id) }
-                        },
-                    )
+                    DropdownMenuItem(text = { Text(exportLabel) }, enabled = canExport && exports.activeTask == null,
+                        leadingIcon = { Icon(Icons.Default.Download, null) },
+                        onClick = { actionsExpanded = false; exportLauncher.launch(null) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.gallery_task_delete), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { actionsExpanded = false; showDeleteDialog = true })
                 }
+            } })
+    }) { padding ->
+        if (currentTask == null) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.gallery_task_missing))
+        } else LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item("export-recovery") {
+                GalleryExportRecoverySection(viewModel, enabled = exports.activeTask == null, modifier = Modifier.padding(horizontal = 16.dp))
             }
+            item("summary") { Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                GalleryTaskSummary(currentTask, onCancel = { showCancelDialog = true },
+                    onRetry = { scope.launch { viewModel.retryFailed(taskId) } })
+            } }
             stickyHeader(key = "gallery-result-tabs") {
-                GalleryResultTabs(
-                    selected = resultFilter,
-                    items = items,
-                    onSelected = { selected ->
-                        resultFilterIndex = selected.ordinal
-                    },
-                )
+                GalleryResultTabs(resultFilter, items) { resultFilterIndex = it.ordinal }
             }
             items(filteredItems, key = GalleryTranslationItemEntity::id) { item ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                ) {
-                    GalleryResultItem(
-                        item = item,
-                        thumbnailLoader = viewModel::loadResultThumbnail,
-                        onPreview = { previewItemId = item.id },
-                    )
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    GalleryResultItem(item, thumbnailLoader = viewModel::loadResultThumbnail, onPreview = { previewItemId = item.id })
                 }
             }
         }
     }
+}
+
+@Composable
+private fun GalleryTaskDecision(title: Int, message: Int, accept: Int, close: () -> Unit, perform: () -> Unit) {
+    CatalystAlertDialog(onDismissRequest = close, title = { Text(stringResource(title)) }, text = { Text(stringResource(message)) },
+        confirmButton = { TextButton(onClick = { close(); perform() }) { Text(stringResource(accept), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(android.R.string.cancel)) } })
 }
 
 @Composable
@@ -1340,40 +827,21 @@ internal fun GalleryExportRecoveryNotice(
 }
 
 @Composable
-private fun GalleryTaskCard(
-    task: GalleryTranslationTaskEntity,
-    onOpen: () -> Unit,
-) {
-    Card(
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    DateFormat.getDateTimeInstance(
-                        DateFormat.SHORT,
-                        DateFormat.SHORT,
-                    ).format(Date(task.createdAtMs)),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                GalleryStatusText(task.status)
-            }
+private fun GalleryOutline(onOpen: (() -> Unit)? = null, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    if (onOpen == null) Card(Modifier.fillMaxWidth(), shape, colors, elevation, border, content = content)
+    else Card(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = shape, colors = colors, elevation = elevation,
+        border = border, content = content)
+}
+
+@Composable
+private fun GalleryTaskCard(task: GalleryTranslationTaskEntity, onOpen: () -> Unit) {
+    GalleryOutline(onOpen) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GalleryTaskHeading(task, showTime = false)
             GalleryTaskSettingsSummary(task)
             GalleryTaskProgressSummary(task)
         }
@@ -1381,136 +849,61 @@ private fun GalleryTaskCard(
 }
 
 @Composable
-private fun GalleryTaskSettingsSummary(
-    task: GalleryTranslationTaskEntity,
-) {
+private fun GalleryTaskHeading(task: GalleryTranslationTaskEntity, showTime: Boolean) {
     val context = LocalContext.current
-    val ocrEngine = remember(task.ocrEngine) {
-        runCatching { OcrEngineKind.valueOf(task.ocrEngine) }.getOrNull()
-    }
-    val translatorEngine = remember(task.translatorEngine) {
-        runCatching { TranslatorEngine.valueOf(task.translatorEngine) }.getOrNull()
-    }
-    val ocrLabel = ocrEngine?.let { stringResource(ocrEngineLabelRes(it)) }
-        ?: task.ocrEngine
-    val translatorLabel = translatorEngine?.let {
-        stringResource(translatorEngineLabelRes(it))
-    } ?: task.translatorEngine
-    Text(
-        stringResource(
-            R.string.gallery_task_settings_summary,
-            ocrLabel,
-            translatorLabel,
-            Languages.nameOf(context, task.sourceLang),
-            Languages.nameOf(context, task.targetLang),
-        ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 3,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
-
-@SuppressLint("ProduceStateDoesNotAssignValue")
-@Composable
-private fun GalleryTaskSummary(
-    task: GalleryTranslationTaskEntity,
-    onCancel: () -> Unit,
-    onRetry: () -> Unit,
-) {
-    val active = task.status in activeTaskStatuses
-    val canRetry = task.failedCount > 0 && !active
-    val nowMs by produceState(
-        initialValue = System.currentTimeMillis(),
-        key1 = task.id,
-        key2 = task.startedAtMs,
-        key3 = task.finishedAtMs,
-    ) {
-        while (task.startedAtMs != null && task.finishedAtMs == null) {
-            delay(1_000)
-            value = System.currentTimeMillis()
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val date = remember(locale, task.createdAtMs) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale).format(Date(task.createdAtMs)) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = if (showTime) Alignment.Top else Alignment.CenterVertically) {
+        Text(date, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Column(horizontalAlignment = Alignment.End) {
+            GalleryStatusText(task.status)
+            if (showTime && task.startedAtMs != null) {
+                val seconds by produceState<Long?>(initialValue = galleryTaskElapsedSeconds(task.startedAtMs, task.finishedAtMs, System.currentTimeMillis()),
+                    key1 = task.startedAtMs, key2 = task.finishedAtMs, key3 = task.status) {
+                    do {
+                        value = galleryTaskElapsedSeconds(task.startedAtMs, task.finishedAtMs, System.currentTimeMillis())
+                        if (task.finishedAtMs != null || task.status !in activeTaskStatuses) break
+                        delay(1_000L)
+                    } while (true)
+                }
+                seconds?.let { Text(context.getString(R.string.gallery_task_duration, DateUtils.formatElapsedTime(it)),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
         }
     }
-    val elapsedSeconds = galleryTaskElapsedSeconds(
-        startedAtMs = task.startedAtMs,
-        finishedAtMs = task.finishedAtMs,
-        nowMs = nowMs,
-    )
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    DateFormat.getDateTimeInstance(
-                        DateFormat.SHORT,
-                        DateFormat.SHORT,
-                    ).format(Date(task.createdAtMs)),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Column(horizontalAlignment = Alignment.End) {
-                    GalleryStatusText(task.status)
-                    elapsedSeconds?.let { seconds ->
-                        Text(
-                            stringResource(
-                                R.string.gallery_task_duration,
-                                DateUtils.formatElapsedTime(seconds),
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+}
+
+@Composable
+private fun GalleryTaskSettingsSummary(task: GalleryTranslationTaskEntity) {
+    val context = LocalContext.current
+    val recognizer = remember(task.ocrEngine) { OcrEngineKind.entries.find { it.name == task.ocrEngine } }
+    val translator = remember(task.translatorEngine) { TranslatorEngine.entries.find { it.name == task.translatorEngine } }
+    val engine = recognizer?.let { stringResource(ocrEngineLabelRes(it)) } ?: task.ocrEngine
+    val backend = translator?.let { stringResource(translatorEngineLabelRes(it)) } ?: task.translatorEngine
+    Text(stringResource(R.string.gallery_task_settings_summary, engine, backend,
+        Languages.nameOf(context, task.sourceLang), Languages.nameOf(context, task.targetLang)),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 3, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun GalleryTaskSummary(task: GalleryTranslationTaskEntity, onCancel: () -> Unit, onRetry: () -> Unit) {
+    val working = task.status in activeTaskStatuses
+    GalleryOutline {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            GalleryTaskHeading(task, showTime = true)
             GalleryTaskSettingsSummary(task)
             GalleryTaskProgressSummary(task, showOutcomes = false)
-            if (active && task.totalCount > 0) {
-                if (task.currentItemName.isNotBlank()) {
-                    Text(
-                        task.currentItemName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (active || canRetry) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (active) {
-                        OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Cancel, contentDescription = null)
-                            Text(
-                                stringResource(R.string.gallery_task_cancel),
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                        }
-                    }
-                    if (canRetry) {
-                        FilledTonalButton(onClick = onRetry, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Refresh, contentDescription = null)
-                            Text(
-                                stringResource(R.string.gallery_task_retry),
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                        }
-                    }
+            if (working && task.totalCount > 0 && task.currentItemName.isNotBlank())
+                Text(task.currentItemName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (working || task.failedCount > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (working) OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Cancel, null)
+                    Text(stringResource(R.string.gallery_task_cancel), Modifier.padding(start = 4.dp))
+                } else FilledTonalButton(onClick = onRetry, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Refresh, null)
+                    Text(stringResource(R.string.gallery_task_retry), Modifier.padding(start = 4.dp))
                 }
             }
         }
@@ -1518,99 +911,35 @@ private fun GalleryTaskSummary(
 }
 
 @Composable
-private fun GalleryTaskProgressSummary(
-    task: GalleryTranslationTaskEntity,
-    showOutcomes: Boolean = true,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(R.string.gallery_task_progress_label),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            stringResource(
-                R.string.gallery_task_progress_value,
-                task.completedCount,
-                task.totalCount,
-            ),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
+private fun GalleryTaskProgressSummary(task: GalleryTranslationTaskEntity, showOutcomes: Boolean = true) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.gallery_task_progress_label), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.gallery_task_progress_value, task.completedCount, task.totalCount),
+            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
-    if (task.totalCount > 0 && task.status in activeTaskStatuses) {
-        LinearProgressIndicator(
-            progress = { task.completedCount.toFloat() / task.totalCount },
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-    if (showOutcomes) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                stringResource(
-                    R.string.gallery_task_success_count,
-                    task.successCount,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                stringResource(
-                    R.string.gallery_task_failed_count,
-                    task.failedCount,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (task.failedCount > 0) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
+    if (task.totalCount > 0 && task.status in activeTaskStatuses) LinearProgressIndicator(
+        progress = { (task.completedCount.toFloat() / task.totalCount).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+    if (showOutcomes) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(stringResource(R.string.gallery_task_success_count, task.successCount), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary)
+        Text(stringResource(R.string.gallery_task_failed_count, task.failedCount), style = MaterialTheme.typography.bodySmall,
+            color = if (task.failedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun GalleryResultTabs(
-    selected: GalleryResultFilter,
-    items: List<GalleryTranslationItemEntity>,
-    onSelected: (GalleryResultFilter) -> Unit,
-) {
+private fun GalleryResultTabs(selected: GalleryResultFilter, items: List<GalleryTranslationItemEntity>, onSelected: (GalleryResultFilter) -> Unit) {
+    val counts = remember(items) { items.groupingBy { it.status }.eachCount() }
     Surface(color = MaterialTheme.colorScheme.background) {
-        SecondaryTabRow(
-            selectedTabIndex = selected.ordinal,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            GalleryResultFilter.entries.forEach { filter ->
-                val count = items.count { item ->
-                    galleryResultFilterMatches(filter, item.status)
+        SecondaryTabRow(selected.ordinal, modifier = Modifier.fillMaxWidth()) {
+            for (filter in GalleryResultFilter.entries) {
+                val (res, n) = when (filter) {
+                    GalleryResultFilter.SUCCEEDED -> R.string.gallery_task_success_count to (counts[GalleryItemStatus.SUCCEEDED] ?: 0)
+                    GalleryResultFilter.FAILED -> R.string.gallery_task_failed_count to (counts[GalleryItemStatus.FAILED] ?: 0)
+                    GalleryResultFilter.ALL -> R.string.gallery_task_all_count to items.size
                 }
-                Tab(
-                    selected = selected == filter,
-                    onClick = { onSelected(filter) },
-                    text = {
-                        Text(
-                            stringResource(
-                                when (filter) {
-                                    GalleryResultFilter.ALL ->
-                                        R.string.gallery_task_all_count
-                                    GalleryResultFilter.SUCCEEDED ->
-                                        R.string.gallery_task_success_count
-                                    GalleryResultFilter.FAILED ->
-                                        R.string.gallery_task_failed_count
-                                },
-                                count,
-                            )
-                        )
-                    },
-                )
+                Tab(selected == filter, onClick = { onSelected(filter) }, text = { Text(stringResource(res, n)) })
             }
         }
     }
@@ -1637,96 +966,31 @@ internal fun GalleryResultItem(
     thumbnailLoader: suspend (GalleryTranslationItemEntity) -> android.graphics.Bitmap?,
     onPreview: () -> Unit,
 ) {
-    val thumbnailRatio = galleryResultThumbnailRatio(
-        processedWidth = item.processedWidth,
-        processedHeight = item.processedHeight,
-    )
+    val thumbnailRatio = galleryResultThumbnailRatio(item.processedWidth, item.processedHeight)
     val textPaneHeight = galleryResultTextPaneHeightDp(thumbnailRatio, LocalDensity.current.fontScale).dp
-    val hasResult = item.status == GalleryItemStatus.SUCCEEDED ||
-        (item.status == GalleryItemStatus.FAILED && item.translatedText.isNotBlank())
-    val showText = hasResult || (item.status == GalleryItemStatus.FAILED && item.sourceText.isNotBlank())
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                GalleryResultThumbnail(
-                    item = item,
-                    aspectRatio = thumbnailRatio,
-                    thumbnailLoader = thumbnailLoader,
-                    onPreview = onPreview,
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(
-                            if (showText) {
-                                Modifier.height(textPaneHeight + if (item.status == GalleryItemStatus.FAILED) 80.dp else 0.dp)
-                            } else {
-                                Modifier
-                            }
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Text(
-                            item.displayName,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        GalleryItemStatusText(item.status, hasResult)
-                    }
-                    if (item.status == GalleryItemStatus.FAILED) {
-                        Text(
-                            stringResource(R.string.gallery_item_error, item.errorMessage),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (showText) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            GalleryResultTextSection(
-                                title = stringResource(R.string.gallery_item_source),
-                                text = item.sourceText,
-                                modifier = Modifier.weight(1f),
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
-                            GalleryResultTextSection(
-                                title = stringResource(R.string.gallery_item_translation),
-                                text = item.translatedText,
-                                emptyText = stringResource(R.string.gallery_item_no_translation),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+    val failed = item.status == GalleryItemStatus.FAILED
+    val hasResult = item.status == GalleryItemStatus.SUCCEEDED || (failed && item.translatedText.isNotBlank())
+    val showText = hasResult || (failed && item.sourceText.isNotBlank())
+    GalleryOutline {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+            GalleryResultThumbnail(item, thumbnailRatio, thumbnailLoader, onPreview)
+            val height = if (showText) Modifier.height(textPaneHeight + if (failed) 80.dp else 0.dp) else Modifier
+            Column(Modifier.weight(1f).then(height), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                    Text(item.displayName, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    GalleryItemStatusText(item.status, hasResult)
+                }
+                if (failed) Text(stringResource(R.string.gallery_item_error, item.errorMessage), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+                if (showText) Column(Modifier.weight(1f)) {
+                    GalleryResultTextSection(title = stringResource(R.string.gallery_item_source), text = item.sourceText,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    GalleryResultTextSection(title = stringResource(R.string.gallery_item_translation), text = item.translatedText,
+                        emptyText = stringResource(R.string.gallery_item_no_translation), modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -1807,66 +1071,23 @@ private fun GalleryResultThumbnail(
     val showProcessingPlaceholder = galleryResultThumbnailShowsProcessing(item.status)
     val description = item.displayName.ifBlank { stringResource(R.string.gallery_preview_selected_name, item.position + 1) }
     val thumbnailShape = RoundedCornerShape(4.dp)
-    val bitmap by produceState<android.graphics.Bitmap?>(
-        initialValue = null,
-        key1 = item.id,
-        key2 = item.updatedAtMs,
-    ) {
-        if (!showProcessingPlaceholder) {
-            value = loadGalleryBitmap {
-                thumbnailLoader(item)
-            }
+    val bitmap by key(item.id, item.updatedAtMs, item.status) {
+        produceState<android.graphics.Bitmap?>(null) {
+            if (!showProcessingPlaceholder) value = loadGalleryBitmap { thumbnailLoader(item) }
         }
     }
-    Box(
-        modifier = Modifier
-            .width(112.dp)
-            .aspectRatio(aspectRatio)
-            .clip(thumbnailShape)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-                shape = thumbnailShape,
-            )
-            .clickable(
-                enabled = !showProcessingPlaceholder,
-                onClick = onPreview,
-            )
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (showProcessingPlaceholder) {
-            Text(
-                stringResource(R.string.gallery_item_processing),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        } else {
-            bitmap?.let {
-                Image(
-                    bitmap = it.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds,
-                )
-            }
-        }
+    Box(Modifier.width(112.dp).aspectRatio(aspectRatio).clip(thumbnailShape)
+        .border(width = 1.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = thumbnailShape)
+        .clickable(enabled = !showProcessingPlaceholder, onClick = onPreview)
+        .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        if (showProcessingPlaceholder) Text(stringResource(R.string.gallery_item_processing),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        else bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
     }
 }
 
-internal fun galleryResultThumbnailShowsProcessing(
-    status: GalleryItemStatus,
-): Boolean = when (status) {
-    GalleryItemStatus.QUEUED,
-    GalleryItemStatus.RUNNING,
-    -> true
-
-    GalleryItemStatus.SUCCEEDED,
-    GalleryItemStatus.FAILED,
-    GalleryItemStatus.CANCELED,
-    -> false
-}
+internal fun galleryResultThumbnailShowsProcessing(status: GalleryItemStatus) =
+    status == GalleryItemStatus.RUNNING || status == GalleryItemStatus.QUEUED
 
 private data class GalleryPreviewSource(
     val sourceUri: String,
@@ -1889,205 +1110,86 @@ private fun GalleryImagePreviewDialog(
     onDismiss: () -> Unit,
 ) {
     if (sources.isEmpty()) return
-    val safeInitialPage = galleryPreviewInitialPage(initialPage, sources.size)
-    val pagerState = rememberPagerState(initialPage = safeInitialPage) { sources.size }
-    val currentSource = sources[galleryPreviewInitialPage(pagerState.currentPage, sources.size)]
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnClickOutside = false,
-        ),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.96f))
-                .navigationBarsPadding(),
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                key = { page -> "${sources[page].sourceUri}#$page" },
-            ) { page ->
-                GalleryImagePreviewPage(
-                    source = sources[page],
-                    imageDecoder = imageDecoder,
-                    resultPreviewLoader = resultPreviewLoader,
-                )
+    val pagerState = rememberPagerState(initialPage = galleryPreviewInitialPage(initialPage, sources.size)) { sources.size }
+    val title = sources[galleryPreviewInitialPage(pagerState.currentPage, sources.size)].displayName
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .96f)).navigationBarsPadding()) {
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { i -> "${sources[i].sourceUri}#$i" }) {
+                GalleryImagePreviewPage(sources[it], imageDecoder, resultPreviewLoader)
             }
-            Text(
-                text = currentSource.displayName,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, top = 16.dp, end = 64.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(8.dp),
-            ) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = stringResource(R.string.gallery_preview_close),
-                    tint = Color.White,
-                )
+            Text(title, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 16.dp, top = 16.dp, end = 64.dp),
+                color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
+                Icon(Icons.Default.Close, stringResource(R.string.gallery_preview_close), tint = Color.White)
             }
         }
     }
 }
 
-@SuppressLint("ProduceStateDoesNotAssignValue")
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GalleryImagePreviewPage(
-    source: GalleryPreviewSource,
-    imageDecoder: GalleryImageDecoder,
-    resultPreviewLoader: (suspend (GalleryTranslationItemEntity) -> android.graphics.Bitmap?)?,
-) {
-    val previewState by produceState(
-        initialValue = GalleryPreviewLoadState(),
-        key1 = source,
-    ) {
-        val loaded = loadGalleryBitmap {
-            val resultItem = source.resultItem
-            val resultLoader = resultPreviewLoader
-            if (resultItem != null && resultLoader != null) {
-                resultLoader(resultItem)
-            } else {
-                imageDecoder.decodePreview(
-                    sourceUri = source.sourceUri,
-                    localPath = source.localPath,
-                )
-            }
+@OptIn(ExperimentalFoundationApi::class)
+private fun GalleryImagePreviewPage(source: GalleryPreviewSource, imageDecoder: GalleryImageDecoder,
+    resultPreviewLoader: (suspend (GalleryTranslationItemEntity) -> android.graphics.Bitmap?)?) = key(source) {
+    val image by produceState(GalleryPreviewLoadState(), source) {
+        val resultItem = source.resultItem
+        val resultLoader = resultPreviewLoader
+        val bitmap = loadGalleryBitmap {
+            if (resultItem != null && resultLoader != null) resultLoader(resultItem)
+            else imageDecoder.decodePreview(source.sourceUri, source.localPath)
         }
-        value = GalleryPreviewLoadState(loading = false, bitmap = loaded)
+        value = GalleryPreviewLoadState(false, bitmap)
     }
-    val previewBitmap = previewState.bitmap
-    DisposableEffect(previewBitmap) {
-        onDispose {
-            previewBitmap?.recycle()
-        }
+    val bitmap = image.bitmap
+    var scale by remember { mutableStateOf(GALLERY_PREVIEW_MIN_SCALE) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    fun limit(value: Float) = galleryPreviewPanLimit(viewport.width.toFloat(), viewport.height.toFloat(),
+        bitmap?.width?.toFloat() ?: 0f, bitmap?.height?.toFloat() ?: 0f, value)
+    val gesture = rememberTransformableState { zoom, pan, _ ->
+        scale = galleryPreviewScale(scale, zoom)
+        offset = galleryClampedPan(offset + pan, limit(scale))
     }
-    var scale by remember(source.sourceUri, source.localPath) { mutableStateOf(1f) }
-    var offset by remember(source.sourceUri, source.localPath) {
-        mutableStateOf(Offset.Zero)
-    }
-    var viewportSize by remember(source.sourceUri, source.localPath) {
-        mutableStateOf(IntSize.Zero)
-    }
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        val nextScale = galleryPreviewScale(scale, zoomChange)
-        val panLimit = galleryPreviewPanLimit(
-            viewportWidth = viewportSize.width.toFloat(),
-            viewportHeight = viewportSize.height.toFloat(),
-            imageWidth = previewBitmap?.width?.toFloat() ?: 0f,
-            imageHeight = previewBitmap?.height?.toFloat() ?: 0f,
-            scale = nextScale,
-        )
-        val nextOffset = if (nextScale == GALLERY_PREVIEW_MIN_SCALE) {
-            Offset.Zero
-        } else {
-            offset + panChange
-        }
-        scale = nextScale
-        offset = Offset(
-            x = nextOffset.x.coerceIn(-panLimit.x, panLimit.x),
-            y = nextOffset.y.coerceIn(-panLimit.y, panLimit.y),
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(12.dp)
-            .onSizeChanged { viewportSize = it }
-            .transformable(
-                state = transformState,
-                canPan = { scale > GALLERY_PREVIEW_MIN_SCALE },
-                lockRotationOnZoomPan = true,
-            ),
-    ) {
-        when {
-            previewBitmap != null -> Image(
-                bitmap = previewBitmap.asImageBitmap(),
-                contentDescription = source.displayName,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
-                contentScale = ContentScale.Fit,
-            )
-            previewState.loading -> CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = Color.White,
-            )
-            else -> Text(
-                stringResource(R.string.gallery_preview_failed),
-                modifier = Modifier.align(Alignment.Center),
-                color = Color.White,
-                style = MaterialTheme.typography.bodyLarge,
-            )
-        }
+    LaunchedEffect(viewport, bitmap) { offset = galleryClampedPan(offset, limit(scale)) }
+    Box(Modifier.fillMaxSize().padding(12.dp).onSizeChanged { viewport = it }
+        .transformable(state = gesture, canPan = { scale > GALLERY_PREVIEW_MIN_SCALE }, lockRotationOnZoomPan = true),
+        contentAlignment = Alignment.Center) {
+        if (bitmap != null) Image(bitmap.asImageBitmap(), source.displayName, Modifier.fillMaxSize().graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = offset.x
+            translationY = offset.y
+        }, contentScale = ContentScale.Fit)
+        else if (image.loading) CircularProgressIndicator(color = Color.White)
+        else Text(stringResource(R.string.gallery_preview_failed), color = Color.White, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
 private const val GALLERY_PREVIEW_MIN_SCALE = 1f
 private const val GALLERY_PREVIEW_MAX_SCALE = 5f
 
-internal fun galleryPreviewScale(
-    currentScale: Float,
-    zoomChange: Float,
-): Float = (currentScale * zoomChange).coerceIn(
-    GALLERY_PREVIEW_MIN_SCALE,
-    GALLERY_PREVIEW_MAX_SCALE,
-)
-
-internal fun galleryPreviewPanLimit(
-    viewportWidth: Float,
-    viewportHeight: Float,
-    imageWidth: Float,
-    imageHeight: Float,
-    scale: Float,
-): Offset {
-    if (
-        viewportWidth <= 0f ||
-        viewportHeight <= 0f ||
-        imageWidth <= 0f ||
-        imageHeight <= 0f
-    ) {
-        return Offset.Zero
-    }
-    val fitScale = minOf(viewportWidth / imageWidth, viewportHeight / imageHeight)
-    val scaledWidth = imageWidth * fitScale * scale
-    val scaledHeight = imageHeight * fitScale * scale
-    return Offset(
-        x = ((scaledWidth - viewportWidth) / 2f).coerceAtLeast(0f),
-        y = ((scaledHeight - viewportHeight) / 2f).coerceAtLeast(0f),
-    )
+internal fun galleryPreviewScale(currentScale: Float, zoomChange: Float): Float {
+    val current = if (currentScale.isFinite()) currentScale else 1f
+    val zoom = if (zoomChange.isFinite()) zoomChange else 1f
+    return (current * zoom).coerceIn(GALLERY_PREVIEW_MIN_SCALE, GALLERY_PREVIEW_MAX_SCALE)
 }
 
-internal fun galleryPreviewInitialPage(
-    requestedPage: Int,
-    pageCount: Int,
-): Int = if (pageCount <= 0) {
-    0
-} else {
-    requestedPage.coerceIn(0, pageCount - 1)
+internal fun galleryPreviewPanLimit(viewportWidth: Float, viewportHeight: Float, imageWidth: Float, imageHeight: Float,
+    scale: Float): Offset {
+    if (!(viewportWidth > 0 && viewportHeight > 0 && imageWidth > 0 && imageHeight > 0) ||
+        !viewportWidth.isFinite() || !viewportHeight.isFinite() || !imageWidth.isFinite() || !imageHeight.isFinite()) return Offset.Zero
+    val fit = minOf(viewportWidth.toDouble() / imageWidth, viewportHeight.toDouble() / imageHeight)
+    val resized = fit * galleryPreviewScale(scale, 1f)
+    return Offset(((imageWidth * resized - viewportWidth) * .5).toFloat().coerceAtLeast(0f),
+        ((imageHeight * resized - viewportHeight) * .5).toFloat().coerceAtLeast(0f))
 }
+
+internal fun galleryClampedPan(offset: Offset, bounds: Offset): Offset {
+    fun axis(value: Float, maximum: Float) = if (value.isFinite()) value.coerceIn(-maximum, maximum) else 0f
+    return Offset(axis(offset.x, bounds.x), axis(offset.y, bounds.y))
+}
+
+internal fun galleryPreviewInitialPage(requestedPage: Int, pageCount: Int) = requestedPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
 
 @Composable
 private fun GalleryStatusText(status: GalleryTaskStatus) {
@@ -2146,6 +1248,7 @@ class GalleryTranslationViewModel @Inject constructor(
 ) : ViewModel() {
     val settings = settingsRepository.settings
     val tasks = repository.observeTasks()
+    internal val exportSession = GalleryExportSession(viewModelScope)
     val exportRecovery = exportReceipts.status
     internal val importSession = GalleryImportSession(viewModelScope) { submission ->
         createAndEnqueue(submission.uris, submission.settings)

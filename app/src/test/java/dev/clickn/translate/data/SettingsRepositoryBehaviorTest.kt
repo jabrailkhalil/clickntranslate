@@ -627,6 +627,22 @@ class SettingsRepositoryBehaviorTest {
         assertEquals("concurrent-test", settings.apiKey)
     }
 
+    @Test fun opacitySurvivesBothFormSaveAndImmediateSliderSave() = runBlocking {
+        val root = Files.createTempDirectory("opacity-editor-roundtrip").toFile()
+        val repository = fileBackedRepository(root)
+        val baseline = repository.get()
+        val form = baseline.copy(floatingButtonAlpha = 0.34f, promptTemplate = "editor value")
+        repository.saveEditorChanges(baseline, form, dev.clickn.translate.ui.normalizeEditorDraft(form))
+        assertEquals(0.34f, fileBackedRepository(root).get().floatingButtonAlpha, 0f)
+        val quick = dev.clickn.translate.ui.FloatingButtonSettingsSaver(this) { saved ->
+            repository.update(saved::applyTo)
+        }
+        quick.save(dev.clickn.translate.ui.FloatingButtonSettings(64, 0.68f, false, true, 15)).await()
+        val restored = fileBackedRepository(root).get()
+        assertEquals(0.68f, restored.floatingButtonAlpha, 0f)
+        assertEquals("editor value", restored.promptTemplate)
+    }
+
     private fun fileBackedRepository(root: File, cipher: SettingsSecretCipher = PlainTestCipher): SettingsRepository {
         // Repository recreation retains the Application's one store owner. Cold-owner reopen
         // is verified separately by SettingsStorageOwnershipTest.

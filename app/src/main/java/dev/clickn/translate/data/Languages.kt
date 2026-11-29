@@ -1,169 +1,156 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
 import android.content.Context
 import androidx.annotation.StringRes
 import dev.clickn.translate.R
+import java.util.Locale
 
-/**
- * 翻译/源语言条目。code 用 BCP-47（"ja"、"zh-CN"、"pt-BR" 等），name 通过 [nameRes] 资源 id 提供，
- * 跟随系统语言显示中文 / 英文（i18n）。
- *
- * 下游用法：
- * - 写入 [Settings.sourceLang] / [Settings.targetLang] 都是 String code
- * - OpenAiTranslator 把 code 转成当前 locale 下的显示名填进 prompt（{source}/{target} 占位符）
- * - DeepLTranslator 把 code 映射成 DeepL API 的大写代码（"JA"/"ZH" 等）
- */
 data class Language(val code: String, @StringRes val nameRes: Int)
 
-/**
- * 完整可选语言列表，按 Google 翻译 Web 端语言选择面板的顺序整理。
- *
- * 与 Google 列表的差异：
- * - 把单一的 "zh" 拆成 [Languages.ZH_CN] / [Languages.ZH_TW]，方便用户区分简繁
- * - 第一项是 [Languages.AUTO]（"auto"），仅源语言侧有意义；目标语言侧选 auto 会被
- *   DeepLTranslator/OpenAiTranslator use their target-language fallback policy.
- *
- * 添加新语言时直接 append；在 values/strings.xml + values-en/strings.xml 同步加 lang_xx 资源。
- */
-object Languages {
-    val AUTO = Language("auto", R.string.lang_auto)
-    val ZH_CN = Language("zh-CN", R.string.lang_zh_cn)
-    val ZH_TW = Language("zh-TW", R.string.lang_zh_tw)
+/** Resource-backed picker entries. Each enum name supplies its own language tag. */
+private enum class LanguageLabel(@param:StringRes val resource: Int) {
+    AUTO(R.string.lang_auto),
+    SQ(R.string.lang_sq),
+    AF(R.string.lang_af),
+    AR(R.string.lang_ar),
+    AN(R.string.lang_an),
+    AS(R.string.lang_as),
+    AZ(R.string.lang_az),
+    AY(R.string.lang_ay),
+    GA(R.string.lang_ga),
+    ET(R.string.lang_et),
+    OC(R.string.lang_oc),
+    OM(R.string.lang_om),
+    BA(R.string.lang_ba),
+    EU(R.string.lang_eu),
+    BE(R.string.lang_be),
+    PAG(R.string.lang_pag),
+    PAM(R.string.lang_pam),
+    BG(R.string.lang_bg),
+    IS(R.string.lang_is),
+    PL(R.string.lang_pl),
+    BS(R.string.lang_bs),
+    FA(R.string.lang_fa),
+    BHO(R.string.lang_bho),
+    BR(R.string.lang_br),
+    TN(R.string.lang_tn),
+    TS(R.string.lang_ts),
+    PRS(R.string.lang_prs),
+    DA(R.string.lang_da),
+    DE(R.string.lang_de),
+    RU(R.string.lang_ru),
+    FR(R.string.lang_fr),
+    SA(R.string.lang_sa),
+    FI(R.string.lang_fi),
+    QU(R.string.lang_qu),
+    KA(R.string.lang_ka),
+    KN(R.string.lang_kn),
+    GU(R.string.lang_gu),
+    GN(R.string.lang_gn),
+    KK(R.string.lang_kk),
+    HT(R.string.lang_ht),
+    KO(R.string.lang_ko),
+    HA(R.string.lang_ha),
+    NL(R.string.lang_nl),
+    KY(R.string.lang_ky),
+    GL(R.string.lang_gl),
+    CA(R.string.lang_ca),
+    CS(R.string.lang_cs),
+    XH(R.string.lang_xh),
+    HR(R.string.lang_hr),
+    GOM(R.string.lang_gom),
+    KMR(R.string.lang_kmr),
+    CKB(R.string.lang_ckb),
+    LA(R.string.lang_la),
+    LV(R.string.lang_lv),
+    LT(R.string.lang_lt),
+    LN(R.string.lang_ln),
+    LB(R.string.lang_lb),
+    LMO(R.string.lang_lmo),
+    RO(R.string.lang_ro),
+    MG(R.string.lang_mg),
+    MT(R.string.lang_mt),
+    MR(R.string.lang_mr),
+    ML(R.string.lang_ml),
+    MS(R.string.lang_ms),
+    MK(R.string.lang_mk),
+    MAI(R.string.lang_mai),
+    MI(R.string.lang_mi),
+    MN(R.string.lang_mn),
+    BN(R.string.lang_bn),
+    MY(R.string.lang_my),
+    NE(R.string.lang_ne),
+    PA(R.string.lang_pa),
+    PT(R.string.lang_pt),
+    PS(R.string.lang_ps),
+    JA(R.string.lang_ja),
+    SV(R.string.lang_sv),
+    SR(R.string.lang_sr),
+    ST(R.string.lang_st),
+    EO(R.string.lang_eo),
+    NB(R.string.lang_nb),
+    SK(R.string.lang_sk),
+    SL(R.string.lang_sl),
+    SW(R.string.lang_sw),
+    CEB(R.string.lang_ceb),
+    TG(R.string.lang_tg),
+    TL(R.string.lang_tl),
+    TT(R.string.lang_tt),
+    TE(R.string.lang_te),
+    TA(R.string.lang_ta),
+    TH(R.string.lang_th),
+    TR(R.string.lang_tr),
+    TK(R.string.lang_tk),
+    CY(R.string.lang_cy),
+    WO(R.string.lang_wo),
+    UR(R.string.lang_ur),
+    UK(R.string.lang_uk),
+    VI(R.string.lang_vi),
+    UZ(R.string.lang_uz),
+    ES(R.string.lang_es),
+    SCN(R.string.lang_scn),
+    HE(R.string.lang_he),
+    EL(R.string.lang_el),
+    HU(R.string.lang_hu),
+    SU(R.string.lang_su),
+    HY(R.string.lang_hy),
+    ACE(R.string.lang_ace),
+    IG(R.string.lang_ig),
+    IT(R.string.lang_it),
+    YI(R.string.lang_yi),
+    HI(R.string.lang_hi),
+    ID(R.string.lang_id),
+    EN(R.string.lang_en),
+    YUE(R.string.lang_yue),
+    ZH_CN(R.string.lang_zh_cn),
+    ZH_TW(R.string.lang_zh_tw),
+    ZU(R.string.lang_zu);
 
-    val ALL: List<Language> = listOf(
-        AUTO,
-        Language("sq", R.string.lang_sq),
-        Language("af", R.string.lang_af),
-        Language("ar", R.string.lang_ar),
-        Language("an", R.string.lang_an),
-        Language("as", R.string.lang_as),
-        Language("az", R.string.lang_az),
-        Language("ay", R.string.lang_ay),
-        Language("ga", R.string.lang_ga),
-        Language("et", R.string.lang_et),
-        Language("oc", R.string.lang_oc),
-        Language("om", R.string.lang_om),
-        Language("ba", R.string.lang_ba),
-        Language("eu", R.string.lang_eu),
-        Language("be", R.string.lang_be),
-        Language("pag", R.string.lang_pag),
-        Language("pam", R.string.lang_pam),
-        Language("bg", R.string.lang_bg),
-        Language("is", R.string.lang_is),
-        Language("pl", R.string.lang_pl),
-        Language("bs", R.string.lang_bs),
-        Language("fa", R.string.lang_fa),
-        Language("bho", R.string.lang_bho),
-        Language("br", R.string.lang_br),
-        Language("tn", R.string.lang_tn),
-        Language("ts", R.string.lang_ts),
-        Language("prs", R.string.lang_prs),
-        Language("da", R.string.lang_da),
-        Language("de", R.string.lang_de),
-        Language("ru", R.string.lang_ru),
-        Language("fr", R.string.lang_fr),
-        Language("sa", R.string.lang_sa),
-        Language("fi", R.string.lang_fi),
-        Language("qu", R.string.lang_qu),
-        Language("ka", R.string.lang_ka),
-        Language("kn", R.string.lang_kn),
-        Language("gu", R.string.lang_gu),
-        Language("gn", R.string.lang_gn),
-        Language("kk", R.string.lang_kk),
-        Language("ht", R.string.lang_ht),
-        Language("ko", R.string.lang_ko),
-        Language("ha", R.string.lang_ha),
-        Language("nl", R.string.lang_nl),
-        Language("ky", R.string.lang_ky),
-        Language("gl", R.string.lang_gl),
-        Language("ca", R.string.lang_ca),
-        Language("cs", R.string.lang_cs),
-        Language("xh", R.string.lang_xh),
-        Language("hr", R.string.lang_hr),
-        Language("gom", R.string.lang_gom),
-        Language("kmr", R.string.lang_kmr),
-        Language("ckb", R.string.lang_ckb),
-        Language("la", R.string.lang_la),
-        Language("lv", R.string.lang_lv),
-        Language("lt", R.string.lang_lt),
-        Language("ln", R.string.lang_ln),
-        Language("lb", R.string.lang_lb),
-        Language("lmo", R.string.lang_lmo),
-        Language("ro", R.string.lang_ro),
-        Language("mg", R.string.lang_mg),
-        Language("mt", R.string.lang_mt),
-        Language("mr", R.string.lang_mr),
-        Language("ml", R.string.lang_ml),
-        Language("ms", R.string.lang_ms),
-        Language("mk", R.string.lang_mk),
-        Language("mai", R.string.lang_mai),
-        Language("mi", R.string.lang_mi),
-        Language("mn", R.string.lang_mn),
-        Language("bn", R.string.lang_bn),
-        Language("my", R.string.lang_my),
-        Language("ne", R.string.lang_ne),
-        Language("pa", R.string.lang_pa),
-        Language("pt", R.string.lang_pt),
-        Language("ps", R.string.lang_ps),
-        Language("ja", R.string.lang_ja),
-        Language("sv", R.string.lang_sv),
-        Language("sr", R.string.lang_sr),
-        Language("st", R.string.lang_st),
-        Language("eo", R.string.lang_eo),
-        Language("nb", R.string.lang_nb),
-        Language("sk", R.string.lang_sk),
-        Language("sl", R.string.lang_sl),
-        Language("sw", R.string.lang_sw),
-        Language("ceb", R.string.lang_ceb),
-        Language("tg", R.string.lang_tg),
-        Language("tl", R.string.lang_tl),
-        Language("tt", R.string.lang_tt),
-        Language("te", R.string.lang_te),
-        Language("ta", R.string.lang_ta),
-        Language("th", R.string.lang_th),
-        Language("tr", R.string.lang_tr),
-        Language("tk", R.string.lang_tk),
-        Language("cy", R.string.lang_cy),
-        Language("wo", R.string.lang_wo),
-        Language("ur", R.string.lang_ur),
-        Language("uk", R.string.lang_uk),
-        Language("vi", R.string.lang_vi),
-        Language("uz", R.string.lang_uz),
-        Language("es", R.string.lang_es),
-        Language("scn", R.string.lang_scn),
-        Language("he", R.string.lang_he),
-        Language("el", R.string.lang_el),
-        Language("hu", R.string.lang_hu),
-        Language("su", R.string.lang_su),
-        Language("hy", R.string.lang_hy),
-        Language("ace", R.string.lang_ace),
-        Language("ig", R.string.lang_ig),
-        Language("it", R.string.lang_it),
-        Language("yi", R.string.lang_yi),
-        Language("hi", R.string.lang_hi),
-        Language("id", R.string.lang_id),
-        Language("en", R.string.lang_en),
-        Language("yue", R.string.lang_yue),
-        ZH_CN,
-        ZH_TW,
-        Language("zu", R.string.lang_zu)
+    val language: Language = Language(
+        code = when (name) {
+            "ZH_CN" -> "zh-CN"
+            "ZH_TW" -> "zh-TW"
+            else -> name.lowercase(Locale.ROOT)
+        },
+        nameRes = resource,
     )
+}
 
-    /** 按 code 反查名称（跟随当前 context locale）；找不到时返回 code 本身。 */
-    private fun key(code: String) = code.trim().replace('_', '-').lowercase(java.util.Locale.ROOT)
-    private val indexed = ALL.associateBy { key(it.code) }
+object Languages {
+    val AUTO = LanguageLabel.AUTO.language
+    val ZH_CN = LanguageLabel.ZH_CN.language
+    val ZH_TW = LanguageLabel.ZH_TW.language
 
-    fun nameOf(context: Context, code: String): String {
-        val known = indexed[key(code)]
-        return if (known == null) languageDisplayName(code, context.resources.configuration.locales[0])
-            else context.getString(known.nameRes)
-    }
+    val ALL: List<Language> = LanguageLabel.entries.map(LanguageLabel::language)
+    private val byTag = LanguageLabel.entries.associateBy(LanguageLabel::name)
+    private fun find(tag: String): Language? =
+        byTag[tag.trim().replace('-', '_').uppercase(Locale.ROOT)]?.language
 
-    fun byCode(code: String): Language = indexed[key(code)] ?: AUTO
+    fun byCode(code: String): Language = find(code) ?: AUTO
 
-    /** 按 code/已解析的 name 子串模糊匹配，大小写不敏感。name 用当前 locale 解析。 */
-    fun search(context: Context, query: String): List<Language> {
-        return matchingLanguages(LanguageMenu.choices(context), query).map { it.language }
-    }
+    fun nameOf(context: Context, code: String): String = find(code)?.let { context.getString(it.nameRes) }
+        ?: languageDisplayName(code, context.resources.configuration.locales[0])
+
+    fun search(context: Context, query: String): List<Language> =
+        matchingLanguages(LanguageMenu.choices(context), query).map(LanguageChoice::language)
 }

@@ -100,7 +100,6 @@ import dev.clickn.translate.ocr.LocalTextBackgroundRepairer
 import dev.clickn.translate.ocr.OcrEngine
 import dev.clickn.translate.ocr.OrientationCoordinator
 import dev.clickn.translate.ocr.OrientationResult
-import dev.clickn.translate.ocr.OrientationRouting
 import dev.clickn.translate.ocr.PaddleTextLineOrientationClassifier
 import dev.clickn.translate.ocr.ShapeAwareBubblePatch
 import dev.clickn.translate.ocr.TextBlock
@@ -195,7 +194,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -351,6 +349,7 @@ class CaptureService : Service() {
     private var inputTranslationRequestId: Long = 0L
 
     private var loopJob: Job? = null
+    private val loopStarts = CaptureCountdownOwner()
     private var settledPageExecutionJob: Job? = null
     private var translationRenderJob: Job? = null
     private var ocrWarmupJob: Job? = null
@@ -401,8 +400,10 @@ class CaptureService : Service() {
             }
             return
         }
-        resumeLoopAfterOwnUi = loopMode
-        if (loopMode) toggleLoopMode()
+        if (loopMode) {
+            resumeLoopAfterOwnUi = true
+            toggleLoopMode()
+        }
         // Also rejects pre-OCR work that has not yet bound its translation batch.
         captureGeometry.retire { retireCaptureGeometry("ownUiVisible") }
         cancelInputTranslation(silent = true)
@@ -450,7 +451,8 @@ class CaptureService : Service() {
             ACTION_START -> handleStart(intent)
             ACTION_STOP -> requestCaptureStop()
             ACTION_TRIGGER_ONCE -> triggerOnce()
-            ACTION_SHOW_BUTTON -> floatingButton?.show()
+            ACTION_SHOW_BUTTON -> if (floatingButtonReady && !captureStopRequested &&
+                !MainCaptureUiVisibility.snapshot().visible) floatingButton?.show()
             ACTION_PICK_REGION -> showRegionPickerOverlay()
             ACTION_RUN_FLOATING_TOUR -> {
                 FloatingMenuTourPrefs.reset(this)
@@ -483,13 +485,37 @@ class CaptureService : Service() {
     }
 
     private fun handleStart(intent: Intent) {
-        if (CaptureServiceState.running.value) {
-            Timber.i("[capture-start] ignore duplicate start for the running session")
-            return
-        }
+        if (CaptureServiceState.running.value) return
         captureStopRequested = false
         try {
-            initializeCapture(intent)
+            cleanupCapture()
+            val backend = serviceCaptureBackend(
+                intent.getStringExtra(EXTRA_CAPTURE_BACKEND), intent.getBooleanExtra(EXTRA_USE_SHIZUKU, false),
+            )
+            when (backend) {
+                CaptureBackend.ACCESSIBILITY -> check(ClickTranslateAccessibilityService.isScreenshotReady())
+                CaptureBackend.SHIZUKU -> check(shizukuCapabilities.availability(this) == ShizukuCapabilities.Availability.READY)
+                CaptureBackend.MEDIA_PROJECTION -> check(
+                    intent.getIntExtra(EXTRA_RESULT_CODE, android.app.Activity.RESULT_CANCELED) == android.app.Activity.RESULT_OK
+                ) { "Screen capture permission was not granted" }
+            }
+            val display = physicalDisplaySize(this)
+            captureGeometry.observeDisplay(display.width, display.height)
+            scope.launch { settingsRepository.rescaleCaptureRegionIfNeeded(display.width, display.height) }
+
+            val foregroundType = when {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> 0
+                backend == CaptureBackend.MEDIA_PROJECTION -> android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                else -> android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
+            startForegroundCompat(foregroundType) {
+                when (backend) {
+                    CaptureBackend.MEDIA_PROJECTION -> attachProjection(intent)
+                    CaptureBackend.ACCESSIBILITY -> screenshotter = AccessibilityScreenshotter()
+                    CaptureBackend.SHIZUKU -> screenshotter = ShizukuScreenshotter()
+                }
+                attachCaptureControls(backend)
+            }
         } catch (error: Exception) {
             failCaptureStart(error)
         }
@@ -501,104 +527,36 @@ class CaptureService : Service() {
         requestCaptureStop()
     }
 
-    private fun initializeCapture(intent: Intent) {
-        val initialScreen = physicalDisplaySize(this)
-        captureGeometry.observeDisplay(initialScreen.width, initialScreen.height)
-        // Service 启动时主动 rescale 一次 captureRegion——如果用户在 service 没跑时旋转了屏幕，
-        // 这里把 region 校正到当前屏幕方向。
-        scope.launch {
-            val screen = physicalDisplaySize(this@CaptureService)
-            settingsRepository.rescaleCaptureRegionIfNeeded(screen.width, screen.height)
+    /** A consent token is consumed once, after foreground promotion succeeded. */
+    private fun attachProjection(intent: Intent) {
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
         }
-        // 如果已经启动过，先 cleanup 旧资源避免悬浮窗叠加 / 截屏链路泄漏。
-        // 用户重复点"启动"按钮、或者切换 Shizuku ↔ MediaProjection 路径都走这条。
-        cleanupCapture()
-
-        // Execute the coordinator's decision. A disconnected backend must NEVER turn into projection.
-        val backend = intent.getStringExtra(EXTRA_CAPTURE_BACKEND)?.let {
-            runCatching { CaptureBackend.valueOf(it) }.getOrNull()
-        } ?: if (intent.getBooleanExtra(EXTRA_USE_SHIZUKU, false)) CaptureBackend.SHIZUKU
-        else CaptureBackend.MEDIA_PROJECTION
-        val useShizuku = backend == CaptureBackend.SHIZUKU
-        val useAccessibility = backend == CaptureBackend.ACCESSIBILITY
-        if ((useShizuku && shizukuCapabilities.availability(this) != ShizukuCapabilities.Availability.READY) ||
-            (useAccessibility && !ClickTranslateAccessibilityService.isScreenshotReady())) {
-            Timber.w("[capture-start] selected backend no longer available: %s", backend)
-            failCaptureStart()
-            return
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val token = checkNotNull(manager.getMediaProjection(android.app.Activity.RESULT_OK, checkNotNull(data)))
+        projection = token
+        fun notifyOwner(action: () -> Unit) {
+            mainScope.launch {
+                if (token === projection && !captureStopRequested) action()
+            }
         }
-
-        // 前台服务：Android 14+ 必须显式传非零 type，否则 InvalidForegroundServiceTypeException。
-        // MediaProjection 路径走 MEDIA_PROJECTION；Shizuku 路径走 SPECIAL_USE。
-        val fgType = when {
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> 0
-            useShizuku || useAccessibility -> android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            else -> android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        }
-        startForegroundCompat(fgType) { openCaptureBackend(intent, backend) }
+        val capture = MediaProjectionScreenshotter(this, token,
+            onCaptureSizeChanged = { width, height -> notifyOwner {
+                captureGeometry.observeCapture(width, height) { retireCaptureGeometry("capturedContentSizeChanged") }
+            } },
+            onProjectionStopped = { notifyOwner(::requestCaptureStop) },
+        )
+        screenshotter = capture
+        capture.start()
+        check(capture.isReady) { "Screen capture stopped during startup" }
     }
 
-    private fun openCaptureBackend(intent: Intent, backend: CaptureBackend) {
+    private fun attachCaptureControls(backend: CaptureBackend) {
         val useShizuku = backend == CaptureBackend.SHIZUKU
-        val useAccessibility = backend == CaptureBackend.ACCESSIBILITY
-        if (useShizuku) {
-            screenshotter = ShizukuScreenshotter()
-            Timber.i("CaptureService started with Shizuku path")
-        } else if (useAccessibility) {
-            screenshotter = AccessibilityScreenshotter()
-            Timber.i("CaptureService started with Accessibility path")
-        } else {
-            val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-            val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-            } else {
-                @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
-            }
-            if (data == null) {
-                Timber.w("MediaProjection result data is null")
-                failCaptureStart()
-                return
-            }
-            try {
-                val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                val mp = checkNotNull(manager.getMediaProjection(resultCode, data)) {
-                    "MediaProjection consent is unavailable"
-                }
-                projection = mp
-                val capture = MediaProjectionScreenshotter(
-                    this,
-                    mp,
-                    onCaptureSizeChanged = { width, height ->
-                        mainScope.launch {
-                            if (projection === mp && !captureStopRequested) {
-                                captureGeometry.observeCapture(width, height) {
-                                    retireCaptureGeometry("capturedContentSizeChanged")
-                                }
-                            }
-                        }
-                    },
-                    onProjectionStopped = {
-                        mainScope.launch {
-                            // A queued terminal callback from an old owner cannot stop a later session.
-                            if (projection === mp && !captureStopRequested) requestCaptureStop()
-                        }
-                    },
-                )
-                screenshotter = capture
-                capture.start()
-                check(capture.isReady) { "MediaProjection ended during startup" }
-            } catch (error: RuntimeException) {
-                failCaptureStart(error)
-                return
-            }
-            Timber.i("CaptureService started with MediaProjection path")
-        }
-
-        VerticalDiagnosticLog.i(
-            "service capture path=${screenshotter?.javaClass?.simpleName ?: "null"} " +
-                "display=${currentDisplayGeometry().toDiagString()} projection=${projectionDiagnosticSummary()}"
-        )
-
+        VerticalDiagnosticLog.i("service capture path=$backend display=${currentDisplayGeometry().toDiagString()} " +
+            "projection=${projectionDiagnosticSummary()}")
         overlay = OverlayManager(
             context = this,
             settingsRepository = settingsRepository,
@@ -770,18 +728,16 @@ class CaptureService : Service() {
     private fun startOcrWarmupIfNeeded() {
         ocrWarmupJob?.cancel()
         ocrWarmupJob = scope.launch {
-            val settings = settingsRepository.get()
-            val modelInstalled = mangaOcrModelInstaller.checkInstalled() != null
-            if (!MangaOcrStartupPolicy.shouldPrewarm(settings.ocrEngine, modelInstalled)) {
-                Timber.tag("MangaOcrPerf").i(
-                    "prewarm skipped engine=%s modelInstalled=%s",
-                    settings.ocrEngine,
-                    modelInstalled,
-                )
-                return@launch
+            val selected = settingsRepository.get().ocrEngine
+            if (selected != OcrEngineKind.MANGA_OCR_JA) return@launch
+            if (!MangaOcrStartupPolicy.shouldPrewarm(selected, mangaOcrModelInstaller.checkInstalled() != null)) return@launch
+            try {
+                mangaOcrEngine.prewarm()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                Timber.w(failure, "Manga OCR warmup failed")
             }
-            runCatching { mangaOcrEngine.prewarm() }
-                .onFailure { Timber.w(it, "MangaOcr background prewarm failed") }
         }
     }
 
@@ -893,195 +849,132 @@ class CaptureService : Service() {
      * 翻译当前获得输入焦点的可编辑文本。读取与替换都由无障碍服务在主线程重新获取焦点；
      * 翻译期间如果输入框、窗口或原文发生变化，就拒绝覆盖，避免把结果写进错误位置。
      */
+    /** Main owns the pending request. A second press cancels it before a new editor can be written. */
     private fun triggerInputTranslation() {
-        if (MainCaptureUiVisibility.snapshot().visible) return
-        if (inputTranslationJob?.isActive == true) {
-            cancelInputTranslation(silent = false)
-            return
-        }
-        val requestId = ++inputTranslationRequestId
-        inputTranslationJob = scope.launch {
-            val startedAt = SystemClock.elapsedRealtime()
+        if (MainCaptureUiVisibility.snapshot().visible || captureStopRequested) return
+        if (inputTranslationJob?.isActive == true) return cancelInputTranslation(silent = false)
+        val owner = ++inputTranslationRequestId
+        val started = SystemClock.elapsedRealtime()
+        val task = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val currentSettings = settingsRepository.get()
-                val foregroundApp = foregroundAppResolver.resolve(
-                    currentSettings.foregroundAppDetectionMode,
-                )
-                if (InputTranslationAppPolicy.isBlocked(foregroundApp?.packageName)) {
-                    logRepository.warn(LogRepository.Category.TRANSLATE, getString(R.string.input_translation_wechat_unsupported))
-                    withContext(Dispatchers.Main.immediate) {
-                        overlay?.showErrorHint(
-                            getString(R.string.input_translation_wechat_unsupported)
-                        )
-                    }
-                    return@launch
-                }
-                val captured = withContext(Dispatchers.Main.immediate) {
-                    ClickTranslateAccessibilityService.captureFocusedInput()
-                }
-                val focused = when (captured) {
-                    is FocusedInputCaptureResult.Ready -> captured.descriptor
-                    is FocusedInputCaptureResult.Error -> {
-                        showInputTranslationReadError(captured.reason)
-                        return@launch
-                    }
-                }
-                val prepared = InputTranslationPolicy.prepare(focused.text, currentSettings)
-                val ready = when (prepared) {
-                    is InputTranslationPreparation.Ready -> prepared
-                    is InputTranslationPreparation.Rejected -> {
-                        showInputTranslationPreparationError(
-                            error = prepared.error,
-                            settings = currentSettings,
-                        )
-                        return@launch
-                    }
-                }
-                val requestSettings = ready.requestSettings.copy(
-                    runtimeTranslationScopePackage = focused.packageName.takeIf(String::isNotBlank),
-                )
-                withContext(Dispatchers.Main.immediate) {
-                    floatingButton?.setInputTranslationBusy(true)
-                    overlay?.showInfoHint(getString(R.string.input_translation_translating))
-                }
-                val translated = translator.translate(ready.sourceText, requestSettings)
-                    ?.trim()
-                    .orEmpty()
-                if (translated.isBlank()) {
-                    logRepository.warn(LogRepository.Category.TRANSLATE, getString(R.string.input_translation_empty_result), elapsedMs = SystemClock.elapsedRealtime() - startedAt)
-                    withContext(Dispatchers.Main.immediate) {
-                        overlay?.showErrorHint(getString(R.string.input_translation_empty_result))
-                    }
-                    return@launch
-                }
-
-                when (withContext(Dispatchers.Main.immediate) {
-                    ClickTranslateAccessibilityService.replaceFocusedInput(focused, translated)
-                }) {
-                    FocusedInputReplaceResult.TARGET_CHANGED ->
-                        withContext(Dispatchers.Main.immediate) {
-                            logRepository.warn(LogRepository.Category.TRANSLATE, getString(R.string.input_translation_target_changed))
-                            overlay?.showErrorHint(
-                                getString(R.string.input_translation_target_changed)
-                            )
-                        }
-                    FocusedInputReplaceResult.ACTION_ACCEPTED -> {
-                        val verified = dev.clickn.translate.trigger.awaitInputReplacement {
-                            withContext(Dispatchers.Main.immediate) {
-                                ClickTranslateAccessibilityService.verifyFocusedInput(focused, translated)
-                            }
-                        }
-                        if (verified) {
-                            logRepository.pair(LogRepository.Category.TRANSLATE, ready.sourceText, translated, elapsedMs = SystemClock.elapsedRealtime() - startedAt)
-                            val language = Languages.nameOf(this@CaptureService, requestSettings.targetLang)
-                            withContext(Dispatchers.Main.immediate) {
-                                overlay?.showInfoHint(
-                                    getString(R.string.input_translation_success_format, language)
-                                )
-                            }
-                        } else {
-                            copyInputTranslationAndShowFallback(translated, R.string.input_translation_replace_unconfirmed_copied)
-                        }
-                    }
-                    FocusedInputReplaceResult.ACTION_REJECTED ->
-                        copyInputTranslationAndShowFallback(translated)
-                    FocusedInputReplaceResult.SERVICE_UNAVAILABLE ->
-                        copyInputTranslationAndShowFallback(translated, R.string.input_translation_service_disconnected_copied)
-                }
+                translateFocusedEditor(started)
             } catch (cancelled: CancellationException) {
-                logRepository.info(LogRepository.Category.TRANSLATE, getString(R.string.input_translation_cancelled), elapsedMs = SystemClock.elapsedRealtime() - startedAt)
+                logRepository.info(LogRepository.Category.TRANSLATE, getString(R.string.input_translation_cancelled),
+                    elapsedMs = SystemClock.elapsedRealtime() - started)
                 throw cancelled
-            } catch (error: Throwable) {
-                logRepository.error(LogRepository.Category.TRANSLATE, getString(R.string.input_translation_failed), error, elapsedMs = SystemClock.elapsedRealtime() - startedAt)
-                Timber.w(error, "Focused input translation failed")
-                withContext(Dispatchers.Main.immediate) {
-                    overlay?.showErrorHint(getString(R.string.input_translation_failed))
-                }
+            } catch (failure: Exception) {
+                val message = getString(R.string.input_translation_failed)
+                logRepository.error(LogRepository.Category.TRANSLATE, message, failure,
+                    elapsedMs = SystemClock.elapsedRealtime() - started)
+                withContext(Dispatchers.Main.immediate) { overlay?.showErrorHint(message) }
             } finally {
-                if (requestId == inputTranslationRequestId) {
-                    inputTranslationJob = null
-                    withContext(Dispatchers.Main.immediate) {
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (owner == inputTranslationRequestId) {
+                        inputTranslationJob = null
                         floatingButton?.setInputTranslationBusy(false)
                     }
                 }
             }
         }
+        inputTranslationJob = task
+        task.start()
     }
 
-    private fun cancelInputTranslation(silent: Boolean) {
-        if (inputTranslationJob?.isActive != true) return
-        inputTranslationRequestId++
-        inputTranslationJob?.cancel()
-        inputTranslationJob = null
-        mainScope.launch {
-            floatingButton?.setInputTranslationBusy(false)
-            if (!silent) {
-                overlay?.showInfoHint(getString(R.string.input_translation_cancelled))
+    private suspend fun translateFocusedEditor(started: Long) {
+        val settings = settingsRepository.get()
+        val foreground = foregroundAppResolver.resolve(settings.foregroundAppDetectionMode)
+        if (InputTranslationAppPolicy.isBlocked(foreground?.packageName)) {
+            return rejectInputTranslation(getString(R.string.input_translation_wechat_unsupported))
+        }
+        val captured = withContext(Dispatchers.Main.immediate) { ClickTranslateAccessibilityService.captureFocusedInput() }
+        val field = when (captured) {
+            is FocusedInputCaptureResult.Ready -> captured.descriptor
+            is FocusedInputCaptureResult.Error -> {
+                val resource = when (captured.reason) {
+                    FocusedInputReadError.PASSWORD -> R.string.input_translation_password_rejected
+                    FocusedInputReadError.EMPTY -> R.string.input_translation_empty_input
+                    FocusedInputReadError.SERVICE_UNAVAILABLE -> R.string.input_translation_accessibility_required
+                    FocusedInputReadError.NOT_EDITABLE -> R.string.input_translation_not_editable
+                    FocusedInputReadError.NO_FOCUSED_INPUT -> R.string.input_translation_no_focused_input
+                }
+                return rejectInputTranslation(getString(resource))
+            }
+        }
+        // Foreground discovery and reading the actual target occur at different times.
+        if (InputTranslationAppPolicy.isBlocked(field.packageName)) {
+            return rejectInputTranslation(getString(R.string.input_translation_wechat_unsupported))
+        }
+        val request = when (val plan = InputTranslationPolicy.prepare(field.text, settings)) {
+            is InputTranslationPreparation.Ready -> plan
+            is InputTranslationPreparation.Rejected -> {
+                val message = when (plan.error) {
+                    InputTranslationPreparationError.AUTO_TARGET -> getString(R.string.input_translation_explicit_source_required)
+                    InputTranslationPreparationError.EMPTY_INPUT -> getString(R.string.input_translation_empty_input)
+                    InputTranslationPreparationError.UNSUPPORTED_ENGINE -> getString(R.string.input_translation_engine_unsupported_format,
+                        Languages.nameOf(this, settings.sourceLang))
+                }
+                return rejectInputTranslation(message)
+            }
+        }
+        withContext(Dispatchers.Main.immediate) {
+            floatingButton?.setInputTranslationBusy(true)
+            overlay?.showInfoHint(getString(R.string.input_translation_translating))
+        }
+        val options = request.requestSettings.copy(runtimeTranslationScopePackage = field.packageName.takeIf(String::isNotBlank))
+        val result = translator.translate(request.sourceText, options)?.trim().orEmpty()
+        if (result.isEmpty()) {
+            return rejectInputTranslation(getString(R.string.input_translation_empty_result), SystemClock.elapsedRealtime() - started)
+        }
+        val report = withContext(Dispatchers.Main.immediate) {
+            val status = ClickTranslateAccessibilityService.replaceFocusedInput(field, result)
+            inputReplacementOutcome(status) {
+                dev.clickn.translate.trigger.awaitInputReplacement {
+                    ClickTranslateAccessibilityService.verifyFocusedInput(field, result)
+                }
+            }
+        }
+        when (report) {
+            InputApplyOutcome.CHANGED -> rejectInputTranslation(getString(R.string.input_translation_target_changed))
+            InputApplyOutcome.APPLIED -> {
+                logRepository.pair(LogRepository.Category.TRANSLATE, request.sourceText, result,
+                    elapsedMs = SystemClock.elapsedRealtime() - started)
+                val language = Languages.nameOf(this, options.targetLang)
+                withContext(Dispatchers.Main.immediate) {
+                    overlay?.showInfoHint(getString(R.string.input_translation_success_format, language))
+                }
+            }
+            else -> {
+                val reason = when (report) {
+                    InputApplyOutcome.CLIPBOARD_UNCONFIRMED -> R.string.input_translation_replace_unconfirmed_copied
+                    InputApplyOutcome.CLIPBOARD_DISCONNECTED -> R.string.input_translation_service_disconnected_copied
+                    InputApplyOutcome.CLIPBOARD_REJECTED -> R.string.input_translation_replace_failed_copied
+                    else -> error("Unexpected replacement outcome")
+                }
+                val message = getString(reason)
+                withContext(Dispatchers.Main.immediate) {
+                    val clip = ClipData.newPlainText(getString(R.string.input_translation_clip_label), result)
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                    overlay?.showInfoHint(message, durationMs = 6000L)
+                }
+                logRepository.warn(LogRepository.Category.TRANSLATE, message)
             }
         }
     }
 
-    private suspend fun showInputTranslationReadError(error: FocusedInputReadError) {
-        val message = when (error) {
-            FocusedInputReadError.SERVICE_UNAVAILABLE ->
-                R.string.input_translation_accessibility_required
-            FocusedInputReadError.NO_FOCUSED_INPUT ->
-                R.string.input_translation_no_focused_input
-            FocusedInputReadError.PASSWORD -> R.string.input_translation_password_rejected
-            FocusedInputReadError.NOT_EDITABLE -> R.string.input_translation_not_editable
-            FocusedInputReadError.EMPTY -> R.string.input_translation_empty_input
-        }
-        withContext(Dispatchers.Main.immediate) {
-            logRepository.warn(LogRepository.Category.TRANSLATE, getString(message))
-            overlay?.showErrorHint(getString(message))
-        }
-    }
-
-    private suspend fun showInputTranslationPreparationError(
-        error: InputTranslationPreparationError,
-        settings: Settings,
-    ) {
-        val message = when (error) {
-            InputTranslationPreparationError.EMPTY_INPUT ->
-                getString(R.string.input_translation_empty_input)
-            InputTranslationPreparationError.AUTO_TARGET ->
-                getString(R.string.input_translation_explicit_source_required)
-            InputTranslationPreparationError.UNSUPPORTED_ENGINE ->
-                getString(
-                    R.string.input_translation_engine_unsupported_format,
-                    Languages.nameOf(this, settings.sourceLang),
-                )
-        }
-        logRepository.warn(LogRepository.Category.TRANSLATE, message)
+    private suspend fun rejectInputTranslation(message: String, elapsedMs: Long? = null) {
+        logRepository.warn(LogRepository.Category.TRANSLATE, message, elapsedMs = elapsedMs)
         withContext(Dispatchers.Main.immediate) { overlay?.showErrorHint(message) }
     }
 
-    private suspend fun copyInputTranslationAndShowFallback(
-        translated: String,
-        messageRes: Int = R.string.input_translation_replace_failed_copied,
-    ) {
-        withContext(Dispatchers.Main.immediate) {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(
-                ClipData.newPlainText(
-                    getString(R.string.input_translation_clip_label),
-                    translated,
-                )
-            )
-            logRepository.warn(LogRepository.Category.TRANSLATE, getString(messageRes))
-            overlay?.showInfoHint(
-                getString(messageRes),
-                durationMs = 6000L,
-            )
-        }
+    private fun cancelInputTranslation(silent: Boolean) {
+        val active = inputTranslationJob ?: return
+        inputTranslationRequestId++
+        inputTranslationJob = null
+        active.cancel()
+        floatingButton?.setInputTranslationBusy(false)
+        if (!silent) overlay?.showInfoHint(getString(R.string.input_translation_cancelled))
     }
 
-    /**
-     * 划词翻译入口：先 hide 球，弹 WordSelectOverlay 让用户拖矩形，确认后截屏 → crop 该区域 →
-     * OCR → 判定单词 → translate / translateWord → 弹 TranslationCardOverlay。
-     *
-     * 全程错误用 [OverlayManager.showErrorHint] 红条提示（跟主链路同链路），不弹 Toast。
-     */
     private fun triggerWordSelect() {
         if (MainCaptureUiVisibility.snapshot().visible) return
         val uiRevision = MainCaptureUiVisibility.snapshot().revision
@@ -1309,21 +1202,11 @@ class CaptureService : Service() {
             }
             activeCard = card
             logWordSelectPerf("card_visible", "phase=recognizing")
-            val fullStats = sampleBitmapFrameStats(full)
-            logVerticalDiag(
-                diagId,
-                "screenshot full=${full.width}x${full.height} stats=${fullStats.toDiagString()}"
-            )
+            captureTrace { traceBitmap(diagId, "wordSelect screenshot", full) }
             logCaptureGeometry(diagId, "wordSelect", full)
-            logBlankLikeFrame(diagId, "screenshot", fullStats)
-            // 用 word-select rect 裁剪，**不**走 settings.captureRegion——划词是一次性独立选区
-            val cropped = try {
-                cropRect(full, rect)
-            } catch (t: Throwable) {
-                full.recycle()
-                throw t
-            }
-            full.recycle()
+            val cropped = cropRect(full, rect)
+            if (cropped !== full) full.recycle()
+            geometryOwnedFull = cropped
             if (cropped == null) {
                 dismissActiveCard()
                 val msg = getString(R.string.word_card_no_text)
@@ -1532,13 +1415,20 @@ class CaptureService : Service() {
             dismissActiveCard()
             throw t
         } finally {
-            geometryOwnedFull?.let { if (!it.isRecycled) it.recycle() }
-            restoreFloatingWindowAfterCapture(floatingWindowPreparation)
-            restoreCaptureChromeOnce(showLoading = false)
-            logWordSelectPerf("pipeline_finished")
-            logVerticalDiag(diagId, "finish")
-            mainScope.launch { overlay?.dismissLoading() }
-            captureLock.unlock()
+            try {
+                withContext(NonCancellable) {
+                    geometryOwnedFull?.let { if (!it.isRecycled) it.recycle() }
+                    restoreFloatingWindowAfterCapture(floatingWindowPreparation)
+                    restoreCaptureChromeOnce(showLoading = false)
+                    logWordSelectPerf("pipeline_finished")
+                    logVerticalDiag(diagId, "finish")
+                    withContext(Dispatchers.Main.immediate) {
+                        if (captureGeometry.acceptsBatch(diagId)) overlay?.dismissLoading()
+                    }
+                }
+            } finally {
+                captureLock.unlock()
+            }
         }
     }
 
@@ -1621,28 +1511,24 @@ class CaptureService : Service() {
         }
     }
 
+    /** Panels are tied to both the running session and the foreground app that requested them. */
+    private fun canShowCapturePanel(revision: Long): Boolean =
+        !captureStopRequested && CaptureServiceState.running.value && MainCaptureUiVisibility.allowsPresentation(revision)
+
     private fun showLanguageQuickSwitchOverlay() {
-        val panel = languageQuickSwitch ?: LanguageQuickSwitchOverlay(this).also {
-            languageQuickSwitch = it
-        }
-        if (panel.isShown()) return
-        scope.launch {
+        val revision = MainCaptureUiVisibility.snapshot().revision
+        if (!canShowCapturePanel(revision)) return
+        val panel = languageQuickSwitch ?: LanguageQuickSwitchOverlay(this).also { languageQuickSwitch = it }
+        mainScope.launch {
+            if (panel.isShown()) return@launch
             val settings = settingsRepository.get()
-            mainScope.launch {
-                panel.show(settings) { source, target ->
-                    if (!translationLanguageCodesConflict(source, target)) {
-                        scope.launch {
-                            settingsRepository.update {
-                                it.copy(sourceLang = source, targetLang = target)
-                            }
-                        }
-                        overlay?.showInfoHint(
-                            getString(
-                                R.string.language_quick_updated_format,
-                                Languages.nameOf(this@CaptureService, source),
-                                Languages.nameOf(this@CaptureService, target)
-                            )
-                        )
+            if (panel !== languageQuickSwitch || panel.isShown() || !canShowCapturePanel(revision)) return@launch
+            panel.show(settings) { source, target ->
+                if (!translationLanguageCodesConflict(source, target)) scope.launch {
+                    settingsRepository.update { it.copy(sourceLang = source, targetLang = target) }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (canShowCapturePanel(revision)) overlay?.showInfoHint(getString(R.string.language_quick_updated_format,
+                            Languages.nameOf(this@CaptureService, source), Languages.nameOf(this@CaptureService, target)))
                     }
                 }
             }
@@ -1650,22 +1536,23 @@ class CaptureService : Service() {
     }
 
     private fun showPresetQuickSwitchOverlay() {
-        val panel = presetQuickSwitch ?: PresetQuickSwitchOverlay(this).also {
-            presetQuickSwitch = it
-        }
-        if (panel.isShown()) return
-        scope.launch {
+        val revision = MainCaptureUiVisibility.snapshot().revision
+        if (!canShowCapturePanel(revision)) return
+        val panel = presetQuickSwitch ?: PresetQuickSwitchOverlay(this).also { presetQuickSwitch = it }
+        mainScope.launch {
+            if (panel.isShown()) return@launch
             val settings = settingsRepository.get()
-            mainScope.launch {
-                panel.show(settings) { preset ->
-                    scope.launch switch@{
-                        val message = try {
-                            settingsRepository.applyTranslationPreset(preset.id) ?: return@switch
-                            getString(R.string.preset_quick_applied_format, presetDisplayName(preset))
-                        } catch (_: SecureSettingsUnavailableException) {
-                            getString(R.string.settings_secure_storage_unavailable)
-                        }
-                        mainScope.launch { overlay?.showInfoHint(message) }
+            if (panel !== presetQuickSwitch || panel.isShown() || !canShowCapturePanel(revision)) return@launch
+            panel.show(settings) { preset ->
+                scope.launch apply@{
+                    val message = try {
+                        settingsRepository.applyTranslationPreset(preset.id) ?: return@apply
+                        getString(R.string.preset_quick_applied_format, presetDisplayName(preset))
+                    } catch (_: SecureSettingsUnavailableException) {
+                        getString(R.string.settings_secure_storage_unavailable)
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (canShowCapturePanel(revision)) overlay?.showInfoHint(message)
                     }
                 }
             }
@@ -1679,115 +1566,73 @@ class CaptureService : Service() {
     }
 
     private fun toggleLoopMode() {
-        if (!loopMode && MainCaptureUiVisibility.snapshot().visible) {
+        val visibility = MainCaptureUiVisibility.snapshot()
+        if (!loopMode && visibility.visible) {
             resumeLoopAfterOwnUi = true
             return
         }
-        if (loopMode) {
-            loopMode = false
-            loopJob?.cancel()
-            loopJob = null
+        loopMode = !loopMode
+        loopJob?.cancel()
+        loopJob = null
+        resetLoopCaptureState()
+        resetLoopRuntimeState()
+        val event = if (loopMode) R.string.log_msg_loop_on else R.string.log_msg_loop_off
+        logRepository.info(LogRepository.Category.CAPTURE, getString(event))
+        if (!loopMode) {
+            loopStarts.stop()
             settledPageExecutionJob?.cancel()
             settledPageExecutionJob = null
             cancelActiveTranslationBatch("loopModeOff")
-            resetLoopCaptureState()
-            resetLoopRuntimeState()
-            mainScope.launch {
-                // 中途切回 OFF：若倒计时圆圈还没消失，立刻撤掉
-                overlay?.cancelStartCountdown()
-                overlay?.dismissLoading()
-                floatingButton?.setLoopActive(false, 0L)
-            }
-            Timber.i("Loop mode OFF")
-            logRepository.info(LogRepository.Category.CAPTURE, getString(R.string.log_msg_loop_off))
-            val msg = getString(R.string.toast_loop_off)
-            mainScope.launch { overlay?.showInfoHint(msg) }
-        } else {
-            val uiRevision = MainCaptureUiVisibility.snapshot().revision
-            resetLoopCaptureState()
-            resetLoopRuntimeState()
-            loopMode = true
-            // 先弹屏幕中央 3-2-1 倒计时圆圈，圆圈 removeView + ~80ms VSYNC 缓冲后才启动 loopJob，
-            // 保证首次 captureOnce 截屏时画面干净（圆圈已消失）。showInfoHint 提示条不在主 OCR 区域，
-            // 可能被截到但概率低 & 影响小，保留以提供更可靠的视觉反馈。
-            scope.launch {
-                val s = settingsRepository.get()
-                val interval = if (s.captureLoopIntervalMs <= 0) 2000L else s.captureLoopIntervalMs
-                val secsStr = if (interval % 1000L == 0L) {
-                    (interval / 1000L).toString()
-                } else {
-                    String.format(java.util.Locale.US, "%.1f", interval / 1000.0)
-                }
-                val stabilityTrigger = LoopRuntimePolicy.usesStabilityPolling(s.loopTriggerMode)
-                val msg = if (s.loopTriggerMode == LoopTriggerMode.SETTLED_PAGE) {
-                    getString(R.string.toast_loop_on_settled, s.loopTextStableDurationMs)
-                } else if (stabilityTrigger) {
-                    getString(R.string.toast_loop_on_smart, s.loopTextStableDurationMs)
-                } else {
-                    getString(R.string.toast_loop_on, secsStr)
-                }
-                val indicator = LoopRuntimePolicy.indicatorSpec(interval, stabilityTrigger)
-                VerticalDiagnosticLog.i(
-                    "loop start mode=${s.loopTriggerMode.name} intervalMs=$interval " +
-                        "pollMs=${LoopRuntimePolicy.pollingIntervalMs(
-                            interval,
-                            s.loopTriggerMode,
-                            screenshotter?.minimumLoopObservationIntervalMs ?: 0L,
-                        )} " +
-                        "stableMs=${s.loopTextStableDurationMs} skipSimilar=${s.loopSkipSimilarFrames} " +
-                        "similarity=${s.loopFrameSimilarityThreshold.toDiagFloat()} " +
-                        "textRegion=${s.loopTextRegionMode.name} regionOnly=${s.loopTranslateRegionOnly} " +
-                        "indicator=${indicator.mode.name}/${indicator.periodMs}ms"
-                )
-                mainScope.launch {
-                    if (!loopMode || !MainCaptureUiVisibility.allowsPresentation(uiRevision)) return@launch
-                    // The next tap already cancels the loop during countdown. Keep the
-                    // hero's visual and accessibility state in sync with that action.
-                    floatingButton?.setLoopActive(
-                        active = true,
-                        intervalMs = 3000L,
-                        indeterminate = true,
-                    )
-                    // 悬浮提示放在倒计时之前：先让用户看到「自动翻译已开启（每 xx 秒一次）」的参数确认，
-                    // 再看 3-2-1 圆圈。showInfoHint 默认 1800ms 自动消失，倒计时还在进行时就已经淡出，
-                    // 不会跟圆圈视觉打架；且 OCR 在倒计时结束 +80ms 才开始，不会截到提示条。
-                    overlay?.showInfoHint(msg)
-                    overlay?.showStartCountdown(
-                        seconds = 3,
-                        hintText = getString(R.string.loop_countdown_hint)
-                    ) {
-                        // onFinish 时圆圈已经 removeView 且 ~80ms VSYNC 缓冲过
-                        if (!loopMode || !MainCaptureUiVisibility.allowsPresentation(uiRevision)) return@showStartCountdown
-                        floatingButton?.setLoopActive(
-                            active = true,
-                            intervalMs = indicator.periodMs,
-                            indeterminate = indicator.mode == LoopIndicatorMode.INDETERMINATE,
-                        )
-                        loopJob = scope.launch {
-                            while (isActive && loopMode) {
-                                val s2 = settingsRepository.get()
-                                if (s2.loopTriggerMode == LoopTriggerMode.SETTLED_PAGE ||
-                                    loopTranslationInFlight || settledPageExecutionJob?.isCompleted == false
-                                ) {
-                                    // Source changes cancel an in-flight translation in every automatic
-                                    // mode; text-completion still uses its own ROI/OCR settling below.
-                                    observeSettledPage()
-                                }
-                                if (s2.loopTriggerMode != LoopTriggerMode.SETTLED_PAGE) launchLegacyLoopCapture()
-                                val ivl = LoopRuntimePolicy.pollingIntervalMs(
-                                    configuredLoopIntervalMs = s2.captureLoopIntervalMs,
-                                    mode = s2.loopTriggerMode,
-                                    backendMinimumMs = screenshotter?.minimumLoopObservationIntervalMs ?: 0L,
-                                    sourceResultPresent = previousLoopOcrText != null || loopTranslationInFlight,
-                                )
-                                delay(ivl)
-                            }
-                        }
-                    }
+            overlay?.cancelStartCountdown()
+            overlay?.dismissLoading()
+            floatingButton?.setLoopActive(false, 0L)
+            overlay?.showInfoHint(getString(R.string.toast_loop_off))
+            return
+        }
+
+        val ticket = loopStarts.start()
+        loopJob = mainScope.launch {
+            val settings = settingsRepository.get()
+            if (!loopStarts.pending(ticket) || !MainCaptureUiVisibility.allowsPresentation(visibility.revision)) return@launch
+            val controller = overlay ?: return@launch
+            val interval = settings.captureLoopIntervalMs.takeIf { it > 0L } ?: 2000L
+            val mode = settings.loopTriggerMode
+            val smart = LoopRuntimePolicy.usesStabilityPolling(mode)
+            val indicator = LoopRuntimePolicy.indicatorSpec(interval, smart)
+            val message = when {
+                mode == LoopTriggerMode.SETTLED_PAGE -> getString(R.string.toast_loop_on_settled, settings.loopTextStableDurationMs)
+                smart -> getString(R.string.toast_loop_on_smart, settings.loopTextStableDurationMs)
+                else -> {
+                    val seconds = if (interval % 1000L == 0L) (interval / 1000L).toString()
+                        else String.format(java.util.Locale.US, "%.1f", interval / 1000.0)
+                    getString(R.string.toast_loop_on, seconds)
                 }
             }
-            Timber.i("Loop mode ON")
-            logRepository.info(LogRepository.Category.CAPTURE, getString(R.string.log_msg_loop_on))
+            VerticalDiagnosticLog.i("loop start mode=$mode intervalMs=$interval stableMs=${settings.loopTextStableDurationMs} " +
+                "indicator=${indicator.mode}/${indicator.periodMs}ms")
+            floatingButton?.setLoopActive(true, 3000L, indeterminate = true)
+            controller.showInfoHint(message)
+            controller.showStartCountdown(3, getString(R.string.loop_countdown_hint)) {
+                if (!MainCaptureUiVisibility.allowsPresentation(visibility.revision) ||
+                    !loopStarts.finish(ticket)) return@showStartCountdown
+                floatingButton?.setLoopActive(true, indicator.periodMs, indicator.mode == LoopIndicatorMode.INDETERMINATE)
+                loopJob = scope.launch { pollCaptureSource() }
+            }
+        }
+    }
+
+    private suspend fun pollCaptureSource() {
+        while (kotlinx.coroutines.currentCoroutineContext().isActive && loopMode) {
+            val settings = settingsRepository.get()
+            val settled = settings.loopTriggerMode == LoopTriggerMode.SETTLED_PAGE
+            if (settled || loopTranslationInFlight || settledPageExecutionJob?.isCompleted == false) observeSettledPage()
+            if (!settled) launchLegacyLoopCapture()
+            val pause = LoopRuntimePolicy.pollingIntervalMs(
+                settings.captureLoopIntervalMs, settings.loopTriggerMode,
+                screenshotter?.minimumLoopObservationIntervalMs ?: 0L,
+                sourceResultPresent = previousLoopOcrText != null || loopTranslationInFlight,
+            )
+            delay(pause)
         }
     }
 
@@ -2078,7 +1923,7 @@ class CaptureService : Service() {
         }
         return LoopFrameFingerprintFactory.create(
             bitmap = bitmap,
-            contextId = settings.hashCode(),
+            contextId = settings.sourceObservationSettings().hashCode(),
             excludedRect = exclusion,
         )
     }
@@ -2311,39 +2156,78 @@ class CaptureService : Service() {
     )
 
     private suspend fun recognizeLoopRoi(
-        bitmap: Bitmap,
-        pending: PendingLoopRoiResult,
-        settings: Settings,
+        bitmap: Bitmap, pending: PendingLoopRoiResult, settings: Settings,
     ): List<TextBlock> {
-        val roi = pending.roi
-        val cropped = Bitmap.createBitmap(bitmap, roi.left, roi.top, roi.width, roi.height)
-        val preprocess = if (pending.effectiveEngine.needsRawBitmap) {
-            settings.preprocess.copy(invert = false, binarize = false)
-        } else {
-            settings.preprocess
+        val area = pending.roi
+        val options = if (pending.effectiveEngine.needsRawBitmap)
+            settings.preprocess.copy(invert = false, binarize = false) else settings.preprocess
+        fun toDisplay(box: Rect): Rect {
+            val region = LoopRoiCoordinatePolicy.mapFromRoi(LoopTextRect(box.left, box.top, box.right, box.bottom),
+                area, options.upscale2x)
+            return Rect(region.left, region.top, region.right, region.bottom)
         }
-        val preprocessed = BitmapPreprocessor.apply(cropped, preprocess)
-        return try {
-            val raw = ocrEngine.recognize(preprocessed, pending.effectiveEngine, settings)
-            val mapped = raw.map { block ->
-                fun mapBox(box: Rect): Rect {
-                    val mappedBox = LoopRoiCoordinatePolicy.mapFromRoi(
-                        block = LoopTextRect(box.left, box.top, box.right, box.bottom),
-                        roi = roi,
-                        upscale2x = preprocess.upscale2x,
-                    )
-                    return Rect(mappedBox.left, mappedBox.top, mappedBox.right, mappedBox.bottom)
-                }
-                block.copy(
-                    boundingBox = mapBox(block.boundingBox),
-                    sourceBoxes = block.sourceBoxes.map(::mapBox),
-                )
+        return useCaptureDerivative(bitmap, { Bitmap.createBitmap(it, area.left, area.top, area.width, area.height) },
+            Bitmap::recycle) { crop ->
+            useCaptureDerivative(crop, { BitmapPreprocessor.apply(it, options) }, Bitmap::recycle) { preprocessed ->
+                val blocks = ocrEngine.recognize(preprocessed, pending.effectiveEngine, settings)
+                val mapped = blocks.map { it.copy(boundingBox = toDisplay(it.boundingBox), sourceBoxes = it.sourceBoxes.map(::toDisplay)) }
+                sortTextBlocksForReading(mapped, pending.renderOrientation)
             }
-            sortTextBlocksForReading(mapped, pending.renderOrientation)
-        } finally {
-            if (preprocessed !== cropped) preprocessed.recycle()
-            cropped.recycle()
         }
+    }
+
+    /** A pending region ends in one of three ways: keep observing, deliver it, or resume full-page OCR. */
+    private suspend fun consumePendingRegion(
+        image: Bitmap, settings: Settings, diagId: Long, generation: Long, enabled: Boolean,
+    ): Boolean {
+        if (!enabled) {
+            pendingLoopRoiResult = null
+            loopRoiTextFallbackActive = false
+            return false
+        }
+        if (loopRoiTextFallbackActive) {
+            pendingLoopRoiResult = null
+            return false
+        }
+        val pending = pendingLoopRoiResult ?: return false
+        val sample = LoopRoiVisualFingerprintFactory.create(image, pending.roi, settings.sourceObservationSettings().hashCode())
+        val observation = sample?.let {
+            LoopRoiStabilityPolicy.observe(pending.stabilityState, it, settings.loopFrameSimilarityThreshold,
+                settings.loopTextStableDurationMs, SystemClock.elapsedRealtime())
+        }
+        if (observation?.decision == LoopRoiStabilityDecision.WAIT) {
+            pendingLoopRoiResult = pending.copy(stabilityState = observation.state)
+            return true
+        }
+        pendingLoopRoiResult = null
+        val started = SystemClock.elapsedRealtime()
+        val cached = observation?.decision == LoopRoiStabilityDecision.TRANSLATE_CACHED
+        val blocks = when (observation?.decision) {
+            LoopRoiStabilityDecision.TRANSLATE_CACHED -> pending.blocks
+            LoopRoiStabilityDecision.RUN_FINAL_ROI_OCR -> try {
+                recognizeLoopRoi(image, pending, settings)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logVerticalDiag(error, diagId, "ROI recognition failed; trying full page")
+                emptyList()
+            }
+            else -> emptyList()
+        }
+        if (blocks.isEmpty() || (!cached && findOcrResultQualityIssue(blocks) != null)) {
+            loopRoiTextFallbackActive = LoopRoiFallbackPolicy.transition(false, LoopRoiFallbackEvent.ENTER)
+            return false
+        }
+        if (!cached && !validateLoopTextSource(image, blocks, settings, diagId, generation)) return true
+        rememberLoopTextSource(image, blocks, settings)
+        val fingerprint = createLoopFrameFingerprint(image, settings)
+        val styles = analyzeAdaptiveOverlayStyles(image, blocks, settings, diagId)
+        val duration = if (cached) pending.initialOcrElapsedMs else SystemClock.elapsedRealtime() - started
+        // No downstream renderer retains source pixels once presentation styles have been sampled.
+        image.recycle()
+        deliverStableLoopBlocks(diagId, blocks, settings, pending.renderOrientation, pending.effectiveEngine,
+            fingerprint, duration, if (cached) "roi_cached" else "roi_final_ocr", styles)
+        return true
     }
 
     private suspend fun deliverStableLoopBlocks(
@@ -2488,57 +2372,46 @@ class CaptureService : Service() {
      * 重复点菜单时通过 [RegionPickerOverlay.isShown] 去重，永远只有一个 picker。
      */
     private fun showRegionPickerOverlay() {
+        val revision = MainCaptureUiVisibility.snapshot().revision
+        if (!canShowCapturePanel(revision) || regionPickerJob?.isActive == true) return
         val picker = regionPicker ?: RegionPickerOverlay(this).also { regionPicker = it }
-        if (picker.isShown() || regionPickerJob?.isActive == true) return
+        if (picker.isShown()) return
         regionPickerJob = mainScope.launch {
-            val startedAt = SystemClock.elapsedRealtime()
-            // 拿当前屏幕尺寸先把 region rescale 一遍，确保 initial 显示在当前方向的正确位置。
             val screen = physicalDisplaySize(this@CaptureService)
-            val initial = settingsRepository.rescaleCaptureRegionIfNeeded(screen.width, screen.height)?.let {
-                android.graphics.Rect(it.left, it.top, it.right, it.bottom)
-            }
+            val region = settingsRepository.rescaleCaptureRegionIfNeeded(screen.width, screen.height)
+            if (picker !== regionPicker || !canShowCapturePanel(revision)) return@launch
             captureRegionBorder?.setHiddenForEditor(hidden = true)
             floatingButton?.hide()
             picker.show(
-                initial = initial,
-                onConfirm = { rect ->
-                    commitPickedRegion(CaptureRegion(rect.left, rect.top, rect.right, rect.bottom))
-                },
-                onCancel = {
-                    mainScope.launch {
-                        captureRegionBorder?.setHiddenForEditor(hidden = false)
-                        floatingButton?.show()
-                    }
-                },
-                onClearAll = {
-                    // 双击 = 选择整屏：跟主屏「清除选框」按钮完全一致——captureRegion=null，下次截屏走整屏。
-                    commitPickedRegion(null)
-                }
+                initial = region?.let { Rect(it.left, it.top, it.right, it.bottom) },
+                onConfirm = { commitPickedRegion(CaptureRegion(it.left, it.top, it.right, it.bottom), revision) },
+                onCancel = { restoreRegionEditorChrome(revision) },
+                onClearAll = { commitPickedRegion(null, revision) },
             )
-            Timber.d("RegionPicker ready elapsedMs=%d", SystemClock.elapsedRealtime() - startedAt)
         }
     }
 
-    private fun commitPickedRegion(region: CaptureRegion?) {
+    private fun commitPickedRegion(region: CaptureRegion?, revision: Long) {
         regionPickerJob = mainScope.launch {
-            val startedAt = SystemClock.elapsedRealtime()
             try {
                 val screen = physicalDisplaySize(this@CaptureService)
                 settingsRepository.setCaptureRegion(region, screen.width, screen.height)
-                captureRegionBorder?.applyCommittedRegion(region)
+                if (canShowCapturePanel(revision)) captureRegionBorder?.applyCommittedRegion(region)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: Exception) {
-                Timber.e(failure, "RegionPicker commit failed")
+            } catch (error: Exception) {
+                Timber.w(error, "Could not save capture region")
             } finally {
-                captureRegionBorder?.setHiddenForEditor(hidden = false)
-                floatingButton?.show()
-                Timber.d("RegionPicker restored elapsedMs=%d", SystemClock.elapsedRealtime() - startedAt)
+                restoreRegionEditorChrome(revision)
             }
         }
     }
 
-    /** 截断过长的错误信息：完整 stack trace 在悬浮错误条里体验差，截到 ~140 字以内可读即可。 */
+    private fun restoreRegionEditorChrome(revision: Long) {
+        captureRegionBorder?.setHiddenForEditor(hidden = false)
+        if (floatingButtonReady && canShowCapturePanel(revision)) floatingButton?.show()
+    }
+
     private fun shortError(t: Throwable): String {
         val raw = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
         return if (raw.length > 140) raw.take(140) + "…" else raw
@@ -2876,13 +2749,8 @@ class CaptureService : Service() {
                 )
             }
             geometryOwnedBitmap = full
-            val fullStats = sampleBitmapFrameStats(full)
-            logVerticalDiag(
-                diagId,
-                "screenshot full=${full.width}x${full.height} stats=${fullStats.toDiagString()}"
-            )
+            captureTrace { traceBitmap(diagId, "screenshot", full) }
             logCaptureGeometry(diagId, "fullScreen", full)
-            logBlankLikeFrame(diagId, "screenshot", fullStats)
             applyOverlayConfig(settings, syncFloatingWindowLock = false)
             logVerticalSettings(diagId, settings, screenNow.width, screenNow.height)
 
@@ -2897,17 +2765,10 @@ class CaptureService : Service() {
                 diagId,
                 "workBitmap=${workBitmap.width}x${workBitmap.height} region=${region.toDiagString()}"
             )
-            val workStats = if (workBitmap === full) {
-                fullStats
-            } else {
-                sampleBitmapFrameStats(workBitmap)
+            if (workBitmap !== full) {
+                full.recycle()
+                captureTrace { traceBitmap(diagId, "workBitmap", workBitmap) }
             }
-            logVerticalDiag(
-                diagId,
-                "workBitmap stats=${workStats.toDiagString()}"
-            )
-            logBlankLikeFrame(diagId, "workBitmap", workStats)
-            if (workBitmap !== full) full.recycle()
 
             val redBoxActive = DeveloperOcrDebugPolicy.redBoxActive(
                 settings.developerOptionsEnabled,
@@ -2951,140 +2812,9 @@ class CaptureService : Service() {
                     settings.ocrEngine,
                     isEndToEnd,
                 )
-            var forceTextStabilityFallback = loopRoiTextFallbackActive
-            if (roiOptimizationEnabled && !forceTextStabilityFallback) {
-                val pending = pendingLoopRoiResult
-                if (pending != null) {
-                    val currentRoiFingerprint = LoopRoiVisualFingerprintFactory.create(
-                        bitmap = workBitmap,
-                        roi = pending.roi,
-                        contextId = settings.hashCode(),
-                    )
-                    if (currentRoiFingerprint == null) {
-                        pendingLoopRoiResult = null
-                        forceTextStabilityFallback = true
-                        loopRoiTextFallbackActive = LoopRoiFallbackPolicy.transition(
-                            loopRoiTextFallbackActive,
-                            LoopRoiFallbackEvent.ENTER,
-                        )
-                        logVerticalDiag(diagId, "ROI visual sample unavailable; fallback to OCR text stability")
-                    } else {
-                        val roiResult = LoopRoiStabilityPolicy.observe(
-                            state = pending.stabilityState,
-                            current = currentRoiFingerprint,
-                            similarityThreshold = settings.loopFrameSimilarityThreshold,
-                            stableDurationMs = settings.loopTextStableDurationMs,
-                            nowElapsedMs = SystemClock.elapsedRealtime(),
-                        )
-                        pendingLoopRoiResult = pending.copy(stabilityState = roiResult.state)
-                        logVerticalDiag(
-                            diagId,
-                            "ROI stability decision=${roiResult.decision.name} " +
-                                "similarity=${roiResult.similarity.toDiagFloat()} " +
-                                "changed=${roiResult.state.changedSinceInitialOcr} roi=${pending.roi}"
-                        )
-                        when (roiResult.decision) {
-                            LoopRoiStabilityDecision.WAIT -> {
-                                workBitmap.recycle()
-                                return
-                            }
-                            LoopRoiStabilityDecision.TRANSLATE_CACHED -> {
-                                pendingLoopRoiResult = null
-                                rememberLoopTextSource(workBitmap, pending.blocks, settings)
-                                val fingerprint = createLoopFrameFingerprint(workBitmap, settings)
-                                val adaptiveStyles = analyzeAdaptiveOverlayStyles(
-                                    workBitmap,
-                                    pending.blocks,
-                                    settings,
-                                    diagId,
-                                )
-                                workBitmap.recycle()
-                                deliverStableLoopBlocks(
-                                    diagId = diagId,
-                                    blocks = pending.blocks,
-                                    settings = settings,
-                                    renderOrientation = pending.renderOrientation,
-                                    effectiveEngine = pending.effectiveEngine,
-                                    currentFingerprint = fingerprint,
-                                    ocrElapsedMs = pending.initialOcrElapsedMs,
-                                    source = "roi_cached",
-                                    adaptiveStyles = adaptiveStyles,
-                                )
-                                return
-                            }
-                            LoopRoiStabilityDecision.RUN_FINAL_ROI_OCR -> {
-                                val roiOcrStartedAt = System.currentTimeMillis()
-                                val finalBlocks = try {
-                                    recognizeLoopRoi(workBitmap, pending, settings)
-                                } catch (ce: kotlinx.coroutines.CancellationException) {
-                                    workBitmap.recycle()
-                                    throw ce
-                                } catch (t: Throwable) {
-                                    logVerticalDiag(t, diagId, "final ROI OCR failed; fallback to full OCR text stability")
-                                    emptyList()
-                                }
-                                pendingLoopRoiResult = null
-                                val finalQualityIssue = finalBlocks
-                                    .takeIf { it.isNotEmpty() }
-                                    ?.let(::findOcrResultQualityIssue)
-                                if (finalBlocks.isNotEmpty() && finalQualityIssue == null) {
-                                    if (!validateLoopTextSource(workBitmap, finalBlocks, settings, diagId, geometryGeneration)) return
-                                    rememberLoopTextSource(workBitmap, finalBlocks, settings)
-                                    val fingerprint = createLoopFrameFingerprint(workBitmap, settings)
-                                    val adaptiveStyles = analyzeAdaptiveOverlayStyles(
-                                        workBitmap,
-                                        finalBlocks,
-                                        settings,
-                                        diagId,
-                                    )
-                                    workBitmap.recycle()
-                                    deliverStableLoopBlocks(
-                                        diagId = diagId,
-                                        blocks = finalBlocks,
-                                        settings = settings,
-                                        renderOrientation = pending.renderOrientation,
-                                        effectiveEngine = pending.effectiveEngine,
-                                        currentFingerprint = fingerprint,
-                                        ocrElapsedMs = elapsedSince(roiOcrStartedAt),
-                                        source = "roi_final_ocr",
-                                        adaptiveStyles = adaptiveStyles,
-                                    )
-                                    return
-                                }
-                                if (finalQualityIssue != null) {
-                                    logVerticalDiag(
-                                        diagId,
-                                        "final ROI OCR unreliable ${finalQualityIssue.toLogString()}; " +
-                                            "fallback to full OCR text stability"
-                                    )
-                                }
-                                forceTextStabilityFallback = true
-                                loopRoiTextFallbackActive = LoopRoiFallbackPolicy.transition(
-                                    loopRoiTextFallbackActive,
-                                    LoopRoiFallbackEvent.ENTER,
-                                )
-                            }
-                            LoopRoiStabilityDecision.FALLBACK_TO_TEXT_STABILITY -> {
-                                pendingLoopRoiResult = null
-                                forceTextStabilityFallback = true
-                                loopRoiTextFallbackActive = LoopRoiFallbackPolicy.transition(
-                                    loopRoiTextFallbackActive,
-                                    LoopRoiFallbackEvent.ENTER,
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                pendingLoopRoiResult = null
-                if (!roiOptimizationEnabled) {
-                    loopRoiTextFallbackActive = LoopRoiFallbackPolicy.transition(
-                        loopRoiTextFallbackActive,
-                        LoopRoiFallbackEvent.RESET,
-                    )
-                }
-            }
-
+            val pendingHandled = consumePendingRegion(workBitmap, settings, diagId, geometryGeneration, roiOptimizationEnabled)
+            if (pendingHandled) return
+            val forceTextStabilityFallback = loopRoiTextFallbackActive
             val currentLoopFingerprint = createLoopFrameFingerprint(workBitmap, settings)
             val stabilityResult = if (forceTextStabilityFallback) {
                 null
@@ -3250,396 +2980,29 @@ class CaptureService : Service() {
                 return
             }
 
-            // 需要保留灰阶/颜色细节的 OCR 跳过 invert / binarize。upscale2x 仍保留：Manga
-            // OCR 的 DBNet 用它改善小字检测，日文 ML Kit 会在内部限制最终输入尺寸并回映坐标。
-            val contentOrientationModelHint = if (
-                settings.captureContentOrientation.needsRotationEstimate(workBitmap.width, workBitmap.height)
-            ) {
-                orientationCoordinator.classifyPreOcr(workBitmap)
-            } else {
-                null
-            }
-            val contentRotationDegrees = CaptureContentOrientationPolicy.resolveRotationDegrees(
-                requested = settings.captureContentOrientation,
-                imageWidth = workBitmap.width,
-                imageHeight = workBitmap.height,
-                modelAngle = contentOrientationModelHint?.rawAngle ?: 0,
-            )
-            val ocrBitmap = CaptureContentOrientationPolicy.rotateForOcr(
-                bitmap = workBitmap,
-                counterClockwiseDegrees = contentRotationDegrees,
-            )
-            logVerticalDiag(
-                diagId,
-                "content orientation requested=${settings.captureContentOrientation.name} " +
-                    "modelAngle=${contentOrientationModelHint?.rawAngle ?: 0} " +
-                    "modelConf=${contentOrientationModelHint?.confidence?.toDiagFloat() ?: "n/a"} " +
-                    "rotation=$contentRotationDegrees input=${workBitmap.width}x${workBitmap.height} " +
-                    "ocr=${ocrBitmap.width}x${ocrBitmap.height}",
-            )
-            // 第一次 OCR：用用户在 settings 选的引擎跑
-            var effectiveEngine = settings.ocrEngine
-            var orientationHint: OrientationResult? = null
-            val hasMangaOcr = mangaOcrModelInstaller.checkInstalled() != null
-            val baiduConfigured = settings.baiduOcrApiKey.isNotBlank() &&
-                settings.baiduOcrSecretKey.isNotBlank()
-            logVerticalDiag(
-                diagId,
-                "ocr route initial=${effectiveEngine.name} hasMangaOcr=$hasMangaOcr " +
-                    "paddleVersion=${settings.paddleModelVersion.name} baiduEndpoint=${settings.baiduOcrEndpoint.name} " +
-                    "baiduConfigured=$baiduConfigured autoDetect=${settings.textOrientationAutoDetect} " +
-                    "manual=${settings.manualTextOrientation?.name ?: "null"}"
-            )
-
-            if (settings.textOrientationAutoDetect) {
-                val preHint = settings.manualTextOrientation
-                    ?.let { OrientationResult(it, 1f, 0, "manual") }
-                    ?: if (contentRotationDegrees == 0 && contentOrientationModelHint != null) {
-                        contentOrientationModelHint
-                    } else if (contentRotationDegrees != 0) {
-                        // The document model already selected and applied the whole-frame turn.
-                        // Text layout (horizontal/vertical) is resolved from OCR boxes afterwards;
-                        // running the same whole-frame classifier again would only add latency.
-                        OrientationResult(TextOrientation.UNKNOWN, 1f, 0, "content-normalized")
-                    } else {
-                        orientationCoordinator.classifyPreOcr(ocrBitmap)
-                    }
-                logVerticalOrientation(diagId, "pre", preHint)
-                if (preHint.orientation != TextOrientation.UNKNOWN ||
-                    preHint.source != "heuristic-bitmap-na"
-                ) {
-                    orientationHint = preHint
+            val effectiveEngine = settings.ocrEngine
+            val recognizedPage = try {
+                recognizeCapturePage(workBitmap, settings, diagId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                retrySettledPageAttempt(settledPageAttempt, diagId, "ocr_failure")
+                val message = getString(R.string.toast_ocr_failed_format, effectiveEngine.name, shortError(failure))
+                logRepository.error(LogRepository.Category.OCR,
+                    getString(R.string.log_msg_ocr_failed_format, effectiveEngine.name), failure, elapsedMs = elapsedSince(ocrStartedAt))
+                logVerticalDiag(failure, diagId, "OCR failed engine=$effectiveEngine")
+                withContext(Dispatchers.Main.immediate) {
+                    if (captureGeometry.acceptsBatch(diagId)) overlay?.showErrorHint(message)
                 }
-                // Auto owns language-to-engine routing; page orientation cannot override its mapping.
-                val preEngine = if (effectiveEngine == OcrEngineKind.ML_KIT_AUTO) null else OrientationRouting.resolveEngine(
-                    orientation = preHint.orientation,
-                    sourceLangBcp47 = settings.sourceLang,
-                    userEngine = effectiveEngine,
-                    hasMangaOcr = hasMangaOcr,
-                    baiduConfigured = baiduConfigured
-                )
-                if (preEngine != null && preEngine != effectiveEngine) {
-                    logOcrInfo(
-                        "[orient-pre] %s conf=%.2f raw=%d src=%s -> first pass %s (was %s)".format(
-                            preHint.orientation.name, preHint.confidence, preHint.rawAngle,
-                            preHint.source, preEngine.name, effectiveEngine.name
-                        )
-                    )
-                    effectiveEngine = preEngine
-                } else if (preHint.source != "heuristic-bitmap-na") {
-                    logOcrInfo(
-                        "[orient-pre] %s conf=%.2f raw=%d src=%s -> keep %s".format(
-                            preHint.orientation.name, preHint.confidence, preHint.rawAngle,
-                            preHint.source, effectiveEngine.name
-                        )
-                    )
-                }
-            }
-            val firstPreprocess = if (effectiveEngine.needsRawBitmap) {
-                settings.preprocess.copy(invert = false, binarize = false)
-            } else {
-                settings.preprocess
-            }
-            logVerticalDiag(
-                diagId,
-                "first OCR engine=${effectiveEngine.name} preprocess=${firstPreprocess.toDiagString()} " +
-                    "paddleVersion=${settings.paddleModelVersion.name} " +
-                    "needsRaw=${effectiveEngine.needsRawBitmap}"
-            )
-            var preprocessed: Bitmap = BitmapPreprocessor.apply(ocrBitmap, firstPreprocess)
-            logVerticalDiag(diagId, "preprocessed=${preprocessed.width}x${preprocessed.height}")
-            val firstBlocks = try {
-                ocrEngine.recognize(preprocessed, effectiveEngine, settings)
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                // 协程取消（用户长按关循环 / Service 销毁）不是真错误，让它传播出去，
-                // 不要记为 OCR 失败也不要弹错误条。Bitmap 在 finally 里没法回收，这里手动清。
-                if (preprocessed !== ocrBitmap) preprocessed.recycle()
-                if (ocrBitmap !== workBitmap) ocrBitmap.recycle()
-                workBitmap.recycle()
-                throw ce
-            } catch (t: Throwable) {
-                if (t is Exception) retrySettledPageAttempt(settledPageAttempt, diagId, "ocr_failure")
-                Timber.w(t, "OCR failed")
-                logVerticalDiag(t, diagId, "first OCR failed engine=${effectiveEngine.name}")
-                logRepository.error(
-                    LogRepository.Category.OCR,
-                    getString(R.string.log_msg_ocr_failed_format, effectiveEngine.name),
-                    t,
-                    elapsedMs = elapsedSince(ocrStartedAt)
-                )
-                // 提示给用户：不然只看到 loading 圈转一下就消失，必须翻日志才知道是 OCR 失败。
-                // 用悬浮错误条显示（走 loading 圈同链路），跨 ROM 一致——不走 Toast，因为后台
-                // Service Toast 在 HyperOS / MIUI 等国产 ROM 上会被静默丢弃。
-                val msg = getString(R.string.toast_ocr_failed_format, effectiveEngine.name, shortError(t))
-                mainScope.launch { if (captureGeometry.acceptsBatch(diagId)) overlay?.showErrorHint(msg) }
-                if (preprocessed !== ocrBitmap) preprocessed.recycle()
-                if (ocrBitmap !== workBitmap) ocrBitmap.recycle()
-                workBitmap.recycle()
                 return
             }
-            logVerticalBlocks(diagId, "firstBlocks engine=${effectiveEngine.name}", firstBlocks)
-            val firstPassNonWhitespaceChars = firstBlocks.sumOf { block ->
-                block.text.count { ch -> !ch.isWhitespace() }
-            }
-            val firstPassPortraitBlocks = firstBlocks.count { block ->
-                val box = block.boundingBox
-                box.height() > 0 && box.height().toFloat() / box.width().coerceAtLeast(1) >= 1.25f
-            }
-            val lowQualityChinesePaddleFallback = shouldRerunLowQualityChinesePaddleOcr(
-                sourceLangBcp47 = settings.sourceLang,
-                engine = effectiveEngine,
-                autoDetect = settings.textOrientationAutoDetect,
-                manualOrientationLocked = settings.manualTextOrientation != null,
-                imageWidth = preprocessed.width,
-                imageHeight = preprocessed.height,
-                blockCount = firstBlocks.size,
-                portraitBlockCount = firstPassPortraitBlocks,
-                nonWhitespaceChars = firstPassNonWhitespaceChars
-            )
-            if (lowQualityChinesePaddleFallback) {
-                logVerticalDiag(
-                    diagId,
-                    "low-quality zh Paddle candidate blocks=${firstBlocks.size} " +
-                        "portraitBlocks=$firstPassPortraitBlocks chars=$firstPassNonWhitespaceChars " +
-                        "image=${preprocessed.width}x${preprocessed.height}"
-                )
-            }
-
-            // 文本方向自动分流：OCR 后看 bbox 几何判方向。如果路由层判定当前引擎对此方向不合适
-            // （如发现是日文竖排但用了 ML Kit Latin），用更合适的引擎重跑一次。横排场景路由返回
-            // null，零开销；竖排误用其它引擎时 OCR 跑 2 次但用户被自动救。详见 OrientationCoordinator。
-            // hint 提升到外层：渲染层 renderBlocks 也要用（按方向选 TextView vs VerticalTextView）
-            val rawBlocks: List<TextBlock> = if (
-                settings.textOrientationAutoDetect &&
-                (firstBlocks.isNotEmpty() || lowQualityChinesePaddleFallback)
-            ) {
-                val hint = if (settings.manualTextOrientation != null) {
-                    orientationHint ?: OrientationResult(settings.manualTextOrientation, 1f, 0, "manual")
-                } else {
-                    val layoutHint = orientationHintFromLayout(firstBlocks)
-                    val refined = if (firstBlocks.isEmpty()) {
-                        OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr-empty")
-                    } else {
-                        orientationCoordinator.classifyPostOcr(
-                            preprocessed,
-                            firstBlocks,
-                            orientationHint ?: OrientationResult(TextOrientation.UNKNOWN, 0f, 0, "post-ocr")
-                        )
-                    }
-                    when {
-                        refined.orientation == TextOrientation.UNKNOWN && layoutHint != null -> layoutHint
-                        refined.orientation == TextOrientation.UNKNOWN &&
-                            orientationHint != null &&
-                            orientationHint!!.orientation != TextOrientation.UNKNOWN -> orientationHint!!
-                        else -> refined
-                    }
-                }
-                orientationHint = hint
-                logVerticalOrientation(diagId, "post", hint)
-                val upsideDownRerun = if (shouldRerunForTextLine180(hint)) {
-                    try {
-                        val rerun = rerunOcrRotated180(
-                            preprocessed,
-                            effectiveEngine,
-                            settings,
-                            diagId,
-                        )
-                        logOcrInfo(
-                            "[orient-textline] 180deg conf=%.2f src=%s -> rerun %s and map boxes back".format(
-                                hint.confidence, hint.source, effectiveEngine.name
-                            )
-                        )
-                        rerun
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
-                        if (preprocessed !== ocrBitmap) preprocessed.recycle()
-                        if (ocrBitmap !== workBitmap) ocrBitmap.recycle()
-                        workBitmap.recycle()
-                        throw ce
-                    } catch (t: Throwable) {
-                        Timber.w(t, "OCR rerun after text-line 180 failed; keep original $effectiveEngine result")
-                        logVerticalDiag(t, diagId, "text-line 180 rerun failed engine=${effectiveEngine.name}")
-                        logOcrInfo(
-                            "[orient-textline] 180deg rerun failed (${shortError(t)}), keep ${effectiveEngine.name}"
-                        )
-                        null
-                    }
-                } else {
-                    null
-                }
-                if (upsideDownRerun != null) {
-                    upsideDownRerun
-                } else {
-                    val newEngine = if (effectiveEngine == OcrEngineKind.ML_KIT_AUTO) null else OrientationRouting.resolveEngine(
-                        orientation = hint.orientation,
-                        sourceLangBcp47 = settings.sourceLang,
-                        userEngine = effectiveEngine,
-                        hasMangaOcr = hasMangaOcr,
-                        baiduConfigured = baiduConfigured
-                    )
-                    val lowQualityVerticalHint = if (newEngine == null && lowQualityChinesePaddleFallback) {
-                        OrientationResult(TextOrientation.VERTICAL_RTL, 0.51f, 0, "low-quality-zh-paddle")
-                    } else {
-                        null
-                    }
-                    val rerunEngine = newEngine ?: lowQualityVerticalHint?.let { fallbackHint ->
-                        OrientationRouting.resolveEngine(
-                            orientation = fallbackHint.orientation,
-                            sourceLangBcp47 = settings.sourceLang,
-                            userEngine = effectiveEngine,
-                            hasMangaOcr = hasMangaOcr,
-                            baiduConfigured = baiduConfigured
-                        )
-                    }
-                    if (rerunEngine != null && rerunEngine != effectiveEngine) {
-                        val rerunReason = if (lowQualityVerticalHint != null) {
-                            "low-quality zh Paddle OCR"
-                        } else {
-                            "orientation"
-                        }
-                        logVerticalDiag(
-                            diagId,
-                            "rerun requested by $rerunReason: ${effectiveEngine.name} -> ${rerunEngine.name}"
-                        )
-                        // 切引擎重跑：新引擎可能 needsRawBitmap 不同（如 manga-ocr 要原图），重做预处理
-                        if (preprocessed !== ocrBitmap) preprocessed.recycle()
-                        val rerunPreprocess = if (rerunEngine.needsRawBitmap) {
-                            settings.preprocess.copy(invert = false, binarize = false)
-                        } else {
-                            settings.preprocess
-                        }
-                        logVerticalDiag(
-                            diagId,
-                            "rerun OCR engine=${rerunEngine.name} preprocess=${rerunPreprocess.toDiagString()} " +
-                                "needsRaw=${rerunEngine.needsRawBitmap}"
-                        )
-                        preprocessed = BitmapPreprocessor.apply(ocrBitmap, rerunPreprocess)
-                        val rerunBlocks = try {
-                            ocrEngine.recognize(preprocessed, rerunEngine, settings)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            if (preprocessed !== ocrBitmap) preprocessed.recycle()
-                            if (ocrBitmap !== workBitmap) ocrBitmap.recycle()
-                            workBitmap.recycle()
-                            throw ce
-                        } catch (t: Throwable) {
-                            // 重跑失败不抛——沿用第一次 OCR 结果是更安全的兜底（用户至少有东西看）
-                            Timber.w(t, "OCR rerun with $rerunEngine failed; keep original $effectiveEngine result")
-                            logVerticalDiag(
-                                t,
-                                diagId,
-                                "rerun OCR failed engine=${rerunEngine.name}; keep ${effectiveEngine.name}"
-                            )
-                            logOcrInfo(
-                                "[orient] 重跑 ${rerunEngine.name} 失败 (${shortError(t)})，沿用 ${effectiveEngine.name} 原结果"
-                            )
-                            null
-                        }
-                        if (rerunBlocks != null) {
-                            logVerticalBlocks(diagId, "rerunBlocks engine=${rerunEngine.name}", rerunBlocks)
-                            if (lowQualityVerticalHint != null) {
-                                val rerunHint = orientationHintFromLayout(rerunBlocks) ?: lowQualityVerticalHint
-                                orientationHint = rerunHint
-                                logVerticalOrientation(diagId, "post-rerun", rerunHint)
-                            }
-                            val message = if (lowQualityVerticalHint != null) {
-                                "[orient-low-quality] 中文 Paddle 首轮过少 blocks=%d portraitBlocks=%d chars=%d image=%dx%d → 按竖排重跑 %s (原 %s)".format(
-                                    firstBlocks.size,
-                                    firstPassPortraitBlocks,
-                                    firstPassNonWhitespaceChars,
-                                    preprocessed.width,
-                                    preprocessed.height,
-                                    rerunEngine.name,
-                                    effectiveEngine.name
-                                )
-                            } else {
-                                "[orient] %s conf=%.2f src=%s → 切换 %s (原 %s)".format(
-                                    hint.orientation.name,
-                                    hint.confidence,
-                                    hint.source,
-                                    rerunEngine.name,
-                                    effectiveEngine.name
-                                )
-                            }
-                            logOcrInfo(message)
-                            effectiveEngine = rerunEngine
-                            rerunBlocks
-                        } else {
-                            firstBlocks
-                        }
-                    } else {
-                        if (lowQualityVerticalHint != null) {
-                            logOcrInfo(
-                                "[orient-low-quality] 中文 Paddle 首轮过少 blocks=${firstBlocks.size} " +
-                                    "portraitBlocks=$firstPassPortraitBlocks chars=$firstPassNonWhitespaceChars，" +
-                                    "但没有可切换的中文竖排 OCR 引擎"
-                            )
-                        }
-                        val message = verticalChineseNoBaiduMessage(hint, settings, effectiveEngine, baiduConfigured)
-                            ?: "[orient] %s conf=%.2f src=%s → 沿用 %s (无需切换)".format(
-                                hint.orientation.name, hint.confidence, hint.source, effectiveEngine.name
-                            )
-                        logOcrInfo(message)
-                        firstBlocks
-                    }
-                }
-            } else {
-                firstBlocks
-            }
-
-            if (preprocessed !== ocrBitmap) preprocessed.recycle()
-            if (ocrBitmap !== workBitmap) ocrBitmap.recycle()
             ensureCurrentTranslationBatch(diagId)
-            logVerticalDiag(
-                diagId,
-                "ocr final engine=${effectiveEngine.name} paddleVersion=${settings.paddleModelVersion.name} " +
-                    "orientationHint=${orientationHint?.orientation?.name ?: "null"}"
-            )
-            logVerticalBlocks(diagId, "rawBlocks final", rawBlocks)
-            val recognizedReadingOrientation = resolveTextBlockReadingOrientation(
-                rawBlocks,
-                orientationHint?.orientation,
-            )
-            val translationOutput = resolveTranslationOutputSettings(
-                settings.translationOutputFollowRecognition,
-                settings.translationOutputLayout,
-                settings.translationOutputDirection,
-            )
-            val renderOrientation = TranslationOutputOrientationPolicy.resolve(
-                recognized = recognizedReadingOrientation,
-                followRecognition = translationOutput.followRecognition,
-                layout = translationOutput.layout,
-                direction = translationOutput.direction,
-            )
-            // Source reading order follows recognition. Translation layout controls rendering only.
-            val orderedRawBlocks = sortTextBlocksForReading(rawBlocks, recognizedReadingOrientation)
-            logVerticalBlocks(diagId, "orderedRawBlocks final", orderedRawBlocks)
-            // 把所有 box 拼成"#1 原文 / #2 原文 / ..."一条日志，避免一次 OCR 写多条。
-            // 用 effectiveEngine 而非 settings.ocrEngine——方向自动分流时实际跑的可能是另一个引擎
+            val contentRotationDegrees = recognizedPage.rotation
+            val recognizedReadingOrientation = recognizedPage.readingOrder
+            val renderOrientation = recognizedPage.presentation
+            val orderedRawBlocks = recognizedPage.recognized
+            val blocks = recognizedPage.displayBlocks
             val ocrElapsedMs = elapsedSince(ocrStartedAt)
-
-            // 预处理 upscale 会让 boundingBox 坐标变成 2 倍，渲染前缩回
-            val scaledBlocks = if (settings.preprocess.upscale2x) {
-                orderedRawBlocks.map { tb ->
-                    val r = tb.boundingBox
-                    tb.copy(
-                        boundingBox = android.graphics.Rect(r.left / 2, r.top / 2, r.right / 2, r.bottom / 2),
-                        sourceBoxes = tb.sourceBoxes.map { box ->
-                            android.graphics.Rect(box.left / 2, box.top / 2, box.right / 2, box.bottom / 2)
-                        },
-                    )
-                }
-            } else orderedRawBlocks
-            val blocks = CaptureContentOrientationPolicy.mapBlocksToOriginal(
-                blocks = scaledBlocks,
-                originalWidth = workBitmap.width,
-                originalHeight = workBitmap.height,
-                counterClockwiseDegrees = contentRotationDegrees,
-            )
-            if (settings.preprocess.upscale2x) {
-                logVerticalBlocks(diagId, "scaledBlocks for overlay", blocks)
-            }
-            if (contentRotationDegrees != 0) {
-                logVerticalBlocks(diagId, "content-orientation blocks mapped to capture", blocks)
-            }
             val normalizedLoopOcrText = LoopFrameChangePolicy.normalizeOcrText(blocks.map { it.text })
             if (blocks.isEmpty()) {
                 workBitmap.recycle()
@@ -3697,7 +3060,7 @@ class CaptureService : Service() {
                     LoopRoiVisualFingerprintFactory.create(
                         bitmap = workBitmap,
                         roi = selected,
-                        contextId = settings.hashCode(),
+                        contextId = settings.sourceObservationSettings().hashCode(),
                     )
                 }
                 if (roi != null && roiFingerprint != null) {
@@ -4013,6 +3376,85 @@ class CaptureService : Service() {
                 activeCaptureDisplayRegion = null
                 captureLock.unlock()
             }
+        }
+    }
+
+    private data class RecognizedCapturePage(
+        val recognized: List<TextBlock>,
+        val displayBlocks: List<TextBlock>,
+        val readingOrder: TextOrientation,
+        val presentation: TextOrientation,
+        val rotation: Int,
+    )
+
+    /** The caller owns the screenshot. Local transforms never escape this operation. */
+    private suspend fun recognizeCapturePage(image: Bitmap, settings: Settings, diagId: Long): RecognizedCapturePage {
+        val requested = settings.captureContentOrientation
+        val angle = if (requested.needsRotationEstimate(image.width, image.height))
+            orientationCoordinator.classifyPreOcr(image) else null
+        val rotation = CaptureContentOrientationPolicy.resolveRotationDegrees(requested, image.width, image.height, angle?.rawAngle ?: 0)
+        val upright = CaptureContentOrientationPolicy.rotateForOcr(image, rotation)
+        try {
+            val manual = settings.manualTextOrientation?.let { OrientationResult(it, 1f, source = "manual") }
+            val before = when {
+                !settings.textOrientationAutoDetect -> null
+                manual != null -> manual
+                rotation != 0 -> OrientationResult(TextOrientation.UNKNOWN, 1f, source = "content-normalized")
+                else -> angle ?: orientationCoordinator.classifyPreOcr(upright)
+            }?.takeUnless { it.orientation == TextOrientation.UNKNOWN && it.source == "heuristic-bitmap-na" }
+            val effectiveEngine = settings.ocrEngine
+            val preprocess = if (effectiveEngine.needsRawBitmap) settings.preprocess.copy(invert = false, binarize = false)
+                else settings.preprocess
+            val preprocessed = BitmapPreprocessor.apply(upright, preprocess)
+            try {
+                // The automatic engine routes by language internally; orientation cannot switch an explicit engine.
+                var blocks = ocrEngine.recognize(preprocessed, effectiveEngine, settings)
+                val refineEmpty = blocks.isEmpty() && shouldRerunLowQualityChinesePaddleOcr(
+                    settings.sourceLang, effectiveEngine, settings.textOrientationAutoDetect, manual != null,
+                    preprocessed.width, preprocessed.height, 0, 0, 0,
+                )
+                val orientation = when {
+                    !settings.textOrientationAutoDetect || (blocks.isEmpty() && !refineEmpty) -> before
+                    manual != null -> manual
+                    else -> {
+                        val unknown = OrientationResult(TextOrientation.UNKNOWN, 0f, source = "post-ocr")
+                        val refined = if (blocks.isEmpty()) unknown.copy(source = "post-ocr-empty")
+                            else orientationCoordinator.classifyPostOcr(preprocessed, blocks, before ?: unknown)
+                        chooseCaptureOrientation(refined, orientationHintFromLayout(blocks), before)
+                    }
+                }
+                if (orientation != null) {
+                    logVerticalOrientation(diagId, "capture", orientation)
+                    if (settings.textOrientationAutoDetect) logRepository.info(LogRepository.Category.OCR,
+                        "OCR orientation ${orientation.orientation} (${orientation.source}); engine $effectiveEngine")
+                    if (shouldRerunForTextLine180(orientation)) {
+                        try {
+                            blocks = rerunOcrRotated180(preprocessed, effectiveEngine, settings, diagId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            logVerticalDiag(failure, diagId, "Rotated OCR failed; retained first pass for $effectiveEngine")
+                        }
+                    }
+                }
+                val reading = resolveTextBlockReadingOrientation(blocks, orientation?.orientation)
+                val ordered = sortTextBlocksForReading(blocks, reading)
+                val output = resolveTranslationOutputSettings(settings.translationOutputFollowRecognition,
+                    settings.translationOutputLayout, settings.translationOutputDirection)
+                val presentation = TranslationOutputOrientationPolicy.resolve(reading, output.followRecognition, output.layout, output.direction)
+                val coordinates = if (preprocess.upscale2x) ordered.map { block ->
+                    fun half(r: Rect) = Rect(r.left / 2, r.top / 2, r.right / 2, r.bottom / 2)
+                    block.copy(boundingBox = half(block.boundingBox), sourceBoxes = block.sourceBoxes.map(::half))
+                } else ordered
+                val display = CaptureContentOrientationPolicy.mapBlocksToOriginal(coordinates, image.width, image.height, rotation)
+                logVerticalDiag(diagId, "OCR engine=$effectiveEngine rotation=$rotation reading=$reading display=$presentation")
+                logVerticalBlocks(diagId, "OCR display coordinates", display)
+                return RecognizedCapturePage(ordered, display, reading, presentation, rotation)
+            } finally {
+                if (preprocessed !== upright) preprocessed.recycle()
+            }
+        } finally {
+            if (upright !== image) upright.recycle()
         }
     }
 
@@ -4677,8 +4119,11 @@ class CaptureService : Service() {
                 )
                 completed = true
             } finally {
-                onFinished(completed)
-                finishLoopTranslation(diagId, loopSession)
+                try {
+                    onFinished(completed)
+                } finally {
+                    finishLoopTranslation(diagId, loopSession)
+                }
             }
         }
     }
@@ -4749,32 +4194,25 @@ class CaptureService : Service() {
     }
 
     private suspend fun prepareDelayedMaskBeforeTranslation(
-        batch: MangaDelayedMaskDebugSessionManager.Batch?,
-        diagId: Long?,
+        batch: MangaDelayedMaskDebugSessionManager.Batch?, diagId: Long?,
     ): MangaDelayedMaskDebugSessionManager.Prepared? {
         if (batch == null) return null
-        val startedAt = SystemClock.elapsedRealtime()
-        return runCatching {
-            mangaOcrEngine.prepareDelayedMaskDebugBatch(
-                batch = batch,
-                blockIndices = (0 until batch.blockCount).toSet(),
-            )
-        }.onSuccess { prepared ->
-            val summary = "delayed mask prepared before translation " +
-                "blocks=${prepared.blockIndices.size}/${batch.blockCount} " +
-                "accepted=${prepared.result.acceptedBlockCount} " +
-                "modelBackgroundPatches=${prepared.modelBackgroundPatches.size} " +
-                "textBackgroundPatches=${prepared.textBackgroundPatches.size} " +
-                "repairMs=${prepared.repairDurationMs} " +
-                "textRepairMs=${prepared.textRepairDurationMs} " +
-                "elapsedMs=${SystemClock.elapsedRealtime() - startedAt}"
-            if (diagId != null) logVerticalDiag(diagId, summary) else Timber.i(summary)
-        }.onFailure { error ->
-            Timber.w(error, "Unable to prepare manga erase mask before translation")
-            diagId?.let {
-                logVerticalDiag(error, it, "delayed mask preparation failed; use legacy final repair")
+        val started = SystemClock.elapsedRealtime()
+        return try {
+            mangaOcrEngine.prepareDelayedMaskDebugBatch(batch, blockIndices = (0 until batch.blockCount).toSet()).also { ready ->
+                captureTrace {
+                    val details = "background prepared blocks=${ready.blockIndices.size}/${batch.blockCount} " +
+                        "accepted=${ready.result.acceptedBlockCount} patches=${ready.modelBackgroundPatches.size}/${ready.textBackgroundPatches.size} " +
+                        "repairMs=${ready.repairDurationMs}/${ready.textRepairDurationMs} totalMs=${SystemClock.elapsedRealtime() - started}"
+                    if (diagId == null) Timber.i(details) else logVerticalDiag(diagId, details)
+                }
             }
-        }.getOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Timber.w(failure, "Could not prepare OCR background")
+            null
+        }
     }
 
     private suspend fun finishDelayedMaskDebug(
@@ -4782,228 +4220,78 @@ class CaptureService : Service() {
         prepared: MangaDelayedMaskDebugSessionManager.Prepared?,
         successfulBlockIndices: Set<Int>,
         translatedBlockTexts: Map<Int, String>,
-        outputOrientation: TextOrientation,
-        followBlockOrientations: Boolean,
-        completed: Boolean,
-        diagId: Long?,
+        outputOrientation: TextOrientation, followBlockOrientations: Boolean,
+        completed: Boolean, diagId: Long?,
     ) {
         if (session == null) return
-        val batch = session.batch
+        val fallback = prepared?.blockIndices ?: successfulBlockIndices
+        suspend fun publish(patches: List<ShapeAwareBubblePatch>): Int {
+            if (!translationBatchGate.accepts(diagId) || !captureGeometry.acceptsBatch(diagId)) return 0
+            val mapped = session.mapPatchesToDisplay(patches)
+            return withContext(Dispatchers.Main.immediate) {
+                if (!translationBatchGate.accepts(diagId) || !captureGeometry.acceptsBatch(diagId)) return@withContext 0
+                overlay?.showShapeAwareBubblePatches(mapped, fallback, diagId) ?: 0
+            }
+        }
         if (!completed) {
-            diagId?.let {
-                logVerticalDiag(
-                    it,
-                    "delayed mask debug discarded reason=translation_batch_cancelled " +
-                    "successful=${successfulBlockIndices.size}/${batch.blockCount}"
-                )
-            }
             if (prepared != null) {
-                diagId?.let {
-                    logVerticalDiag(
-                        it,
-                        "prepared background retained with OCR source after translation cancellation",
-                    )
-                }
-                return
-            }
-            withContext(Dispatchers.Main) {
-                if ((translationBatchGate.accepts(diagId) && captureGeometry.acceptsBatch(diagId))) {
-                    overlay?.showShapeAwareBubblePatches(
-                        patches = emptyList(),
-                        fallbackBlockIndices = successfulBlockIndices,
-                        diagnosticId = diagId,
-                    )
-                }
+                diagId?.let { logVerticalDiag(it, "prepared background retained with OCR source after translation cancellation") }
+            } else {
+                withContext(NonCancellable) { publish(emptyList()) }
             }
             return
         }
-        val fallbackBlockIndices = prepared?.blockIndices ?: successfulBlockIndices
-        val finishResult = runCatching {
-            val displayPatches: suspend (List<ShapeAwareBubblePatch>) -> Int =
-                { patches ->
-                    val mappedPatches = session.mapPatchesToDisplay(patches)
-                    withContext(Dispatchers.Main) {
-                        if ((translationBatchGate.accepts(diagId) && captureGeometry.acceptsBatch(diagId))) {
-                            overlay?.showShapeAwareBubblePatches(
-                                patches = mappedPatches,
-                                fallbackBlockIndices = fallbackBlockIndices,
-                                diagnosticId = diagId,
-                            ) ?: 0
-                        } else {
-                            0
-                        }
+        val result = try {
+            if (prepared == null) mangaOcrEngine.finishDelayedMaskDebugBatch(session.batch, successfulBlockIndices,
+                translatedBlockTexts, outputOrientation, followBlockOrientations, ::publish)
+            else mangaOcrEngine.finishPreparedDelayedMaskDebugBatch(prepared, successfulBlockIndices,
+                translatedBlockTexts, outputOrientation, followBlockOrientations, ::publish)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Timber.w(failure, "Background repair failed")
+            publish(emptyList())
+            return
+        }
+        captureTrace { traceMaskRepair(result, session.batch.blockCount, diagId) }
+    }
+
+    /** Retain model, block, pixel, colour and timing diagnostics without formatting raster buffers. */
+    private fun traceMaskRepair(dump: MangaDelayedMaskDebugSessionManager.Dump, expected: Int, id: Long?) {
+        fun record(row: String) = if (id == null) Timber.i(row) else logVerticalDiag(id, row)
+        with(dump) {
+            record("background translated=$translatedBlockCount/$expected accepted=${result.acceptedBlockCount} " +
+                "fallback=${result.fallbackBlockCount} shapeMs=$shapeLayoutDurationMs repairMs=$repairDurationMs " +
+                "textMaskUs=$textMaskDurationUs textRepairMs=$textRepairDurationMs coreUs=$textRepairCoreDurationUs " +
+                "patches=${shapeAwarePatches.size}/${modelBackgroundPatches.size}/${textBackgroundPatches.size}/$displayedPatchCount")
+            with(localRepairResult) {
+                record("background regions count=$cropCount pixels=$totalWorkingPixels largest=$maximumCropPixels ratio=$workingPixelRatio")
+                crops.forEach { record("background crop $it") }
+            }
+            with(repairResult) {
+                val reasons = decisions.asSequence().filterNot { it.accepted }.groupingBy { it.reason }.eachCount()
+                record("background components=$acceptedComponentCount/${decisions.size} flat=$dominantFillComponentCount repaired=$repairedPixelCount rejected=$reasons")
+            }
+            result.decisions.forEach { record("background mask $it") }
+            textMaskResult.decisions.forEach { record("background text mask $it") }
+            shapeLayoutDecisions.forEach { record("background shape $it") }
+            with(textRepairResult) {
+                record("background text blocks=${blocks.size} repaired=$fullyRepairedBlockCount published=$publishableBlockCount " +
+                    "displayable=$displayableBlockCount pixels=$repairedPixelCount residual=$residualPixelCount " +
+                    "residualRepairs=$residualRepairBlockCount/$residualRepairPixelCount working=$totalWorkingPixels timing=${timing.toLogString()}")
+                blocks.forEach { b ->
+                    record("background text block=${b.blockIndex} components=${b.acceptedComponentCount}/${b.componentCount} " +
+                        "repaired=${b.repairedPixels} residual=${b.initialResidualPixels}/${b.residualRepairPasses}/${b.residualRepairPixels}/${b.residualPixels} " +
+                        "erase=${b.repairedRequiredErasePixels}/${b.requiredErasePixels} solid=${b.coverage.solidExpansionPx}/${b.coverage.repairPixelCount} " +
+                        "foreground=${b.regionForegroundAddedPixels}/${b.regionForegroundReason} semantic=${b.repairedSemanticPixels}/${b.completion.semanticPixels} " +
+                        "completion=${b.completion.strategy}/${b.completion.reliable}/${b.completion.boundarySamples}/${b.completion.boundaryInlierFraction}/${b.completion.boundaryColorSpread} " +
+                        "published=${b.publishable} displayable=${b.displayable} complete=${b.fullyRepaired}")
+                    b.decisions.forEach { part ->
+                        record("background component=${part.componentIndex} mode=${part.mode} reference=${part.referenceColor?.toUInt()?.toString(16)} " +
+                            "boundary=${part.boundaryLuminanceMin}..${part.boundaryLuminanceMax} output=${part.outputLuminanceMin}..${part.outputLuminanceMax}")
                     }
                 }
-            if (prepared != null) {
-                mangaOcrEngine.finishPreparedDelayedMaskDebugBatch(
-                    prepared = prepared,
-                    successfulBlockIndices = successfulBlockIndices,
-                    translatedBlockTexts = translatedBlockTexts,
-                    outputOrientation = outputOrientation,
-                    followBlockOrientations = followBlockOrientations,
-                    displayPatches = displayPatches,
-                )
-            } else {
-                mangaOcrEngine.finishDelayedMaskDebugBatch(
-                    batch = batch,
-                    successfulBlockIndices = successfulBlockIndices,
-                    translatedBlockTexts = translatedBlockTexts,
-                    outputOrientation = outputOrientation,
-                    followBlockOrientations = followBlockOrientations,
-                    displayPatches = displayPatches,
-                )
-            }
-        }.onSuccess { dump ->
-            val summary = "delayed mask debug complete translated=${dump.translatedBlockCount}/${batch.blockCount} " +
-                "accepted=${dump.result.acceptedBlockCount} fallback=${dump.result.fallbackBlockCount} " +
-                "repairComponents=${dump.repairResult.acceptedComponentCount}/" +
-                "${dump.repairResult.decisions.size} " +
-                "repairFlat=${dump.repairResult.dominantFillComponentCount} " +
-                "repairPixels=${dump.repairResult.repairedPixelCount} " +
-                "repairCrops=${dump.localRepairResult.cropCount} " +
-                "repairWorkingPx=${dump.localRepairResult.totalWorkingPixels} " +
-                "repairMaxCropPx=${dump.localRepairResult.maximumCropPixels} " +
-                "repairWorkRatio=" +
-                String.format(Locale.US, "%.3f", dump.localRepairResult.workingPixelRatio) + " " +
-                "repairMs=${dump.repairDurationMs} " +
-                "shapeLayouts=${dump.shapeLayoutDecisions.count { it.accepted }}/" +
-                "${dump.shapeLayoutDecisions.size} " +
-                "shapeMs=${dump.shapeLayoutDurationMs} " +
-                "shapePatches=${dump.shapeAwarePatches.size} " +
-                "modelBackgroundPatches=${dump.modelBackgroundPatches.size} " +
-                "textMasks=${dump.textMaskResult.acceptedBlockCount}/" +
-                "${dump.textMaskResult.decisions.size} " +
-                "textRepairs=${dump.textRepairResult.fullyRepairedBlockCount}/" +
-                "${dump.textRepairResult.blocks.size} " +
-                "textPublished=${dump.textRepairResult.publishableBlockCount}/" +
-                "${dump.textRepairResult.blocks.size} " +
-                "textDisplayable=${dump.textRepairResult.displayableBlockCount}/" +
-                "${dump.textRepairResult.blocks.size} " +
-                "textRepairPixels=${dump.textRepairResult.repairedPixelCount} " +
-                "textResidualPasses=${dump.textRepairResult.residualRepairBlockCount} " +
-                "textResidualRepaired=${dump.textRepairResult.residualRepairPixelCount} " +
-                "textResidualRemaining=${dump.textRepairResult.residualPixelCount} " +
-                "textRepairWorkingPx=${dump.textRepairResult.totalWorkingPixels} " +
-                "textRepairMs=${dump.textRepairDurationMs} " +
-                "textMaskUs=${dump.textMaskDurationUs} " +
-                "textRepairCoreUs=${dump.textRepairCoreDurationUs} " +
-                "textRepairTimingUs=${dump.textRepairResult.timing.toLogString()} " +
-                "textBackgroundPatches=${dump.textBackgroundPatches.size} " +
-                "displayedPatches=${dump.displayedPatchCount}"
-            if (diagId != null) logVerticalDiag(diagId, summary) else Timber.i(summary)
-            dump.result.decisions.forEach { decision ->
-                val detail = "delayed mask block=${decision.blockIndex + 1} " +
-                    "accepted=${decision.accepted} reason=${decision.reason.name} " +
-                    "members=${decision.memberIndices} models=${decision.modelBubbleIndices} " +
-                    "core=${decision.selectedCorePixels} output=${decision.outputPixels} " +
-                    "coverage=${String.format(Locale.US, "%.3f", decision.minimumModelCoverage)}"
-                if (diagId != null) logVerticalDiag(diagId, detail) else Timber.i(detail)
-            }
-            dump.localRepairResult.crops.forEach { crop ->
-                val detail = "delayed repair model=${crop.modelBubbleIndex} " +
-                    "components=${crop.acceptedComponentCount}/${crop.componentCount} " +
-                    "repairedPixels=${crop.repairedPixels}/${crop.erasePixels} " +
-                    "completion=${crop.repairedCompletionPixels}/${crop.completionPixels} " +
-                    "completionStrategy=${crop.completionStrategy.name} " +
-                    "completionReliable=${crop.completionReliable} " +
-                    "patchEligible=${crop.fullyRepaired}"
-                if (diagId != null) logVerticalDiag(diagId, detail) else Timber.i(detail)
-            }
-            dump.textMaskResult.decisions.forEach { decision ->
-                val detail = "text pixel mask block=${decision.blockIndex + 1} " +
-                    "accepted=${decision.accepted} reason=${decision.reason.name} " +
-                    "core=${decision.selectedCorePixels} output=${decision.outputPixels}"
-                if (diagId != null) logVerticalDiag(diagId, detail) else Timber.i(detail)
-            }
-            dump.textRepairResult.blocks.forEach { repair ->
-                val repairModes = repair.decisions.joinToString(",") { it.mode.name }
-                val repairReferences = repair.decisions.joinToString(",") { decision ->
-                    decision.referenceColor?.let { color ->
-                        String.format(Locale.US, "#%06X", color and 0x00ffffff)
-                    } ?: "none"
-                }
-                val boundaryLuminanceMin = repair.decisions.minOfOrNull {
-                    it.boundaryLuminanceMin
-                } ?: 0
-                val boundaryLuminanceMax = repair.decisions.maxOfOrNull {
-                    it.boundaryLuminanceMax
-                } ?: 0
-                val outputLuminanceMin = repair.decisions.minOfOrNull {
-                    it.outputLuminanceMin
-                } ?: 0
-                val outputLuminanceMax = repair.decisions.maxOfOrNull {
-                    it.outputLuminanceMax
-                } ?: 0
-                val detail = "text background repair block=${repair.blockIndex + 1} " +
-                    "components=${repair.acceptedComponentCount}/${repair.componentCount} " +
-                    "repairedPixels=${repair.repairedPixels} " +
-                    "solidExpansion=${repair.coverage.solidExpansionPx} " +
-                    "coveragePixels=${repair.coverage.repairPixelCount} " +
-                    "initialResidualPixels=${repair.initialResidualPixels} " +
-                    "residualPasses=${repair.residualRepairPasses} " +
-                    "residualRepairedPixels=${repair.residualRepairPixels} " +
-                    "residualPixels=${repair.residualPixels} " +
-                    "eraseCoverage=${repair.repairedRequiredErasePixels}/${repair.requiredErasePixels} " +
-                    "regionForeground=${repair.regionForegroundAddedPixels}/${repair.regionForegroundReason} " +
-                    "semanticCoverage=${repair.repairedSemanticPixels}/" +
-                    "${repair.completion.semanticPixels} " +
-                    "completionStrategy=${repair.completion.strategy.name} " +
-                    "completionReliable=${repair.completion.reliable} " +
-                    "completionBoundary=${repair.completion.boundarySamples}/" +
-                    String.format(
-                        Locale.US,
-                        "%.3f/%.1f",
-                        repair.completion.boundaryInlierFraction,
-                        repair.completion.boundaryColorSpread,
-                    ) + " " +
-                    "modes=$repairModes references=$repairReferences " +
-                    "boundaryLuma=$boundaryLuminanceMin..$boundaryLuminanceMax " +
-                    "outputLuma=$outputLuminanceMin..$outputLuminanceMax " +
-                    "patchPublished=${repair.publishable} patchDisplayable=${repair.displayable} " +
-                    "fullyRepaired=${repair.fullyRepaired}"
-                if (diagId != null) logVerticalDiag(diagId, detail) else Timber.i(detail)
-            }
-            LocalTextBackgroundRepairer.rejectionDiagnostics(dump.textRepairResult)
-                .forEach { rejection ->
-                    val detail = "text background rejection block=${rejection.blockIndex + 1} " +
-                        "component=${rejection.componentIndex + 1} " +
-                        "reason=${rejection.reason.name} erasePixels=${rejection.erasePixels} " +
-                        "boundarySamples=${rejection.boundarySamples} " +
-                        "inlierFraction=" +
-                        String.format(Locale.US, "%.3f", rejection.dominantInlierFraction) + " " +
-                        "colorSpread=" + String.format(Locale.US, "%.3f", rejection.colorSpread)
-                    if (diagId != null) logVerticalDiag(diagId, detail) else Timber.i(detail)
-                }
-            dump.repairResult.decisions
-                .filterNot { it.accepted }
-                .groupingBy { it.reason }
-                .eachCount()
-                .forEach { (reason, count) ->
-                    val detail = "delayed repair fallback reason=${reason.name} components=$count"
-                    if (diagId != null) logVerticalDiag(diagId, detail) else Timber.i(detail)
-                }
-            dump.shapeLayoutDecisions.forEach { decision ->
-                val detail = "delayed shape layout model=${decision.modelBubbleIndex} " +
-                    "accepted=${decision.accepted} reason=${decision.reason} " +
-                    "orientation=${decision.orientation.name} fontPx=${decision.fontSizePx} " +
-                    "runs=${decision.runCount} textLength=${decision.textLength}"
-                if (diagId != null) logVerticalDiag(diagId, detail) else Timber.i(detail)
-            }
-        }.onFailure { error ->
-            Timber.w(error, "Unable to finish delayed manga erase mask debug")
-            diagId?.let {
-                logVerticalDiag(error, it, "delayed mask debug failed")
-            }
-        }
-        if (finishResult.isFailure) {
-            withContext(Dispatchers.Main) {
-                if ((translationBatchGate.accepts(diagId) && captureGeometry.acceptsBatch(diagId))) {
-                    overlay?.showShapeAwareBubblePatches(
-                        patches = emptyList(),
-                        fallbackBlockIndices = fallbackBlockIndices,
-                        diagnosticId = diagId,
-                    )
-                }
+                LocalTextBackgroundRepairer.rejectionDiagnostics(this).forEach { record("background rejected $it") }
             }
         }
     }
@@ -5250,306 +4538,125 @@ class CaptureService : Service() {
     }
 
     private suspend fun translateOne(
-        text: String,
-        settings: Settings,
-        diagId: Long? = null,
-        blockIndex: Int? = null,
-        onUpdate: suspend (String, AdaptiveTextLayoutPhase) -> Unit
+        text: String, settings: Settings, diagId: Long? = null, blockIndex: Int? = null,
+        onUpdate: suspend (String, AdaptiveTextLayoutPhase) -> Unit,
     ): Boolean {
         ensureCurrentTranslationBatch(diagId)
-        diagId?.let {
-            logVerticalDiag(
-                it,
-                "translateOne begin ${blockIndex.toDiagBlockLabel()} engine=${settings.translatorEngine.name} " +
-                    "streaming=${settings.streamingTranslate} ${settings.sourceLang}->${settings.targetLang} " +
-                    "src=${text.toDiagText()}"
-            )
-        }
-        val translateStartedAt = System.currentTimeMillis()
-        var succeeded = false
-        val callerRetryEnabled = TranslationOutputPolicy.shouldRetryInCaller(
-            settingEnabled = settings.retryFailedTranslation,
-            translatorHandlesRetry = translator.handlesTranslationFailureRetry(settings),
-        )
+        val started = SystemClock.elapsedRealtime()
+        val category = LogRepository.Category.TRANSLATE
+        val name = settings.translatorEngine.name
+        val failedText = getString(R.string.log_msg_translate_failed_format, name)
+        val label = blockIndex.toDiagBlockLabel()
         try {
-            if (settings.streamingTranslate) {
-                // 流式：累计 partial 用于落日志（流末尾的 partial 才是完整译文）
-                var lastPartial = ""
-                var streamFailed = false
-                translator.translateStream(text, settings)
-                    .catch { e ->
-                        ensureCurrentTranslationBatch(diagId)
-                        streamFailed = true
-                        diagId?.let {
-                            logVerticalDiag(e, it, "translateStream failed ${blockIndex.toDiagBlockLabel()}")
-                        }
-                        if (!callerRetryEnabled) {
-                            onUpdate(
-                                "[!] " + (e.message ?: ""),
-                                AdaptiveTextLayoutPhase.FINAL,
-                            )
-                        }
-                        logRepository.error(
-                            LogRepository.Category.TRANSLATE,
-                            getString(R.string.log_msg_stream_translate_failed_format, settings.translatorEngine.name),
-                            e,
-                            elapsedMs = elapsedSince(translateStartedAt)
-                        )
-                    }
-                    .onEach {
-                        ensureCurrentTranslationBatch(diagId)
-                        lastPartial = it
-                        onUpdate(it, AdaptiveTextLayoutPhase.STREAMING)
-                    }
-                    .collect()
+            val initial = readCaptureTranslation(settings.streamingTranslate, { translator.translate(text, settings) },
+                { translator.translateStream(text, settings) }) {
                 ensureCurrentTranslationBatch(diagId)
-                if (streamFailed && !callerRetryEnabled) {
-                    return false
-                }
-                val display = resolveTranslationOutput(
-                    initialOutput = lastPartial.takeUnless { streamFailed },
-                    source = text,
-                    settings = settings,
-                    diagId = diagId,
-                    label = blockIndex.toDiagBlockLabel(),
-                )
-                ensureCurrentTranslationBatch(diagId)
-                // The final update is intentional even when the text is unchanged: Overlay uses
-                // this phase transition to emit exactly one resolved-size diagnostic snapshot.
-                onUpdate(display.text, AdaptiveTextLayoutPhase.FINAL)
-                ensureCurrentTranslationBatch(diagId)
-                if (!display.failed) {
-                    succeeded = true
-                    diagId?.let {
-                        logVerticalDiag(
-                            it,
-                            "translateOne final ${blockIndex.toDiagBlockLabel()} ${display.text.toDiagText()}"
-                        )
-                    }
-                    logRepository.pair(
-                        LogRepository.Category.TRANSLATE,
-                        text,
-                        display.text,
-                        elapsedMs = elapsedSince(translateStartedAt)
-                    )
-                } else {
-                    diagId?.let {
-                        logVerticalDiag(it, "translateOne final ${blockIndex.toDiagBlockLabel()} blank")
-                    }
-                    logRepository.warn(
-                        LogRepository.Category.TRANSLATE,
-                        getString(R.string.log_msg_translate_failed_format, settings.translatorEngine.name),
-                        elapsedMs = elapsedSince(translateStartedAt),
-                    )
-                }
-            } else {
-                ensureCurrentTranslationBatch(diagId)
-                val initialOutput = try {
-                    translator.translate(text, settings)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (error: Throwable) {
-                    if (!callerRetryEnabled) throw error
-                    Timber.w(error, "Initial translation request failed; retrying once")
-                    diagId?.let {
-                        logVerticalDiag(
-                            error,
-                            it,
-                            "translationFailure initial error ${blockIndex.toDiagBlockLabel()}",
-                        )
-                    }
-                    null
-                }
-                val display = resolveTranslationOutput(
-                    initialOutput = initialOutput,
-                    source = text,
-                    settings = settings,
-                    diagId = diagId,
-                    label = blockIndex.toDiagBlockLabel(),
-                )
-                ensureCurrentTranslationBatch(diagId)
-                val dst = display.text
-                diagId?.let {
-                    logVerticalDiag(
-                        it,
-                        "translateOne final ${blockIndex.toDiagBlockLabel()} ${dst.toDiagText()}"
-                    )
-                }
-                onUpdate(dst, AdaptiveTextLayoutPhase.FINAL)
-                ensureCurrentTranslationBatch(diagId)
-                if (display.failed) {
-                    logRepository.warn(
-                        LogRepository.Category.TRANSLATE,
-                        getString(R.string.log_msg_translate_failed_format, settings.translatorEngine.name),
-                        elapsedMs = elapsedSince(translateStartedAt),
-                    )
-                } else {
-                    succeeded = true
-                    logRepository.pair(
-                        LogRepository.Category.TRANSLATE,
-                        text,
-                        dst,
-                        elapsedMs = elapsedSince(translateStartedAt)
-                    )
-                }
+                onUpdate(it, AdaptiveTextLayoutPhase.STREAMING)
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: TranslationException) {
             ensureCurrentTranslationBatch(diagId)
-            diagId?.let {
-                logVerticalDiag(e, it, "translateOne translation error ${blockIndex.toDiagBlockLabel()}")
+            val failure = initial.failure
+            if (failure != null) {
+                val retry = TranslationOutputPolicy.shouldRetryInCaller(settings.retryFailedTranslation,
+                    translator.handlesTranslationFailureRetry(settings))
+                if (settings.streamingTranslate) {
+                    logRepository.error(category, getString(R.string.log_msg_stream_translate_failed_format, name),
+                        failure, elapsedMs = SystemClock.elapsedRealtime() - started)
+                    if (!retry) {
+                        onUpdate("[!] " + failure.message.orEmpty(), AdaptiveTextLayoutPhase.FINAL)
+                        return false
+                    }
+                } else if (!retry) throw failure
             }
-            onUpdate(
-                "[!] " + (e.message ?: ""),
-                AdaptiveTextLayoutPhase.FINAL,
-            )
-            logRepository.error(
-                LogRepository.Category.TRANSLATE,
-                getString(R.string.log_msg_translate_failed_format, settings.translatorEngine.name),
-                e,
-                elapsedMs = elapsedSince(translateStartedAt)
-            )
-        } catch (t: Throwable) {
+            val display = resolveTranslationOutput(initial.output, text, settings, diagId, label)
             ensureCurrentTranslationBatch(diagId)
-            Timber.w(t, "Translate unexpected error")
-            diagId?.let {
-                logVerticalDiag(t, it, "translateOne unexpected error ${blockIndex.toDiagBlockLabel()}")
-            }
-            onUpdate("[!]", AdaptiveTextLayoutPhase.FINAL)
-            logRepository.error(
-                LogRepository.Category.TRANSLATE,
-                getString(R.string.log_msg_translate_exception_format, settings.translatorEngine.name),
-                t,
-                elapsedMs = elapsedSince(translateStartedAt)
-            )
+            onUpdate(display.text, AdaptiveTextLayoutPhase.FINAL)
+            ensureCurrentTranslationBatch(diagId)
+            val elapsed = SystemClock.elapsedRealtime() - started
+            if (display.failed) logRepository.warn(category, failedText, elapsedMs = elapsed)
+            else logRepository.pair(LogRepository.Category.TRANSLATE, text, display.text, elapsedMs = elapsed)
+            return !display.failed
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            ensureCurrentTranslationBatch(diagId)
+            val explained = failure is TranslationException
+            onUpdate(if (explained) "[!] " + failure.message.orEmpty() else "[!]", AdaptiveTextLayoutPhase.FINAL)
+            val message = if (explained) failedText else getString(R.string.log_msg_translate_exception_format, name)
+            logRepository.error(category, message, failure, elapsedMs = SystemClock.elapsedRealtime() - started)
+            diagId?.let { logVerticalDiag(failure, it, "translation failed $label") }
+            return false
         }
-        return succeeded
     }
 
     private suspend fun resolveTranslationOutput(
-        initialOutput: String?,
-        source: String,
-        settings: Settings,
-        diagId: Long?,
-        label: String,
+        initialOutput: String?, source: String, settings: Settings, diagId: Long?, label: String,
     ): TranslationOutputDecision {
+        val fallback = "[!] " + getString(R.string.process_text_translate_failed)
         ensureCurrentTranslationBatch(diagId)
-        val failureText = "[!] " + getString(R.string.process_text_translate_failed)
-        if (
-            TranslationOutputPolicy.action(
-                output = initialOutput,
-                retryEnabled = TranslationOutputPolicy.shouldRetryInCaller(
-                    settingEnabled = settings.retryFailedTranslation,
-                    translatorHandlesRetry = translator.handlesTranslationFailureRetry(settings),
-                ),
-                attempt = 0,
-            ) != TranslationRetryAction.RETRY
-        ) {
-            return TranslationOutputPolicy.resolve(initialOutput, failureText)
+        val canRetry = TranslationOutputPolicy.shouldRetryInCaller(settings.retryFailedTranslation,
+            translator.handlesTranslationFailureRetry(settings))
+        if (TranslationOutputPolicy.action(initialOutput, canRetry, 0) != TranslationRetryAction.RETRY) {
+            return TranslationOutputPolicy.resolve(initialOutput, fallback)
         }
-
-        diagId?.let { logVerticalDiag(it, "translationFailure retry begin $label") }
-        val retryOutput = try {
+        val second = try {
             withContext(Dispatchers.IO) { translator.translate(source, settings) }
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Timber.w(t, "Translation failure retry failed")
-            diagId?.let { logVerticalDiag(t, it, "translationFailure retry error $label") }
-            logRepository.error(
-                LogRepository.Category.TRANSLATE,
-                getString(R.string.log_msg_translate_failed_format, settings.translatorEngine.name),
-                t,
-            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            diagId?.let { logVerticalDiag(failure, it, "translation retry failed $label") }
+            logRepository.error(LogRepository.Category.TRANSLATE,
+                getString(R.string.log_msg_translate_failed_format, settings.translatorEngine.name), failure)
             null
         }
-        val display = TranslationOutputPolicy.resolve(retryOutput, failureText)
         ensureCurrentTranslationBatch(diagId)
-        diagId?.let {
-            logVerticalDiag(
-                it,
-                "translationFailure retry final $label failed=${display.failed} ${display.text.toDiagText()}"
-            )
-        }
-        return display
+        return TranslationOutputPolicy.resolve(second, fallback)
     }
 
-    private data class DisplayGeometrySnapshot(
-        val overlayWidth: Int,
-        val overlayHeight: Int,
-        val resourceWidth: Int,
-        val resourceHeight: Int,
-        val currentBounds: String,
-        val maximumBounds: String,
-        val rotation: Int,
-        val configurationOrientation: Int,
-        val densityDpi: Int
-    ) {
-        fun toDiagString(): String =
-            "physicalOverlay=${overlayWidth}x$overlayHeight " +
-                "resources=${resourceWidth}x$resourceHeight currentBounds=$currentBounds " +
-                "maximumBounds=$maximumBounds rotation=${rotation.toDiagRotation()} " +
-                "config=${configurationOrientation.toDiagOrientation()} densityDpi=$densityDpi"
+    private data class DisplayGeometrySnapshot(val overlayWidth: Int, val overlayHeight: Int, val info: String) {
+        fun toDiagString() = "physicalOverlay=${overlayWidth}x$overlayHeight $info"
     }
 
     private fun currentDisplayGeometry(): DisplayGeometrySnapshot {
-        val dm = resources.displayMetrics
-        val physicalSize = physicalDisplaySize(this)
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val currentBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { wm.currentWindowMetrics.bounds.toDiagString() }.getOrElse { "unavailable" }
-        } else {
-            "legacy"
-        }
-        val maximumBounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { wm.maximumWindowMetrics.bounds.toDiagString() }.getOrElse { "unavailable" }
-        } else {
-            "legacy"
-        }
-        return DisplayGeometrySnapshot(
-            overlayWidth = physicalSize.width,
-            overlayHeight = physicalSize.height,
-            resourceWidth = dm.widthPixels,
-            resourceHeight = dm.heightPixels,
-            currentBounds = currentBounds,
-            maximumBounds = maximumBounds,
-            rotation = currentDisplayRotation(wm),
-            configurationOrientation = resources.configuration.orientation,
-            densityDpi = resources.configuration.densityDpi
-        )
+        val size = physicalDisplaySize(this)
+        val wm = getSystemService(WindowManager::class.java)
+        val metrics = resources.displayMetrics
+        val bounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                "currentBounds=${wm.currentWindowMetrics.bounds.toDiagString()} maximumBounds=${wm.maximumWindowMetrics.bounds.toDiagString()}"
+            } catch (failure: RuntimeException) {
+                "bounds=unavailable(${failure.javaClass.simpleName})"
+            }
+        } else "bounds=legacy"
+        val configuration = resources.configuration
+        return DisplayGeometrySnapshot(size.width, size.height, listOf(
+            "resources=${metrics.widthPixels}x${metrics.heightPixels}", bounds,
+            "rotation=${currentDisplayRotation(wm).toDiagRotation()}", "config=${configuration.orientation.toDiagOrientation()}",
+            "densityDpi=${configuration.densityDpi}",
+        ).joinToString(" "))
     }
 
     @Suppress("DEPRECATION")
     private fun currentDisplayRotation(wm: WindowManager): Int = wm.defaultDisplay.rotation
 
-    private fun projectionDiagnosticSummary(): String =
-        (screenshotter as? MediaProjectionScreenshotter)?.diagnosticSummary()
-            ?: "type=${screenshotter?.javaClass?.simpleName ?: "null"} ready=${screenshotter?.isReady ?: false}"
-
-    @Suppress("DEPRECATION")
-    private fun resizeProjectionForCurrentDisplay(reason: String) {
-        val projectionScreenshotter = screenshotter as? MediaProjectionScreenshotter ?: return
-        val target = physicalDisplaySize(this)
-        projectionScreenshotter.resizeProjection(target.width, target.height, reason)
+    private fun projectionDiagnosticSummary(): String = when (val active = screenshotter) {
+        is MediaProjectionScreenshotter -> active.diagnosticSummary()
+        null -> "type=none ready=false"
+        else -> "type=${active.javaClass.simpleName} ready=${active.isReady}"
     }
 
-    private fun logCaptureGeometry(diagId: Long, stage: String, bitmap: Bitmap) {
+    private fun resizeProjectionForCurrentDisplay(reason: String) {
+        val active = screenshotter as? MediaProjectionScreenshotter ?: return
+        val display = physicalDisplaySize(this)
+        active.resizeProjection(display.width, display.height, reason)
+    }
+
+    private fun logCaptureGeometry(diagId: Long, stage: String, bitmap: Bitmap) = captureTrace {
         val display = currentDisplayGeometry()
-        val diagnostic = diagnoseCaptureGeometry(
-            frameWidth = bitmap.width,
-            frameHeight = bitmap.height,
-            overlayWidth = display.overlayWidth,
-            overlayHeight = display.overlayHeight
-        )
-        val message =
-            "capture#$diagId coordinateSpace stage=$stage ${diagnostic.toDiagString()} " +
-                "display=${display.toDiagString()} projection=${projectionDiagnosticSummary()}"
-        if (diagnostic.relation == CaptureCoordinateRelation.MATCH) {
-            VerticalDiagnosticLog.i(message)
-        } else {
-            VerticalDiagnosticLog.w("$message COORDINATE_SPACE_WARNING")
-        }
+        val size = diagnoseCaptureGeometry(bitmap.width, bitmap.height, display.overlayWidth, display.overlayHeight)
+        val line = "capture#$diagId coordinateSpace stage=$stage ${size.toDiagString()} display=${display.toDiagString()} " +
+            "projection=${projectionDiagnosticSummary()}"
+        if (size.relation == CaptureCoordinateRelation.MATCH) VerticalDiagnosticLog.i(line)
+        else VerticalDiagnosticLog.w("$line COORDINATE_SPACE_WARNING")
     }
 
     private fun logVerticalDiag(diagId: Long, message: String) {
@@ -5561,64 +4668,43 @@ class CaptureService : Service() {
     }
 
     private fun wordSelectTtsAction(
-        settings: Settings,
-        diagId: Long,
-        role: String,
-        playbackId: String,
+        settings: Settings, diagId: Long, role: String, playbackId: String,
         sourceEvidence: (() -> List<dev.clickn.translate.tts.TtsLanguageEvidence>)? = null,
     ): TtsPlaybackAction? {
         if (!settings.ttsEnabled) return null
-        fun dispatch(text: String, toggle: Boolean) {
+        fun play(text: String, toggle: Boolean) {
             mainScope.launch {
-                speakWordSelectText(
-                    text = text,
-                    settings = settings,
-                    diagId = diagId,
-                    role = role,
-                    playbackId = playbackId,
-                    toggle = toggle,
-                    sourceEvidence = sourceEvidence?.invoke(),
-                )
+                if (!captureStopRequested) speakWordSelectText(text, settings, diagId, role, playbackId, toggle, sourceEvidence?.invoke())
             }
         }
-        return TtsPlaybackAction(
-            playbackId = playbackId,
-            playbackState = ttsEngine.playbackState,
-            onToggle = { text -> dispatch(text, true) },
-            onStart = { text -> dispatch(text, false) },
-        )
+        return TtsPlaybackAction(playbackId, ttsEngine.playbackState,
+            onToggle = { play(it, true) }, onStart = { play(it, false) })
     }
 
     private suspend fun speakWordSelectText(
-        text: String,
-        settings: Settings,
-        diagId: Long,
-        role: String,
-        playbackId: String,
-        toggle: Boolean,
-        sourceEvidence: List<dev.clickn.translate.tts.TtsLanguageEvidence>? = null,
+        text: String, settings: Settings, diagId: Long, role: String, playbackId: String,
+        toggle: Boolean, sourceEvidence: List<dev.clickn.translate.tts.TtsLanguageEvidence>? = null,
     ) {
-        if (!settings.ttsEnabled) return
-        runCatching {
-            if (sourceEvidence != null) {
-                if (toggle) ttsEngine.toggleSource(text, settings, playbackId, sourceEvidence)
-                else ttsEngine.speakSource(text, settings, playbackId, sourceEvidence)
-            } else if (toggle) {
-                ttsEngine.toggle(text, settings, playbackId)
-            } else {
-                ttsEngine.speak(text, settings, playbackId)
+        try {
+            when {
+                sourceEvidence == null && toggle -> ttsEngine.toggle(text, settings, playbackId)
+                sourceEvidence == null -> ttsEngine.speak(text, settings, playbackId)
+                toggle -> ttsEngine.toggleSource(text, settings, playbackId, sourceEvidence)
+                else -> ttsEngine.speakSource(text, settings, playbackId, sourceEvidence)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            logVerticalDiag(error, diagId, "voice playback failed role=$role")
+            logRepository.warn(LogRepository.Category.TRANSLATE, ttsFailureMessage(error))
+            overlay?.showErrorHint(ttsFailureMessage(error), durationMs = 6000L)
         }
-            .onFailure { error ->
-                if (error is CancellationException) throw error
-                Timber.w(error, "Word-select %s TTS failed", role)
-                logVerticalDiag(error, diagId, "wordSelect $role tts failed")
-                logRepository.warn(
-                    LogRepository.Category.TRANSLATE,
-                    ttsFailureMessage(error)
-                )
-                overlay?.showErrorHint(ttsFailureMessage(error), durationMs = 6000L)
-            }
+    }
+
+    private fun traceBitmap(id: Long, label: String, image: Bitmap) {
+        val stats = sampleBitmapFrameStats(image)
+        logVerticalDiag(id, "$label size=${image.width}x${image.height} ${stats.toDiagString()}")
+        logBlankLikeFrame(id, label, stats)
     }
 
     private fun logBlankLikeFrame(diagId: Long, label: String, stats: BitmapFrameStats) {
@@ -5629,80 +4715,45 @@ class CaptureService : Service() {
         )
     }
 
-    private fun logVerticalSettings(
-        diagId: Long,
-        settings: Settings,
-        screenW: Int,
-        screenH: Int
-    ) {
-        logVerticalDiag(
-            diagId,
-            "settings screen=${screenW}x${screenH} region=${settings.captureRegion.toDiagString()} " +
-                "source=${settings.sourceLang} target=${settings.targetLang} " +
-                "ocr=${settings.ocrEngine.name} translator=${settings.translatorEngine.name} " +
-                "paddleVersion=${settings.paddleModelVersion.name} " +
-                "baiduEndpoint=${settings.baiduOcrEndpoint.name} baiduLanguage=${settings.baiduOcrLanguage.name} " +
-                "dbnet=prob:${settings.dbnetProbThresh.toDiagFloat()},box:${settings.dbnetBoxScoreThresh.toDiagFloat()},unclip:${settings.dbnetUnclipRatio.toDiagFloat()} " +
-                "render=${settings.renderMode.name} streaming=${settings.streamingTranslate} " +
-            "retryFailedTranslation=${settings.retryFailedTranslation} " +
-                "loopTrigger=${settings.loopTriggerMode.name} loopIntervalMs=${settings.captureLoopIntervalMs} " +
-                "loopPollMs=${LoopRuntimePolicy.pollingIntervalMs(
-                    settings.captureLoopIntervalMs,
-                    settings.loopTriggerMode,
-                    screenshotter?.minimumLoopObservationIntervalMs ?: 0L,
-                )} loopStableMs=${settings.loopTextStableDurationMs} " +
-                "loopSkipSimilar=${settings.loopSkipSimilarFrames} " +
-                "loopSimilarity=${settings.loopFrameSimilarityThreshold.toDiagFloat()} " +
-                "loopTextRegion=${settings.loopTextRegionMode.name} " +
-                "loopTranslateRegionOnly=${settings.loopTranslateRegionOnly} " +
-                "autoOrient=${settings.textOrientationAutoDetect} manualOrient=${settings.manualTextOrientation?.name ?: "null"} " +
-                "preprocess=${settings.preprocess.toDiagString()} merge=${settings.mergeAdjacentBlocks}/${settings.mergeStrength.name} " +
-                "overlayPlacement=${settings.overlayPlacement.name} overlayTextSizeSp=${settings.overlayTextSizeSp} " +
-                "allowWrap=${settings.overlayAllowWrap} avoidCollision=${settings.overlayAvoidCollision}"
-        )
-    }
-
-    private fun logVerticalOrientation(
-        diagId: Long,
-        stage: String,
-        result: OrientationResult
-    ) {
-        logVerticalDiag(
-            diagId,
-            "orientation-$stage orientation=${result.orientation.name} conf=${result.confidence.toDiagFloat()} " +
-                "raw=${result.rawAngle} source=${result.source}"
-        )
-    }
-
-    private fun logVerticalBlocks(
-        diagId: Long,
-        label: String,
-        blocks: List<TextBlock>
-    ) {
-        logVerticalDiag(diagId, "$label count=${blocks.size}")
-        blocks.forEachIndexed { index, block ->
-            val r = block.boundingBox
-            logVerticalDiag(
-                diagId,
-                "$label #${index + 1} box=${r.toDiagString()} size=${r.width()}x${r.height()} " +
-                    "conf=${block.confidence.toDiagFloat()} lang=${block.recognizedLanguage ?: "null"} " +
-                    "layout=${block.layoutOrientation?.name ?: "null"} ${block.text.toDiagText()}"
-            )
+    private fun logVerticalSettings(diagId: Long, settings: Settings, screenW: Int, screenH: Int) = captureTrace {
+        val poll = LoopRuntimePolicy.pollingIntervalMs(settings.captureLoopIntervalMs, settings.loopTriggerMode,
+            screenshotter?.minimumLoopObservationIntervalMs ?: 0L)
+        with(settings) {
+            logVerticalDiag(diagId, listOf(
+                "settings screen=${screenW}x$screenH region=${captureRegion.toDiagString()}",
+                "source=$sourceLang target=$targetLang ocr=$ocrEngine translator=$translatorEngine paddleVersion=$paddleModelVersion",
+                "baiduEndpoint=$baiduOcrEndpoint baiduLanguage=$baiduOcrLanguage",
+                "dbnet=prob:$dbnetProbThresh,box:$dbnetBoxScoreThresh,unclip:$dbnetUnclipRatio",
+                "render=$renderMode streaming=$streamingTranslate retryFailedTranslation=$retryFailedTranslation",
+                "loopTrigger=$loopTriggerMode loopIntervalMs=$captureLoopIntervalMs loopPollMs=$poll loopStableMs=$loopTextStableDurationMs",
+                "loopSkipSimilar=$loopSkipSimilarFrames loopSimilarity=$loopFrameSimilarityThreshold",
+                "loopTextRegion=$loopTextRegionMode loopTranslateRegionOnly=$loopTranslateRegionOnly",
+                "autoOrient=$textOrientationAutoDetect manualOrient=$manualTextOrientation preprocess=${preprocess.toDiagString()}",
+                "merge=$mergeAdjacentBlocks/$mergeStrength overlayPlacement=$overlayPlacement overlayTextSizeSp=$overlayTextSizeSp",
+                "allowWrap=$overlayAllowWrap avoidCollision=$overlayAvoidCollision",
+            ).joinToString(" "))
         }
     }
 
-    private fun logVerticalTranslatedBlocks(
-        diagId: Long,
-        label: String,
-        items: List<Pair<TextBlock, String>>
-    ) {
+    private fun logVerticalOrientation(diagId: Long, stage: String, result: OrientationResult) = captureTrace {
+        logVerticalDiag(diagId, "orientation-$stage orientation=${result.orientation} raw=${result.rawAngle} " +
+            "conf=${result.confidence.toDiagFloat()} source=${result.source}")
+    }
+
+    private fun logVerticalBlocks(diagId: Long, label: String, blocks: List<TextBlock>) = captureTrace {
+        logVerticalDiag(diagId, "$label count=${blocks.size}")
+        blocks.forEachIndexed { index, block ->
+            val box = block.boundingBox
+            logVerticalDiag(diagId, "$label #${index + 1} box=${box.toDiagString()} size=${box.width()}x${box.height()} " +
+                "lang=${block.recognizedLanguage} conf=${block.confidence.toDiagFloat()} layout=${block.layoutOrientation} ${block.text.toDiagText()}")
+        }
+    }
+
+    private fun logVerticalTranslatedBlocks(diagId: Long, label: String, items: List<Pair<TextBlock, String>>) = captureTrace {
         logVerticalDiag(diagId, "$label translated count=${items.size}")
-        items.forEachIndexed { index, (block, dst) ->
-            logVerticalDiag(
-                diagId,
-                "$label #${index + 1} src=${block.text.toDiagText()} dst=${dst.toDiagText()} " +
-                    "box=${block.boundingBox.toDiagString()} layout=${block.layoutOrientation?.name ?: "null"}"
-            )
+        items.forEachIndexed { index, (block, translated) ->
+            logVerticalDiag(diagId, "$label #${index + 1} box=${block.boundingBox.toDiagString()} layout=${block.layoutOrientation} " +
+                "src=${block.text.toDiagText()} dst=${translated.toDiagText()}")
         }
     }
 
@@ -5723,44 +4774,6 @@ class CaptureService : Service() {
 
     private fun android.graphics.Rect.toDiagString(): String =
         "($left,$top,$right,$bottom)"
-
-    private fun logOcrInfo(message: String) {
-        Timber.i(message)
-    }
-
-    private fun verticalChineseNoBaiduMessage(
-        hint: OrientationResult,
-        settings: Settings,
-        effectiveEngine: OcrEngineKind,
-        baiduConfigured: Boolean
-    ): String? {
-        val lang = settings.sourceLang.trim().lowercase()
-        val isChinese = lang == "zh" || lang.startsWith("zh-")
-        if (hint.orientation != TextOrientation.VERTICAL_RTL || !isChinese) {
-            return null
-        }
-        val reason = when {
-            effectiveEngine == OcrEngineKind.PADDLE_ONNX && baiduConfigured ->
-                "Baidu configured but cloud fallback disabled; explicit PaddleOCR stays on-device"
-            effectiveEngine == OcrEngineKind.PADDLE_ONNX ->
-                "explicit PaddleOCR stays on-device"
-            effectiveEngine == OcrEngineKind.ML_KIT_CHINESE && baiduConfigured ->
-                "Baidu configured but cloud fallback disabled; offline ML_KIT_CHINESE fallback is active"
-            effectiveEngine == OcrEngineKind.ML_KIT_CHINESE ->
-                "zh vertical no-key fallback is already ML_KIT_CHINESE"
-            baiduConfigured ->
-                "Baidu configured but cloud fallback disabled"
-            else ->
-                "zh vertical route will use ML_KIT_CHINESE no-key fallback"
-        }
-        return "[orient] %s conf=%.2f src=%s -> keep %s; reason=%s".format(
-            hint.orientation.name,
-            hint.confidence,
-            hint.source,
-            effectiveEngine.name,
-            reason
-        )
-    }
 
     private suspend fun applyOverlayConfig(
         settings: Settings,
@@ -5853,7 +4866,7 @@ class CaptureService : Service() {
         }
     }
 
-    /** 释放截屏相关资源（不停 Service），用于 handleStart 重入时去重 + onDestroy 兜底。 */
+    /** Retire a session before replacing the capture backend or releasing the service. */
     private fun cleanupCapture() {
         foregroundStart.cancel()
         resumeLoopAfterOwnUi = false
@@ -5862,9 +4875,19 @@ class CaptureService : Service() {
         captureUiStartupJob = null
         captureProbeJob?.cancel()
         captureProbeJob = null
-        cancelActiveTranslationBatch("cleanupCapture")
+        captureGeometry.retire { cancelActiveTranslationBatch("cleanupCapture") }
+        regionPickerJob?.cancel()
+        regionPickerJob = null
+        floatingWordDetailsRequestId++
+        floatingWordDetailsJob?.cancel()
+        floatingWordDetailsJob = null
+        translationCardWordLookupId++
+        translationCardWordLookupJob?.cancel()
+        translationCardWordLookupJob = null
+        observedSettings = null
         cancelInputTranslation(silent = true)
         loopMode = false
+        loopStarts.stop()
         loopJob?.cancel()
         loopJob = null
         settledPageExecutionJob?.cancel()
@@ -5955,6 +4978,94 @@ class CaptureService : Service() {
             }
     }
 }
+
+internal data class CaptureTranslationRead(val output: String? = null, val failure: Exception? = null)
+
+/** Read a single result or snapshots of the increasing translated text. Only upstream failures are retryable. */
+internal suspend fun readCaptureTranslation(
+    streaming: Boolean,
+    single: suspend () -> String?,
+    stream: () -> kotlinx.coroutines.flow.Flow<String>,
+    showPartial: suspend (String) -> Unit,
+): CaptureTranslationRead {
+    if (!streaming) return try {
+        CaptureTranslationRead(output = single())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        CaptureTranslationRead(failure = failure)
+    }
+    val updates = try {
+        stream()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        return CaptureTranslationRead(failure = failure)
+    }
+    var final: String? = null
+    var failed: Exception? = null
+    updates.catch { error ->
+        if (error is CancellationException || error !is Exception) throw error
+        failed = error
+    }.collect {
+        showPartial(it)
+        final = it
+    }
+    return CaptureTranslationRead(output = if (failed == null) final else null, failure = failed)
+}
+
+/** Building bitmap diagnostics can read native pixels and ask WindowManager for screen geometry. */
+internal inline fun captureTrace(write: () -> Unit) {
+    if (Timber.treeCount != 0) write()
+}
+
+/** Android may return its unmodified input for a full-size crop or a no-op transform. */
+internal inline fun <T : Any, R> useCaptureDerivative(
+    borrowed: T, transform: (T) -> T, release: (T) -> Unit, read: (T) -> R,
+): R {
+    val output = transform(borrowed)
+    return try { read(output) } finally { if (output !== borrowed) release(output) }
+}
+
+internal fun chooseCaptureOrientation(
+    refined: OrientationResult, geometry: OrientationResult?, initial: OrientationResult?,
+): OrientationResult {
+    if (refined.orientation != TextOrientation.UNKNOWN) return refined
+    if (geometry != null) return geometry
+    return initial?.takeUnless { it.orientation == TextOrientation.UNKNOWN } ?: refined
+}
+
+/** Main-thread countdown registration. A late animation completion can never start a second poller. */
+internal class CaptureCountdownOwner {
+    private var current: Any? = null
+    fun start(): Any = Any().also { current = it }
+    fun stop() { current = null }
+    fun pending(ticket: Any) = current === ticket
+    fun finish(ticket: Any): Boolean {
+        if (!pending(ticket)) return false
+        stop()
+        return true
+    }
+}
+
+internal enum class InputApplyOutcome { APPLIED, CHANGED, CLIPBOARD_UNCONFIRMED, CLIPBOARD_REJECTED, CLIPBOARD_DISCONNECTED }
+
+internal suspend fun inputReplacementOutcome(result: FocusedInputReplaceResult, verify: suspend () -> Boolean): InputApplyOutcome =
+    when (result) {
+        FocusedInputReplaceResult.TARGET_CHANGED -> InputApplyOutcome.CHANGED
+        FocusedInputReplaceResult.ACTION_REJECTED -> InputApplyOutcome.CLIPBOARD_REJECTED
+        FocusedInputReplaceResult.SERVICE_UNAVAILABLE -> InputApplyOutcome.CLIPBOARD_DISCONNECTED
+        FocusedInputReplaceResult.ACTION_ACCEPTED ->
+            if (verify()) InputApplyOutcome.APPLIED else InputApplyOutcome.CLIPBOARD_UNCONFIRMED
+    }
+
+/** Explicit requests come from the coordinator. Older shortcuts may only carry its Shizuku flag. */
+internal fun serviceCaptureBackend(explicit: String?, legacyShizuku: Boolean): CaptureBackend =
+    if (explicit == null) {
+        if (legacyShizuku) CaptureBackend.SHIZUKU else CaptureBackend.MEDIA_PROJECTION
+    } else {
+        CaptureBackend.entries.firstOrNull { it.name == explicit } ?: error("Unknown capture backend")
+    }
 
 private fun Int.toDiagRotation(): String = when (this) {
     Surface.ROTATION_0 -> "ROTATION_0"

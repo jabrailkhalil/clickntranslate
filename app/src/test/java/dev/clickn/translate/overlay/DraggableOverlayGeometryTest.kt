@@ -52,16 +52,13 @@ class DraggableOverlayGeometryTest {
     }
 
     @Test
-    fun everyGeometryEntryPointFitsTheOverlayInsideTheAvailableScreen() {
-        val source = listOf(
-            File("src/main/java/dev/clickn/translate/overlay/DraggableOverlayWindow.kt"),
-            File("app/src/main/java/dev/clickn/translate/overlay/DraggableOverlayWindow.kt"),
-        ).firstOrNull(File::isFile)?.readText() ?: error("DraggableOverlayWindow.kt not found")
-
-        val entryPoints = listOf("fun show(", "fun onConfigurationChanged(", "fun resetToDefault(", "private fun attachResizeListener(")
-        for (entry in entryPoints) {
-            val body = source.substringAfter("\n    " + entry, "").substringBefore("\n    }")
-            assertTrue(entry, "constrainOverlayWindowSize(" in body)
-        }
+    fun openingMovingAndResizingRespectTheActualDisplay() {
+        val screen = 700 to 1000
+        val centered = FloatingFrame.open(-1, -1, 300, 160, screen, 40)
+        assertEquals(FloatingFrame(200, 420, 300, 160), centered)
+        assertEquals(FloatingFrame(400, 0, 300, 160), centered.dragged(Int.MAX_VALUE, Int.MIN_VALUE, screen))
+        assertEquals(FloatingFrame(200, 420, 500, 580), centered.resized(Int.MAX_VALUE, Int.MAX_VALUE, screen, 160, 100))
+        assertEquals(FloatingFrame(0, 0, 300, 200), FloatingFrame.open(20, 20, 1000, 1000, 300 to 200, 40))
+        assertEquals(FloatingFrame(1, 40, 200, 120), FloatingFrame.open(1, 16, 200, 120, screen, 40))
     }
 }

@@ -1,652 +1,143 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.withApiTimeout
 import dev.clickn.translate.util.RuntimePerformanceDiagnostics
-import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
-import timber.log.Timber
+import okhttp3.Request
+import okhttp3.Response
 
-/** Anthropic Messages API compatible translator. */
 @Singleton
 class AnthropicTranslator @Inject constructor(
-    @ApplicationContext private val appContext: Context,
-    private val client: OkHttpClient,
-    private val json: Json,
-    private val cache: TranslationCache,
-    private val performanceDiagnostics: RuntimePerformanceDiagnostics,
+    @ApplicationContext private val appContext: Context, private val client: OkHttpClient,
+    private val json: Json, cache: TranslationCache, private val performanceDiagnostics: RuntimePerformanceDiagnostics,
 ) : Translator {
+    private val session = RemoteLlmSession(RemoteLlmFamily.ANTHROPIC, json, cache, { Languages.nameOf(appContext, it) },
+        { settings -> invalid(settings)?.let { throw TranslationException(appContext.getString(it)) } }, ::exchange)
+    override val supportsStructuredContextBatch = true
+    override fun handlesTranslationFailureRetry(settings: Settings) = session.shared(settings)
+    override fun batchPromptScope(settings: Settings) =
+        if (session.shared(settings)) BatchPromptScope.SHARED_PAGE else BatchPromptScope.ISOLATED_ITEMS
+    override suspend fun translate(source: String, settings: Settings) = session.translate(source, settings)
+    override fun translateStream(source: String, settings: Settings) = session.stream(source, settings)
+    override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> =
+        if (session.shared(settings)) session.page(sources, settings) {} else super.translateBatch(sources, settings)
+    override suspend fun translateBatchIncremental(sources: List<String>, settings: Settings, onUpdate: (BatchTranslationUpdate) -> Unit) =
+        if (session.shared(settings)) session.page(sources, settings, onUpdate) else super.translateBatchIncremental(sources, settings, onUpdate)
 
-    override val supportsStructuredContextBatch: Boolean = true
-
-    override fun handlesTranslationFailureRetry(settings: Settings): Boolean =
-        shouldUseStructuredBatch(settings)
-
-    override fun batchPromptScope(settings: Settings): BatchPromptScope =
-        if (shouldUseStructuredBatch(settings)) {
-            BatchPromptScope.SHARED_PAGE
-        } else {
-            BatchPromptScope.ISOLATED_ITEMS
-        }
-
-    override suspend fun translateBatch(
-        sources: List<String>,
-        settings: Settings,
-    ): List<String?> = if (shouldUseStructuredBatch(settings)) {
-        translateStructuredBatch(sources, settings) { }
-    } else {
-        super.translateBatch(sources, settings)
+    private fun invalid(settings: Settings, modelRequired: Boolean = true): Int? = when {
+        settings.anthropicBaseUrl.isBlank() -> R.string.err_anthropic_no_base_url
+        settings.anthropicApiKey.isBlank() -> R.string.err_anthropic_no_api_key
+        modelRequired && settings.anthropicModel.isBlank() -> R.string.err_anthropic_no_model
+        else -> null
     }
 
-    override suspend fun translateBatchIncremental(
-        sources: List<String>,
-        settings: Settings,
-        onUpdate: (BatchTranslationUpdate) -> Unit,
-    ): List<String?> = if (shouldUseStructuredBatch(settings)) {
-        translateStructuredBatch(sources, settings, onUpdate)
-    } else {
-        super.translateBatchIncremental(sources, settings, onUpdate)
-    }
+    private fun error(response: Response): String =
+        "HTTP ${response.code}: ${anthropicErrorDetail(response.body?.string().orEmpty(), json)}"
 
-    private suspend fun translateStructuredBatch(
-        sources: List<String>, settings: Settings, onUpdate: (BatchTranslationUpdate) -> Unit,
-    ): List<String?> {
-        if (sources.isEmpty()) return emptyList()
-        validate(settings)
-        return translateRemotePage(sources, settings, json, "Anthropic", RemoteStructuredOutputCapability.anthropicKey(settings),
-            onUpdate, ::translate) { attempt -> executeStructuredBatchAttempt(attempt, settings) }
-    }
-
-    private suspend fun executeStructuredBatchAttempt(
-        attempt: StructuredBatchAttempt,
-        settings: Settings,
-        allowVisualFallback: Boolean = true,
-    ): String {
-        val visualContext = settings.runtimeTranslationVisualContext
-        val resolvedRequest = resolveRequest(
-            text = visualContext?.let { visual ->
-                VisualTranslationPromptPolicy.buildUserPayload(visual, attempt.activeIds)
-            } ?: StructuredBatchPromptPolicy.buildUserPayload(
-                attempt,
-                settings.openAiRequestOptions,
-            ),
-            settings = settings,
-            runtimeContext = visualContext?.let { visual ->
-                VisualTranslationPromptPolicy.buildSystemSuffix(
-                    visual = visual,
-                    context = settings.runtimeTranslationPromptContext,
-                    options = settings.openAiRequestOptions,
-                    activeSources = attempt.allSources,
-                )
-            } ?: StructuredBatchPromptPolicy.buildSystemSuffix(
-                    settings.runtimeTranslationPromptContext,
-                    settings.openAiRequestOptions,
-                    activeSources = attempt.allSources,
-                ),
-            textAlreadyPrepared = true,
-        )
-        val stream = settings.streamingTranslate
-        val request = buildAnthropicMessageRequest(
-            settings = settings,
-            systemPrompt = resolvedRequest.systemMessage,
-            userText = resolvedRequest.userMessage,
-            maxTokens = resolvedRequest.maxTokens ?: TRANSLATION_MAX_TOKENS,
-            temperature = resolvedRequest.temperature,
-            stream = stream,
-            json = json,
-            topP = resolvedRequest.topP,
-            thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions),
-            conversationMessages = resolvedRequest.conversationMessages,
-            visualContext = settings.runtimeTranslationVisualContext,
-        )
-        val requestId = UUID.randomUUID().toString().take(8)
-        val startedAt = System.currentTimeMillis()
-        TranslationRequestAudit.log(
-            requestId, "ANTHROPIC", "translation_batch", stream, request,
-        )
-        Timber.i(
-            "Anthropic request=%s started kind=translation_batch ids=%s model=%s",
-            requestId,
-            attempt.activeIds,
-            settings.anthropicModel,
-        )
-        val translated = try {
-            withContext(Dispatchers.IO) {
-                client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).executeForTranslation().use { response ->
-                    if (!response.isSuccessful) {
-                        val raw = response.body?.string().orEmpty()
-                        if (
-                            settings.runtimeTranslationVisualContext != null &&
-                            VisualRequestFallbackPolicy.shouldRetryWithoutImage(response.code)
-                        ) {
-                            throw VisualContextRejectedException(
-                                "HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}"
-                            )
-                        }
-                        throw TranslationException("HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}")
+    private suspend fun exchange(settings: Settings, prompt: ResolvedOpenAiRequest, stream: Boolean, trace: RemoteExchange,
+                                 emit: (suspend (String) -> Unit)?): String {
+        val image = settings.runtimeTranslationVisualContext.takeIf { trace.action == RemoteLlmAction.PAGE }
+        val request = buildAnthropicMessageRequest(settings, prompt.systemMessage, prompt.userMessage, prompt.maxTokens ?: 4096,
+            prompt.temperature, stream, json, prompt.topP, RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions),
+            prompt.conversationMessages, visualContext = image)
+        trace.outbound(request)
+        return client.withApiTimeout(prompt.timeoutSeconds).newCall(request).executeForTranslation().use { response ->
+            if (!response.isSuccessful) {
+                val message = error(response)
+                if (image != null && VisualRequestFallbackPolicy.shouldRetryWithoutImage(response.code)) throw VisualContextRejectedException(message)
+                throw TranslationException(message)
+            }
+            if (!stream) {
+                val parsed = parseAnthropicResponse(response.body?.string().orEmpty(), json) ?: noText()
+                metrics(trace, parsed.usage, null)
+                return@use parsed.text
+            }
+            val wire = response.body?.source() ?: throw TranslationException(appContext.getString(R.string.err_anthropic_empty_body))
+            val text = StringBuilder()
+            var usage: AnthropicUsage? = null
+            var first: Long? = null
+            while (true) {
+                val line = wire.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue
+                when (val event = parseAnthropicStreamEvent(line.substring(5).trim(), json)) {
+                    is AnthropicStreamEvent.Text -> {
+                        if (first == null) first = trace.elapsedMs()
+                        text.append(event.value)
+                        if (emit != null) emit(text.toString())
                     }
-                    if (stream) {
-                        readStructuredAnthropicStream(response, requestId, startedAt)
-                    } else {
-                        val raw = response.body?.string().orEmpty()
-                        val parsed = parseAnthropicResponse(raw, json)
-                            ?: throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
-                        recordInferenceMetrics(parsed.usage, startedAt)
-                        parsed.text
-                    }
+                    is AnthropicStreamEvent.Metrics -> usage = mergeAnthropicUsage(usage, event.usage)
+                    is AnthropicStreamEvent.Error -> throw TranslationException("Anthropic stream error: ${event.detail}")
+                    is AnthropicStreamEvent.Malformed -> trace.malformed(event.payload)
+                    AnthropicStreamEvent.Ignore -> Unit
+                    AnthropicStreamEvent.Stop -> break
                 }
-            }.also { translated ->
-                TranslationRequestAudit.logStructuredResponse(
-                    requestId = requestId,
-                    engine = "ANTHROPIC",
-                    body = translated,
-                )
-                Timber.i(
-                    "Anthropic request=%s completed kind=translation_batch elapsedMs=%d outputChars=%d",
-                    requestId,
-                    System.currentTimeMillis() - startedAt,
-                    translated.length,
-                )
             }
-        } catch (error: CancellationException) {
-            Timber.i(
-                "Anthropic request=%s cancelled kind=translation_batch elapsedMs=%d",
-                requestId,
-                System.currentTimeMillis() - startedAt,
-            )
-            throw error
-        } catch (error: VisualContextRejectedException) {
-            if (allowVisualFallback && settings.runtimeTranslationVisualContext != null) {
-                Timber.w(
-                    error,
-                    "Anthropic request=%s rejected visual context; retry once with text only",
-                    requestId,
-                )
-                return executeStructuredBatchAttempt(
-                    attempt = attempt,
-                    settings = settings.copy(runtimeTranslationVisualContext = null),
-                    allowVisualFallback = false,
-                )
-            }
-            throw error
-        } catch (error: Throwable) {
-            Timber.w(
-                error,
-                "Anthropic request=%s failed kind=translation_batch elapsedMs=%d",
-                requestId,
-                System.currentTimeMillis() - startedAt,
-            )
-            throw error
+            if (text.isNotEmpty()) metrics(trace, usage, first)
+            val raw = text.toString()
+            if (trace.action == RemoteLlmAction.PAGE) raw.trim().takeIf(String::isNotEmpty) ?: noText() else raw
         }
-        val visualResult = visualContext?.let { visual ->
-            VisualTranslationResponsePolicy.validateAndNormalize(
-                raw = translated,
-                context = visual,
-                expectedIndexes = attempt.activeIndexes,
-                json = json,
-            ).also { result ->
-                Timber.i(
-                    "Anthropic request=%s visualAnalysis complete=%s orderedIds=%s ocrCorrections=%s",
-                    requestId,
-                    result.complete,
-                    result.orderedIds,
-                    result.ocrCorrections.map(VisualOcrCorrection::id),
-                )
-            }
-        }
-        val normalizedTranslated = visualResult?.normalizedPayload ?: translated
-        val visualResponseComplete = visualResult?.complete ?: StructuredBatchResponseParser.parse(
-            raw = translated,
-            expectedIndexes = attempt.activeIndexes,
-            json = json,
-        ).batchComplete
-        if (VisualResponseFallbackPolicy.shouldRetryWithoutImage(
-                visualContextPresent = settings.runtimeTranslationVisualContext != null,
-                fallbackAllowed = allowVisualFallback,
-                structuredResponseComplete = visualResponseComplete,
-            )
-        ) {
-            Timber.w(
-                "Anthropic request=%s visual response invalid; retry once with text only",
-                requestId,
-            )
-            return executeStructuredBatchAttempt(
-                attempt = attempt,
-                settings = settings.copy(runtimeTranslationVisualContext = null),
-                allowVisualFallback = false,
-            )
-        }
-        return normalizedTranslated
     }
 
-    private fun shouldUseStructuredBatch(settings: Settings): Boolean =
-        settings.runtimeTranslationPromptContext.currentPage.isNotEmpty() ||
-            settings.runtimeTranslationVisualContext != null
+    private fun noText(): Nothing = throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
+    private fun metrics(trace: RemoteExchange, usage: AnthropicUsage?, first: Long?) =
+        performanceDiagnostics.recordLlmInference(firstTokenMs = first, totalMs = trace.elapsedMs(),
+            inputTokens = usage?.inputTokens, outputTokens = usage?.outputTokens)
 
-    private fun readStructuredAnthropicStream(
-        response: okhttp3.Response,
-        requestId: String,
-        startedAt: Long,
-    ): String {
-        val body = response.body
-            ?: throw TranslationException(appContext.getString(R.string.err_anthropic_empty_body))
-        val accumulated = StringBuilder()
-        var firstTokenLogged = false
-        var lineCount = 0
-        var keepAliveCount = 0
-        var dataEventCount = 0
-        var contentEventCount = 0
-        var malformedEventCount = 0
-        var usage: AnthropicUsage? = null
-        var firstTokenMs: Long? = null
-        var endReason = "eof"
+    override suspend fun testConnection(settings: Settings): TestResult = withContext(Dispatchers.IO) {
+        invalid(settings, modelRequired = false)?.let { return@withContext TestResult(false, appContext.getString(it)) }
+        val http = client.withApiTimeout(settings.apiTimeoutSeconds)
+        val models = remoteOptional {
+            http.newCall(buildAnthropicModelsRequest(settings)).executeForTranslation().use { response ->
+                if (response.isSuccessful) parseAnthropicModelIds(response.body?.string().orEmpty(), json) else emptyList()
+            }
+        }.orEmpty()
+        if (models.isNotEmpty()) return@withContext TestResult(true, appContext.getString(R.string.settings_test_ok_anthropic_models_format, models.size), models)
+        invalid(settings)?.let { return@withContext TestResult(false, appContext.getString(it)) }
         try {
-            body.source().use { source ->
-                while (!source.exhausted()) {
-                    val line = source.readUtf8Line() ?: break
-                    lineCount += 1
-                    if (line.startsWith(':')) {
-                        keepAliveCount += 1
-                        continue
-                    }
-                    if (!line.startsWith("data:")) continue
-                    dataEventCount += 1
-                    val payload = line.substring(5).trim()
-                    when (val event = parseAnthropicStreamEvent(payload, json)) {
-                        is AnthropicStreamEvent.Text -> {
-                            contentEventCount += 1
-                            if (!firstTokenLogged) {
-                                firstTokenLogged = true
-                                firstTokenMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
-                                Timber.i(
-                                    "Anthropic request=%s firstTokenMs=%d kind=translation_batch",
-                                    requestId,
-                                    System.currentTimeMillis() - startedAt,
-                                )
-                            }
-                            accumulated.append(event.value)
-                        }
-                        is AnthropicStreamEvent.Metrics -> usage = mergeAnthropicUsage(usage, event.usage)
-                        is AnthropicStreamEvent.Error -> {
-                            endReason = "server_error"
-                            throw TranslationException("Anthropic stream error: ${event.detail}")
-                        }
-                        is AnthropicStreamEvent.Malformed -> {
-                            malformedEventCount += 1
-                            if (malformedEventCount <= MAX_LOGGED_MALFORMED_STREAM_EVENTS) {
-                                TranslationRequestAudit.logMalformedStreamEvent(
-                                    requestId = requestId,
-                                    engine = "ANTHROPIC",
-                                    eventIndex = malformedEventCount,
-                                    payload = event.payload,
-                                )
-                            }
-                        }
-                        AnthropicStreamEvent.Stop -> {
-                            endReason = "done"
-                            break
-                        }
-                        AnthropicStreamEvent.Ignore -> Unit
-                    }
-                }
+            val start = System.nanoTime()
+            val request = buildAnthropicMessageRequest(settings, "Connectivity check.", "Reply OK", 1, 0.0, false, json,
+                thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions.copy(thinkingModeEnabled = false)))
+            http.newCall(request).executeForTranslation().use {
+                if (!it.isSuccessful) TestResult(false, error(it)) else TestResult(true,
+                    appContext.getString(R.string.settings_test_ok_anthropic_message_format, settings.anthropicModel,
+                        ((System.nanoTime() - start) / 1_000_000).toInt()))
             }
-        } catch (error: Throwable) {
-            if (endReason != "server_error") {
-                endReason = "error:${error.javaClass.simpleName}"
-            }
-            throw error
-        } finally {
-            Timber.i(
-                "Anthropic request=%s streamSummary kind=translation_batch elapsedMs=%d end=%s " +
-                    "lines=%d keepAlive=%d dataEvents=%d contentEvents=%d malformed=%d outputChars=%d",
-                requestId,
-                System.currentTimeMillis() - startedAt,
-                endReason,
-                lineCount,
-                keepAliveCount,
-                dataEventCount,
-                contentEventCount,
-                malformedEventCount,
-                accumulated.length,
-            )
-        }
-        if (accumulated.isNotEmpty()) {
-            recordInferenceMetrics(usage, startedAt, firstTokenMs)
-        }
-        return accumulated.toString().trim()
-            .takeIf(String::isNotEmpty)
-            ?: throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (e: Exception) { TestResult(false, e.message ?: e.javaClass.simpleName) }
     }
 
-    override suspend fun translate(source: String, settings: Settings): String? {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty()) return null
-        validate(settings)
+    override suspend fun translateWord(source: String, settings: Settings) = lookup(source, settings, false)
+    override suspend fun translateWordCompact(source: String, settings: Settings) = lookup(source, settings, true)
 
-        val resolvedRequest = resolveRequest(trimmed, settings)
-        val cacheKey = cache.key(
-            trimmed,
-            remoteTranslationModelFingerprint("anthropic", settings.anthropicBaseUrl, settings.anthropicApiKey, settings.anthropicModel),
-            settings.targetLang,
-            resolvedRequest.cacheFingerprint,
-        )
-        cache.get(cacheKey, settings)?.let { return it }
-        val request = buildAnthropicMessageRequest(
-            settings = settings,
-            systemPrompt = resolvedRequest.systemMessage,
-            userText = resolvedRequest.userMessage,
-            maxTokens = resolvedRequest.maxTokens ?: TRANSLATION_MAX_TOKENS,
-            temperature = resolvedRequest.temperature,
-            stream = false,
-            json = json,
-            topP = resolvedRequest.topP,
-            thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions),
-            conversationMessages = resolvedRequest.conversationMessages,
-        )
-        val requestId = UUID.randomUUID().toString().take(8)
-        val startedAt = System.currentTimeMillis()
-        TranslationRequestAudit.log(
-            requestId, "ANTHROPIC", "translation", false, request,
-        )
-        val translated = withContext(Dispatchers.IO) {
-            client.withApiTimeout(resolvedRequest.timeoutSeconds).newCall(request).executeForTranslation().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw TranslationException("HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}")
-                }
-                val parsed = parseAnthropicResponse(raw, json)
-                    ?: throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
-                recordInferenceMetrics(parsed.usage, startedAt)
-                parsed.text
-            }
-        }
-        cache.put(cacheKey, translated, settings)
-        return translated
-    }
-
-    override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty()) return@flow
-        validate(settings)
-
-        val resolvedRequest = resolveRequest(trimmed, settings)
-        val cacheKey = cache.key(
-            trimmed,
-            remoteTranslationModelFingerprint("anthropic", settings.anthropicBaseUrl, settings.anthropicApiKey, settings.anthropicModel),
-            settings.targetLang,
-            resolvedRequest.cacheFingerprint,
-        )
-        cache.get(cacheKey, settings)?.let {
-            emit(it)
-            return@flow
-        }
-        val request = buildAnthropicMessageRequest(
-            settings = settings,
-            systemPrompt = resolvedRequest.systemMessage,
-            userText = resolvedRequest.userMessage,
-            maxTokens = resolvedRequest.maxTokens ?: TRANSLATION_MAX_TOKENS,
-            temperature = resolvedRequest.temperature,
-            stream = true,
-            json = json,
-            topP = resolvedRequest.topP,
-            thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions),
-            conversationMessages = resolvedRequest.conversationMessages,
-        )
-        val requestId = UUID.randomUUID().toString().take(8)
-        val startedAt = System.currentTimeMillis()
-        TranslationRequestAudit.log(
-            requestId, "ANTHROPIC", "translation", true, request,
-        )
-        val response = client.withApiTimeout(resolvedRequest.timeoutSeconds)
-            .newCall(request)
-            .executeForTranslation()
-        if (!response.isSuccessful) {
-            val raw = response.body?.string().orEmpty()
-            response.close()
-            throw TranslationException("HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}")
-        }
-        val body = response.body ?: run {
-            response.close()
-            throw TranslationException(appContext.getString(R.string.err_anthropic_empty_body))
-        }
-
-        val accumulated = StringBuilder()
-        var malformedEventCount = 0
-        var usage: AnthropicUsage? = null
-        var firstTokenMs: Long? = null
-        try {
-            body.source().use { sourceBuffer ->
-                while (!sourceBuffer.exhausted()) {
-                    val line = sourceBuffer.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
-                    val payload = line.substring(5).trim()
-                    when (val event = parseAnthropicStreamEvent(payload, json)) {
-                        is AnthropicStreamEvent.Text -> {
-                            if (firstTokenMs == null) {
-                                firstTokenMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
-                            }
-                            accumulated.append(event.value)
-                            emit(accumulated.toString())
-                        }
-                        is AnthropicStreamEvent.Metrics -> usage = mergeAnthropicUsage(usage, event.usage)
-                        is AnthropicStreamEvent.Error ->
-                            throw TranslationException("Anthropic stream error: ${event.detail}")
-                        is AnthropicStreamEvent.Malformed -> {
-                            malformedEventCount += 1
-                            if (malformedEventCount <= MAX_LOGGED_MALFORMED_STREAM_EVENTS) {
-                                TranslationRequestAudit.logMalformedStreamEvent(
-                                    requestId = requestId,
-                                    engine = "ANTHROPIC",
-                                    eventIndex = malformedEventCount,
-                                    payload = event.payload,
-                                )
-                            }
-                        }
-                        AnthropicStreamEvent.Stop -> break
-                        AnthropicStreamEvent.Ignore -> Unit
-                    }
-                }
-            }
-        } finally {
-            response.close()
-        }
-        if (accumulated.isNotEmpty()) {
-            recordInferenceMetrics(usage, startedAt, firstTokenMs)
-            cache.put(cacheKey, accumulated.toString(), settings)
-        }
-    }.flowOn(Dispatchers.IO)
-
-    private fun recordInferenceMetrics(
-        usage: AnthropicUsage?,
-        startedAtMs: Long,
-        firstTokenMs: Long? = null,
-    ) {
-        performanceDiagnostics.recordLlmInference(
-            firstTokenMs = firstTokenMs,
-            totalMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L),
-            inputTokens = usage?.inputTokens,
-            outputTokens = usage?.outputTokens,
-        )
-    }
-
-    override suspend fun testConnection(settings: Settings): TestResult {
-        connectionValidationMessage(settings)?.let { return TestResult(false, it) }
-        val timedClient = client.withApiTimeout(settings.apiTimeoutSeconds)
-        val models = runCatching {
-            withContext(Dispatchers.IO) {
-                timedClient.newCall(buildAnthropicModelsRequest(settings)).executeForTranslation().use { response ->
-                    if (!response.isSuccessful) return@use emptyList()
-                    parseAnthropicModelIds(response.body?.string().orEmpty(), json)
-                }
-            }
-        }.getOrDefault(emptyList())
-        if (models.isNotEmpty()) {
-            return TestResult(
-                success = true,
-                message = appContext.getString(
-                    R.string.settings_test_ok_anthropic_models_format,
-                    models.size,
-                ),
-                models = models,
-            )
-        }
-        if (settings.anthropicModel.isBlank()) {
-            return TestResult(false, appContext.getString(R.string.err_anthropic_no_model))
-        }
-
-        val request = buildAnthropicMessageRequest(
-            settings = settings,
-            systemPrompt = "Connectivity check.",
-            userText = "Reply OK",
-            maxTokens = 1,
-            temperature = 0.0,
-            stream = false,
-            json = json,
-            thinkingControl = RemoteThinkingPolicy.anthropic(
-                settings.openAiRequestOptions.copy(thinkingModeEnabled = false),
-            ),
-        )
-        return runCatching {
-            val startedAt = System.currentTimeMillis()
-            withContext(Dispatchers.IO) {
-                timedClient.newCall(request).executeForTranslation().use { response ->
-                    val raw = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@use TestResult(
-                            false,
-                            "HTTP ${response.code}: ${anthropicErrorDetail(raw, json)}",
-                        )
-                    }
-                    val latency = System.currentTimeMillis() - startedAt
-                    TestResult(
-                        true,
-                        appContext.getString(
-                            R.string.settings_test_ok_anthropic_message_format,
-                            settings.anthropicModel,
-                            latency.toInt(),
-                        ),
-                    )
-                }
-            }
-        }.getOrElse { error ->
-            TestResult(false, error.message ?: error.javaClass.simpleName)
-        }
-    }
-
-    override suspend fun translateWord(source: String, settings: Settings): WordResult? =
-        requestWordResult(source, settings, compact = false)
-
-    override suspend fun translateWordCompact(source: String, settings: Settings): WordResult? =
-        requestWordResult(source, settings, compact = true)
-
-    private suspend fun requestWordResult(
-        source: String,
-        settings: Settings,
-        compact: Boolean,
-    ): WordResult? {
-        val trimmed = source.trim()
-        if (trimmed.isEmpty() || validationMessage(settings) != null) return null
-
-        val targetDisplay = Languages.nameOf(appContext, settings.targetLang)
+    private suspend fun lookup(source: String, settings: Settings, compact: Boolean): WordResult? {
+        val text = source.trim()
+        if (text.isEmpty() || invalid(settings) != null) return null
         val sourceDisplay = Languages.nameOf(appContext, settings.sourceLang)
-        val systemPrompt = if (compact) {
-            compactDictionaryPrompt(sourceDisplay, targetDisplay)
-        } else {
+        val targetDisplay = Languages.nameOf(appContext, settings.targetLang)
+        val contract = if (compact) compactDictionaryPrompt(sourceDisplay, targetDisplay) else
             fullDictionaryPrompt(sourceDisplay, targetDisplay) + settings.runtimeTranslationContext
-        }
-        val request = buildAnthropicMessageRequest(
-            settings = settings,
-            systemPrompt = systemPrompt,
-            userText = trimmed,
-            maxTokens = if (compact) COMPACT_DICTIONARY_MAX_TOKENS else DICTIONARY_MAX_TOKENS,
-            temperature = 0.0,
-            stream = false,
-            json = json,
-            thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions),
-            visualContext = settings.runtimeTranslationVisualContext,
-        )
-        val requestId = UUID.randomUUID().toString().take(8)
-        TranslationRequestAudit.log(
-            requestId, "ANTHROPIC", if (compact) "dictionary_compact" else "dictionary", false, request,
-        )
-        val raw = runCatching {
-            withContext(Dispatchers.IO) {
-                client.withApiTimeout(settings.apiTimeoutSeconds).newCall(request).executeForTranslation().use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        Timber.w("Anthropic translateWord HTTP %d: %s", response.code, body.take(200))
-                        return@use null
-                    }
-                    parseAnthropicResponseText(body, json)
+        val call = buildAnthropicMessageRequest(settings, contract, text, if (compact) 240 else 800, 0.0, false, json,
+            thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions), visualContext = settings.runtimeTranslationVisualContext)
+        val action = if (compact) RemoteLlmAction.COMPACT_DICTIONARY else RemoteLlmAction.DICTIONARY
+        RemoteExchange(RemoteLlmFamily.ANTHROPIC, action, false).outbound(call)
+        val raw = withContext(Dispatchers.IO) {
+            remoteOptional {
+                client.withApiTimeout(settings.apiTimeoutSeconds).newCall(call).executeForTranslation().use { response ->
+                    if (!response.isSuccessful) null else parseAnthropicResponseText(response.body?.string().orEmpty(), json)
                 }
             }
-        }.getOrNull() ?: return null
+        } ?: return null
         return parseWordResult(raw, json)
-    }
-
-    private fun validate(settings: Settings) {
-        validationMessage(settings)?.let { throw TranslationException(it) }
-    }
-
-    private fun validationMessage(settings: Settings): String? = when {
-        settings.anthropicBaseUrl.isBlank() -> appContext.getString(R.string.err_anthropic_no_base_url)
-        settings.anthropicApiKey.isBlank() -> appContext.getString(R.string.err_anthropic_no_api_key)
-        settings.anthropicModel.isBlank() -> appContext.getString(R.string.err_anthropic_no_model)
-        else -> null
-    }
-
-    private fun connectionValidationMessage(settings: Settings): String? = when {
-        settings.anthropicBaseUrl.isBlank() -> appContext.getString(R.string.err_anthropic_no_base_url)
-        settings.anthropicApiKey.isBlank() -> appContext.getString(R.string.err_anthropic_no_api_key)
-        else -> null
-    }
-
-    private fun resolveRequest(
-        text: String,
-        settings: Settings,
-        runtimeContext: String = settings.runtimeTranslationContext,
-        textAlreadyPrepared: Boolean = false,
-    ): ResolvedOpenAiRequest {
-        val targetDisplay = Languages.nameOf(appContext, settings.targetLang)
-        val sourceDisplay = Languages.nameOf(appContext, settings.sourceLang)
-        return OpenAiRequestPolicy.resolve(
-            text = text,
-            systemPromptTemplate = settings.promptTemplate,
-            sourceDisplay = sourceDisplay,
-            targetDisplay = targetDisplay,
-            runtimeContext = runtimeContext,
-            options = settings.openAiRequestOptions,
-            networkRequestTimeoutSeconds = settings.apiTimeoutSeconds,
-            textAlreadyPrepared = textAlreadyPrepared,
-            conversationHistory = settings.runtimeTranslationPromptContext
-                .takeIf { it.currentPage.isEmpty() }
-                ?.previousFrame
-                .orEmpty(),
-        ).copy(
-            visualContextFingerprint = settings.runtimeTranslationVisualContext?.let { visual ->
-                "visual:v${visual.promptVersion}:${visual.sha256}:${visual.combineIntoSingleOutput}"
-            }.orEmpty(),
-        )
-    }
-
-    private companion object {
-        const val TRANSLATION_MAX_TOKENS = 4096
-        const val DICTIONARY_MAX_TOKENS = 800
-        const val COMPACT_DICTIONARY_MAX_TOKENS = 240
-        const val MAX_LOGGED_MALFORMED_STREAM_EVENTS = 3
     }
 }

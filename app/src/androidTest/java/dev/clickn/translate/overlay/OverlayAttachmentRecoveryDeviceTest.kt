@@ -57,6 +57,8 @@ class OverlayAttachmentRecoveryDeviceTest {
         var rejectFirstOnly = false
         var attempts = 0
         val attached = mutableListOf<View>()
+        val placements = mutableMapOf<View, WindowManager.LayoutParams>()
+        var relayouts = 0
         private val platform = base.getSystemService(WindowManager::class.java)!!
         private val windows = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(WindowManager::class.java)) { _, method, args ->
             val values = args ?: emptyArray()
@@ -65,10 +67,15 @@ class OverlayAttachmentRecoveryDeviceTest {
                     attempts++
                     if (reject && (!rejectFirstOnly || attempts == 1)) throw WindowManager.BadTokenException()
                     attached.add(values[0] as View)
+                    placements[values[0] as View] = values[1] as WindowManager.LayoutParams
                     null
                 }
                 "removeView", "removeViewImmediate" -> { attached.remove(values[0]); null }
-                "updateViewLayout" -> null
+                "updateViewLayout" -> {
+                    relayouts++
+                    placements[values[0] as View] = values[1] as WindowManager.LayoutParams
+                    null
+                }
                 else -> try { method.invoke(platform, *values) } catch (wrapped: InvocationTargetException) {
                     throw wrapped.targetException
                 }
@@ -117,6 +124,87 @@ class OverlayAttachmentRecoveryDeviceTest {
         language.dismiss()
         preset.dismiss()
         assertTrue(fixture.attached.isEmpty())
+    }
+
+    @Test fun languageRowsShrinkAfterSearchAndSourceClickAdvancesToTarget() = instrumentation.runOnMainSync {
+        val fixture = WindowFixture(windowContext()).apply { reject = false }
+        val chooser = LanguageQuickSwitchOverlay(fixture)
+        val changes = mutableListOf<Pair<String, String>>()
+        chooser.show(Settings(sourceLang = "ru", targetLang = "en")) { s, t -> changes.add(s to t) }
+        try {
+            val root = fixture.attached.single()
+            fun descendants(v: View): Sequence<View> = sequence {
+                yield(v)
+                if (v is ViewGroup) for (i in 0 until v.childCount) yieldAll(descendants(v.getChildAt(i)))
+            }
+            fun layout() {
+                root.measure(View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, 720, 1280)
+            }
+            layout()
+            val list = descendants(root).filterIsInstance<android.widget.ListView>().single()
+            val input = descendants(root).filterIsInstance<android.widget.EditText>().single()
+            val initialHeight = list.height
+            val available = list.adapter.count
+            val ja = (0 until available).first { (list.adapter.getItem(it) as? dev.clickn.translate.data.Language)?.code == "ja" }
+            assertTrue(list.performItemClick(list.adapter.getView(ja, null, list), ja, list.adapter.getItemId(ja)))
+            assertEquals(listOf("ja" to "en"), changes)
+            assertFalse((0 until list.adapter.count).any { (list.adapter.getItem(it) as? dev.clickn.translate.data.Language)?.code == dev.clickn.translate.data.Languages.AUTO.code })
+            input.setText("qqqx_not_a_language_778")
+            layout()
+            assertEquals(1, list.adapter.count)
+            assertFalse(list.adapter.isEnabled(0))
+            assertTrue("filtered list shorter than initial", list.height < initialHeight)
+            val bitmap = android.graphics.Bitmap.createBitmap(720, 1280, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                root.draw(android.graphics.Canvas(bitmap))
+                File(fixture.filesDir, "qa-overlay-picker-filter.png").outputStream().use {
+                    assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { bitmap.recycle() }
+        } finally { chooser.dismiss() }
+    }
+
+    @Test fun regionMoveFramesAreTouchThroughAndCancelledGesturesDoNotCommit() = instrumentation.runOnMainSync {
+        val fixture = WindowFixture(windowContext()).apply { reject = false }
+        val moves = mutableListOf<CaptureRegion>()
+        val border = CaptureRegionBorderOverlay(fixture) { r, _, _ -> moves.add(r) }
+        val original = CaptureRegion(70, 70, 260, 260)
+        border.applySettings(Settings().copy(captureRegion = original, captureRegionBorderEnabled = true,
+            captureRegionAdjustmentEnabled = true, captureRegionBorderColor = android.graphics.Color.RED))
+        try {
+            val drawing = fixture.attached.first()
+            val outline = requireNotNull(fixture.placements[drawing])
+            assertTrue((outline.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
+            assertEquals(android.view.Gravity.LEFT, outline.gravity and android.view.Gravity.HORIZONTAL_GRAVITY_MASK)
+            assertTrue(outline.alpha <= .8f)
+            val handle = fixture.attached.last()
+            assertTrue((requireNotNull(fixture.placements[handle]).flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0)
+            drawing.layout(0, 0, 380, 380)
+            val bmp = android.graphics.Bitmap.createBitmap(380, 380, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                drawing.draw(android.graphics.Canvas(bmp))
+                assertTrue(android.graphics.Color.alpha(bmp.getPixel(165, 165)) > 0)
+                for ((x, y) in listOf(70 to 70, 260 to 70, 70 to 260, 260 to 260)) assertTrue(android.graphics.Color.alpha(bmp.getPixel(x, y)) > 0)
+                assertEquals(0, android.graphics.Color.alpha(bmp.getPixel(30, 30)))
+                File(fixture.filesDir, "qa-overlay-region-handles.png").outputStream().use {
+                    assertTrue(bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { bmp.recycle() }
+            fun drag(action: Int, x: Int) {
+                val event = MotionEvent.obtain(1L, 10L, action, x.toFloat(), 120f, 0)
+                try { handle.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            drag(MotionEvent.ACTION_DOWN, 100)
+            drag(MotionEvent.ACTION_MOVE, 130)
+            assertEquals(0, fixture.relayouts)
+            drag(MotionEvent.ACTION_CANCEL, 130)
+            assertTrue(moves.isEmpty())
+            drag(MotionEvent.ACTION_DOWN, 100)
+            drag(MotionEvent.ACTION_UP, 130)
+            assertEquals(listOf(CaptureRegion(100, 70, 290, 260)), moves)
+        } finally { border.hide() }
     }
 
     @Test fun missingRegionBorderNeverLeavesInvisibleTouchTargets() = instrumentation.runOnMainSync {
