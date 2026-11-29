@@ -827,7 +827,10 @@ class SettingsRepository internal constructor(
         val customBorderStyle = choice(Keys.CustomBorderStyle, Settings::customBorderStyle, Keys.LegacyFloatingWindowBorderStyle)
         val renderMode = choice(Keys.RenderModeKey, Settings::renderMode, aliases = mapOf("BANNER" to RenderMode.FLOATING_WINDOW))
         val ttsMimoModel = choice(Keys.TtsMimoModel, Settings::ttsMimoModel)
-        val pinnedLanguages = csv(Keys.PinnedLangs, Settings::pinnedLanguages)
+        val pinnedLanguages = field(
+            { store, defaults -> store[Keys.PinnedLangs]?.let { normalizedPinnedLanguages(splitNames(it)) } ?: defaults.pinnedLanguages },
+            { store, next -> store[Keys.PinnedLangs] = normalizedPinnedLanguages(next.pinnedLanguages).joinToString(",") },
+        )
         val mlKitRecentSourceLanguages = csv(Keys.MlKitRecentSourceLanguages, Settings::mlKitRecentSourceLanguages)
         val preprocess = field(
             { store, defaults ->

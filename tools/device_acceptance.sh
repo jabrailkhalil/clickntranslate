@@ -147,7 +147,7 @@ adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WI
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS allow
 run_tests device-suite || failure=1
 # Preserve compact-screen layouts and failure states from the actual device suite.
-for journey in voice-manager glossary-add; do
+for journey in voice-manager glossary-add translation-memory; do
   source="files/qa-$journey/candidate/light-en"
   output="$report/compact-$journey"
   mkdir -p "$output"
@@ -156,6 +156,14 @@ for journey in voice-manager glossary-add; do
       [[ "$name" =~ ^[a-z0-9-]+\.(png|json)$ ]] || continue
       adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "$source/$name" > "$output/$name" || failure=1
     done < <(adb -s "$serial" shell run-as dev.clickn.translate.debug ls "$source" | tr -d '\r')
+  fi
+done
+for frame in qa-home-preset-170.png qa-home-gallery-result-rotated.png qa-glossary-app-picker.png; do
+  if adb -s "$serial" shell run-as dev.clickn.translate.debug test -s "files/$frame"; then
+    adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/$frame" > "$report/$frame" || failure=1
+  else
+    echo "Missing device screenshot $frame" >&2
+    failure=1
   fi
 done
 mkdir -p "$report/overlay-samples"

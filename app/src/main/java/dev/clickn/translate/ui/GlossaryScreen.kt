@@ -141,8 +141,6 @@ fun GlossaryScreen(
     val memoryEnabled by viewModel.memoryEnabled.collectAsState()
     val mangaSoundsEnabled by viewModel.mangaSoundsEnabled.collectAsState()
     var selectedTab by rememberSaveable { mutableStateOf(TranslationLibraryTab.MODES) }
-    var currentApp by remember { mutableStateOf<ForegroundApp?>(null) }
-    var defaultLanguages by remember { mutableStateOf("auto" to dev.clickn.translate.data.defaultTranslationTarget()) }
     var selectableApps by remember { mutableStateOf<List<SelectableApp>?>(null) }
     var appsLoading by remember { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -172,11 +170,23 @@ fun GlossaryScreen(
     val (preservationTerms, glossaryTerms) = remember(terms) {
         terms.partition { it.category == GlossaryTermCategory.PRESERVE_SOURCE }
     }
-    LaunchedEffect(Unit) {
-        currentApp = viewModel.currentApp()
-        defaultLanguages = viewModel.defaultLanguages()
-    }
     val needsAppList = showEditor || addRoute != null
+    var editorContext by remember(needsAppList, viewModel) { mutableStateOf<GlossaryEditorContext?>(null) }
+    var contextFailed by remember(needsAppList, viewModel) { mutableStateOf(false) }
+    var contextAttempt by remember(needsAppList, viewModel) { mutableStateOf(0) }
+    LaunchedEffect(needsAppList, viewModel, contextAttempt) {
+        if (!needsAppList) return@LaunchedEffect
+        contextFailed = false
+        try {
+            editorContext = viewModel.loadEditorContext()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            timber.log.Timber.w(error, "Could not read glossary editor settings")
+            contextFailed = true
+        }
+    }
+    val defaults = editorContext
     LaunchedEffect(needsAppList) {
         if (!needsAppList || selectableApps != null) return@LaunchedEffect
         appsLoading = true
@@ -193,34 +203,39 @@ fun GlossaryScreen(
     LaunchedEffect(selectedTab) {
         addMenuExpanded = false
     }
-    if (addRoute == GlossaryAddRoute.SINGLE) {
+    if (addRoute == GlossaryAddRoute.SINGLE && defaults != null) {
         GlossaryAddScreen(
-            currentApp = currentApp,
+            currentApp = defaults.app,
             selectableApps = selectableApps.orEmpty(),
             appsLoading = appsLoading,
-            defaultSourceLang = defaultLanguages.first,
-            defaultTargetLang = defaultLanguages.second,
+            defaultSourceLang = defaults.source,
+            defaultTargetLang = defaults.target,
             viewModel = viewModel,
             onBack = { addRoute = null },
         )
         return
     }
-    if (addRoute == GlossaryAddRoute.BATCH) {
+    if (addRoute == GlossaryAddRoute.BATCH && defaults != null) {
         GlossaryImportScreen(
             existingTerms = glossaryTerms,
-            currentApp = currentApp,
+            currentApp = defaults.app,
             selectableApps = selectableApps.orEmpty(),
             appsLoading = appsLoading,
-            defaultSourceLang = defaultLanguages.first,
-            defaultTargetLang = defaultLanguages.second,
+            defaultSourceLang = defaults.source,
+            defaultTargetLang = defaults.target,
             viewModel = viewModel,
             onBack = { addRoute = null },
         )
         return
     }
 
+    fun cancelEditorRequest() {
+        showEditor = false
+        addRoute = null
+    }
     fun navigateUp() {
         when {
+            needsAppList && defaults == null -> cancelEditorRequest()
             addMenuExpanded -> addMenuExpanded = false
             selectedTab != TranslationLibraryTab.MODES -> selectedTab = TranslationLibraryTab.MODES
             else -> onBack()
@@ -375,6 +390,9 @@ fun GlossaryScreen(
                     onDelete = { id -> viewModel.deleteMemory(id) },
                 )
             }
+            if (needsAppList && defaults == null && !contextFailed) {
+                androidx.compose.material3.LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
+            }
             if (addMenuExpanded) {
                 Box(
                     modifier = Modifier
@@ -413,18 +431,24 @@ fun GlossaryScreen(
         }
     }
 
+    if (contextFailed && needsAppList) {
+        LibraryDialog(stringResource(R.string.glossary_title), ::cancelEditorRequest, confirmation = true, footer = {
+            TextButton(onClick = ::cancelEditorRequest) { Text(stringResource(android.R.string.cancel)) }
+            Button(onClick = { contextAttempt++ }) { Text(stringResource(R.string.settings_import_recovery_retry)) }
+        }) { Text(stringResource(R.string.setup_settings_read_failed)) }
+    }
     if (showHelp) {
         TranslationLibraryHelpDialog(onDismiss = { showHelp = false })
     }
 
-    if (showEditor && (editingId == null || editing != null)) {
+    if (showEditor && defaults != null && (editingId == null || editing != null)) {
         GlossaryTermEditor(
             existing = editing,
-            currentApp = currentApp,
+            currentApp = defaults.app,
             selectableApps = selectableApps.orEmpty(),
             appsLoading = appsLoading,
-            defaultSourceLang = defaultLanguages.first,
-            defaultTargetLang = defaultLanguages.second,
+            defaultSourceLang = defaults.source,
+            defaultTargetLang = defaults.target,
             saving = saveInProgress,
             saveError = saveError,
             sourcePreservationMode = editingPreservation,

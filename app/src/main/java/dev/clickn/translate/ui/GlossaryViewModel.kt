@@ -55,10 +55,10 @@ class GlossaryViewModel @Inject constructor(
     fun setGlossaryEnabled(enabled: Boolean) = changeSetting { it.copy(translationGlossaryEnabled = enabled) }
     fun setMemoryEnabled(enabled: Boolean) = changeSetting { it.copy(translationMemoryEnabled = enabled) }
 
-    suspend fun currentApp(): ForegroundApp? =
-        foregroundAppResolver.resolve(settingsRepository.get().foregroundAppDetectionMode)
+    internal suspend fun loadEditorContext(): GlossaryEditorContext =
+        readGlossaryEditorContext(settingsRepository::get, foregroundAppResolver::resolve)
+
     suspend fun selectableApps(): List<SelectableApp> = installedAppCatalog.launchableApps()
-    suspend fun defaultLanguages(): Pair<String, String> = settingsRepository.get().let { it.sourceLang to it.targetLang }
 
     suspend fun findConflict(term: GlossaryTermEntity) = glossaryRepository.findConflict(term)
     suspend fun overwriteConflict(term: GlossaryTermEntity) = glossaryRepository.overwriteConflict(term)
@@ -70,6 +70,24 @@ class GlossaryViewModel @Inject constructor(
     suspend fun deleteMemory(id: Long) = translationMemoryRepository.delete(id)
     suspend fun updateMemory(id: Long, correctedSource: String, correctedTranslation: String): Boolean =
         translationMemoryRepository.updateCorrection(id, correctedSource, correctedTranslation)
+}
+
+internal data class GlossaryEditorContext(val source: String, val target: String, val app: ForegroundApp?)
+
+internal suspend fun readGlossaryEditorContext(
+    preferences: suspend () -> Settings,
+    foreground: suspend (dev.clickn.translate.data.ForegroundAppDetectionMode) -> ForegroundApp?,
+): GlossaryEditorContext {
+    val saved = preferences()
+    val app = try {
+        foreground(saved.foregroundAppDetectionMode)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (unavailable: Exception) {
+        timber.log.Timber.w(unavailable, "Foreground app unavailable while opening glossary")
+        null
+    }
+    return GlossaryEditorContext(saved.sourceLang, saved.targetLang, app)
 }
 
 internal class GlossarySwitchStates(settings: Flow<Settings>, private val scope: CoroutineScope) {

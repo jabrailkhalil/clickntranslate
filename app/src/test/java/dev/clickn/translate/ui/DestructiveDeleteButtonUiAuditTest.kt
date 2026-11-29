@@ -28,7 +28,8 @@ class DestructiveDeleteButtonUiAuditTest {
         listOf(
             Case("red text button", buttonSource, "MaterialTheme.colorScheme.error"),
             Case("lightweight text button", buttonSource, "TextButton(onClick = onClick, enabled = enabled)"),
-            Case("glossary delete confirmation", glossarySource, "DestructiveTextButton(label = confirmLabel, onClick = onConfirm)"),
+            Case("glossary delete confirmation stays disabled during its write", glossarySource,
+                "DestructiveTextButton(label = confirmLabel, onClick = onConfirm, enabled = !busy)"),
             Case("preset delete confirmation", settingsSource, "label = stringResource(R.string.settings_translation_preset_delete)"),
             Case("font and model delete confirmations", settingsSource, "label = stringResource(R.string.settings_model_delete_confirm_yes)"),
             Case("preset list delete stays neutral", settingsSource, "TextButton(onClick = onDelete)"),

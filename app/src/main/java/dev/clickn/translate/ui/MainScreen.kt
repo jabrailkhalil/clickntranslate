@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -111,11 +112,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -134,6 +137,7 @@ import dev.clickn.translate.shizuku.AppPermissionCoordinator
 import dev.clickn.translate.capture.RegionPickerActivity
 import dev.clickn.translate.data.Settings as AppSettings
 import dev.clickn.translate.data.SettingsRepository
+import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.SecureSettingsUnavailableException
 import dev.clickn.translate.data.TranslationPreset
 import dev.clickn.translate.data.TranslationPresetCatalog
@@ -166,6 +170,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
@@ -1303,11 +1309,36 @@ private fun PresetChoiceCard(preset: TranslationPreset, active: Boolean, modifie
             Text(translationPresetDisplayName(preset), style = MaterialTheme.typography.titleSmall,
                 color = if (active) colors.primary else colors.onSurface, fontWeight = FontWeight.SemiBold,
                 maxLines = mainTranslationPresetNameMaxLines(preset.id), overflow = TextOverflow.Ellipsis)
-            for (line in mainPresetDetailLines(translationPresetSummary(preset))) {
-                Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            mainPresetDetailLines(translationPresetSummary(preset)).forEachIndexed { index, line ->
+                if (index == MAIN_PRESET_LANGUAGE_ROW) {
+                    PresetLanguageDirection(preset, line)
+                } else {
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun PresetLanguageDirection(preset: TranslationPreset, label: String) {
+    val context = LocalContext.current
+    val source = Languages.nameOf(context, preset.sourceLang)
+    val target = Languages.nameOf(context, preset.targetLang)
+    val names = source + " → " + target
+    val codes = preset.sourceLang.uppercase(java.util.Locale.ROOT) + " → " + preset.targetLang.uppercase(java.util.Locale.ROOT)
+    val typography = MaterialTheme.typography.bodySmall
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val direction = remember(label, names, codes, width, typography, measurer) {
+            listOf(label, names).firstOrNull { candidate ->
+                measurer.measure(candidate, style = typography, softWrap = false, maxLines = 1).size.width <= width
+            } ?: codes
+        }
+        Text(direction, modifier = Modifier.testTag("preset-direction-" + preset.id).semantics { contentDescription = label },
+            style = typography, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
     }
 }
 
@@ -1330,10 +1361,18 @@ internal fun selectSettledPreset(
 }
 
 internal fun CoroutineScope.launchPresetEdit(context: Context, edit: suspend () -> Unit) = launch {
+    performPresetEdit(edit) { message -> Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+}
+
+internal suspend fun performPresetEdit(edit: suspend () -> Unit, onFailure: (Int) -> Unit) {
     try {
         edit()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: SecureSettingsUnavailableException) {
-        Toast.makeText(context, R.string.settings_secure_storage_unavailable, Toast.LENGTH_LONG).show()
+        onFailure(R.string.settings_secure_storage_unavailable)
+    } catch (_: IOException) {
+        onFailure(R.string.setup_settings_write_failed)
     }
 }
 
@@ -1381,12 +1420,12 @@ internal fun rememberHomePresetPicker(
     fun dismiss() { targetId = null; saving = false; name = "" }
     fun apply(target: TranslationPreset, draft: TranslationPreset? = null) {
         if (!enabled || applying) return
-        dismiss()
         applying = true
         scope.launchPresetEdit(context) {
             try {
                 val done = if (draft != null) viewModel.saveTranslationPresetAndApply(draft, target.id)
                     else viewModel.applyTranslationPreset(target.id)
+                dismiss()
                 if (!done) {
                     issues = viewModel.presetModelIssues(entries)
                     snackbar.showSnackbar(missingModels)
@@ -1490,6 +1529,8 @@ internal fun presetCarouselIsApplied(
 internal fun mainPresetDetailLines(summary: String): List<String> =
     summary.lineSequence().take(MAIN_PRESET_DETAIL_COUNT).toList()
 
+// preset_quick_summary_format has a separate line for OCR, translator, languages and speech.
+private const val MAIN_PRESET_LANGUAGE_ROW = 2
 private const val MAIN_PRESET_DETAIL_COUNT = 4
 private const val PRESET_AUTO_APPLY_SETTLE_DELAY_MS = 600L
 

@@ -18,6 +18,16 @@ import org.junit.After
 class SettingsRepositoryBehaviorTest {
     private val storageOwners = mutableMapOf<File, SettingsStorage>()
 
+    @Test fun importedLanguagePinsReopenInTheSameOrderAndCanBeRemoved() = runBlocking {
+        val root = Files.createTempDirectory("language-pin-compatibility").toFile()
+        val repository = fileBackedRepository(root)
+        repository.update { it.copy(pinnedLanguages = listOf(" DE ", "zh_tw", "de", "en-us")) }
+        val reopened = fileBackedRepository(root)
+        assertEquals(listOf("de", "zh-TW", "en-US"), reopened.get().pinnedLanguages)
+        reopened.update { it.copy(pinnedLanguages = togglePinnedLanguage(it.pinnedLanguages, "zh-tw")) }
+        assertEquals(listOf("de", "en-US"), repository.get().pinnedLanguages)
+    }
+
     @After fun closeStorageOwners() = runBlocking {
         storageOwners.values.forEach { it.closeAndJoin() }
         storageOwners.clear()

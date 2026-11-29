@@ -316,7 +316,7 @@ class CaptureService : Service() {
     }
 
     private var screenshotter: Screenshotter? = null
-    private var captureStopRequested = false
+    @Volatile private var captureStopRequested = false
     private var floatingButtonReady = false
     private var captureProbeJob: Job? = null
     private var projection: MediaProjection? = null
@@ -358,7 +358,7 @@ class CaptureService : Service() {
     private var loopJob: Job? = null
     private val loopStarts = CaptureCountdownOwner()
     private var settledPageExecutionJob: Job? = null
-    private var translationRenderJob: Job? = null
+    @Volatile private var translationRenderJob: Job? = null
     private var ocrWarmupJob: Job? = null
     private var localLlmWarmupJob: Job? = null
     private var previousLoopFingerprint: LoopFrameFingerprint? = null
@@ -487,7 +487,11 @@ class CaptureService : Service() {
     }
 
     private fun requestCaptureStop() {
-        captureStopRequested = true
+        if (!captureStopRequested) {
+            captureStopRequested = true
+            // Android may deliver onDestroy after an outstanding OCR/translation callback.
+            captureGeometry.retire { cancelActiveTranslationBatch("stop_requested") }
+        }
         foregroundStart.cancel()
         stopSelf()
     }
@@ -817,7 +821,7 @@ class CaptureService : Service() {
     }
 
     private fun triggerOnce() {
-        if (MainCaptureUiVisibility.snapshot().visible) return
+        if (captureStopRequested || MainCaptureUiVisibility.snapshot().visible) return
         if (captureLock.isLocked) {
             Timber.i("Skip manual trigger because capture is already running")
             return
@@ -1638,7 +1642,7 @@ class CaptureService : Service() {
         }
     }
 
-    private fun resetLoopCaptureState() {
+    private fun resetLoopCaptureState() = synchronized(captureGeometry) {
         ocrNotices.reset()
         resetLegacyLoopCaptureState()
         settledPageAnchor = null
@@ -1647,7 +1651,7 @@ class CaptureService : Service() {
         settledPagePolicy.reset()
     }
 
-    private fun resetLegacyLoopCaptureState() {
+    private fun resetLegacyLoopCaptureState() = synchronized(captureGeometry) {
         previousLoopFingerprint = null
         previousLoopOcrText = null
         loopFrameStabilityState = LoopFrameStabilityState()
@@ -1664,23 +1668,25 @@ class CaptureService : Service() {
     }
 
     private fun beginTranslationBatch(batchId: Long, geometryGeneration: Long = captureGeometry.snapshot()) {
-        if (!captureGeometry.bindBatch(batchId, geometryGeneration)) return
-        val previousBatchId = translationBatchGate.activate(batchId)
-        translationRenderJob?.cancel()
-        translationRenderJob = null
-        logVerticalDiag(
-            batchId,
-            "translation batch activated previous=${previousBatchId ?: "none"}",
-        )
+        val previous = synchronized(captureGeometry) {
+            if (captureStopRequested) return
+            if (!captureGeometry.bindBatch(batchId, geometryGeneration)) return
+            translationBatchGate.activate(batchId).also {
+                translationRenderJob?.cancel()
+                translationRenderJob = null
+            }
+        }
+        logVerticalDiag(batchId, "translation batch activated previous=${previous ?: "none"}")
     }
 
     private fun cancelActiveTranslationBatch(reason: String) {
-        val previousBatchId = translationBatchGate.invalidate()
-        translationRenderJob?.cancel()
-        translationRenderJob = null
-        previousBatchId?.let {
-            logVerticalDiag(it, "translation batch invalidated reason=$reason")
+        val previous = synchronized(captureGeometry) {
+            translationBatchGate.invalidate().also {
+                translationRenderJob?.cancel()
+                translationRenderJob = null
+            }
         }
+        previous?.let { logVerticalDiag(it, "translation batch invalidated reason=$reason") }
     }
 
     private fun ensureCurrentTranslationBatch(batchId: Long?) {
@@ -1700,25 +1706,30 @@ class CaptureService : Service() {
         batchId: Long?,
         block: suspend CoroutineScope.() -> Unit,
     ) {
-        if (!(translationBatchGate.accepts(batchId) && captureGeometry.acceptsBatch(batchId))) return
-        translationRenderJob?.cancel()
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = kotlinx.coroutines.currentCoroutineContext()[Job]
             try {
                 block()
             } finally {
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
-                    if ((translationBatchGate.accepts(batchId) && captureGeometry.acceptsBatch(batchId))) {
-                        overlay?.dismissLoading()
-                    }
+                    if (translationRenderJob === owner && translationBatchGate.accepts(batchId) &&
+                        captureGeometry.acceptsBatch(batchId)) overlay?.dismissLoading()
                 }
             }
         }
-        translationRenderJob = job
+        val previous = synchronized(captureGeometry) {
+            if (!captureGeometry.acceptsBatch(batchId) || !translationBatchGate.accepts(batchId)) {
+                job.cancel()
+                return
+            }
+            translationRenderJob.also { translationRenderJob = job }
+        }
         job.invokeOnCompletion {
-            if (translationRenderJob === job) {
-                translationRenderJob = null
+            synchronized(captureGeometry) {
+                if (translationRenderJob === job) translationRenderJob = null
             }
         }
+        previous?.cancel()
         job.start()
     }
 
@@ -1727,7 +1738,9 @@ class CaptureService : Service() {
 
     private fun beginLoopTranslation(diagId: Long?): Long? {
         if (diagId == null || !loopMode) return null
-        loopTranslations.start(diagId) { ensureCurrentTranslationBatch(diagId) }
+        synchronized(captureGeometry) {
+            loopTranslations.start(diagId) { ensureCurrentTranslationBatch(diagId) }
+        }
         lastLoopRuntimeLogState = "translation_started"
         logVerticalDiag(diagId, "loop runtime translation started")
         return diagId
@@ -1752,14 +1765,13 @@ class CaptureService : Service() {
         logVerticalDiag(diagId, message)
     }
 
-    private fun createLoopFrameFingerprint(
-        bitmap: Bitmap,
-        settings: Settings,
+    private suspend fun createLoopFrameFingerprint(
+        bitmap: Bitmap, settings: Settings, diagId: Long,
     ): LoopFrameFingerprint? {
         val needsFingerprint = settings.loopSkipSimilarFrames ||
             LoopRuntimePolicy.usesStabilityPolling(settings.loopTriggerMode)
         if (!loopMode || !needsFingerprint) {
-            if (loopMode) resetLoopCaptureState()
+            if (loopMode) inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) { resetLoopCaptureState() }
             return null
         }
         val exclusion = floatingButton?.captureExclusionRect()?.let { screenRect ->
@@ -1775,17 +1787,26 @@ class CaptureService : Service() {
         )
     }
 
-    private suspend fun invalidateSettledPageWork(diagId: Long, reason: String) {
-        settledPageExecutionJob?.cancel(CancellationException("Settled page changed: $reason"))
-        // Completion releases this slot after capture cleanup, including visibility leases.
-        cancelActiveTranslationBatch("settledPage:$reason")
-        loopTranslations.reset()
-        lastLoopRuntimeLogState = "settled_page_invalidated"
-        resetLegacyLoopCaptureState()
-        withContext(Dispatchers.Main.immediate) {
-            overlay?.clear()
-            ttsEngine.stop()
+    private suspend fun invalidateSettledPageWork(
+        diagId: Long, reason: String, generation: Long, page: Long?, observedAnchor: SettledPageFrame?,
+    ) = withContext(Dispatchers.Main.immediate) {
+        // A result from an old observation can reach the UI after a different page was drawn.
+        synchronized(captureGeometry) {
+            if (!loopMode || captureStopRequested || !captureGeometry.isCurrent(generation) ||
+                MainCaptureUiVisibility.snapshot().visible || settledPageAnchor !== observedAnchor ||
+                (page != null && !settledPagePolicy.accepts(page))) return@withContext
+            if (page == null) {
+                settledPageAnchor = null
+                settledPagePolicy.reset()
+            }
+            settledPageExecutionJob?.cancel(CancellationException("Settled page changed: $reason"))
+            cancelActiveTranslationBatch("settledPage:$reason")
+            resetLoopRuntimeState()
+            resetLegacyLoopCaptureState()
+            lastLoopRuntimeLogState = "settled_page_invalidated"
         }
+        overlay?.clear()
+        ttsEngine.stop()
         logVerticalDiag(diagId, "settled page invalidated reason=$reason")
     }
 
@@ -1803,6 +1824,12 @@ class CaptureService : Service() {
             nowMs - lastObservation < SETTLED_SOURCE_OBSERVATION_INTERVAL_MS
         ) return
         val geometryGeneration = captureGeometry.snapshot()
+        val originalAnchor = settledPageAnchor
+        fun sourceStillCurrent() = loopMode && !captureStopRequested && captureGeometry.isCurrent(geometryGeneration) &&
+            !MainCaptureUiVisibility.snapshot().visible && settledPageAnchor === originalAnchor
+        fun pauseIfCurrent() = synchronized(captureGeometry) {
+            if (sourceStillCurrent()) settledPagePolicy.pauseObservation(SystemClock.elapsedRealtime())
+        }
         val diagId = captureSequence.incrementAndGet()
         var full: Bitmap? = null
         try {
@@ -1812,18 +1839,18 @@ class CaptureService : Service() {
             val settledMode = settings.loopTriggerMode == LoopTriggerMode.SETTLED_PAGE
             if (!settledMode && !loopTranslationInFlight && settledPageExecutionJob?.isCompleted != false) return
             val shotter = screenshotter ?: return
-            lastSettledSourceObservationMs = nowMs
+            synchronized(captureGeometry) {
+                if (!sourceStillCurrent()) return
+                lastSettledSourceObservationMs = nowMs
+            }
             full = captureCleanSourceFrame(shotter, diagId, geometryGeneration, settings)
             val captured = full ?: run {
-                // A failed sample proves neither a page turn nor stability.
-                settledPagePolicy.pauseObservation(SystemClock.elapsedRealtime())
+                pauseIfCurrent()
                 return
             }
-            if (!captureGeometry.isCurrent(geometryGeneration)) return
+            if (!sourceStillCurrent()) return
             val workBitmap = cropIfNeeded(captured, settings.captureRegion) ?: run {
-                invalidateSettledPageWork(diagId, "invalid_region")
-                settledPageAnchor = null
-                settledPagePolicy.reset()
+                invalidateSettledPageWork(diagId, "invalid_region", geometryGeneration, null, originalAnchor)
                 return
             }
             val previousWatch = settledTextWatch
@@ -1835,15 +1862,13 @@ class CaptureService : Service() {
             } finally {
                 if (workBitmap !== captured) workBitmap.recycle()
             }
-            if (!captureGeometry.isCurrent(geometryGeneration)) return
+            if (!sourceStillCurrent()) return
             if (!settledMode && previousWatch == null) {
-                // Bootstrap OCR may take seconds. An animated background must not repeatedly
-                // cancel it before any text regions exist. Its result is checked against a
-                // fresh source crop before translation/presentation.
-                settledPagePolicy.pauseObservation(SystemClock.elapsedRealtime())
+                // Bootstrap OCR has no known text areas yet. Wait for its source validation.
+                pauseIfCurrent()
                 return
             }
-            val previousAnchor = settledPageAnchor
+            val previousAnchor = originalAnchor
             val comparable = previousAnchor?.let { SettledPageVisualPolicy.comparable(it, fingerprint) } ?: true
             val similarity = previousAnchor?.takeIf { comparable }?.let { anchor ->
                 SettledPageVisualPolicy.similarity(anchor, fingerprint)
@@ -1852,7 +1877,7 @@ class CaptureService : Service() {
             if (SettledPageVisualPolicy.similarity(fingerprint, fingerprint) == null ||
                 (previousAnchor != null && comparable && similarity == null)
             ) {
-                settledPagePolicy.pauseObservation(SystemClock.elapsedRealtime())
+                pauseIfCurrent()
                 logVerticalDiag(diagId, "settled page observe paused reason=source_unavailable")
                 return
             }
@@ -1862,17 +1887,15 @@ class CaptureService : Service() {
                 sameFrame = similarity?.let { it >= threshold } == true,
                 sameText = textObservation?.let { it.similarity >= threshold },
             )
-            val decision = settledPagePolicy.observe(
-                sameAsAnchor = sameAsAnchor,
-                contextUnchanged = comparable,
-                nowMs = SystemClock.elapsedRealtime(),
-                stableDurationMs = settings.loopTextStableDurationMs,
-            )
-            if (decision.replaceAnchor) {
-                settledPageAnchor = fingerprint
-                // The local watch must advance with the candidate, otherwise a real edit would
-                // forever compare against the previous OCR text and never become stable.
-                if (settledTextWatch === previousWatch) settledTextWatch = textObservation?.current
+            val decision = synchronized(captureGeometry) {
+                if (!sourceStillCurrent()) return
+                settledPagePolicy.observe(sameAsAnchor, comparable, SystemClock.elapsedRealtime(),
+                    settings.loopTextStableDurationMs).also { update ->
+                    if (update.replaceAnchor) {
+                        settledPageAnchor = fingerprint
+                        if (settledTextWatch === previousWatch) settledTextWatch = textObservation?.current
+                    }
+                }
             }
             val firstAnchor = previousAnchor == null
             logVerticalDiag(
@@ -1887,6 +1910,7 @@ class CaptureService : Service() {
                 invalidateSettledPageWork(
                     diagId,
                     if (firstAnchor) "initial_anchor" else "page_changed",
+                    geometryGeneration, decision.revision, fingerprint,
                 )
             }
             if (!settledMode || !decision.ready) return
@@ -1917,24 +1941,21 @@ class CaptureService : Service() {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            settledPagePolicy.pauseObservation(SystemClock.elapsedRealtime())
+            pauseIfCurrent()
             logVerticalDiag(error, diagId, "settled page observation failed; next bounded sample will retry")
         } finally {
             full?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 
-    private fun rememberLoopTextSource(bitmap: Bitmap, blocks: List<TextBlock>, settings: Settings) {
+    private suspend fun rememberLoopTextSource(bitmap: Bitmap, blocks: List<TextBlock>, settings: Settings, diagId: Long) {
         if (!loopMode) return
-        // Ignore numeric clocks/counters and retain samples only, never the source image.
-        settledTextWatch = SettledTextWatch.create(
-            bitmap,
-            settings.sourceObservationSettings().hashCode(),
+        val source = SettledTextWatch.create(bitmap, settings.sourceObservationSettings().hashCode(),
             blocks.filter { it.text.any(Char::isLetter) }.map {
                 val box = it.boundingBox
                 LoopTextRect(box.left, box.top, box.right, box.bottom)
-            },
-        )
+            })
+        inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) { settledTextWatch = source }
     }
 
     /** Validate slow interval/text bootstraps against their OCR regions, not animated backgrounds. */
@@ -1971,15 +1992,14 @@ class CaptureService : Service() {
             fresh?.let { if (!it.isRecycled) it.recycle() }
         }
         ensureCurrentTranslationBatch(diagId)
-        if (valid) {
-            rememberLoopTextSource(original, blocks, settings)
-            return true
+        if (valid) return true
+        withContext(Dispatchers.Main.immediate) {
+            inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+                resetLegacyLoopCaptureState()
+                cancelActiveTranslationBatch("source_changed_after_ocr")
+            }
+            overlay?.clear()
         }
-        // The source changed while OCR was running, or validation was intentionally unavailable.
-        // Do not commit this captured page or leave its processed hash suppressing the next try.
-        resetLegacyLoopCaptureState()
-        cancelActiveTranslationBatch("source_changed_after_ocr")
-        withContext(Dispatchers.Main.immediate) { overlay?.clear() }
         logVerticalDiag(diagId, "text result discarded: fresh source validation unavailable or changed")
         return false
     }
@@ -2026,26 +2046,23 @@ class CaptureService : Service() {
     private suspend fun consumePendingRegion(
         image: Bitmap, settings: Settings, diagId: Long, generation: Long, enabled: Boolean,
     ): Boolean {
-        if (!enabled) {
-            pendingLoopRoiResult = null
-            loopRoiTextFallbackActive = false
-            return false
-        }
-        if (loopRoiTextFallbackActive) {
-            pendingLoopRoiResult = null
-            return false
-        }
-        val pending = pendingLoopRoiResult ?: return false
+        val pending = inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+            if (!enabled || loopRoiTextFallbackActive) {
+                pendingLoopRoiResult = null
+                if (!enabled) loopRoiTextFallbackActive = false
+            }
+            pendingLoopRoiResult
+        } ?: return false
         val sample = LoopRoiVisualFingerprintFactory.create(image, pending.roi, settings.sourceObservationSettings().hashCode())
         val observation = sample?.let {
             LoopRoiStabilityPolicy.observe(pending.stabilityState, it, settings.loopFrameSimilarityThreshold,
                 settings.loopTextStableDurationMs, SystemClock.elapsedRealtime())
         }
-        if (observation?.decision == LoopRoiStabilityDecision.WAIT) {
-            pendingLoopRoiResult = pending.copy(stabilityState = observation.state)
-            return true
+        val waiting = observation?.decision == LoopRoiStabilityDecision.WAIT
+        inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+            pendingLoopRoiResult = if (waiting) pending.copy(stabilityState = requireNotNull(observation).state) else null
         }
-        pendingLoopRoiResult = null
+        if (waiting) return true
         val started = SystemClock.elapsedRealtime()
         val cached = observation?.decision == LoopRoiStabilityDecision.TRANSLATE_CACHED
         val blocks = when (observation?.decision) {
@@ -2061,12 +2078,14 @@ class CaptureService : Service() {
             else -> emptyList()
         }
         if (blocks.isEmpty() || (!cached && findOcrResultQualityIssue(blocks) != null)) {
-            loopRoiTextFallbackActive = LoopRoiFallbackPolicy.transition(false, LoopRoiFallbackEvent.ENTER)
+            inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+                loopRoiTextFallbackActive = LoopRoiFallbackPolicy.transition(false, LoopRoiFallbackEvent.ENTER)
+            }
             return false
         }
         if (!cached && !validateLoopTextSource(image, blocks, settings, diagId, generation)) return true
-        rememberLoopTextSource(image, blocks, settings)
-        val fingerprint = createLoopFrameFingerprint(image, settings)
+        rememberLoopTextSource(image, blocks, settings, diagId)
+        val fingerprint = createLoopFrameFingerprint(image, settings, diagId)
         val duration = if (cached) pending.initialOcrElapsedMs else SystemClock.elapsedRealtime() - started
         try {
             deliverStableLoopBlocks(diagId, image, blocks, pending, settings, fingerprint, duration)
@@ -2293,7 +2312,7 @@ class CaptureService : Service() {
         settledPageAttempt: SettledPagePolicy.AttemptTicket? = null,
         preparedGeometryGeneration: Long? = null,
     ) {
-        if (MainCaptureUiVisibility.snapshot().visible) {
+        if (captureStopRequested || MainCaptureUiVisibility.snapshot().visible) {
             preparedFullScreen?.let { if (!it.isRecycled) it.recycle() }
             return
         }
@@ -2510,23 +2529,20 @@ class CaptureService : Service() {
 
             if (loopMode && settledPageRevision == null) {
                 val contextId = settings.sourceObservationSettings().hashCode()
-                val textObservation = settledTextWatch?.observe(workBitmap, contextId)
+                val previousWatch = settledTextWatch
+                val observation = previousWatch?.observe(workBitmap, contextId)
+                val anchor = LoopFrameFingerprintFactory.createObservation(workBitmap, contextId, emptyList())
                 val threshold = LoopFrameChangePolicy.normalizeThreshold(settings.loopFrameSimilarityThreshold)
-                if (textObservation != null && textObservation.similarity < threshold) {
-                    // A proven source-pixel edit is not OCR spelling jitter. Forget the old
-                    // processed-text anchor so a short edit of a long paragraph can translate.
-                    resetLegacyLoopCaptureState()
-                    settledTextWatch = textObservation.current
-                    logVerticalDiag(diagId, "automatic source text changed; processed anchors reset")
+                val edited = inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+                    val changed = observation != null && previousWatch === settledTextWatch &&
+                        observation.similarity < threshold
+                    if (changed) resetLegacyLoopCaptureState()
+                    if (observation != null && previousWatch === settledTextWatch) settledTextWatch = observation.current
+                    settledPageAnchor = anchor
+                    settledPagePolicy.observe(false, false, SystemClock.elapsedRealtime(), settings.loopTextStableDurationMs)
+                    changed
                 }
-                settledPageAnchor = LoopFrameFingerprintFactory.createObservation(workBitmap, contextId, emptyList())
-                settledPagePolicy.observe(
-                    sameAsAnchor = false,
-                    contextUnchanged = false,
-                    nowMs = SystemClock.elapsedRealtime(),
-                    stableDurationMs = settings.loopTextStableDurationMs,
-                )
-                if (textObservation != null) settledTextWatch = textObservation.current
+                if (edited) logVerticalDiag(diagId, "automatic source text changed; processed anchors reset")
             }
             val smartLoopEnabled = loopMode &&
                 settings.loopTriggerMode == LoopTriggerMode.WAIT_FOR_TEXT_COMPLETE
@@ -2538,54 +2554,21 @@ class CaptureService : Service() {
                 )
             val pendingHandled = consumePendingRegion(workBitmap, settings, diagId, geometryGeneration, roiOptimizationEnabled)
             if (pendingHandled) return
-            val forceTextStabilityFallback = loopRoiTextFallbackActive
-            val currentLoopFingerprint = createLoopFrameFingerprint(workBitmap, settings)
-            val stabilityResult = if (forceTextStabilityFallback) {
-                null
-            } else currentLoopFingerprint?.let { current ->
-                LoopFrameStabilityPolicy.beforeOcr(
-                    state = loopFrameStabilityState,
-                    current = current,
-                    enabled = smartLoopEnabled,
-                    allowTextStabilityProbe = allowsFrequentTextStabilityProbe(
-                        settings.ocrEngine,
-                        isEndToEnd,
-                    ),
-                    skipAlreadyProcessed = settings.loopSkipSimilarFrames,
-                    stableDurationMs = settings.loopTextStableDurationMs,
-                    nowElapsedMs = SystemClock.elapsedRealtime(),
-                )
+            val currentLoopFingerprint = createLoopFrameFingerprint(workBitmap, settings, diagId)
+            val frame = inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+                decideCaptureFrame(currentLoopFingerprint, previousLoopFingerprint, loopFrameStabilityState, settings,
+                    smartLoopEnabled, allowsFrequentTextStabilityProbe(settings.ocrEngine, isEndToEnd),
+                    loopRoiTextFallbackActive, SystemClock.elapsedRealtime()).also { loopFrameStabilityState = it.state }
             }
-            stabilityResult?.let { loopFrameStabilityState = it.state }
-            val stabilityTrigger = when {
-                forceTextStabilityFallback -> LoopFrameStabilityDecision.PROBE_TEXT_STABILITY
-                stabilityResult != null -> stabilityResult.decision
-                else -> LoopFrameStabilityDecision.PROCESS
-            }
-            if (stabilityTrigger == LoopFrameStabilityDecision.WAIT_FOR_STABLE_FRAME ||
-                stabilityTrigger == LoopFrameStabilityDecision.SKIP_ALREADY_PROCESSED
-            ) {
-                logVerticalDiag(
-                    diagId,
-                    "skip loop frame stability=${stabilityTrigger.name} " +
-                        "waitMs=${settings.loopTextStableDurationMs}"
-                )
-                workBitmap.recycle()
+            val stabilityTrigger = frame.stability
+            if (frame.waiting) {
+                logVerticalDiag(diagId, "skip loop frame stability=${stabilityTrigger.name} waitMs=${settings.loopTextStableDurationMs}")
                 return
             }
-
-            val loopPreOcrResult = currentLoopFingerprint?.let { current ->
-                LoopFrameChangePolicy.beforeOcr(
-                    previous = previousLoopFingerprint,
-                    current = current,
-                    enabled = settings.loopSkipSimilarFrames,
-                    similarityThreshold = settings.loopFrameSimilarityThreshold,
-                )
-            } ?: LoopFramePreOcrResult(LoopFramePreOcrDecision.PROCESS)
+            val loopPreOcrResult = frame.change
             if (loopPreOcrResult.decision == LoopFramePreOcrDecision.SKIP_EXACT_FRAME) {
                 logVerticalDiag(diagId, "skip loop frame reason=exact_hash similarity=1.000")
                 Timber.i("Skip loop frame: exact hash match")
-                workBitmap.recycle()
                 return
             }
             loopPreOcrResult.similarity?.let { similarity ->
@@ -2641,11 +2624,13 @@ class CaptureService : Service() {
             if (unreadable != null) {
                 when (unreadable) {
                     CaptureOcrIssue.EMPTY -> {
-                        val after = LoopFrameStabilityPolicy.afterOcr(loopFrameStabilityState, currentLoopFingerprint,
-                            stabilityTrigger, normalizedLoopOcrText, smartLoopEnabled, settings.loopSkipSimilarFrames,
-                            settings.loopTextStableDurationMs, SystemClock.elapsedRealtime())
-                        loopFrameStabilityState = after.state
-                        commitLoopFrame(currentLoopFingerprint, normalizedLoopOcrText)
+                        inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+                            val after = LoopFrameStabilityPolicy.afterOcr(loopFrameStabilityState, currentLoopFingerprint,
+                                stabilityTrigger, normalizedLoopOcrText, smartLoopEnabled, settings.loopSkipSimilarFrames,
+                                settings.loopTextStableDurationMs, SystemClock.elapsedRealtime())
+                            loopFrameStabilityState = after.state
+                            commitLoopFrame(currentLoopFingerprint, normalizedLoopOcrText)
+                        }
                         logVerticalDiag(diagId, "stop: no OCR blocks")
                         logRepository.info(LogRepository.Category.OCR, getString(R.string.log_msg_ocr_no_result_format,
                             effectiveEngine.name), elapsedMs = ocrElapsedMs)
@@ -2668,18 +2653,17 @@ class CaptureService : Service() {
             ocrNotices.reset()
             if (loopMode) {
                 ensureCurrentSettledPage(settledPageRevision)
-                rememberLoopTextSource(workBitmap, blocks, settings)
+                rememberLoopTextSource(workBitmap, blocks, settings, diagId)
                 logVerticalDiag(diagId, "settled text watch regions=${settledTextWatch?.regionCount ?: 0}")
             }
-            if (roiOptimizationEnabled && !forceTextStabilityFallback && pendingLoopRoiResult == null &&
+            if (roiOptimizationEnabled && !frame.fullPageFallback && pendingLoopRoiResult == null &&
                 stabilityTrigger == LoopFrameStabilityDecision.PROBE_TEXT_STABILITY) {
                 val pending = seedCaptureRegion(workBitmap, settings, blocks, recognizedReadingOrientation, renderOrientation,
                     effectiveEngine, ocrElapsedMs)
-                if (pending != null) {
-                    pendingLoopRoiResult = pending
-                    return
+                inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
+                    if (pending == null) loopRoiTextFallbackActive = true else pendingLoopRoiResult = pending
                 }
-                loopRoiTextFallbackActive = true
+                if (pending != null) return
             }
             if (!acceptCaptureText(normalizedLoopOcrText, currentLoopFingerprint, stabilityTrigger,
                     loopPreOcrResult.decision, settings, diagId)) return
@@ -2787,10 +2771,10 @@ class CaptureService : Service() {
     }
 
     /** A still-changing observation must never become the frame that suppresses the next recognition. */
-    private fun acceptCaptureText(
+    private suspend fun acceptCaptureText(
         text: String, fingerprint: LoopFrameFingerprint?, trigger: LoopFrameStabilityDecision,
         before: LoopFramePreOcrDecision, settings: Settings, diagId: Long,
-    ): Boolean {
+    ): Boolean = inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) {
         val tracking = loopMode && settings.loopTriggerMode == LoopTriggerMode.WAIT_FOR_TEXT_COMPLETE
         val after = LoopFrameStabilityPolicy.afterOcr(loopFrameStabilityState, fingerprint, trigger, text,
             tracking, settings.loopSkipSimilarFrames, settings.loopTextStableDurationMs, SystemClock.elapsedRealtime())
@@ -2801,7 +2785,7 @@ class CaptureService : Service() {
         val duplicate = LoopFrameChangePolicy.shouldSkipTranslation(before, previousLoopOcrText, text)
         val publish = commitStableCapture(after.decision, duplicate) { commitLoopFrame(fingerprint, text) }
         if (!publish) logVerticalDiag(diagId, "frame deferred decision=${after.decision} duplicate=$duplicate")
-        return publish
+        publish
     }
 
     private suspend fun translateCapturedImage(
@@ -2837,13 +2821,16 @@ class CaptureService : Service() {
         val blocks = pairs.map { it.first }
         if (!validateLoopTextSource(image, blocks, settings, diagId, geometry)) return
         val normalized = LoopFrameChangePolicy.normalizeOcrText(blocks.map { it.text })
-        if (!acceptCaptureText(normalized, fingerprint, trigger, before, settings, diagId)) return
+        if (!acceptCaptureText(normalized, fingerprint, trigger, before, settings, diagId)) {
+            if (settings.loopTriggerMode != LoopTriggerMode.SETTLED_PAGE) rememberLoopTextSource(image, blocks, settings, diagId)
+            return
+        }
         if (pairs.isEmpty()) {
             logRepository.info(LogRepository.Category.OCR, getString(R.string.log_msg_ocr_no_result_format, engineName),
                 elapsedMs = SystemClock.elapsedRealtime() - started)
             return
         }
-        rememberLoopTextSource(image, blocks, settings)
+        rememberLoopTextSource(image, blocks, settings, diagId)
         val styles = analyzeAdaptiveOverlayStyles(image, blocks, settings, diagId)
         image.recycle()
         current()
@@ -4086,6 +4073,37 @@ internal suspend fun runCaptureRows(size: Int, maxConcurrent: Int = 8, translate
         }
     }.awaitAll()
     Unit
+}
+
+internal data class CaptureFrameDecision(
+    val state: LoopFrameStabilityState, val stability: LoopFrameStabilityDecision,
+    val change: LoopFramePreOcrResult, val fullPageFallback: Boolean,
+) {
+    val waiting: Boolean get() = stability == LoopFrameStabilityDecision.WAIT_FOR_STABLE_FRAME ||
+        stability == LoopFrameStabilityDecision.SKIP_ALREADY_PROCESSED
+}
+
+internal fun decideCaptureFrame(current: LoopFrameFingerprint?, previous: LoopFrameFingerprint?,
+    state: LoopFrameStabilityState, settings: Settings, smart: Boolean, canProbeText: Boolean, fallback: Boolean,
+    now: Long): CaptureFrameDecision {
+    val stable = if (current == null || fallback) null else LoopFrameStabilityPolicy.beforeOcr(state, current,
+        smart, canProbeText, settings.loopSkipSimilarFrames, settings.loopTextStableDurationMs, now)
+    val trigger = if (fallback) LoopFrameStabilityDecision.PROBE_TEXT_STABILITY else stable?.decision ?: LoopFrameStabilityDecision.PROCESS
+    val ready = trigger == LoopFrameStabilityDecision.PROCESS || trigger == LoopFrameStabilityDecision.PROBE_TEXT_STABILITY
+    val change = if (current != null && ready) LoopFrameChangePolicy.beforeOcr(previous, current, settings.loopSkipSimilarFrames,
+        settings.loopFrameSimilarityThreshold) else LoopFramePreOcrResult(LoopFramePreOcrDecision.PROCESS)
+    return CaptureFrameDecision(stable?.state ?: state, trigger, change, fallback)
+}
+
+/** Only inexpensive frame bookkeeping runs here; pixel analysis and all I/O are performed before entry. */
+internal suspend inline fun <T> inCurrentCaptureFrame(geometry: CaptureGeometryBarrier, batches: TranslationBatchGate,
+    id: Long, action: () -> T): T {
+    val context = kotlinx.coroutines.currentCoroutineContext()
+    return synchronized(geometry) {
+        context.ensureActive()
+        if (!geometry.acceptsBatch(id) || !batches.accepts(id)) throw CancellationException("Capture frame expired")
+        action()
+    }
 }
 
 internal inline fun commitStableCapture(decision: LoopFramePostOcrDecision, duplicate: Boolean, commit: () -> Unit): Boolean {

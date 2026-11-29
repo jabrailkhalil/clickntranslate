@@ -66,7 +66,7 @@ class FloatingButtonOpacityTest {
         val immediate = ui.substringAfter("fun autoSaveFloatingButtonSettings()").substringBefore("scope.launch")
         assertTrue(immediate.contains("viewModel.saveFloatingButtonSettings("))
         assertTrue(immediate.contains("alpha = floatingAlpha,"))
-        assertTrue(ui.contains("SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_search_item_floating_alpha"))
+        assertEquals("floating", dev.clickn.translate.ui.settingsSearchRoute(dev.clickn.translate.R.string.settings_search_item_floating_alpha)?.sectionKey)
         assertTrue("floatingButtonAlpha" in SettingsFieldPolicy.portableFieldNames)
     }
 }

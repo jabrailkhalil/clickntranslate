@@ -194,7 +194,13 @@ class ProviderEditorRotationIntegrationTest {
             compose.waitUntil(10_000) { keyboardVisible() }
             Espresso.pressBack()
             compose.waitUntil(10_000) { !keyboardVisible() }
-            serverField().assertTextContains(syntheticServer)
+            // The IME changes the LazyColumn viewport. Verify that Back kept the actual
+            // editor, then reach its field through the same scrollable form a user sees.
+            val openForm = compose.onNodeWithTag("provider-form")
+            openForm.assertIsDisplayed().performScrollToNode(hasSetTextAction())
+            assertEquals(syntheticServer, serverField().assertIsDisplayed().fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText].text)
+            assertEquals(original.lingvaBaseUrl, runBlocking { app.settingsRepository.get().lingvaBaseUrl })
             Espresso.pressBack()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
 

@@ -559,14 +559,9 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 切换语言星标。已收藏则移除；未收藏则追加到末尾。立即落盘，绕过 SettingsScreen
-     * 的 dirty 检测——星标是用户的小操作，不应该等"保存"按钮。
-     */
     suspend fun togglePinLanguage(code: String) {
-        repo.update { current ->
-            val pins = current.pinnedLanguages
-            current.copy(pinnedLanguages = if (code in pins) pins.filterNot { it == code } else pins + code)
+        repo.update { settings ->
+            settings.copy(pinnedLanguages = dev.clickn.translate.data.togglePinnedLanguage(settings.pinnedLanguages, code))
         }
     }
 

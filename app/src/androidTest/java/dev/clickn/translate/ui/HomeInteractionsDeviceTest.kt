@@ -1,11 +1,30 @@
 package dev.clickn.translate.ui
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.Lifecycle
+import dev.clickn.translate.di.AppModule
+import dev.clickn.translate.gallery.GalleryItemStatus
+import dev.clickn.translate.gallery.GalleryTaskStatus
+import dev.clickn.translate.gallery.GalleryTranslationItemEntity
+import dev.clickn.translate.gallery.GalleryTranslationTaskEntity
+import dev.clickn.translate.onboarding.OnboardingPrefs
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
+import dev.clickn.translate.data.Languages
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.Density
@@ -53,7 +72,8 @@ class HomeInteractionsDeviceTest {
     }
 
     @Test fun carouselAcceptsAnAccessibleJumpAndIgnoresExternalSelectionChanges() {
-        val models = listOf(TranslationPreset("first", "Alpha"), TranslationPreset("second", "Beta"), TranslationPreset("third", "Gamma"))
+        val models = listOf(TranslationPreset("first", "Alpha"), TranslationPreset("second", "Beta", sourceLang = "zh-TW", targetLang = "zh-CN"),
+            TranslationPreset("third", "Gamma", sourceLang = Languages.AUTO.code, targetLang = "en"))
         val active = mutableStateOf("first")
         val applied = mutableListOf<String>()
         var blocked = 0
@@ -63,8 +83,12 @@ class HomeInteractionsDeviceTest {
                     val density = LocalDensity.current.density
                     CompositionLocalProvider(LocalDensity provides Density(density, 1.7f), LocalLayoutDirection provides LayoutDirection.Ltr) {
                         ClickTranslateTheme {
-                            PresetCarousel(models, active.value, mapOf("first" to emptyList(), "third" to emptyList()),
-                                onPresetSelected = { applied += it.id; active.value = it.id }, onPresetBlocked = { blocked++ })
+                            Surface(Modifier.fillMaxSize()) {
+                                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                                    PresetCarousel(models, active.value, mapOf("first" to emptyList(), "third" to emptyList()),
+                                        onPresetSelected = { applied += it.id; active.value = it.id }, onPresetBlocked = { blocked++ })
+                                }
+                            }
                         }
                     }
                 }
@@ -72,6 +96,31 @@ class HomeInteractionsDeviceTest {
             compose.onNodeWithTag("preset-first").assertIsSelected()
             compose.runOnIdle { active.value = "third" }
             compose.onNodeWithTag("preset-third").assertIsDisplayed().assertIsSelected()
+            var statusBarHeight = 0
+            scenario.onActivity { activity ->
+                val insets = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                statusBarHeight = requireNotNull(insets).getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top
+            }
+            val centered = compose.onNodeWithTag("preset-third").fetchSemanticsNode()
+            assertTrue("Preset sits behind the status bar: " + centered.boundsInWindow, centered.boundsInWindow.top >= statusBarHeight)
+            fun checkDirection(preset: TranslationPreset, requireFullNames: Boolean) {
+                val labels = AppLocalePrefs.wrap(InstrumentationRegistry.getInstrumentation().targetContext)
+                val names = Languages.nameOf(labels, preset.sourceLang) + " → " + Languages.nameOf(labels, preset.targetLang)
+                val codes = preset.sourceLang.uppercase(java.util.Locale.ROOT) + " → " + preset.targetLang.uppercase(java.util.Locale.ROOT)
+                val node = compose.onNodeWithTag("preset-direction-" + preset.id, useUnmergedTree = true).assertIsDisplayed()
+                val description = node.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+                assertTrue(description, description.contains(names))
+                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { read ->
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(read(layouts))
+                    val layout = layouts.single()
+                    val visible = layout.layoutInput.text.text
+                    assertTrue(visible, visible.contains(names) || (!requireFullNames && visible == codes))
+                    assertFalse("Language pair overflowed: " + visible, layout.hasVisualOverflow)
+                    assertEquals(visible, visible.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+                }
+            }
+            checkDirection(models[2], requireFullNames = true)
             saveFixture("preset-170")
             compose.runOnIdle { assertTrue(applied.isEmpty()); assertEquals(0, blocked) }
             val anchor = presetCarouselInitialPage(3, 0)
@@ -87,6 +136,7 @@ class HomeInteractionsDeviceTest {
             val nodes = compose.onRoot(useUnmergedTree = true).printToString()
             compose.runOnIdle { assertEquals("Expected the unavailable next page; applied=" + applied + ", tree=" + nodes, 1, blocked) }
             compose.runOnIdle { assertEquals(listOf("first"), applied); assertEquals("first", active.value) }
+            checkDirection(models[1], requireFullNames = false)
         }
     }
 
@@ -254,6 +304,88 @@ class HomeInteractionsDeviceTest {
                     }
                 } finally { database.close() }
             }
+        }
+    }
+    @Test fun savedGalleryResultAndItsFilterSurviveBackgroundLocaleAndRotation() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val previousLocale = AppLocalePrefs.read(app)
+        val onboarding = app.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE)
+        val previousSetup = onboarding.all["completed_v4"] as? Boolean
+        val database = AppModule.provideGalleryTranslationDatabase(app)
+        val dao = database.galleryTranslationDao()
+        val id = UUID.randomUUID().toString()
+        val marker = "OCR-" + id.take(8)
+        val source = "Original " + id.take(8)
+        val translation = "Traduction " + id.take(8)
+        val now = System.currentTimeMillis()
+        val image = java.io.File.createTempFile("gallery-lifecycle-", ".png", app.cacheDir)
+        try {
+            val picture = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            try {
+                picture.eraseColor(android.graphics.Color.WHITE)
+                image.outputStream().use { assertTrue(picture.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally { picture.recycle() }
+            val task = GalleryTranslationTaskEntity(id = id, createdAtMs = now, status = GalleryTaskStatus.SUCCEEDED,
+                sourceLang = "en", targetLang = "fr", ocrEngine = marker, translatorEngine = "ML_KIT",
+                presetName = "", settingsSnapshotJson = "{}", totalCount = 1, completedCount = 1, successCount = 1)
+            val item = GalleryTranslationItemEntity(id = "page-" + id, taskId = id, position = 0, sourceUri = Uri.fromFile(image).toString(),
+                localPath = image.path, displayName = "picture.png", status = GalleryItemStatus.SUCCEEDED,
+                sourceText = source, translatedText = translation, originalWidth = 16, originalHeight = 16, updatedAtMs = now)
+            runBlocking { dao.insertTaskWithItems(task, listOf(item)) }
+            OnboardingPrefs.markCompleted(app)
+            fun resource(res: Int) = AppLocalePrefs.wrap(app).getString(res)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntil(15_000) {
+                compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+            }
+            fun action(res: Int) = hasText(resource(res)) and hasClickAction()
+            fun verticalList() = compose.onNode(hasScrollToIndexAction() and
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            fun filter() = hasText(AppLocalePrefs.wrap(app).getString(R.string.gallery_task_success_count, 1)) and
+                SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)
+            fun verifyResult() {
+                waitFor(hasText(resource(R.string.gallery_task_detail_title)))
+                waitFor(hasScrollToIndexAction())
+                verticalList().performScrollToNode(filter())
+                compose.onNode(filter()).assertIsSelected()
+                verticalList().performScrollToNode(hasText(translation))
+                compose.onNodeWithText(source).assertExists()
+                compose.onNodeWithText(translation).assertIsDisplayed()
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(action(R.string.mobile_nav_history))
+                compose.onNode(action(R.string.mobile_nav_history)).performClick()
+                verticalList().performScrollToNode(action(R.string.mobile_image_history))
+                compose.onNode(action(R.string.mobile_image_history)).performClick()
+                waitFor(hasText(resource(R.string.gallery_tasks_title)))
+                val row = hasText(marker, substring = true) and hasClickAction()
+                waitFor(row)
+                compose.onNode(row).performClick()
+                waitFor(hasText(resource(R.string.gallery_task_detail_title)))
+                waitFor(hasScrollToIndexAction())
+                verticalList().performScrollToNode(filter())
+                compose.onNode(filter()).performClick()
+                verifyResult()
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                verifyResult()
+                val nextLanguage = if (AppLocalePrefs.wrap(app).resources.configuration.locales[0].language == "ru") "en" else "ru"
+                scenario.onActivity { AppLocalePrefs.write(it, nextLanguage) }
+                verifyResult()
+                val orientation = app.resources.configuration.orientation
+                val landscape = orientation != Configuration.ORIENTATION_LANDSCAPE
+                scenario.onActivity { activity ->
+                    activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+                val targetOrientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                compose.waitUntil(15_000) { app.resources.configuration.orientation == targetOrientation }
+                verifyResult()
+                saveFixture("gallery-result-rotated")
+            }
+        } finally {
+            AppLocalePrefs.write(app, previousLocale)
+            if (previousSetup == null) onboarding.edit().remove("completed_v4").commit()
+            else onboarding.edit().putBoolean("completed_v4", previousSetup).commit()
+            try { runBlocking { dao.deleteTask(id) } } finally { database.close(); image.delete() }
         }
     }
 }

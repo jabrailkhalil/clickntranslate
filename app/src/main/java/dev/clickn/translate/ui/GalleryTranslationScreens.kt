@@ -127,7 +127,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.lifecycle.viewModelScope
@@ -167,6 +171,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.floor
 
@@ -508,7 +513,8 @@ fun GalleryTranslationTasksScreen(
     onOpenTask: (String) -> Unit,
     viewModel: GalleryTranslationViewModel = hiltViewModel(),
 ) {
-    val tasks by viewModel.tasks.collectAsState(initial = emptyList())
+    val history by viewModel.tasks.collectAsStateWithLifecycle<List<GalleryTranslationTaskEntity>?>(initialValue = null)
+    val tasks = history
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK)) {
         if (it.isNotEmpty()) onImagesSelected(it.map(Uri::toString))
     }
@@ -522,7 +528,9 @@ fun GalleryTranslationTasksScreen(
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             GalleryExportRecoverySection(viewModel, modifier = Modifier.padding(horizontal = 16.dp))
-            if (tasks.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            if (tasks == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            } else if (tasks.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.gallery_tasks_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -557,8 +565,24 @@ internal class GalleryExportSession(private val scope: CoroutineScope) {
         }
         return true
     }
+    suspend fun present(value: Report, show: suspend () -> Unit) {
+        if (report !== value) return
+        show()
+        consume(value)
+    }
+
     fun consume(value: Report) { if (report === value) report = null }
 }
+
+internal data class GalleryTaskContents(
+    val task: GalleryTranslationTaskEntity?,
+    val items: List<GalleryTranslationItemEntity>,
+)
+
+internal fun galleryTaskContents(
+    tasks: Flow<GalleryTranslationTaskEntity?>,
+    items: Flow<List<GalleryTranslationItemEntity>>,
+): Flow<GalleryTaskContents> = combine(tasks, items, ::GalleryTaskContents)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -568,10 +592,12 @@ fun GalleryTranslationTaskDetailScreen(
     onDeleted: () -> Unit,
     viewModel: GalleryTranslationViewModel = hiltViewModel(),
 ) {
-    val taskFlow = remember(taskId, viewModel) { viewModel.observeTask(taskId) }
-    val itemFlow = remember(taskId, viewModel) { viewModel.observeItems(taskId) }
-    val task by taskFlow.collectAsState(initial = null)
-    val items by itemFlow.collectAsState(initial = emptyList())
+    val contentsFlow = remember(taskId, viewModel) {
+        galleryTaskContents(viewModel.observeTask(taskId), viewModel.observeItems(taskId))
+    }
+    val contents by contentsFlow.collectAsStateWithLifecycle<GalleryTaskContents?>(initialValue = null)
+    val task = contents?.task
+    val items = contents?.items.orEmpty()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -588,7 +614,8 @@ fun GalleryTranslationTaskDetailScreen(
         if (uri != null) exports.start(taskId, task?.successCount ?: 0) { progress -> viewModel.exportTask(taskId, uri, progress) }
     }
     val report = exports.report
-    LaunchedEffect(report, taskId) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(report, taskId, lifecycle) {
         if (report == null || report.task != taskId) return@LaunchedEffect
         val stats = report.result
         val message = when {
@@ -597,8 +624,9 @@ fun GalleryTranslationTaskDetailScreen(
             stats.failed > 0 -> context.getString(R.string.gallery_export_partial, stats.exported, stats.failed)
             else -> context.getString(R.string.gallery_export_success, stats.exported)
         }
-        snackbarHostState.showSnackbar(message)
-        exports.consume(report)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            exports.present(report) { snackbarHostState.showSnackbar(message) }
+        }
     }
     BackHandler(onBack = onBack)
     previewItemId?.let { selectedId ->
@@ -655,7 +683,7 @@ fun GalleryTranslationTaskDetailScreen(
             } })
     }) { padding ->
         if (currentTask == null) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.gallery_task_missing))
+            if (contents == null) CircularProgressIndicator() else Text(stringResource(R.string.gallery_task_missing))
         } else LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("export-recovery") {

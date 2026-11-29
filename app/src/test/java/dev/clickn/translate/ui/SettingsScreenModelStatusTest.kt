@@ -164,10 +164,7 @@ class SettingsScreenModelStatusTest {
         )
         assertTrue(
             "settings search routes translation mode to Translation",
-            source.contains(
-                "SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, " +
-                    "R.string.settings_translation_mode"
-            ),
+            settingsSearchRoute(dev.clickn.translate.R.string.settings_translation_mode)?.sectionKey == "translate",
         )
     }
 

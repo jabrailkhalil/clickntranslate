@@ -28,6 +28,30 @@ const val MAX_TTS_PLAYBACK_GAIN_DB = 24
 internal fun normalizedFloatingButtonAlpha(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0.1f, 1f) else 1f
 
+private fun canonicalPinnedLanguage(raw: String): String {
+    val tag = raw.trim().replace('_', '-')
+    if (tag.isEmpty()) return ""
+    val language = Languages.byCode(tag)
+    if (language != Languages.AUTO || tag.equals(Languages.AUTO.code, ignoreCase = true)) return language.code
+    // OCR providers can expose language variants outside the translation menu.
+    val regional = java.util.Locale.forLanguageTag(tag).toLanguageTag()
+    return if (regional.equals(tag, ignoreCase = true)) regional else tag
+}
+
+internal fun normalizedPinnedLanguages(stored: List<String>): List<String> = stored.asSequence()
+    .map(::canonicalPinnedLanguage)
+    .filter(String::isNotEmpty)
+    .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+    .toList()
+
+internal fun togglePinnedLanguage(stored: List<String>, selected: String): List<String> {
+    val tag = canonicalPinnedLanguage(selected)
+    val current = normalizedPinnedLanguages(stored)
+    if (tag.isEmpty()) return current
+    val index = current.indexOfFirst { it.equals(tag, ignoreCase = true) }
+    return if (index < 0) current + tag else current.filterIndexed { position, _ -> position != index }
+}
+
 fun defaultTranslationTarget(locale: java.util.Locale = java.util.Locale.getDefault()): String = when (locale.language) {
     "zh" -> when {
         locale.script.equals("Hant", true) -> "zh-TW"

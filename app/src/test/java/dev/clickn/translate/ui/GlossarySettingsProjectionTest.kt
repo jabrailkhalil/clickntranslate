@@ -15,6 +15,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlossarySettingsProjectionTest {
+    @org.junit.Test fun editorUsesOneSettingsSnapshotWhenForegroundAccessIsUnavailable() = kotlinx.coroutines.runBlocking {
+        var reads = 0
+        val result = readGlossaryEditorContext(
+            {
+                reads++
+                dev.clickn.translate.data.Settings(sourceLang = "ar", targetLang = "ru")
+            },
+            { throw SecurityException("permission denied") },
+        )
+        org.junit.Assert.assertEquals(1, reads)
+        org.junit.Assert.assertEquals("ar", result.source)
+        org.junit.Assert.assertEquals("ru", result.target)
+        org.junit.Assert.assertNull(result.app)
+        val failure = runCatching { readGlossaryEditorContext({ throw java.io.IOException("storage busy") }, { error("no settings") }) }.exceptionOrNull()
+        org.junit.Assert.assertTrue(failure is java.io.IOException)
+        val cancelled = runCatching { readGlossaryEditorContext({ dev.clickn.translate.data.Settings() }, { throw kotlinx.coroutines.CancellationException() }) }.exceptionOrNull()
+        org.junit.Assert.assertTrue(cancelled is kotlinx.coroutines.CancellationException)
+    }
+
     @Test fun visibleSwitchesShareOneSettingsReadAndStopWhenTheLastCollectorLeaves() = runTest {
         var starts = 0
         var stops = 0

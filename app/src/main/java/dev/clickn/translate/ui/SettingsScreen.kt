@@ -128,6 +128,8 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTooltipState
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -316,27 +318,44 @@ private enum class LanguageSwapRequestOrigin {
     TARGET_PICKER,
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-private class SettingsSearchTargetRegistry {
-    private val requesters = mutableMapOf<Int, LinkedHashSet<BringIntoViewRequester>>()
+internal open class SettingsSearchAnchors<T : Any> {
+    private val owners = mutableMapOf<Int, LinkedHashMap<T, Int>>()
+    private val revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
-    fun register(targetIds: Set<Int>, requester: BringIntoViewRequester) {
-        targetIds.forEach { targetId ->
-            requesters.getOrPut(targetId) { linkedSetOf() }.add(requester)
-        }
+    fun register(ids: Set<Int>, anchor: T) {
+        ids.forEach { id -> owners.getOrPut(id) { linkedMapOf() }[anchor] = ids.size }
+        revision.value++
     }
 
-    fun unregister(targetIds: Set<Int>, requester: BringIntoViewRequester) {
-        targetIds.forEach { targetId ->
-            requesters[targetId]?.let { registered ->
-                registered.remove(requester)
-                if (registered.isEmpty()) requesters.remove(targetId)
-            }
+    fun unregister(ids: Set<Int>, anchor: T) {
+        ids.forEach { id ->
+            val matches = owners[id] ?: return@forEach
+            matches.remove(anchor)
+            if (matches.isEmpty()) owners.remove(id)
         }
+        revision.value++
     }
 
-    fun latest(targetId: Int): BringIntoViewRequester? = requesters[targetId]?.lastOrNull()
+    fun preferred(id: Int): T? {
+        var chosen: T? = null
+        var smallest = Int.MAX_VALUE
+        owners[id]?.forEach { (anchor, count) ->
+            // A control's own anchor wins even when its surrounding card registers afterwards.
+            if (count <= smallest) { chosen = anchor; smallest = count }
+        }
+        return chosen
+    }
+
+    suspend fun await(id: Int, timeoutMs: Long = 500): T? {
+        preferred(id)?.let { return it }
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            revision.mapNotNull { preferred(id) }.first()
+        }
+    }
 }
+
+@OptIn(ExperimentalFoundationApi::class)
+private class SettingsSearchTargetRegistry : SettingsSearchAnchors<BringIntoViewRequester>()
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
@@ -1640,8 +1659,13 @@ fun SettingsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var overlayRenderingOpen by rememberSaveable { mutableStateOf(false) }
     var pendingOverlayRenderingSearchTarget by remember { mutableStateOf<Int?>(null) }
+    val onTogglePin: (String) -> Unit = { code ->
+        pinnedLanguages = dev.clickn.translate.data.togglePinnedLanguage(pinnedLanguages, code)
+        scope.launch { viewModel.togglePinLanguage(code) }
+    }
     val searchFocusRequester = remember { FocusRequester() }
     val searchTargetRegistry = remember { SettingsSearchTargetRegistry() }
+    var searchNavigation by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     LaunchedEffect(initialSettings, translationPresets, formCredentials) {
         if (initialSettings == null) return@LaunchedEffect
@@ -1846,7 +1870,9 @@ fun SettingsScreen(
                                 downloadingPresetId = preset.id
                                 try {
                                     downloadModelsForPreset(preset, issues)
-                                } catch (t: Throwable) {
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (t: Exception) {
                                     presetMessage = context.getString(
                                         R.string.settings_translation_preset_download_models_failed_format,
                                         t.message ?: t.javaClass.simpleName
@@ -1860,7 +1886,7 @@ fun SettingsScreen(
                     }
                 },
                 onDelete = { preset ->
-                    scope.launch {
+                    scope.launchPresetEdit(context) {
                         viewModel.deleteTranslationPreset(preset.id)
                         translationPresets = translationPresets.filterNot { it.id == preset.id }
                         if (activeTranslationPresetId == preset.id) activeTranslationPresetId = ""
@@ -2844,15 +2870,7 @@ fun SettingsScreen(
     LaunchedEffect(overlayRenderingOpen, pendingOverlayRenderingSearchTarget) {
         val targetId = pendingOverlayRenderingSearchTarget ?: return@LaunchedEffect
         if (!overlayRenderingOpen) return@LaunchedEffect
-        repeat(6) {
-            withFrameNanos { }
-            val requester = searchTargetRegistry.latest(targetId)
-            if (requester != null) {
-                requester.bringIntoView()
-                pendingOverlayRenderingSearchTarget = null
-                return@LaunchedEffect
-            }
-        }
+        searchTargetRegistry.await(targetId)?.bringIntoView()
         pendingOverlayRenderingSearchTarget = null
     }
     val overlayRenderingContent: @Composable () -> Unit = {
@@ -3964,14 +3982,6 @@ fun SettingsScreen(
                 // DeepL 是机器翻译 API，不读 prompt、也不走 SSE，隐藏避免误导。
                 }
                 }
-                val onTogglePin: (String) -> Unit = { code ->
-                    pinnedLanguages = if (pinnedLanguages.contains(code)) {
-                        pinnedLanguages - code
-                    } else {
-                        pinnedLanguages + code
-                    }
-                    scope.launch { viewModel.togglePinLanguage(code) }
-                }
                 SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_SOURCE_LANGUAGE) {
                 LanguagePicker(
                     label = stringResource(R.string.settings_source_lang),
@@ -4383,7 +4393,7 @@ fun SettingsScreen(
                             labelResOf = { it.displayNameRes },
                             bcp47Of = { it.bcp47 },
                             pinnedBcp47 = pinnedLanguages,
-                            onTogglePin = { code -> scope.launch { viewModel.togglePinLanguage(code) } },
+                            onTogglePin = onTogglePin,
                             onSelect = { baiduLanguage = it }
                         )
                     } else {
@@ -4479,7 +4489,7 @@ fun SettingsScreen(
                             labelResOf = { it.displayNameRes },
                             bcp47Of = { it.bcp47 },
                             pinnedBcp47 = pinnedLanguages,
-                            onTogglePin = { code -> scope.launch { viewModel.togglePinLanguage(code) } },
+                            onTogglePin = onTogglePin,
                             onSelect = { tencentLanguage = it }
                         )
                     } else if (tencentEndpoint == dev.clickn.translate.data.TencentOcrEndpoint.GENERAL_ACCURATE) {
@@ -4843,11 +4853,13 @@ fun SettingsScreen(
                     )
                 }
                 if (preprocessExpanded) {
-                    SwitchRow(
-                        stringResource(R.string.settings_preprocess_upscale),
-                        preUpscale,
-                        helpText = stringResource(R.string.settings_preprocess_upscale_help)
-                    ) { preUpscale = it }
+                    SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_upscale) {
+                        SwitchRow(
+                            stringResource(R.string.settings_preprocess_upscale),
+                            preUpscale,
+                            helpText = stringResource(R.string.settings_preprocess_upscale_help)
+                        ) { preUpscale = it }
+                    }
                     if (cloudOcrUpscaleWarningVisible(ocrEngine, preUpscale)) {
                         Text(
                             stringResource(R.string.settings_preprocess_upscale_cloud_warning),
@@ -4855,14 +4867,18 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                    SwitchRow(
-                        stringResource(R.string.settings_preprocess_invert),
-                        preInvert
-                    ) { preInvert = it }
-                    SwitchRow(
-                        stringResource(R.string.settings_preprocess_binarize),
-                        preBinarize
-                    ) { preBinarize = it }
+                    SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_invert) {
+                        SwitchRow(
+                            stringResource(R.string.settings_preprocess_invert),
+                            preInvert
+                        ) { preInvert = it }
+                    }
+                    SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_binarize) {
+                        SwitchRow(
+                            stringResource(R.string.settings_preprocess_binarize),
+                            preBinarize
+                        ) { preBinarize = it }
+                    }
                 }
                 } // 关闭 OCR section 内的"灰显 Column"（ocrSectionDisabled 控制 alpha）
 
@@ -6079,36 +6095,28 @@ fun SettingsScreen(
             // 搜索下拉：浮在 Column 之上。匹配项点击后滚到对应 section 顶部并关闭搜索。
             if (searchActive && searchQuery.isNotBlank()) {
                 val searchCurrentValues = mapOf(
-                    settingsSearchEntryId(R.string.settings_search_item_translator_engine) to translatorEngine.name,
-                    settingsSearchEntryId(R.string.settings_search_item_source_lang) to sourceLang,
-                    settingsSearchEntryId(R.string.settings_search_item_target_lang) to targetLang,
-                    settingsSearchEntryId(R.string.settings_search_item_ocr_switch) to ocrEngine.name,
-                    settingsSearchEntryId(R.string.settings_translation_output_layout_label) to
+                    R.string.settings_search_item_translator_engine to translatorEngine.name,
+                    R.string.settings_search_item_source_lang to sourceLang,
+                    R.string.settings_search_item_target_lang to targetLang,
+                    R.string.settings_search_item_ocr_switch to ocrEngine.name,
+                    R.string.settings_translation_output_layout_label to
                         "${translationOutputLayout.name} ${translationOutputDirection.name}",
-                    settingsSearchEntryId(R.string.settings_search_item_render_mode) to renderMode.name,
-                    settingsSearchEntryId(R.string.settings_search_item_placement) to placement.name,
-                    settingsSearchEntryId(R.string.settings_search_item_overlay_theme) to overlayTheme.name,
-                    settingsSearchEntryId(R.string.settings_search_item_loop_trigger_mode) to loopTriggerMode.name,
-                    settingsSearchEntryId(R.string.settings_search_item_loop_region) to loopTextRegionMode.name,
-                    settingsSearchEntryId(R.string.settings_search_item_llm_mirror) to llmMirrorChoice.name,
+                    R.string.settings_search_item_render_mode to renderMode.name,
+                    R.string.settings_search_item_placement to placement.name,
+                    R.string.settings_search_item_overlay_theme to overlayTheme.name,
+                    R.string.settings_search_item_loop_trigger_mode to loopTriggerMode.name,
+                    R.string.settings_search_item_loop_region to loopTextRegionMode.name,
+                    R.string.settings_search_item_llm_mirror to llmMirrorChoice.name,
                 )
                 val searchLocales = androidx.compose.ui.platform.LocalConfiguration.current.locales.toLanguageTags()
                 val searchIndex = remember(context, searchLocales) {
-                    SETTING_ITEMS.map { entry -> entry to SettingsSearchFields(
-                        label = context.getString(entry.itemLabelRes),
-                        section = context.getString(entry.sectionLabelRes),
-                        aliases = entry.keywords,
-                        options = entry.optionLabelResIds.map(context::getString),
-                    ) }
+                    LocalizedSettingsSearch(settingsSearchCatalogEntries(), context::getString)
                 }
-                val matches = remember(searchIndex, searchQuery, searchCurrentValues) {
-                    val query = SettingsSearchQuery.parse(searchQuery)
-                    if (query == null) emptyList() else searchIndex.mapNotNull { (entry, fields) ->
-                        fields.score(query, searchCurrentValues[entry.entryId])?.let { score ->
-                            Triple(entry, fields.label, score)
-                        }
-                    }.sortedWith(compareByDescending<Triple<SearchEntry, String, Int>> { it.third }
-                        .thenBy { it.second }).take(20).map { it.first }
+                val selectedSearchText = remember(searchCurrentValues) {
+                    searchCurrentValues.mapValues { (_, value) -> foldSettingsSearchText(value) }
+                }
+                val matches = remember(searchIndex, searchQuery, selectedSearchText) {
+                    searchIndex.results(searchQuery, selectedSearchText)
                 }
                 Card(
                     modifier = Modifier
@@ -6125,14 +6133,14 @@ fun SettingsScreen(
                         )
                     } else {
                         LazyColumn {
-                            items(matches) { entry ->
+                            items(matches, key = { it.itemLabelRes }) { entry ->
                                 ListItem(
                                     headlineContent = { Text(stringResource(entry.itemLabelRes)) },
                                     supportingContent = {
                                         Text(
                                             listOfNotNull(
                                                 stringResource(entry.sectionLabelRes),
-                                                searchCurrentValues[entry.entryId]?.takeIf(String::isNotBlank),
+                                                searchCurrentValues[entry.itemLabelRes]?.takeIf(String::isNotBlank),
                                             ).joinToString(" ")
                                         )
                                     },
@@ -6140,40 +6148,30 @@ fun SettingsScreen(
                                         containerColor = MaterialTheme.colorScheme.surface
                                     ),
                                     modifier = Modifier.clickable {
-                                        if (entry.targetId == R.string.settings_openai_request_options_title) {
+                                        if (entry.area == SettingsSearchArea.PROMPTS) {
                                             promptAdvancedExpanded = true
                                         }
+                                        if (entry.area == SettingsSearchArea.PREPROCESS) preprocessExpanded = true
                                         if (entry.targetId in CAPTURE_REGION_STYLE_SEARCH_TARGET_RES_IDS) {
                                             captureRegionStyleExpanded = true
                                         }
                                         if (entry.targetId in ORIENTATION_SEARCH_TARGET_RES_IDS) {
                                             textOrientationExpanded = true
                                         }
+                                        searchNavigation?.cancel()
                                         closeSearch()
                                         if (entry.targetId in OVERLAY_RENDERING_SEARCH_TARGET_RES_IDS) {
                                             pendingOverlayRenderingSearchTarget = entry.targetId
                                             overlayRenderingOpen = true
                                             return@clickable
                                         }
-                                        scope.launch {
-                                            run {
-                                                selectedCategory = entry.sectionKey
-                                                withFrameNanos { }
-                                                listState.scrollToItem(0)
-                                                repeat(4) {
-                                                    withFrameNanos { }
-                                                    val requester = searchTargetRegistry.latest(entry.targetId)
-                                                    if (requester != null) {
-                                                        requester.bringIntoView()
-                                                        return@launch
-                                                    }
-                                                }
-                                                if (entry.requiredTranslatorEngine != null) {
-                                                    searchTargetRegistry.latest(
-                                                        R.string.settings_search_item_translator_engine
-                                                    )?.bringIntoView()
-                                                }
-                                            }
+                                        selectedCategory = entry.sectionKey
+                                        searchNavigation = scope.launch {
+                                            withFrameNanos { }
+                                            if (selectedCategory != entry.sectionKey) return@launch
+                                            listState.scrollToItem(0)
+                                            val anchor = searchTargetRegistry.await(entry.visibleTarget(translatorEngine))
+                                            if (selectedCategory == entry.sectionKey) anchor?.bringIntoView()
                                         }
                                     }
                                 )
@@ -8428,7 +8426,7 @@ private fun overlayThemeColors(
         ThemeColors(bg = customBg, fg = customFg, border = customBorder, borderDp = customBorderW.coerceAtLeast(0))
 }
 
-/** 搜索可用的 section key 常量。和 [SETTING_ITEMS] 的 sectionKey 对齐。 */
+
 private object SectionKeys {
     const val TRANSLATE = "translate"
     const val TTS = "tts"
@@ -8466,225 +8464,96 @@ internal val SETTINGS_SECTION_KEYS_IN_ORDER = listOf(
 internal fun settingsSectionIndex(sectionKey: String): Int? =
     SETTINGS_SECTION_KEYS_IN_ORDER.indexOf(sectionKey).takeIf { it >= 0 }
 
-private val SEARCH_TARGET_APP_LANGUAGE = intArrayOf(R.string.settings_section_app_lang)
-private val SEARCH_TARGET_THEME_MODE = intArrayOf(R.string.settings_section_theme_mode)
-private val SEARCH_TARGET_CAPTURE_REGION = intArrayOf(
-    R.string.settings_section_capture_region,
-    R.string.settings_capture_region_border_enabled,
-    R.string.settings_capture_region_hide_on_capture,
-    R.string.settings_capture_region_move_enabled,
-    R.string.settings_capture_region_style_customization,
-    R.string.settings_capture_region_border_color,
-    R.string.settings_capture_region_border_width_format,
-    R.string.settings_floating_window_border_style_label,
-)
-private val CAPTURE_REGION_STYLE_SEARCH_TARGET_RES_IDS = intArrayOf(
-    R.string.settings_capture_region_style_customization,
-    R.string.settings_capture_region_border_color,
-    R.string.settings_capture_region_border_width_format,
-    R.string.settings_floating_window_border_style_label,
-)
-private val SEARCH_TARGET_PRESETS = intArrayOf(
-    R.string.settings_section_translation_presets,
-    R.string.settings_search_item_preset_transfer,
-)
-private val SEARCH_TARGET_TRANSLATOR_ENGINE = intArrayOf(
-    R.string.settings_search_item_translator_engine,
-    R.string.settings_search_item_local_llm_model,
-)
-private val SEARCH_TARGET_TRANSLATOR_PROVIDERS = intArrayOf(
-    R.string.settings_search_item_base_url,
-    R.string.settings_search_item_api_key,
-    R.string.settings_search_item_model_name,
-    R.string.settings_search_item_anthropic_base_url,
-    R.string.settings_search_item_anthropic_api_key,
-    R.string.settings_search_item_anthropic_model,
-    R.string.settings_search_item_deepl_api_key,
-    R.string.settings_search_item_deepl_pro,
-    R.string.settings_search_item_deepl_advanced,
-    R.string.settings_search_item_youdao_pictrans,
-    R.string.settings_search_item_niutrans,
-    R.string.settings_search_item_google,
-    R.string.settings_search_item_google_mlkit,
-    R.string.settings_search_item_volc,
-    R.string.settings_search_item_baidu_fanyi,
-    R.string.settings_search_item_tencent_translator,
-)
-private val SEARCH_TARGET_SOURCE_LANGUAGE = intArrayOf(R.string.settings_search_item_source_lang)
-private val SEARCH_TARGET_TARGET_LANGUAGE = intArrayOf(R.string.settings_search_item_target_lang)
-private val SEARCH_TARGET_TRANSLATION_ASSISTANCE = intArrayOf(
-    R.string.settings_translation_mode,
-    R.string.settings_search_item_streaming,
-    R.string.settings_search_item_send_screen_image,
-    R.string.settings_search_item_thinking_mode,
-    R.string.settings_search_item_failed_translation_retry,
-    R.string.settings_glossary_enabled,
-    R.string.settings_foreground_app_detection,
-    R.string.settings_send_app_name,
-    R.string.settings_grant_usage_access,
-    R.string.settings_manage_glossary,
-    R.string.settings_manage_dictionary_library,
-)
-private val SEARCH_TARGET_TTS = intArrayOf(
-    R.string.settings_section_tts,
-    R.string.settings_search_item_tts_enable,
-    R.string.settings_search_item_tts_provider,
-    R.string.settings_search_item_tts_http,
-)
-private val SEARCH_TARGET_PROMPTS = intArrayOf(
-    R.string.settings_search_item_prompt,
-    R.string.settings_openai_request_options_title,
-)
-private val SEARCH_TARGET_OCR_ENGINE = intArrayOf(
-    R.string.settings_search_item_ocr_switch,
-    R.string.settings_search_item_paddle_ai_studio,
-    R.string.settings_search_item_paddle_download,
-    R.string.settings_search_item_manga_ocr_download,
-    R.string.settings_search_item_umi_ocr,
-    R.string.settings_search_item_luna_ocr,
-    R.string.settings_search_item_baidu_api_key,
-    R.string.settings_search_item_baidu_endpoint,
-    R.string.settings_search_item_baidu_lang,
-    R.string.settings_search_item_tencent_secret,
-    R.string.settings_search_item_tencent_endpoint,
-    R.string.settings_search_item_tencent_lang,
-    R.string.settings_search_item_tencent_region,
-    R.string.settings_search_item_youdao_ocr,
-    R.string.settings_search_item_dbnet_advanced,
-    R.string.settings_search_item_upscale,
-    R.string.settings_search_item_invert,
-    R.string.settings_search_item_binarize,
-)
-private val SEARCH_TARGET_ORIENTATION_DETECTION = buildList {
-    add(R.string.settings_capture_content_orientation_label)
-    add(R.string.settings_orient_auto_detect_title)
-    add(R.string.settings_search_item_manual_orientation)
-    if (OrientationModelVisibilityPolicy.userManagementVisible) {
-        add(R.string.settings_search_item_orientation_model)
-    }
-}.toIntArray()
-private val SEARCH_TARGET_ORIENTATION_OUTPUT = intArrayOf(
-    R.string.settings_translation_output_follow_title,
-    R.string.settings_translation_output_layout_label,
-)
-internal val ORIENTATION_SEARCH_TARGET_RES_IDS: Set<Int> = listOf(
-    SEARCH_TARGET_ORIENTATION_DETECTION,
-    SEARCH_TARGET_ORIENTATION_OUTPUT,
-).flatMap { it.asIterable() }.toSet()
-private val SEARCH_TARGET_OVERLAY_DISPLAY = intArrayOf(
-    R.string.settings_search_item_translation_block_interaction,
-    R.string.settings_search_item_placement,
-    R.string.settings_search_item_offset,
-)
-private val SEARCH_TARGET_OVERLAY_MODE = intArrayOf(
-    R.string.settings_search_item_render_mode,
-    R.string.settings_search_item_floating_window_content,
-)
-private val SEARCH_TARGET_OVERLAY_THEME = intArrayOf(
-    R.string.settings_search_item_overlay_theme,
-    R.string.settings_search_item_custom_theme,
-    R.string.settings_search_item_border_style,
-)
-private val SEARCH_TARGET_OVERLAY_TEXT = intArrayOf(
-    R.string.settings_search_item_text_size,
-    R.string.settings_search_item_text_style,
-    R.string.settings_search_item_overlay_font,
-    R.string.settings_search_item_alpha,
-)
-private val SEARCH_TARGET_OVERLAY_WINDOW = intArrayOf(
-    R.string.settings_search_item_floating_window_locked,
-    R.string.settings_search_item_floating_window_reset,
-)
-internal val OVERLAY_RENDERING_SEARCH_TARGET_RES_IDS: Set<Int> = listOf(
-    SEARCH_TARGET_OVERLAY_THEME,
-    SEARCH_TARGET_OVERLAY_TEXT,
-).flatMap { it.asIterable() }.toSet()
-private val SEARCH_TARGET_OVERLAY_LAYOUT = intArrayOf(
-    R.string.settings_search_item_allow_wrap,
-    R.string.settings_search_item_avoid_collision,
-    R.string.settings_search_item_merge_adjacent,
-    R.string.settings_search_item_merge_strength,
-)
-private val SEARCH_TARGET_FLOATING = intArrayOf(
-    R.string.settings_search_item_floating_size,
-    R.string.settings_search_item_floating_alpha,
-    R.string.settings_search_item_floating_snap,
-    R.string.settings_search_item_floating_auto_dock,
-    R.string.settings_search_item_floating_dock_inset,
-    R.string.settings_search_item_input_translation,
-)
-private val SEARCH_TARGET_ARC_MENU = intArrayOf(R.string.settings_search_item_arc_menu_order)
-private val SEARCH_TARGET_WORD_SELECT = intArrayOf(
-    R.string.settings_word_select_extract_only,
-    R.string.settings_search_item_word_select_precise,
-    R.string.settings_search_item_word_select_card_mode,
-    R.string.settings_search_item_word_select_remember,
-    R.string.settings_search_item_floating_window_auto_hide,
-)
-private val SEARCH_TARGET_TRIGGER = intArrayOf(
-    R.string.settings_search_item_loop_interval,
-    R.string.settings_search_item_loop_trigger_mode,
-    R.string.settings_search_item_loop_similarity,
-    R.string.settings_search_item_loop_region,
-    R.string.settings_search_item_a11y_volume,
-)
-private val SEARCH_TARGET_DEVELOPER = intArrayOf(
-    R.string.settings_search_item_developer_ocr,
-    R.string.settings_performance_overlay_label,
-)
-private val SEARCH_TARGET_NETWORK = intArrayOf(
-    R.string.settings_search_item_api_timeout,
-    R.string.settings_search_item_llm_mirror,
-    R.string.settings_search_item_cleartext_hosts,
-)
+internal enum class SettingsSearchArea(val sectionKey: String, @androidx.annotation.StringRes val title: Int) {
+    ARC_MENU(SectionKeys.ARC_MENU, R.string.settings_section_arc_menu),
+    CAPTURE_REGION(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region),
+    CAPTURE_STYLE(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region),
+    DEVELOPER(SectionKeys.DEVELOPER, R.string.settings_section_developer),
+    FLOATING(SectionKeys.FLOATING, R.string.settings_section_floating),
+    APP_LANGUAGE(SectionKeys.GENERAL, R.string.settings_section_app_lang),
+    THEME_MODE(SectionKeys.GENERAL, R.string.settings_section_theme_mode),
+    INPUT_TRANSLATION(SectionKeys.INPUT_TRANSLATION, R.string.settings_section_input_translation),
+    NETWORK(SectionKeys.NETWORK, R.string.settings_section_network),
+    OCR_ENGINE(SectionKeys.OCR, R.string.settings_section_ocr),
+    ORIENTATION_DETECTION(SectionKeys.OCR, R.string.settings_section_ocr),
+    ORIENTATION_OUTPUT(SectionKeys.OCR, R.string.settings_section_ocr),
+    PREPROCESS(SectionKeys.OCR, R.string.settings_section_ocr),
+    OVERLAY_TEXT(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title),
+    OVERLAY_THEME(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title),
+    OVERLAY_DISPLAY(SectionKeys.OVERLAY, R.string.settings_section_overlay),
+    OVERLAY_LAYOUT(SectionKeys.OVERLAY, R.string.settings_section_overlay),
+    OVERLAY_MODE(SectionKeys.OVERLAY, R.string.settings_section_overlay),
+    OVERLAY_WINDOW(SectionKeys.OVERLAY, R.string.settings_section_overlay),
+    PRESETS(SectionKeys.PRESETS, R.string.settings_section_translation_presets),
+    PROMPTS(SectionKeys.TRANSLATE, R.string.settings_section_translator),
+    SOURCE_LANGUAGE(SectionKeys.TRANSLATE, R.string.settings_section_translator),
+    TARGET_LANGUAGE(SectionKeys.TRANSLATE, R.string.settings_section_translator),
+    TRANSLATION_ASSISTANCE(SectionKeys.TRANSLATE, R.string.settings_section_translator),
+    TRANSLATOR_ENGINE(SectionKeys.TRANSLATE, R.string.settings_section_translator),
+    TRANSLATOR_PROVIDERS(SectionKeys.TRANSLATE, R.string.settings_section_translator),
+    TRIGGER(SectionKeys.TRIGGER, R.string.settings_section_trigger),
+    TTS(SectionKeys.TTS, R.string.settings_section_tts),
+    WORD_SELECT(SectionKeys.WORD_SELECT, R.string.settings_section_word_select),
+}
 
-internal val SETTINGS_SEARCH_TARGET_RES_IDS: Set<Int> = listOf(
-    SEARCH_TARGET_APP_LANGUAGE,
-    SEARCH_TARGET_THEME_MODE,
-    SEARCH_TARGET_PRESETS,
-    SEARCH_TARGET_TRANSLATOR_ENGINE,
-    SEARCH_TARGET_TRANSLATOR_PROVIDERS,
-    SEARCH_TARGET_SOURCE_LANGUAGE,
-    SEARCH_TARGET_TARGET_LANGUAGE,
-    SEARCH_TARGET_TRANSLATION_ASSISTANCE,
-    SEARCH_TARGET_TTS,
-    SEARCH_TARGET_PROMPTS,
-    SEARCH_TARGET_OCR_ENGINE,
-    SEARCH_TARGET_ORIENTATION_DETECTION,
-    SEARCH_TARGET_ORIENTATION_OUTPUT,
-    SEARCH_TARGET_CAPTURE_REGION,
-    SEARCH_TARGET_OVERLAY_DISPLAY,
-    SEARCH_TARGET_OVERLAY_MODE,
-    SEARCH_TARGET_OVERLAY_THEME,
-    SEARCH_TARGET_OVERLAY_TEXT,
-    SEARCH_TARGET_OVERLAY_WINDOW,
-    SEARCH_TARGET_OVERLAY_LAYOUT,
-    SEARCH_TARGET_FLOATING,
-    SEARCH_TARGET_ARC_MENU,
-    SEARCH_TARGET_WORD_SELECT,
-    SEARCH_TARGET_TRIGGER,
-    SEARCH_TARGET_DEVELOPER,
-    SEARCH_TARGET_NETWORK,
-).flatMap { it.asIterable() }.toSet()
+private class SettingsSearchCatalog(val entries: List<SearchEntry>) {
+    val byLabel = entries.associateBy { it.itemLabelRes }
+    private val anchors = entries.groupBy { it.area }.mapValues { (_, rows) -> rows.map { it.targetId }.toIntArray() }
+    fun targets(area: SettingsSearchArea): IntArray = anchors[area] ?: EMPTY
+    val allTargetIds = entries.mapTo(linkedSetOf()) { it.targetId }
+    private companion object { val EMPTY = intArrayOf() }
+}
 
-/**
- * 搜索索引条目。sectionLabel/itemLabel 走 res id 跟随系统语言；keywords 同时塞中英文，
- * 让用户用任何一种语言搜索都能命中（i18n 后用户可能习惯输入哪种都说不定）。
- */
+private val SEARCH_TARGET_APP_LANGUAGE get() = searchCatalog.targets(SettingsSearchArea.APP_LANGUAGE)
+private val SEARCH_TARGET_THEME_MODE get() = searchCatalog.targets(SettingsSearchArea.THEME_MODE)
+private val SEARCH_TARGET_CAPTURE_REGION by lazy { searchCatalog.targets(SettingsSearchArea.CAPTURE_REGION) + searchCatalog.targets(SettingsSearchArea.CAPTURE_STYLE) }
+private val SEARCH_TARGET_PRESETS get() = searchCatalog.targets(SettingsSearchArea.PRESETS)
+private val SEARCH_TARGET_TRANSLATOR_ENGINE get() = searchCatalog.targets(SettingsSearchArea.TRANSLATOR_ENGINE)
+private val SEARCH_TARGET_SOURCE_LANGUAGE get() = searchCatalog.targets(SettingsSearchArea.SOURCE_LANGUAGE)
+private val SEARCH_TARGET_TARGET_LANGUAGE get() = searchCatalog.targets(SettingsSearchArea.TARGET_LANGUAGE)
+private val SEARCH_TARGET_TRANSLATION_ASSISTANCE get() = searchCatalog.targets(SettingsSearchArea.TRANSLATION_ASSISTANCE)
+private val SEARCH_TARGET_TTS get() = searchCatalog.targets(SettingsSearchArea.TTS)
+private val SEARCH_TARGET_PROMPTS get() = searchCatalog.targets(SettingsSearchArea.PROMPTS)
+private val SEARCH_TARGET_OCR_ENGINE by lazy { searchCatalog.targets(SettingsSearchArea.OCR_ENGINE) + searchCatalog.targets(SettingsSearchArea.PREPROCESS) }
+private val SEARCH_TARGET_ORIENTATION_DETECTION get() = searchCatalog.targets(SettingsSearchArea.ORIENTATION_DETECTION)
+private val SEARCH_TARGET_ORIENTATION_OUTPUT get() = searchCatalog.targets(SettingsSearchArea.ORIENTATION_OUTPUT)
+private val SEARCH_TARGET_OVERLAY_DISPLAY get() = searchCatalog.targets(SettingsSearchArea.OVERLAY_DISPLAY)
+private val SEARCH_TARGET_OVERLAY_MODE get() = searchCatalog.targets(SettingsSearchArea.OVERLAY_MODE)
+private val SEARCH_TARGET_OVERLAY_THEME get() = searchCatalog.targets(SettingsSearchArea.OVERLAY_THEME)
+private val SEARCH_TARGET_OVERLAY_TEXT get() = searchCatalog.targets(SettingsSearchArea.OVERLAY_TEXT)
+private val SEARCH_TARGET_OVERLAY_WINDOW get() = searchCatalog.targets(SettingsSearchArea.OVERLAY_WINDOW)
+private val SEARCH_TARGET_OVERLAY_LAYOUT get() = searchCatalog.targets(SettingsSearchArea.OVERLAY_LAYOUT)
+private val SEARCH_TARGET_FLOATING get() = searchCatalog.targets(SettingsSearchArea.FLOATING)
+private val SEARCH_TARGET_ARC_MENU get() = searchCatalog.targets(SettingsSearchArea.ARC_MENU)
+private val SEARCH_TARGET_WORD_SELECT get() = searchCatalog.targets(SettingsSearchArea.WORD_SELECT)
+private val SEARCH_TARGET_TRIGGER get() = searchCatalog.targets(SettingsSearchArea.TRIGGER)
+private val SEARCH_TARGET_DEVELOPER get() = searchCatalog.targets(SettingsSearchArea.DEVELOPER)
+private val SEARCH_TARGET_NETWORK get() = searchCatalog.targets(SettingsSearchArea.NETWORK)
+private val CAPTURE_REGION_STYLE_SEARCH_TARGET_RES_IDS by lazy { searchCatalog.targets(SettingsSearchArea.CAPTURE_STYLE).toSet() }
+internal val ORIENTATION_SEARCH_TARGET_RES_IDS by lazy { (SEARCH_TARGET_ORIENTATION_DETECTION + SEARCH_TARGET_ORIENTATION_OUTPUT).toSet() }
+internal val OVERLAY_RENDERING_SEARCH_TARGET_RES_IDS by lazy { (SEARCH_TARGET_OVERLAY_THEME + SEARCH_TARGET_OVERLAY_TEXT).toSet() }
+internal val SETTINGS_SEARCH_TARGET_RES_IDS get() = searchCatalog.allTargetIds
+
 /** 把 UI 多行输入框文本拆成 host 列表，trim 每行、去空。保存 / snapshot 对比都走这里保证一致。 */
 private fun parseCleartextHosts(text: String): List<String> =
     CleartextHostPolicy.validateMultiline(text).hosts
 
-private data class SearchEntry(
-    val sectionKey: String,
-    @androidx.annotation.StringRes val sectionLabelRes: Int,
+internal data class SearchEntry(
+    val area: SettingsSearchArea,
     @androidx.annotation.StringRes val itemLabelRes: Int,
     val keywords: List<String> = emptyList(),
-    val entryId: String = settingsSearchEntryId(itemLabelRes),
-    @androidx.annotation.StringRes val targetId: Int = itemLabelRes,
     val optionLabelResIds: List<Int> = emptyList(),
     val requiredTranslatorEngine: TranslatorEngine? = null,
-)
+) {
+    val sectionKey: String get() = area.sectionKey
+    val sectionLabelRes: Int get() = area.title
+    val targetId: Int get() = itemLabelRes
+    val entryId = settingsSearchEntryId(itemLabelRes)
+
+    fun visibleTarget(activeTranslator: TranslatorEngine): Int =
+        if (requiredTranslatorEngine == null || activeTranslator == requiredTranslatorEngine) targetId
+        else R.string.settings_search_item_translator_engine
+}
 
 internal val SETTINGS_SEARCH_LLM_REQUEST_OPTION_KEYWORDS = listOf(
     "LLM request parameters",
@@ -8745,18 +8614,50 @@ internal class SettingsSearchFields(
     private val keywords = aliases.joinToString(" ", transform = ::foldSettingsSearchText)
     private val choices = options.joinToString(" ", transform = ::foldSettingsSearchText)
 
-    fun score(query: SettingsSearchQuery, currentValue: String?): Int? {
+    fun score(query: SettingsSearchQuery, currentValue: String?): Int? =
+        scoreFolded(query, foldSettingsSearchText(currentValue.orEmpty()))
+
+    fun scoreFolded(query: SettingsSearchQuery, selected: String): Int? {
         val phrase = query.phrase
         if (title == phrase) return 1000
         if (title.startsWith(phrase)) return 900
         if (query.words.all(title::contains)) return 800
-        val selected = foldSettingsSearchText(currentValue.orEmpty())
         if (selected == phrase) return 700
         if (phrase in selected) return 650
         if (phrase in choices) return 550
         if (phrase in keywords) return 400
         if (phrase in group) return 200
         return if (query.words.all { it in title || it in selected || it in choices || it in keywords || it in group }) 100 else null
+    }
+}
+
+internal class LocalizedSettingsSearch(entries: List<SearchEntry>, localize: (Int) -> String) {
+    private val alphabetic = entries.map { entry ->
+        val fields = SettingsSearchFields(
+            localize(entry.itemLabelRes), localize(entry.sectionLabelRes), entry.keywords,
+            entry.optionLabelResIds.map(localize),
+        )
+        entry to fields
+    }.sortedBy { (_, fields) -> fields.label }
+
+    fun results(text: String, foldedCurrent: Map<Int, String>, limit: Int = 20): List<SearchEntry> {
+        val query = SettingsSearchQuery.parse(text) ?: return emptyList()
+        if (limit <= 0) return emptyList()
+        // Within each relevance level, rows already have their locale's original label order.
+        val byScore = mutableMapOf<Int, MutableList<SearchEntry>>()
+        for ((entry, fields) in alphabetic) {
+            val score = fields.scoreFolded(query, foldedCurrent[entry.itemLabelRes].orEmpty()) ?: continue
+            val ranked = byScore.getOrPut(score) { mutableListOf() }
+            if (ranked.size < limit) ranked.add(entry)
+        }
+        return buildList {
+            for (priority in byScore.keys.sortedDescending()) {
+                for (entry in byScore.getValue(priority)) {
+                    add(entry)
+                    if (size == limit) return@buildList
+                }
+            }
+        }
     }
 }
 
@@ -8829,306 +8730,261 @@ internal val SETTINGS_SEARCH_DEVELOPER_OCR_KEYWORDS = listOf(
     "原文", "译文", "截图保存", "翻译缓存", "禁用缓存",
 )
 
-private val SETTING_ITEMS: List<SearchEntry> = listOfNotNull(
-    SearchEntry(
-        SectionKeys.TRANSLATE,
-        R.string.settings_section_translator,
-        R.string.settings_search_item_failed_translation_retry,
-        SETTINGS_SEARCH_FAILED_TRANSLATION_RETRY_KEYWORDS,
-    ),
-    SearchEntry(
-        SectionKeys.TTS,
-        R.string.settings_section_tts,
-        R.string.settings_section_tts,
-        listOf("tts", "text to speech", "voice output", "语音", "朗读"),
-    ),
-    SearchEntry(
-        SectionKeys.TTS,
-        R.string.settings_section_tts,
-        R.string.settings_search_item_tts_enable,
-        listOf("tts", "text to speech", "speak", "voice output", "read aloud", "语音", "朗读", "播报"),
-    ),
-    SearchEntry(
-        SectionKeys.TTS,
-        R.string.settings_section_tts,
-        R.string.settings_search_item_tts_provider,
-        listOf("system tts", "android tts", "generic http", "luna", "pc", "volcengine", "aliyun", "火山", "阿里", "音色", "情绪"),
-    ),
-    SearchEntry(
-        SectionKeys.TTS,
-        R.string.settings_section_tts,
-        R.string.settings_search_item_tts_http,
-        listOf("tts url", "tts token", "http tts", "gateway", "adapter", "base url", "json base64", "binary audio", "本地网关", "适配器"),
-    ),
-    SearchEntry(SectionKeys.PRESETS, R.string.settings_section_translation_presets, R.string.settings_section_translation_presets, listOf("preset", "presets", "profile", "mode", "系统预设方案", "翻译预设", "预设", "模式")),
-    SearchEntry(SectionKeys.PRESETS, R.string.settings_section_translation_presets, R.string.settings_search_item_preset_transfer, SETTINGS_SEARCH_TRANSFER_KEYWORDS),
-
-    // —— 翻译引擎 ——
-    SearchEntry(
-        SectionKeys.TRANSLATE,
-        R.string.settings_section_translator,
-        R.string.settings_search_item_translator_engine,
-        listOf("OpenAI", "DeepL", "LLM", "翻译引擎"),
-        optionLabelResIds = listOf(
-            R.string.settings_engine_openai_llm,
-            R.string.settings_engine_anthropic_llm,
-            R.string.settings_engine_deepl,
-            R.string.settings_engine_niutrans,
-            R.string.settings_engine_youdao_pictrans,
-            R.string.settings_engine_google,
-            R.string.settings_on_device_translation_english,
-            R.string.settings_ocr_chip_chinese,
-            R.string.settings_ocr_chip_japanese,
-            R.string.settings_ocr_chip_korean,
-            R.string.settings_engine_volc,
-            R.string.settings_engine_baidu_fanyi,
-            R.string.settings_engine_tencent,
-            R.string.settings_engine_local_sakura,
-            R.string.settings_engine_local_hymt2,
+private val searchCatalog by lazy {
+    SettingsSearchCatalog(listOfNotNull(
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_search_item_failed_translation_retry,
+            SETTINGS_SEARCH_FAILED_TRANSLATION_RETRY_KEYWORDS,
         ),
-    ),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_base_url, listOf("base url"), requiredTranslatorEngine = TranslatorEngine.OPENAI),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_api_key, listOf("api key"), requiredTranslatorEngine = TranslatorEngine.OPENAI),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_model_name, listOf("model", "模型名"), requiredTranslatorEngine = TranslatorEngine.OPENAI),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_anthropic_base_url, listOf("anthropic", "claude", "messages api", "base url"), requiredTranslatorEngine = TranslatorEngine.ANTHROPIC),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_anthropic_api_key, listOf("anthropic", "claude", "x-api-key"), requiredTranslatorEngine = TranslatorEngine.ANTHROPIC),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_anthropic_model, listOf("anthropic", "claude", "model", "模型名"), requiredTranslatorEngine = TranslatorEngine.ANTHROPIC),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_deepl_api_key, listOf("deepl"), requiredTranslatorEngine = TranslatorEngine.DEEPL),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_deepl_pro, listOf("deepl pro"), requiredTranslatorEngine = TranslatorEngine.DEEPL),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_deepl_advanced, listOf("deeplx", "bearer", "official", "protocol", "自架", "高级", "协议", "deepl base url"), requiredTranslatorEngine = TranslatorEngine.DEEPL),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_niutrans, listOf("niutrans", "小牛翻译", "flash", "pro", "术语词典", "翻译记忆"), requiredTranslatorEngine = TranslatorEngine.NIUTRANS),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_youdao_pictrans, listOf("youdao", "有道", "图片翻译", "pictrans", "ocrtransapi", "端到端"), requiredTranslatorEngine = TranslatorEngine.YOUDAO_PICTRANS),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_google, listOf("google", "谷歌", "translate"), requiredTranslatorEngine = TranslatorEngine.GOOGLE),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_google_mlkit, listOf("google ml kit", "mlkit", "on-device", "offline", "端侧", "离线"), requiredTranslatorEngine = TranslatorEngine.GOOGLE_ML_KIT),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_volc, listOf("volc", "volcengine", "火山", "字节", "doubao", "bytedance", "access key", "AK", "SK", "region", "区域"), requiredTranslatorEngine = TranslatorEngine.VOLC),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_baidu_fanyi, listOf("baidu fanyi", "百度翻译", "fanyi-api", "appid", "开放平台"), requiredTranslatorEngine = TranslatorEngine.BAIDU_FANYI),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_tencent_translator, listOf("tencent", "腾讯", "tmt", "tmtcloud", "腾讯云翻译"), requiredTranslatorEngine = TranslatorEngine.TENCENT),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_source_lang, listOf("source", "源语言")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_target_lang, listOf("target", "目标语言")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_prompt, listOf("prompt", "提示词", "system")),
-    SearchEntry(
-        SectionKeys.TRANSLATE,
-        R.string.settings_section_translator,
-        R.string.settings_openai_request_options_title,
-        SETTINGS_SEARCH_LLM_REQUEST_OPTION_KEYWORDS,
-    ),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_streaming, listOf("streaming", "流式")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_send_screen_image, listOf("vision", "image", "multimodal", "画面", "图片", "多模态", "发送画面")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_thinking_mode, listOf("thinking", "reasoning", "思考", "推理")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_translation_mode, listOf("translation mode", "context", "翻译模式", "上下文", "同屏", "连续")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_glossary_enabled, listOf("name consistency", "term memory", "译名一致性", "人名", "专名")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_send_app_name, listOf("send app name", "prompt app context", "发送应用名称", "模型应用名称")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_foreground_app_detection, listOf("app detection", "foreground app", "accessibility", "usage access", "应用识别", "前台应用")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_grant_usage_access, listOf("usage permission", "usage access", "permission", "使用情况权限", "使用情况访问", "授权")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_manage_glossary, listOf("translation library", "glossary", "terminology", "translation memory", "翻译库", "术语库", "翻译记忆", "专业名词")),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_manage_dictionary_library, listOf("dictionary library", "offline dictionary", "word definition", "词典库", "离线词典", "单词释义")),
-    SearchEntry(
-        SectionKeys.OCR,
-        R.string.settings_section_ocr,
-        R.string.settings_translation_output_follow_title,
-        listOf("follow recognition", "recognized layout", "跟随识别", "识别文字排列"),
-        optionLabelResIds = listOf(R.string.settings_translation_output_follow),
-    ),
-    SearchEntry(
-        SectionKeys.OCR,
-        R.string.settings_section_ocr,
-        R.string.settings_translation_output_layout_label,
-        listOf("output direction", "translation layout", "writing mode", "译文方向", "译文排列"),
-        optionLabelResIds = listOf(
-            R.string.settings_translation_output_follow_title,
-            R.string.settings_translation_output_follow,
-            R.string.settings_translation_output_horizontal,
-            R.string.settings_translation_output_vertical,
-            R.string.settings_translation_output_ltr,
-            R.string.settings_translation_output_rtl,
+        SearchEntry(SettingsSearchArea.TTS, R.string.settings_section_tts,
+            listOf("tts", "text to speech", "voice output", "语音", "朗读"),
         ),
-    ),
-    SearchEntry(SectionKeys.TRANSLATE, R.string.settings_section_translator, R.string.settings_search_item_local_llm_model, listOf("local llm", "gguf", "hy-mt", "sakura", "model download", "model import", "端侧模型", "本地模型", "模型下载", "模型导入")),
-
-    // —— OCR 引擎 ——
-    SearchEntry(
-        SectionKeys.OCR,
-        R.string.settings_section_ocr,
-        R.string.settings_search_item_ocr_switch,
-        listOf("ML Kit", "百度", "腾讯", "Paddle", "OCR engine"),
-        optionLabelResIds = listOf(
-            R.string.settings_ocr_chip_auto,
-            R.string.settings_ocr_chip_japanese,
-            R.string.settings_ocr_chip_korean,
-            R.string.settings_ocr_chip_chinese,
-            R.string.settings_ocr_chip_latin,
-            R.string.settings_ocr_chip_baidu,
-            R.string.settings_ocr_chip_tencent,
-            R.string.settings_ocr_chip_youdao,
-            R.string.settings_ocr_chip_paddle_ai_studio,
-            R.string.settings_ocr_chip_paddle,
-            R.string.settings_ocr_chip_umi,
-            R.string.settings_ocr_chip_luna,
-            R.string.settings_ocr_chip_manga_ocr_ja,
+        SearchEntry(SettingsSearchArea.TTS, R.string.settings_search_item_tts_enable,
+            listOf("tts", "text to speech", "speak", "voice output", "read aloud", "语音", "朗读", "播报"),
         ),
-    ),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_paddle_ai_studio, listOf("PP-OCRv6 Online", "Paddle AI Studio", "Access Token", "在线 OCR", "云端 OCR")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_paddle_download, listOf("ONNX", "v5", "v6", "PP-OCRv6", "模型", "model", "镜像", "mirror", "本地导入", "local import", "import", "导入", "delete", "删除")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_manga_ocr_download, listOf("manga", "manga-ocr", "日漫", "漫画", "竖排", "vertical", "ONNX", "模型", "model", "download", "下载", "本地导入", "local import", "import", "导入", "delete", "删除")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_umi_ocr, listOf("umi", "Umi-OCR", "local http", "局域网", "本机", "PC", "1224", "api/ocr")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_luna_ocr, listOf("luna", "LunaTranslator", "露娜", "local http", "局域网", "本机", "PC", "api/ocr")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_baidu_api_key, listOf("baidu", "百度", "secret key", "secret", "密钥")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_baidu_endpoint, listOf("百度", "baidu", "general", "accurate", "webimage", "含位置", "标准版", "高精度")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_baidu_lang, listOf("百度", "baidu", "language", "语种", "CHN_ENG", "JAP", "KOR", "auto_detect")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_tencent_secret, listOf("tencent", "腾讯", "secret id", "secret key", "secretid", "secretkey", "密钥")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_tencent_endpoint, listOf("tencent", "腾讯", "general basic", "general accurate", "recognize agent", "高精度", "智能 agent")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_tencent_lang, listOf("tencent", "腾讯", "language", "语种", "mix", "zh_rare", "auto")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_tencent_region, listOf("tencent", "腾讯", "region", "区域", "ap-guangzhou", "广州")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_youdao_ocr, listOf("youdao", "有道", "ocrapi", "app key", "app secret")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_dbnet_advanced, listOf("dbnet", "threshold", "prob", "box score", "unclip", "bubble", "cluster", "gap", "advanced", "阈值", "二值化", "连通域", "外扩", "气泡", "聚类", "高级")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_capture_content_orientation_label, listOf("content orientation", "cloud phone", "remote desktop", "landscape", "portrait", "指定方向", "云手机", "远程桌面", "横屏", "竖屏")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_orient_auto_detect_title, listOf("orientation", "text orientation", "direction", "vertical", "horizontal", "自动判别", "方向", "文本方向", "竖排", "横排")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_manual_orientation, listOf("manual", "lock", "orientation", "vertical", "horizontal", "stacked", "手动", "锁定", "方向", "竖排", "横排", "逐字")),
-    if (OrientationModelVisibilityPolicy.userManagementVisible) {
-        SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_orientation_model, listOf("orientation model", "doc orientation", "direction model", "ONNX", "方向模型", "文本方向模型", "模型", "download", "下载", "本地导入", "local import", "导入", "delete", "删除"))
-    } else {
-        null
-    },
-
-    SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_section_capture_region, listOf("capture region", "screenshot region", "截屏区域", "截图区域")),
-        SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_capture_region_border_enabled, listOf("show border", "indicator", "显示边框", "区域状态")),
-        SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_capture_region_hide_on_capture, listOf("hide during capture", "auto hide border", "截屏时自动隐藏", "截图隐藏", "边框闪烁")),
-    SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_capture_region_move_enabled, listOf("move", "resize", "drag", "调整", "移动", "缩放", "拖动")),
-    SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_capture_region_style_customization, listOf("region style", "customize", "区域样式", "样式自定义")),
-    SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_capture_region_border_color, SETTINGS_SEARCH_COLOR_KEYWORDS),
-    SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_capture_region_border_width_format, listOf("border width", "thickness", "边框粗细", "线宽")),
-    SearchEntry(SectionKeys.CAPTURE_REGION, R.string.settings_section_capture_region, R.string.settings_floating_window_border_style_label, listOf("solid", "dashed", "dotted", "实线", "虚线", "点线", "边框样式")),
-
-    // —— 图像预处理（在 OCR section 内）——
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_upscale, listOf("upscale", "放大", "上采样", "preprocess", "图像预处理")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_invert, listOf("invert", "反色", "暗底白字", "preprocess", "图像预处理")),
-    SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, R.string.settings_search_item_binarize, listOf("binarize", "otsu", "二值化", "preprocess", "图像预处理")),
-
-    // —— 显示 ——
-    SearchEntry(
-        SectionKeys.OVERLAY,
-        R.string.settings_section_overlay,
-        R.string.settings_search_item_render_mode,
-        listOf("紧贴", "横幅", "banner", "render", "display mode", "floating window", "悬浮窗"),
-        optionLabelResIds = listOf(
-            R.string.settings_render_blocks_chip,
-            R.string.settings_render_banner_chip,
-            R.string.settings_render_floating_window_chip,
+        SearchEntry(SettingsSearchArea.TTS, R.string.settings_search_item_tts_provider,
+            listOf("system tts", "android tts", "generic http", "luna", "pc", "volcengine", "aliyun", "火山", "阿里", "音色", "情绪"),
         ),
-    ),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_translation_block_interaction, SETTINGS_SEARCH_TRANSLATION_BLOCK_INTERACTION_KEYWORDS),
-    SearchEntry(
-        SectionKeys.OVERLAY,
-        R.string.settings_section_overlay,
-        R.string.settings_search_item_placement,
-        listOf("下方", "上方", "覆盖", "below", "above", "overlap", "placement"),
-        optionLabelResIds = listOf(
-            R.string.settings_placement_below_chip,
-            R.string.settings_placement_overlap_chip,
-            R.string.settings_placement_above_chip,
+        SearchEntry(SettingsSearchArea.TTS, R.string.settings_search_item_tts_http,
+            listOf("tts url", "tts token", "http tts", "gateway", "adapter", "base url", "json base64", "binary audio", "本地网关", "适配器"),
         ),
-    ),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_offset, listOf("offset", "微调")),
-    SearchEntry(
-        SectionKeys.OVERLAY,
-        R.string.settings_overlay_rendering_title,
-        R.string.settings_search_item_overlay_theme,
-        listOf("深色", "浅色", "纸张", "霜玻璃", "琥珀", "theme", "dark", "light", "frost", "amber"),
-        optionLabelResIds = listOf(
-            R.string.settings_theme_classic_dark,
-            R.string.settings_theme_amber_gold,
-            R.string.settings_theme_paper_light,
-            R.string.settings_theme_frost_glass,
-            R.string.settings_theme_custom,
+        SearchEntry(SettingsSearchArea.PRESETS, R.string.settings_section_translation_presets, listOf("preset", "presets", "profile", "mode", "系统预设方案", "翻译预设", "预设", "模式")),
+        SearchEntry(SettingsSearchArea.PRESETS, R.string.settings_search_item_preset_transfer, SETTINGS_SEARCH_TRANSFER_KEYWORDS),
+
+        // —— 翻译引擎 ——
+        SearchEntry(SettingsSearchArea.TRANSLATOR_ENGINE, R.string.settings_search_item_translator_engine,
+            listOf("OpenAI", "DeepL", "LLM", "翻译引擎"),
+            optionLabelResIds = listOf(
+                R.string.settings_engine_openai_llm,
+                R.string.settings_engine_anthropic_llm,
+                R.string.settings_engine_deepl,
+                R.string.settings_engine_niutrans,
+                R.string.settings_engine_youdao_pictrans,
+                R.string.settings_engine_google,
+                R.string.settings_on_device_translation_english,
+                R.string.settings_ocr_chip_chinese,
+                R.string.settings_ocr_chip_japanese,
+                R.string.settings_ocr_chip_korean,
+                R.string.settings_engine_volc,
+                R.string.settings_engine_baidu_fanyi,
+                R.string.settings_engine_tencent,
+                R.string.settings_engine_local_sakura,
+                R.string.settings_engine_local_hymt2,
+            ),
         ),
-    ),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title, R.string.settings_search_item_custom_theme, SETTINGS_SEARCH_COLOR_KEYWORDS),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title, R.string.settings_search_item_border_style, listOf("solid", "dashed", "dotted", "double", "groove", "实线", "虚线", "点线", "双线", "凹槽", "边框样式")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title, R.string.settings_search_item_text_size, listOf("font size", "字号", "字体大小")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title, R.string.settings_search_item_text_style, listOf("bold", "italic", "underline", "letter spacing", "line spacing", "alignment", "outline", "stroke", "shadow", "加粗", "倾斜", "下划线", "字符间距", "行距", "对齐", "描边", "阴影")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title, R.string.settings_search_item_overlay_font, listOf("font", "ttf", "字体", "自定义字体", "译文字体")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_overlay_rendering_title, R.string.settings_search_item_alpha, listOf("alpha", "opacity", "透明度")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_floating_window_content, listOf("floating window", "悬浮窗", "原文+译文", "仅译文", "src dst", "content mode")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_floating_window_locked, listOf("lock", "锁定", "悬浮窗")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_floating_window_reset, listOf("reset", "重置", "还原", "默认", "default", "floating window", "悬浮窗", "geometry", "几何", "位置", "尺寸", "size")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_allow_wrap, listOf("wrap", "换行", "single line", "多行")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_avoid_collision, listOf("collision", "碰撞", "避撞", "重叠")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_merge_adjacent, listOf("merge", "合并", "重叠", "拆段")),
-    SearchEntry(SectionKeys.OVERLAY, R.string.settings_section_overlay, R.string.settings_search_item_merge_strength, listOf("strength", "强度", "保守", "标准", "激进", "conservative", "standard", "aggressive")),
-
-    // —— 悬浮按钮 ——
-    // 注意：floating_size 历史误指 OVERLAY，0.3.x 起改成 FLOATING（实际控件在 floating section）。
-    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_search_item_floating_size, listOf("floating", "圆球", "悬浮", "size", "大小")),
-    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_search_item_floating_alpha, listOf("floating", "button", "操作球", "悬浮按钮", "透明度", "opacity", "alpha")),
-    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_search_item_floating_snap, listOf("snap", "贴边", "edge")),
-    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_search_item_floating_auto_dock, listOf("auto dock", "自动停靠", "停靠", "藏边")),
-    SearchEntry(SectionKeys.FLOATING, R.string.settings_section_floating, R.string.settings_search_item_floating_dock_inset, listOf("inset", "贴边距离", "手势", "全面屏", "gesture")),
-    SearchEntry(SectionKeys.INPUT_TRANSLATION, R.string.settings_section_input_translation, R.string.settings_search_item_input_translation, listOf("input translation", "输入翻译", "输入框", "双击", "full screen", "word select", "全屏翻译", "划词翻译")),
-
-    // —— 弧菜单按钮顺序 ——
-    SearchEntry(SectionKeys.ARC_MENU, R.string.settings_section_arc_menu, R.string.settings_search_item_arc_menu_order, listOf("arc menu", "弧菜单", "弧形", "顺序", "order", "reorder", "排序", "拖动", "menu", "按钮", "page", "page size", "分页", "每页", "翻页", "loop", "region", "home", "skill", "技能", "划词", "language", "语言", "源语言", "目标语言")),
-
-    // —— 划词翻译 ——
-    SearchEntry(SectionKeys.WORD_SELECT, R.string.settings_section_word_select, R.string.settings_search_item_word_select_precise, listOf("划词", "word select", "precise", "adjust", "松手", "精确调整", "release")),
-    SearchEntry(SectionKeys.WORD_SELECT, R.string.settings_section_word_select, R.string.settings_search_item_word_select_card_mode, listOf("划词", "word select", "card", "overlay", "卡片", "叠加", "全屏模式")),
-    SearchEntry(SectionKeys.WORD_SELECT, R.string.settings_section_word_select, R.string.settings_search_item_word_select_remember, listOf("划词", "word select", "remember", "记住", "选框", "region")),
-    SearchEntry(SectionKeys.WORD_SELECT, R.string.settings_section_word_select, R.string.settings_word_select_extract_only, listOf("划词", "word select", "extract", "OCR", "仅提取文字", "识别")),
-    SearchEntry(SectionKeys.WORD_SELECT, R.string.settings_section_word_select, R.string.settings_search_item_floating_window_auto_hide, listOf("划词", "word select", "floating window", "悬浮窗", "遮挡", "自动隐藏", "闪烁", "capture")),
-
-    // —— 触发器 ——
-    SearchEntry(SectionKeys.TRIGGER, R.string.settings_section_trigger, R.string.settings_search_item_loop_interval, listOf("loop", "循环", "interval", "间隔")),
-    SearchEntry(
-        SectionKeys.TRIGGER,
-        R.string.settings_section_trigger,
-        R.string.settings_search_item_loop_trigger_mode,
-        SETTINGS_SEARCH_LOOP_TRIGGER_KEYWORDS,
-        optionLabelResIds = listOf(
-            R.string.settings_loop_trigger_fixed,
-            R.string.settings_loop_trigger_smart,
-            R.string.settings_loop_trigger_settled,
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_base_url, listOf("base url"), requiredTranslatorEngine = TranslatorEngine.OPENAI),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_api_key, listOf("api key"), requiredTranslatorEngine = TranslatorEngine.OPENAI),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_model_name, listOf("model", "模型名"), requiredTranslatorEngine = TranslatorEngine.OPENAI),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_anthropic_base_url, listOf("anthropic", "claude", "messages api", "base url"), requiredTranslatorEngine = TranslatorEngine.ANTHROPIC),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_anthropic_api_key, listOf("anthropic", "claude", "x-api-key"), requiredTranslatorEngine = TranslatorEngine.ANTHROPIC),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_anthropic_model, listOf("anthropic", "claude", "model", "模型名"), requiredTranslatorEngine = TranslatorEngine.ANTHROPIC),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_deepl_api_key, listOf("deepl"), requiredTranslatorEngine = TranslatorEngine.DEEPL),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_deepl_pro, listOf("deepl pro"), requiredTranslatorEngine = TranslatorEngine.DEEPL),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_deepl_advanced, listOf("deeplx", "bearer", "official", "protocol", "自架", "高级", "协议", "deepl base url"), requiredTranslatorEngine = TranslatorEngine.DEEPL),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_niutrans, listOf("niutrans", "小牛翻译", "flash", "pro", "术语词典", "翻译记忆"), requiredTranslatorEngine = TranslatorEngine.NIUTRANS),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_youdao_pictrans, listOf("youdao", "有道", "图片翻译", "pictrans", "ocrtransapi", "端到端"), requiredTranslatorEngine = TranslatorEngine.YOUDAO_PICTRANS),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_google, listOf("google", "谷歌", "translate"), requiredTranslatorEngine = TranslatorEngine.GOOGLE),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_google_mlkit, listOf("google ml kit", "mlkit", "on-device", "offline", "端侧", "离线"), requiredTranslatorEngine = TranslatorEngine.GOOGLE_ML_KIT),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_volc, listOf("volc", "volcengine", "火山", "字节", "doubao", "bytedance", "access key", "AK", "SK", "region", "区域"), requiredTranslatorEngine = TranslatorEngine.VOLC),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_baidu_fanyi, listOf("baidu fanyi", "百度翻译", "fanyi-api", "appid", "开放平台"), requiredTranslatorEngine = TranslatorEngine.BAIDU_FANYI),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_PROVIDERS, R.string.settings_search_item_tencent_translator, listOf("tencent", "腾讯", "tmt", "tmtcloud", "腾讯云翻译"), requiredTranslatorEngine = TranslatorEngine.TENCENT),
+        SearchEntry(SettingsSearchArea.SOURCE_LANGUAGE, R.string.settings_search_item_source_lang, listOf("source", "源语言")),
+        SearchEntry(SettingsSearchArea.TARGET_LANGUAGE, R.string.settings_search_item_target_lang, listOf("target", "目标语言")),
+        SearchEntry(SettingsSearchArea.PROMPTS, R.string.settings_search_item_prompt, listOf("prompt", "提示词", "system")),
+        SearchEntry(SettingsSearchArea.PROMPTS, R.string.settings_openai_request_options_title,
+            SETTINGS_SEARCH_LLM_REQUEST_OPTION_KEYWORDS,
         ),
-    ),
-    SearchEntry(SectionKeys.TRIGGER, R.string.settings_section_trigger, R.string.settings_search_item_loop_similarity, SETTINGS_SEARCH_LOOP_SIMILARITY_KEYWORDS),
-    SearchEntry(
-        SectionKeys.TRIGGER,
-        R.string.settings_section_trigger,
-        R.string.settings_search_item_loop_region,
-        SETTINGS_SEARCH_LOOP_REGION_KEYWORDS,
-        optionLabelResIds = listOf(
-            R.string.settings_loop_text_region_auto,
-            R.string.settings_loop_text_region_lower,
-            R.string.settings_loop_text_region_anywhere,
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_search_item_streaming, listOf("streaming", "流式")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_search_item_send_screen_image, listOf("vision", "image", "multimodal", "画面", "图片", "多模态", "发送画面")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_search_item_thinking_mode, listOf("thinking", "reasoning", "思考", "推理")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_translation_mode, listOf("translation mode", "context", "翻译模式", "上下文", "同屏", "连续")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_glossary_enabled, listOf("name consistency", "term memory", "译名一致性", "人名", "专名")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_send_app_name, listOf("send app name", "prompt app context", "发送应用名称", "模型应用名称")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_foreground_app_detection, listOf("app detection", "foreground app", "accessibility", "usage access", "应用识别", "前台应用")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_grant_usage_access, listOf("usage permission", "usage access", "permission", "使用情况权限", "使用情况访问", "授权")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_manage_glossary, listOf("translation library", "glossary", "terminology", "translation memory", "翻译库", "术语库", "翻译记忆", "专业名词")),
+        SearchEntry(SettingsSearchArea.TRANSLATION_ASSISTANCE, R.string.settings_manage_dictionary_library, listOf("dictionary library", "offline dictionary", "word definition", "词典库", "离线词典", "单词释义")),
+        SearchEntry(SettingsSearchArea.ORIENTATION_OUTPUT, R.string.settings_translation_output_follow_title,
+            listOf("follow recognition", "recognized layout", "跟随识别", "识别文字排列"),
+            optionLabelResIds = listOf(R.string.settings_translation_output_follow),
         ),
-    ),
-    SearchEntry(SectionKeys.TRIGGER, R.string.settings_section_trigger, R.string.settings_search_item_a11y_volume, listOf("无障碍", "a11y", "accessibility", "volume", "音量")),
+        SearchEntry(SettingsSearchArea.ORIENTATION_OUTPUT, R.string.settings_translation_output_layout_label,
+            listOf("output direction", "translation layout", "writing mode", "译文方向", "译文排列"),
+            optionLabelResIds = listOf(
+                R.string.settings_translation_output_follow_title,
+                R.string.settings_translation_output_follow,
+                R.string.settings_translation_output_horizontal,
+                R.string.settings_translation_output_vertical,
+                R.string.settings_translation_output_ltr,
+                R.string.settings_translation_output_rtl,
+            ),
+        ),
+        SearchEntry(SettingsSearchArea.TRANSLATOR_ENGINE, R.string.settings_search_item_local_llm_model, listOf("local llm", "gguf", "hy-mt", "sakura", "model download", "model import", "端侧模型", "本地模型", "模型下载", "模型导入")),
 
-    // —— 开发者诊断 ——
-    SearchEntry(
-        SectionKeys.DEVELOPER,
-        R.string.settings_section_developer,
-        R.string.settings_search_item_developer_ocr,
-        SETTINGS_SEARCH_DEVELOPER_OCR_KEYWORDS,
-    ),
+        // —— OCR 引擎 ——
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_ocr_switch,
+            listOf("ML Kit", "百度", "腾讯", "Paddle", "OCR engine"),
+            optionLabelResIds = listOf(
+                R.string.settings_ocr_chip_auto,
+                R.string.settings_ocr_chip_japanese,
+                R.string.settings_ocr_chip_korean,
+                R.string.settings_ocr_chip_chinese,
+                R.string.settings_ocr_chip_latin,
+                R.string.settings_ocr_chip_baidu,
+                R.string.settings_ocr_chip_tencent,
+                R.string.settings_ocr_chip_youdao,
+                R.string.settings_ocr_chip_paddle_ai_studio,
+                R.string.settings_ocr_chip_paddle,
+                R.string.settings_ocr_chip_umi,
+                R.string.settings_ocr_chip_luna,
+                R.string.settings_ocr_chip_manga_ocr_ja,
+            ),
+        ),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_paddle_ai_studio, listOf("PP-OCRv6 Online", "Paddle AI Studio", "Access Token", "在线 OCR", "云端 OCR")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_paddle_download, listOf("ONNX", "v5", "v6", "PP-OCRv6", "模型", "model", "镜像", "mirror", "本地导入", "local import", "import", "导入", "delete", "删除")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_manga_ocr_download, listOf("manga", "manga-ocr", "日漫", "漫画", "竖排", "vertical", "ONNX", "模型", "model", "download", "下载", "本地导入", "local import", "import", "导入", "delete", "删除")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_umi_ocr, listOf("umi", "Umi-OCR", "local http", "局域网", "本机", "PC", "1224", "api/ocr")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_luna_ocr, listOf("luna", "LunaTranslator", "露娜", "local http", "局域网", "本机", "PC", "api/ocr")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_baidu_api_key, listOf("baidu", "百度", "secret key", "secret", "密钥")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_baidu_endpoint, listOf("百度", "baidu", "general", "accurate", "webimage", "含位置", "标准版", "高精度")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_baidu_lang, listOf("百度", "baidu", "language", "语种", "CHN_ENG", "JAP", "KOR", "auto_detect")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_tencent_secret, listOf("tencent", "腾讯", "secret id", "secret key", "secretid", "secretkey", "密钥")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_tencent_endpoint, listOf("tencent", "腾讯", "general basic", "general accurate", "recognize agent", "高精度", "智能 agent")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_tencent_lang, listOf("tencent", "腾讯", "language", "语种", "mix", "zh_rare", "auto")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_tencent_region, listOf("tencent", "腾讯", "region", "区域", "ap-guangzhou", "广州")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_youdao_ocr, listOf("youdao", "有道", "ocrapi", "app key", "app secret")),
+        SearchEntry(SettingsSearchArea.OCR_ENGINE, R.string.settings_search_item_dbnet_advanced, listOf("dbnet", "threshold", "prob", "box score", "unclip", "bubble", "cluster", "gap", "advanced", "阈值", "二值化", "连通域", "外扩", "气泡", "聚类", "高级")),
+        SearchEntry(SettingsSearchArea.ORIENTATION_DETECTION, R.string.settings_capture_content_orientation_label, listOf("content orientation", "cloud phone", "remote desktop", "landscape", "portrait", "指定方向", "云手机", "远程桌面", "横屏", "竖屏")),
+        SearchEntry(SettingsSearchArea.ORIENTATION_DETECTION, R.string.settings_orient_auto_detect_title, listOf("orientation", "text orientation", "direction", "vertical", "horizontal", "自动判别", "方向", "文本方向", "竖排", "横排")),
+        SearchEntry(SettingsSearchArea.ORIENTATION_DETECTION, R.string.settings_search_item_manual_orientation, listOf("manual", "lock", "orientation", "vertical", "horizontal", "stacked", "手动", "锁定", "方向", "竖排", "横排", "逐字")),
+        if (OrientationModelVisibilityPolicy.userManagementVisible) {
+            SearchEntry(SettingsSearchArea.ORIENTATION_DETECTION, R.string.settings_search_item_orientation_model, listOf("orientation model", "doc orientation", "direction model", "ONNX", "方向模型", "文本方向模型", "模型", "download", "下载", "本地导入", "local import", "导入", "delete", "删除"))
+        } else {
+            null
+        },
 
-    SearchEntry(SectionKeys.DEVELOPER, R.string.settings_section_developer,
-        R.string.settings_performance_overlay_label,
-        listOf("performance", "stats", "tokens", "memory", "cpu", "OCR", "производительность", "статистика")),
+        SearchEntry(SettingsSearchArea.CAPTURE_REGION, R.string.settings_section_capture_region, listOf("capture region", "screenshot region", "截屏区域", "截图区域")),
+            SearchEntry(SettingsSearchArea.CAPTURE_REGION, R.string.settings_capture_region_border_enabled, listOf("show border", "indicator", "显示边框", "区域状态")),
+            SearchEntry(SettingsSearchArea.CAPTURE_REGION, R.string.settings_capture_region_hide_on_capture, listOf("hide during capture", "auto hide border", "截屏时自动隐藏", "截图隐藏", "边框闪烁")),
+        SearchEntry(SettingsSearchArea.CAPTURE_REGION, R.string.settings_capture_region_move_enabled, listOf("move", "resize", "drag", "调整", "移动", "缩放", "拖动")),
+        SearchEntry(SettingsSearchArea.CAPTURE_STYLE, R.string.settings_capture_region_style_customization, listOf("region style", "customize", "区域样式", "样式自定义")),
+        SearchEntry(SettingsSearchArea.CAPTURE_STYLE, R.string.settings_capture_region_border_color, SETTINGS_SEARCH_COLOR_KEYWORDS),
+        SearchEntry(SettingsSearchArea.CAPTURE_STYLE, R.string.settings_capture_region_border_width_format, listOf("border width", "thickness", "边框粗细", "线宽")),
+        SearchEntry(SettingsSearchArea.CAPTURE_STYLE, R.string.settings_floating_window_border_style_label, listOf("solid", "dashed", "dotted", "实线", "虚线", "点线", "边框样式")),
 
-    // —— 网络 ——
-    SearchEntry(SectionKeys.NETWORK, R.string.settings_section_network, R.string.settings_search_item_api_timeout, listOf("timeout", "超时", "网络", "network")),
-    SearchEntry(SectionKeys.NETWORK, R.string.settings_section_network, R.string.settings_search_item_llm_mirror, listOf("mirror", "hf-mirror", "huggingface", "download source", "模型下载源", "下载源", "镜像", "自定义 URL", "local llm", "llm model")),
-    SearchEntry(SectionKeys.NETWORK, R.string.settings_section_network, R.string.settings_search_item_cleartext_hosts, listOf("cleartext", "http", "明文", "白名单", "host", "自架", "私有")),
+        // —— 图像预处理（在 OCR section 内）——
+        SearchEntry(SettingsSearchArea.PREPROCESS, R.string.settings_search_item_upscale, listOf("upscale", "放大", "上采样", "preprocess", "图像预处理")),
+        SearchEntry(SettingsSearchArea.PREPROCESS, R.string.settings_search_item_invert, listOf("invert", "反色", "暗底白字", "preprocess", "图像预处理")),
+        SearchEntry(SettingsSearchArea.PREPROCESS, R.string.settings_search_item_binarize, listOf("binarize", "otsu", "二值化", "preprocess", "图像预处理")),
 
-    SearchEntry(SectionKeys.GENERAL, R.string.settings_section_app_lang, R.string.settings_section_app_lang, listOf("language", "locale", "语言", "中文", "english", "i18n")),
+        // —— 显示 ——
+        SearchEntry(SettingsSearchArea.OVERLAY_MODE, R.string.settings_search_item_render_mode,
+            listOf("紧贴", "横幅", "banner", "render", "display mode", "floating window", "悬浮窗"),
+            optionLabelResIds = listOf(
+                R.string.settings_render_blocks_chip,
+                R.string.settings_render_banner_chip,
+                R.string.settings_render_floating_window_chip,
+            ),
+        ),
+        SearchEntry(SettingsSearchArea.OVERLAY_DISPLAY, R.string.settings_search_item_translation_block_interaction, SETTINGS_SEARCH_TRANSLATION_BLOCK_INTERACTION_KEYWORDS),
+        SearchEntry(SettingsSearchArea.OVERLAY_DISPLAY, R.string.settings_search_item_placement,
+            listOf("下方", "上方", "覆盖", "below", "above", "overlap", "placement"),
+            optionLabelResIds = listOf(
+                R.string.settings_placement_below_chip,
+                R.string.settings_placement_overlap_chip,
+                R.string.settings_placement_above_chip,
+            ),
+        ),
+        SearchEntry(SettingsSearchArea.OVERLAY_DISPLAY, R.string.settings_search_item_offset, listOf("offset", "微调")),
+        SearchEntry(SettingsSearchArea.OVERLAY_THEME, R.string.settings_search_item_overlay_theme,
+            listOf("深色", "浅色", "纸张", "霜玻璃", "琥珀", "theme", "dark", "light", "frost", "amber"),
+            optionLabelResIds = listOf(
+                R.string.settings_theme_classic_dark,
+                R.string.settings_theme_amber_gold,
+                R.string.settings_theme_paper_light,
+                R.string.settings_theme_frost_glass,
+                R.string.settings_theme_custom,
+            ),
+        ),
+        SearchEntry(SettingsSearchArea.OVERLAY_THEME, R.string.settings_search_item_custom_theme, SETTINGS_SEARCH_COLOR_KEYWORDS),
+        SearchEntry(SettingsSearchArea.OVERLAY_THEME, R.string.settings_search_item_border_style, listOf("solid", "dashed", "dotted", "double", "groove", "实线", "虚线", "点线", "双线", "凹槽", "边框样式")),
+        SearchEntry(SettingsSearchArea.OVERLAY_TEXT, R.string.settings_search_item_text_size, listOf("font size", "字号", "字体大小")),
+        SearchEntry(SettingsSearchArea.OVERLAY_TEXT, R.string.settings_search_item_text_style, listOf("bold", "italic", "underline", "letter spacing", "line spacing", "alignment", "outline", "stroke", "shadow", "加粗", "倾斜", "下划线", "字符间距", "行距", "对齐", "描边", "阴影")),
+        SearchEntry(SettingsSearchArea.OVERLAY_TEXT, R.string.settings_search_item_overlay_font, listOf("font", "ttf", "字体", "自定义字体", "译文字体")),
+        SearchEntry(SettingsSearchArea.OVERLAY_TEXT, R.string.settings_search_item_alpha, listOf("alpha", "opacity", "透明度")),
+        SearchEntry(SettingsSearchArea.OVERLAY_MODE, R.string.settings_search_item_floating_window_content, listOf("floating window", "悬浮窗", "原文+译文", "仅译文", "src dst", "content mode")),
+        SearchEntry(SettingsSearchArea.OVERLAY_WINDOW, R.string.settings_search_item_floating_window_locked, listOf("lock", "锁定", "悬浮窗")),
+        SearchEntry(SettingsSearchArea.OVERLAY_WINDOW, R.string.settings_search_item_floating_window_reset, listOf("reset", "重置", "还原", "默认", "default", "floating window", "悬浮窗", "geometry", "几何", "位置", "尺寸", "size")),
+        SearchEntry(SettingsSearchArea.OVERLAY_LAYOUT, R.string.settings_search_item_allow_wrap, listOf("wrap", "换行", "single line", "多行")),
+        SearchEntry(SettingsSearchArea.OVERLAY_LAYOUT, R.string.settings_search_item_avoid_collision, listOf("collision", "碰撞", "避撞", "重叠")),
+        SearchEntry(SettingsSearchArea.OVERLAY_LAYOUT, R.string.settings_search_item_merge_adjacent, listOf("merge", "合并", "重叠", "拆段")),
+        SearchEntry(SettingsSearchArea.OVERLAY_LAYOUT, R.string.settings_search_item_merge_strength, listOf("strength", "强度", "保守", "标准", "激进", "conservative", "standard", "aggressive")),
 
-    SearchEntry(SectionKeys.GENERAL, R.string.settings_section_theme_mode, R.string.settings_section_theme_mode, listOf("theme", "夜间", "白天", "深色", "浅色", "dark", "light", "night")),
-)
+        // —— 悬浮按钮 ——
+        // 注意：floating_size 历史误指 OVERLAY，0.3.x 起改成 FLOATING（实际控件在 floating section）。
+        SearchEntry(SettingsSearchArea.FLOATING, R.string.settings_search_item_floating_size, listOf("floating", "圆球", "悬浮", "size", "大小")),
+        SearchEntry(SettingsSearchArea.FLOATING, R.string.settings_search_item_floating_alpha, listOf("floating", "button", "操作球", "悬浮按钮", "透明度", "opacity", "alpha")),
+        SearchEntry(SettingsSearchArea.FLOATING, R.string.settings_search_item_floating_snap, listOf("snap", "贴边", "edge")),
+        SearchEntry(SettingsSearchArea.FLOATING, R.string.settings_search_item_floating_auto_dock, listOf("auto dock", "自动停靠", "停靠", "藏边")),
+        SearchEntry(SettingsSearchArea.FLOATING, R.string.settings_search_item_floating_dock_inset, listOf("inset", "贴边距离", "手势", "全面屏", "gesture")),
+        SearchEntry(SettingsSearchArea.INPUT_TRANSLATION, R.string.settings_search_item_input_translation, listOf("input translation", "输入翻译", "输入框", "双击", "full screen", "word select", "全屏翻译", "划词翻译")),
 
-internal fun settingsSearchSectionKeys(): Set<String> = SETTING_ITEMS.mapTo(linkedSetOf()) { it.sectionKey }
-internal fun settingsSearchItemLabelResIds(): Set<Int> = SETTING_ITEMS.mapTo(linkedSetOf()) { it.itemLabelRes }
-internal fun settingsSearchTargetResIds(): Set<Int> = SETTING_ITEMS.mapTo(linkedSetOf()) { it.targetId }
-internal fun settingsSearchEntryIds(): Set<String> = SETTING_ITEMS.mapTo(linkedSetOf()) { it.entryId }
-internal fun settingsSearchEntryCount(): Int = SETTING_ITEMS.size
+        // —— 弧菜单按钮顺序 ——
+        SearchEntry(SettingsSearchArea.ARC_MENU, R.string.settings_search_item_arc_menu_order, listOf("arc menu", "弧菜单", "弧形", "顺序", "order", "reorder", "排序", "拖动", "menu", "按钮", "page", "page size", "分页", "每页", "翻页", "loop", "region", "home", "skill", "技能", "划词", "language", "语言", "源语言", "目标语言")),
+
+        // —— 划词翻译 ——
+        SearchEntry(SettingsSearchArea.WORD_SELECT, R.string.settings_search_item_word_select_precise, listOf("划词", "word select", "precise", "adjust", "松手", "精确调整", "release")),
+        SearchEntry(SettingsSearchArea.WORD_SELECT, R.string.settings_search_item_word_select_card_mode, listOf("划词", "word select", "card", "overlay", "卡片", "叠加", "全屏模式")),
+        SearchEntry(SettingsSearchArea.WORD_SELECT, R.string.settings_search_item_word_select_remember, listOf("划词", "word select", "remember", "记住", "选框", "region")),
+        SearchEntry(SettingsSearchArea.WORD_SELECT, R.string.settings_word_select_extract_only, listOf("划词", "word select", "extract", "OCR", "仅提取文字", "识别")),
+        SearchEntry(SettingsSearchArea.WORD_SELECT, R.string.settings_search_item_floating_window_auto_hide, listOf("划词", "word select", "floating window", "悬浮窗", "遮挡", "自动隐藏", "闪烁", "capture")),
+
+        // —— 触发器 ——
+        SearchEntry(SettingsSearchArea.TRIGGER, R.string.settings_search_item_loop_interval, listOf("loop", "循环", "interval", "间隔")),
+        SearchEntry(SettingsSearchArea.TRIGGER, R.string.settings_search_item_loop_trigger_mode,
+            SETTINGS_SEARCH_LOOP_TRIGGER_KEYWORDS,
+            optionLabelResIds = listOf(
+                R.string.settings_loop_trigger_fixed,
+                R.string.settings_loop_trigger_smart,
+                R.string.settings_loop_trigger_settled,
+            ),
+        ),
+        SearchEntry(SettingsSearchArea.TRIGGER, R.string.settings_search_item_loop_similarity, SETTINGS_SEARCH_LOOP_SIMILARITY_KEYWORDS),
+        SearchEntry(SettingsSearchArea.TRIGGER, R.string.settings_search_item_loop_region,
+            SETTINGS_SEARCH_LOOP_REGION_KEYWORDS,
+            optionLabelResIds = listOf(
+                R.string.settings_loop_text_region_auto,
+                R.string.settings_loop_text_region_lower,
+                R.string.settings_loop_text_region_anywhere,
+            ),
+        ),
+        SearchEntry(SettingsSearchArea.TRIGGER, R.string.settings_search_item_a11y_volume, listOf("无障碍", "a11y", "accessibility", "volume", "音量")),
+
+        // —— 开发者诊断 ——
+        SearchEntry(SettingsSearchArea.DEVELOPER, R.string.settings_search_item_developer_ocr,
+            SETTINGS_SEARCH_DEVELOPER_OCR_KEYWORDS,
+        ),
+
+        SearchEntry(SettingsSearchArea.DEVELOPER, R.string.settings_performance_overlay_label,
+            listOf("performance", "stats", "tokens", "memory", "cpu", "OCR", "производительность", "статистика")),
+
+        // —— 网络 ——
+        SearchEntry(SettingsSearchArea.NETWORK, R.string.settings_search_item_api_timeout, listOf("timeout", "超时", "网络", "network")),
+        SearchEntry(SettingsSearchArea.NETWORK, R.string.settings_search_item_llm_mirror, listOf("mirror", "hf-mirror", "huggingface", "download source", "模型下载源", "下载源", "镜像", "自定义 URL", "local llm", "llm model")),
+        SearchEntry(SettingsSearchArea.NETWORK, R.string.settings_search_item_cleartext_hosts, listOf("cleartext", "http", "明文", "白名单", "host", "自架", "私有")),
+
+        SearchEntry(SettingsSearchArea.APP_LANGUAGE, R.string.settings_section_app_lang, listOf("language", "locale", "语言", "中文", "english", "i18n")),
+
+        SearchEntry(SettingsSearchArea.THEME_MODE, R.string.settings_section_theme_mode, listOf("theme", "夜间", "白天", "深色", "浅色", "dark", "light", "night")),
+    ))
+}
+
+internal fun settingsSearchCatalogEntries(): List<SearchEntry> = searchCatalog.entries
+internal fun settingsSearchRoute(label: Int): SearchEntry? = searchCatalog.byLabel[label]
+internal fun settingsSearchSectionKeys(): Set<String> = searchCatalog.entries.mapTo(linkedSetOf()) { it.sectionKey }
+internal fun settingsSearchItemLabelResIds(): Set<Int> = searchCatalog.entries.mapTo(linkedSetOf()) { it.itemLabelRes }
+internal fun settingsSearchTargetResIds(): Set<Int> = searchCatalog.entries.mapTo(linkedSetOf()) { it.targetId }
+internal fun settingsSearchEntryIds(): Set<String> = searchCatalog.entries.mapTo(linkedSetOf()) { it.entryId }
+internal fun settingsSearchEntryCount(): Int = searchCatalog.entries.size
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)

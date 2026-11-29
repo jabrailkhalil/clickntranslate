@@ -148,11 +148,11 @@ class SettingsLazyLayoutTest {
         assertFalse("theme must not remain a standalone card", source.contains("SectionKeys.THEME_MODE"))
         assertTrue(
             "language search routes to general card",
-            source.contains("SearchEntry(SectionKeys.GENERAL, R.string.settings_section_app_lang"),
+            settingsSearchRoute(R.string.settings_section_app_lang)?.sectionKey == "general",
         )
         assertTrue(
             "theme search routes to general card",
-            source.contains("SearchEntry(SectionKeys.GENERAL, R.string.settings_section_theme_mode"),
+            settingsSearchRoute(R.string.settings_section_theme_mode)?.sectionKey == "general",
         )
     }
 
@@ -315,7 +315,7 @@ class SettingsLazyLayoutTest {
             Case("stable content padding", settings, "contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)"),
             Case("search index jump", settings, "selectedCategory = entry.sectionKey"),
             Case("child target registry", settings, "SettingsSearchTargetRegistry"),
-            Case("child bring into view", settings, "requester.bringIntoView()"),
+            Case("child bring into view", settings, "anchor?.bringIntoView()"),
             Case("two phase section jump", settings, "listState.scrollToItem(0)"),
             Case("route owns settings list state", main, "val settingsListState = rememberLazyListState()"),
             Case("route passes settings list state", main, "listState = settingsListState"),
@@ -354,10 +354,6 @@ class SettingsLazyLayoutTest {
         val ocrSection = source
             .substringAfter("item(key = SectionKeys.OCR)")
             .substringBefore("item(key = SectionKeys.OVERLAY)")
-        val ocrSearchTargets = source
-            .substringAfter("private val SEARCH_TARGET_OCR_ENGINE")
-            .substringBefore("private val SEARCH_TARGET_ORIENTATION_DETECTION")
-
         data class Case(
             val name: String,
             val settingRes: String,
@@ -383,14 +379,11 @@ class SettingsLazyLayoutTest {
             assertTrue("${case.name} control is not inside OCR", ocrSection.contains(case.settingRes))
             assertTrue(
                 "${case.name} is missing from the OCR child search target",
-                ocrSearchTargets.contains(case.searchRes),
+                ocrSection.contains("SettingsSearchTarget(searchTargetRegistry, " + case.searchRes + ")"),
             )
             assertTrue(
                 "${case.name} search entry must route to OCR",
-                source.contains(
-                    "SearchEntry(SectionKeys.OCR, R.string.settings_section_ocr, " +
-                        "${case.searchRes},"
-                ),
+                settingsSearchRoute(R.string::class.java.getField(case.searchRes.substringAfterLast('.')).getInt(null))?.sectionKey == "ocr",
             )
         }
 
@@ -459,9 +452,7 @@ class SettingsLazyLayoutTest {
         ).forEach { case ->
             assertTrue(
                 "${case.name} search must route to OCR",
-                Regex(
-                    """SearchEntry\(\s*SectionKeys\.OCR,\s*R\.string\.settings_section_ocr,\s*${Regex.escape(case.target)},"""
-                ).containsMatchIn(source),
+                settingsSearchRoute(R.string::class.java.getField(case.target.substringAfterLast('.')).getInt(null))?.sectionKey == "ocr",
             )
         }
         assertTrue(
