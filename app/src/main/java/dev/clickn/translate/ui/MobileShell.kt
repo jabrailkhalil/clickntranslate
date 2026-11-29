@@ -862,66 +862,68 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
                 if (!sheetState.isVisible && canDismiss()) onDismiss()
             }
         }
-        if (pinSave) {
-            // Keep Save in reach when a landscape keyboard leaves room for only one field.
-            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(providerName(engine), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                saveAction(Modifier.heightIn(min = 48.dp))
-            }
-        }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 600.dp).imePadding().testTag("provider-form"), contentPadding = PaddingValues(24.dp, 0.dp, 24.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (!pinSave) item { Text(providerName(engine), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
-            if (fields.isEmpty()) item { Text(stringResource(if (local) R.string.mobile_models_body else R.string.mobile_no_key), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (engine == TranslatorEngine.MYMEMORY) item { Text(stringResource(R.string.mobile_explicit_source), style = MaterialTheme.typography.bodyMedium) }
-            items(fields) { field ->
-                var visible by remember { mutableStateOf(false) }
-                OutlinedTextField(field.read(draft), { value -> editor.draft.update { field.write(it, value) }; viewModel.clearConnection() }, Modifier.fillMaxWidth(), enabled = !saving,
-                    label = { Text(field.label) }, isError = field.label == server && !validConfig, singleLine = true, shape = MaterialTheme.shapes.small,
-                    visualTransformation = if (field.secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
-                    trailingIcon = if (field.secret) ({ IconButton(onClick = { visible = !visible }, enabled = !saving) {
-                        Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            stringResource(if (visible) R.string.mobile_hide_key else R.string.mobile_show_key))
-                    } }) else null)
-            }
-            if (engine == TranslatorEngine.DEEPL) item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("DeepL API Pro", Modifier.weight(1f)); Switch(draft.deeplPro, { value -> editor.draft.update { it.copy(deeplPro = value) }; viewModel.clearConnection() }, enabled = !saving)
+        val editorBounds = if (pinSave) {
+            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .testTag("provider-compact-editor")
+        } else Modifier
+        Row(Modifier.fillMaxWidth().then(editorBounds), verticalAlignment = Alignment.Top) {
+            val formPadding = PaddingValues(start = 24.dp, end = if (pinSave) 12.dp else 24.dp, bottom = 24.dp)
+            LazyColumn(Modifier.weight(1f).heightIn(max = 600.dp).imePadding().testTag("provider-form"),
+                contentPadding = formPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                item { Text(providerName(engine), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+                if (fields.isEmpty()) item { Text(stringResource(if (local) R.string.mobile_models_body else R.string.mobile_no_key), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (engine == TranslatorEngine.MYMEMORY) item { Text(stringResource(R.string.mobile_explicit_source), style = MaterialTheme.typography.bodyMedium) }
+                items(fields) { field ->
+                    var visible by remember { mutableStateOf(false) }
+                    OutlinedTextField(field.read(draft), { value -> editor.draft.update { field.write(it, value) }; viewModel.clearConnection() }, Modifier.fillMaxWidth(), enabled = !saving,
+                        label = { Text(field.label) }, isError = field.label == server && !validConfig, singleLine = true, shape = MaterialTheme.shapes.small,
+                        visualTransformation = if (field.secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
+                        trailingIcon = if (field.secret) ({ IconButton(onClick = { visible = !visible }, enabled = !saving) {
+                            Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                stringResource(if (visible) R.string.mobile_hide_key else R.string.mobile_show_key))
+                        } }) else null)
                 }
-            }
-            item { connection?.let { Text(stringResource(if (it.success) R.string.mobile_test_ok else R.string.mobile_error),
-                color = if (it.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) } }
-            if (saveError != null) item {
-                Text(stringResource(saveError), color = MaterialTheme.colorScheme.error)
-            }
-            item { BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val testLabel = stringResource(R.string.mobile_test)
-                val textMeasure = rememberTextMeasurer()
-                val textStyle = MaterialTheme.typography.labelLarge
-                val density = LocalDensity.current
-                val direction = LocalLayoutDirection.current
-                fun labelWidth(text: String) = with(density) { textMeasure.measure(text, textStyle).size.width.toDp() }
-                val padding = ButtonDefaults.ContentPadding
-                // Reserve both states up front to keep Test and Save in place while a save runs.
-                val requiredWidth = padding.calculateStartPadding(direction) + padding.calculateEndPadding(direction) +
-                    maxOf(labelWidth(testLabel), labelWidth(saveLabel), labelWidth(retryLabel), labelWidth(savingLabel) + 26.dp)
-                FlowRow(modifier = Modifier.fillMaxWidth(),
-                    maxItemsInEachRow = if ((maxWidth - 12.dp) / 2 >= requiredWidth) 2 else 1,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { viewModel.test(draft) }, enabled = !saving && !testing && validConfig,
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
-                        if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Text(testLabel)
+                if (engine == TranslatorEngine.DEEPL) item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("DeepL API Pro", Modifier.weight(1f)); Switch(draft.deeplPro, { value -> editor.draft.update { it.copy(deeplPro = value) }; viewModel.clearConnection() }, enabled = !saving)
                     }
-                    if (!pinSave) saveAction(Modifier.weight(1f).heightIn(min = 52.dp))
                 }
-            } }
-            item { TextButton(onClick = {
-                if (validConfig) saveAndConfirm(openAdvanced = true) else onAdvanced()
-            }, enabled = !saving && !testing,
-                modifier = Modifier.fillMaxWidth().testTag("provider-advanced")) {
-                Text(stringResource(if (local) R.string.mobile_manage_models else R.string.mobile_advanced))
-            } }
+                item { connection?.let { Text(stringResource(if (it.success) R.string.mobile_test_ok else R.string.mobile_error),
+                    color = if (it.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) } }
+                if (saveError != null) item {
+                    Text(stringResource(saveError), color = MaterialTheme.colorScheme.error)
+                }
+                item { BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val testLabel = stringResource(R.string.mobile_test)
+                    val textMeasure = rememberTextMeasurer()
+                    val textStyle = MaterialTheme.typography.labelLarge
+                    val density = LocalDensity.current
+                    val direction = LocalLayoutDirection.current
+                    fun labelWidth(text: String) = with(density) { textMeasure.measure(text, textStyle).size.width.toDp() }
+                    val padding = ButtonDefaults.ContentPadding
+                    // Reserve both states up front to keep Test and Save in place while a save runs.
+                    val requiredWidth = padding.calculateStartPadding(direction) + padding.calculateEndPadding(direction) +
+                        maxOf(labelWidth(testLabel), labelWidth(saveLabel), labelWidth(retryLabel), labelWidth(savingLabel) + 26.dp)
+                    FlowRow(modifier = Modifier.fillMaxWidth(),
+                        maxItemsInEachRow = if ((maxWidth - 12.dp) / 2 >= requiredWidth) 2 else 1,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { viewModel.test(draft) }, enabled = !saving && !testing && validConfig,
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
+                            if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text(testLabel)
+                        }
+                        if (!pinSave) saveAction(Modifier.weight(1f).heightIn(min = 52.dp))
+                    }
+                } }
+                item { TextButton(onClick = {
+                    if (validConfig) saveAndConfirm(openAdvanced = true) else onAdvanced()
+                }, enabled = !saving && !testing,
+                    modifier = Modifier.fillMaxWidth().testTag("provider-advanced")) {
+                    Text(stringResource(if (local) R.string.mobile_manage_models else R.string.mobile_advanced))
+                } }
+            }
+            // A short landscape keyboard can leave room for only one field. Keep Save beside it.
+            if (pinSave) saveAction(Modifier.padding(end = 16.dp).heightIn(min = 48.dp))
         }
     }
 }

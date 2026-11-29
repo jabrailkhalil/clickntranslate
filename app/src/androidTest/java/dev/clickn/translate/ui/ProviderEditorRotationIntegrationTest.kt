@@ -214,8 +214,7 @@ class ProviderEditorRotationIntegrationTest {
             compose.onNodeWithTag("provider-form").performScrollToNode(hasSetTextAction())
         }
         fun capture(name: String) {
-            compose.waitForIdle()
-            screenshot(File(output, "$name.png"))
+            compose.captureStableFrame(File(output, "$name.png"))
         }
 
         fun exerciseForm() = exerciseActivity("landscape") { scenario ->
@@ -250,7 +249,9 @@ class ProviderEditorRotationIntegrationTest {
             compose.waitUntil(15_000) {
                 val form = compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull()
                 val sheetSize = form?.let { generateSequence(it) { node -> node.parent }.last().size }
-                app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                val compactReady = app.resources.configuration.screenHeightDp >= 480 ||
+                    compose.onAllNodesWithTag("provider-compact-editor").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && compactReady &&
                     sheetSize != null && sheetSize.width > sheetSize.height
             }
             compose.onNodeWithTag("provider-form").performScrollToNode(hasSetTextAction())
@@ -296,7 +297,16 @@ class ProviderEditorRotationIntegrationTest {
             val imeBounds = Rect()
             val ime = ui.windows.first { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
             ime.getBoundsInScreen(imeBounds)
+            var statusBottom = 0
+            scenario.onActivity { activity ->
+                val insets = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                statusBottom = requireNotNull(insets).getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top
+            }
+            assertTrue("Save overlaps the status bar: save=$button, safe top=$statusBottom", button.top >= statusBottom)
             assertFalse("Save must stay outside the keyboard: save=$button, ime=$imeBounds", Rect.intersects(button, imeBounds))
+            val fieldBounds = serverField().assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            assertTrue("The text cursor and Save must be visible together: field=$fieldBounds, ime=$imeBounds",
+                fieldBounds.center.y >= statusBottom && fieldBounds.center.y < imeBounds.top)
             // A system input tap also verifies that the IME is not covering the touch target.
             shell("input tap ${button.centerX()} ${button.centerY()}")
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
