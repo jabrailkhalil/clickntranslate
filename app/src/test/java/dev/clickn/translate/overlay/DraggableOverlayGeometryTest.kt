@@ -3,6 +3,7 @@ package dev.clickn.translate.overlay
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DraggableOverlayGeometryTest {
@@ -31,6 +32,8 @@ class DraggableOverlayGeometryTest {
                 OverlayWindowSize(480, 300)),
             Case("screen smaller than minimum", 500, 400, 320, 240, 480, 300,
                 OverlayWindowSize(320, 240)),
+            Case("resize from the lower right corner", 460, 820, 7, 18, 480, 300,
+                OverlayWindowSize(7, 18)),
             Case("invalid requested dimensions", 0, -1, 1080, 2400, 480, 300,
                 OverlayWindowSize(480, 300)),
         )
@@ -49,12 +52,16 @@ class DraggableOverlayGeometryTest {
     }
 
     @Test
-    fun draggableWindow_constrainsBothInitialShowAndConfigurationChanges() {
+    fun everyGeometryEntryPointFitsTheOverlayInsideTheAvailableScreen() {
         val source = listOf(
             File("src/main/java/dev/clickn/translate/overlay/DraggableOverlayWindow.kt"),
             File("app/src/main/java/dev/clickn/translate/overlay/DraggableOverlayWindow.kt"),
         ).firstOrNull(File::isFile)?.readText() ?: error("DraggableOverlayWindow.kt not found")
 
-        assertEquals(2, Regex("constrainOverlayWindowSize\\(").findAll(source).count())
+        val entryPoints = listOf("fun show(", "fun onConfigurationChanged(", "fun resetToDefault(", "private fun attachResizeListener(")
+        for (entry in entryPoints) {
+            val body = source.substringAfter("\n    " + entry, "").substringBefore("\n    }")
+            assertTrue(entry, "constrainOverlayWindowSize(" in body)
+        }
     }
 }

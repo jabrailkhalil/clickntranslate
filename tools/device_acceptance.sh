@@ -135,10 +135,26 @@ done
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW allow
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS allow
 run_tests device-suite || failure=1
+# Preserve compact-screen layouts and failure states from the actual device suite.
+for journey in voice-manager glossary-add; do
+  source="files/qa-$journey/candidate/light-en"
+  output="$report/compact-$journey"
+  mkdir -p "$output"
+  if adb -s "$serial" shell run-as dev.clickn.translate.debug test -d "$source"; then
+    while IFS= read -r name; do
+      [[ "$name" =~ ^[a-z0-9-]+\.(png|json)$ ]] || continue
+      adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "$source/$name" > "$output/$name" || failure=1
+    done < <(adb -s "$serial" shell run-as dev.clickn.translate.debug ls "$source" | tr -d '\r')
+  fi
+done
 mkdir -p "$report/overlay-samples"
 for frame in qa-manga-delayed-horizontal.png qa-manga-delayed-vertical.png qa-overlay-vertical-graphemes.png; do
-  adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/$frame" > "$report/overlay-samples/$frame" || failure=1
-  [[ -s "$report/overlay-samples/$frame" ]] || failure=1
+  if adb -s "$serial" shell run-as dev.clickn.translate.debug test -s "files/$frame"; then
+    adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/$frame" > "$report/overlay-samples/$frame" || failure=1
+  else
+    echo "Missing rendered overlay $frame" >&2
+    failure=1
+  fi
 done
 # The full suite exercises the compact default display. Record both themes at
 # the dimensions used for the reference journey on a second, regular-size viewport.
