@@ -124,16 +124,10 @@ class DialogAppearance(QtCore.QObject):
         if (event_type in (QtCore.QEvent.Resize, QtCore.QEvent.Paint, QtCore.QEvent.Hide)
                 and isinstance(watched, QtWidgets.QDialog) and watched in self._opening_centers):
             previous = self._opening_centers[watched]
-            if event_type == QtCore.QEvent.Hide or watched.pos() != previous:
-                del self._opening_centers[watched]
-            else:
-                # The Windows frame can grow after Show when native font/layout
-                # metrics arrive. Keep the opening frame centered until painted.
-                center_window(watched, available=self.available_geometry(watched))
-                if event_type == QtCore.QEvent.Paint:
-                    del self._opening_centers[watched]
-                else:
-                    self._opening_centers[watched] = watched.pos()
+            if event_type != QtCore.QEvent.Hide and watched.pos() == previous:
+                self._finish_opening_position(watched)
+            if event_type != QtCore.QEvent.Resize or watched.pos() != previous:
+                self._opening_centers.pop(watched, None)
         if (self._busy or event_type not in (QtCore.QEvent.Polish, QtCore.QEvent.Show, QtCore.QEvent.StyleChange)
                 or not isinstance(watched, QtWidgets.QWidget)):
             return False
@@ -152,18 +146,28 @@ class DialogAppearance(QtCore.QObject):
             self.apply(window)
             if automatic_position:
                 center_window(window, available=self.available_geometry(window))
-                position = window.pos()
-                self._opening_centers[window] = position
-                reference = weakref.ref(window)
-                def finish_position():
-                    item = reference()
-                    if (item is not None and not sip.isdeleted(item) and item.isVisible()
-                            and item.pos() == position):
-                        center_window(item, available=self.available_geometry(item))
-                QtCore.QTimer.singleShot(0, finish_position)
+                self._opening_centers[window] = window.pos()
+                self._finish_opening_position(window)
         elif event.type() == QtCore.QEvent.StyleChange and window in self._windows:
             self._queue(window)
         return False
+
+    def _finish_opening_position(self, window):
+        position, reference = window.pos(), weakref.ref(window)
+        def settle():
+            item = reference()
+            if item is not None and not sip.isdeleted(item) and item.isVisible() and item.pos() == position:
+                measured = item.frameSize()
+                center_window(item, available=self.available_geometry(item))
+                # Windows can synchronously change a decorated frame on the
+                # first native move. Use its actual extent in that case.
+                if item.frameSize() != measured:
+                    center_window(item, available=self.available_geometry(item))
+                if item in self._opening_centers:
+                    self._opening_centers[item] = item.pos()
+        # The native frame can change again while Qt delivers Resize. Read it
+        # after that event, and leave a window dragged during the turn in place.
+        QtCore.QTimer.singleShot(0, settle)
 
     def _queue(self, window):
         if window in self._pending:
