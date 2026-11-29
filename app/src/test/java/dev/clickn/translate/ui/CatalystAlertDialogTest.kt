@@ -80,7 +80,7 @@ class CatalystAlertDialogTest {
             Case(
                 name = "MiniMax voice manager",
                 path = "src/main/java/dev/clickn/translate/ui/MiniMaxVoiceManagerDialog.kt",
-                expectedSharedDialogCalls = 3,
+                expectedSharedDialogCalls = 1,
             ),
             Case(
                 name = "settings",

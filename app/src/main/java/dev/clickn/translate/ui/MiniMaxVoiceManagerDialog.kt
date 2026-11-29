@@ -1,4 +1,5 @@
-// Modified for Click'n'Translate on October 3, 2026.
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+
 package dev.clickn.translate.ui
 
 import android.content.Context
@@ -8,59 +9,19 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -68,7 +29,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -78,78 +38,60 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.clickn.translate.R
-import dev.clickn.translate.tts.MiniMaxAudioValidationError
-import dev.clickn.translate.tts.MiniMaxAudioValidationException
-import dev.clickn.translate.tts.MiniMaxManagedVoice
-import dev.clickn.translate.tts.MiniMaxManagedVoiceType
-import dev.clickn.translate.tts.MiniMaxSystemVoice
-import dev.clickn.translate.tts.MiniMaxVoiceCloneRequest
-import dev.clickn.translate.tts.MiniMaxVoiceCreationResult
-import dev.clickn.translate.tts.MiniMaxVoiceDesignRequest
-import dev.clickn.translate.tts.MiniMaxVoiceIdValidationError
-import dev.clickn.translate.tts.MiniMaxVoiceIdValidationException
-import dev.clickn.translate.tts.canGenerateVoiceDesignPrompt
-import dev.clickn.translate.tts.miniMaxVoiceIdValidationError
-import dev.clickn.translate.tts.miniMaxVoicePreviewText
-import dev.clickn.translate.tts.mergeMiniMaxManagedVoices
-import dev.clickn.translate.tts.isValidMiniMaxClonePromptText
-import dev.clickn.translate.tts.miniMaxApiErrorMessage
-import dev.clickn.translate.tts.miniMaxApiExceptionOrNull
-import dev.clickn.translate.tts.searchMiniMaxManagedVoices
-import dev.clickn.translate.tts.searchMiniMaxSystemVoices
-import dev.clickn.translate.tts.shouldLoadMiniMaxManagedVoices
+import dev.clickn.translate.tts.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private enum class MiniMaxVoiceManagerPage {
-    SEARCH,
-    CLONE,
-    DESIGN,
+private enum class VoiceTab(val label: Int) {
+    CATALOG(R.string.settings_tts_minimax_voice_tab_search),
+    CLONE(R.string.settings_tts_minimax_voice_tab_clone),
+    DESIGN(R.string.settings_tts_minimax_voice_tab_design),
 }
 
-private data class MiniMaxPendingVoiceUse(
-    val voiceId: String,
-    val voiceName: String,
-    val language: String,
+internal class MiniMaxVoiceInventory(pendingAtOpen: List<MiniMaxManagedVoice>) {
+    var pending by mutableStateOf(pendingAtOpen)
+        private set
+    private var account by mutableStateOf(emptyList<MiniMaxManagedVoice>())
+    var loaded by mutableStateOf(false)
+        private set
+    val voices by derivedStateOf { mergeMiniMaxManagedVoices(account, pending) }
+
+    fun refresh(reported: List<MiniMaxManagedVoice>) {
+        val synced = reported.mapTo(HashSet()) { it.type to it.voiceId }
+        pending = pending.filterNot { (it.type to it.voiceId) in synced }
+        account = reported
+        loaded = true
+    }
+
+    fun created(voice: MiniMaxManagedVoice) {
+        fun List<MiniMaxManagedVoice>.withoutVoice() = filterNot {
+            it.type == voice.type && it.voiceId == voice.voiceId
+        }
+        account = account.withoutVoice()
+        pending = listOf(voice) + pending.withoutVoice()
+    }
+
+    fun removed(voice: MiniMaxManagedVoice) {
+        account = account.filterNot { it.type == voice.type && it.voiceId == voice.voiceId }
+        pending = pending.filterNot { it.type == voice.type && it.voiceId == voice.voiceId }
+    }
+}
+
+private data class VoiceActions(
+    val load: suspend (String, String) -> List<MiniMaxManagedVoice>,
+    val clone: suspend (MiniMaxVoiceCloneRequest) -> MiniMaxVoiceCreationResult,
+    val design: suspend (MiniMaxVoiceDesignRequest) -> MiniMaxVoiceCreationResult,
+    val playTrial: suspend (String) -> Unit,
+    val refine: suspend (String) -> String,
+    val delete: suspend (String, String, MiniMaxManagedVoice) -> Unit,
+    val preview: suspend (String, String) -> Unit,
 )
 
-private sealed interface MiniMaxPendingCreation {
-    data class Clone(val request: MiniMaxVoiceCloneRequest) : MiniMaxPendingCreation
-    data class Design(val request: MiniMaxVoiceDesignRequest) : MiniMaxPendingCreation
-}
-
-private fun Modifier.miniMaxVerticalScrollIndicator(
-    state: ScrollState,
-    color: Color,
-): Modifier = drawWithContent {
-    drawContent()
-    if (state.maxValue <= 0 || size.height <= 0f) return@drawWithContent
-    val width = 3.dp.toPx()
-    val minimumHeight = 32.dp.toPx()
-    val contentHeight = size.height + state.maxValue
-    val height = (size.height * size.height / contentHeight)
-        .coerceIn(minimumHeight, size.height)
-    val offset = state.value.toFloat() / state.maxValue * (size.height - height)
-    drawRoundRect(
-        color = color,
-        topLeft = Offset(size.width - width, offset),
-        size = Size(width, height),
-        cornerRadius = CornerRadius(width / 2f),
-    )
-}
-
-@Composable
-@OptIn(ExperimentalFoundationApi::class)
-private fun miniMaxBringIntoViewOnFocus(): Modifier {
-    val requester = remember { BringIntoViewRequester() }
-    var focused by remember { mutableStateOf(false) }
-    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-    LaunchedEffect(focused, imeBottom) {
-        if (focused) requester.bringIntoView()
-    }
-    return Modifier
-        .bringIntoViewRequester(requester)
-        .onFocusChanged { focused = it.isFocused }
+private sealed interface VoiceChoice {
+    data class Select(val id: String, val name: String, val language: String) : VoiceChoice
+    data class Remove(val voice: MiniMaxManagedVoice) : VoiceChoice
+    data class Clone(val request: MiniMaxVoiceCloneRequest) : VoiceChoice
+    data class Design(val request: MiniMaxVoiceDesignRequest) : VoiceChoice
 }
 
 @Composable
@@ -168,648 +110,317 @@ internal fun MiniMaxVoiceField(
     onTestTextChange: (String) -> Unit,
     onPreviewVoice: suspend (String, String) -> Unit,
 ) {
-    var showManager by remember { mutableStateOf(false) }
-    var pendingCreatedVoices by remember {
-        mutableStateOf<List<MiniMaxManagedVoice>>(emptyList())
-    }
+    var open by remember { mutableStateOf(false) }
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value, onValueChange, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(stringResource(R.string.settings_tts_voice_id)) },
         placeholder = { Text("male-qn-qingse") },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        trailingIcon = {
-            IconButton(onClick = { showManager = true }) {
-                Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = stringResource(R.string.settings_tts_minimax_voice_search),
-                )
-            }
-        },
+        trailingIcon = { VoiceIcon(Icons.Default.Search, R.string.settings_tts_minimax_voice_search) { open = true } },
     )
 
-    if (showManager) {
-        MiniMaxVoiceManagerPageLayer(
-            selectedVoiceId = value,
-            pendingCreatedVoices = pendingCreatedVoices,
-            onPendingCreatedVoicesChange = { pendingCreatedVoices = it },
-            baseUrl = baseUrl,
-            apiKey = apiKey,
-            onDismiss = { showManager = false },
-            onSelectVoice = onValueChange,
-            onLoadManagedVoices = onLoadManagedVoices,
-            onCloneVoice = onCloneVoice,
-            onDesignVoice = onDesignVoice,
-            onPlayTrialAudio = onPlayTrialAudio,
-            onGenerateVoiceDescription = onGenerateVoiceDescription,
-            onDeleteVoice = onDeleteVoice,
-            previewLanguageTag = previewLanguageTag,
-            onTestTextChange = onTestTextChange,
-            onPreviewVoice = onPreviewVoice,
-        )
+    key(baseUrl, apiKey) {
+        // A new voice can take time to reach MiniMax's account listing. Keep it for
+        // this account when the picker closes.
+        var pending by remember { mutableStateOf(emptyList<MiniMaxManagedVoice>()) }
+        if (open) {
+            val directory = remember { MiniMaxVoiceInventory(pending) }
+            VoiceManager(
+                value, baseUrl, apiKey, previewLanguageTag, directory, onValueChange, onTestTextChange,
+                persistPending = { pending = directory.pending }, close = { open = false },
+                actions = VoiceActions(onLoadManagedVoices, onCloneVoice, onDesignVoice, onPlayTrialAudio,
+                    onGenerateVoiceDescription, onDeleteVoice, onPreviewVoice),
+            )
+        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MiniMaxVoiceManagerPageLayer(
-    selectedVoiceId: String,
-    pendingCreatedVoices: List<MiniMaxManagedVoice>,
-    onPendingCreatedVoicesChange: (List<MiniMaxManagedVoice>) -> Unit,
-    baseUrl: String,
-    apiKey: String,
-    onDismiss: () -> Unit,
-    onSelectVoice: (String) -> Unit,
-    onLoadManagedVoices: suspend (String, String) -> List<MiniMaxManagedVoice>,
-    onCloneVoice: suspend (MiniMaxVoiceCloneRequest) -> MiniMaxVoiceCreationResult,
-    onDesignVoice: suspend (MiniMaxVoiceDesignRequest) -> MiniMaxVoiceCreationResult,
-    onPlayTrialAudio: suspend (String) -> Unit,
-    onGenerateVoiceDescription: suspend (String) -> String,
-    onDeleteVoice: suspend (String, String, MiniMaxManagedVoice) -> Unit,
-    previewLanguageTag: String,
-    onTestTextChange: (String) -> Unit,
-    onPreviewVoice: suspend (String, String) -> Unit,
+private fun VoiceManager(
+    selectedId: String, baseUrl: String, apiKey: String, previewLocale: String,
+    directory: MiniMaxVoiceInventory, selectId: (String) -> Unit, changeSample: (String) -> Unit,
+    persistPending: () -> Unit, close: () -> Unit, actions: VoiceActions,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-    var page by remember { mutableStateOf(MiniMaxVoiceManagerPage.SEARCH) }
-    var managedVoices by remember { mutableStateOf(pendingCreatedVoices) }
-    var localPendingVoices by remember { mutableStateOf(pendingCreatedVoices) }
-    var accountLoaded by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var designTrialAudio by remember { mutableStateOf<String?>(null) }
-    var preparingTrialAudio by remember { mutableStateOf(false) }
-    var pendingCreation by remember { mutableStateOf<MiniMaxPendingCreation?>(null) }
-    var pendingUse by remember { mutableStateOf<MiniMaxPendingVoiceUse?>(null) }
-    var pendingDelete by remember { mutableStateOf<MiniMaxManagedVoice?>(null) }
+    val messages = remember { SnackbarHostState() }
+    var tab by remember { mutableStateOf(VoiceTab.CATALOG) }
+    var choice by remember { mutableStateOf<VoiceChoice?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    var trial by remember { mutableStateOf<String?>(null) }
+    val canConnect = shouldLoadMiniMaxManagedVoices(apiKey)
 
-    fun showMessage(text: String) {
-        snackbarHostState.currentSnackbarData?.dismiss()
-        scope.launch { snackbarHostState.showSnackbar(text) }
+    fun announce(text: String) {
+        messages.currentSnackbarData?.dismiss()
+        scope.launch { messages.showSnackbar(text) }
     }
-
-    fun playDesignTrialAudio(audioHex: String) {
-        if (preparingTrialAudio) return
-        preparingTrialAudio = true
-        scope.launch {
-            try {
-                onPlayTrialAudio(audioHex)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                showMessage(
-                    context.getString(
-                        R.string.settings_tts_minimax_design_trial_error,
-                        miniMaxVoiceOperationErrorMessage(context, error),
-                    )
-                )
-            } finally {
-                preparingTrialAudio = false
-            }
-        }
-    }
-
-    fun applyLoadedManagedVoices(remoteVoices: List<MiniMaxManagedVoice>) {
-        localPendingVoices = localPendingVoices.filterNot { pending ->
-            remoteVoices.any { remote ->
-                remote.type == pending.type && remote.voiceId == pending.voiceId
-            }
-        }
-        onPendingCreatedVoicesChange(localPendingVoices)
-        managedVoices = mergeMiniMaxManagedVoices(remoteVoices, localPendingVoices)
-        accountLoaded = true
-    }
-
-    fun applyCreatedVoice(result: MiniMaxVoiceCreationResult) {
-        managedVoices = upsertMiniMaxManagedVoice(managedVoices, result.voice)
-        localPendingVoices = upsertMiniMaxManagedVoice(localPendingVoices, result.voice)
-        onPendingCreatedVoicesChange(localPendingVoices)
-        onSelectVoice(result.voice.voiceId)
-    }
-
-    fun runOperation(operation: suspend () -> Unit) {
-        if (busy) return
-        busy = true
+    fun request(operation: suspend () -> Unit) {
+        if (working) return
+        working = true
         scope.launch {
             try {
                 operation()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                showMessage(
-                    context.getString(
-                        R.string.settings_tts_minimax_voice_operation_error,
-                        miniMaxVoiceOperationErrorMessage(context, error),
-                    )
-                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                announce(context.getString(R.string.settings_tts_minimax_voice_operation_error, context.voiceError(failure)))
             } finally {
-                busy = false
+                working = false
             }
         }
     }
-
-    fun createVoice(creation: MiniMaxPendingCreation) {
-        runOperation {
-            when (creation) {
-                is MiniMaxPendingCreation.Clone -> {
-                    val result = onCloneVoice(creation.request)
-                    applyCreatedVoice(result)
-                    showMessage(context.getString(R.string.settings_tts_minimax_voice_created))
+    fun refresh() = request {
+        directory.refresh(actions.load(baseUrl, apiKey))
+        persistPending()
+    }
+    fun replay() {
+        val clip = trial ?: return
+        if (playing || working) return
+        playing = true
+        scope.launch {
+            try {
+                actions.playTrial(clip)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                announce(context.getString(R.string.settings_tts_minimax_design_trial_error, context.voiceError(failure)))
+            } finally {
+                playing = false
+            }
+        }
+    }
+    fun accept(action: VoiceChoice) {
+        if (choice != action || working) return
+        choice = null
+        when (action) {
+            is VoiceChoice.Select -> {
+                changeSample(miniMaxVoicePreviewText(action.language, previewLocale))
+                selectId(action.id)
+                close()
+            }
+            is VoiceChoice.Remove -> request {
+                actions.delete(baseUrl, apiKey, action.voice)
+                directory.removed(action.voice)
+                persistPending()
+                if (selectedId == action.voice.voiceId) selectId("")
+                announce(context.getString(R.string.settings_tts_minimax_voice_deleted, action.voice.voiceId))
+            }
+            is VoiceChoice.Clone, is VoiceChoice.Design -> request {
+                val result = when (action) {
+                    is VoiceChoice.Clone -> actions.clone(action.request)
+                    is VoiceChoice.Design -> actions.design(action.request)
+                    else -> error("Unexpected voice action")
                 }
-                is MiniMaxPendingCreation.Design -> {
-                    val result = onDesignVoice(creation.request)
-                    applyCreatedVoice(result)
-                    val trialAudio = result.previewAudio?.takeIf(String::isNotBlank)
-                    if (trialAudio == null) {
-                        showMessage(
-                            context.getString(R.string.settings_tts_minimax_voice_created_no_trial)
-                        )
-                    } else {
-                        designTrialAudio = trialAudio
-                        showMessage(context.getString(R.string.settings_tts_minimax_voice_created))
-                    }
-                }
+                directory.created(result.voice)
+                persistPending()
+                selectId(result.voice.voiceId)
+                val message = if (action is VoiceChoice.Design) {
+                    trial = result.previewAudio?.takeIf(String::isNotBlank)
+                    if (trial == null) R.string.settings_tts_minimax_voice_created_no_trial else R.string.settings_tts_minimax_voice_created
+                } else R.string.settings_tts_minimax_voice_created
+                announce(context.getString(message))
             }
         }
     }
-
-    LaunchedEffect(baseUrl, apiKey) {
-        accountLoaded = false
-        if (shouldLoadMiniMaxManagedVoices(apiKey)) {
-            runOperation {
-                applyLoadedManagedVoices(onLoadManagedVoices(baseUrl, apiKey))
-            }
-        }
-    }
-
-    Dialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-        ) { contentPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(contentPadding)
-                    .safeDrawingPadding(),
-            ) {
+    LaunchedEffect(baseUrl, apiKey) { if (canConnect) refresh() }
+    Dialog(onDismissRequest = { if (!working) close() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Scaffold(Modifier.fillMaxSize(), containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(messages) }) { insets ->
+            Column(Modifier.fillMaxSize().padding(insets).safeDrawingPadding()) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.settings_tts_minimax_voice_manager_title)) },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss, enabled = !busy) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.common_back),
-                            )
-                        }
-                    },
+                    navigationIcon = { VoiceIcon(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, !working, close) },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SecondaryTabRow(
-                    selectedTabIndex = page.ordinal,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    MiniMaxVoiceManagerPage.entries.forEach { option ->
-                        Tab(
-                            selected = page == option,
-                            onClick = {
-                                page = option
-                            },
-                            text = {
-                                Text(
-                                    stringResource(
-                                        when (option) {
-                                            MiniMaxVoiceManagerPage.SEARCH ->
-                                                R.string.settings_tts_minimax_voice_tab_search
-                                            MiniMaxVoiceManagerPage.CLONE ->
-                                                R.string.settings_tts_minimax_voice_tab_clone
-                                            MiniMaxVoiceManagerPage.DESIGN ->
-                                                R.string.settings_tts_minimax_voice_tab_design
-                                        }
-                                    )
-                                )
-                            },
-                        )
+                SecondaryTabRow(selectedTabIndex = tab.ordinal) {
+                    VoiceTab.entries.forEach { section ->
+                        Tab(selected = tab == section, onClick = { tab = section }, text = { Text(stringResource(section.label)) })
                     }
                 }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        when (page) {
-                            MiniMaxVoiceManagerPage.SEARCH -> MiniMaxVoiceSearchPage(
-                                managedVoices = managedVoices,
-                                accountLoaded = accountLoaded,
-                                apiKeyPresent = apiKey.isNotBlank(),
-                                busy = busy,
-                                onRefresh = {
-                                    runOperation {
-                                        applyLoadedManagedVoices(
-                                            onLoadManagedVoices(baseUrl, apiKey)
-                                        )
-                                    }
-                                },
-                                onUse = { voiceId, voiceName, language ->
-                                    pendingUse = MiniMaxPendingVoiceUse(
-                                        voiceId = voiceId,
-                                        voiceName = voiceName,
-                                        language = language,
-                                    )
-                                },
-                                onPreview = { voiceId, language ->
-                                    val previewText = miniMaxVoicePreviewText(
-                                        language,
-                                        previewLanguageTag,
-                                    )
-                                    onTestTextChange(previewText)
-                                    runOperation { onPreviewVoice(voiceId, previewText) }
-                                },
-                                onDelete = { pendingDelete = it },
-                            )
-                            MiniMaxVoiceManagerPage.CLONE -> MiniMaxVoiceClonePage(
-                                baseUrl = baseUrl,
-                                apiKey = apiKey,
-                                busy = busy,
-                                onCreate = { request ->
-                                    pendingCreation = MiniMaxPendingCreation.Clone(request)
-                                },
-                            )
-                            MiniMaxVoiceManagerPage.DESIGN -> MiniMaxVoiceDesignPage(
-                                baseUrl = baseUrl,
-                                apiKey = apiKey,
-                                busy = busy,
-                                trialAudioAvailable = designTrialAudio != null,
-                                preparingTrialAudio = preparingTrialAudio,
-                                onPlayTrialAudio = {
-                                    designTrialAudio?.let(::playDesignTrialAudio)
-                                },
-                                onGenerateDescription = onGenerateVoiceDescription,
-                                onCreate = { request ->
-                                    pendingCreation = MiniMaxPendingCreation.Design(request)
-                                },
-                            )
+                Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    when (tab) {
+                        VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh, { choice = it }) { id, language ->
+                            request {
+                                val sample = miniMaxVoicePreviewText(language, previewLocale)
+                                changeSample(sample)
+                                actions.preview(id, sample)
+                            }
+                        }
+                        VoiceTab.CLONE -> CloneVoiceForm(baseUrl, apiKey, working) { choice = VoiceChoice.Clone(it) }
+                        VoiceTab.DESIGN -> DesignVoiceForm(baseUrl, apiKey, working, trial != null, playing, ::replay, actions.refine) {
+                            choice = VoiceChoice.Design(it)
                         }
                     }
                 }
             }
         }
     }
+    choice?.let { action -> VoiceConfirmation(action, { choice = null }) { accept(action) } }
+}
 
-    pendingCreation?.let { creation ->
-        CatalystAlertDialog(
-            onDismissRequest = { if (!busy) pendingCreation = null },
-            title = { Text(stringResource(R.string.settings_tts_minimax_create_confirm_title)) },
-            text = { Text(stringResource(R.string.settings_tts_minimax_create_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    enabled = !busy,
-                    onClick = {
-                        pendingCreation = null
-                        createVoice(creation)
-                    },
-                ) {
-                    Text(stringResource(R.string.settings_tts_minimax_create))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingCreation = null }, enabled = !busy) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
-                }
-            },
-        )
+@Composable
+private fun VoiceConfirmation(action: VoiceChoice, dismiss: () -> Unit, confirm: () -> Unit) {
+    val title: Int
+    val button: Int
+    val description: String
+    when (action) {
+        is VoiceChoice.Select -> {
+            title = R.string.settings_tts_minimax_voice_use_title
+            button = R.string.settings_tts_minimax_voice_use
+            description = stringResource(R.string.settings_tts_minimax_voice_use_message, action.name)
+        }
+        is VoiceChoice.Remove -> {
+            title = R.string.settings_tts_minimax_voice_delete_title
+            button = R.string.settings_tts_minimax_voice_delete
+            description = stringResource(R.string.settings_tts_minimax_voice_delete_message, action.voice.voiceId)
+        }
+        is VoiceChoice.Clone, is VoiceChoice.Design -> {
+            title = R.string.settings_tts_minimax_create_confirm_title
+            button = R.string.settings_tts_minimax_create
+            description = stringResource(R.string.settings_tts_minimax_create_confirm_message)
+        }
     }
+    CatalystAlertDialog(
+        onDismissRequest = dismiss, title = { Text(stringResource(title)) }, text = { Text(description) },
+        confirmButton = {
+            TextButton(onClick = confirm) {
+                if (action is VoiceChoice.Remove) Text(stringResource(button), color = MaterialTheme.colorScheme.error)
+                else Text(stringResource(button))
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.settings_model_delete_confirm_no)) } },
+    )
+}
 
-    pendingUse?.let { voice ->
-        CatalystAlertDialog(
-            onDismissRequest = { pendingUse = null },
-            title = { Text(stringResource(R.string.settings_tts_minimax_voice_use_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.settings_tts_minimax_voice_use_message,
-                        voice.voiceName,
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingUse = null
-                        onTestTextChange(
-                            miniMaxVoicePreviewText(voice.language, previewLanguageTag)
-                        )
-                        onSelectVoice(voice.voiceId)
-                        onDismiss()
-                    },
-                ) {
-                    Text(stringResource(R.string.settings_tts_minimax_voice_use))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingUse = null }) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
-                }
-            },
-        )
-    }
+@Composable
+private fun VoiceIcon(
+    image: androidx.compose.ui.graphics.vector.ImageVector, label: Int, enabled: Boolean = true, click: () -> Unit,
+) = IconButton(onClick = click, enabled = enabled) { Icon(image, stringResource(label)) }
 
-    pendingDelete?.let { voice ->
-        CatalystAlertDialog(
-            onDismissRequest = { if (!busy) pendingDelete = null },
-            title = { Text(stringResource(R.string.settings_tts_minimax_voice_delete_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.settings_tts_minimax_voice_delete_message,
-                        voice.voiceId,
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !busy,
-                    onClick = {
-                        pendingDelete = null
-                        runOperation {
-                            onDeleteVoice(baseUrl, apiKey, voice)
-                            managedVoices = managedVoices.filterNot { it.voiceId == voice.voiceId }
-                            localPendingVoices = localPendingVoices.filterNot {
-                                it.type == voice.type && it.voiceId == voice.voiceId
-                            }
-                            onPendingCreatedVoicesChange(localPendingVoices)
-                            if (selectedVoiceId == voice.voiceId) onSelectVoice("")
-                            showMessage(
-                                context.getString(
-                                    R.string.settings_tts_minimax_voice_deleted,
-                                    voice.voiceId,
-                                )
-                            )
-                        }
-                    },
-                ) {
-                    Text(
-                        stringResource(R.string.settings_tts_minimax_voice_delete),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }, enabled = !busy) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
-                }
-            },
-        )
+private fun Context.voiceError(failure: Throwable): String {
+    failure.miniMaxApiExceptionOrNull()?.let { return miniMaxApiErrorMessage(it) }
+    return when (failure) {
+        is MiniMaxVoiceIdValidationException -> getString(failure.reason.explanation())
+        is MiniMaxAudioValidationException -> getString(when (failure.reason) {
+            MiniMaxAudioValidationError.UNSUPPORTED_FORMAT -> R.string.settings_tts_minimax_audio_unsupported
+            MiniMaxAudioValidationError.FILE_TOO_LARGE -> R.string.settings_tts_minimax_audio_too_large
+            MiniMaxAudioValidationError.CLONE_TOO_SHORT -> R.string.settings_tts_minimax_clone_audio_too_short
+            MiniMaxAudioValidationError.CLONE_TOO_LONG -> R.string.settings_tts_minimax_clone_audio_too_long
+            MiniMaxAudioValidationError.PROMPT_TOO_LONG -> R.string.settings_tts_minimax_prompt_audio_too_long
+        })
+        else -> failure.localizedMessage ?: failure.javaClass.simpleName
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+private fun MiniMaxVoiceIdValidationError.explanation(): Int = when (this) {
+    MiniMaxVoiceIdValidationError.TOO_SHORT -> R.string.settings_tts_minimax_voice_id_too_short
+    MiniMaxVoiceIdValidationError.TOO_LONG -> R.string.settings_tts_minimax_voice_id_too_long
+    MiniMaxVoiceIdValidationError.INVALID_FIRST_CHARACTER -> R.string.settings_tts_minimax_voice_id_first
+    MiniMaxVoiceIdValidationError.INVALID_CHARACTER -> R.string.settings_tts_minimax_voice_id_chars
+    MiniMaxVoiceIdValidationError.INVALID_LAST_CHARACTER -> R.string.settings_tts_minimax_voice_id_last
+}
+
 @Composable
-private fun MiniMaxVoiceSearchPage(
-    managedVoices: List<MiniMaxManagedVoice>,
-    accountLoaded: Boolean,
-    apiKeyPresent: Boolean,
+private fun VoiceCatalog(
+    directory: MiniMaxVoiceInventory,
+    canConnect: Boolean,
     busy: Boolean,
     onRefresh: () -> Unit,
-    onUse: (String, String, String) -> Unit,
-    onPreview: (String, String) -> Unit,
-    onDelete: (MiniMaxManagedVoice) -> Unit,
+    choose: (VoiceChoice) -> Unit,
+    preview: (String, String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val systemResults = remember(query) { searchMiniMaxSystemVoices(query) }
-    val managedResults = remember(query, managedVoices) {
-        searchMiniMaxManagedVoices(query, managedVoices)
-    }
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = { query = it },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-        trailingIcon = if (query.isNotEmpty()) {
-            {
-                IconButton(onClick = { query = "" }) {
-                    Icon(Icons.Default.Close, contentDescription = null)
-                }
-            }
-        } else {
-            null
-        },
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            stringResource(
-                R.string.settings_tts_minimax_voice_results,
-                systemResults.size + managedResults.size,
-            ),
-            style = MaterialTheme.typography.bodySmall,
+    val voices = directory.voices
+    val account = remember(query, voices) { searchMiniMaxManagedVoices(query, voices) }
+    val system = remember(query) { searchMiniMaxSystemVoices(query) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
+            singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = if (query.isEmpty()) null else {
+                { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
+            },
         )
-        IconButton(onClick = onRefresh, enabled = apiKeyPresent && !busy) {
-            if (busy) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = stringResource(R.string.settings_tts_minimax_account_refresh),
-                )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.settings_tts_minimax_voice_results, system.size + account.size), style = MaterialTheme.typography.bodySmall)
+            IconButton(enabled = canConnect && !busy, onClick = onRefresh) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.Refresh, stringResource(R.string.settings_tts_minimax_account_refresh))
             }
         }
-    }
-    if (!apiKeyPresent) {
-        Text(
-            stringResource(R.string.settings_tts_minimax_api_key_required),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    Text(
-        stringResource(R.string.settings_tts_minimax_voice_select_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Text(
-        stringResource(R.string.settings_tts_minimax_voice_preview_cost_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
-    )
-    LazyColumn(modifier = Modifier.weight(1f)) {
-        if (managedResults.isNotEmpty() || accountLoaded) {
-            stickyHeader(key = "account-title") {
-                MiniMaxVoiceSectionHeader(
-                    text = stringResource(R.string.settings_tts_minimax_account_voices)
-                )
-            }
-            if (managedResults.isEmpty()) {
-                item("account-empty") {
-                    Text(
-                        stringResource(R.string.settings_tts_minimax_account_empty),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
+        if (!canConnect) VoiceHint(R.string.settings_tts_minimax_api_key_required)
+        VoiceHint(R.string.settings_tts_minimax_voice_select_hint)
+        VoiceHint(R.string.settings_tts_minimax_voice_preview_cost_hint, warning = true)
+
+        LazyColumn(Modifier.weight(1f)) {
+            if (directory.loaded || account.isNotEmpty()) {
+                stickyHeader(key = "account-title") { VoiceSectionTitle(R.string.settings_tts_minimax_account_voices) }
+                if (account.isEmpty()) {
+                    item("empty-account") {
+                        Text(stringResource(R.string.settings_tts_minimax_account_empty), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                items(account, key = { "account/" + it.type.apiId + "/" + it.voiceId }) { voice ->
+                    val typeLabel = if (voice.type == MiniMaxManagedVoiceType.CLONING) R.string.settings_tts_minimax_voice_type_cloned
+                        else R.string.settings_tts_minimax_voice_type_designed
+                    val info = listOf(stringResource(typeLabel), voice.createdTime).filter(String::isNotBlank).joinToString(" ")
+                    VoiceCatalogRow(
+                        title = voice.voiceId, subtitle = info, detail = voice.description.firstOrNull(), detailLines = 2,
+                        enabled = !busy, previewEnabled = canConnect && !busy,
+                        select = { choose(VoiceChoice.Select(voice.voiceId, voice.voiceId, "")) },
+                        listen = { preview(voice.voiceId, "") }, remove = { choose(VoiceChoice.Remove(voice)) },
                     )
                 }
             }
-            items(managedResults, key = { "account:${it.type.apiId}:${it.voiceId}" }) { voice ->
-                MiniMaxManagedVoiceRow(
-                    voice = voice,
-                    previewEnabled = apiKeyPresent && !busy,
-                    actionsEnabled = !busy,
-                    onUse = onUse,
-                    onPreview = onPreview,
-                    onDelete = onDelete,
-                )
-            }
-        }
-        if (systemResults.isNotEmpty()) {
-            stickyHeader(key = "system-title") {
-                MiniMaxVoiceSectionHeader(
-                    text = stringResource(R.string.settings_tts_system_voice)
-                )
-            }
-            items(systemResults, key = { "system:${it.voiceId}" }) { voice ->
-                MiniMaxSystemVoiceRow(
-                    voice = voice,
-                    previewEnabled = apiKeyPresent && !busy,
-                    actionsEnabled = !busy,
-                    onUse = onUse,
-                    onPreview = onPreview,
-                )
-            }
-        }
-        if (systemResults.isEmpty() && managedResults.isEmpty()) {
-            item("no-results") {
-                Text(
-                    stringResource(R.string.settings_tts_minimax_voice_no_results),
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-        }
-    }
-    }
-}
-
-@Composable
-private fun MiniMaxVoiceSectionHeader(text: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
-private fun MiniMaxSystemVoiceRow(
-    voice: MiniMaxSystemVoice,
-    previewEnabled: Boolean,
-    actionsEnabled: Boolean,
-    onUse: (String, String, String) -> Unit,
-    onPreview: (String, String) -> Unit,
-) {
-    ListItem(
-        modifier = Modifier.clickable(enabled = actionsEnabled) {
-            onUse(voice.voiceId, voice.name, voice.language)
-        },
-        headlineContent = { Text(voice.name) },
-        supportingContent = {
-            Column {
-                Text(voice.language)
-                Text(
-                    voice.voiceId,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        },
-        trailingContent = {
-            MiniMaxVoicePreviewButton(
-                voiceId = voice.voiceId,
-                language = voice.language,
-                enabled = previewEnabled,
-                onPreview = onPreview,
-            )
-        },
-    )
-    HorizontalDivider()
-}
-
-@Composable
-private fun MiniMaxManagedVoiceRow(
-    voice: MiniMaxManagedVoice,
-    previewEnabled: Boolean,
-    actionsEnabled: Boolean,
-    onUse: (String, String, String) -> Unit,
-    onPreview: (String, String) -> Unit,
-    onDelete: (MiniMaxManagedVoice) -> Unit,
-) {
-    ListItem(
-        modifier = Modifier.clickable(enabled = actionsEnabled) {
-            onUse(voice.voiceId, voice.voiceId, "")
-        },
-        headlineContent = { Text(voice.voiceId) },
-        supportingContent = {
-            Column {
-                Text(
-                    stringResource(
-                        if (voice.type == MiniMaxManagedVoiceType.CLONING) {
-                            R.string.settings_tts_minimax_voice_type_cloned
-                        } else {
-                            R.string.settings_tts_minimax_voice_type_designed
-                        }
-                    ) + voice.createdTime.takeIf(String::isNotBlank)?.let { " $it" }.orEmpty()
-                )
-                voice.description.firstOrNull()?.let { description ->
-                    Text(
-                        description,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall,
+            if (system.isNotEmpty()) {
+                stickyHeader(key = "system-title") { VoiceSectionTitle(R.string.settings_tts_system_voice) }
+                items(system, key = { "system/" + it.voiceId }) { voice ->
+                    VoiceCatalogRow(
+                        title = voice.name, subtitle = voice.language, detail = voice.voiceId, detailLines = 1,
+                        enabled = !busy, previewEnabled = canConnect && !busy,
+                        select = { choose(VoiceChoice.Select(voice.voiceId, voice.name, voice.language)) },
+                        listen = { preview(voice.voiceId, voice.language) },
                     )
                 }
+            }
+            if (system.isEmpty() && account.isEmpty()) {
+                item("no-results") { Text(stringResource(R.string.settings_tts_minimax_voice_no_results), Modifier.padding(16.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceSectionTitle(label: Int) {
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
+        Text(stringResource(label), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun VoiceCatalogRow(
+    title: String, subtitle: String, detail: String?, detailLines: Int,
+    enabled: Boolean, previewEnabled: Boolean, select: () -> Unit, listen: () -> Unit, remove: (() -> Unit)? = null,
+) {
+    ListItem(
+        headlineContent = { Text(title) }, modifier = Modifier.clickable(enabled = enabled, onClick = select),
+        supportingContent = {
+            Column {
+                Text(subtitle)
+                if (detail != null) Text(detail, maxLines = detailLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
         },
         trailingContent = {
             Row {
-                MiniMaxVoicePreviewButton(
-                    voiceId = voice.voiceId,
-                    language = "",
-                    enabled = previewEnabled,
-                    onPreview = onPreview,
-                )
-                IconButton(
-                    onClick = { onDelete(voice) },
-                    enabled = actionsEnabled,
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = stringResource(R.string.settings_tts_minimax_voice_delete),
-                        tint = MaterialTheme.colorScheme.error,
-                    )
+                VoiceIcon(Icons.Default.PlayArrow, R.string.settings_tts_minimax_voice_preview, previewEnabled, listen)
+                if (remove != null) {
+                    IconButton(onClick = remove, enabled = enabled) {
+                        Icon(Icons.Default.Delete, stringResource(R.string.settings_tts_minimax_voice_delete), tint = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         },
@@ -818,457 +429,192 @@ private fun MiniMaxManagedVoiceRow(
 }
 
 @Composable
-private fun MiniMaxVoicePreviewButton(
-    voiceId: String,
-    language: String,
-    enabled: Boolean,
-    onPreview: (String, String) -> Unit,
+private fun VoiceHint(label: Int, warning: Boolean = false) {
+    Text(stringResource(label), style = MaterialTheme.typography.bodySmall,
+        color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+internal fun canSubmitVoiceClone(hasSource: Boolean, id: String, hasPromptAudio: Boolean, transcript: String, validation: String): Boolean =
+    hasSource && id.isNotBlank() && miniMaxVoiceIdValidationError(id) == null &&
+        (hasPromptAudio == transcript.isNotBlank()) && isValidMiniMaxClonePromptText(transcript) && validation.length <= 200
+
+internal fun canSubmitVoiceDesign(description: String, sample: String): Boolean =
+    description.isNotBlank() && sample.isNotBlank() && sample.length <= 500
+
+@Composable
+private fun VoiceForm(content: @Composable ColumnScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    Column(
+        Modifier.fillMaxSize().drawWithContent {
+            drawContent()
+            val range = scroll.maxValue
+            if (range in 1 until Int.MAX_VALUE && size.height > 0f) {
+                val width = 3.dp.toPx()
+                val height = (size.height / (1f + range / size.height)).coerceIn(minOf(32.dp.toPx(), size.height), size.height)
+                val y = (size.height - height) * (scroll.value.toFloat() / range)
+                drawRoundRect(thumbColor, Offset(size.width - width, y), Size(width, height), CornerRadius(width / 2))
+            }
+        }.verticalScroll(scroll).padding(end = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
+    )
+}
+
+@Composable
+private fun VoiceInput(
+    label: Int, value: String, change: (String) -> Unit, lines: IntRange = 1..1,
+    enabled: Boolean = true, invalid: Boolean = false, hint: Int? = null, placeholder: Int? = null,
 ) {
-    IconButton(
-        onClick = { onPreview(voiceId, language) },
-        enabled = enabled,
-    ) {
-        Icon(
-            Icons.Default.PlayArrow,
-            contentDescription = stringResource(R.string.settings_tts_minimax_voice_preview),
-        )
+    val requester = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val keyboardHeight = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(focused, keyboardHeight) { if (focused) requester.bringIntoView() }
+    OutlinedTextField(
+        value = value, onValueChange = change,
+        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(requester).onFocusChanged { focused = it.isFocused },
+        label = { Text(stringResource(label)) }, placeholder = placeholder?.let { { Text(stringResource(it)) } },
+        supportingText = hint?.let { { Text(stringResource(it)) } }, isError = invalid, enabled = enabled,
+        singleLine = lines.last == 1, minLines = lines.first, maxLines = lines.last,
+    )
+}
+
+@Composable
+private fun VoiceSubmit(enabled: Boolean, working: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled && !working, modifier = Modifier.fillMaxWidth()) {
+        if (working) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(stringResource(if (working) R.string.settings_tts_minimax_creating else R.string.settings_tts_minimax_create))
+    }
+}
+
+private val voiceAudioTypes = arrayOf("audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/wav", "audio/x-wav")
+
+@Composable
+private fun VoiceFilePicker(uri: Uri?, label: Int, set: (Uri?) -> Unit) {
+    val context = LocalContext.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { result ->
+        if (result != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(result, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Some document providers grant read access only for the current session.
+            }
+            set(result)
+        }
+    }
+    val displayName = remember(context, uri) {
+        uri?.let { selected ->
+            try {
+                context.contentResolver.query(selected, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            } catch (_: RuntimeException) { null } ?: selected.lastPathSegment
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = { pick.launch(voiceAudioTypes) }, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Default.AudioFile, null)
+            Text(displayName ?: stringResource(label), Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (uri != null) VoiceIcon(Icons.Default.Close, android.R.string.cancel) { set(null) }
     }
 }
 
 @Composable
-private fun MiniMaxVoiceClonePage(
-    baseUrl: String,
-    apiKey: String,
-    busy: Boolean,
-    onCreate: (MiniMaxVoiceCloneRequest) -> Unit,
-) {
-    val context = LocalContext.current
-    val scrollState = rememberScrollState()
-    val scrollIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    var sourceUri by remember { mutableStateOf<Uri?>(null) }
-    var voiceId by remember { mutableStateOf("") }
-    var promptUri by remember { mutableStateOf<Uri?>(null) }
-    var promptText by remember { mutableStateOf("") }
-    var validationText by remember { mutableStateOf("") }
-    var noiseReduction by remember { mutableStateOf(false) }
-    var volumeNormalization by remember { mutableStateOf(false) }
-    val sourceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        sourceUri = uri?.also { context.persistAudioPermission(it) }
-    }
-    val promptLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        promptUri = uri?.also { context.persistAudioPermission(it) }
-    }
-    val voiceIdError = voiceId.takeIf(String::isNotBlank)?.let(::miniMaxVoiceIdValidationError)
-    val promptPairValid = ((promptUri == null && promptText.isBlank()) ||
-        (promptUri != null && promptText.isNotBlank())) && isValidMiniMaxClonePromptText(promptText)
-    val canCreate = !busy && apiKey.isNotBlank() && sourceUri != null &&
-        voiceIdError == null && voiceId.isNotBlank() && promptPairValid && validationText.length <= 200
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .miniMaxVerticalScrollIndicator(scrollState, scrollIndicatorColor)
-            .verticalScroll(scrollState)
-            .padding(end = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+private fun CloneVoiceForm(baseUrl: String, apiKey: String, working: Boolean, submit: (MiniMaxVoiceCloneRequest) -> Unit) {
+    var source by remember { mutableStateOf<Uri?>(null) }
+    var promptAudio by remember { mutableStateOf<Uri?>(null) }
+    var id by remember { mutableStateOf("") }
+    var transcript by remember { mutableStateOf("") }
+    var validation by remember { mutableStateOf("") }
+    var denoise by remember { mutableStateOf(false) }
+    var normalize by remember { mutableStateOf(false) }
+    val idProblem = id.takeIf(String::isNotBlank)?.let(::miniMaxVoiceIdValidationError)
+    val hasPrompt = promptAudio != null
+    val punctuationError = !isValidMiniMaxClonePromptText(transcript)
+    VoiceForm {
         Text(stringResource(R.string.settings_tts_minimax_clone_source), fontWeight = FontWeight.SemiBold)
-        AudioPickerRow(
-            uri = sourceUri,
-            buttonLabel = stringResource(R.string.settings_tts_minimax_clone_source_select),
-            onSelect = { sourceLauncher.launch(MINIMAX_AUDIO_MIME_TYPES) },
-            onClear = { sourceUri = null },
-        )
-        Text(
-            stringResource(R.string.settings_tts_minimax_clone_source_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(
-            value = voiceId,
-            onValueChange = { voiceId = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(miniMaxBringIntoViewOnFocus()),
-            singleLine = true,
-            label = { Text(stringResource(R.string.settings_tts_minimax_clone_voice_id)) },
-            supportingText = {
-                Text(
-                    voiceIdError?.let { miniMaxVoiceIdErrorMessage(context, it) }
-                        ?: stringResource(R.string.settings_tts_minimax_clone_voice_id_hint)
-                )
-            },
-            isError = voiceIdError != null,
-        )
-        Text(
-            stringResource(R.string.settings_tts_minimax_clone_prompt_audio),
-            fontWeight = FontWeight.SemiBold,
-        )
-        AudioPickerRow(
-            uri = promptUri,
-            buttonLabel = stringResource(R.string.settings_tts_minimax_clone_prompt_select),
-            onSelect = { promptLauncher.launch(MINIMAX_AUDIO_MIME_TYPES) },
-            onClear = {
-                promptUri = null
-                promptText = ""
-            },
-        )
-        OutlinedTextField(
-            value = promptText,
-            onValueChange = { promptText = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(miniMaxBringIntoViewOnFocus()),
-            label = { Text(stringResource(R.string.settings_tts_minimax_clone_prompt_text)) },
-            enabled = promptUri != null,
-            singleLine = true,
-            isError = promptUri != null &&
-                (promptText.isBlank() || !isValidMiniMaxClonePromptText(promptText)),
-            supportingText = if (promptUri != null && promptText.isNotBlank() &&
-                !isValidMiniMaxClonePromptText(promptText)
-            ) {
-                { Text(stringResource(R.string.settings_tts_minimax_clone_prompt_punctuation)) }
-            } else {
-                null
-            },
-        )
-        Text(
-            stringResource(R.string.settings_tts_minimax_clone_prompt_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(
-            value = validationText,
-            onValueChange = { validationText = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(miniMaxBringIntoViewOnFocus()),
-            label = { Text(stringResource(R.string.settings_tts_minimax_clone_validation_text)) },
-            minLines = 2,
-            maxLines = 3,
-            isError = validationText.length > 200,
-        )
-        SwitchRow(
-            label = stringResource(R.string.settings_tts_minimax_clone_noise_reduction),
-            checked = noiseReduction,
-            onChange = { noiseReduction = it },
-        )
-        SwitchRow(
-            label = stringResource(R.string.settings_tts_minimax_clone_volume_normalization),
-            checked = volumeNormalization,
-            onChange = { volumeNormalization = it },
-        )
-        Button(
-            enabled = canCreate,
-            onClick = {
-                onCreate(
-                    MiniMaxVoiceCloneRequest(
-                        baseUrl = baseUrl,
-                        apiKey = apiKey,
-                        sourceAudioUri = requireNotNull(sourceUri),
-                        voiceId = voiceId,
-                        promptAudioUri = promptUri,
-                        promptText = promptText,
-                        textValidation = validationText,
-                        needNoiseReduction = noiseReduction,
-                        needVolumeNormalization = volumeNormalization,
-                    )
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text(
-                stringResource(
-                    if (busy) R.string.settings_tts_minimax_creating
-                    else R.string.settings_tts_minimax_create
-                ),
-                modifier = Modifier.padding(start = if (busy) 8.dp else 0.dp),
-            )
+        VoiceFilePicker(source, R.string.settings_tts_minimax_clone_source_select) { source = it }
+        VoiceHint(R.string.settings_tts_minimax_clone_source_hint)
+        VoiceInput(R.string.settings_tts_minimax_clone_voice_id, id, { id = it }, invalid = idProblem != null,
+            hint = idProblem?.explanation() ?: R.string.settings_tts_minimax_clone_voice_id_hint)
+        Text(stringResource(R.string.settings_tts_minimax_clone_prompt_audio), fontWeight = FontWeight.SemiBold)
+        VoiceFilePicker(promptAudio, R.string.settings_tts_minimax_clone_prompt_select) {
+            promptAudio = it
+            if (it == null) transcript = ""
+        }
+        VoiceInput(R.string.settings_tts_minimax_clone_prompt_text, transcript, { transcript = it }, enabled = hasPrompt,
+            invalid = hasPrompt && (transcript.isBlank() || punctuationError),
+            hint = R.string.settings_tts_minimax_clone_prompt_punctuation.takeIf { hasPrompt && transcript.isNotBlank() && punctuationError })
+        VoiceHint(R.string.settings_tts_minimax_clone_prompt_hint)
+        VoiceInput(R.string.settings_tts_minimax_clone_validation_text, validation, { validation = it }, lines = 2..3, invalid = validation.length > 200)
+        SwitchRow(label = stringResource(R.string.settings_tts_minimax_clone_noise_reduction), checked = denoise, onChange = { denoise = it })
+        SwitchRow(label = stringResource(R.string.settings_tts_minimax_clone_volume_normalization), checked = normalize, onChange = { normalize = it })
+        VoiceSubmit(apiKey.isNotBlank() && canSubmitVoiceClone(source != null, id, hasPrompt, transcript, validation), working) {
+            source?.let { recording ->
+                submit(MiniMaxVoiceCloneRequest(baseUrl = baseUrl, apiKey = apiKey, sourceAudioUri = recording, voiceId = id,
+                    promptAudioUri = promptAudio, promptText = transcript, textValidation = validation,
+                    needNoiseReduction = denoise, needVolumeNormalization = normalize))
+            }
         }
     }
 }
 
 @Composable
-private fun MiniMaxVoiceDesignPage(
-    baseUrl: String,
-    apiKey: String,
-    busy: Boolean,
-    trialAudioAvailable: Boolean,
-    preparingTrialAudio: Boolean,
-    onPlayTrialAudio: () -> Unit,
-    onGenerateDescription: suspend (String) -> String,
-    onCreate: (MiniMaxVoiceDesignRequest) -> Unit,
+private fun DesignVoiceForm(
+    baseUrl: String, apiKey: String, working: Boolean, hasTrial: Boolean, playing: Boolean,
+    replay: () -> Unit, refine: suspend (String) -> String, submit: (MiniMaxVoiceDesignRequest) -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val scrollState = rememberScrollState()
-    val scrollIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    var prompt by remember { mutableStateOf("") }
-    var previewText by remember { mutableStateOf("") }
-    var customVoiceId by remember { mutableStateOf("") }
-    var generatingDescription by remember { mutableStateOf(false) }
-    var generationError by remember { mutableStateOf<String?>(null) }
-    val canCreate = !busy && !generatingDescription && apiKey.isNotBlank() && prompt.isNotBlank() &&
-        previewText.isNotBlank() && previewText.length <= 500
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .miniMaxVerticalScrollIndicator(scrollState, scrollIndicatorColor)
-            .verticalScroll(scrollState)
-            .padding(end = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedTextField(
-            value = prompt,
-            onValueChange = {
-                prompt = it
-                generationError = null
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(miniMaxBringIntoViewOnFocus()),
-            label = { Text(stringResource(R.string.settings_tts_minimax_design_prompt)) },
-            placeholder = { Text(stringResource(R.string.settings_tts_minimax_design_prompt_hint)) },
-            minLines = 3,
-            maxLines = 5,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            OutlinedButton(
-                onClick = {
-                    if (!canGenerateVoiceDesignPrompt(prompt, generatingDescription)) {
-                        return@OutlinedButton
-                    }
-                    generatingDescription = true
-                    generationError = null
-                    scope.launch {
-                        try {
-                            prompt = onGenerateDescription(prompt)
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Throwable) {
-                            generationError = context.getString(
-                                R.string.settings_tts_minimax_design_ai_error,
-                                error.message ?: error.javaClass.simpleName,
-                            )
-                        } finally {
-                            generatingDescription = false
-                        }
-                    }
-                },
-                enabled = !busy && canGenerateVoiceDesignPrompt(prompt, generatingDescription),
-            ) {
-                if (generatingDescription) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                }
-                Text(
-                    stringResource(
-                        if (generatingDescription) {
-                            R.string.settings_tts_minimax_design_ai_generating
-                        } else {
-                            R.string.settings_tts_minimax_design_ai_generate
-                        }
-                    ),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            SettingHelpTooltip(
-                text = stringResource(R.string.settings_tts_minimax_design_ai_hint)
-            )
-        }
-        generationError?.let { error ->
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        OutlinedTextField(
-            value = previewText,
-            onValueChange = { previewText = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(miniMaxBringIntoViewOnFocus()),
-            label = { Text(stringResource(R.string.settings_tts_minimax_design_preview_text)) },
-            supportingText = { Text(stringResource(R.string.settings_tts_minimax_design_preview_hint)) },
-            minLines = 2,
-            maxLines = 4,
-            isError = previewText.length > 500,
-        )
-        OutlinedTextField(
-            value = customVoiceId,
-            onValueChange = { customVoiceId = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(miniMaxBringIntoViewOnFocus()),
-            singleLine = true,
-            label = { Text(stringResource(R.string.settings_tts_minimax_design_custom_id)) },
-        )
-        Button(
-            enabled = canCreate,
-            onClick = {
-                onCreate(
-                    MiniMaxVoiceDesignRequest(
-                        baseUrl = baseUrl,
-                        apiKey = apiKey,
-                        prompt = prompt,
-                        previewText = previewText,
-                        customVoiceId = customVoiceId,
-                    )
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text(
-                stringResource(
-                    if (busy) R.string.settings_tts_minimax_creating
-                    else R.string.settings_tts_minimax_create
-                ),
-                modifier = Modifier.padding(start = if (busy) 8.dp else 0.dp),
-            )
-        }
-        if (trialAudioAvailable) {
-            OutlinedButton(
-                onClick = onPlayTrialAudio,
-                enabled = !busy && !preparingTrialAudio,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (preparingTrialAudio) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                }
-                Text(
-                    stringResource(R.string.settings_tts_minimax_design_trial_play),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            Text(
-                stringResource(R.string.settings_tts_minimax_design_trial_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AudioPickerRow(
-    uri: Uri?,
-    buttonLabel: String,
-    onSelect: () -> Unit,
-    onClear: () -> Unit,
-) {
     val context = LocalContext.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        OutlinedButton(onClick = onSelect, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.AudioFile, contentDescription = null)
-            Text(
-                uri?.let { context.displayNameForUri(it) } ?: buttonLabel,
-                modifier = Modifier.padding(start = 8.dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (uri != null) {
-            IconButton(onClick = onClear) {
-                Icon(Icons.Default.Close, contentDescription = null)
+    var description by remember { mutableStateOf("") }
+    var sample by remember { mutableStateOf("") }
+    var customId by remember { mutableStateOf("") }
+    var generating by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    VoiceForm {
+        VoiceInput(R.string.settings_tts_minimax_design_prompt, description, { description = it; error = null }, lines = 3..5,
+            placeholder = R.string.settings_tts_minimax_design_prompt_hint)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(enabled = !working && canGenerateVoiceDesignPrompt(description, generating), onClick = {
+                if (!canGenerateVoiceDesignPrompt(description, generating)) return@OutlinedButton
+                val draft = description
+                generating = true
+                error = null
+                scope.launch {
+                    try {
+                        val improved = refine(draft)
+                        if (description == draft) description = improved
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (failure: Exception) {
+                        error = context.getString(R.string.settings_tts_minimax_design_ai_error, failure.localizedMessage ?: failure.javaClass.simpleName)
+                    } finally { generating = false }
+                }
+            }) {
+                if (generating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.AutoAwesome, null)
+                Text(stringResource(if (generating) R.string.settings_tts_minimax_design_ai_generating else R.string.settings_tts_minimax_design_ai_generate),
+                    Modifier.padding(start = 8.dp))
             }
+            SettingHelpTooltip(text = stringResource(R.string.settings_tts_minimax_design_ai_hint))
         }
-    }
-}
-
-private fun Context.persistAudioPermission(uri: Uri) {
-    runCatching {
-        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-}
-
-private fun Context.displayNameForUri(uri: Uri): String {
-    var cursor: android.database.Cursor? = null
-    return try {
-        cursor = contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )
-        val current = cursor
-        if (current?.moveToFirst() == true) {
-            val index = current.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index >= 0) current.getString(index) else uri.lastPathSegment.orEmpty()
-        } else {
-            uri.lastPathSegment.orEmpty()
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        VoiceInput(R.string.settings_tts_minimax_design_preview_text, sample, { sample = it }, lines = 2..4, invalid = sample.length > 500,
+            hint = R.string.settings_tts_minimax_design_preview_hint)
+        VoiceInput(R.string.settings_tts_minimax_design_custom_id, customId, { customId = it })
+        VoiceSubmit(apiKey.isNotBlank() && !generating && canSubmitVoiceDesign(description, sample), working) {
+            submit(MiniMaxVoiceDesignRequest(baseUrl = baseUrl, apiKey = apiKey, prompt = description, previewText = sample, customVoiceId = customId))
         }
-    } finally {
-        cursor?.close()
-    }
-}
-
-private fun miniMaxVoiceOperationErrorMessage(context: Context, error: Throwable): String {
-    error.miniMaxApiExceptionOrNull()?.let { return context.miniMaxApiErrorMessage(it) }
-    return when (error) {
-        is MiniMaxAudioValidationException -> context.getString(
-            when (error.reason) {
-                MiniMaxAudioValidationError.UNSUPPORTED_FORMAT ->
-                    R.string.settings_tts_minimax_audio_unsupported
-                MiniMaxAudioValidationError.FILE_TOO_LARGE ->
-                    R.string.settings_tts_minimax_audio_too_large
-                MiniMaxAudioValidationError.CLONE_TOO_SHORT ->
-                    R.string.settings_tts_minimax_clone_audio_too_short
-                MiniMaxAudioValidationError.CLONE_TOO_LONG ->
-                    R.string.settings_tts_minimax_clone_audio_too_long
-                MiniMaxAudioValidationError.PROMPT_TOO_LONG ->
-                    R.string.settings_tts_minimax_prompt_audio_too_long
+        if (hasTrial) {
+            OutlinedButton(onClick = replay, enabled = !working && !playing, modifier = Modifier.fillMaxWidth()) {
+                if (playing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.PlayArrow, null)
+                Text(stringResource(R.string.settings_tts_minimax_design_trial_play), Modifier.padding(start = 8.dp))
             }
-        )
-        is MiniMaxVoiceIdValidationException -> miniMaxVoiceIdErrorMessage(context, error.reason)
-        else -> error.message ?: error.javaClass.simpleName
+            VoiceHint(R.string.settings_tts_minimax_design_trial_hint)
+        }
     }
 }
-
-private fun miniMaxVoiceIdErrorMessage(
-    context: Context,
-    error: MiniMaxVoiceIdValidationError,
-): String = context.getString(
-    when (error) {
-        MiniMaxVoiceIdValidationError.TOO_SHORT ->
-            R.string.settings_tts_minimax_voice_id_too_short
-        MiniMaxVoiceIdValidationError.TOO_LONG ->
-            R.string.settings_tts_minimax_voice_id_too_long
-        MiniMaxVoiceIdValidationError.INVALID_FIRST_CHARACTER ->
-            R.string.settings_tts_minimax_voice_id_first
-        MiniMaxVoiceIdValidationError.INVALID_CHARACTER ->
-            R.string.settings_tts_minimax_voice_id_chars
-        MiniMaxVoiceIdValidationError.INVALID_LAST_CHARACTER ->
-            R.string.settings_tts_minimax_voice_id_last
-    }
-)
-
-private fun upsertMiniMaxManagedVoice(
-    voices: List<MiniMaxManagedVoice>,
-    voice: MiniMaxManagedVoice,
-): List<MiniMaxManagedVoice> = listOf(voice) + voices.filterNot {
-    it.type == voice.type && it.voiceId == voice.voiceId
-}
-
-private val MINIMAX_AUDIO_MIME_TYPES = arrayOf(
-    "audio/mpeg",
-    "audio/mp4",
-    "audio/x-m4a",
-    "audio/wav",
-    "audio/x-wav",
-)

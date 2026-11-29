@@ -135,6 +135,24 @@ done
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW allow
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS allow
 run_tests device-suite || failure=1
+# The main suite records the English/light journey. Exercise form layout
+# and localized confirmations again with a Russian/dark account fixture.
+run_tests voice-dark-ru -e class dev.clickn.translate.ui.MiniMaxVoiceJourneyTest \
+  -e journeyRun candidate -e journeyTheme dark -e journeyLocale ru || failure=1
+for variant in light-en dark-ru; do
+  output="$report/voice-$variant"
+  mkdir -p "$output"
+  for state in 01-field 02-catalog 03-no-results 04-delete 05-use 06-clone 07-design 08-create 09-designed; do
+    for ext in png json; do
+      name="$state.$ext"
+      if ! adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/qa-voice-manager/candidate/$variant/$name" > "$output/$name" ||
+         [[ ! -s "$output/$name" ]]; then
+        echo "Missing voice journey frame $variant/$name" >&2
+        failure=1
+      fi
+    done
+  done
+done
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW default
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS default
 if ! run_tests screen-consent -e class dev.clickn.translate.capture.MediaProjectionConsentIntegrationTest -e projectionConsent true; then
