@@ -529,7 +529,7 @@ fun SettingsScreen(
     var anthropicApiKey by remember { mutableStateOf("") }
     var anthropicModel by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
-    var openAiRequestOptions by remember { mutableStateOf(OpenAiRequestOptions()) }
+    val requestForm = remember { RemoteRequestEditor() }
     var promptAdvancedExpanded by remember { mutableStateOf(false) }
     var targetLang by remember { mutableStateOf(dev.clickn.translate.data.defaultTranslationTarget()) }
     var sourceLang by remember { mutableStateOf("auto") }
@@ -626,40 +626,9 @@ fun SettingsScreen(
     var ttsSpeed by remember { mutableStateOf(1.0f) }
     var ttsPitch by remember { mutableStateOf(1.0f) }
     var ttsGainDb by remember { mutableStateOf(0) }
-    var ttsHttpBaseUrl by remember { mutableStateOf("") }
-    var ttsHttpBearerToken by remember { mutableStateOf("") }
-    var ttsHttpResponseMode by remember { mutableStateOf(TtsHttpResponseMode.BINARY_AUDIO) }
-    var ttsVolcengineResource by remember {
-        mutableStateOf(VolcengineTtsResource.PRESET_VOICE_2_0)
-    }
-    var ttsVolcengineBaseUrl by remember { mutableStateOf(DEFAULT_VOLCENGINE_TTS_BASE_URL) }
-    var ttsVolcengineApiKey by remember { mutableStateOf("") }
-    var ttsVolcengineSpeaker by remember { mutableStateOf("zh_female_vv_uranus_bigtts") }
-    var ttsVolcengineModel by remember { mutableStateOf("seed-tts-2.0-standard") }
-    var ttsVolcengineContext by remember { mutableStateOf("") }
-    var ttsVolcenginePitch by remember { mutableStateOf(0) }
-    var ttsVolcengineToneFidelity by remember { mutableStateOf(false) }
-    var ttsMiniMaxModel by remember { mutableStateOf(MiniMaxTtsModel.SPEECH_2_8_HD) }
-    var ttsMiniMaxBaseUrl by remember { mutableStateOf(DEFAULT_MINIMAX_TTS_BASE_URL) }
-    var ttsMiniMaxApiKey by remember { mutableStateOf("") }
-    var ttsMiniMaxVoice by remember { mutableStateOf("male-qn-qingse") }
-    var ttsMiniMaxEmotion by remember { mutableStateOf("") }
-    var ttsMiniMaxSpeed by remember { mutableStateOf(1.0f) }
-    var ttsMiniMaxPitch by remember { mutableStateOf(0) }
-    var ttsMimoModel by remember { mutableStateOf(MimoTtsModel.PRESET) }
-    var ttsMimoBaseUrl by remember { mutableStateOf(DEFAULT_MIMO_TTS_BASE_URL) }
-    var ttsMimoApiKey by remember { mutableStateOf("") }
-    var ttsMimoVoice by remember { mutableStateOf("mimo_default") }
-    var ttsMimoInstruction by remember { mutableStateOf("") }
-    var ttsMimoVoiceDesignPrompt by remember { mutableStateOf("") }
-    var ttsMimoVoiceCloneInstruction by remember { mutableStateOf("") }
-    var ttsMimoVoiceSampleUri by remember { mutableStateOf(MIMO_BUILTIN_VOICE_REFERENCE_1) }
-    var ttsMimoPresetStyleGenerating by remember { mutableStateOf(false) }
-    var ttsMimoPresetStyleMessage by remember { mutableStateOf<String?>(null) }
-    var ttsMimoCloneStyleGenerating by remember { mutableStateOf(false) }
-    var ttsMimoCloneStyleMessage by remember { mutableStateOf<String?>(null) }
-    var ttsMimoVoiceDesignGenerating by remember { mutableStateOf(false) }
-    var ttsMimoVoiceDesignMessage by remember { mutableStateOf<String?>(null) }
+    val networkVoices = remember { EditorNetworkVoices() }
+    val voicePrompts = remember(scope) { EditorVoicePrompts(scope) }
+    DisposableEffect(voicePrompts, ttsEnabled, ttsProvider) { onDispose { voicePrompts.cancel() } }
     var renderMode by remember { mutableStateOf(RenderMode.BLOCKS) }
     var translationBlockInteractionMode by remember {
         mutableStateOf(TranslationBlockInteractionMode.COPY_BUTTON)
@@ -1122,7 +1091,7 @@ fun SettingsScreen(
         sourceLang = sourceLang,
         targetLang = targetLang,
         promptTemplate = prompt,
-        openAiRequestOptions = openAiRequestOptions.normalized(),
+        openAiRequestOptions = requestForm.value.normalized(),
         ocrEngine = ocrEngine,
         autoOcr = autoOcr,
         captureLoopIntervalMs = loopInterval.toLongOrNull() ?: 2000L,
@@ -1154,32 +1123,32 @@ fun SettingsScreen(
         ttsSpeed = ttsSpeed,
         ttsPitch = ttsPitch,
         ttsGainDb = ttsGainDb,
-        ttsHttpBaseUrl = ttsHttpBaseUrl,
-        ttsHttpBearerToken = ttsHttpBearerToken,
-        ttsHttpResponseMode = ttsHttpResponseMode,
-        ttsVolcengineResource = ttsVolcengineResource,
-        ttsVolcengineBaseUrl = ttsVolcengineBaseUrl,
-        ttsVolcengineApiKey = ttsVolcengineApiKey,
-        ttsVolcengineSpeaker = ttsVolcengineSpeaker,
-        ttsVolcengineModel = ttsVolcengineModel,
-        ttsVolcengineContext = ttsVolcengineContext,
-        ttsVolcenginePitch = ttsVolcenginePitch,
-        ttsVolcengineToneFidelity = ttsVolcengineToneFidelity,
-        ttsMiniMaxModel = ttsMiniMaxModel,
-        ttsMiniMaxBaseUrl = ttsMiniMaxBaseUrl,
-        ttsMiniMaxApiKey = ttsMiniMaxApiKey,
-        ttsMiniMaxVoice = ttsMiniMaxVoice,
-        ttsMiniMaxEmotion = ttsMiniMaxEmotion,
-        ttsMiniMaxSpeed = ttsMiniMaxSpeed,
-        ttsMiniMaxPitch = ttsMiniMaxPitch,
-        ttsMimoModel = ttsMimoModel,
-        ttsMimoBaseUrl = ttsMimoBaseUrl,
-        ttsMimoApiKey = ttsMimoApiKey,
-        ttsMimoVoice = ttsMimoVoice,
-        ttsMimoInstruction = ttsMimoInstruction,
-        ttsMimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt,
-        ttsMimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction,
-        ttsMimoVoiceSampleUri = ttsMimoVoiceSampleUri,
+        ttsHttpBaseUrl = networkVoices.httpBaseUrl.value,
+        ttsHttpBearerToken = networkVoices.httpBearerToken.value,
+        ttsHttpResponseMode = networkVoices.httpResponseMode.value,
+        ttsVolcengineResource = networkVoices.volcengineResource.value,
+        ttsVolcengineBaseUrl = networkVoices.volcengineBaseUrl.value,
+        ttsVolcengineApiKey = networkVoices.volcengineApiKey.value,
+        ttsVolcengineSpeaker = networkVoices.volcengineSpeaker.value,
+        ttsVolcengineModel = networkVoices.volcengineModel.value,
+        ttsVolcengineContext = networkVoices.volcengineContext.value,
+        ttsVolcenginePitch = networkVoices.volcenginePitch.value,
+        ttsVolcengineToneFidelity = networkVoices.volcengineToneFidelity.value,
+        ttsMiniMaxModel = networkVoices.miniMaxModel.value,
+        ttsMiniMaxBaseUrl = networkVoices.miniMaxBaseUrl.value,
+        ttsMiniMaxApiKey = networkVoices.miniMaxApiKey.value,
+        ttsMiniMaxVoice = networkVoices.miniMaxVoice.value,
+        ttsMiniMaxEmotion = networkVoices.miniMaxEmotion.value,
+        ttsMiniMaxSpeed = networkVoices.miniMaxSpeed.value,
+        ttsMiniMaxPitch = networkVoices.miniMaxPitch.value,
+        ttsMimoModel = networkVoices.mimoModel.value,
+        ttsMimoBaseUrl = networkVoices.mimoBaseUrl.value,
+        ttsMimoApiKey = networkVoices.mimoApiKey.value,
+        ttsMimoVoice = networkVoices.mimoVoice.value,
+        ttsMimoInstruction = voicePrompts[MimoTtsModel.PRESET].text,
+        ttsMimoVoiceDesignPrompt = voicePrompts[MimoTtsModel.VOICE_DESIGN].text,
+        ttsMimoVoiceCloneInstruction = voicePrompts[MimoTtsModel.VOICE_CLONE].text,
+        ttsMimoVoiceSampleUri = networkVoices.mimoVoiceSampleUri.value,
         renderMode = renderMode,
         translationBlockInteractionMode = translationBlockInteractionMode,
         overlayPlacement = placement,
@@ -1237,7 +1206,8 @@ fun SettingsScreen(
         translationContextMode = translationContextMode,
         cleartextAllowedHosts = cleartextHostsWithLocalOcrUrls(
             parseCleartextHosts(cleartextHostsText), umiOcrBaseUrl, lunaOcrBaseUrl,
-            ttsHttpBaseUrl, ttsMiniMaxBaseUrl, ttsMimoBaseUrl, ttsVolcengineBaseUrl,
+            networkVoices.httpBaseUrl.value, networkVoices.miniMaxBaseUrl.value,
+            networkVoices.mimoBaseUrl.value, networkVoices.volcengineBaseUrl.value,
         )
     )
 
@@ -1277,7 +1247,7 @@ fun SettingsScreen(
         anthropicApiKey = s.anthropicApiKey
         anthropicModel = s.anthropicModel
         prompt = migratedPrompt
-        openAiRequestOptions = s.openAiRequestOptions
+        requestForm.replace(s.openAiRequestOptions)
         targetLang = s.targetLang
         sourceLang = s.sourceLang
         translatorEngine = if (isLocalLlmEngine(s.translatorEngine) && !localLlmDeviceCapable) {
@@ -1336,34 +1306,10 @@ fun SettingsScreen(
         ttsSpeed = s.ttsSpeed
         ttsPitch = s.ttsPitch
         ttsGainDb = s.ttsGainDb
-        ttsHttpBaseUrl = s.ttsHttpBaseUrl
-        ttsHttpBearerToken = s.ttsHttpBearerToken
-        ttsHttpResponseMode = s.ttsHttpResponseMode
-        ttsVolcengineResource = s.ttsVolcengineResource
-        ttsVolcengineBaseUrl = s.ttsVolcengineBaseUrl
-        ttsVolcengineApiKey = s.ttsVolcengineApiKey
-        ttsVolcengineSpeaker = s.ttsVolcengineSpeaker
-        ttsVolcengineModel = s.ttsVolcengineModel
-        ttsVolcengineContext = s.ttsVolcengineContext
-        ttsVolcenginePitch = s.ttsVolcenginePitch
-        ttsVolcengineToneFidelity = s.ttsVolcengineToneFidelity
-        ttsMiniMaxModel = s.ttsMiniMaxModel
-        ttsMiniMaxBaseUrl = s.ttsMiniMaxBaseUrl
-        ttsMiniMaxApiKey = s.ttsMiniMaxApiKey
-        ttsMiniMaxVoice = s.ttsMiniMaxVoice
-        ttsMiniMaxEmotion = s.ttsMiniMaxEmotion
-        ttsMiniMaxSpeed = s.ttsMiniMaxSpeed
-        ttsMiniMaxPitch = s.ttsMiniMaxPitch
-        ttsMimoModel = s.ttsMimoModel
-        ttsMimoBaseUrl = s.ttsMimoBaseUrl
-        ttsMimoApiKey = s.ttsMimoApiKey
-        ttsMimoVoice = s.ttsMimoVoice
-        ttsMimoInstruction = s.ttsMimoInstruction
-        ttsMimoVoiceDesignPrompt = s.ttsMimoVoiceDesignPrompt
-        ttsMimoVoiceCloneInstruction = s.ttsMimoVoiceCloneInstruction
-        ttsMimoVoiceSampleUri = s.ttsMimoVoiceSampleUri.ifBlank {
-            MIMO_BUILTIN_VOICE_REFERENCE_1
-        }
+        networkVoices.restore(s)
+        voicePrompts[MimoTtsModel.PRESET].edit(s.ttsMimoInstruction)
+        voicePrompts[MimoTtsModel.VOICE_DESIGN].edit(s.ttsMimoVoiceDesignPrompt)
+        voicePrompts[MimoTtsModel.VOICE_CLONE].edit(s.ttsMimoVoiceCloneInstruction)
         renderMode = s.renderMode
         translationBlockInteractionMode = s.translationBlockInteractionMode
         floatingWindowContentMode = s.floatingWindowContentMode
@@ -4111,8 +4057,7 @@ fun SettingsScreen(
                     translatorEngine = translatorEngine,
                     streaming = streaming,
                     onStreamingChange = { streaming = it },
-                    requestOptions = openAiRequestOptions,
-                    onRequestOptionsChange = { openAiRequestOptions = it },
+                    requestForm = requestForm,
                     translationContextMode = translationContextMode,
                     onTranslationContextModeChange = { translationContextMode = it },
                     onUnsupportedTranslationContextMode = { message ->
@@ -4251,8 +4196,7 @@ fun SettingsScreen(
                         onPromptChange = { prompt = it },
                         advancedExpanded = promptAdvancedExpanded,
                         onAdvancedExpandedChange = { promptAdvancedExpanded = it },
-                        requestOptions = openAiRequestOptions,
-                        onRequestOptionsChange = { openAiRequestOptions = it },
+                        requestForm = requestForm,
                         sourceLang = sourceLang,
                         targetLang = targetLang,
                     )
@@ -4311,36 +4255,6 @@ fun SettingsScreen(
                             onPitchChange = { ttsPitch = it },
                             gainDb = ttsGainDb,
                             onGainDbChange = { ttsGainDb = it },
-                            httpBaseUrl = ttsHttpBaseUrl,
-                            onHttpBaseUrlChange = { ttsHttpBaseUrl = it },
-                            httpBearerToken = ttsHttpBearerToken,
-                            onHttpBearerTokenChange = { ttsHttpBearerToken = it },
-                            httpResponseMode = ttsHttpResponseMode,
-                            onHttpResponseModeChange = { ttsHttpResponseMode = it },
-                            volcengineResource = ttsVolcengineResource,
-                            onVolcengineResourceChange = { ttsVolcengineResource = it },
-                            volcengineBaseUrl = ttsVolcengineBaseUrl,
-                            onVolcengineBaseUrlChange = { ttsVolcengineBaseUrl = it },
-                            volcengineApiKey = ttsVolcengineApiKey,
-                            onVolcengineApiKeyChange = { ttsVolcengineApiKey = it },
-                            volcengineSpeaker = ttsVolcengineSpeaker,
-                            onVolcengineSpeakerChange = { ttsVolcengineSpeaker = it },
-                            volcengineModel = ttsVolcengineModel,
-                            onVolcengineModelChange = { ttsVolcengineModel = it },
-                            volcengineContext = ttsVolcengineContext,
-                            onVolcengineContextChange = { ttsVolcengineContext = it },
-                            volcenginePitch = ttsVolcenginePitch,
-                            onVolcenginePitchChange = { ttsVolcenginePitch = it },
-                            volcengineToneFidelity = ttsVolcengineToneFidelity,
-                            onVolcengineToneFidelityChange = { ttsVolcengineToneFidelity = it },
-                            miniMaxModel = ttsMiniMaxModel,
-                            onMiniMaxModelChange = { ttsMiniMaxModel = it },
-                            miniMaxBaseUrl = ttsMiniMaxBaseUrl,
-                            onMiniMaxBaseUrlChange = { ttsMiniMaxBaseUrl = it },
-                            miniMaxApiKey = ttsMiniMaxApiKey,
-                            onMiniMaxApiKeyChange = { ttsMiniMaxApiKey = it },
-                            miniMaxVoice = ttsMiniMaxVoice,
-                            onMiniMaxVoiceChange = { ttsMiniMaxVoice = it },
                             onLoadMiniMaxManagedVoices = viewModel::loadMiniMaxManagedVoices,
                             onCloneMiniMaxVoice = viewModel::cloneMiniMaxVoice,
                             onDesignMiniMaxVoice = viewModel::designMiniMaxVoice,
@@ -4366,151 +4280,24 @@ fun SettingsScreen(
                                 )
                             },
                             onDeleteMiniMaxVoice = viewModel::deleteMiniMaxVoice,
-                            miniMaxEmotion = ttsMiniMaxEmotion,
-                            onMiniMaxEmotionChange = { ttsMiniMaxEmotion = it },
-                            miniMaxSpeed = ttsMiniMaxSpeed,
-                            onMiniMaxSpeedChange = { ttsMiniMaxSpeed = it },
-                            miniMaxPitch = ttsMiniMaxPitch,
-                            onMiniMaxPitchChange = { ttsMiniMaxPitch = it },
-                            mimoModel = ttsMimoModel,
-                            onMimoModelChange = { ttsMimoModel = it },
-                            mimoBaseUrl = ttsMimoBaseUrl,
-                            onMimoBaseUrlChange = { ttsMimoBaseUrl = it },
-                            mimoApiKey = ttsMimoApiKey,
-                            onMimoApiKeyChange = { ttsMimoApiKey = it },
-                            mimoVoice = ttsMimoVoice,
-                            onMimoVoiceChange = { ttsMimoVoice = it },
-                            mimoInstruction = ttsMimoInstruction,
-                            onMimoInstructionChange = {
-                                ttsMimoInstruction = it
-                                ttsMimoPresetStyleMessage = null
-                            },
-                            mimoVoiceDesignPrompt = ttsMimoVoiceDesignPrompt,
-                            onMimoVoiceDesignPromptChange = {
-                                ttsMimoVoiceDesignPrompt = it
-                                ttsMimoVoiceDesignMessage = null
-                            },
-                            mimoVoiceCloneInstruction = ttsMimoVoiceCloneInstruction,
-                            onMimoVoiceCloneInstructionChange = {
-                                ttsMimoVoiceCloneInstruction = it
-                                ttsMimoCloneStyleMessage = null
-                            },
-                            mimoStyleGenerating = when (ttsMimoModel) {
-                                MimoTtsModel.PRESET -> ttsMimoPresetStyleGenerating
-                                MimoTtsModel.VOICE_CLONE -> ttsMimoCloneStyleGenerating
-                                MimoTtsModel.VOICE_DESIGN -> false
-                            },
-                            mimoStyleMessage = when (ttsMimoModel) {
-                                MimoTtsModel.PRESET -> ttsMimoPresetStyleMessage
-                                MimoTtsModel.VOICE_CLONE -> ttsMimoCloneStyleMessage
-                                MimoTtsModel.VOICE_DESIGN -> null
-                            },
-                            onPolishMimoStyle = { model, draft ->
-                                if (model != MimoTtsModel.VOICE_DESIGN) {
-                                    if (draft.isBlank()) {
-                                        val message = context.getString(
-                                            R.string.settings_tts_mimo_style_instruction_required
-                                        )
-                                        when (model) {
-                                            MimoTtsModel.PRESET -> ttsMimoPresetStyleMessage = message
-                                            MimoTtsModel.VOICE_CLONE -> ttsMimoCloneStyleMessage = message
-                                            MimoTtsModel.VOICE_DESIGN -> Unit
-                                        }
-                                    } else {
-                                        val draftSettings = readFormSnapshot()
-                                        val outputLanguageTag =
-                                            context.resources.configuration.locales[0].toLanguageTag()
-                                        when (model) {
-                                            MimoTtsModel.PRESET -> {
-                                                ttsMimoPresetStyleGenerating = true
-                                                ttsMimoPresetStyleMessage = null
-                                            }
-                                            MimoTtsModel.VOICE_CLONE -> {
-                                                ttsMimoCloneStyleGenerating = true
-                                                ttsMimoCloneStyleMessage = null
-                                            }
-                                            MimoTtsModel.VOICE_DESIGN -> Unit
-                                        }
-                                        scope.launch {
-                                            try {
-                                                val polished = viewModel.polishMimoStyleInstruction(
-                                                    draft = draft,
-                                                    settings = draftSettings,
-                                                    outputLanguageTag = outputLanguageTag,
-                                                )
-                                                when (model) {
-                                                    MimoTtsModel.PRESET -> ttsMimoInstruction = polished
-                                                    MimoTtsModel.VOICE_CLONE -> {
-                                                        ttsMimoVoiceCloneInstruction = polished
-                                                    }
-                                                    MimoTtsModel.VOICE_DESIGN -> Unit
-                                                }
-                                            } catch (error: CancellationException) {
-                                                throw error
-                                            } catch (error: Throwable) {
-                                                val message = context.getString(
-                                                    R.string.settings_tts_mimo_style_polish_error,
-                                                    error.message ?: error.javaClass.simpleName,
-                                                )
-                                                when (model) {
-                                                    MimoTtsModel.PRESET -> {
-                                                        ttsMimoPresetStyleMessage = message
-                                                    }
-                                                    MimoTtsModel.VOICE_CLONE -> {
-                                                        ttsMimoCloneStyleMessage = message
-                                                    }
-                                                    MimoTtsModel.VOICE_DESIGN -> Unit
-                                                }
-                                            } finally {
-                                                when (model) {
-                                                    MimoTtsModel.PRESET -> {
-                                                        ttsMimoPresetStyleGenerating = false
-                                                    }
-                                                    MimoTtsModel.VOICE_CLONE -> {
-                                                        ttsMimoCloneStyleGenerating = false
-                                                    }
-                                                    MimoTtsModel.VOICE_DESIGN -> Unit
-                                                }
-                                            }
-                                        }
-                                    }
+                            network = networkVoices,
+                            voicePrompts = voicePrompts,
+                            generateVoicePrompt = { model ->
+                                val snapshot = readFormSnapshot()
+                                val locale = context.resources.configuration.locales[0].toLanguageTag()
+                                val design = model == MimoTtsModel.VOICE_DESIGN
+                                val missing = if (design) R.string.settings_tts_mimo_voice_description_required
+                                    else R.string.settings_tts_mimo_style_instruction_required
+                                val failed = if (design) R.string.settings_tts_mimo_ai_generate_error
+                                    else R.string.settings_tts_mimo_style_polish_error
+                                voicePrompts[model].generate(
+                                    missing = context.getString(missing),
+                                    describeFailure = { context.getString(failed, it.message ?: it.javaClass.simpleName) },
+                                ) { draft ->
+                                    if (design) viewModel.generateMimoVoiceDesign(draft, snapshot, locale)
+                                    else viewModel.polishMimoStyleInstruction(draft, snapshot, locale)
                                 }
                             },
-                            mimoVoiceDesignGenerating = ttsMimoVoiceDesignGenerating,
-                            mimoVoiceDesignMessage = ttsMimoVoiceDesignMessage,
-                            onGenerateMimoVoiceDesign = { draft ->
-                                if (draft.isBlank()) {
-                                    ttsMimoVoiceDesignMessage = context.getString(
-                                        R.string.settings_tts_mimo_voice_description_required
-                                    )
-                                    return@TtsSettings
-                                }
-                                val draftSettings = readFormSnapshot()
-                                val outputLanguageTag = context.resources.configuration.locales[0]
-                                    .toLanguageTag()
-                                ttsMimoVoiceDesignGenerating = true
-                                ttsMimoVoiceDesignMessage = null
-                                scope.launch {
-                                    try {
-                                        ttsMimoVoiceDesignPrompt = viewModel.generateMimoVoiceDesign(
-                                            draft = draft,
-                                            settings = draftSettings,
-                                            outputLanguageTag = outputLanguageTag,
-                                        )
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (error: Throwable) {
-                                        ttsMimoVoiceDesignMessage = context.getString(
-                                            R.string.settings_tts_mimo_ai_generate_error,
-                                            error.message ?: error.javaClass.simpleName,
-                                        )
-                                    } finally {
-                                        ttsMimoVoiceDesignGenerating = false
-                                    }
-                                }
-                            },
-                            mimoVoiceSampleUri = ttsMimoVoiceSampleUri,
-                            onMimoVoiceSampleUriChange = { ttsMimoVoiceSampleUri = it },
                         )
                     }
                 }
@@ -6452,36 +6239,6 @@ private fun TtsSettings(
     onPitchChange: (Float) -> Unit,
     gainDb: Int,
     onGainDbChange: (Int) -> Unit,
-    httpBaseUrl: String,
-    onHttpBaseUrlChange: (String) -> Unit,
-    httpBearerToken: String,
-    onHttpBearerTokenChange: (String) -> Unit,
-    httpResponseMode: TtsHttpResponseMode,
-    onHttpResponseModeChange: (TtsHttpResponseMode) -> Unit,
-    volcengineResource: VolcengineTtsResource,
-    onVolcengineResourceChange: (VolcengineTtsResource) -> Unit,
-    volcengineBaseUrl: String,
-    onVolcengineBaseUrlChange: (String) -> Unit,
-    volcengineApiKey: String,
-    onVolcengineApiKeyChange: (String) -> Unit,
-    volcengineSpeaker: String,
-    onVolcengineSpeakerChange: (String) -> Unit,
-    volcengineModel: String,
-    onVolcengineModelChange: (String) -> Unit,
-    volcengineContext: String,
-    onVolcengineContextChange: (String) -> Unit,
-    volcenginePitch: Int,
-    onVolcenginePitchChange: (Int) -> Unit,
-    volcengineToneFidelity: Boolean,
-    onVolcengineToneFidelityChange: (Boolean) -> Unit,
-    miniMaxModel: MiniMaxTtsModel,
-    onMiniMaxModelChange: (MiniMaxTtsModel) -> Unit,
-    miniMaxBaseUrl: String,
-    onMiniMaxBaseUrlChange: (String) -> Unit,
-    miniMaxApiKey: String,
-    onMiniMaxApiKeyChange: (String) -> Unit,
-    miniMaxVoice: String,
-    onMiniMaxVoiceChange: (String) -> Unit,
     onLoadMiniMaxManagedVoices: suspend (String, String) -> List<MiniMaxManagedVoice>,
     onCloneMiniMaxVoice: suspend (MiniMaxVoiceCloneRequest) -> MiniMaxVoiceCreationResult,
     onDesignMiniMaxVoice: suspend (MiniMaxVoiceDesignRequest) -> MiniMaxVoiceCreationResult,
@@ -6489,34 +6246,9 @@ private fun TtsSettings(
     onGenerateMiniMaxVoiceDescription: suspend (String) -> String,
     onPreviewMiniMaxVoice: suspend (String, String) -> Unit,
     onDeleteMiniMaxVoice: suspend (String, String, MiniMaxManagedVoice) -> Unit,
-    miniMaxEmotion: String,
-    onMiniMaxEmotionChange: (String) -> Unit,
-    miniMaxSpeed: Float,
-    onMiniMaxSpeedChange: (Float) -> Unit,
-    miniMaxPitch: Int,
-    onMiniMaxPitchChange: (Int) -> Unit,
-    mimoModel: MimoTtsModel,
-    onMimoModelChange: (MimoTtsModel) -> Unit,
-    mimoBaseUrl: String,
-    onMimoBaseUrlChange: (String) -> Unit,
-    mimoApiKey: String,
-    onMimoApiKeyChange: (String) -> Unit,
-    mimoVoice: String,
-    onMimoVoiceChange: (String) -> Unit,
-    mimoInstruction: String,
-    onMimoInstructionChange: (String) -> Unit,
-    mimoVoiceDesignPrompt: String,
-    onMimoVoiceDesignPromptChange: (String) -> Unit,
-    mimoVoiceCloneInstruction: String,
-    onMimoVoiceCloneInstructionChange: (String) -> Unit,
-    mimoStyleGenerating: Boolean,
-    mimoStyleMessage: String?,
-    onPolishMimoStyle: (MimoTtsModel, String) -> Unit,
-    mimoVoiceDesignGenerating: Boolean,
-    mimoVoiceDesignMessage: String?,
-    onGenerateMimoVoiceDesign: (String) -> Unit,
-    mimoVoiceSampleUri: String,
-    onMimoVoiceSampleUriChange: (String) -> Unit,
+    network: EditorNetworkVoices,
+    voicePrompts: EditorVoicePrompts,
+    generateVoicePrompt: (MimoTtsModel) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SwitchRow(
@@ -6537,7 +6269,7 @@ private fun TtsSettings(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            onMimoVoiceSampleUriChange(uri.toString())
+            network.mimoVoiceSampleUri.edit(uri.toString())
         }
         Text(
             stringResource(R.string.settings_tts_provider_label),
@@ -6596,16 +6328,16 @@ private fun TtsSettings(
                 TtsEmotionField(emotion, onEmotionChange)
                 TtsSpeedPitchControls(speed, onSpeedChange, pitch, onPitchChange)
                 OutlinedTextField(
-                    value = httpBaseUrl,
-                    onValueChange = onHttpBaseUrlChange,
+                    value = network.httpBaseUrl.value,
+                    onValueChange = network.httpBaseUrl::edit,
                     label = { Text(stringResource(R.string.settings_tts_http_base_url)) },
                     placeholder = { Text(stringResource(R.string.settings_tts_http_base_url_placeholder)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
                 SecretTextField(
-                    value = httpBearerToken,
-                    onValueChange = onHttpBearerTokenChange,
+                    value = network.httpBearerToken.value,
+                    onValueChange = network.httpBearerToken::edit,
                     label = stringResource(R.string.settings_tts_http_token),
                     placeholder = stringResource(R.string.settings_tts_http_token_placeholder),
                     modifier = Modifier.fillMaxWidth(),
@@ -6620,16 +6352,16 @@ private fun TtsSettings(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     EngineChip(
-                        httpResponseMode,
+                        network.httpResponseMode.value,
                         TtsHttpResponseMode.BINARY_AUDIO,
                         stringResource(R.string.settings_tts_response_binary),
-                        onSelect = onHttpResponseModeChange,
+                        onSelect = network.httpResponseMode::edit,
                     )
                     EngineChip(
-                        httpResponseMode,
+                        network.httpResponseMode.value,
                         TtsHttpResponseMode.JSON_BASE64,
                         stringResource(R.string.settings_tts_response_json_base64),
-                        onSelect = onHttpResponseModeChange,
+                        onSelect = network.httpResponseMode::edit,
                     )
                 }
             }
@@ -6642,43 +6374,24 @@ private fun TtsSettings(
                 )
                 SettingsOptionDropdown(
                     label = stringResource(R.string.settings_tts_volcengine_resource),
-                    value = volcengineResource,
+                    value = network.volcengineResource.value,
                     options = VolcengineTtsResource.entries,
                     optionLabel = { resource -> volcengineResourceLabels[resource].orEmpty() },
-                    onValueChange = onVolcengineResourceChange,
+                    onValueChange = network.volcengineResource::edit,
                 )
-                TtsApiBaseUrlSelector(
-                    value = volcengineBaseUrl,
-                    options = listOf(
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_volcengine_official),
-                            DEFAULT_VOLCENGINE_TTS_BASE_URL,
-                        ),
-                    ),
-                    onValueChange = onVolcengineBaseUrlChange,
-                    endpointResolver = ::volcengineTtsEndpointUrlOrNull,
-                    showSelectedUrl = false,
-                    showResolvedEndpoint = false,
-                )
-                SecretTextField(
-                    value = volcengineApiKey,
-                    onValueChange = onVolcengineApiKeyChange,
-                    label = stringResource(R.string.settings_tts_api_key),
-                    placeholder = stringResource(R.string.settings_tts_api_key_placeholder),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                NetworkVoiceAccount(network.volcengineAccount)
                 OutlinedTextField(
-                    value = volcengineSpeaker,
-                    onValueChange = onVolcengineSpeakerChange,
+                    value = network.volcengineSpeaker.value,
+                    onValueChange = network.volcengineSpeaker::edit,
                     label = { Text(stringResource(R.string.settings_tts_voice_id)) },
                     placeholder = { Text("zh_female_vv_uranus_bigtts") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
-                if (volcengineResource == VolcengineTtsResource.VOICE_CLONE_2_0) {
+                if (network.volcengineResource.value == VolcengineTtsResource.VOICE_CLONE_2_0) {
                     OutlinedTextField(
-                        value = volcengineModel,
-                        onValueChange = onVolcengineModelChange,
+                        value = network.volcengineModel.value,
+                        onValueChange = network.volcengineModel::edit,
                         label = { Text(stringResource(R.string.settings_tts_model)) },
                         placeholder = { Text("seed-tts-2.0-standard") },
                         modifier = Modifier.fillMaxWidth(),
@@ -6686,14 +6399,14 @@ private fun TtsSettings(
                     )
                     SwitchRow(
                         label = stringResource(R.string.settings_tts_volcengine_tone_fidelity),
-                        checked = volcengineToneFidelity,
+                        checked = network.volcengineToneFidelity.value,
                         helpText = stringResource(R.string.settings_tts_volcengine_tone_fidelity_hint),
-                        onChange = onVolcengineToneFidelityChange,
+                        onChange = network.volcengineToneFidelity::edit,
                     )
                 } else {
                     OutlinedTextField(
-                        value = volcengineContext,
-                        onValueChange = onVolcengineContextChange,
+                        value = network.volcengineContext.value,
+                        onValueChange = network.volcengineContext::edit,
                         label = { Text(stringResource(R.string.settings_tts_volcengine_context)) },
                         placeholder = {
                             Text(stringResource(R.string.settings_tts_volcengine_context_placeholder))
@@ -6704,12 +6417,12 @@ private fun TtsSettings(
                     )
                 }
                 Text(
-                    stringResource(R.string.settings_tts_volcengine_pitch_format, volcenginePitch),
+                    stringResource(R.string.settings_tts_volcengine_pitch_format, network.volcenginePitch.value),
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Slider(
-                    value = volcenginePitch.coerceIn(-12, 12).toFloat(),
-                    onValueChange = { onVolcenginePitchChange(it.roundToInt()) },
+                    value = network.volcenginePitch.value.coerceIn(-12, 12).toFloat(),
+                    onValueChange = { network.volcenginePitch.edit(it.roundToInt()) },
                     valueRange = -12f..12f,
                     steps = 23,
                 )
@@ -6717,48 +6430,17 @@ private fun TtsSettings(
             TtsProvider.MINIMAX -> {
                 SettingsOptionDropdown(
                     label = stringResource(R.string.settings_tts_model),
-                    value = miniMaxModel,
+                    value = network.miniMaxModel.value,
                     options = MiniMaxTtsModel.entries,
                     optionLabel = { model -> model.apiId },
-                    onValueChange = onMiniMaxModelChange,
+                    onValueChange = network.miniMaxModel::edit,
                 )
-                TtsApiBaseUrlSelector(
-                    value = miniMaxBaseUrl,
-                    options = listOf(
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_minimax_cn),
-                            DEFAULT_MINIMAX_TTS_BASE_URL,
-                        ),
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_minimax_cn_low_latency),
-                            MINIMAX_CN_LOW_LATENCY_BASE_URL,
-                        ),
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_minimax_global),
-                            MINIMAX_GLOBAL_BASE_URL,
-                        ),
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_minimax_global_low_latency),
-                            MINIMAX_GLOBAL_LOW_LATENCY_BASE_URL,
-                        ),
-                    ),
-                    onValueChange = onMiniMaxBaseUrlChange,
-                    endpointResolver = ::miniMaxTtsEndpointUrlOrNull,
-                    showSelectedUrl = false,
-                    showResolvedEndpoint = false,
-                )
-                SecretTextField(
-                    value = miniMaxApiKey,
-                    onValueChange = onMiniMaxApiKeyChange,
-                    label = stringResource(R.string.settings_tts_api_key),
-                    placeholder = stringResource(R.string.settings_tts_api_key_placeholder),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                NetworkVoiceAccount(network.miniMaxAccount)
                 MiniMaxVoiceField(
-                    value = miniMaxVoice,
-                    onValueChange = onMiniMaxVoiceChange,
-                    baseUrl = miniMaxBaseUrl,
-                    apiKey = miniMaxApiKey,
+                    value = network.miniMaxVoice.value,
+                    onValueChange = network.miniMaxVoice::edit,
+                    baseUrl = network.miniMaxBaseUrl.value,
+                    apiKey = network.miniMaxApiKey.value,
                     onLoadManagedVoices = onLoadMiniMaxManagedVoices,
                     onCloneVoice = onCloneMiniMaxVoice,
                     onDesignVoice = onDesignMiniMaxVoice,
@@ -6769,24 +6451,24 @@ private fun TtsSettings(
                     onTestTextChange = onTestTextChange,
                     onPreviewVoice = onPreviewMiniMaxVoice,
                 )
-                TtsEmotionField(miniMaxEmotion, onMiniMaxEmotionChange)
+                TtsEmotionField(network.miniMaxEmotion.value, network.miniMaxEmotion::edit)
                 Text(
-                    stringResource(R.string.settings_tts_speed_format, miniMaxSpeed),
+                    stringResource(R.string.settings_tts_speed_format, network.miniMaxSpeed.value),
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Slider(
-                    value = miniMaxSpeed.coerceIn(0.5f, 2.0f),
-                    onValueChange = onMiniMaxSpeedChange,
+                    value = network.miniMaxSpeed.value.coerceIn(0.5f, 2.0f),
+                    onValueChange = network.miniMaxSpeed::edit,
                     valueRange = 0.5f..2.0f,
                     steps = 14,
                 )
                 Text(
-                    stringResource(R.string.settings_tts_minimax_pitch_format, miniMaxPitch),
+                    stringResource(R.string.settings_tts_minimax_pitch_format, network.miniMaxPitch.value),
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Slider(
-                    value = miniMaxPitch.coerceIn(-12, 12).toFloat(),
-                    onValueChange = { onMiniMaxPitchChange(it.roundToInt()) },
+                    value = network.miniMaxPitch.value.coerceIn(-12, 12).toFloat(),
+                    onValueChange = { network.miniMaxPitch.edit(it.roundToInt()) },
                     valueRange = -12f..12f,
                     steps = 23,
                 )
@@ -6801,147 +6483,93 @@ private fun TtsSettings(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    EngineChip(mimoModel, MimoTtsModel.PRESET, stringResource(R.string.settings_tts_mimo_preset), onSelect = onMimoModelChange)
-                    EngineChip(mimoModel, MimoTtsModel.VOICE_DESIGN, stringResource(R.string.settings_tts_mimo_voice_design), onSelect = onMimoModelChange)
-                    EngineChip(mimoModel, MimoTtsModel.VOICE_CLONE, stringResource(R.string.settings_tts_mimo_voice_clone), onSelect = onMimoModelChange)
+                    EngineChip(network.mimoModel.value, MimoTtsModel.PRESET, stringResource(R.string.settings_tts_mimo_preset), onSelect = network.mimoModel::edit)
+                    EngineChip(network.mimoModel.value, MimoTtsModel.VOICE_DESIGN, stringResource(R.string.settings_tts_mimo_voice_design), onSelect = network.mimoModel::edit)
+                    EngineChip(network.mimoModel.value, MimoTtsModel.VOICE_CLONE, stringResource(R.string.settings_tts_mimo_voice_clone), onSelect = network.mimoModel::edit)
                 }
                 Text(
-                    mimoModel.apiId,
+                    network.mimoModel.value.apiId,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TtsApiBaseUrlSelector(
-                    value = mimoBaseUrl,
-                    options = listOf(
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_mimo_official),
-                            DEFAULT_MIMO_TTS_BASE_URL,
-                        ),
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_mimo_token_plan_cn),
-                            MIMO_TOKEN_PLAN_CN_BASE_URL,
-                        ),
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_mimo_token_plan_sgp),
-                            MIMO_TOKEN_PLAN_SGP_BASE_URL,
-                        ),
-                        TtsApiBaseUrlOption(
-                            stringResource(R.string.settings_tts_endpoint_mimo_token_plan_eu),
-                            MIMO_TOKEN_PLAN_EU_BASE_URL,
-                        ),
-                    ),
-                    onValueChange = onMimoBaseUrlChange,
-                    endpointResolver = ::mimoTtsEndpointUrlOrNull,
-                    showSelectedUrl = false,
-                    showResolvedEndpoint = false,
-                )
-                if (isMimoTokenPlanBaseUrl(mimoBaseUrl)) {
-                    Text(
-                        text = stringResource(R.string.settings_tts_mimo_token_plan_restriction),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                NetworkVoiceAccount(network.mimoAccount)
+                val prompt = voicePrompts[network.mimoModel.value]
+                if (network.mimoModel.value == MimoTtsModel.PRESET) {
+                    SettingsOptionDropdown(
+                        label = stringResource(R.string.settings_tts_voice),
+                        value = network.mimoVoice.value.ifBlank { "mimo_default" },
+                        options = MIMO_PRESET_VOICES,
+                        optionLabel = { it },
+                        onValueChange = network.mimoVoice::edit,
                     )
                 }
-                SecretTextField(
-                    value = mimoApiKey,
-                    onValueChange = onMimoApiKeyChange,
-                    label = stringResource(R.string.settings_tts_api_key),
-                    placeholder = stringResource(R.string.settings_tts_api_key_placeholder),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                when (mimoModel) {
-                    MimoTtsModel.PRESET -> {
-                        SettingsOptionDropdown(
-                            label = stringResource(R.string.settings_tts_voice),
-                            value = mimoVoice.ifBlank { "mimo_default" },
-                            options = MIMO_PRESET_VOICES,
-                            optionLabel = { it },
-                            onValueChange = onMimoVoiceChange,
-                        )
-                        MimoStyleInstructionEditor(
-                            value = mimoInstruction,
-                            onValueChange = onMimoInstructionChange,
-                            generating = mimoStyleGenerating,
-                            message = mimoStyleMessage,
-                            onPolish = {
-                                onPolishMimoStyle(MimoTtsModel.PRESET, mimoInstruction)
-                            },
-                        )
-                    }
-                    MimoTtsModel.VOICE_DESIGN -> {
-                        OutlinedTextField(
-                            value = mimoVoiceDesignPrompt,
-                            onValueChange = onMimoVoiceDesignPromptChange,
-                            label = { Text(stringResource(R.string.settings_tts_mimo_voice_description)) },
-                            placeholder = {
-                                Text(stringResource(R.string.settings_tts_mimo_voice_description_placeholder))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 2,
-                            maxLines = 4,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                if (network.mimoModel.value == MimoTtsModel.VOICE_DESIGN) {
+                    OutlinedTextField(
+                        value = prompt.text,
+                        onValueChange = prompt::edit,
+                        label = { Text(stringResource(R.string.settings_tts_mimo_voice_description)) },
+                        placeholder = {
+                            Text(stringResource(R.string.settings_tts_mimo_voice_description_placeholder))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { generateVoicePrompt(network.mimoModel.value) },
+                            enabled = canGenerateVoiceDesignPrompt(
+                                prompt.text,
+                                prompt.running,
+                            ),
                         ) {
-                            OutlinedButton(
-                                onClick = { onGenerateMimoVoiceDesign(mimoVoiceDesignPrompt) },
-                                enabled = canGenerateVoiceDesignPrompt(
-                                    mimoVoiceDesignPrompt,
-                                    mimoVoiceDesignGenerating,
-                                ),
-                            ) {
-                                if (mimoVoiceDesignGenerating) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                                }
-                                Text(
-                                    stringResource(
-                                        if (mimoVoiceDesignGenerating) {
-                                            R.string.settings_tts_mimo_ai_generating
-                                        } else {
-                                            R.string.settings_tts_mimo_ai_generate
-                                        }
-                                    ),
-                                    modifier = Modifier.padding(start = 8.dp),
+                            if (prompt.running) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
                                 )
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null)
                             }
-                            SettingHelpTooltip(
-                                text = stringResource(R.string.settings_tts_mimo_ai_generate_hint)
-                            )
-                        }
-                        mimoVoiceDesignMessage?.let { message ->
                             Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
+                                stringResource(
+                                    if (prompt.running) {
+                                        R.string.settings_tts_mimo_ai_generating
+                                    } else {
+                                        R.string.settings_tts_mimo_ai_generate
+                                    }
+                                ),
+                                modifier = Modifier.padding(start = 8.dp),
                             )
                         }
-                    }
-                    MimoTtsModel.VOICE_CLONE -> {
-                        MimoStyleInstructionEditor(
-                            value = mimoVoiceCloneInstruction,
-                            onValueChange = onMimoVoiceCloneInstructionChange,
-                            generating = mimoStyleGenerating,
-                            message = mimoStyleMessage,
-                            onPolish = {
-                                onPolishMimoStyle(
-                                    MimoTtsModel.VOICE_CLONE,
-                                    mimoVoiceCloneInstruction,
-                                )
-                            },
+                        SettingHelpTooltip(
+                            text = stringResource(R.string.settings_tts_mimo_ai_generate_hint)
                         )
                     }
+                    prompt.message?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                } else {
+                    MimoStyleInstructionEditor(
+                        value = prompt.text,
+                        onValueChange = prompt::edit,
+                        generating = prompt.running,
+                        message = prompt.message,
+                        onPolish = { generateVoicePrompt(network.mimoModel.value) },
+                    )
                 }
-                if (mimoModel == MimoTtsModel.VOICE_CLONE) {
-                    val selectedReference = when (mimoVoiceSampleUri) {
+                if (network.mimoModel.value == MimoTtsModel.VOICE_CLONE) {
+                    val selectedReference = when (network.mimoVoiceSampleUri.value) {
                         MIMO_BUILTIN_VOICE_REFERENCE_1,
-                        MIMO_BUILTIN_VOICE_REFERENCE_2 -> mimoVoiceSampleUri
+                        MIMO_BUILTIN_VOICE_REFERENCE_2 -> network.mimoVoiceSampleUri.value
                         else -> MIMO_CUSTOM_VOICE_REFERENCE
                     }
                     val referenceLabels = mapOf(
@@ -6963,13 +6591,13 @@ private fun TtsSettings(
                                     arrayOf("audio/mpeg", "audio/wav", "audio/x-wav")
                                 )
                             } else {
-                                onMimoVoiceSampleUriChange(option)
+                                network.mimoVoiceSampleUri.edit(option)
                             }
                         },
                     )
                     if (selectedReference == MIMO_CUSTOM_VOICE_REFERENCE) {
                     Text(
-                        text = mimoVoiceSampleUri.takeIf(String::isNotBlank)
+                        text = network.mimoVoiceSampleUri.value.takeIf(String::isNotBlank)
                             ?.let { Uri.parse(it).lastPathSegment }
                             ?: stringResource(R.string.settings_tts_mimo_no_sample),
                         style = MaterialTheme.typography.bodySmall,
@@ -6987,9 +6615,9 @@ private fun TtsSettings(
                                 modifier = Modifier.padding(start = 8.dp),
                             )
                         }
-                        if (mimoVoiceSampleUri.isNotBlank()) {
+                        if (network.mimoVoiceSampleUri.value.isNotBlank()) {
                             IconButton(onClick = {
-                                onMimoVoiceSampleUriChange(MIMO_BUILTIN_VOICE_REFERENCE_1)
+                                network.mimoVoiceSampleUri.edit(MIMO_BUILTIN_VOICE_REFERENCE_1)
                             }) {
                                 Icon(
                                     Icons.Default.Close,
@@ -7641,6 +7269,76 @@ private fun thinkingParameterFormatLabelRes(format: RemoteThinkingParameterForma
         RemoteThinkingParameterFormat.CUSTOM_JSON -> R.string.settings_thinking_format_custom_json
     }
 
+internal class RemoteRequestEditor(initial: OpenAiRequestOptions = OpenAiRequestOptions()) {
+    var value by mutableStateOf(initial)
+        private set
+
+    fun replace(options: OpenAiRequestOptions) {
+        value = options
+    }
+
+    fun update(edit: OpenAiRequestOptions.() -> OpenAiRequestOptions) {
+        value = value.edit()
+    }
+
+    fun setBase64(enabled: Boolean) = update {
+        copy(encodeUserTextBase64 = enabled, encodeUserTextUnicode = !enabled && encodeUserTextUnicode)
+    }
+
+    fun setUnicode(enabled: Boolean) = update {
+        copy(encodeUserTextUnicode = enabled, encodeUserTextBase64 = !enabled && encodeUserTextBase64)
+    }
+
+    fun setTokenLimit(text: String) {
+        var limit: Int? = null
+        for (character in text) {
+            val digit = character.digitToIntOrNull() ?: continue
+            limit = ((limit ?: 0) * 10 + digit).coerceAtMost(16_384)
+            if (limit == 16_384) break
+        }
+        update { copy(maxTokens = limit?.coerceAtLeast(1)) }
+    }
+}
+
+internal fun requestWireToken(text: String): String =
+    text.asSequence().filter { it.isLetterOrDigit() || it in "._-" }.take(64).joinToString("")
+
+@Composable
+private fun RequestWireField(value: String, label: Int, placeholder: Int, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onChange(requestWireToken(it)) },
+        label = { Text(stringResource(label)) },
+        placeholder = { Text(stringResource(placeholder)) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+}
+
+@Composable
+private fun RequestChoiceScale(
+    title: String,
+    selectedLabel: String,
+    value: Float,
+    steps: Int,
+    onStep: (Float) -> Unit,
+    help: Int,
+    customField: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        Slider(
+            value = value,
+            onValueChange = onStep,
+            steps = steps,
+            valueRange = 0f..(steps + 1).toFloat(),
+            modifier = Modifier.fillMaxWidth().semantics { stateDescription = selectedLabel },
+        )
+        Text(stringResource(help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        customField()
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TranslationAssistanceSettings(
@@ -7648,8 +7346,7 @@ private fun TranslationAssistanceSettings(
     translatorEngine: TranslatorEngine,
     streaming: Boolean,
     onStreamingChange: (Boolean) -> Unit,
-    requestOptions: OpenAiRequestOptions,
-    onRequestOptionsChange: (OpenAiRequestOptions) -> Unit,
+    requestForm: RemoteRequestEditor,
     translationContextMode: TranslationContextMode,
     onTranslationContextModeChange: (TranslationContextMode) -> Unit,
     onUnsupportedTranslationContextMode: (String) -> Unit,
@@ -7666,6 +7363,7 @@ private fun TranslationAssistanceSettings(
     retryFailedTranslation: Boolean,
     onRetryFailedTranslationChange: (Boolean) -> Unit,
 ) {
+    val requestOptions = requestForm.value
     TranslationContextModeSelector(
         value = translationContextMode,
         translatorEngine = translatorEngine,
@@ -7684,61 +7382,28 @@ private fun TranslationAssistanceSettings(
             checked = requestOptions.sendScreenImage,
             helpText = stringResource(R.string.settings_send_screen_image_hint),
             onChange = { enabled ->
-                onRequestOptionsChange(requestOptions.copy(sendScreenImage = enabled))
+                requestForm.update { copy(sendScreenImage = enabled) }
             },
         )
         }
         if (requestOptions.sendScreenImage && translatorEngine == TranslatorEngine.OPENAI) {
             SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_image_detail) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val selectedDetailLabel =
-                        stringResource(imageDetailLabelRes(requestOptions.imageDetail))
-                    val selectedDetailValue = requestOptions.imageDetailWireValue()
-                        ?: stringResource(R.string.settings_request_value_omitted)
-                    Text(
-                        text = stringResource(
-                            R.string.settings_image_detail_value,
-                            selectedDetailLabel,
-                            selectedDetailValue,
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Slider(
-                        value = imageDetailStep(requestOptions.imageDetail),
-                        onValueChange = { step ->
-                            val detail = imageDetailAtStep(step)
-                            if (detail != requestOptions.imageDetail) {
-                                onRequestOptionsChange(requestOptions.copy(imageDetail = detail))
-                            }
-                        },
-                        valueRange = 0f..RemoteImageDetail.entries.lastIndex.toFloat(),
-                        steps = imageDetailSliderSteps,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { stateDescription = selectedDetailLabel },
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_image_detail_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val label = stringResource(imageDetailLabelRes(requestOptions.imageDetail))
+                val wire = requestOptions.imageDetailWireValue() ?: stringResource(R.string.settings_request_value_omitted)
+                RequestChoiceScale(
+                    title = stringResource(R.string.settings_image_detail_value, label, wire),
+                    selectedLabel = label,
+                    value = imageDetailStep(requestOptions.imageDetail),
+                    steps = imageDetailSliderSteps,
+                    onStep = { step -> requestForm.update { copy(imageDetail = imageDetailAtStep(step)) } },
+                    help = R.string.settings_image_detail_hint,
+                ) {
                     if (requestOptions.imageDetail == RemoteImageDetail.CUSTOM) {
-                        OutlinedTextField(
+                        RequestWireField(
                             value = requestOptions.customImageDetail,
-                            onValueChange = { raw ->
-                                val sanitized = raw.filter { character ->
-                                    character.isLetterOrDigit() || character in "._-"
-                                }.take(64)
-                                onRequestOptionsChange(
-                                    requestOptions.copy(customImageDetail = sanitized)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.settings_image_detail_custom)) },
-                            placeholder = {
-                                Text(stringResource(R.string.settings_image_detail_custom_hint))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
+                            label = R.string.settings_image_detail_custom,
+                            placeholder = R.string.settings_image_detail_custom_hint,
+                            onChange = { requestForm.update { copy(customImageDetail = it) } },
                         )
                     }
                 }
@@ -7750,71 +7415,34 @@ private fun TranslationAssistanceSettings(
             checked = requestOptions.thinkingModeEnabled,
             helpText = stringResource(R.string.settings_thinking_mode_hint),
             onChange = { enabled ->
-                onRequestOptionsChange(requestOptions.copy(thinkingModeEnabled = enabled))
+                requestForm.update { copy(thinkingModeEnabled = enabled) }
             },
         )
         }
         if (requestOptions.thinkingModeEnabled) {
             SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_reasoning_effort) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val selectedEffortLabel =
-                        stringResource(reasoningEffortLabelRes(requestOptions.reasoningEffort))
-                    val selectedEffortValue = when (requestOptions.reasoningEffort) {
-                        RemoteReasoningEffort.CUSTOM ->
-                            requestOptions.customReasoningEffort.trim().ifBlank { null }
-                        else -> requestOptions.reasoningEffort.wireValue
-                    }
-                    Text(
-                        text = selectedEffortValue?.let { wireValue ->
-                            stringResource(
-                                R.string.settings_reasoning_effort_value_with_wire,
-                                selectedEffortLabel,
-                                wireValue,
-                            )
-                        } ?: stringResource(
-                            R.string.settings_reasoning_effort_value,
-                            selectedEffortLabel,
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Slider(
-                        value = reasoningEffortStep(requestOptions.reasoningEffort),
-                        onValueChange = { step ->
-                            val effort = reasoningEffortAtStep(step)
-                            if (effort != requestOptions.reasoningEffort) {
-                                onRequestOptionsChange(requestOptions.copy(reasoningEffort = effort))
-                            }
-                        },
-                        valueRange = 0f..RemoteReasoningEffort.entries.lastIndex.toFloat(),
-                        steps = reasoningEffortSliderSteps,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { stateDescription = selectedEffortLabel },
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_reasoning_effort_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (requestOptions.reasoningEffort == RemoteReasoningEffort.CUSTOM) {
-                        OutlinedTextField(
+                val effort = requestOptions.reasoningEffort
+                val label = stringResource(reasoningEffortLabelRes(effort))
+                val wire = if (effort == RemoteReasoningEffort.CUSTOM) {
+                    requestOptions.customReasoningEffort.trim().ifEmpty { null }
+                } else {
+                    effort.wireValue
+                }
+                RequestChoiceScale(
+                    title = if (wire == null) stringResource(R.string.settings_reasoning_effort_value, label)
+                        else stringResource(R.string.settings_reasoning_effort_value_with_wire, label, wire),
+                    selectedLabel = label,
+                    value = reasoningEffortStep(effort),
+                    steps = reasoningEffortSliderSteps,
+                    onStep = { step -> requestForm.update { copy(reasoningEffort = reasoningEffortAtStep(step)) } },
+                    help = R.string.settings_reasoning_effort_hint,
+                ) {
+                    if (effort == RemoteReasoningEffort.CUSTOM) {
+                        RequestWireField(
                             value = requestOptions.customReasoningEffort,
-                            onValueChange = { raw ->
-                                val sanitized = raw.filter { character ->
-                                    character.isLetterOrDigit() || character in "._-"
-                                }.take(64)
-                                onRequestOptionsChange(
-                                    requestOptions.copy(customReasoningEffort = sanitized)
-                                )
-                            },
-                            label = {
-                                Text(stringResource(R.string.settings_reasoning_effort_custom))
-                            },
-                            placeholder = {
-                                Text(stringResource(R.string.settings_reasoning_effort_custom_hint))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
+                            label = R.string.settings_reasoning_effort_custom,
+                            placeholder = R.string.settings_reasoning_effort_custom_hint,
+                            onChange = { requestForm.update { copy(customReasoningEffort = it) } },
                         )
                     }
                 }
@@ -7924,11 +7552,11 @@ private fun OpenAiPromptSettings(
     onPromptChange: (String) -> Unit,
     advancedExpanded: Boolean,
     onAdvancedExpandedChange: (Boolean) -> Unit,
-    requestOptions: OpenAiRequestOptions,
-    onRequestOptionsChange: (OpenAiRequestOptions) -> Unit,
+    requestForm: RemoteRequestEditor,
     sourceLang: String,
     targetLang: String,
 ) {
+    val requestOptions = requestForm.value
     val context = LocalContext.current
     var showResetMainPromptDialog by remember { mutableStateOf(false) }
     var showResetRequestOptionsDialog by remember { mutableStateOf(false) }
@@ -8048,7 +7676,7 @@ private fun OpenAiPromptSettings(
     )
     OutlinedTextField(
         value = requestOptions.userMessageTemplate,
-        onValueChange = { onRequestOptionsChange(requestOptions.copy(userMessageTemplate = it)) },
+        onValueChange = { requestForm.update { copy(userMessageTemplate = it) } },
         label = { Text(stringResource(R.string.settings_openai_user_template)) },
         supportingText = { Text(stringResource(R.string.settings_openai_user_template_hint)) },
         modifier = Modifier.fillMaxWidth(),
@@ -8060,28 +7688,18 @@ private fun OpenAiPromptSettings(
         checked = requestOptions.encodeUserTextBase64,
         helpText = stringResource(R.string.settings_llm_encode_text_base64_hint),
     ) { enabled ->
-        onRequestOptionsChange(
-            requestOptions.copy(
-                encodeUserTextBase64 = enabled,
-                encodeUserTextUnicode = if (enabled) false else requestOptions.encodeUserTextUnicode,
-            )
-        )
+        requestForm.setBase64(enabled)
     }
     SwitchRow(
         label = stringResource(R.string.settings_llm_encode_text_unicode),
         checked = requestOptions.encodeUserTextUnicode,
         helpText = stringResource(R.string.settings_llm_encode_text_unicode_hint),
     ) { enabled ->
-        onRequestOptionsChange(
-            requestOptions.copy(
-                encodeUserTextUnicode = enabled,
-                encodeUserTextBase64 = if (enabled) false else requestOptions.encodeUserTextBase64,
-            )
-        )
+        requestForm.setUnicode(enabled)
     }
     OutlinedTextField(
         value = requestOptions.systemPromptSuffix,
-        onValueChange = { onRequestOptionsChange(requestOptions.copy(systemPromptSuffix = it)) },
+        onValueChange = { requestForm.update { copy(systemPromptSuffix = it) } },
         label = { Text(stringResource(R.string.settings_openai_system_suffix)) },
         supportingText = { Text(stringResource(R.string.settings_openai_system_suffix_hint)) },
         modifier = Modifier.fillMaxWidth(),
@@ -8098,7 +7716,7 @@ private fun OpenAiPromptSettings(
                     stringResource(thinkingParameterFormatLabelRes(format))
                 },
                 onValueChange = { format ->
-                    onRequestOptionsChange(requestOptions.copy(thinkingParameterFormat = format))
+                    requestForm.update { copy(thinkingParameterFormat = format) }
                 },
             )
             Text(
@@ -8112,7 +7730,7 @@ private fun OpenAiPromptSettings(
                 OutlinedTextField(
                     value = requestOptions.customThinkingEnabledJson,
                     onValueChange = { raw ->
-                        onRequestOptionsChange(requestOptions.copy(customThinkingEnabledJson = raw))
+                        requestForm.update { copy(customThinkingEnabledJson = raw) }
                     },
                     label = {
                         Text(stringResource(R.string.settings_thinking_custom_enabled_json))
@@ -8127,7 +7745,7 @@ private fun OpenAiPromptSettings(
                 OutlinedTextField(
                     value = requestOptions.customThinkingDisabledJson,
                     onValueChange = { raw ->
-                        onRequestOptionsChange(requestOptions.copy(customThinkingDisabledJson = raw))
+                        requestForm.update { copy(customThinkingDisabledJson = raw) }
                     },
                     label = {
                         Text(stringResource(R.string.settings_thinking_custom_disabled_json))
@@ -8152,7 +7770,7 @@ private fun OpenAiPromptSettings(
     Slider(
         value = requestOptions.temperature.toFloat().coerceIn(0f, 2f),
         onValueChange = {
-            onRequestOptionsChange(requestOptions.copy(temperature = it.toDouble()))
+            requestForm.update { copy(temperature = it.toDouble()) }
         },
         valueRange = 0f..2f,
         steps = 19,
@@ -8162,7 +7780,7 @@ private fun OpenAiPromptSettings(
         label = stringResource(R.string.settings_openai_top_p),
         checked = requestOptions.topP != null,
     ) { enabled ->
-        onRequestOptionsChange(requestOptions.copy(topP = if (enabled) 0.3 else null))
+        requestForm.update { copy(topP = if (enabled) 0.3 else null) }
     }
     requestOptions.topP?.let { topP ->
         Text(
@@ -8172,7 +7790,7 @@ private fun OpenAiPromptSettings(
         Slider(
             value = topP.toFloat().coerceIn(0f, 1f),
             onValueChange = {
-                onRequestOptionsChange(requestOptions.copy(topP = it.toDouble()))
+                requestForm.update { copy(topP = it.toDouble()) }
             },
             valueRange = 0f..1f,
             steps = 9,
@@ -8181,12 +7799,7 @@ private fun OpenAiPromptSettings(
     }
     OutlinedTextField(
         value = requestOptions.maxTokens?.toString().orEmpty(),
-        onValueChange = { raw ->
-            val digits = raw.filter(Char::isDigit)
-            onRequestOptionsChange(
-                requestOptions.copy(maxTokens = digits.toIntOrNull()?.coerceIn(1, 16_384))
-            )
-        },
+        onValueChange = requestForm::setTokenLimit,
         label = { Text(stringResource(R.string.settings_openai_max_tokens)) },
         supportingText = { Text(stringResource(R.string.settings_openai_max_tokens_hint)) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -8207,7 +7820,7 @@ private fun OpenAiPromptSettings(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onRequestOptionsChange(OpenAiRequestOptions())
+                    requestForm.replace(OpenAiRequestOptions())
                     showResetRequestOptionsDialog = false
                 }) { Text(stringResource(R.string.settings_reset_confirm_yes)) }
             },
@@ -12035,6 +11648,160 @@ internal suspend fun <T> editorAttempt(action: suspend () -> T): Result<T> {
     }
     kotlinx.coroutines.currentCoroutineContext().ensureActive()
     return value
+}
+
+internal class VoiceSetting<T>(initial: T) {
+    var value by mutableStateOf(initial)
+        private set
+    fun edit(next: T) { value = next }
+}
+
+internal class EditorNetworkVoices(initial: Settings = Settings()) {
+    private val readers = mutableListOf<(Settings) -> Unit>()
+    private fun <T> field(initial: Settings, read: (Settings) -> T): VoiceSetting<T> =
+        VoiceSetting(read(initial)).also { field -> readers += { field.edit(read(it)) } }
+
+    val httpBaseUrl = field(initial, Settings::ttsHttpBaseUrl)
+    val httpBearerToken = field(initial, Settings::ttsHttpBearerToken)
+    val httpResponseMode = field(initial, Settings::ttsHttpResponseMode)
+
+    val volcengineResource = field(initial, Settings::ttsVolcengineResource)
+    val volcengineBaseUrl = field(initial, Settings::ttsVolcengineBaseUrl)
+    val volcengineApiKey = field(initial, Settings::ttsVolcengineApiKey)
+    val volcengineSpeaker = field(initial, Settings::ttsVolcengineSpeaker)
+    val volcengineModel = field(initial, Settings::ttsVolcengineModel)
+    val volcengineContext = field(initial, Settings::ttsVolcengineContext)
+    val volcenginePitch = field(initial, Settings::ttsVolcenginePitch)
+    val volcengineToneFidelity = field(initial, Settings::ttsVolcengineToneFidelity)
+
+    val miniMaxModel = field(initial, Settings::ttsMiniMaxModel)
+    val miniMaxBaseUrl = field(initial, Settings::ttsMiniMaxBaseUrl)
+    val miniMaxApiKey = field(initial, Settings::ttsMiniMaxApiKey)
+    val miniMaxVoice = field(initial, Settings::ttsMiniMaxVoice)
+    val miniMaxEmotion = field(initial, Settings::ttsMiniMaxEmotion)
+    val miniMaxSpeed = field(initial, Settings::ttsMiniMaxSpeed)
+    val miniMaxPitch = field(initial, Settings::ttsMiniMaxPitch)
+
+    val mimoModel = field(initial, Settings::ttsMimoModel)
+    val mimoBaseUrl = field(initial, Settings::ttsMimoBaseUrl)
+    val mimoApiKey = field(initial, Settings::ttsMimoApiKey)
+    val mimoVoice = field(initial, Settings::ttsMimoVoice)
+    val mimoVoiceSampleUri = field(initial) { it.ttsMimoVoiceSampleUri.ifBlank { MIMO_BUILTIN_VOICE_REFERENCE_1 } }
+
+    val volcengineAccount = VoiceServiceAccount(
+        volcengineBaseUrl, volcengineApiKey, ::volcengineTtsEndpointUrlOrNull,
+        listOf(
+            R.string.settings_tts_endpoint_volcengine_official to DEFAULT_VOLCENGINE_TTS_BASE_URL,
+        ),
+    )
+    val miniMaxAccount = VoiceServiceAccount(
+        miniMaxBaseUrl, miniMaxApiKey, ::miniMaxTtsEndpointUrlOrNull,
+        listOf(
+            R.string.settings_tts_endpoint_minimax_cn to DEFAULT_MINIMAX_TTS_BASE_URL,
+            R.string.settings_tts_endpoint_minimax_cn_low_latency to MINIMAX_CN_LOW_LATENCY_BASE_URL,
+            R.string.settings_tts_endpoint_minimax_global to MINIMAX_GLOBAL_BASE_URL,
+            R.string.settings_tts_endpoint_minimax_global_low_latency to MINIMAX_GLOBAL_LOW_LATENCY_BASE_URL,
+        ),
+    )
+    val mimoAccount = VoiceServiceAccount(
+        mimoBaseUrl, mimoApiKey, ::mimoTtsEndpointUrlOrNull,
+        listOf(
+            R.string.settings_tts_endpoint_mimo_official to DEFAULT_MIMO_TTS_BASE_URL,
+            R.string.settings_tts_endpoint_mimo_token_plan_cn to MIMO_TOKEN_PLAN_CN_BASE_URL,
+            R.string.settings_tts_endpoint_mimo_token_plan_sgp to MIMO_TOKEN_PLAN_SGP_BASE_URL,
+            R.string.settings_tts_endpoint_mimo_token_plan_eu to MIMO_TOKEN_PLAN_EU_BASE_URL,
+        ),
+        restrictsCustomVoice = ::isMimoTokenPlanBaseUrl,
+    )
+
+    fun restore(settings: Settings) = readers.forEach { it(settings) }
+}
+
+internal data class VoiceServiceAccount(
+    val url: VoiceSetting<String>,
+    val accessKey: VoiceSetting<String>,
+    val resolve: (String) -> String?,
+    val plans: List<Pair<Int, String>>,
+    val restrictsCustomVoice: (String) -> Boolean = { false },
+)
+
+@Composable
+internal fun NetworkVoiceAccount(account: VoiceServiceAccount) {
+    TtsApiBaseUrlSelector(
+        value = account.url.value,
+        options = account.plans.map { (label, url) -> TtsApiBaseUrlOption(stringResource(label), url) },
+        onValueChange = account.url::edit,
+        endpointResolver = account.resolve,
+        showSelectedUrl = false,
+        showResolvedEndpoint = false,
+    )
+    if (account.restrictsCustomVoice(account.url.value)) {
+        Text(
+            stringResource(R.string.settings_tts_mimo_token_plan_restriction),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    SecretTextField(
+        value = account.accessKey.value,
+        onValueChange = account.accessKey::edit,
+        label = stringResource(R.string.settings_tts_api_key),
+        placeholder = stringResource(R.string.settings_tts_api_key_placeholder),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+internal class EditorVoicePrompts(scope: kotlinx.coroutines.CoroutineScope) {
+    private val fields = MimoTtsModel.entries.associateWith { EditorVoicePrompt(scope) }
+    operator fun get(mode: MimoTtsModel): EditorVoicePrompt = fields.getValue(mode)
+    fun cancel() = fields.values.forEach { it.cancel() }
+}
+
+internal class EditorVoicePrompt(private val scope: kotlinx.coroutines.CoroutineScope) {
+    var text by mutableStateOf("")
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    private var pending by mutableStateOf<kotlinx.coroutines.Job?>(null)
+    val running: Boolean get() = pending != null
+
+    fun edit(value: String) {
+        if (value == text) return
+        cancel()
+        text = value
+    }
+
+    fun cancel() {
+        val job = pending
+        pending = null
+        message = null
+        job?.cancel()
+    }
+
+    fun generate(missing: String, describeFailure: (Exception) -> String, request: suspend (String) -> String) {
+        if (running) return
+        val input = text
+        if (input.isBlank()) {
+            message = missing
+            return
+        }
+        message = null
+        lateinit var job: kotlinx.coroutines.Job
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val response = request(input)
+                if (pending === job) text = response
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (pending === job) message = describeFailure(failure)
+            } finally {
+                if (pending === job) pending = null
+            }
+        }
+        pending = job
+        job.start()
+    }
 }
 
 internal class EditorSpeechSample(private val scope: kotlinx.coroutines.CoroutineScope, private val stopOwnedAudio: () -> Unit) {

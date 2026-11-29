@@ -63,7 +63,10 @@ class WordSelectExtractionTest {
             "logRepository.pair(",
         ).forEach { marker -> assertTrue("no translation work in extraction: $marker", pipeline.indexOf(marker) > boundary) }
         listOf(
-            "image preparation is bypassed" to pipeline.contains("if (extractTextOnly) settings else prepareVisualTranslationSettings("),
+            "empty and extraction-only results bypass image preparation" to
+                (pipeline.indexOf("if (text.isEmpty())") in 0 until boundary && pipeline.indexOf("prepareVisualTranslationSettings(") > boundary),
+            "source appears before any image encoding" to
+                (pipeline.indexOf("card.updateSource(text)") in 0 until pipeline.indexOf("prepareVisualTranslationSettings(")),
             "card is explicitly extraction only" to pipeline.contains("textOnly = extractTextOnly"),
             "word lookup is off" to pipeline.contains("if (!extractTextOnly && settings.dictionaryTapLookupEnabled)"),
             "correction is off" to pipeline.contains("onCorrectTranslation = if (extractTextOnly) null else"),

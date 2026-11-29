@@ -36,7 +36,7 @@ class GlossaryScreenUiAuditTest {
             Case("source language picker", "label = stringResource(R.string.glossary_source_language)"),
             Case("target language picker", "label = stringResource(R.string.glossary_target_language)"),
             Case("manual app scope", "GlossaryScopeMode.SELECTED_APP"),
-            Case("top bar filter action", "TranslationLibraryTab.TERMS -> showFilter = true"),
+            Case("top bar filter action", "onClick = { filterTab = selectedTab }"),
             Case("fuzzy list filter", "GlossaryListFilterPolicy.filter"),
             Case("category filter chips", "selected = category in categories"),
             Case("enabled status label", "R.string.glossary_status_enabled"),
@@ -45,7 +45,7 @@ class GlossaryScreenUiAuditTest {
             Case("delete confirmation", "R.string.glossary_delete_confirm_title"),
             Case(
                 "lightweight destructive confirmation",
-                "DestructiveTextButton(label = confirmLabel, onClick = onConfirm)",
+                "DestructiveTextButton(label = confirmLabel, onClick = onConfirm, enabled = !busy)",
             ),
             Case("duplicate confirmation", "R.string.glossary_duplicate_title"),
             Case("transactional duplicate overwrite", "if (overwrite) viewModel.overwriteConflict(term) else viewModel.upsert(term)"),
@@ -147,7 +147,7 @@ class GlossaryScreenUiAuditTest {
             Case("memory query is owned by the library", source, "var memoryQuery by rememberSaveable"),
             Case("memory query is passed into its list", source, "query = memoryQuery"),
             Case("memory filter dialog", source, "private fun TranslationMemoryFilterDialog"),
-            Case("memory filter entry", source, "TranslationLibraryTab.MEMORY -> showMemoryFilter = true"),
+            Case("memory filter entry", source, "TranslationLibraryTab.MEMORY -> TranslationMemoryFilterDialog("),
             Case("memory filter active tint", source, "TranslationLibraryTab.MEMORY -> memoryQuery.isNotBlank()"),
             Case("memory card", memorySource, "private fun TranslationMemoryCard"),
             Case("memory editor", memorySource, "private fun TranslationMemoryEditor"),
@@ -177,13 +177,13 @@ class GlossaryScreenUiAuditTest {
             Case(
                 "terms open from the shared top-bar action",
                 source,
-                "TranslationLibraryTab.TERMS -> showFilter = true",
+                "onClick = { filterTab = selectedTab }",
                 true,
             ),
             Case(
                 "memory opens from the shared top-bar action",
                 source,
-                "TranslationLibraryTab.MEMORY -> showMemoryFilter = true",
+                "TranslationLibraryTab.MEMORY -> TranslationMemoryFilterDialog(",
                 true,
             ),
             Case(

@@ -149,13 +149,12 @@ fun GlossaryScreen(
     val editing = remember(terms, editingId) { editingId?.let { id -> terms.firstOrNull { it.id == id } } }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
-    var showFilter by rememberSaveable { mutableStateOf(false) }
-    var showMemoryFilter by rememberSaveable { mutableStateOf(false) }
+    var filterTab by rememberSaveable { mutableStateOf<TranslationLibraryTab?>(null) }
     var listFilter by rememberSaveable(stateSaver = libraryFilterSaver) { mutableStateOf(GlossaryListFilter()) }
     var preservationFilter by rememberSaveable(stateSaver = libraryFilterSaver) { mutableStateOf(GlossaryListFilter()) }
     var editingPreservation by rememberSaveable { mutableStateOf(false) }
     var memoryQuery by rememberSaveable { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<GlossaryTermEntity?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
     var pendingConflict by remember { mutableStateOf<PendingGlossaryConflict?>(null) }
     var saveInProgress by remember { mutableStateOf(false) }
     var addRoute by rememberSaveable { mutableStateOf<GlossaryAddRoute?>(null) }
@@ -255,14 +254,7 @@ fun GlossaryScreen(
                 },
                 actions = {
                     if (selectedTab != TranslationLibraryTab.MODES) IconButton(
-                        onClick = {
-                            when (selectedTab) {
-                                TranslationLibraryTab.MODES -> Unit
-                                TranslationLibraryTab.TERMS -> showFilter = true
-                                TranslationLibraryTab.PRESERVE_SOURCE -> showFilter = true
-                                TranslationLibraryTab.MEMORY -> showMemoryFilter = true
-                            }
-                        },
+                        onClick = { filterTab = selectedTab },
                     ) {
                         val filterActive = when (selectedTab) {
                             TranslationLibraryTab.MODES -> false
@@ -345,7 +337,7 @@ fun GlossaryScreen(
                         editingId = term.id
                         editingPreservation = preservation
                         showEditor = true
-                    }, onDelete = { pendingDelete = it }) {
+                    }, onDelete = { pendingDeleteId = it.id }) {
                         if (preservation) {
                             sourcePreservationEnabled?.let { enabled ->
                                 item(key = "source-preservation-master") {
@@ -379,14 +371,8 @@ fun GlossaryScreen(
                     },
                     entries = memories,
                     query = memoryQuery,
-                    onUpdate = { id, correctedSource, correctedTranslation ->
-                        scope.launch {
-                            viewModel.updateMemory(id, correctedSource, correctedTranslation)
-                        }
-                    },
-                    onDelete = { id ->
-                        scope.launch { viewModel.deleteMemory(id) }
-                    },
+                    onUpdate = { id, source, translation -> viewModel.updateMemory(id, source, translation) },
+                    onDelete = { id -> viewModel.deleteMemory(id) },
                 )
             }
             if (addMenuExpanded) {
@@ -447,62 +433,53 @@ fun GlossaryScreen(
         )
     }
 
-    if (showFilter) {
-        val filteringPreservation = selectedTab == TranslationLibraryTab.PRESERVE_SOURCE
-        GlossaryFilterDialog(
-            terms = if (filteringPreservation) preservationTerms else glossaryTerms,
-            initial = if (filteringPreservation) preservationFilter else listFilter,
-            categoryLabels = categoryLabels,
-            availableCategories = if (filteringPreservation) {
-                listOf(GlossaryTermCategory.PRESERVE_SOURCE)
-            } else {
-                GlossaryTermCategory.entries.filterNot {
-                    it == GlossaryTermCategory.PRESERVE_SOURCE
-                }
-            },
-            globalScopeLabel = globalScopeLabel,
-            onDismiss = { showFilter = false },
-            onApply = {
-                if (filteringPreservation) preservationFilter = it else listFilter = it
-                showFilter = false
+    when (filterTab) {
+        TranslationLibraryTab.MEMORY -> TranslationMemoryFilterDialog(
+            entries = memories, initialQuery = memoryQuery, onDismiss = { filterTab = null },
+            onApply = { query ->
+                memoryQuery = query
+                filterTab = null
             },
         )
+        TranslationLibraryTab.TERMS, TranslationLibraryTab.PRESERVE_SOURCE -> {
+            val preserve = filterTab == TranslationLibraryTab.PRESERVE_SOURCE
+            GlossaryFilterDialog(
+                terms = if (preserve) preservationTerms else glossaryTerms,
+                initial = if (preserve) preservationFilter else listFilter,
+                categoryLabels = categoryLabels,
+                availableCategories = GlossaryTermCategory.entries.filter { (it == GlossaryTermCategory.PRESERVE_SOURCE) == preserve },
+                globalScopeLabel = globalScopeLabel,
+                onDismiss = { filterTab = null },
+                onApply = { filter ->
+                    if (preserve) preservationFilter = filter else listFilter = filter
+                    filterTab = null
+                },
+            )
+        }
+        else -> Unit
     }
 
-    if (showMemoryFilter) {
-        TranslationMemoryFilterDialog(
-            entries = memories,
-            initialQuery = memoryQuery,
-            onDismiss = { showMemoryFilter = false },
-            onApply = {
-                memoryQuery = it
-                showMemoryFilter = false
-            },
-        )
-    }
-
-    pendingDelete?.let { term ->
+    val deletion = remember(pendingDeleteId, terms) { terms.find { it.id == pendingDeleteId } }
+    if (deletion != null) {
+        val write = remember(deletion.id) { LibraryEntryWrite() }
+        val preserve = deletion.category == GlossaryTermCategory.PRESERVE_SOURCE
+        val message = if (preserve) {
+            stringResource(R.string.source_preservation_delete_message, deletion.sourceTerm)
+        } else stringResource(R.string.glossary_delete_confirm_message, deletion.sourceTerm, deletion.targetTerm)
         GlossaryConfirmationDialog(
-            title = stringResource(
-                if (term.category == GlossaryTermCategory.PRESERVE_SOURCE)
-                    R.string.source_preservation_delete_title
-                else R.string.glossary_delete_confirm_title
-            ),
-            message = if (term.category == GlossaryTermCategory.PRESERVE_SOURCE) {
-                stringResource(R.string.source_preservation_delete_message, term.sourceTerm)
-            } else {
-                stringResource(
-                    R.string.glossary_delete_confirm_message,
-                    term.sourceTerm,
-                    term.targetTerm,
-                )
-            },
-            confirmLabel = stringResource(R.string.glossary_delete),
-            destructive = true,
-            onDismiss = { pendingDelete = null },
+            title = stringResource(if (preserve) R.string.source_preservation_delete_title else R.string.glossary_delete_confirm_title),
+            message = message, confirmLabel = stringResource(R.string.glossary_delete), destructive = true,
+            busy = write.running, error = write.failed,
+            onDismiss = { if (!write.running) pendingDeleteId = null },
             onConfirm = {
-                pendingDelete = null
-                scope.launch { viewModel.delete(term.id) }
+                scope.launch {
+                    if (pendingDeleteId != deletion.id) return@launch
+                    val removed = write.submit {
+                        viewModel.delete(deletion.id)
+                        true
+                    }
+                    if (removed) pendingDeleteId = null
+                }
             },
         )
     }
@@ -739,13 +716,16 @@ private fun GlossaryFilterDialog(
 @Composable
 internal fun GlossaryConfirmationDialog(
     title: String, message: String, confirmLabel: String, destructive: Boolean,
-    onDismiss: () -> Unit, onConfirm: () -> Unit,
+    onDismiss: () -> Unit, onConfirm: () -> Unit, busy: Boolean = false, error: Boolean = false,
 ) {
     LibraryDialog(title, onDismiss, confirmation = true, footer = {
-        TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_color_cancel)) }
-        if (destructive) DestructiveTextButton(label = confirmLabel, onClick = onConfirm)
-        else Button(onClick = onConfirm) { Text(confirmLabel) }
-    }) { Text(message, style = MaterialTheme.typography.bodyMedium) }
+        TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.settings_color_cancel)) }
+        if (destructive) DestructiveTextButton(label = confirmLabel, onClick = onConfirm, enabled = !busy)
+        else Button(onClick = onConfirm, enabled = !busy) { Text(confirmLabel) }
+    }) {
+        Text(message, style = MaterialTheme.typography.bodyMedium)
+        if (error) Text(stringResource(R.string.library_write_failed), color = MaterialTheme.colorScheme.error)
+    }
 }
 
 @Composable

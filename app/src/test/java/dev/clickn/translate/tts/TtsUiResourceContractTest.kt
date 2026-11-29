@@ -152,7 +152,7 @@ class TtsUiResourceContractTest {
             Case("China cluster", "MIMO_TOKEN_PLAN_CN_BASE_URL"),
             Case("Singapore cluster", "MIMO_TOKEN_PLAN_SGP_BASE_URL"),
             Case("Europe cluster", "MIMO_TOKEN_PLAN_EU_BASE_URL"),
-            Case("restriction condition", "isMimoTokenPlanBaseUrl(mimoBaseUrl)"),
+            Case("restriction condition", "restrictsCustomVoice = ::isMimoTokenPlanBaseUrl"),
             Case("localized restriction", "R.string.settings_tts_mimo_token_plan_restriction"),
         ).forEach { case ->
             assertTrue(case.name, source.contains(case.marker))
@@ -177,31 +177,13 @@ class TtsUiResourceContractTest {
     @Test
     fun cloudProviderPlanSelectors_hidePresetAndResolvedUrlsButKeepCustomEditing() {
         val source = sourceFile("src/main/java/dev/clickn/translate/ui/SettingsScreen.kt").readText()
-        data class Case(
-            val name: String,
-            val valueMarker: String,
-            val resolverMarker: String,
-        )
-
-        listOf(
-            Case("Volcengine", "value = volcengineBaseUrl", "::volcengineTtsEndpointUrlOrNull"),
-            Case("MiniMax", "value = miniMaxBaseUrl", "::miniMaxTtsEndpointUrlOrNull"),
-            Case("MiMo", "value = mimoBaseUrl", "::mimoTtsEndpointUrlOrNull"),
-        ).forEach { case ->
-            val start = source.indexOf(case.valueMarker)
-            val resolver = source.indexOf(case.resolverMarker, startIndex = start)
-            assertTrue("${case.name} selector is missing", start >= 0 && resolver > start)
-            val blockEnd = (resolver + case.resolverMarker.length + 180).coerceAtMost(source.length)
-            val selectorBlock = source.substring(start, blockEnd)
-            assertTrue(
-                "${case.name} should hide the selected preset URL",
-                selectorBlock.contains("showSelectedUrl = false"),
-            )
-            assertTrue(
-                "${case.name} should hide the resolved request URL",
-                selectorBlock.contains("showResolvedEndpoint = false"),
-            )
+        for (account in listOf("volcengine", "miniMax", "mimo")) {
+            assertTrue("$account connection editor", source.contains("NetworkVoiceAccount(network." + account + "Account)"))
         }
+        val accountSection = source.substringAfter("fun NetworkVoiceAccount(").substringBefore("internal class EditorVoicePrompts")
+        assertTrue("preset URL is hidden", accountSection.contains("showSelectedUrl = false"))
+        assertTrue("resolved endpoint is hidden", accountSection.contains("showResolvedEndpoint = false"))
+        assertTrue("custom endpoint edits its provider", accountSection.contains("onValueChange = account.url::edit"))
 
         val selectorImplementation = source.substringAfter("private fun TtsApiBaseUrlSelector(")
         assertTrue(
@@ -217,35 +199,35 @@ class TtsUiResourceContractTest {
         data class MarkerCase(val name: String, val marker: String)
 
         listOf(
-            MarkerCase("AI action uses voice design prompt", "onGenerateMimoVoiceDesign(mimoVoiceDesignPrompt)"),
-            MarkerCase("preset style has independent value", "value = mimoInstruction"),
-            MarkerCase("voice design has independent value", "value = mimoVoiceDesignPrompt"),
-            MarkerCase("voice clone style has independent value", "value = mimoVoiceCloneInstruction"),
+            MarkerCase("AI action uses voice design prompt", "generateVoicePrompt(network.mimoModel.value)"),
+            MarkerCase("preset style has independent value", "voicePrompts[MimoTtsModel.PRESET].text"),
+            MarkerCase("voice design has independent value", "voicePrompts[MimoTtsModel.VOICE_DESIGN].text"),
+            MarkerCase("voice clone style has independent value", "voicePrompts[MimoTtsModel.VOICE_CLONE].text"),
             MarkerCase("AI action requires a non-blank prompt", "canGenerateVoiceDesignPrompt("),
             MarkerCase("style AI action requires a non-blank intent", "canPolishMimoStyleInstruction("),
             MarkerCase("style fields share an editor but not state", "MimoStyleInstructionEditor("),
             MarkerCase("style help uses a dialog", "SettingHelpDialogButton("),
             MarkerCase("style help scrolls", ".verticalScroll(rememberScrollState())"),
-            MarkerCase("preset AI result stays in preset field", "MimoTtsModel.PRESET -> ttsMimoInstruction = polished"),
-            MarkerCase("clone AI result stays in clone field", "ttsMimoVoiceCloneInstruction = polished"),
+            MarkerCase("preset AI result stays in preset field", "voicePrompts[model].generate("),
+            MarkerCase("clone AI result stays in clone field", "val prompt = voicePrompts[network.mimoModel.value]"),
             MarkerCase("AI action and help use opposite sides", "horizontalArrangement = Arrangement.SpaceBetween"),
             MarkerCase("AI help uses an icon tooltip", "SettingHelpTooltip("),
             MarkerCase("MiMo plan hides its selected URL", "showSelectedUrl = false"),
             MarkerCase("MiMo plan hides its resolved endpoint", "showResolvedEndpoint = false"),
-            MarkerCase("AI progress", "mimoVoiceDesignGenerating"),
+            MarkerCase("AI progress", "prompt.running"),
             MarkerCase("first reference", "MIMO_BUILTIN_VOICE_REFERENCE_1"),
             MarkerCase("second reference", "MIMO_BUILTIN_VOICE_REFERENCE_2"),
             MarkerCase("custom reference", "MIMO_CUSTOM_VOICE_REFERENCE"),
         ).forEach { case -> assertTrue(case.name, source.contains(case.marker)) }
         assertEquals(
-            "preset and clone should each use the style editor",
-            3,
+            "preset and clone use one shared style editor",
+            2,
             Regex("MimoStyleInstructionEditor\\(").findAll(source).count(),
         )
 
         val voiceDesignBlock = source
-            .substringAfter("MimoTtsModel.VOICE_DESIGN -> {")
-            .substringBefore("MimoTtsModel.VOICE_CLONE -> {")
+            .substringAfter("if (network.mimoModel.value == MimoTtsModel.VOICE_DESIGN) {")
+            .substringBefore("if (network.mimoModel.value == MimoTtsModel.VOICE_CLONE)")
         assertTrue(
             "AI action must remain left of the help icon",
             voiceDesignBlock.indexOf("OutlinedButton(") < voiceDesignBlock.indexOf("SettingHelpTooltip("),

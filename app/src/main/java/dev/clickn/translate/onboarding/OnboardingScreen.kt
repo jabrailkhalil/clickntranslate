@@ -124,13 +124,26 @@ internal class OnboardingDraftMemory : androidx.lifecycle.ViewModel() {
     }
 }
 
-private sealed interface MlKitDownloadState {
+internal sealed interface MlKitDownloadState {
     data object Checking : MlKitDownloadState
     data class Missing(val languages: Set<String>) : MlKitDownloadState
     data class Downloading(val requestId: Long) : MlKitDownloadState
     data object Ready : MlKitDownloadState
     data object Unsupported : MlKitDownloadState
     data class Error(val detail: String, val download: MlKitModelDownloadState? = null) : MlKitDownloadState
+}
+
+internal fun MlKitModelDownloadState.onboardingState(
+    currentPair: Pair<String, String>,
+    inventory: MlKitDownloadState,
+): MlKitDownloadState {
+    if (pair != currentPair) return inventory
+    return when (phase) {
+        MlKitDownloadPhase.DOWNLOADING -> MlKitDownloadState.Downloading(requestId)
+        MlKitDownloadPhase.READY -> MlKitDownloadState.Ready
+        MlKitDownloadPhase.FAILED, MlKitDownloadPhase.TIMED_OUT -> MlKitDownloadState.Error(error.orEmpty(), this)
+        else -> inventory
+    }
 }
 
 internal class SetupModelTransfer<T : Any> {
@@ -212,7 +225,6 @@ fun OnboardingScreen(
     var navigating by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var showSkipConfirmation by rememberSaveable { mutableStateOf(false) }
-    var checkedDownloadState by remember { mutableStateOf<MlKitDownloadState>(MlKitDownloadState.Checking) }
     var loadAttempt by remember(visit) { mutableIntStateOf(0) }
     var loadFailed by remember(visit) { mutableStateOf(false) }
     var saveFailed by remember(visit) { mutableStateOf(false) }
@@ -258,17 +270,15 @@ fun OnboardingScreen(
         SetupModelTransfer<RecommendedModelsReadiness>()
     }
     val currentPair = currentDraft.sourceLang to currentDraft.targetLang
-    val downloadState = if (mlKitState.pair == currentPair) {
-        when (mlKitState.phase) {
-            MlKitDownloadPhase.DOWNLOADING -> MlKitDownloadState.Downloading(mlKitState.requestId)
-            MlKitDownloadPhase.READY -> MlKitDownloadState.Ready
-            MlKitDownloadPhase.FAILED, MlKitDownloadPhase.TIMED_OUT ->
-                MlKitDownloadState.Error(mlKitState.error.orEmpty(), mlKitState)
-            else -> checkedDownloadState
-        }
-    } else checkedDownloadState
+    var checkedDownloadState by remember(currentPair) { mutableStateOf<MlKitDownloadState>(MlKitDownloadState.Checking) }
+    var inventoryAttempt by remember(currentPair) { mutableIntStateOf(0) }
+    val downloadState = mlKitState.onboardingState(currentPair, checkedDownloadState)
 
     fun startMlKitDownload() {
+        if (downloadState is MlKitDownloadState.Error && downloadState.download == null) {
+            inventoryAttempt++
+            return
+        }
         val missing = (checkedDownloadState as? MlKitDownloadState.Missing)?.languages.orEmpty()
         mlKitDownload.start(currentPair, missing)
     }
@@ -282,7 +292,7 @@ fun OnboardingScreen(
     if (stepIndex > steps.lastIndex) stepIndex = steps.lastIndex
     val currentStep = steps[stepIndex]
 
-    LaunchedEffect(currentStep, currentDraft.sourceLang, currentDraft.targetLang) {
+    LaunchedEffect(currentStep, currentPair, inventoryAttempt) {
         if (currentStep != OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD ||
             mlKitState.pair?.let { it != currentPair } == true
         ) mlKitDownload.reset()
@@ -789,13 +799,14 @@ private fun MlKitDownloadPage(
     onDownload: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     PageHeading(
         icon = Icons.Default.Download,
         title = stringResource(R.string.onboarding_mlkit_title),
         body = stringResource(
             R.string.onboarding_mlkit_body,
-            Languages.nameOf(androidx.compose.ui.platform.LocalContext.current, draft.sourceLang),
-            Languages.nameOf(androidx.compose.ui.platform.LocalContext.current, draft.targetLang),
+            Languages.nameOf(context, draft.sourceLang),
+            Languages.nameOf(context, draft.targetLang),
         ),
     )
     when (state) {
@@ -807,7 +818,7 @@ private fun MlKitDownloadPage(
             Text(
                 stringResource(
                     R.string.onboarding_mlkit_missing,
-                    state.languages.sorted().joinToString(", "),
+                    state.languages.sorted().joinToString(", ") { Languages.nameOf(context, it) },
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )

@@ -1170,13 +1170,12 @@ class CaptureService : Service() {
                 return
             }
             logWordSelectPerf("crop_ready", "crop=${cropped.width}x${cropped.height}")
-            val croppedStats = sampleBitmapFrameStats(cropped)
-            logVerticalDiag(
-                diagId,
-                "wordSelect workBitmap=${cropped.width}x${cropped.height} " +
-                    "rect=${rect.toDiagString()} stats=${croppedStats.toDiagString()}"
-            )
-            logBlankLikeFrame(diagId, "wordSelect workBitmap", croppedStats)
+            val croppedStats by lazy(LazyThreadSafetyMode.NONE) { sampleBitmapFrameStats(cropped) }
+            captureTrace {
+                logVerticalDiag(diagId, "wordSelect workBitmap=${cropped.width}x${cropped.height} " +
+                    "rect=${rect.toDiagString()} stats=${croppedStats.toDiagString()}")
+                logBlankLikeFrame(diagId, "wordSelect workBitmap", croppedStats)
+            }
             val ocrStartedAt = SystemClock.elapsedRealtime()
             logWordSelectPerf("ocr_started", "engine=${settings.ocrEngine.name}")
             val ocrBlocks = try {
@@ -1210,20 +1209,6 @@ class CaptureService : Service() {
             logVerticalBlocks(diagId, "wordSelect rawBlocks engine=${settings.ocrEngine.name}", ocrBlocks)
             val orderedOcrBlocks = sortTextBlocksForReading(ocrBlocks)
             logVerticalBlocks(diagId, "wordSelect orderedBlocks", orderedOcrBlocks)
-            // Extraction must not prepare/upload an image or enter any translation path.
-            val translationRequestSettings = try {
-                if (extractTextOnly) settings else prepareVisualTranslationSettings(
-                    bitmap = cropped,
-                    blocks = orderedOcrBlocks,
-                    settings = settings,
-                    diagId = diagId,
-                    presentation = RenderMode.FLOATING_WINDOW,
-                    combineIntoSingleOutput = true,
-                    origin = "word-select-$diagId",
-                )
-            } finally {
-                cropped.recycle()
-            }
             ensureCurrentTranslationBatch(diagId)
             val text = if (extractTextOnly) {
                 dev.clickn.translate.capture.extractedCardText(ocrBlocks, settings)
@@ -1237,12 +1222,12 @@ class CaptureService : Service() {
                 mainScope.launch { if (captureGeometry.acceptsBatch(diagId)) overlay?.showErrorHint(msg, durationMs = 12_000L) }
                 return
             }
+            val speechEvidence = if (settings.ocrEngine == OcrEngineKind.ML_KIT_AUTO && settings.sourceLang == "auto")
+                orderedOcrBlocks.map { dev.clickn.translate.tts.TtsLanguageEvidence(it.text, it.recognizedLanguage) }
+                else emptyList()
             withContext(Dispatchers.Main) {
                 requireVisibleCard()
-                sourceLanguageEvidence = if (settings.ocrEngine == OcrEngineKind.ML_KIT_AUTO &&
-                    settings.sourceLang == "auto") orderedOcrBlocks.map {
-                    dev.clickn.translate.tts.TtsLanguageEvidence(it.text, it.recognizedLanguage)
-                } else emptyList()
+                sourceLanguageEvidence = speechEvidence
                 card.updateSource(text)
             }
             logWordSelectPerf("source_visible")
@@ -1254,22 +1239,23 @@ class CaptureService : Service() {
 
             if (extractTextOnly) return
 
-            val dictionaryCandidate = WordHeuristic.dictionaryTermOrNull(text, settings.sourceLang)
-            // 词典化：只在「单词 + OpenAI 兼容引擎」时尝试 LLM JSON prompt；其他全部走纯翻译
-            val dictionaryTerm = WordHeuristic.structuredDictionaryTermOrNull(
-                text = text,
-                sourceLang = settings.sourceLang,
-                translatorEngine = settings.translatorEngine,
-            )
-            logVerticalDiag(
-                diagId,
-                "wordSelect dictionary eligible=${dictionaryCandidate != null} " +
-                    "request=${dictionaryTerm != null} engine=${settings.translatorEngine.name} " +
-                "term=${dictionaryTerm?.toDiagText() ?: "none"}"
-            )
-            // 单词先请求结构化词典；没有有效词典结果时，才回退到主翻译流式输出。
+            // The text is already visible even if encoding a visual request takes time.
+            val translationRequestSettings = try {
+                prepareVisualTranslationSettings(bitmap = cropped, blocks = orderedOcrBlocks, settings = settings,
+                    diagId = diagId, presentation = RenderMode.FLOATING_WINDOW, combineIntoSingleOutput = true,
+                    origin = "word-select-$diagId")
+            } finally {
+                cropped.recycle()
+                geometryOwnedFull = null
+            }
+            ensureCurrentTranslationBatch(diagId)
+            val dictionaryTerm = WordHeuristic.structuredDictionaryTermOrNull(text, settings.sourceLang, settings.translatorEngine)
+            captureTrace {
+                val candidate = WordHeuristic.dictionaryTermOrNull(text, settings.sourceLang)
+                logVerticalDiag(diagId, "wordSelect dictionary eligible=${candidate != null} request=${dictionaryTerm != null} " +
+                    "engine=${settings.translatorEngine.name} term=${dictionaryTerm?.toDiagText() ?: "none"}")
+            }
             val translateStartedAt = SystemClock.elapsedRealtime()
-            val translateStartedElapsed = translateStartedAt
             val outcome = WordSelectTranslationCoordinator(translator).execute(
                 source = text,
                 settings = translationRequestSettings,
@@ -1303,7 +1289,7 @@ class CaptureService : Service() {
                             WordSelectTranslationStage.DICTIONARY_STARTED -> "dictionary_started"
                             WordSelectTranslationStage.DICTIONARY_FINISHED -> "dictionary_finished"
                         },
-                        details = "translationMs=${SystemClock.elapsedRealtime() - translateStartedElapsed}",
+                        details = "translationMs=${elapsedSince(translateStartedAt)}",
                     )
                 },
             )
@@ -2644,7 +2630,6 @@ class CaptureService : Service() {
                 return
             }
             ensureCurrentTranslationBatch(diagId)
-            val contentRotationDegrees = recognizedPage.rotation
             val recognizedReadingOrientation = recognizedPage.readingOrder
             val renderOrientation = recognizedPage.presentation
             val orderedRawBlocks = recognizedPage.recognized
@@ -2696,27 +2681,6 @@ class CaptureService : Service() {
                 }
                 loopRoiTextFallbackActive = true
             }
-            val delayedMaskCoordinateScale = if (settings.preprocess.upscale2x) 2f else 1f
-            val delayedMaskOriginalDisplayWidth = workBitmap.width
-            val delayedMaskOriginalDisplayHeight = workBitmap.height
-            val delayedMaskOriginalImageWidth =
-                (delayedMaskOriginalDisplayWidth * delayedMaskCoordinateScale).toInt()
-            val delayedMaskOriginalImageHeight =
-                (delayedMaskOriginalDisplayHeight * delayedMaskCoordinateScale).toInt()
-            val delayedMaskOcrImageWidth = (
-                CaptureContentOrientationPolicy.rotatedWidth(
-                    workBitmap.width,
-                    workBitmap.height,
-                    contentRotationDegrees,
-                ) * delayedMaskCoordinateScale
-            ).toInt()
-            val delayedMaskOcrImageHeight = (
-                CaptureContentOrientationPolicy.rotatedHeight(
-                    workBitmap.width,
-                    workBitmap.height,
-                    contentRotationDegrees,
-                ) * delayedMaskCoordinateScale
-            ).toInt()
             if (!acceptCaptureText(normalizedLoopOcrText, currentLoopFingerprint, stabilityTrigger,
                     loopPreOcrResult.decision, settings, diagId)) return
             ensureCurrentSettledPage(settledPageRevision, recycleOnReject = workBitmap)
@@ -2757,37 +2721,13 @@ class CaptureService : Service() {
             workBitmap.recycle()
             ensureCurrentTranslationBatch(diagId)
             ensureCurrentSettledPage(settledPageRevision)
-            val delayedMaskRenderSession = if (
-                supportsShapeAwareBubblePatches(effectiveEngine) &&
-                mangaOcrEngine.isShapeAwareRenderingEnabled(settings) &&
-                settings.renderMode == RenderMode.BLOCKS &&
-                adaptiveOverlayActive(settings.overlayStyleMode, settings.renderMode) &&
-                !redBoxActive
-            ) {
-                val maskCoordinateBlocks = CaptureContentOrientationPolicy.mapBlocksToOcr(
-                    blocks = translationBlocks,
-                    originalWidth = delayedMaskOriginalDisplayWidth,
-                    originalHeight = delayedMaskOriginalDisplayHeight,
-                    counterClockwiseDegrees = contentRotationDegrees,
-                )
-                val claimedBatch = mangaOcrEngine.claimDelayedMaskDebugBatch(
-                    imageWidth = delayedMaskOcrImageWidth,
-                    imageHeight = delayedMaskOcrImageHeight,
-                    coordinateScale = delayedMaskCoordinateScale,
-                    blocks = maskCoordinateBlocks,
-                )
-                // Prepare masks in the bitmap space that produced them. The session restores
-                // complete patches (bounds AND pixels) to capture space at the display boundary.
-                claimedBatch?.let { batch ->
-                    DelayedMaskRenderSession(
-                        batch = batch,
-                        originalImageWidth = delayedMaskOriginalImageWidth,
-                        originalImageHeight = delayedMaskOriginalImageHeight,
-                        counterClockwiseDegrees = contentRotationDegrees,
-                    )
-                }
-            } else {
-                null
+            val delayedMaskRenderSession = recognizedPage.maskFrame?.let { frame ->
+                if (redBoxActive || settings.renderMode != RenderMode.BLOCKS ||
+                    !adaptiveOverlayActive(settings.overlayStyleMode, settings.renderMode) ||
+                    !mangaOcrEngine.isShapeAwareRenderingEnabled(settings)) return@let null
+                val batch = mangaOcrEngine.claimDelayedMaskDebugBatch(imageWidth = frame.ocrWidth,
+                    imageHeight = frame.ocrHeight, coordinateScale = frame.scale, blocks = frame.toOcr(translationBlocks))
+                batch?.let { DelayedMaskRenderSession(it, frame.scaledDisplayWidth, frame.scaledDisplayHeight, frame.rotation) }
             }
             presentRecognizedPage(diagId, translationBlocks, translationRequestSettings, renderOrientation, redBoxActive,
                 adaptiveStyles, delayedMaskRenderSession)
@@ -2921,7 +2861,7 @@ class CaptureService : Service() {
         val displayBlocks: List<TextBlock>,
         val readingOrder: TextOrientation,
         val presentation: TextOrientation,
-        val rotation: Int,
+        val maskFrame: CaptureMaskFrame?,
     )
 
     /** The caller owns the screenshot. Local transforms never escape this operation. */
@@ -2946,6 +2886,8 @@ class CaptureService : Service() {
             try {
                 // The automatic engine routes by language internally; orientation cannot switch an explicit engine.
                 var blocks = ocrEngine.recognize(preprocessed, effectiveEngine, settings)
+                var maskFrame = if (supportsShapeAwareBubblePatches(effectiveEngine)) CaptureMaskFrame(image.width, image.height,
+                    preprocessed.width, preprocessed.height, rotation, if (preprocess.upscale2x) 2f else 1f) else null
                 val refineEmpty = blocks.isEmpty() && shouldRerunLowQualityChinesePaddleOcr(
                     settings.sourceLang, effectiveEngine, settings.textOrientationAutoDetect, manual != null,
                     preprocessed.width, preprocessed.height, 0, 0, 0,
@@ -2967,9 +2909,12 @@ class CaptureService : Service() {
                     if (shouldRerunForTextLine180(orientation)) {
                         try {
                             blocks = rerunOcrRotated180(preprocessed, effectiveEngine, settings, diagId)
+                            maskFrame = maskFrame?.halfTurn()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
+                            // The model may already have replaced its mask inputs before throwing.
+                            maskFrame = null
                             logVerticalDiag(failure, diagId, "Rotated OCR failed; retained first pass for $effectiveEngine")
                         }
                     }
@@ -2986,7 +2931,7 @@ class CaptureService : Service() {
                 val display = CaptureContentOrientationPolicy.mapBlocksToOriginal(coordinates, image.width, image.height, rotation)
                 logVerticalDiag(diagId, "OCR engine=$effectiveEngine rotation=$rotation reading=$reading display=$presentation")
                 logVerticalBlocks(diagId, "OCR display coordinates", display)
-                return RecognizedCapturePage(ordered, display, reading, presentation, rotation)
+                return RecognizedCapturePage(ordered, display, reading, presentation, maskFrame)
             } finally {
                 if (preprocessed !== upright) preprocessed.recycle()
             }
@@ -4025,6 +3970,18 @@ internal class CaptureSettingsChanges {
 
     private fun Settings.hasNativeModel() = translatorEngine == dev.clickn.translate.data.TranslatorEngine.LOCAL_SAKURA ||
         translatorEngine == dev.clickn.translate.data.TranslatorEngine.LOCAL_HY_MT2
+}
+
+/** The model owns masks in the exact raster space of the pass whose text was accepted. */
+internal data class CaptureMaskFrame(
+    val displayWidth: Int, val displayHeight: Int, val ocrWidth: Int, val ocrHeight: Int,
+    val rotation: Int, val scale: Float,
+) {
+    val scaledDisplayWidth get() = CaptureContentOrientationPolicy.rotatedWidth(ocrWidth, ocrHeight, rotation)
+    val scaledDisplayHeight get() = CaptureContentOrientationPolicy.rotatedHeight(ocrWidth, ocrHeight, rotation)
+    fun halfTurn() = copy(rotation = Math.floorMod(rotation + 180, 360))
+    fun toOcr(blocks: List<TextBlock>) =
+        CaptureContentOrientationPolicy.mapBlocksToOcr(blocks, displayWidth, displayHeight, rotation)
 }
 
 internal enum class CaptureOcrIssue(val message: Int, val durationMs: Long) {

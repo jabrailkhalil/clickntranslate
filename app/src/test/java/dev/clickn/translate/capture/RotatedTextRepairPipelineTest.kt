@@ -62,8 +62,8 @@ class RotatedTextRepairPipelineTest {
     fun runtimeWiring_keepsMasksInOcrSpaceAndTransformsBothDisplayPhases() {
         val service = source("service/CaptureService.kt")
         assertFalse(service.contains("shape-aware OCR-space mask skipped for content rotation="))
-        assertTrue(service.contains("imageWidth = delayedMaskOcrImageWidth"))
-        assertTrue(service.contains("blocks = maskCoordinateBlocks"))
+        assertTrue(service.contains("imageWidth = frame.ocrWidth"))
+        assertTrue(service.contains("blocks = frame.toOcr(translationBlocks)"))
         assertTrue(service.contains("CaptureContentOrientationPolicy.mapPatchesToOriginal("))
         assertTrue(service.contains("requireNotNull(delayedMaskRenderSession).mapPatchesToDisplay("))
         assertTrue(service.contains("session.mapPatchesToDisplay(patches)"))

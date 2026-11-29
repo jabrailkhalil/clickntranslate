@@ -19,4 +19,5 @@
     <string name="companion_lola">Lola</string>
     <string name="setup_settings_read_failed">无法加载设置。</string>
     <string name="setup_settings_write_failed">无法保存设置，请重试。</string>
+    <string name="library_write_failed">无法更改此条目，请重试。</string>
 </resources>

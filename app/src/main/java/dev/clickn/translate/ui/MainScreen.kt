@@ -1,7 +1,6 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
-import android.annotation.SuppressLint
 import android.widget.Toast
 import android.content.Context
 import android.content.Intent
@@ -79,7 +78,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -89,6 +87,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,14 +162,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-@SuppressLint("ProduceStateDoesNotAssignValue")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
@@ -196,35 +195,31 @@ fun MainScreen(
     var accessibilityServiceEnabled by remember {
         mutableStateOf(AccessibilityServiceStatus.isEnabled(context))
     }
-    val serviceRunning by CaptureServiceState.running.collectAsState()
+    val serviceRunning by CaptureServiceState.running.collectAsStateWithLifecycle()
     val showCaptureControls = showCaptureStartControls(canDrawOverlay, serviceRunning, shizukuAvail)
-    val appSettings by viewModel.settings.collectAsState(initial = null)
-    val featuredGalleryTaskState by produceState<MainGalleryTaskLoadState>(
-        initialValue = MainGalleryTaskLoadState.Loading,
-        key1 = viewModel,
-    ) {
-        viewModel.featuredGalleryTask.collectLatest { task ->
-            value = MainGalleryTaskLoadState.Loaded(task)
-        }
+    val appSettings by viewModel.settings.collectAsStateWithLifecycle(initialValue = null)
+    val featured = remember(viewModel) {
+        viewModel.featuredGalleryTask.map<GalleryTranslationTaskEntity?, MainGalleryTaskLoadState> { MainGalleryTaskLoadState.Loaded(it) }
     }
-    val galleryPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(
-            GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK
-        )
-    ) { uris ->
-        if (uris.isNotEmpty()) onGalleryImagesSelected(uris.map { it.toString() })
+    val featuredGalleryTaskState by featured.collectAsStateWithLifecycle(initialValue = MainGalleryTaskLoadState.Loading)
+    val photos = remember { ActivityResultContracts.PickMultipleVisualMedia(GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK) }
+    val galleryPicker = rememberLauncherForActivityResult(photos) { uris ->
+        if (uris.isNotEmpty()) onGalleryImagesSelected(uris.map(Uri::toString))
     }
     val snackbarHostState = remember { SnackbarHostState() }
     val picker = rememberHomePresetPicker(appSettings, viewModel, snackbarHostState)
-    val preferredStartMode by CaptureStartPreference.mode.collectAsState()
-    val accessibilityConnected by dev.clickn.translate.trigger.ClickTranslateAccessibilityService.connected.collectAsState()
+    val preferredStartMode by CaptureStartPreference.mode.collectAsStateWithLifecycle()
+    val accessibilityConnected by dev.clickn.translate.trigger.ClickTranslateAccessibilityService.connected.collectAsStateWithLifecycle()
     val startMode = resolveCaptureStartMode(preferredStartMode, shizukuAvail)
     var overlayPermissionRequestRunning by remember { mutableStateOf(false) }
     var showClearRegionDialog by remember { mutableStateOf(false) }
     var showSharePrompt by rememberSaveable { mutableStateOf(false) }
-    var presetPageSeen by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var presetCarouselSeen by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var captureGallerySeen by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var discovery by remember(viewModel) { mutableStateOf(HomeGuideProgress()) }
+    fun discovered(guide: HomeGuide, persist: suspend () -> Unit) {
+        if (guide in discovery.seen) return
+        discovery = discovery.copy(seen = discovery.seen + guide)
+        viewModel.recordGuide(persist)
+    }
     var floatingTourCompleted by remember(context) {
         mutableStateOf(FloatingMenuTourPrefs.isCompleted(context))
     }
@@ -244,12 +239,12 @@ fun MainScreen(
         )
     }
     LaunchedEffect(viewModel) {
-        val storedPresetPageSeen = viewModel.hasSeenMainStatusPreset()
-        val storedPresetCarouselSeen = viewModel.hasSeenMainPresetCarousel()
-        val storedCaptureGallerySeen = viewModel.hasSeenMainCaptureGallery()
-        if (presetPageSeen != true) presetPageSeen = storedPresetPageSeen
-        if (presetCarouselSeen != true) presetCarouselSeen = storedPresetCarouselSeen
-        if (captureGallerySeen != true) captureGallerySeen = storedCaptureGallerySeen
+        val saved = buildSet {
+            if (viewModel.hasSeenMainStatusPreset()) add(HomeGuide.STATUS)
+            if (viewModel.hasSeenMainPresetCarousel()) add(HomeGuide.PRESETS)
+            if (viewModel.hasSeenMainCaptureGallery()) add(HomeGuide.GALLERY)
+        }
+        discovery = discovery.restored(saved)
     }
     DisposableEffect(context) {
         val stopObserving = FloatingMenuTourPrefs.observeCompletion(context) { completed ->
@@ -259,8 +254,8 @@ fun MainScreen(
     }
 
     val updateVm: UpdateViewModel = hiltViewModel()
-    val updateState by updateVm.state.collectAsState()
-    val checking by updateVm.autoChecking.collectAsState()
+    val updateState by updateVm.state.collectAsStateWithLifecycle()
+    val checking by updateVm.autoChecking.collectAsStateWithLifecycle()
     val mainGestureGuidesEnabled = shouldEnableMainGestureGuides(
         floatingTourCompleted, checking, showSharePrompt, updateState !is UpdateViewModel.State.Idle)
     LaunchedEffect(viewModel, updateVm) {
@@ -275,8 +270,8 @@ fun MainScreen(
     ReleaseUpdateHost(updateVm)
 
     val owner = LocalLifecycleOwner.current
-    val binder by viewModel.shizukuBinderAlive.collectAsState()
-    val privilege by viewModel.shizukuShellPrivilegeOk.collectAsState()
+    val binder by viewModel.shizukuBinderAlive.collectAsStateWithLifecycle()
+    val privilege by viewModel.shizukuShellPrivilegeOk.collectAsStateWithLifecycle()
     LaunchedEffect(owner, viewModel, binder, privilege, accessibilityConnected) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             canDrawOverlay = Settings.canDrawOverlays(context)
@@ -295,36 +290,17 @@ fun MainScreen(
     }
 
     if (showClearRegionDialog) {
-        CatalystAlertDialog(
-            onDismissRequest = { showClearRegionDialog = false },
-            title = { Text(stringResource(R.string.main_clear_region_dialog_title)) },
+        val close = { showClearRegionDialog = false }
+        CatalystAlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.main_clear_region_dialog_title)) },
             text = { Text(stringResource(R.string.main_clear_region_dialog_msg)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearRegionDialog = false
-                    scope.launch {
-                        viewModel.clearRegion()
-                        region = null
-                    }
-                }) { Text(stringResource(R.string.main_clear_region_dialog_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearRegionDialog = false }) {
-                    Text(stringResource(R.string.main_clear_region_dialog_cancel))
-                }
-            }
-        )
+            confirmButton = { TextButton(onClick = {
+                close()
+                scope.launch { viewModel.clearRegion(); region = null }
+            }) { Text(stringResource(R.string.main_clear_region_dialog_confirm)) } },
+            dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.main_clear_region_dialog_cancel)) } })
     }
-
-    if (showSharePrompt) {
-        SharePromptDialog(
-            onShare = {
-                showSharePrompt = false
-                onShareApp()
-            },
-            onDecline = { showSharePrompt = false },
-        )
-    }
+    if (showSharePrompt) SharePromptDialog(
+        onShare = { showSharePrompt = false; onShareApp() }, onDecline = { showSharePrompt = false })
 
     fun requestOverlay() {
         if (overlayPermissionRequestRunning) return
@@ -371,50 +347,17 @@ fun MainScreen(
                 modelIssuesByPreset = picker.issues,
                 onPresetSelected = picker.select,
                 onPresetBlocked = picker.blocked,
-                showPresetDiscoveryHint =
-                    presetPageSeen == false &&
-                        mainGestureGuidesEnabled,
-                onPresetPageSeen = {
-                    if (presetPageSeen != true) {
-                        presetPageSeen = true
-                        scope.launch { viewModel.markMainStatusPresetSeen() }
-                    }
-                },
-                showPresetCarouselDiscoveryHint =
-                    presetCarouselSeen == false &&
-                        mainGestureGuidesEnabled,
-                onPresetCarouselSeen = {
-                    if (presetCarouselSeen != true) {
-                        presetCarouselSeen = true
-                        scope.launch { viewModel.markMainPresetCarouselSeen() }
-                    }
-                },
+                showPresetDiscoveryHint = mainGestureGuidesEnabled && discovery.offers(HomeGuide.STATUS),
+                onPresetPageSeen = { discovered(HomeGuide.STATUS) { viewModel.markMainStatusPresetSeen() } },
+                showPresetCarouselDiscoveryHint = mainGestureGuidesEnabled && discovery.offers(HomeGuide.PRESETS),
+                onPresetCarouselSeen = { discovered(HomeGuide.PRESETS) { viewModel.markMainPresetCarouselSeen() } },
             )
-
             CaptureGalleryCarousel(
-                initialPageIndex = initialCarouselPageIndex,
-                onPageChanged = onCarouselPageChanged,
-                showDiscoveryHint =
-                        captureGallerySeen == false &&
-                        presetPageSeen == true &&
-                        presetCarouselSeen == true &&
-                        mainGestureGuidesEnabled,
-                onCarouselSeen = {
-                    if (captureGallerySeen != true) {
-                        captureGallerySeen = true
-                        scope.launch { viewModel.markMainCaptureGallerySeen() }
-                    }
-                },
-                captureMeasurementKey = listOf(
-                    canDrawOverlay,
-                    serviceRunning,
-                    startMode,
-                    shizukuAvail,
-                ),
-                galleryMeasurementKey = listOf(
-                    canDrawOverlay,
-                    featuredGalleryTaskState,
-                ),
+                initialPageIndex = initialCarouselPageIndex, onPageChanged = onCarouselPageChanged,
+                showDiscoveryHint = mainGestureGuidesEnabled && discovery.offers(HomeGuide.GALLERY),
+                onCarouselSeen = { discovered(HomeGuide.GALLERY) { viewModel.markMainCaptureGallerySeen() } },
+                captureMeasurementKey = listOf(canDrawOverlay, serviceRunning, startMode, shizukuAvail),
+                galleryMeasurementKey = canDrawOverlay to featuredGalleryTaskState,
                 capturePage = { pageModifier ->
                     HomeCaptureActions(pageModifier, showCaptureControls, serviceRunning, startMode, shizukuAvail,
                         overlayPermissionRequestRunning, ::requestOverlay, onOpenOnboarding)
@@ -500,6 +443,14 @@ fun MainScreen(
             Box(Modifier.size(24.dp))
         }
     }
+}
+
+internal enum class HomeGuide { STATUS, PRESETS, GALLERY }
+
+internal data class HomeGuideProgress(val loaded: Boolean = false, val seen: Set<HomeGuide> = emptySet()) {
+    fun restored(stored: Set<HomeGuide>) = HomeGuideProgress(true, seen + stored)
+    fun offers(guide: HomeGuide) = loaded && guide !in seen &&
+        (guide != HomeGuide.GALLERY || (HomeGuide.STATUS in seen && HomeGuide.PRESETS in seen))
 }
 
 private const val SHOW_HOME_REGION_ACTIONS = false
@@ -1728,6 +1679,7 @@ class MainViewModel @Inject constructor(
     suspend fun markSharePromptShown() {
         repo.markSharePromptShown()
     }
+    fun recordGuide(write: suspend () -> Unit) { viewModelScope.launch { write() } }
     suspend fun hasSeenMainStatusPreset(): Boolean = repo.hasSeenMainStatusPreset()
     suspend fun markMainStatusPresetSeen() {
         repo.markMainStatusPresetSeen()
@@ -1777,9 +1729,7 @@ class MainViewModel @Inject constructor(
         return translationPresetCanApply(presetModelIssues(listOf(preset)).getValue(id))
     }
 
-    /** 透传 Shizuku binder 状态 flow——UI collect 后状态变化立即重算 Availability。 */
     val shizukuBinderAlive: kotlinx.coroutines.flow.StateFlow<Boolean> = shizukuManager.binderAlive
-    /** Shizuku 是否拿到了 shell 特权（已配对）。binder 通但未配对时为 false。 */
     val shizukuShellPrivilegeOk: kotlinx.coroutines.flow.StateFlow<Boolean> = shizukuManager.shellPrivilegeOk
 }
 

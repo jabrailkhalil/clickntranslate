@@ -19,4 +19,5 @@
     <string name="companion_lola">Lola</string>
     <string name="setup_settings_read_failed">Die Einstellungen konnten nicht geladen werden.</string>
     <string name="setup_settings_write_failed">Die Einstellungen konnten nicht gespeichert werden. Bitte erneut versuchen.</string>
+    <string name="library_write_failed">Der Eintrag konnte nicht geändert werden. Versuche es erneut.</string>
 </resources>

@@ -3,10 +3,32 @@ package dev.clickn.translate.ui
 import dev.clickn.translate.appcontext.SelectableApp
 import dev.clickn.translate.glossary.GlossaryTermCategory
 import dev.clickn.translate.glossary.GlossaryTermEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class GlossaryEditorDraftTest {
+    @Test fun aFailedLibraryWriteKeepsTheDraftAvailableForRetry() = runBlocking {
+        val write = LibraryEntryWrite()
+        val waiting = CompletableDeferred<Boolean>()
+        val pending = launch(start = CoroutineStart.UNDISPATCHED) { write.submit { waiting.await() } }
+        assertTrue(write.running)
+        assertFalse(write.submit { error("duplicate submission") })
+        pending.cancelAndJoin()
+        assertFalse(write.running)
+        assertFalse(write.failed)
+        assertFalse(write.submit { false })
+        assertTrue(write.failed)
+        assertFalse(write.submit { throw java.io.IOException("store busy") })
+        assertTrue(write.failed)
+        assertTrue(write.submit { true })
+        assertFalse(write.failed)
+    }
+
     @Test fun editedTermRetainsDatabaseIdentityAndUsesTheNewCaseRule() {
         val saved = GlossaryTermEntity(id = 42L, sourceLang = "en", targetLang = "es", sourceTerm = "two", targetTerm = "dos",
             category = GlossaryTermCategory.PERSON, scopePackage = "before", createdAtMs = 12, updatedAtMs = 20)

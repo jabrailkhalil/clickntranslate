@@ -40,6 +40,18 @@ import org.junit.runner.RunWith
 class HomeInteractionsDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    private fun saveFixture(name: String) {
+        val remote = InstrumentationRegistry.getInstrumentation()
+        compose.waitForIdle()
+        remote.waitForIdleSync()
+        val shot = requireNotNull(remote.uiAutomation.takeScreenshot())
+        try {
+            java.io.File(remote.targetContext.filesDir, "qa-home-" + name + ".png").outputStream().use {
+                assertTrue(shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { shot.recycle() }
+    }
+
     @Test fun carouselAcceptsAnAccessibleJumpAndIgnoresExternalSelectionChanges() {
         val models = listOf(TranslationPreset("first", "Alpha"), TranslationPreset("second", "Beta"), TranslationPreset("third", "Gamma"))
         val active = mutableStateOf("first")
@@ -60,6 +72,7 @@ class HomeInteractionsDeviceTest {
             compose.onNodeWithTag("preset-first").assertIsSelected()
             compose.runOnIdle { active.value = "third" }
             compose.onNodeWithTag("preset-third").assertIsDisplayed().assertIsSelected()
+            saveFixture("preset-170")
             compose.runOnIdle { assertTrue(applied.isEmpty()); assertEquals(0, blocked) }
             val anchor = presetCarouselInitialPage(3, 0)
             compose.onNodeWithTag("preset-pages").performScrollToIndex(anchor)
@@ -95,7 +108,8 @@ class HomeInteractionsDeviceTest {
                         }
                     }
                 } } }
-                fun row(code: String) = hasText(code) and hasClickAction()
+                val languageRow = SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton)
+                fun row(code: String) = languageRow and hasText(code) and hasClickAction()
                 fun y(match: SemanticsMatcher) = compose.onNode(match).fetchSemanticsNode().boundsInRoot.top
                 val pinned = hasText(strings.getString(R.string.language_list_pinned))
                 val recent = hasText(strings.getString(R.string.language_list_recent))
@@ -103,7 +117,11 @@ class HomeInteractionsDeviceTest {
                 assertTrue(y(row("es")) < y(row("ru")))
                 assertTrue(y(row("ru")) < y(recent))
                 assertTrue(y(recent) < y(row("de")))
-                compose.onNode(hasSetTextAction()).performTextReplacement("fr")
+                val search = compose.onNode(hasSetTextAction())
+                search.performTextReplacement("not-a-language-7991")
+                compose.onNodeWithText(strings.getString(R.string.lang_picker_no_match)).assertIsDisplayed()
+                compose.onAllNodes(languageRow).assertCountEquals(0)
+                search.performTextReplacement("fr")
                 compose.onNode(row("fr")).assertIsDisplayed().performClick()
                 assertEquals(listOf("fr", "de", "es"), dev.clickn.translate.data.RecentLanguageChoices.read(app, true))
                 assertEquals(originalTargets, dev.clickn.translate.data.RecentLanguageChoices.read(app, false))

@@ -19,4 +19,5 @@
     <string name="companion_lola">Лола</string>
     <string name="setup_settings_read_failed">Не удалось загрузить настройки.</string>
     <string name="setup_settings_write_failed">Не удалось сохранить настройки. Попробуйте ещё раз.</string>
+    <string name="library_write_failed">Не удалось изменить запись. Попробуйте ещё раз.</string>
 </resources>

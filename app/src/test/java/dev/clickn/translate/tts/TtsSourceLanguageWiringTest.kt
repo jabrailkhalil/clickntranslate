@@ -15,7 +15,7 @@ class TtsSourceLanguageWiringTest {
         listOf(
             "source evidence callback" to pipeline.contains("sourceEvidence = { sourceLanguageEvidence }"),
             "explicit OCR fallback tags not trusted as detected" to pipeline.replace(Regex("\\s+"), " ").contains("settings.ocrEngine == OcrEngineKind.ML_KIT_AUTO && settings.sourceLang == \"auto\""),
-            "language available before source text" to (pipeline.indexOf("sourceLanguageEvidence = if") in 0 until pipeline.indexOf("card.updateSource(text)")),
+            "language available before source text" to (pipeline.indexOf("sourceLanguageEvidence = speechEvidence") in 0 until pipeline.indexOf("card.updateSource(text)")),
             "source copy panel identifies text" to service.substringAfter("private fun showTranslationBlockCopyPanel").substringBefore("private fun wordSelectTtsAction").contains("sourceEvidence = { emptyList() }"),
             "process text source uses shared resolver" to processText.contains("speechEngine.toggleSource(spokenText, spokenSettings, playbackId)"),
             "selected process text uses shared resolver" to processText.contains("speechEngine.speakSource(spokenText, spokenSettings, playbackId)"),

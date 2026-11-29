@@ -752,6 +752,19 @@ class MainScreenPresetCarouselTest {
         }
     }
 
+    @Test fun discoveryPreservesAnEarlyGestureAndFinishesOneTourBeforePromptingForTheNext() {
+        val first = HomeGuideProgress()
+        for (step in HomeGuide.entries) assertFalse(first.offers(step))
+        val afterTouch = first.copy(seen = setOf(HomeGuide.PRESETS))
+        val loaded = afterTouch.restored(emptySet())
+        assertTrue(loaded.offers(HomeGuide.STATUS))
+        assertFalse(loaded.offers(HomeGuide.PRESETS))
+        assertFalse(loaded.offers(HomeGuide.GALLERY))
+        val returning = loaded.restored(setOf(HomeGuide.STATUS))
+        assertTrue(returning.offers(HomeGuide.GALLERY))
+        assertFalse(returning.restored(setOf(HomeGuide.GALLERY)).offers(HomeGuide.GALLERY))
+    }
+
     @Test fun restoredBillionPageAndEitherEndRecenterWithoutLosingTheLogicalPreset() {
         for (count in 2..34) {
             for (old in listOf(0, 1, 20, Int.MAX_VALUE / 2, Int.MAX_VALUE - 2)) {

@@ -38,7 +38,7 @@ class TranslationSettingsUiAuditTest {
         val loadBlock = source.substring(loadStart, loadEnd)
         assertTrue(
             "request options must be restored from persisted settings",
-            loadBlock.contains("openAiRequestOptions = s.openAiRequestOptions"),
+            loadBlock.contains("requestForm.replace(s.openAiRequestOptions)"),
         )
     }
 
@@ -77,7 +77,7 @@ class TranslationSettingsUiAuditTest {
             Case("dismiss keeps current values", "onDismissRequest = { showResetRequestOptionsDialog = false }"),
             Case("dialog has dedicated title", "settings_openai_request_options_reset_confirm_title"),
             Case("dialog explains reset scope", "settings_openai_request_options_reset_confirm_message"),
-            Case("confirm performs reset", "onRequestOptionsChange(OpenAiRequestOptions())"),
+            Case("confirm performs reset", "requestForm.replace(OpenAiRequestOptions())"),
             Case("cancel closes confirmation", "TextButton(onClick = { showResetRequestOptionsDialog = false })"),
         ).forEach { case ->
             assertTrue(case.name, promptSection.contains(case.marker))
@@ -86,7 +86,7 @@ class TranslationSettingsUiAuditTest {
         assertFalse(
             "reset button must not mutate values before confirmation",
             promptSection.contains(
-                "TextButton(onClick = { onRequestOptionsChange(OpenAiRequestOptions()) })"
+                "TextButton(onClick = { requestForm.replace(OpenAiRequestOptions()) })"
             ),
         )
 
@@ -192,12 +192,12 @@ class TranslationSettingsUiAuditTest {
             SourceCase(
                 "custom effort input is available",
                 assistance,
-                "requestOptions.reasoningEffort == RemoteReasoningEffort.CUSTOM",
+                "effort == RemoteReasoningEffort.CUSTOM",
             ),
             SourceCase(
                 "custom effort guidance is an input placeholder",
                 assistance,
-                "placeholder = {\n                                Text(stringResource(R.string.settings_reasoning_effort_custom_hint))",
+                "placeholder = R.string.settings_reasoning_effort_custom_hint",
             ),
             SourceCase(
                 "parameter format is in prompt advanced settings",
@@ -412,11 +412,11 @@ class TranslationSettingsUiAuditTest {
             Case("Unicode switch", "R.string.settings_llm_encode_text_unicode"),
             Case(
                 "enabling Base64 clears Unicode",
-                "encodeUserTextUnicode = if (enabled) false else requestOptions.encodeUserTextUnicode",
+                "requestForm.setBase64(enabled)",
             ),
             Case(
                 "enabling Unicode clears Base64",
-                "encodeUserTextBase64 = if (enabled) false else requestOptions.encodeUserTextBase64",
+                "requestForm.setUnicode(enabled)",
             ),
         ).forEach { case -> assertTrue(case.name, promptSection.contains(case.marker)) }
 

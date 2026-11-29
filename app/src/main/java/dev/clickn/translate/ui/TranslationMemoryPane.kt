@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +45,35 @@ import androidx.compose.ui.window.DialogProperties
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.translate.TranslationMemoryEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+
+internal class LibraryEntryWrite {
+    var running by mutableStateOf(false)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+
+    suspend fun submit(change: suspend () -> Boolean): Boolean {
+        if (running) return false
+        running = true
+        failed = false
+        return try {
+            val saved = change()
+            failed = !saved
+            saved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            timber.log.Timber.w(error, "Library entry change failed")
+            failed = true
+            false
+        } finally {
+            running = false
+        }
+    }
+}
 
 private enum class MemoryAction { EDIT, DELETE }
 
@@ -51,8 +81,8 @@ private enum class MemoryAction { EDIT, DELETE }
 internal fun TranslationMemoryPane(
     entries: List<TranslationMemoryEntity>,
     query: String,
-    onUpdate: (id: Long, correctedSource: String, correctedTranslation: String) -> Unit,
-    onDelete: (id: Long) -> Unit,
+    onUpdate: suspend (id: Long, correctedSource: String, correctedTranslation: String) -> Boolean,
+    onDelete: suspend (id: Long) -> Unit,
     masterSwitch: @Composable () -> Unit = {},
 ) {
     val results = remember(entries, query) { TranslationMemoryListFilterPolicy.filter(entries, query) }
@@ -86,15 +116,23 @@ internal fun TranslationMemoryPane(
     }
 
     val selected = selectedId?.let { id -> entries.firstOrNull { it.id == id } } ?: return
-    val dismiss = { selectedId = null }
-    when (action) {
-        MemoryAction.EDIT -> TranslationMemoryEditor(selected, dismiss) { source, translation ->
-            onUpdate(selected.id, source, translation)
-            dismiss()
+    val write = remember(selected.id, action) { LibraryEntryWrite() }
+    val scope = rememberCoroutineScope()
+    val dismiss = { if (!write.running) selectedId = null }
+    fun save(change: suspend () -> Boolean) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (selectedId == selected.id && write.submit(change)) selectedId = null
         }
-        MemoryAction.DELETE -> TranslationMemoryDeleteDialog(selected, dismiss) {
-            onDelete(selected.id)
-            dismiss()
+    }
+    when (action) {
+        MemoryAction.EDIT -> TranslationMemoryEditor(selected, write, dismiss) { source, translation ->
+            save { onUpdate(selected.id, source, translation) }
+        }
+        MemoryAction.DELETE -> TranslationMemoryDeleteDialog(selected, write, dismiss) {
+            save {
+                onDelete(selected.id)
+                true
+            }
         }
     }
 }
@@ -147,6 +185,7 @@ private fun TranslationMemoryCard(entry: TranslationMemoryEntity, onAction: (Mem
 @Composable
 private fun TranslationMemoryEditor(
     entry: TranslationMemoryEntity,
+    write: LibraryEntryWrite,
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit,
 ) {
@@ -174,6 +213,7 @@ private fun TranslationMemoryEditor(
                 Text(stringResource(R.string.translation_memory_observed_source), style = type.titleSmall)
                 Text(entry.observedSource, style = type.bodyMedium, color = palette.onSurfaceVariant)
                 OutlinedTextField(
+                    readOnly = write.running,
                     value = source,
                     onValueChange = { source = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -181,6 +221,7 @@ private fun TranslationMemoryEditor(
                     minLines = 2,
                 )
                 OutlinedTextField(
+                    readOnly = write.running,
                     value = translation,
                     onValueChange = { translation = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -188,10 +229,14 @@ private fun TranslationMemoryEditor(
                     minLines = 2,
                 )
             }
+            if (write.failed) {
+                Text(stringResource(R.string.library_write_failed), Modifier.padding(horizontal = 20.dp),
+                    color = MaterialTheme.colorScheme.error)
+            }
             MemoryDialogActions(onDismiss) {
                 Button(
                     onClick = { onSave(source.trim(), translation.trim()) },
-                    enabled = source.isNotBlank() && translation.isNotBlank(),
+                    enabled = !write.running && source.isNotBlank() && translation.isNotBlank(),
                 ) { Text(stringResource(R.string.translation_memory_save)) }
             }
         }
@@ -201,6 +246,7 @@ private fun TranslationMemoryEditor(
 @Composable
 private fun TranslationMemoryDeleteDialog(
     entry: TranslationMemoryEntity,
+    write: LibraryEntryWrite,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
@@ -219,8 +265,12 @@ private fun TranslationMemoryDeleteDialog(
                 modifier = Modifier.weight(1f, fill = false).padding(20.dp).verticalScroll(rememberScrollState()),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (write.failed) {
+                Text(stringResource(R.string.library_write_failed), Modifier.padding(horizontal = 20.dp),
+                    color = MaterialTheme.colorScheme.error)
+            }
             MemoryDialogActions(onDismiss) {
-                DestructiveTextButton(stringResource(R.string.translation_memory_delete), onConfirm)
+                DestructiveTextButton(stringResource(R.string.translation_memory_delete), onConfirm, enabled = !write.running)
             }
         }
     }

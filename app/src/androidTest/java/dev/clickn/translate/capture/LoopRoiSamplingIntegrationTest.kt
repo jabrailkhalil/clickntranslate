@@ -9,6 +9,23 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LoopRoiSamplingIntegrationTest {
+    @Test fun repairedOcrMatchesTheHalfTurnUsingAndroidRectCoordinates() {
+        val width = 74
+        val height = 101
+        val source = dev.clickn.translate.ocr.TextBlock("word", android.graphics.Rect(5, 9, 19, 27))
+        for (angle in listOf(0, 90, 180, 270)) for (scale in listOf(1, 2)) {
+            val modelWidth = CaptureContentOrientationPolicy.rotatedWidth(width, height, angle)
+            val modelHeight = CaptureContentOrientationPolicy.rotatedHeight(width, height, angle)
+            val frame = dev.clickn.translate.service.CaptureMaskFrame(width, height, modelWidth * scale,
+                modelHeight * scale, angle, scale.toFloat())
+            val first = frame.toOcr(listOf(source)).single().boundingBox
+            val reread = frame.halfTurn().toOcr(listOf(source)).single().boundingBox
+            assertEquals("angle=$angle scale=$scale",
+                android.graphics.Rect(modelWidth - first.right, modelHeight - first.bottom, modelWidth - first.left, modelHeight - first.top),
+                reread)
+        }
+    }
+
     @Test fun androidFullImageCropKeepsItsOriginalUsableAfterRecognitionAndCancellation() {
         val writable = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
         writable.eraseColor(android.graphics.Color.MAGENTA)

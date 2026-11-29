@@ -66,6 +66,7 @@ class TranslationMemoryPaneJourneyTest {
         val search = mutableStateOf("")
         val disabled = mutableStateOf(false)
         val saved = mutableListOf<Triple<Long, String, String>>()
+        var rejectNextEdit = true
         val removed = mutableListOf<Long>()
         val config = Configuration(instrument.targetContext.resources.configuration).apply {
             setLocale(Locale.forLanguageTag(lang))
@@ -88,11 +89,16 @@ class TranslationMemoryPaneJourneyTest {
                                 TranslationMemoryPane(
                                     entries = rows.value,
                                     query = search.value,
-                                    onUpdate = { id, source, translation ->
+                                    onUpdate = update@{ id, source, translation ->
+                                        if (rejectNextEdit) {
+                                            rejectNextEdit = false
+                                            return@update false
+                                        }
                                         saved.add(Triple(id, source, translation))
                                         rows.value = rows.value.map {
                                             if (it.id == id) it.copy(correctedSource = source, correctedTranslation = translation) else it
                                         }
+                                        true
                                     },
                                     onDelete = { id ->
                                         removed.add(id)
@@ -142,6 +148,12 @@ class TranslationMemoryPaneJourneyTest {
                 val revisedTranslation = "Посадка у восьмой платформы"
                 fields[0].performTextReplacement(revisedSource)
                 fields[1].performTextReplacement(revisedTranslation)
+                save.assertIsEnabled().performClick()
+                compose.onNodeWithText(label(R.string.library_write_failed)).assertIsDisplayed()
+                capture(output, "05-write-retry")
+                fields[0].assertTextContains(revisedSource)
+                fields[1].assertTextContains(revisedTranslation)
+                compose.runOnIdle { assertEquals(0, saved.size) }
                 save.assertIsEnabled().performClick()
                 compose.onNodeWithText(revisedSource).assertIsDisplayed()
                 compose.runOnIdle { assertEquals(listOf(Triple(first.id, revisedSource, revisedTranslation)), saved) }
