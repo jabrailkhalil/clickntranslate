@@ -28,6 +28,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import dev.clickn.translate.ocr.TesseractModelStore
 import dev.clickn.translate.ocr.TesseractModelFiles
@@ -48,301 +50,133 @@ class ModelDownloadWorker @AssistedInject constructor(
     private val mlKit: MlKitOnDeviceTranslator,
 ) : CoroutineWorker(appContext, workerParams) {
 
-    private var lastProgressUpdateAt = 0L
-    private var lastSpec: ModelDownloadSpec? = null
-    private var lastFile = ""
-    private var lastDownloaded = 0L
-    private var lastTotal = -1L
-    private var lastBatchIndex = 0
-    private var lastBatchCount = 0
-    private var requiredSpecs: List<ModelDownloadSpec> = emptyList()
+    private var requiredSpecKeys = emptyArray<String>()
+    private val progress = ModelTransferProgress()
+    private var channelRegistered = false
 
     override suspend fun doWork(): Result {
         val specs = ModelDownloadSpec.decodeAll(inputData.getStringArray(KEY_SPECS).orEmpty())
             ?.let(ModelDownloadDependencies::expand)
-            ?: return Result.failure(
-                terminalData(
-                    specs = emptyList(),
-                    status = "Invalid model download request",
-                    error = "Invalid model download request",
-                )
-            )
-        requiredSpecs = specs
-        val ownerPresetId = inputData.getString(KEY_OWNER_PRESET_ID).orEmpty()
-        Timber.i(
-            "Background model download started id=%s ownerPresetId=%s attempt=%d specs=%s",
-            id,
-            ownerPresetId.ifBlank { "none" },
-            runAttemptCount,
-            specs.joinToString { it.encode() },
-        )
-
-        return try {
-            specs.forEachIndexed { index, spec ->
-                download(spec, index, specs.size)
-            }
-            modelReadinessChecker.refresh(specs)
-            check(specs.all { modelReadinessChecker.check(it).ready }) {
-                "Required model components did not pass the shared installation check"
-            }
-            val status = applicationContext.getString(R.string.model_download_complete)
-            publish(status, lastFile, lastDownloaded, lastTotal, force = true, batchIndex = specs.size, batchCount = specs.size, active = false)
-            Timber.i("Background model download completed id=%s specs=%d", id, specs.size)
-            Result.success(terminalData(specs, status))
-        } catch (t: CancellationException) {
-            Timber.i("Background model download cancelled id=%s", id)
-            throw t
-        } catch (t: Throwable) {
-            Timber.w(t, "Background model download failed attempt=$runAttemptCount")
-            val detail = (t.message ?: t.javaClass.simpleName).take(2_000)
-            val retry = ModelDownloadWorkPolicy.shouldRetry(runAttemptCount, t)
-            val status = applicationContext.getString(
-                if (retry) R.string.model_download_retrying_format else R.string.model_download_failed_format,
-                detail,
-            )
-            publish(
-                status = status,
-                file = lastFile,
-                downloaded = lastDownloaded,
-                total = lastTotal,
-                force = true,
-                spec = lastSpec,
-                batchIndex = lastBatchIndex,
-                batchCount = lastBatchCount.takeIf { it > 0 } ?: specs.size,
-                active = false,
-            )
-            if (retry) {
-                Result.retry()
-            } else {
-                Result.failure(terminalData(specs, status, detail))
-            }
+        if (specs == null) {
+            val reason = "Invalid model download request"
+            return Result.failure(terminalData(reason, reason))
         }
+        requiredSpecKeys = specs.map(ModelDownloadSpec::encode).toTypedArray()
+        try {
+            for ((index, spec) in specs.withIndex()) transfer(spec, index + 1, specs.size)
+            modelReadinessChecker.refresh(specs)
+            check(specs.all { modelReadinessChecker.check(it).ready }) { "Required model components did not pass the shared installation check" }
+        } catch (stopped: CancellationException) {
+            throw stopped
+        } catch (failure: Exception) {
+            val detail = (failure.message ?: failure.javaClass.simpleName).take(2_000)
+            val retry = ModelDownloadWorkPolicy.shouldRetry(runAttemptCount, failure)
+            val label = if (retry) R.string.model_download_retrying_format else R.string.model_download_failed_format
+            val status = applicationContext.getString(label, detail)
+            Timber.w(failure, "Model download attempt %d failed for %s", runAttemptCount, id)
+            report(progress.current.copy(status = status, active = false), force = true)
+            return if (retry) Result.retry() else Result.failure(terminalData(status, detail))
+        }
+        val status = applicationContext.getString(R.string.model_download_complete)
+        report(progress.current.copy(status = status, active = false), force = true)
+        return Result.success(terminalData(status))
     }
 
-    private suspend fun download(spec: ModelDownloadSpec, index: Int, count: Int) {
+    private suspend fun transfer(spec: ModelDownloadSpec, position: Int, count: Int) {
         val label = displayName(spec)
-        publish(
-            applicationContext.getString(R.string.model_download_preparing_format, label, index + 1, count),
-            label,
-            0,
-            -1,
-            force = true,
-            spec = spec,
-            batchIndex = index + 1,
-            batchCount = count,
-        )
+        val component = ModelTransferFrame(spec = spec, file = label, index = position, count = count)
+        suspend fun phase(message: Int) = report(component.copy(status = applicationContext.getString(message, label, position, count)), force = true)
+        phase(R.string.model_download_preparing_format)
         modelReadinessChecker.refresh(listOf(spec))
         val initialReadiness = modelReadinessChecker.checkArtifact(spec)
-        check(initialReadiness.supported) {
-            applicationContext.getString(R.string.err_llm_device_unsupported)
-        }
-        if (initialReadiness.installed) {
-            Timber.i("Model download skipped because shared check is ready spec=%s", spec.encode())
-            return
-        }
+        check(initialReadiness.supported) { applicationContext.getString(R.string.err_llm_device_unsupported) }
+        if (initialReadiness.installed) return
 
-        publish(
-            applicationContext.getString(R.string.model_download_starting_format, label, index + 1, count),
-            label,
-            0,
-            -1,
-            force = true,
-            spec = spec,
-            batchIndex = index + 1,
-            batchCount = count,
-        )
-        // The SDK owns its model URLs; never probe an invented Google endpoint.
+        phase(R.string.model_download_starting_format)
         if (spec.type != ModelDownloadType.ML_KIT_TRANSLATION) networkTester.requireReachable(spec)
-
+        suspend fun update(file: String, bytes: Long, total: Long, done: Boolean = false, error: String? = null) {
+            val description = when {
+                error != null -> applicationContext.getString(R.string.model_download_failed_format, error)
+                total > 0 -> applicationContext.getString(R.string.model_download_progress_batch_format,
+                    label, downloadPercent(bytes, total), file, position, count)
+                else -> applicationContext.getString(R.string.model_download_progress_bytes_batch_format,
+                    label, bytes.coerceAtLeast(0) / 1_048_576L, file, position, count)
+            }
+            report(component.copy(status = description, file = file, downloaded = bytes.coerceAtLeast(0),
+                total = total.takeIf { it > 0 } ?: -1L), force = done || error != null)
+        }
         when (spec.type) {
+            ModelDownloadType.ML_KIT_TRANSLATION -> {
+                val (from, to) = spec.mlKitLanguages()
+                mlKit.ensureLanguagePairModelsDownloaded(from, to, 120)
+            }
             ModelDownloadType.TESSERACT_ARABIC -> coroutineScope {
-                val total = TesseractModelFiles.models.sumOf { it.bytes }
-                val progress = launch {
+                val bytes = TesseractModelFiles.models.sumOf { it.bytes }
+                val subscriber = launch {
                     tesseractModels.state.collect { state ->
-                        if (state.busy) publishProgress(spec, label, index, count, "ara + eng",
-                            state.progress?.let { (it.coerceIn(0f, 1f) * total).toLong() } ?: 0L,
-                            total, false, null)
+                        if (state.busy) update("ara + eng", ((state.progress ?: 0f).coerceIn(0f, 1f) * bytes).toLong(), bytes)
                     }
                 }
                 try { tesseractModels.download() }
-                finally { withContext(NonCancellable) { progress.cancelAndJoin() } }
+                finally { withContext(NonCancellable) { subscriber.cancelAndJoin() } }
             }
-            ModelDownloadType.ML_KIT_TRANSLATION -> {
-                val (source, target) = spec.mlKitLanguages()
-                mlKit.ensureLanguagePairModelsDownloaded(source, target, 120)
+            ModelDownloadType.MANGA_OCR -> mangaOcrInstaller.downloadAll().collect {
+                update(it.file, it.downloaded, it.total, it.done, it.error)
             }
-            ModelDownloadType.LLM -> {
-                val kind = LlmModelKind.valueOf(spec.variant)
-                llmInstaller.download(kind).collect { progress ->
-                    publishProgress(spec, label, index, count, progress.fileName(), progress.downloaded, progress.total, progress.done, progress.error)
-                }
+            ModelDownloadType.ORIENTATION -> orientationModelInstaller.downloadAll().collect {
+                update(it.file, it.downloaded, it.total, it.done, it.error)
             }
-            ModelDownloadType.PADDLE -> {
-                val version = PaddleModelVersion.valueOf(spec.variant)
-                paddleInstaller.downloadAll(version).collect { progress ->
-                    publishProgress(spec, label, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
-                }
+            ModelDownloadType.LLM -> llmInstaller.download(LlmModelKind.valueOf(spec.variant)).collect {
+                update(it.kind.fileName, it.downloaded, it.total, it.done, it.error)
             }
-            ModelDownloadType.MANGA_OCR -> {
-                mangaOcrInstaller.downloadAll().collect { progress ->
-                    publishProgress(spec, label, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
-                }
-            }
-            ModelDownloadType.ORIENTATION -> {
-                orientationModelInstaller.downloadAll().collect { progress ->
-                    publishProgress(spec, label, index, count, progress.file, progress.downloaded, progress.total, progress.done, progress.error)
-                }
+            ModelDownloadType.PADDLE -> paddleInstaller.downloadAll(PaddleModelVersion.valueOf(spec.variant)).collect {
+                update(it.file, it.downloaded, it.total, it.done, it.error)
             }
         }
         modelReadinessChecker.refresh(listOf(spec))
-        check(modelReadinessChecker.checkArtifact(spec).installed) {
-            "Downloaded model did not pass the shared installation check: ${spec.encode()}"
+        check(modelReadinessChecker.checkArtifact(spec).installed) { "Downloaded model did not pass the shared installation check: ${spec.encode()}" }
+    }
+
+    private suspend fun report(snapshot: ModelTransferFrame, force: Boolean) {
+        progress.offer(snapshot, SystemClock.elapsedRealtime(), force) { frame ->
+            setProgress(transferData(frame))
+            if (frame.active) {
+                setForeground(createForegroundInfo(frame))
+            }
         }
     }
 
-    private fun LlmModelInstaller.Progress.fileName(): String = kind.fileName
+    private fun transferData(frame: ModelTransferFrame) = workDataOf(
+        KEY_STATUS to frame.status, KEY_SPECS to requiredSpecKeys, KEY_ACTIVE to frame.active,
+        KEY_FILE to frame.file, KEY_CURRENT_SPEC to frame.spec?.encode().orEmpty(),
+        KEY_TOTAL to frame.total, KEY_DOWNLOADED to frame.downloaded,
+        KEY_BATCH_INDEX to frame.index, KEY_BATCH_COUNT to frame.count,
+    )
 
-    private suspend fun publishProgress(
-        spec: ModelDownloadSpec,
-        label: String,
-        index: Int,
-        count: Int,
-        file: String,
-        downloaded: Long,
-        total: Long,
-        done: Boolean,
-        error: String?,
-    ) {
-        val status = when {
-            error != null -> applicationContext.getString(R.string.model_download_failed_format, error)
-            total > 0 -> applicationContext.getString(
-                R.string.model_download_progress_batch_format,
-                label,
-                downloadPercent(downloaded, total),
-                file,
-                index + 1,
-                count,
-            )
-            else -> applicationContext.getString(
-                R.string.model_download_progress_bytes_batch_format,
-                label,
-                downloaded / 1024 / 1024,
-                file,
-                index + 1,
-                count,
-            )
+    private fun terminalData(status: String, error: String = "") = androidx.work.Data.Builder()
+        .putAll(transferData(progress.current.copy(status = status, active = false)))
+        .putString(KEY_ERROR, error).putLong(KEY_FINISHED_AT, System.currentTimeMillis()).build()
+
+    private fun createForegroundInfo(frame: ModelTransferFrame): ForegroundInfo {
+        if (!channelRegistered) {
+            val notifications = applicationContext.getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(NOTIFICATION_CHANNEL_ID, applicationContext.getString(R.string.model_download_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(false); setShowBadge(false) }
+            notifications.createNotificationChannel(channel)
+            channelRegistered = true
         }
-        publish(
-            status,
-            file,
-            downloaded,
-            total,
-            force = done || error != null,
-            spec = spec,
-            batchIndex = index + 1,
-            batchCount = count,
-        )
-    }
-
-    private suspend fun publish(
-        status: String,
-        file: String,
-        downloaded: Long,
-        total: Long,
-        force: Boolean,
-        spec: ModelDownloadSpec? = null,
-        batchIndex: Int,
-        batchCount: Int,
-        active: Boolean = true,
-    ) {
-        if (spec != null) lastSpec = spec
-        if (file.isNotBlank()) lastFile = file
-        lastDownloaded = downloaded
-        lastTotal = total
-        lastBatchIndex = batchIndex
-        lastBatchCount = batchCount
-
-        val now = SystemClock.elapsedRealtime()
-        if (!force && now - lastProgressUpdateAt < PROGRESS_UPDATE_INTERVAL_MS) return
-        lastProgressUpdateAt = now
-
-        setProgress(
-            workDataOf(
-                KEY_STATUS to status,
-                KEY_SPECS to requiredSpecs.map { it.encode() }.toTypedArray(),
-                KEY_ACTIVE to active,
-                KEY_FILE to file,
-                KEY_DOWNLOADED to downloaded,
-                KEY_TOTAL to total,
-                KEY_CURRENT_SPEC to spec?.encode().orEmpty(),
-                KEY_BATCH_INDEX to batchIndex,
-                KEY_BATCH_COUNT to batchCount,
-            )
-        )
-        setForeground(createForegroundInfo(status, downloaded, total, active))
-    }
-
-    private fun createForegroundInfo(status: String, downloaded: Long, total: Long, active: Boolean): ForegroundInfo {
-        createNotificationChannel()
-        val notification = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
+        val bounded = frame.total > 0
+        val notice = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(applicationContext.getString(R.string.model_download_notification_title))
-            .setContentText(status)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setOnlyAlertOnce(true)
-            .setOngoing(active)
-            .setProgress(
-                if (total > 0) 100 else 0,
-                if (total > 0) downloadPercent(downloaded, total) else 0,
-                active && total <= 0,
-            )
-            .apply {
-                if (active) addAction(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    applicationContext.getString(R.string.model_download_cancel),
-                    ModelDownloadCancelActivity.pendingIntent(applicationContext, id),
-                )
-            }
+            .setContentText(frame.status).setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setOnlyAlertOnce(true).setOngoing(true).setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setProgress(if (bounded) 100 else 0, downloadPercent(frame.downloaded, frame.total), !bounded)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, applicationContext.getString(R.string.model_download_cancel),
+                ModelDownloadCancelActivity.pendingIntent(applicationContext, id))
             .build()
-        return ForegroundInfo(
-            notificationId(),
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
-    }
-
-    private fun terminalData(
-        specs: List<ModelDownloadSpec>,
-        status: String,
-        error: String = "",
-    ): androidx.work.Data =
-        androidx.work.Data.Builder()
-            .putStringArray(KEY_SPECS, specs.map { it.encode() }.toTypedArray())
-            .putString(KEY_STATUS, status)
-            .putString(KEY_ERROR, error)
-            .putString(KEY_FILE, lastFile)
-            .putLong(KEY_DOWNLOADED, lastDownloaded)
-            .putLong(KEY_TOTAL, lastTotal)
-            .putString(KEY_CURRENT_SPEC, lastSpec?.encode().orEmpty())
-            .putLong(KEY_FINISHED_AT, System.currentTimeMillis())
-            .build()
-
-    private fun notificationId(): Int =
-        NOTIFICATION_ID_BASE + ((id.hashCode() and Int.MAX_VALUE) % NOTIFICATION_ID_RANGE)
-
-    private fun createNotificationChannel() {
-        val manager = applicationContext.getSystemService(Service.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            NOTIFICATION_CHANNEL_ID,
-            applicationContext.getString(R.string.model_download_channel_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
+        return ForegroundInfo(NOTIFICATION_ID_BASE + ((id.hashCode() and Int.MAX_VALUE) % NOTIFICATION_ID_RANGE),
+            notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
     private fun displayName(spec: ModelDownloadSpec): String = when (spec.type) {
@@ -379,4 +213,31 @@ internal fun downloadPercent(downloaded: Long, total: Long): Int = when {
     total <= 0 || downloaded <= 0 -> 0
     downloaded >= total -> 100
     else -> (100.0 * downloaded / total).toInt().coerceAtMost(99)
+}
+
+internal data class ModelTransferFrame(
+    val spec: ModelDownloadSpec? = null, val index: Int = 0, val count: Int = 0, val file: String = "",
+    val downloaded: Long = 0L, val total: Long = -1L, val status: String = "", val active: Boolean = true,
+)
+
+/** Serialize the WorkManager row and its notification; a new file or restarted transfer is immediately visible. */
+internal class ModelTransferProgress {
+    private val changes = Mutex()
+    @Volatile var current = ModelTransferFrame()
+        private set
+    private var lastSentAt: Long? = null
+
+    suspend fun offer(frame: ModelTransferFrame, now: Long, force: Boolean, publish: suspend (ModelTransferFrame) -> Unit) {
+        changes.withLock {
+            val previous = current
+            if (!previous.active || frame.index < previous.index) return
+            current = frame
+            val sent = lastSentAt
+            val boundary = previous.index != frame.index || previous.file != frame.file || previous.active != frame.active ||
+                (previous.total <= 0) != (frame.total <= 0) || frame.downloaded < previous.downloaded
+            if (!force && !boundary && sent != null && now - sent < 750L) return
+            publish(frame)
+            lastSentAt = now
+        }
+    }
 }

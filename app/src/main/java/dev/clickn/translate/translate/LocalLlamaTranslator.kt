@@ -12,6 +12,8 @@ import dev.clickn.translate.llm.LlamaPromptMetrics
 import dev.clickn.translate.llm.LlmModelKind
 import dev.clickn.translate.util.InferenceTiming
 import dev.clickn.translate.util.RuntimePerformanceDiagnostics
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
@@ -29,7 +31,7 @@ abstract class LocalLlamaTranslator(
     protected abstract val systemPrompt: String?
     protected abstract fun buildUserPrompt(source: String, settings: Settings): String
 
-/** Fit history with the model's tokenizer, keeping the most recent complete turns. */
+    /** Fit history with the model's tokenizer, keeping the most recent complete turns. */
     protected suspend fun trimContinuousHistoryForPrompts(promptSources: List<String>, settings: Settings): Settings {
         val context = settings.runtimeTranslationPromptContext
         val history = context.previousFrame
@@ -156,15 +158,19 @@ abstract class LocalLlamaTranslator(
         settings: Settings,
         onUpdate: (BatchTranslationUpdate) -> Unit,
     ): List<String?> {
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
         val delivery = LocalBatchDelivery(sources.size, onUpdate)
+        val keys by lazy(LazyThreadSafetyMode.NONE) { requestCacheKeys(settings) }
         val waiting = LinkedHashMap<String, BatchPending>()
         for ((index, source) in sources.withIndex()) {
+            caller.ensureActive()
             if (source.isBlank()) {
                 delivery.finish(index, null, 0)
                 continue
             }
             val prompt = runtimePrompt(buildUserPrompt(source, settings), settings)
-            val key = cacheKey(source, settings, prompt)
+            val key = keys.initial(source, prompt)
             val existing = waiting[key]
             if (existing != null) {
                 existing.resultIndexes.add(index)
@@ -178,10 +184,16 @@ abstract class LocalLlamaTranslator(
         val queued = SystemClock.elapsedRealtime()
         holder.withEngineSession(modelKind, systemPrompt) { engine ->
             val ready = SystemClock.elapsedRealtime()
-            val pending = waiting.values.filter { item ->
-                val value = cachedItem(item, settings)
-                if (value != null) delivery.finish(item.resultIndexes, value, 0)
-                value == null
+            val loaded = holder.loadedModelFingerprint(modelKind)
+            val pending = waiting.values.mapNotNull { original ->
+                caller.ensureActive()
+                val key = keys.inSession(original.source, original.individualPrompt, original.cacheKey, loaded)
+                val item = if (key == original.cacheKey) original else original.copy(cacheKey = key)
+                val hit = cachedItem(item, settings)
+                if (hit == null) item else {
+                    delivery.finish(item.resultIndexes, hit, 0)
+                    null
+                }
             }
             if (pending.isEmpty()) return@withEngineSession
             val plans = planBatch(pending, settings)
@@ -278,18 +290,20 @@ abstract class LocalLlamaTranslator(
         }
     }
 
-override suspend fun translate(source: String, settings: Settings): String? = selection(source, settings, null)
+    override suspend fun translate(source: String, settings: Settings): String? = selection(source, settings, null)
 
     override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
         selection(source, settings) { emit(it) }
     }
 
     private suspend fun selection(source: String, settings: Settings, publish: (suspend (String) -> Unit)?): String? {
+        currentCoroutineContext().ensureActive()
         if (source.isBlank()) return null
         val prompt = runtimePrompt(buildUserPrompt(source, settings), settings)
-        val key = cacheKey(source, settings, prompt)
-        fun lookup() = cache.get(key, settings)?.let { validatedCachedOutput(source, prompt, it, key, settings) }
-        val early = lookup()
+        val keys = requestCacheKeys(settings)
+        val initial = keys.initial(source, prompt)
+        fun lookup(key: String) = cache.get(key, settings)?.let { validatedCachedOutput(source, prompt, it, key, settings) }
+        val early = lookup(initial)
         if (early != null) {
             publish?.invoke(early)
             return early
@@ -297,7 +311,8 @@ override suspend fun translate(source: String, settings: Settings): String? = se
         val queued = SystemClock.elapsedRealtime()
         return holder.withEngineSession(modelKind, systemPrompt) { engine ->
             val ready = SystemClock.elapsedRealtime()
-            val available = lookup()
+            val key = keys.inSession(source, prompt, initial, holder.loadedModelFingerprint(modelKind))
+            val available = lookup(key)
             if (available != null) {
                 publish?.invoke(available)
                 return@withEngineSession available
@@ -388,7 +403,7 @@ override suspend fun translate(source: String, settings: Settings): String? = se
         return GenerationResult(assembled.toString().trim().takeIf(String::isNotEmpty), pieces, pieces >= predictLength)
     }
 
-private data class OutputReview(val normalized: String?, val rejection: GeneratedOutputValidation.Invalid?) {
+    private data class OutputReview(val normalized: String?, val rejection: GeneratedOutputValidation.Invalid?) {
         fun accepted() = ResolvedGeneratedOutput(normalized, cacheable = normalized != null && rejection == null)
     }
 
@@ -397,7 +412,9 @@ private data class OutputReview(val normalized: String?, val rejection: Generate
     ): OutputReview {
         if (output == null) return OutputReview(null, GeneratedOutputValidation.Rejected("EMPTY"))
         val text = normalizeGeneratedOutputIfNeeded(source, output, prompt, settings)
-        val verdict = outputValidation(source, text, prompt, settings)
+        val limit = nativeTruncationMarker(source, output)
+        val verdict = if (limit == null) outputValidation(source, text, prompt, settings)
+            else GeneratedOutputValidation.Rejected(limit)
         if (verdict is GeneratedOutputValidation.Invalid) {
             logOutputPolicyRejection(phase, source, text, verdict)
             return OutputReview(text, verdict)
@@ -498,18 +515,15 @@ private data class OutputReview(val normalized: String?, val rejection: Generate
         )
     }
 
-    private fun cacheKey(source: String, settings: Settings, userPrompt: String): String =
-        LocalLlamaTranslationCacheKey.build(
-            installedModelFingerprint = holder.installedModelFingerprint(modelKind),
-            cache = cache,
-            source = source,
-            modelKind = modelKind,
-            sourceLang = settings.sourceLang,
-            targetLang = settings.targetLang,
-            maxNewTokens = settings.localLlmMaxNewTokens,
-            systemPrompt = systemPrompt,
-            userPrompt = userPrompt,
-        )
+    private fun requestCacheKeys(settings: Settings) =
+        LocalModelCacheKeys(holder.installedModelFingerprint(modelKind)) { source, prompt, fingerprint ->
+            LocalLlamaTranslationCacheKey.build(
+                cache = cache, source = source, modelKind = modelKind,
+                sourceLang = settings.sourceLang, targetLang = settings.targetLang,
+                maxNewTokens = settings.localLlmMaxNewTokens, systemPrompt = systemPrompt,
+                userPrompt = prompt, installedModelFingerprint = fingerprint,
+            )
+        }
 
     protected open fun runtimePrompt(basePrompt: String, settings: Settings): String =
         if (settings.runtimeTranslationContext.isBlank()) {
@@ -551,6 +565,38 @@ private data class OutputReview(val normalized: String?, val rejection: Generate
         private const val PREWARM_PREDICT_LENGTH = 1
         private const val CONTINUOUS_CONTEXT_HEADROOM_TOKENS = 64
     }
+}
+
+/** Native limit markers are control data. The source can also legitimately quote a marker. */
+internal fun nativeTruncationMarker(source: String, output: String): String? {
+    if ("<|clicktranslate_" !in output) return null
+    fun hasExtra(marker: String): Boolean {
+        var sourceStart = 0
+        var resultStart = 0
+        while (true) {
+            val found = output.indexOf(marker, resultStart)
+            if (found < 0) return false
+            val original = source.indexOf(marker, sourceStart)
+            if (original < 0) return true
+            resultStart = found + marker.length
+            sourceStart = original + marker.length
+        }
+    }
+    return when {
+        hasExtra(LlamaMultiSequence.TOKEN_LIMIT_SENTINEL) -> "NATIVE_TOKEN_LIMIT"
+        hasExtra(LlamaMultiSequence.LINE_LIMIT_SENTINEL) -> "NATIVE_LINE_LIMIT"
+        else -> null
+    }
+}
+
+internal class LocalModelCacheKeys(
+    private val observed: String?,
+    private val build: (source: String, prompt: String, fingerprint: String?) -> String,
+) {
+    fun initial(source: String, prompt: String): String = build(source, prompt, observed)
+
+    fun inSession(source: String, prompt: String, initial: String, loaded: String): String =
+        if (loaded == observed) initial else build(source, prompt, loaded)
 }
 
 /** Each OCR position, including repeated text or an empty result, completes exactly once. */

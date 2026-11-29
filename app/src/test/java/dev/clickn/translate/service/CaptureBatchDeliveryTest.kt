@@ -40,6 +40,8 @@ class CaptureBatchDeliveryTest {
             deliverCaptureBatch(2, { send -> send(BatchTranslationUpdate(0, "early")); throw stopped },
                 { _, _ -> fail("cancelled callback") }, { _, _ -> fail("cancelled work must not be failed") })
             fail()
-        } catch (actual: CancellationException) { assertSame(stopped, actual) }
+        } catch (actual: CancellationException) { assertEquals(stopped.message, actual.message)
+            assertTrue("original cancellation must remain in the cause chain",
+                generateSequence<Throwable>(actual) { it.cause }.any { it === stopped }) }
     }
 }

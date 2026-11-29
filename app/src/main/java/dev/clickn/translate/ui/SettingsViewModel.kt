@@ -242,13 +242,15 @@ class SettingsViewModel @Inject constructor(
     suspend fun loadSystemTtsVoices(preferredLanguageTag: String): List<SystemTtsVoiceOption> =
         systemTtsEngine.availableVoices(preferredLanguageTag)
 
+    private val audioPreview = SettingsAudioPreview()
+
     suspend fun testTts(text: String, settings: Settings) {
         require(text.isNotBlank()) { "TTS test text is blank" }
-        ttsEngine.stop()
-        ttsEngine.speak(text, settingsForTtsTest(text, settings))
+        currentCoroutineContext().ensureActive()
+        ttsEngine.speak(text, settingsForTtsTest(text, settings), audioPreview.speechId)
     }
 
-    fun stopTts() = ttsEngine.stop()
+    fun stopTts() = audioPreview.stop(ttsEngine)
 
     internal suspend fun loadMiniMaxManagedVoices(
         baseUrl: String,
@@ -264,11 +266,12 @@ class SettingsViewModel @Inject constructor(
     ): MiniMaxVoiceCreationResult = miniMaxVoiceManager.designVoice(request)
 
     internal suspend fun playMiniMaxTrialAudio(audioHex: String, gainDb: Int) {
-        val payload = decodeMiniMaxTrialAudio(audioHex)
+        val payload = withContext(Dispatchers.Default) { decodeMiniMaxTrialAudio(audioHex) }
+        currentCoroutineContext().ensureActive()
         ttsEngine.stop()
         httpTtsEngine.playAudio(
             payload = payload,
-            playbackId = "minimax-voice-design-trial",
+            playbackId = audioPreview.trialId,
             gainDb = gainDb,
         )
     }
@@ -888,6 +891,19 @@ internal fun describeModel(
         else -> installed(readiness.totalBytes / unit)
     }
     return SettingsViewModel.DownloadableModelUiState(label, readiness.ready)
+}
+
+internal class SettingsAudioPreview(session: String = java.util.UUID.randomUUID().toString()) {
+    val speechId = "settings-speech/$session"
+    val trialId = "settings-trial/$session"
+
+    fun stop(engine: TtsEngine) {
+        // RoutingTtsEngine uses this same monitor when replacing a playing utterance.
+        synchronized(engine) {
+            val active = engine.playbackState.value.playbackId
+            if (active == speechId || active == trialId) engine.stop()
+        }
+    }
 }
 
 internal suspend fun testEditorConnection(form: Settings, test: suspend (Settings) -> TestResult): TestResult =

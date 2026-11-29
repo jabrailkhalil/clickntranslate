@@ -231,7 +231,7 @@ class OnboardingCloudProviderTest {
             "onDraftChange(draft.copy(cloudBaseUrl = it))", "cloudProviderLabel(provider)").forEach {
             assertTrue(it, page.contains(it))
         }
-        assertTrue(page.indexOf("onboarding_cloud_region)") < page.indexOf("onboarding_cloud_url)"))
+        assertTrue(page.indexOf("onboarding_cloud_region)") < page.indexOf("CloudField(R.string.onboarding_cloud_url"))
         assertTrue(source.contains("cloudProviderLabel(draft.cloudProvider)"))
     }
 

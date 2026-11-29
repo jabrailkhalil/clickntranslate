@@ -429,67 +429,8 @@ private fun GalleryPresetSwitcher(
     snackbarHostState: SnackbarHostState,
     enabled: Boolean = true,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val unsavedPresetName = stringResource(R.string.settings_translation_preset_unsaved_name)
-    val plans = remember(settings, unsavedPresetName) {
-        settings?.let { presetCarouselPlans(it, unsavedPresetName) }
-    }
-    val presets = plans?.presets.orEmpty()
-    val active = plans?.currentPresetId.orEmpty()
-    var unavailable by remember { mutableStateOf<Map<String, List<TranslationPresetModelIssue>>?>(null) }
-    val unavailableHint = stringResource(R.string.main_preset_models_not_ready_message)
-    var switchTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    var naming by rememberSaveable { mutableStateOf(false) }
-    var saveName by rememberSaveable { mutableStateOf("") }
-    val target = presets.find { it.id == switchTarget }
-    LaunchedEffect(presets) { unavailable = viewModel.presetModelIssues(presets) }
-    fun cancelSwitch() { switchTarget = null; naming = false; saveName = "" }
-    fun apply(target: TranslationPreset, before: TranslationPreset? = null) {
-        cancelSwitch()
-        scope.launchPresetEdit(context) {
-            val changed = if (before == null) viewModel.applyTranslationPreset(target.id)
-                else viewModel.saveTranslationPresetAndApply(presetToSave = before, targetId = target.id)
-            if (!changed) {
-                unavailable = viewModel.presetModelIssues(presets)
-                snackbarHostState.showSnackbar(unavailableHint)
-            }
-        }
-    }
-    if (target != null && enabled) {
-        if (naming) {
-            val draft = presets.find { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
-            val names = presets.filter { it.id != TranslationPresetCatalog.UNSAVED_DRAFT_ID }.map { translationPresetDisplayName(it) }
-            val duplicate = translationPresetNameExists(saveName, names)
-            CatalystAlertDialog(onDismissRequest = ::cancelSwitch,
-                title = { Text(stringResource(R.string.settings_translation_preset_save_dialog_title)) },
-                text = { OutlinedTextField(value = saveName, onValueChange = { saveName = it },
-                    label = { Text(stringResource(R.string.settings_translation_preset_name)) },
-                    placeholder = { Text(stringResource(R.string.settings_translation_preset_name_placeholder)) },
-                    isError = duplicate, supportingText = if (duplicate) { { Text(stringResource(R.string.settings_translation_preset_name_duplicate)) } } else null,
-                    singleLine = true, modifier = Modifier.fillMaxWidth()) },
-                confirmButton = {
-                    TextButton(enabled = draft != null && !duplicate && normalizedTranslationPresetName(saveName) != null,
-                        onClick = { draft?.let { namedTranslationPresetOrNull(it, saveName, newCustomPresetId()) }?.let { apply(target, it) } }) {
-                        Text(stringResource(R.string.main_preset_save_then_apply))
-                    }
-                }, dismissButton = { TextButton(onClick = ::cancelSwitch) { Text(stringResource(R.string.main_preset_switch_cancel)) } })
-        } else {
-            CatalystAlertDialog(onDismissRequest = ::cancelSwitch, title = { Text(stringResource(R.string.main_preset_unsaved_switch_title)) },
-                text = { Text(stringResource(R.string.main_preset_unsaved_switch_message, translationPresetDisplayName(target))) },
-                confirmButton = { TextButton(onClick = { naming = true; saveName = "" }) { Text(stringResource(R.string.main_preset_save_then_apply)) } },
-                dismissButton = { Row {
-                    TextButton(onClick = { apply(target) }) { Text(stringResource(R.string.main_preset_discard_then_apply)) }
-                    TextButton(onClick = ::cancelSwitch) { Text(stringResource(R.string.main_preset_switch_cancel)) }
-                } })
-        }
-    }
-    PresetCarousel(presets, activePresetId = active, modelIssuesByPreset = unavailable, onPresetSelected = { chosen ->
-        if (enabled) {
-            if (shouldConfirmUnsavedPresetSwitch(active, chosen.id)) { naming = false; switchTarget = chosen.id }
-            else apply(chosen)
-        }
-    }, onPresetBlocked = { if (enabled) scope.launch { snackbarHostState.showSnackbar(unavailableHint) } })
+    val picker = rememberHomePresetPicker(settings, viewModel, snackbarHostState, enabled)
+    PresetCarousel(picker.entries, picker.active, picker.issues, picker.select, picker.blocked)
 }
 
 internal fun galleryThumbnailColumnCount(

@@ -445,14 +445,14 @@ class PhysicalProjectionConsentIntegrationTest {
 private class CaptureMetrics : Timber.Tree() {
     private val latest = ConcurrentHashMap<String, String>()
     private val patterns = mapOf(
-        "frame" to Regex("""mediaProjection frame image=(\d+x\d+)"""),
+        "frame" to Regex("""screenshot size=(\d+x\d+)"""),
         "capture" to Regex("""screenshot completed type=(\w+) elapsedMs=(\d+) success=(true|false)"""),
         "screen" to Regex("""settings screen=(\d+x\d+) region=(full|\([-\d,]+\))"""),
         "work" to Regex("""workBitmap=(\d+x\d+) region=(full|\([-\d,]+\))"""),
-        "fullStats" to Regex("""screenshot full=(\d+x\d+) stats=samples=(\d+) transparent=([\d.]+) dark=([\d.]+) luma=([\d.]+) range=(\d+\.\.\d+) blankLike=(true|false)"""),
-        "cropStats" to Regex("""workBitmap stats=samples=(\d+) transparent=([\d.]+) dark=([\d.]+) luma=([\d.]+) range=(\d+\.\.\d+) blankLike=(true|false)"""),
-        "firstOcr" to Regex("""firstBlocks engine=(\w+) count=(\d+)"""),
-        "finalOcr" to Regex("""rawBlocks final count=(\d+)"""),
+        "fullStats" to Regex("""screenshot size=\d+x\d+ samples=(\d+) transparent=([\d.]+) dark=([\d.]+) luma=([\d.]+) range=(\d+\.\.\d+) blankLike=(true|false)"""),
+        "cropStats" to Regex("""workBitmap size=\d+x\d+ samples=(\d+) transparent=([\d.]+) dark=([\d.]+) luma=([\d.]+) range=(\d+\.\.\d+) blankLike=(true|false)"""),
+        "ocrEngine" to Regex("""OCR engine=(\w+) rotation="""),
+        "finalOcr" to Regex("""OCR display coordinates count=(\d+)"""),
     )
     override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
         if (tag != "VerticalDiag") return
@@ -461,7 +461,7 @@ private class CaptureMetrics : Timber.Tree() {
         }
         if (message.contains("stop: no OCR blocks")) latest["emptyOcr"] = "true"
         if (message.contains("COORDINATE_SPACE_WARNING")) latest["geometryWarning"] = "true"
-        if (message.contains("rawBlocks final #") && message.contains(" text=\"")) {
+        if (message.contains("OCR display coordinates #") && message.contains(" text=\"")) {
             latest["lastOcrKind"] = kind(message.substringAfter(" text=\"").substringBeforeLast('"'))
         }
     }

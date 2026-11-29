@@ -12,8 +12,8 @@ class MainPermissionGuideUiTest {
     @Test
     fun readyShizukuShowsFullControlsWithoutClaimingTheOverlayPermissionIsGranted() {
         val home = moduleFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
-        val captureSection = home.substringAfter("capturePage = { pageModifier ->")
-            .substringBefore("galleryPage = { pageModifier ->")
+        val captureSection = home.substringAfter("internal fun HomeCaptureActions(")
+            .substringBefore("private fun HomeGalleryActions(")
         listOf(
             "showCaptureStartControls(canDrawOverlay, serviceRunning, shizukuAvail)" to true,
             "canDrawOverlay = Settings.canDrawOverlays(context)" to true,

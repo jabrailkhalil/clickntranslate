@@ -24,12 +24,14 @@ class SettingsColorPickerDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun renderedHueFollowsTheNativeSliderInBothDirectionsAndPlaneEdgesStayReachable() {
+        var ringRadius = 0f
         var direction by mutableStateOf(LayoutDirection.Ltr)
         var selected by mutableStateOf(VisualColorPickerState(180f, 0.5f, 0.5f, 0.42f))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
                     CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                        ringRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 11.dp.toPx() }
                         MaterialTheme {
                             Column(Modifier.width(240.dp)) {
                                 VisualHueSlider(selected.hue, "Hue") { selected = selected.copy(hue = it) }
@@ -58,12 +60,19 @@ class SettingsColorPickerDeviceTest {
                         if (layout == LayoutDirection.Ltr) selected.hue < 135f else selected.hue > 225f)
                 }
                 val plane = compose.onNodeWithContentDescription("Color plane")
-                plane.performTouchInput { click(topLeft + androidx.compose.ui.geometry.Offset(1f, 1f)) }
+                plane.performTouchInput { click(topLeft + androidx.compose.ui.geometry.Offset(ringRadius / 2f, ringRadius / 2f)) }
                 compose.runOnIdle {
                     assertEquals(0f, selected.saturation, 0f)
                     assertEquals(1f, selected.value, 0f)
                 }
-                plane.performTouchInput { click(bottomRight - androidx.compose.ui.geometry.Offset(1f, 1f)) }
+                val picked = plane.captureToImage().asAndroidBitmap()
+                for ((x, y) in listOf(0.10f to 1f, 1.90f to 1f, 1f to 0.10f, 1f to 1.90f)) {
+                    val color = picked.getPixel(Math.round(x * ringRadius), Math.round(y * ringRadius))
+                    assertTrue("$layout cropped indicator at $x,$y: ${Integer.toHexString(color)}",
+                        maxOf(android.graphics.Color.red(color), android.graphics.Color.green(color),
+                            android.graphics.Color.blue(color)) < 65)
+                }
+                plane.performTouchInput { click(bottomRight - androidx.compose.ui.geometry.Offset(ringRadius / 2f, ringRadius / 2f)) }
                 compose.runOnIdle {
                     assertEquals(1f, selected.saturation, 0f)
                     assertEquals(0f, selected.value, 0f)

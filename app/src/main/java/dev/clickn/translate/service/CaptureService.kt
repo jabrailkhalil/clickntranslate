@@ -342,6 +342,7 @@ class CaptureService : Service() {
     private var wordSelect: WordSelectOverlay? = null
     private var wordSelectorStart: Job? = null
     private var translationCard: TranslationCardOverlay? = null
+    private val shownWordCard = CaptureCardOwner()
     private var translationBlockCopyOverlay: TranslationBlockCopyOverlay? = null
     private var translationCorrectionOverlay: TranslationCorrectionOverlay? = null
     private var translationCardWordLookupJob: Job? = null
@@ -1068,10 +1069,14 @@ class CaptureService : Service() {
                 loadingBatchId = diagId,
             )
         }
+        fun requireVisibleCard() {
+            ensureCurrentTranslationBatch(diagId)
+            if (!shownWordCard.accepts(diagId)) throw CancellationException("Word card closed or replaced")
+        }
         suspend fun dismissActiveCard() {
             val card = activeCard ?: return
-            withContext(Dispatchers.Main) {
-                if (card.isShown()) card.dismiss()
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                if (shownWordCard.accepts(diagId)) card.dismiss()
             }
             activeCard = null
         }
@@ -1141,15 +1146,7 @@ class CaptureService : Service() {
             )
             val card = withContext(Dispatchers.Main) {
                 ensureCurrentTranslationBatch(diagId)
-                (translationCard ?: TranslationCardOverlay(
-                    context = this@CaptureService,
-                    onDismissed = {
-                        ttsEngine.stop()
-                        if (!dev.clickn.translate.data.CompanionPrefs.keepVisible(this@CaptureService)) floatingButton?.hide()
-                    },
-                ).also {
-                    translationCard = it
-                }).also { shownCard ->
+                captureWordCard().also { shownCard ->
                     shownCard.show(
                         sourceText = "",
                         translation = null,
@@ -1171,6 +1168,7 @@ class CaptureService : Service() {
                             }
                         } else null,
                     )
+                    shownWordCard.show(diagId)
                 }
             }
             activeCard = card
@@ -1194,7 +1192,7 @@ class CaptureService : Service() {
                     "rect=${rect.toDiagString()} stats=${croppedStats.toDiagString()}"
             )
             logBlankLikeFrame(diagId, "wordSelect workBitmap", croppedStats)
-            val ocrStartedAt = System.currentTimeMillis()
+            val ocrStartedAt = SystemClock.elapsedRealtime()
             logWordSelectPerf("ocr_started", "engine=${settings.ocrEngine.name}")
             val ocrBlocks = try {
                 ocrEngine.recognize(cropped, settings.ocrEngine,
@@ -1255,9 +1253,7 @@ class CaptureService : Service() {
                 return
             }
             withContext(Dispatchers.Main) {
-                // Only Auto+automatic source has independently identified tags. Other engines can return
-                // configured-language placeholders; let the shared identifier inspect those texts on demand.
-                ensureCurrentTranslationBatch(diagId)
+                requireVisibleCard()
                 sourceLanguageEvidence = if (settings.ocrEngine == OcrEngineKind.ML_KIT_AUTO &&
                     settings.sourceLang == "auto") orderedOcrBlocks.map {
                     dev.clickn.translate.tts.TtsLanguageEvidence(it.text, it.recognizedLanguage)
@@ -1287,15 +1283,15 @@ class CaptureService : Service() {
                 "term=${dictionaryTerm?.toDiagText() ?: "none"}"
             )
             // 单词先请求结构化词典；没有有效词典结果时，才回退到主翻译流式输出。
-            val translateStartedAt = System.currentTimeMillis()
-            val translateStartedElapsed = SystemClock.elapsedRealtime()
+            val translateStartedAt = SystemClock.elapsedRealtime()
+            val translateStartedElapsed = translateStartedAt
             val outcome = WordSelectTranslationCoordinator(translator).execute(
                 source = text,
                 settings = translationRequestSettings,
                 dictionaryTerm = dictionaryTerm,
                 onPartialTranslation = { partial ->
                     withContext(Dispatchers.Main) {
-                        ensureCurrentTranslationBatch(diagId)
+                        requireVisibleCard()
                         card.updateTranslation(partial)
                     }
                 },
@@ -1309,7 +1305,7 @@ class CaptureService : Service() {
                             "examples=${result.examples.size}"
                     )
                     withContext(Dispatchers.Main) {
-                        ensureCurrentTranslationBatch(diagId)
+                        requireVisibleCard()
                         card.updateWordResult(result)
                     }
                 },
@@ -1357,7 +1353,7 @@ class CaptureService : Service() {
                     label = "wordSelect",
                 ).text
             withContext(Dispatchers.Main) {
-                ensureCurrentTranslationBatch(diagId)
+                requireVisibleCard()
                 card.updateWordResult(outcome.wordResult)
                 card.updateTranslation(displayedTranslation, final = true)
             }
@@ -1615,140 +1611,72 @@ class CaptureService : Service() {
     }
 
     private fun showTranslationBlockCopyPanel(source: String, translation: String) {
-        val uiRevision = MainCaptureUiVisibility.snapshot().revision
-        scope.launch {
+        val revision = MainCaptureUiVisibility.snapshot().revision
+        mainScope.launch {
             val settings = settingsRepository.get()
-            val diagId = captureSequence.incrementAndGet()
-            mainScope.launch {
-                if (!MainCaptureUiVisibility.allowsPresentation(uiRevision)) return@launch
-                translationCard?.dismiss()
-                val copyOverlay = translationBlockCopyOverlay
-                    ?: TranslationBlockCopyOverlay(
-                        context = this@CaptureService,
-                        onDismissed = {
-                        ttsEngine.stop()
-                        if (!dev.clickn.translate.data.CompanionPrefs.keepVisible(this@CaptureService)) floatingButton?.hide()
-                    },
-                    ).also {
-                        translationBlockCopyOverlay = it
-                    }
-                copyOverlay.show(
-                    sourceText = source,
-                    translation = translation,
-                    settings = settings,
-                    onSpeakSourceSelection = wordSelectTtsAction(
-                        settings = settings,
-                        diagId = diagId,
-                        role = "block_source_selection",
-                        playbackId = "translation-block:$diagId:source",
-                        sourceEvidence = { emptyList() },
-                    ),
-                    onSpeakTranslationSelection = wordSelectTtsAction(
-                        settings = settings,
-                        diagId = diagId,
-                        role = "block_translation_selection",
-                        playbackId = "translation-block:$diagId:translation",
-                    ),
-                    onCorrectTranslation = {
-                        showTranslationCorrection(
-                            TranslationCorrectionRequest(source, translation)
-                        )
-                    },
-                )
-            }
+            if (!canShowCapturePanel(revision)) return@launch
+            translationCard?.dismiss()
+            val panel = translationBlockCopyOverlay ?: TranslationBlockCopyOverlay(this@CaptureService, onDismissed = {
+                ttsEngine.stop()
+                if (!dev.clickn.translate.data.CompanionPrefs.keepVisible(this@CaptureService)) floatingButton?.hide()
+            }).also { translationBlockCopyOverlay = it }
+            val id = captureSequence.incrementAndGet()
+            panel.show(sourceText = source, translation = translation, settings = settings,
+                onSpeakSourceSelection = wordSelectTtsAction(settings, id, "block_source_selection",
+                    "translation-block:$id:source", sourceEvidence = { emptyList() }),
+                onSpeakTranslationSelection = wordSelectTtsAction(settings, id, "block_translation_selection",
+                    "translation-block:$id:translation"),
+                onCorrectTranslation = { showTranslationCorrection(TranslationCorrectionRequest(source, translation)) })
         }
     }
 
     private fun showTranslationCorrection(request: TranslationCorrectionRequest) {
-        val uiRevision = MainCaptureUiVisibility.snapshot().revision
-        scope.launch {
+        val revision = MainCaptureUiVisibility.snapshot().revision
+        mainScope.launch {
             val settings = settingsRepository.get()
-            val memoryScope = translationMemoryService.currentScope(settings)
-            withContext(Dispatchers.Main) {
-                if (!MainCaptureUiVisibility.allowsPresentation(uiRevision)) return@withContext
-                translationBlockCopyOverlay?.dismiss()
-                val editor = translationCorrectionOverlay
-                    ?: TranslationCorrectionOverlay(this@CaptureService).also {
-                        translationCorrectionOverlay = it
-                    }
-                editor.show(
-                    request = request,
-                    scope = memoryScope,
-                    onSave = { draft ->
-                        overlay?.applyTranslationCorrection(draft)
-                        translationCard?.applyTranslationCorrection(draft)
-                        persistTranslationCorrection(
-                            draft = draft,
-                            settings = settings,
-                            memoryScope = memoryScope,
-                        )
-                    },
-                )
+            val memory = withContext(Dispatchers.Default) { translationMemoryService.currentScope(settings) }
+            if (!canShowCapturePanel(revision)) return@launch
+            translationBlockCopyOverlay?.dismiss()
+            val editor = translationCorrectionOverlay ?: TranslationCorrectionOverlay(this@CaptureService).also { translationCorrectionOverlay = it }
+            editor.show(request, memory) { draft ->
+                overlay?.applyTranslationCorrection(draft)
+                translationCard?.applyTranslationCorrection(draft)
+                persistTranslationCorrection(draft, settings, memory)
             }
         }
     }
 
     private fun persistTranslationCorrection(
-        draft: TranslationCorrectionDraft,
-        settings: Settings,
-        memoryScope: dev.clickn.translate.translate.TranslationMemoryScope,
+        draft: TranslationCorrectionDraft, settings: Settings, memoryScope: dev.clickn.translate.translate.TranslationMemoryScope,
     ) {
         scope.launch {
-            val result = runCatching {
-                var memorySaved = false
-                var glossarySaved = false
-                if (draft.rememberTranslation) {
-                    translationMemoryService.remember(
-                        observedSource = draft.observedSource,
-                        correctedSource = draft.correctedSource,
-                        correctedTranslation = draft.correctedTranslation,
-                        settings = settings,
-                        scope = memoryScope,
-                    )
-                    memorySaved = true
-                }
-                draft.glossary?.let { glossary ->
-                    translationGlossaryRepository.upsert(
-                        GlossaryTermEntity(
-                            scopePackage = memoryScope.packageName,
-                            appLabel = memoryScope.appLabel,
-                            sourceLang = settings.sourceLang,
-                            targetLang = settings.targetLang,
-                            sourceTerm = glossary.sourceTerm,
-                            targetTerm = glossary.targetTerm,
-                            category = GlossaryTermCategory.TERM,
-                        )
-                    )
-                    glossarySaved = true
-                }
-                val scopeLabel = if (memoryScope.packageName.isBlank()) {
-                    getString(R.string.glossary_scope_global)
-                } else memoryScope.appLabel
-                when {
-                    memorySaved && glossarySaved -> getString(
-                        R.string.translation_correction_saved_memory_and_glossary,
-                        scopeLabel,
-                    )
-                    glossarySaved -> getString(
-                        R.string.translation_correction_saved_glossary,
-                    )
-                    memorySaved -> getString(
-                        R.string.translation_correction_saved_memory,
-                        scopeLabel,
-                    )
-                    else -> getString(R.string.translation_correction_saved_current)
-                }
+            val saved = writeCaptureCorrection(
+                memory = if (draft.rememberTranslation) suspend {
+                    translationMemoryService.remember(observedSource = draft.observedSource, correctedSource = draft.correctedSource,
+                        correctedTranslation = draft.correctedTranslation, settings = settings, scope = memoryScope)
+                    Unit
+                } else null,
+                glossary = draft.glossary?.let { term -> suspend {
+                    translationGlossaryRepository.upsert(GlossaryTermEntity(scopePackage = memoryScope.packageName,
+                        appLabel = memoryScope.appLabel, sourceLang = settings.sourceLang, targetLang = settings.targetLang,
+                        sourceTerm = term.sourceTerm, targetTerm = term.targetTerm, category = GlossaryTermCategory.TERM))
+                    Unit
+                } },
+            )
+            val scopeLabel = if (memoryScope.packageName.isBlank()) getString(R.string.glossary_scope_global) else memoryScope.appLabel
+            val confirmation = when {
+                saved.memory && saved.glossary -> getString(R.string.translation_correction_saved_memory_and_glossary, scopeLabel)
+                saved.memory -> getString(R.string.translation_correction_saved_memory, scopeLabel)
+                saved.glossary -> getString(R.string.translation_correction_saved_glossary)
+                saved.errors.isEmpty() -> getString(R.string.translation_correction_saved_current)
+                else -> null
             }
-            withContext(Dispatchers.Main) {
-                val message = result.getOrElse { error ->
-                    Timber.w(error, "Failed to persist translation correction")
-                    getString(
-                        R.string.translation_correction_save_failed,
-                        error.message ?: error.javaClass.simpleName,
-                    )
-                }
-                Toast.makeText(this@CaptureService, message, Toast.LENGTH_SHORT).show()
+            val problems = saved.errors.map { error ->
+                Timber.w(error, "Could not save a requested translation correction")
+                getString(R.string.translation_correction_save_failed, error.message ?: error.javaClass.simpleName)
             }
+            val message = (listOfNotNull(confirmation) + problems).distinct().joinToString("\n")
+            withContext(Dispatchers.Main.immediate) { Toast.makeText(this@CaptureService, message, Toast.LENGTH_SHORT).show() }
         }
     }
 
@@ -2302,105 +2230,62 @@ class CaptureService : Service() {
     }
 
     private data class PreparedFloatingWindowCapture(
-        val hidden: Boolean = false,
-        val boundsForMask: OverlayCaptureRect? = null,
+        val hidden: Boolean = false, val boundsForMask: OverlayCaptureRect? = null, val owner: OverlayManager? = null,
     )
 
     private suspend fun prepareFloatingWindowForCapture(
-        settings: Settings,
-        captureRegion: CaptureRegion?,
-        diagId: Long?,
-    ): PreparedFloatingWindowCapture {
-        val windowState = withContext(Dispatchers.Main) {
+        settings: Settings, captureRegion: CaptureRegion?, diagId: Long?,
+    ): PreparedFloatingWindowCapture = captureVisibilityLease(restore = ::restoreFloatingWindowAfterCapture) { acquired ->
+        withContext(Dispatchers.Main.immediate) {
             val manager = overlay
-            val shown = manager?.isFloatingWindowShown() == true
-            shown to manager?.currentFloatingWindowBounds()
-        }
-        val bounds = windowState.second?.let { rect ->
-            OverlayCaptureRect(rect.left, rect.top, rect.right, rect.bottom)
-        }
-        val action = floatingWindowCaptureAction(
-            renderMode = settings.renderMode,
-            isFloatingWindowShown = windowState.first,
-            autoHideWhenObstructing = settings.floatingWindowAutoHideWhenObstructing,
-            windowBounds = bounds,
-            captureRegion = captureRegion,
-        )
-        diagId?.let {
-            logVerticalDiag(
-                it,
-                "floating window capture action=${action.name} " +
-                    "autoHide=${settings.floatingWindowAutoHideWhenObstructing} " +
-                    "shown=${windowState.first} bounds=$bounds region=${captureRegion.toDiagString()}"
-            )
-        }
-        return when (action) {
-            FloatingWindowCaptureAction.NONE -> PreparedFloatingWindowCapture()
-            FloatingWindowCaptureAction.PRESERVE_AND_MASK ->
-                PreparedFloatingWindowCapture(boundsForMask = bounds)
-            FloatingWindowCaptureAction.HIDE_TEMPORARILY -> {
-                val hidden = withContext(Dispatchers.Main) {
-                    overlay?.setFloatingWindowHiddenForCapture(hidden = true) == true
-                }
-                if (hidden) {
-                    PreparedFloatingWindowCapture(hidden = true)
-                } else {
-                    // If the window could not be hidden, masking known bounds is safer than
-                    // allowing its source/translation text to re-enter OCR.
-                    PreparedFloatingWindowCapture(boundsForMask = bounds)
+            if (manager == null || !manager.isFloatingWindowShown()) return@withContext PreparedFloatingWindowCapture()
+            val bounds = manager.currentFloatingWindowBounds()?.let { OverlayCaptureRect(it.left, it.top, it.right, it.bottom) }
+            val action = floatingWindowCaptureAction(settings.renderMode, true, settings.floatingWindowAutoHideWhenObstructing,
+                bounds, captureRegion)
+            captureTrace { diagId?.let { logVerticalDiag(it, "floating window capture action=$action bounds=$bounds") } }
+            when (action) {
+                FloatingWindowCaptureAction.NONE -> PreparedFloatingWindowCapture()
+                FloatingWindowCaptureAction.PRESERVE_AND_MASK -> PreparedFloatingWindowCapture(boundsForMask = bounds)
+                FloatingWindowCaptureAction.HIDE_TEMPORARILY -> {
+                    if (manager.setFloatingWindowHiddenForCapture(hidden = true)) {
+                        PreparedFloatingWindowCapture(hidden = true, owner = manager).also(acquired)
+                    } else PreparedFloatingWindowCapture(boundsForMask = bounds)
                 }
             }
         }
     }
 
-    private suspend fun restoreFloatingWindowAfterCapture(
-        preparation: PreparedFloatingWindowCapture,
-    ) {
+    private suspend fun restoreFloatingWindowAfterCapture(preparation: PreparedFloatingWindowCapture) {
         if (!preparation.hidden) return
-        withContext(Dispatchers.Main) {
-            overlay?.setFloatingWindowHiddenForCapture(hidden = false)
+        withContext(Dispatchers.Main.immediate) {
+            val owner = preparation.owner
+            if (owner != null && owner === overlay) owner.setFloatingWindowHiddenForCapture(hidden = false)
         }
     }
 
-    private fun elapsedSince(startMs: Long): Long =
-        (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+    private fun elapsedSince(startMs: Long): Long = SystemClock.elapsedRealtime() - startMs
 
-    private suspend fun captureScreenshotWithTiming(
-        screenshotter: Screenshotter,
-        diagId: Long,
-    ): Bitmap? = screenshotLock.withLock { captureScreenshotUnlocked(screenshotter, diagId) }
+    private suspend fun captureScreenshotWithTiming(screenshotter: Screenshotter, diagId: Long): Bitmap? =
+        screenshotLock.withLock { captureScreenshotUnlocked(screenshotter, diagId) }
 
-    /** Caller holds screenshotLock, including any visibility lease around the capture. */
-    private suspend fun captureScreenshotUnlocked(
-        screenshotter: Screenshotter,
-        diagId: Long,
-        freshAfterNanos: Long? = null,
-    ): Bitmap? {
-        val startedAt = SystemClock.elapsedRealtime()
-        val bitmap = if (freshAfterNanos == null) screenshotter.capture() else screenshotter.captureAfter(freshAfterNanos)
-        val elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
-        val wakeContext = performanceDiagnostics.currentWakeContext()
-        val wakeSuffix = wakeContext?.let {
-            " afterWakeWindow=true wakeAgeMs=${it.wakeAgeMs} " +
-                "screenOffMs=${it.screenOffDurationMs ?: -1}"
-        }.orEmpty()
-        logVerticalDiag(
-            diagId,
-            "screenshot completed type=${screenshotter.javaClass.simpleName} elapsedMs=$elapsedMs " +
-                "success=${bitmap != null}$wakeSuffix",
-        )
-        if (bitmap != null) {
-            performanceDiagnostics.observe(
-                stage = RuntimePerformanceStage.CAPTURE,
-                operationKey = RuntimePerformanceKeyPolicy.bitmap(
-                    operation = screenshotter.javaClass.simpleName,
-                    width = bitmap.width,
-                    height = bitmap.height,
-                ),
-                elapsedMs = elapsedMs,
-            )
+    private suspend fun captureScreenshotUnlocked(screenshotter: Screenshotter, diagId: Long, freshAfterNanos: Long? = null): Bitmap? {
+        val started = SystemClock.elapsedRealtime()
+        val frame = if (freshAfterNanos == null) screenshotter.capture() else screenshotter.captureAfter(freshAfterNanos)
+        val cost = elapsedSince(started)
+        val source = screenshotter.javaClass.simpleName
+        try {
+            if (frame != null) performanceDiagnostics.observe(RuntimePerformanceStage.CAPTURE,
+                RuntimePerformanceKeyPolicy.bitmap(source, frame.width, frame.height), cost)
+            captureTrace {
+                val wake = performanceDiagnostics.currentWakeContext()
+                val age = if (wake == null) "" else " afterWakeWindow=true wakeAgeMs=${wake.wakeAgeMs} screenOffMs=${wake.screenOffDurationMs ?: -1}"
+                logVerticalDiag(diagId, "screenshot completed type=$source elapsedMs=$cost success=${frame != null}$age")
+            }
+            return frame
+        } catch (failure: Throwable) {
+            frame?.recycle()
+            throw failure
         }
-        return bitmap
     }
 
     private suspend fun captureCleanSourceFrame(
@@ -2766,7 +2651,7 @@ class CaptureService : Service() {
                     "debugTranslate=$debugShouldTranslate stability=${stabilityTrigger.name} " +
                     "renderMode=${settings.renderMode.name}"
             )
-            val ocrStartedAt = System.currentTimeMillis()
+            val ocrStartedAt = SystemClock.elapsedRealtime()
             if (isEndToEnd) {
                 translateCapturedImage(workBitmap, settings, currentLoopFingerprint, stabilityTrigger, loopPreOcrResult.decision,
                     settledPageRevision, geometryGeneration, diagId)
@@ -3276,221 +3161,106 @@ class CaptureService : Service() {
 
     private suspend fun lookupFloatingEnglishWord(word: String): FloatingWordLookupOutcome {
         val settings = settingsRepository.get()
-        if (!settings.dictionaryTapLookupEnabled) {
-            return FloatingWordLookupOutcome(word, null, null, null)
-        }
-        val startedAt = SystemClock.elapsedRealtime()
-        val outcome = floatingWordLookupCoordinator.execute(word, settings)
-        logVerticalDiag(
-            captureSequence.get(),
-            "floatingWord lookup word=${word.toDiagText()} success=${outcome.hasDetails} " +
-                "dictionary=${outcome.wordResult != null} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
-        )
-        return outcome
+        return if (settings.dictionaryTapLookupEnabled) floatingWordLookupCoordinator.execute(word, settings)
+        else FloatingWordLookupOutcome(word, null, null, null)
     }
+
+    /** Created and used on the Android main thread. A recycled card can host a different request. */
+    private fun captureWordCard(): TranslationCardOverlay =
+        translationCard ?: TranslationCardOverlay(this) {
+            shownWordCard.close()
+            translationCardWordLookupJob?.cancel()
+            ttsEngine.stop()
+            if (!dev.clickn.translate.data.CompanionPrefs.keepVisible(this)) floatingButton?.hide()
+        }.also { translationCard = it }
 
     private fun showFloatingEnglishWordDetails(outcome: FloatingWordLookupOutcome) {
-        val uiRevision = MainCaptureUiVisibility.snapshot().revision
-        if (!MainCaptureUiVisibility.allowsPresentation(uiRevision)) return
+        val revision = MainCaptureUiVisibility.snapshot().revision
+        if (!canShowCapturePanel(revision)) return
         floatingWordDetailsJob?.cancel()
         val requestId = ++floatingWordDetailsRequestId
-        floatingWordDetailsJob = scope.launch {
-            val storedSettings = settingsRepository.get()
-            if (!storedSettings.dictionaryTapLookupEnabled) return@launch
-            val settings = storedSettings.forFloatingEnglishWordLookup()
-            val diagId = captureSequence.incrementAndGet()
-            val sourceSpeech = wordSelectTtsAction(
-                settings = settings.copy(targetLang = "en"),
-                diagId = diagId,
-                role = "floating_word_source",
-                playbackId = "floating-word:$diagId:source",
-            )
-            val translationSpeech = wordSelectTtsAction(
-                settings = settings,
-                diagId = diagId,
-                role = "floating_word_translation",
-                playbackId = "floating-word:$diagId:translation",
-            )
-            val dictionarySpeech = wordSelectTtsAction(
-                settings = settings,
-                diagId = diagId,
-                role = "floating_word_dictionary",
-                playbackId = "floating-word:$diagId:dictionary",
-            )
-            val loadingContent = floatingWordDetailsContent(
-                completed = false,
-                wordResult = null,
-                failed = false,
-                failedLabel = getString(R.string.floating_word_lookup_failed),
-                notFoundLabel = getString(R.string.floating_word_lookup_not_found),
-            )
-            withContext(Dispatchers.Main) {
-                if (requestId != floatingWordDetailsRequestId || !MainCaptureUiVisibility.allowsPresentation(uiRevision)) return@withContext
-                translationBlockCopyOverlay?.dismiss()
-                val card = translationCard ?: TranslationCardOverlay(
-                    context = this@CaptureService,
-                    onDismissed = {
-                        ttsEngine.stop()
-                        if (!dev.clickn.translate.data.CompanionPrefs.keepVisible(this@CaptureService)) floatingButton?.hide()
-                    },
-                ).also { translationCard = it }
-                card.show(
-                    sourceText = outcome.word,
-                    translation = loadingContent.translation,
-                    wordResult = loadingContent.wordResult,
-                    settings = settings,
-                    loading = loadingContent.loading,
-                    onSpeakSource = sourceSpeech,
-                    onSpeakTranslation = translationSpeech,
-                    onSpeakDictionary = dictionarySpeech,
-                    onCorrectTranslation = { source, translation ->
-                        showTranslationCorrection(
-                            TranslationCorrectionRequest(source, translation)
-                        )
-                    },
-                    onEnglishWordTapped = if (settings.dictionaryTapLookupEnabled) {
-                        { word, anchor ->
-                            lookupEnglishWordInTranslationCard(card, word, anchor, settings)
-                        }
-                    } else null,
-                )
-            }
-            val fullStartedAt = SystemClock.elapsedRealtime()
+        floatingWordDetailsJob = mainScope.launch {
+            val stored = settingsRepository.get()
+            if (!stored.dictionaryTapLookupEnabled || requestId != floatingWordDetailsRequestId || !canShowCapturePanel(revision)) return@launch
+            val settings = stored.forFloatingEnglishWordLookup()
+            val id = captureSequence.incrementAndGet()
+            val failureLabel = getString(R.string.floating_word_lookup_failed)
+            val emptyLabel = getString(R.string.floating_word_lookup_not_found)
+            val loadingContent = floatingWordDetailsContent(completed = false, wordResult = null, failed = false,
+                failedLabel = failureLabel, notFoundLabel = emptyLabel)
+            fun speech(role: String, options: Settings = settings) = wordSelectTtsAction(options, id,
+                "floating_word_$role", "floating-word:$id:$role")
+            translationBlockCopyOverlay?.dismiss()
+            val card = captureWordCard()
+            card.show(sourceText = outcome.word, translation = loadingContent.translation,
+                wordResult = loadingContent.wordResult, settings = settings, loading = loadingContent.loading,
+                onSpeakSource = speech("source", settings.copy(targetLang = "en")),
+                onSpeakTranslation = speech("translation"), onSpeakDictionary = speech("dictionary"),
+                onCorrectTranslation = { src, dst -> showTranslationCorrection(TranslationCorrectionRequest(src, dst)) },
+                onEnglishWordTapped = { word, anchor -> lookupEnglishWordInTranslationCard(card, word, anchor, settings) })
+            shownWordCard.show(id)
             val fullOutcome = try {
-                floatingWordLookupCoordinator.executeFull(outcome.word, settings)
+                withContext(Dispatchers.Default) { floatingWordLookupCoordinator.executeFull(outcome.word, settings) }
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 FloatingWordLookupOutcome(outcome.word, null, null, error)
             }
-            fullOutcome.error?.let { error ->
-                Timber.w(error, "Floating word full dictionary lookup failed")
-                logVerticalDiag(
-                    diagId,
-                    "floatingWord full dictionary failed error=${shortError(error)}",
-                )
-            }
-            val fullResult = fullOutcome.wordResult
-            logVerticalDiag(
-                diagId,
-                "floatingWord full dictionary ready=${fullResult != null} " +
-                    "elapsedMs=${SystemClock.elapsedRealtime() - fullStartedAt}",
-            )
-            if (requestId != floatingWordDetailsRequestId) return@launch
-            val finalContent = floatingWordDetailsContent(
-                completed = true,
-                wordResult = fullResult,
-                failed = fullOutcome.error != null,
-                failedLabel = getString(R.string.floating_word_lookup_failed),
-                notFoundLabel = getString(R.string.floating_word_lookup_not_found),
-            )
-            withContext(Dispatchers.Main) {
-                if (requestId != floatingWordDetailsRequestId || !MainCaptureUiVisibility.allowsPresentation(uiRevision)) return@withContext
-                translationCard?.updateWordDetailsForSource(outcome.word, finalContent)
-            }
+            if (requestId != floatingWordDetailsRequestId || !canShowCapturePanel(revision) || !shownWordCard.accepts(id)) return@launch
+            fullOutcome.error?.let { Timber.w(it, "Dictionary details lookup failed") }
+            val finalContent = floatingWordDetailsContent(completed = true, wordResult = fullOutcome.wordResult,
+                failed = fullOutcome.error != null, failedLabel = failureLabel, notFoundLabel = emptyLabel)
+            card.updateWordDetailsForSource(outcome.word, finalContent)
         }
     }
 
-    private fun lookupEnglishWordInTranslationCard(
-        card: TranslationCardOverlay,
-        word: String,
-        anchorInWindow: Rect,
-        settings: Settings,
-    ) {
+    private fun lookupEnglishWordInTranslationCard(card: TranslationCardOverlay, word: String, anchorInWindow: Rect, settings: Settings) {
+        val owner = shownWordCard.current ?: return
+        val revision = MainCaptureUiVisibility.snapshot().revision
+        if (!settings.dictionaryTapLookupEnabled || !canShowCapturePanel(revision)) return
         translationCardWordLookupJob?.cancel()
         val requestId = ++translationCardWordLookupId
-        card.showEnglishWordPreview(
-            anchorInWindow = anchorInWindow,
-            content = floatingWordPreviewContent(
-                word = word,
-                translation = null,
-                wordResult = null,
-                loading = true,
-                failed = false,
-                loadingLabel = getString(R.string.word_card_loading),
-                failedLabel = getString(R.string.floating_word_lookup_failed),
-                notFoundLabel = getString(R.string.floating_word_lookup_not_found),
-            ),
-            settings = settings,
-            onSpeak = null,
-            onOpenDetails = null,
-        )
-        translationCardWordLookupJob = scope.launch {
-            val outcome = floatingWordLookupCoordinator.execute(word, settings)
-            if (requestId != translationCardWordLookupId) return@launch
-            val speech = wordSelectTtsAction(
-                settings = settings.copy(sourceLang = "en", targetLang = "en"),
-                diagId = captureSequence.incrementAndGet(),
-                role = "translation_card_word",
-                playbackId = "translation-card-word:$requestId",
-            )
-            withContext(Dispatchers.Main) {
-                if (requestId != translationCardWordLookupId || !card.isShown()) return@withContext
-                card.showEnglishWordPreview(
-                    anchorInWindow = anchorInWindow,
-                    content = floatingWordPreviewContent(
-                        word = word,
-                        translation = outcome.translation,
-                        wordResult = outcome.wordResult,
-                        loading = false,
-                        failed = outcome.error != null,
-                        loadingLabel = getString(R.string.word_card_loading),
-                        failedLabel = getString(R.string.floating_word_lookup_failed),
-                        notFoundLabel = getString(R.string.floating_word_lookup_not_found),
-                    ),
-                    settings = settings,
-                    onSpeak = speech?.let { { it.onToggle(word) } },
-                    onOpenDetails = outcome.takeIf(FloatingWordLookupOutcome::hasDetails)?.let {
-                        { showFloatingEnglishWordDetails(it) }
-                    },
-                )
+        val anchor = Rect(anchorInWindow)
+        fun show(outcome: FloatingWordLookupOutcome, loading: Boolean) {
+            val content = floatingWordPreviewContent(word = word, translation = outcome.translation, wordResult = outcome.wordResult,
+                loading = loading, failed = outcome.error != null, loadingLabel = getString(R.string.word_card_loading),
+                failedLabel = getString(R.string.floating_word_lookup_failed), notFoundLabel = getString(R.string.floating_word_lookup_not_found))
+            val speech = if (loading) null else wordSelectTtsAction(settings.copy(sourceLang = "en", targetLang = "en"), owner,
+                "translation_card_word", "translation-card-word:$requestId")
+            card.showEnglishWordPreview(anchor, content, settings, onSpeak = speech?.let { { it.onToggle(word) } },
+                onOpenDetails = outcome.takeIf(FloatingWordLookupOutcome::hasDetails)?.let { { showFloatingEnglishWordDetails(it) } })
+        }
+        show(FloatingWordLookupOutcome(word, null, null, null), true)
+        translationCardWordLookupJob = mainScope.launch {
+            val result = withContext(Dispatchers.Default) { floatingWordLookupCoordinator.execute(word, settings) }
+            if (requestId == translationCardWordLookupId && canShowCapturePanel(revision) && shownWordCard.accepts(owner) && card.isShown()) {
+                show(result, false)
             }
         }
     }
 
     private suspend fun prepareVisualTranslationSettings(
-        bitmap: Bitmap,
-        blocks: List<TextBlock>,
-        settings: Settings,
-        diagId: Long?,
-        presentation: RenderMode = settings.renderMode,
-        combineIntoSingleOutput: Boolean? = null,
-        origin: String,
+        bitmap: Bitmap, blocks: List<TextBlock>, settings: Settings, diagId: Long?,
+        presentation: RenderMode = settings.renderMode, combineIntoSingleOutput: Boolean? = null, origin: String,
     ): Settings {
-        val combine = combineIntoSingleOutput ?: PageTranslationGroupingPolicy.shouldMergeAll(
-            presentation = presentation,
-            mergeAdjacentBlocks = settings.mergeAdjacentBlocks,
-            mergeStrength = settings.mergeStrength,
-        )
-        val prepared = withContext(Dispatchers.Default) {
-            TranslationVisualContextPreparer.prepare(
-                bitmap = bitmap,
-                blocks = blocks,
-                settings = settings,
-                presentation = presentation,
-                combineIntoSingleOutput = combine,
-                origin = origin,
-                debugStore = translationVisualDebugStore,
-            )
+        if (!TranslationVisualContextPolicy.shouldPrepare(settings, presentation)) {
+            return if (settings.runtimeTranslationVisualContext == null) settings else settings.copy(runtimeTranslationVisualContext = null)
         }
-        val visual = prepared.context
-        if (visual == null) {
-            if (TranslationVisualContextPolicy.shouldPrepare(settings, presentation)) {
-                diagId?.let { logVerticalDiag(it, "visual translation context unavailable; use text only") }
+        val combined = combineIntoSingleOutput ?: PageTranslationGroupingPolicy.shouldMergeAll(
+            presentation, settings.mergeAdjacentBlocks, settings.mergeStrength)
+        val ready = withContext(Dispatchers.Default) {
+            TranslationVisualContextPreparer.prepare(bitmap, blocks, settings, presentation, combined, origin, translationVisualDebugStore)
+        }
+        captureTrace {
+            if (diagId != null) {
+                val image = ready.context
+                if (image == null) logVerticalDiag(diagId, "visual translation unavailable; using recognized text")
+                else logVerticalDiag(diagId, "visual translation ${image.width}x${image.height} mime=${image.mimeType} " +
+                    "bytes=${image.byteCount} sha256=${image.sha256} items=${image.items.size} combined=$combined " +
+                    "promptVersion=${image.promptVersion} debugPath=${ready.debugArtifact?.absolutePath ?: "none"}")
             }
-            return prepared.settings
         }
-        diagId?.let {
-            logVerticalDiag(
-                it,
-                "visual translation context image=${visual.width}x${visual.height} " +
-                    "mime=${visual.mimeType} bytes=${visual.byteCount} sha256=${visual.sha256} " +
-                    "items=${visual.items.size} combine=${visual.combineIntoSingleOutput} " +
-                    "promptVersion=${visual.promptVersion} " +
-                    "debugPath=${prepared.debugArtifact?.absolutePath ?: "none"}",
-            )
-        }
-        return prepared.settings
+        return ready.settings
     }
 
     private suspend fun renderBlocks(
@@ -4265,6 +4035,43 @@ class CaptureService : Service() {
                 action = ACTION_RUN_FLOATING_TOUR
             }
     }
+}
+
+/** Return the lease to the caller, or undo it if cancellation wins the dispatcher handoff after hiding a window. */
+internal suspend fun <T : Any> captureVisibilityLease(restore: suspend (T) -> Unit, change: suspend ((T) -> Unit) -> T): T {
+    var applied: T? = null
+    try {
+        return change { applied = it }
+    } catch (failure: Throwable) {
+        try { applied?.let { withContext(NonCancellable) { restore(it) } } }
+        catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+        throw failure
+    }
+}
+
+internal data class CaptureCorrectionWrites(val memory: Boolean, val glossary: Boolean, val errors: List<Exception>)
+
+/** These are separate user choices and independent stores. One unavailable store must not drop the other edit. */
+internal suspend fun writeCaptureCorrection(memory: (suspend () -> Unit)?, glossary: (suspend () -> Unit)?): CaptureCorrectionWrites {
+    val errors = mutableListOf<Exception>()
+    suspend fun save(action: (suspend () -> Unit)?): Boolean {
+        if (action == null) return false
+        return try { action(); true }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { errors += failure; false }
+    }
+    val savedMemory = save(memory)
+    val savedGlossary = save(glossary)
+    return CaptureCorrectionWrites(savedMemory, savedGlossary, errors)
+}
+
+/** One reusable overlay belongs to one capture or dictionary request at a time. Main-thread only. */
+internal class CaptureCardOwner {
+    var current: Long? = null
+        private set
+    fun show(id: Long) { current = id }
+    fun close() { current = null }
+    fun accepts(id: Long) = current == id
 }
 
 internal suspend fun initialWordSelection(settings: Settings, width: Int, height: Int,

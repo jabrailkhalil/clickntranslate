@@ -46,7 +46,9 @@ class ModelQueueObservationTest {
                 finally { left += index }
             }
             fail()
-        } catch (actual: CancellationException) { assertSame(stopped, actual) }
+        } catch (actual: CancellationException) { assertEquals(stopped.message, actual.message)
+            assertTrue("original cancellation must remain in the cause chain",
+                generateSequence<Throwable>(actual) { it.cause }.any { it === stopped }) }
         assertEquals(visited.toSet(), left.toSet())
     }
 }

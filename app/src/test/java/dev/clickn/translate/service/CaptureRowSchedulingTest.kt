@@ -44,7 +44,9 @@ class CaptureRowSchedulingTest {
                 } finally { stopped += row }
             }
             fail()
-        } catch (c: CancellationException) { assertSame(cause, c) }
+        } catch (c: CancellationException) { assertEquals(cause.message, c.message)
+            assertTrue("original cancellation must remain in the cause chain",
+                generateSequence<Throwable>(c) { it.cause }.any { it === cause }) }
         assertEquals(started.toSet(), stopped.toSet())
         assertTrue(started.size <= 3)
         runCaptureRows(0) { fail("empty page") }

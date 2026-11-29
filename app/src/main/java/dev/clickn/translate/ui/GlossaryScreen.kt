@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
@@ -113,6 +115,13 @@ private enum class TranslationLibraryTab {
     MEMORY,
 }
 
+private val libraryFilterSaver = listSaver<GlossaryListFilter, String>(
+    save = { filter -> listOf(filter.query, filter.status.name) + filter.categories.map { it.name } },
+    restore = { parts ->
+        GlossaryListFilter(parts[0], parts.drop(2).map(GlossaryTermCategory::valueOf).toSet(), GlossaryStatusFilter.valueOf(parts[1]))
+    },
+)
+
 private enum class GlossaryAddRoute {
     SINGLE,
     BATCH,
@@ -134,17 +143,16 @@ fun GlossaryScreen(
     var selectedTab by rememberSaveable { mutableStateOf(TranslationLibraryTab.MODES) }
     var currentApp by remember { mutableStateOf<ForegroundApp?>(null) }
     var defaultLanguages by remember { mutableStateOf("auto" to dev.clickn.translate.data.defaultTranslationTarget()) }
-    var selectableApps by remember { mutableStateOf<List<SelectableApp>>(emptyList()) }
-    var appsLoaded by remember { mutableStateOf(false) }
-    val appsLoading = !appsLoaded
+    var selectableApps by remember { mutableStateOf<List<SelectableApp>?>(null) }
+    var appsLoading by remember { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val editing = remember(terms, editingId) { editingId?.let { id -> terms.firstOrNull { it.id == id } } }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showMemoryFilter by rememberSaveable { mutableStateOf(false) }
-    var listFilter by remember { mutableStateOf(GlossaryListFilter()) }
-    var preservationFilter by remember { mutableStateOf(GlossaryListFilter()) }
+    var listFilter by rememberSaveable(stateSaver = libraryFilterSaver) { mutableStateOf(GlossaryListFilter()) }
+    var preservationFilter by rememberSaveable(stateSaver = libraryFilterSaver) { mutableStateOf(GlossaryListFilter()) }
     var editingPreservation by rememberSaveable { mutableStateOf(false) }
     var memoryQuery by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<GlossaryTermEntity?>(null) }
@@ -165,43 +173,23 @@ fun GlossaryScreen(
     val (preservationTerms, glossaryTerms) = remember(terms) {
         terms.partition { it.category == GlossaryTermCategory.PRESERVE_SOURCE }
     }
-    val visibleTerms = remember(glossaryTerms, listFilter, categoryLabels, globalScopeLabel) {
-        GlossaryListFilterPolicy.filter(
-            terms = glossaryTerms,
-            filter = listFilter,
-            categoryLabels = categoryLabels,
-            globalScopeLabel = globalScopeLabel,
-        )
-    }
-    val visiblePreservationTerms = remember(
-        preservationTerms,
-        preservationFilter,
-        categoryLabels,
-        globalScopeLabel,
-    ) {
-        GlossaryListFilterPolicy.filter(
-            terms = preservationTerms,
-            filter = preservationFilter,
-            categoryLabels = categoryLabels,
-            globalScopeLabel = globalScopeLabel,
-        )
-    }
-
     LaunchedEffect(Unit) {
         currentApp = viewModel.currentApp()
         defaultLanguages = viewModel.defaultLanguages()
     }
     val needsAppList = showEditor || addRoute != null
     LaunchedEffect(needsAppList) {
-        if (!needsAppList || appsLoaded) return@LaunchedEffect
-        selectableApps = try {
-            viewModel.selectableApps()
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        if (!needsAppList || selectableApps != null) return@LaunchedEffect
+        appsLoading = true
+        try {
+            selectableApps = viewModel.selectableApps()
+        } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            emptyList()
+        } catch (error: Exception) {
+            timber.log.Timber.w(error, "Could not list apps for glossary scope")
+        } finally {
+            appsLoading = false
         }
-        appsLoaded = true
     }
     LaunchedEffect(selectedTab) {
         addMenuExpanded = false
@@ -209,7 +197,7 @@ fun GlossaryScreen(
     if (addRoute == GlossaryAddRoute.SINGLE) {
         GlossaryAddScreen(
             currentApp = currentApp,
-            selectableApps = selectableApps,
+            selectableApps = selectableApps.orEmpty(),
             appsLoading = appsLoading,
             defaultSourceLang = defaultLanguages.first,
             defaultTargetLang = defaultLanguages.second,
@@ -222,7 +210,7 @@ fun GlossaryScreen(
         GlossaryImportScreen(
             existingTerms = glossaryTerms,
             currentApp = currentApp,
-            selectableApps = selectableApps,
+            selectableApps = selectableApps.orEmpty(),
             appsLoading = appsLoading,
             defaultSourceLang = defaultLanguages.first,
             defaultTargetLang = defaultLanguages.second,
@@ -331,7 +319,6 @@ fun GlossaryScreen(
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            Column(modifier = Modifier.fillMaxSize()) {
             when (selectedTab) {
                 TranslationLibraryTab.MODES -> GlossaryModesPane(
                     glossaryEnabled == true, memoryEnabled == true, sourcePreservationEnabled == true,
@@ -342,92 +329,41 @@ fun GlossaryScreen(
                     onMemory = { selectedTab = TranslationLibraryTab.MEMORY },
                     onPreservation = { selectedTab = TranslationLibraryTab.PRESERVE_SOURCE },
                 )
-                TranslationLibraryTab.TERMS -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    glossaryEnabled?.let { enabled ->
-                        item(key = "glossary-master") {
-                            SourcePreservationMasterCard(
-                                disableAll = !enabled,
-                                onDisableAllChange = { viewModel.setGlossaryEnabled(!it) },
-                                labelRes = R.string.translation_library_disable_all,
-                                descriptionRes = null,
-                            )
+                TranslationLibraryTab.TERMS, TranslationLibraryTab.PRESERVE_SOURCE -> {
+                    val preservation = selectedTab == TranslationLibraryTab.PRESERVE_SOURCE
+                    val group = if (preservation) preservationTerms else glossaryTerms
+                    val filter = if (preservation) preservationFilter else listFilter
+                    val visible = remember(group, filter, categoryLabels, globalScopeLabel) {
+                        GlossaryListFilterPolicy.filter(group, filter, categoryLabels, globalScopeLabel)
+                    }
+                    val empty = when {
+                        group.isNotEmpty() -> R.string.glossary_filter_empty
+                        preservation -> R.string.source_preservation_empty
+                        else -> R.string.glossary_empty
+                    }
+                    GlossaryTermList(visible, empty, onEdit = { term ->
+                        editingId = term.id
+                        editingPreservation = preservation
+                        showEditor = true
+                    }, onDelete = { pendingDelete = it }) {
+                        if (preservation) {
+                            sourcePreservationEnabled?.let { enabled ->
+                                item(key = "source-preservation-master") {
+                                    SourcePreservationMasterCard(!enabled, { viewModel.setSourcePreservationEnabled(!it) })
+                                }
+                            }
+                            item(key = "manga-sounds-pack") {
+                                GlossaryModeCard(R.string.library_manga_pack, R.string.library_manga_pack_body,
+                                    mangaSoundsEnabled, viewModel::setMangaSoundsEnabled, null)
+                            }
+                        } else {
+                            glossaryEnabled?.let { enabled ->
+                                item(key = "glossary-master") {
+                                    SourcePreservationMasterCard(!enabled, { viewModel.setGlossaryEnabled(!it) },
+                                        labelRes = R.string.translation_library_disable_all, descriptionRes = null)
+                                }
+                            }
                         }
-                    }
-                    if (visibleTerms.isEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(
-                                    if (glossaryTerms.isEmpty()) {
-                                        R.string.glossary_empty
-                                    } else {
-                                        R.string.glossary_filter_empty
-                                    }
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            )
-                        }
-                    }
-                    items(visibleTerms, key = GlossaryTermEntity::id) { term ->
-                        GlossaryTermCard(
-                            term = term,
-                            onEdit = {
-                                editingId = term.id
-                                editingPreservation = false
-                                showEditor = true
-                            },
-                            onDelete = { pendingDelete = term },
-                        )
-                    }
-                }
-                TranslationLibraryTab.PRESERVE_SOURCE -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    sourcePreservationEnabled?.let { enabled ->
-                        item(key = "source-preservation-master") {
-                            SourcePreservationMasterCard(
-                                disableAll = !enabled,
-                                onDisableAllChange = { disableAll ->
-                                    viewModel.setSourcePreservationEnabled(!disableAll)
-                                },
-                            )
-                        }
-                    }
-                    item(key = "manga-sounds-pack") {
-                        GlossaryModeCard(R.string.library_manga_pack, R.string.library_manga_pack_body,
-                            mangaSoundsEnabled, viewModel::setMangaSoundsEnabled, null)
-                    }
-                    if (visiblePreservationTerms.isEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(
-                                    if (preservationTerms.isEmpty()) {
-                                        R.string.source_preservation_empty
-                                    } else {
-                                        R.string.glossary_filter_empty
-                                    }
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            )
-                        }
-                    }
-                    items(visiblePreservationTerms, key = GlossaryTermEntity::id) { term ->
-                        GlossaryTermCard(
-                            term = term,
-                            onEdit = {
-                                editingId = term.id
-                                editingPreservation = true
-                                showEditor = true
-                            },
-                            onDelete = { pendingDelete = term },
-                        )
                     }
                 }
                 TranslationLibraryTab.MEMORY -> TranslationMemoryPane(
@@ -453,7 +389,6 @@ fun GlossaryScreen(
                     },
                 )
             }
-            }
             if (addMenuExpanded) {
                 Box(
                     modifier = Modifier
@@ -467,6 +402,31 @@ fun GlossaryScreen(
         }
     }
 
+    var saveError by remember(showEditor, editingId) { mutableStateOf(false) }
+    fun commitEditor(term: GlossaryTermEntity, overwrite: Boolean) {
+        if (saveInProgress) return
+        saveError = false
+        saveInProgress = true
+        scope.launch {
+            try {
+                val clash = if (overwrite) null else viewModel.findConflict(term)
+                if (clash != null) {
+                    pendingConflict = PendingGlossaryConflict(term, clash)
+                } else {
+                    if (overwrite) viewModel.overwriteConflict(term) else viewModel.upsert(term)
+                    showEditor = false
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                timber.log.Timber.w(failure, "Saving glossary entry failed")
+                saveError = true
+            } finally {
+                saveInProgress = false
+            }
+        }
+    }
+
     if (showHelp) {
         TranslationLibraryHelpDialog(onDismiss = { showHelp = false })
     }
@@ -475,30 +435,15 @@ fun GlossaryScreen(
         GlossaryTermEditor(
             existing = editing,
             currentApp = currentApp,
-            selectableApps = selectableApps,
+            selectableApps = selectableApps.orEmpty(),
             appsLoading = appsLoading,
             defaultSourceLang = defaultLanguages.first,
             defaultTargetLang = defaultLanguages.second,
             saving = saveInProgress,
+            saveError = saveError,
             sourcePreservationMode = editingPreservation,
-            onDismiss = { showEditor = false },
-            onSave = { term ->
-                if (saveInProgress) return@GlossaryTermEditor
-                saveInProgress = true
-                scope.launch {
-                    try {
-                        val conflict = viewModel.findConflict(term)
-                        if (conflict == null) {
-                            viewModel.upsert(term)
-                            showEditor = false
-                        } else {
-                            pendingConflict = PendingGlossaryConflict(term, conflict)
-                        }
-                    } finally {
-                        saveInProgress = false
-                    }
-                }
-            },
+            onDismiss = { if (!saveInProgress) showEditor = false },
+            onSave = { commitEditor(it, overwrite = false) },
         )
     }
 
@@ -576,17 +521,29 @@ fun GlossaryScreen(
             onDismiss = { pendingConflict = null },
             onConfirm = {
                 pendingConflict = null
-                saveInProgress = true
-                scope.launch {
-                    try {
-                        viewModel.overwriteConflict(conflict.pending)
-                        showEditor = false
-                    } finally {
-                        saveInProgress = false
-                    }
-                }
+                commitEditor(conflict.pending, overwrite = true)
             },
         )
+    }
+}
+
+@Composable
+private fun GlossaryTermList(
+    terms: List<GlossaryTermEntity>,
+    emptyLabel: Int,
+    onEdit: (GlossaryTermEntity) -> Unit,
+    onDelete: (GlossaryTermEntity) -> Unit,
+    controls: LazyListScope.() -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        controls()
+        if (terms.isEmpty()) item(key = "empty") {
+            Text(stringResource(emptyLabel), Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(terms, key = GlossaryTermEntity::id) { term ->
+            GlossaryTermCard(term, onEdit = { onEdit(term) }, onDelete = { onDelete(term) })
+        }
     }
 }
 
@@ -597,38 +554,19 @@ private fun GlossaryAddFabMenu(
     onSingleAdd: () -> Unit,
     onBatchImport: () -> Unit,
 ) {
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
-        ) {
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ExtendedFloatingActionButton(
-                    text = { Text(stringResource(R.string.glossary_add_mode_batch)) },
-                    icon = { Icon(Icons.Default.Description, contentDescription = null) },
-                    onClick = onBatchImport,
-                )
-                ExtendedFloatingActionButton(
-                    text = { Text(stringResource(R.string.glossary_add_mode_single)) },
-                    icon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                    onClick = onSingleAdd,
-                )
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AnimatedVisibility(visible = expanded, enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 }) {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExtendedFloatingActionButton(onClick = onBatchImport, text = { Text(stringResource(R.string.glossary_add_mode_batch)) },
+                    icon = { Icon(Icons.Default.Description, null) })
+                ExtendedFloatingActionButton(onClick = onSingleAdd, text = { Text(stringResource(R.string.glossary_add_mode_single)) },
+                    icon = { Icon(Icons.Default.Edit, null) })
             }
         }
         FloatingActionButton(onClick = { onExpandedChange(!expanded) }) {
-            Icon(
-                imageVector = if (expanded) Icons.Default.Close else Icons.Default.Add,
-                contentDescription = stringResource(
-                    if (expanded) R.string.glossary_add_menu_close else R.string.glossary_add
-                ),
-            )
+            val label = if (expanded) R.string.glossary_add_menu_close else R.string.glossary_add
+            Icon(if (expanded) Icons.Default.Close else Icons.Default.Add, stringResource(label))
         }
     }
 }
@@ -817,134 +755,71 @@ private fun SourcePreservationMasterCard(
     labelRes: Int = R.string.source_preservation_disable_all,
     descriptionRes: Int? = R.string.source_preservation_disable_all_description,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            SwitchRow(
-                label = stringResource(labelRes),
-                checked = disableAll,
-                onChange = onDisableAllChange,
-            )
-            if (descriptionRes != null) Text(
-                text = stringResource(descriptionRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    LibraryCard(highlighted = true) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SwitchRow(label = stringResource(labelRes), checked = disableAll, onChange = onDisableAllChange)
+            if (descriptionRes != null) {
+                Text(stringResource(descriptionRes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
 
 @Composable
-private fun GlossaryTermCard(
-    term: GlossaryTermEntity,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val context = LocalContext.current
-    val sourcePreservation = term.category == GlossaryTermCategory.PRESERVE_SOURCE
-    val scopeLabel = term.appLabel.ifBlank { stringResource(R.string.glossary_scope_global) }
-    val categoryLabel = glossaryCategoryLabel(term.category)
-    val sourceLanguage = Languages.nameOf(context, term.sourceLang)
-    val targetLanguage = if (sourcePreservation) "" else Languages.nameOf(context, term.targetLang)
+private fun LibraryCard(highlighted: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = if (highlighted) colors.surfaceVariant else colors.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = term.sourceTerm,
-                    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!sourcePreservation) {
-                    Text(
-                        text = term.targetTerm,
-                        style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        content = content,
+    )
+}
+
+@Composable
+private fun GlossaryTermCard(term: GlossaryTermEntity, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val context = LocalContext.current
+    val preserve = term.category == GlossaryTermCategory.PRESERVE_SOURCE
+    val scopeLabel = term.appLabel.ifBlank { stringResource(R.string.glossary_scope_global) }
+    val categoryLabel = glossaryCategoryLabel(term.category)
+    val sourceLanguage = Languages.nameOf(context, term.sourceLang)
+    val languageLine = if (preserve) sourceLanguage else "$sourceLanguage -> ${Languages.nameOf(context, term.targetLang)}"
+    LibraryCard {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = term.sourceTerm, style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!preserve) {
+                    Text(text = term.targetTerm, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+                        color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(
-                    text = "$scopeLabel | $categoryLabel",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (sourcePreservation) {
-                    Text(
-                        text = sourceLanguage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    Text(
-                        text = "$sourceLanguage -> $targetLanguage",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                TermMetadata("$scopeLabel | $categoryLabel")
+                TermMetadata(languageLine)
             }
             GlossaryTermStatus(term.enabled)
-            IconButton(onClick = onEdit) {
-                Icon(Icons.Default.Edit, stringResource(R.string.glossary_edit))
-            }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, stringResource(R.string.glossary_delete))
-            }
+            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, stringResource(R.string.glossary_edit)) }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, stringResource(R.string.glossary_delete)) }
         }
     }
+}
+
+@Composable
+private fun TermMetadata(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
 private fun GlossaryTermStatus(enabled: Boolean) {
     val color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-    Row(
-        modifier = Modifier.padding(start = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = if (enabled) Icons.Default.Check else Icons.Default.Close,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = color,
-        )
-        Text(
-            text = stringResource(
-                if (enabled) R.string.glossary_status_enabled else R.string.glossary_status_disabled
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = color,
-            maxLines = 1,
-        )
+    val status = if (enabled) R.string.glossary_status_enabled else R.string.glossary_status_disabled
+    Row(modifier = Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (enabled) Icons.Default.Check else Icons.Default.Close, contentDescription = null,
+            modifier = Modifier.size(16.dp), tint = color)
+        Text(stringResource(status), style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1)
     }
 }
 
@@ -1006,6 +881,7 @@ private fun GlossaryTermEditor(
     defaultSourceLang: String,
     defaultTargetLang: String,
     saving: Boolean,
+    saveError: Boolean,
     sourcePreservationMode: Boolean,
     onDismiss: () -> Unit,
     onSave: (GlossaryTermEntity) -> Unit,
@@ -1036,6 +912,7 @@ private fun GlossaryTermEditor(
             onSave(form.entry(existing, sourcePreservationMode, GlossaryScopePolicy.scopedApp(scope, current, selected)))
         }) { Text(stringResource(R.string.settings_save)) }
     }) {
+        if (saveError) Text(stringResource(R.string.glossary_save_failed), color = MaterialTheme.colorScheme.error)
         val sourceLabel = if (sourcePreservationMode) R.string.source_preservation_source else R.string.glossary_source_term
         GlossaryTermField(form.source, sourceLabel) { form = form.copy(source = it) }
         if (!sourcePreservationMode) {

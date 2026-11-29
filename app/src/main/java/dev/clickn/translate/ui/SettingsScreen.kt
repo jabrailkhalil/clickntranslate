@@ -7164,26 +7164,20 @@ internal fun SystemTtsVoicePicker(
                     .onSizeChanged { anchorWidth = it.width },
             )
             ExposedDropdownMenu(expanded, { expanded = false }) {
-                // The outer menu supplies anchoring and outside-click dismissal. Give the lazy list
-                // a measured width and a finite viewport so only visible system voices are composed.
-                LazyColumn(Modifier.width(with(density) { anchorWidth.toDp() }).heightIn(max = maxHeight)) {
-                    item {
-                        DropdownMenuItem(text = { Text(defaultVoice) }, onClick = {
-                            expanded = false
-                            onValueChange("")
-                        })
-                    }
-                    items(voices, key = { it.name }) { voice ->
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(voice.name)
-                                    Text(systemVoiceDescription(voice), style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            },
-                            onClick = { expanded = false; onValueChange(voice.name) },
-                        )
+                val choose: (SystemTtsVoiceOption?) -> Unit = { voice ->
+                    expanded = false
+                    onValueChange(voice?.name.orEmpty())
+                }
+                if (voices.size <= 6) {
+                    SystemVoiceMenuItem(null, defaultVoice, choose)
+                    voices.forEach { SystemVoiceMenuItem(it, defaultVoice, choose) }
+                } else {
+                    // Material measures both intrinsic axes before choosing where its popup can fit.
+                    // A LazyColumn has no intrinsic height, so give the long list its actual viewport.
+                    val viewportWidth = with(density) { anchorWidth.toDp() }
+                    LazyColumn(Modifier.size(width = viewportWidth, height = maxHeight)) {
+                        item { SystemVoiceMenuItem(null, defaultVoice, choose) }
+                        items(voices, key = { it.name }) { voice -> SystemVoiceMenuItem(voice, defaultVoice, choose) }
                     }
                 }
             }
@@ -7206,6 +7200,20 @@ internal fun SystemTtsVoicePicker(
         Text(stringResource(R.string.settings_tts_system_voice_empty),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+@Composable
+private fun SystemVoiceMenuItem(voice: SystemTtsVoiceOption?, defaultVoice: String, choose: (SystemTtsVoiceOption?) -> Unit) {
+    DropdownMenuItem(
+        text = {
+            if (voice == null) Text(defaultVoice) else Column {
+                Text(voice.name)
+                Text(systemVoiceDescription(voice), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        onClick = { choose(voice) },
+    )
 }
 
 @Composable

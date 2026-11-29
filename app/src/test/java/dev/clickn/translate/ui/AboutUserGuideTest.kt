@@ -23,7 +23,7 @@ class AboutUserGuideTest {
     @Test fun guideUsesBrowserAndSitsBelowGitHub() {
         assertEquals("https://clickn.dev", USER_GUIDE_URL)
         val source = File("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
-        assertTrue(source.contains("Intent(Intent.ACTION_VIEW, Uri.parse(USER_GUIDE_URL))"))
+        assertTrue(source.contains("openExternalBrowser(context, USER_GUIDE_URL)"))
         val github = source.indexOf("R.string.settings_about_open_github")
         val guide = source.indexOf("R.string.settings_about_user_guide")
         val share = source.indexOf("R.string.settings_about_share_label")

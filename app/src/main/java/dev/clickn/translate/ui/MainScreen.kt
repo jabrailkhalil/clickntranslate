@@ -88,11 +88,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
@@ -109,6 +110,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -213,30 +216,11 @@ fun MainScreen(
     ) { uris ->
         if (uris.isNotEmpty()) onGalleryImagesSelected(uris.map { it.toString() })
     }
-    val unsavedPresetName = stringResource(R.string.settings_translation_preset_unsaved_name)
-    val credentialRequest = appSettings?.let { dev.clickn.translate.data.PresetCredentialPolicy.capture("", it) }
-    var credentialMatchSnapshot by remember { mutableStateOf<dev.clickn.translate.data.PresetCredentialRecord?>(null) }
-    var credentialMatchedPresetIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(appSettings?.translationPresets, credentialRequest) {
-        val source = appSettings ?: return@LaunchedEffect
-        credentialMatchedPresetIds = viewModel.matchingCredentialPresetIds(source)
-        credentialMatchSnapshot = credentialRequest
-    }
-    val presetPlans = remember(appSettings, unsavedPresetName, credentialMatchSnapshot, credentialMatchedPresetIds) {
-        appSettings?.takeIf { credentialMatchSnapshot == credentialRequest }?.let {
-            presetCarouselPlans(it, unsavedPresetName, credentialMatchedPresetIds)
-        }
-    }
-    val presets = presetPlans?.presets.orEmpty()
-    var presetModelIssues by remember {
-        mutableStateOf<Map<String, List<TranslationPresetModelIssue>>?>(null)
-    }
-    var startMode by remember { mutableStateOf(StartMode.SYSTEM) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val picker = rememberHomePresetPicker(appSettings, viewModel, snackbarHostState)
     val preferredStartMode by CaptureStartPreference.mode.collectAsState()
     val accessibilityConnected by dev.clickn.translate.trigger.ClickTranslateAccessibilityService.connected.collectAsState()
-    LaunchedEffect(accessibilityConnected) {
-        accessibilityServiceEnabled = AccessibilityServiceStatus.isEnabled(context)
-    }
+    val startMode = resolveCaptureStartMode(preferredStartMode, shizukuAvail)
     var overlayPermissionRequestRunning by remember { mutableStateOf(false) }
     var showClearRegionDialog by remember { mutableStateOf(false) }
     var showSharePrompt by rememberSaveable { mutableStateOf(false) }
@@ -246,11 +230,6 @@ fun MainScreen(
     var floatingTourCompleted by remember(context) {
         mutableStateOf(FloatingMenuTourPrefs.isCompleted(context))
     }
-    var pendingPresetSwitch by remember { mutableStateOf<TranslationPreset?>(null) }
-    var pendingSaveBeforePresetSwitch by remember { mutableStateOf<TranslationPreset?>(null) }
-    var pendingPresetSaveName by rememberSaveable { mutableStateOf("") }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val presetNotReadyMessage = stringResource(R.string.main_preset_models_not_ready_message)
     val shareSubject = stringResource(R.string.settings_about_share_subject)
     val shareText = stringResource(
         R.string.settings_about_share_text,
@@ -265,9 +244,6 @@ fun MainScreen(
             text = shareText,
             chooserTitle = shareChooserTitle,
         )
-    }
-    LaunchedEffect(presets) {
-        presetModelIssues = viewModel.presetModelIssues(presets)
     }
     LaunchedEffect(viewModel) {
         val storedPresetPageSeen = viewModel.hasSeenMainStatusPreset()
@@ -284,76 +260,40 @@ fun MainScreen(
         onDispose(stopObserving)
     }
 
-    // 主屏一进就触发自动检查更新。autoCheckIfDue 内部 1h 节流，频繁进出主屏不会浪费 API
-     // 额度；只有 hasUpdate（且不是用户已跳过的版本）时才弹 dialog，已最新 / 失败 静默不打扰。
-    // hiltViewModel<UpdateViewModel>() 与 AboutContent 内部那个调用拿到同一实例，dialog 共享 state。
-    val updateVm: dev.clickn.translate.update.UpdateViewModel = hiltViewModel()
-    val topUpdateState by updateVm.state.collectAsState()
-    val autoChecking by updateVm.autoChecking.collectAsState()
+    val updateVm: UpdateViewModel = hiltViewModel()
+    val updateState by updateVm.state.collectAsState()
+    val checking by updateVm.autoChecking.collectAsState()
     val mainGestureGuidesEnabled = shouldEnableMainGestureGuides(
-        floatingTourCompleted = floatingTourCompleted,
-        autoChecking = autoChecking,
-        sharePromptVisible = showSharePrompt,
-        updateDialogVisible =
-            topUpdateState !is dev.clickn.translate.update.UpdateViewModel.State.Idle,
-    )
-    LaunchedEffect(Unit) {
+        floatingTourCompleted, checking, showSharePrompt, updateState !is UpdateViewModel.State.Idle)
+    LaunchedEffect(viewModel, updateVm) {
         updateVm.autoCheckIfDue()
-        if (!viewModel.recordMainScreenEntryForSharePrompt()) return@LaunchedEffect
-
-        delay(SHARE_PROMPT_DELAY_MS)
-        val updateBlocksPrompt =
-            updateVm.autoChecking.value ||
-                updateVm.state.value !is dev.clickn.translate.update.UpdateViewModel.State.Idle
-        if (updateBlocksPrompt) return@LaunchedEffect
-
-        viewModel.markSharePromptShown()
-        showSharePrompt = true
+        if (viewModel.recordMainScreenEntryForSharePrompt()) {
+            delay(SHARE_PROMPT_DELAY_MS)
+            if (updateVm.autoChecking.value || updateVm.state.value !is UpdateViewModel.State.Idle) return@LaunchedEffect
+            viewModel.markSharePromptShown()
+            showSharePrompt = true
+        }
     }
-    // dialog 必须挂在 MainScreen 顶层，否则用户没滚到"关于"卡看不到自动检测的弹窗。
-    // 0.3.0 及之前 dialog 只在 AboutContent 内挂载，导致"自动检测确实跑了但用户感觉没反应"。
     ReleaseUpdateHost(updateVm)
 
-    // Shizuku 就绪时默认选 Shizuku（用户未手动切换过的前提下）。
-    // 进入页面时 shizukuAvail 还在初始 NOT_INSTALLED，等 ON_RESUME 探测完才真实；
-    // 这里跟着变化走，确保用户进来直接看到最优选项。
-    LaunchedEffect(shizukuAvail, preferredStartMode) {
-        startMode = resolveCaptureStartMode(preferredStartMode, shizukuAvail)
-    }
-
-    // binder 死亡 / 重启 / shell 特权变化都会触发重算 Availability，避免「Shizuku 被外部
-    // 停了 / 未配对但 UI 还停留在『就绪 ✓』」的不一致。比仅在 ON_RESUME 探测可靠。
-    val shizukuBinderAlive by viewModel.shizukuBinderAlive.collectAsState()
-    val shizukuShellOk by viewModel.shizukuShellPrivilegeOk.collectAsState()
-    LaunchedEffect(shizukuBinderAlive, shizukuShellOk) {
-        shizukuAvail = viewModel.shizukuAvailability(context)
-    }
-
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, presets) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch {
-                    canDrawOverlay = Settings.canDrawOverlays(context)
-                    region = viewModel.currentRegion()
-                    shizukuAvail = viewModel.shizukuAvailability(context)
-                    batteryOk = RomHelper.isIgnoringBatteryOptimizations(context)
-                    accessibilityServiceEnabled = AccessibilityServiceStatus.isEnabled(context)
-                    if (!batteryOk) {
-                        repeat(5) {
-                            if (!batteryOk) {
-                                delay(200)
-                                batteryOk =
-                                    RomHelper.isIgnoringBatteryOptimizations(context)
-                            }
-                        }
-                    }
-                    presetModelIssues = viewModel.presetModelIssues(presets)
-                }
+    val owner = LocalLifecycleOwner.current
+    val binder by viewModel.shizukuBinderAlive.collectAsState()
+    val privilege by viewModel.shizukuShellPrivilegeOk.collectAsState()
+    LaunchedEffect(owner, viewModel, binder, privilege, accessibilityConnected) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            canDrawOverlay = Settings.canDrawOverlays(context)
+            accessibilityServiceEnabled = AccessibilityServiceStatus.isEnabled(context)
+            shizukuAvail = viewModel.shizukuAvailability(context)
+            region = viewModel.currentRegion()
+            batteryOk = RomHelper.isIgnoringBatteryOptimizations(context)
+            // Some OEM settings screens commit the power exemption shortly after onResume.
+            // The scope cancels the retry when the user leaves the page again.
+            var remaining = 5
+            while (!batteryOk && remaining-- > 0) {
+                delay(200)
+                batteryOk = RomHelper.isIgnoringBatteryOptimizations(context)
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     if (showClearRegionDialog) {
@@ -385,142 +325,6 @@ fun MainScreen(
                 onShareApp()
             },
             onDecline = { showSharePrompt = false },
-        )
-    }
-
-    val applyPresetNow: (TranslationPreset) -> Unit = { preset ->
-        scope.launchPresetEdit(context) {
-            if (!viewModel.applyTranslationPreset(preset.id)) {
-                presetModelIssues = viewModel.presetModelIssues(presets)
-                snackbarHostState.showSnackbar(presetNotReadyMessage)
-            }
-        }
-    }
-
-    pendingPresetSwitch?.let { target ->
-        CatalystAlertDialog(
-            onDismissRequest = { pendingPresetSwitch = null },
-            title = { Text(stringResource(R.string.main_preset_unsaved_switch_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.main_preset_unsaved_switch_message,
-                        translationPresetDisplayName(target),
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingPresetSwitch = null
-                        pendingPresetSaveName = ""
-                        pendingSaveBeforePresetSwitch = target
-                    }
-                ) {
-                    Text(stringResource(R.string.main_preset_save_then_apply))
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            pendingPresetSwitch = null
-                            applyPresetNow(target)
-                        }
-                    ) {
-                        Text(stringResource(R.string.main_preset_discard_then_apply))
-                    }
-                    TextButton(onClick = { pendingPresetSwitch = null }) {
-                        Text(stringResource(R.string.main_preset_switch_cancel))
-                    }
-                }
-            },
-        )
-    }
-
-    pendingSaveBeforePresetSwitch?.let { target ->
-        val draft = presets.firstOrNull {
-            it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID
-        }
-        val existingPresetNames = presets
-            .filterNot { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
-            .map { translationPresetDisplayName(it) }
-        val duplicateName = translationPresetNameExists(
-            pendingPresetSaveName,
-            existingPresetNames,
-        )
-        val saveNameValid =
-            normalizedTranslationPresetName(pendingPresetSaveName) != null && !duplicateName
-        CatalystAlertDialog(
-            onDismissRequest = {
-                pendingSaveBeforePresetSwitch = null
-                pendingPresetSaveName = ""
-            },
-            title = {
-                Text(stringResource(R.string.settings_translation_preset_save_dialog_title))
-            },
-            text = {
-                OutlinedTextField(
-                    value = pendingPresetSaveName,
-                    onValueChange = { pendingPresetSaveName = it },
-                    label = { Text(stringResource(R.string.settings_translation_preset_name)) },
-                    placeholder = {
-                        Text(stringResource(R.string.settings_translation_preset_name_placeholder))
-                    },
-                    isError = duplicateName,
-                    supportingText = if (duplicateName) {
-                        {
-                            Text(
-                                stringResource(
-                                    R.string.settings_translation_preset_name_duplicate
-                                )
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = saveNameValid && draft != null,
-                    onClick = {
-                        val presetToSave = draft?.let {
-                            namedTranslationPresetOrNull(
-                                preset = it,
-                                nameInput = pendingPresetSaveName,
-                                id = newCustomPresetId(),
-                            )
-                        } ?: return@TextButton
-                        pendingSaveBeforePresetSwitch = null
-                        pendingPresetSaveName = ""
-                        scope.launchPresetEdit(context) {
-                            if (!viewModel.saveTranslationPresetAndApply(
-                                    presetToSave = presetToSave,
-                                    targetId = target.id,
-                                )
-                            ) {
-                                presetModelIssues = viewModel.presetModelIssues(presets)
-                                snackbarHostState.showSnackbar(presetNotReadyMessage)
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.main_preset_save_then_apply))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        pendingSaveBeforePresetSwitch = null
-                        pendingPresetSaveName = ""
-                    }
-                ) {
-                    Text(stringResource(R.string.main_preset_switch_cancel))
-                }
-            },
         )
     }
 
@@ -577,23 +381,11 @@ fun MainScreen(
                 shizukuAvail = shizukuAvail,
                 batteryOk = batteryOk,
                 serviceRunning = serviceRunning,
-                presets = presets,
-                activePresetId = presetPlans?.currentPresetId.orEmpty(),
-                modelIssuesByPreset = presetModelIssues,
-                onPresetSelected = { preset ->
-                    if (shouldConfirmUnsavedPresetSwitch(
-                            currentPresetId = presetPlans?.currentPresetId.orEmpty(),
-                            targetPresetId = preset.id,
-                        )
-                    ) {
-                        pendingPresetSwitch = preset
-                    } else {
-                        applyPresetNow(preset)
-                    }
-                },
-                onPresetBlocked = {
-                    scope.launch { snackbarHostState.showSnackbar(presetNotReadyMessage) }
-                },
+                presets = picker.entries,
+                activePresetId = picker.active,
+                modelIssuesByPreset = picker.issues,
+                onPresetSelected = picker.select,
+                onPresetBlocked = picker.blocked,
                 showPresetDiscoveryHint =
                     presetPageSeen == false &&
                         mainGestureGuidesEnabled,
@@ -902,17 +694,18 @@ fun MainScreen(
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
-                        RomHelper.launchFirstAvailable(context, RomHelper.autoStartIntents(context))
+                        if (!RomHelper.launchFirstAvailable(context, RomHelper.autoStartIntents(context))) {
+                            Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
+                        }
                     }
                 ) { Text(stringResource(R.string.main_btn_open_autostart)) }
                 OutlinedButton(
                     enabled = !batteryOk,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
-                        RomHelper.launchFirstAvailable(
-                            context,
-                            RomHelper.batteryWhitelistIntents(context)
-                        )
+                        if (!RomHelper.launchFirstAvailable(context, RomHelper.batteryWhitelistIntents(context))) {
+                            Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
+                        }
                     }
                 ) {
                     Text(
@@ -928,7 +721,9 @@ fun MainScreen(
                     onClick = {
                         scope.launch {
                             if (!viewModel.enableAccessibilityViaShizuku()) {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                if (!RomHelper.launchFirstAvailable(context, listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))) {
+                                    Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
+                                }
                             }
                             accessibilityServiceEnabled = AccessibilityServiceStatus.isEnabled(context)
                         }
@@ -967,120 +762,41 @@ private fun AboutContent(
     onShareApp: () -> Unit,
 ) {
     val context = LocalContext.current
-    val updateVm: dev.clickn.translate.update.UpdateViewModel = hiltViewModel()
-    val updateState by updateVm.state.collectAsState()
-
-    Image(
-        painter = painterResource(R.drawable.brand_logo),
-        contentDescription = stringResource(R.string.app_name),
-        modifier = Modifier.size(56.dp),
-    )
-    Text(
-        text = stringResource(R.string.settings_about_tagline),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-
-    OutlinedButton(
-        enabled = updateState !is dev.clickn.translate.update.UpdateViewModel.State.Checking,
-        onClick = {
-            if (AppBrand.updatesEnabled) updateVm.check()
-            else runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.RELEASE_PAGE_URL)))
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            stringResource(
-                if (!AppBrand.updatesEnabled) R.string.update_dialog_btn_open_release
-                else if (updateState is dev.clickn.translate.update.UpdateViewModel.State.Checking)
-                    R.string.update_btn_checking
-                else R.string.update_btn_check
-            )
-        )
+    val updater = hiltViewModel<UpdateViewModel>()
+    val state by updater.state.collectAsState()
+    val checking = state is UpdateViewModel.State.Checking
+    val checkLabel = when {
+        !AppBrand.updatesEnabled -> R.string.update_dialog_btn_open_release
+        checking -> R.string.update_btn_checking
+        else -> R.string.update_btn_check
     }
+    val colors = MaterialTheme.colorScheme
+    Image(painterResource(R.drawable.brand_logo), stringResource(R.string.app_name), Modifier.size(56.dp))
+    Text(stringResource(R.string.settings_about_tagline), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    OutlinedButton(onClick = {
+        if (AppBrand.updatesEnabled) updater.check() else openExternalBrowser(context, UpdateChecker.RELEASE_PAGE_URL)
+    }, Modifier.fillMaxWidth(), enabled = !checking) { Text(stringResource(checkLabel)) }
 
-    Text(
-        text = stringResource(R.string.settings_about_github_label),
-        style = MaterialTheme.typography.labelLarge
-    )
-    Text(
-        text = GITHUB_URL,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary
-    )
-    OutlinedButton(
-        onClick = {
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_URL))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) { Text(stringResource(R.string.settings_about_open_github)) }
-
-    OutlinedButton(
-        onClick = {
-            runCatching {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(USER_GUIDE_URL))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) { Text(stringResource(R.string.settings_about_user_guide)) }
-
-    Text(
-        text = stringResource(R.string.settings_about_share_label),
-        style = MaterialTheme.typography.labelLarge
-    )
-    Text(
-        text = stringResource(R.string.settings_about_share_summary),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    OutlinedButton(
-        onClick = onShareApp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(Icons.Default.Share, contentDescription = null)
-        Text(
-            stringResource(R.string.settings_about_share_action),
-            modifier = Modifier.padding(start = 8.dp)
-        )
+    Text(stringResource(R.string.settings_about_github_label), style = MaterialTheme.typography.labelLarge)
+    Text(GITHUB_URL, style = MaterialTheme.typography.bodySmall, color = colors.primary)
+    OutlinedButton(onClick = { openExternalBrowser(context, GITHUB_URL) }, Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.settings_about_open_github))
     }
-
-    Text(
-        text = stringResource(R.string.brand_community_label),
-        style = MaterialTheme.typography.labelLarge
-    )
-    Text(
-        text = "@jabrail_digital",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    OutlinedButton(
-        onClick = {
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppBrand.COMMUNITY_URL))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-        Text(
-            stringResource(R.string.brand_join_community),
-            modifier = Modifier.padding(start = 8.dp)
-        )
+    OutlinedButton(onClick = { openExternalBrowser(context, USER_GUIDE_URL) }, Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.settings_about_user_guide))
     }
-
-    // 注意：UpdateResultDialog 已提到 MainScreen 顶层（避免自动检测弹窗被关于卡折叠遮住），
-    // 这里不再重复挂——同一 ViewModel state，顶层 dialog 也响应"检查更新"按钮触发的 check()。
+    Text(stringResource(R.string.settings_about_share_label), style = MaterialTheme.typography.labelLarge)
+    Text(stringResource(R.string.settings_about_share_summary), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    OutlinedButton(onClick = onShareApp, Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.Share, null)
+        Text(stringResource(R.string.settings_about_share_action), Modifier.padding(start = 8.dp))
+    }
+    Text(stringResource(R.string.brand_community_label), style = MaterialTheme.typography.labelLarge)
+    Text("@jabrail_digital", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    OutlinedButton(onClick = { openExternalBrowser(context, AppBrand.COMMUNITY_URL) }, Modifier.fillMaxWidth()) {
+        Icon(Icons.AutoMirrored.Filled.OpenInNew, null)
+        Text(stringResource(R.string.brand_join_community), Modifier.padding(start = 8.dp))
+    }
 }
 
 private fun launchAppShare(
@@ -1089,17 +805,15 @@ private fun launchAppShare(
     text: String,
     chooserTitle: String,
 ) {
-    runCatching {
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_TITLE, subject)
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        context.startActivity(
-            Intent.createChooser(sendIntent, chooserTitle)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+    val payload = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TITLE, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    val chooser = Intent.createChooser(payload, chooserTitle)
+    if (!RomHelper.launchFirstAvailable(context, listOf(chooser))) {
+        Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -1108,84 +822,27 @@ private fun SharePromptDialog(
     onShare: () -> Unit,
     onDecline: () -> Unit,
 ) {
-    val palette = FloatingMenuTourPalette.colors(
-        nightMode = MaterialTheme.colorScheme.background.luminance() < 0.5f,
-    )
-    val surfaceColor = Color(palette.surface)
-    val textColor = Color(palette.text)
-    val secondaryTextColor = Color(palette.secondaryText)
-    val accentColor = Color(palette.accent)
-    val actionTextColor = Color(palette.actionText)
-    val borderColor = Color(palette.border)
-
-    Dialog(
-        onDismissRequest = onDecline,
-        properties = DialogProperties(
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false,
-        ),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 440.dp)
-                .padding(horizontal = 24.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = surfaceColor,
-            contentColor = textColor,
-            border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 16.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Surface(
-                    modifier = Modifier.size(44.dp),
-                    shape = CircleShape,
-                    color = borderColor.copy(alpha = 0.24f),
-                    contentColor = accentColor,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
+    val ink = FloatingMenuTourPalette.colors(MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    val accent = Color(ink.accent)
+    val secondary = Color(ink.secondaryText)
+    val borderColor = Color(ink.border)
+    Dialog(onDismissRequest = onDecline,
+        properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
+        Surface(Modifier.padding(horizontal = 24.dp).widthIn(max = 440.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp), color = Color(ink.surface), contentColor = Color(ink.text),
+            border = BorderStroke(1.dp, borderColor), shadowElevation = 16.dp) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Surface(Modifier.size(44.dp), shape = CircleShape, color = borderColor.copy(alpha = .24f)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Share, null, Modifier.size(22.dp), tint = accent) }
                 }
-                Text(
-                    text = stringResource(R.string.main_share_prompt_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textColor,
-                )
-                Text(
-                    text = stringResource(R.string.main_share_prompt_message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = secondaryTextColor,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(
-                        onClick = onDecline,
-                        border = BorderStroke(1.dp, borderColor),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = secondaryTextColor,
-                        ),
-                    ) {
-                        Text(stringResource(R.string.main_share_prompt_decline))
-                    }
-                    Button(
-                        onClick = onShare,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentColor,
-                            contentColor = actionTextColor,
-                        ),
-                    ) {
+                Text(stringResource(R.string.main_share_prompt_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.main_share_prompt_message), style = MaterialTheme.typography.bodyMedium, color = secondary)
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = onDecline, border = BorderStroke(1.dp, borderColor),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = secondary)) { Text(stringResource(R.string.main_share_prompt_decline)) }
+                    Button(onClick = onShare, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(ink.actionText))) {
                         Text(stringResource(R.string.main_share_prompt_confirm))
                     }
                 }
@@ -1843,7 +1500,7 @@ private fun StatusPresetCarousel(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(196.dp),
+            .height(presetPaneHeight(196, LocalDensity.current.fontScale).dp),
     ) {
         VerticalPager(
             state = pagerState,
@@ -2061,217 +1718,131 @@ internal fun PresetCarousel(
     showHorizontalDiscoveryHint: Boolean = false,
     onHorizontalCarouselSeen: () -> Unit = {},
 ) {
-    val presetIds = remember(presets) { presets.map(TranslationPreset::id) }
-    val initialIndex = remember(presetIds, activePresetId) {
-        presetCarouselActiveIndex(presetIds, activePresetId)
+    val ids = remember(presets) { presets.map { it.id } }
+    val pager = rememberPagerState(initialPage = presetCarouselInitialPage(ids.size, presetCarouselActiveIndex(ids, activePresetId))) {
+        presetCarouselPageCount(ids.size)
     }
-    val pageCount = presetCarouselPageCount(presets.size)
-    val initialPage = remember(presetIds, initialIndex) {
-        presetCarouselInitialPage(presets.size, initialIndex)
-    }
-    val pagerState = rememberPagerState(initialPage = initialPage) { pageCount }
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current.density
-    val autoApplyProgress = remember(pagerState) { Animatable(0f) }
-    val currentOnHorizontalCarouselSeen by rememberUpdatedState(onHorizontalCarouselSeen)
-    var userScrollObserved by remember(pagerState) { mutableStateOf(false) }
-    var pendingAutoApplyPage by remember(pagerState) { mutableStateOf<Int?>(null) }
-    var discoveryHintPlayed by rememberSaveable { mutableStateOf(false) }
-    var discoveryGuideVisible by remember { mutableStateOf(false) }
-    var discoveryScrollObserved by remember(pagerState) { mutableStateOf(false) }
-    var discoveryScrollStartPage by remember(pagerState) {
-        mutableIntStateOf(pagerState.settledPage)
+    val seen by rememberUpdatedState(onHorizontalCarouselSeen)
+    val select by rememberUpdatedState<(Int) -> Unit> {
+        selectSettledPreset(it, presets, activePresetId, modelIssuesByPreset, onPresetSelected, onPresetBlocked)
     }
+    val progress = remember { Animatable(0f) }
+    var pending by remember { mutableStateOf<Int?>(null) }
+    var showGuide by remember { mutableStateOf(false) }
+    var guidePlayed by rememberSaveable { mutableStateOf(false) }
+    val fonts = LocalDensity.current.fontScale
 
-    val applySettledPage by rememberUpdatedState<(Int) -> Unit> { page ->
-        selectSettledPreset(page, presets, activePresetId, modelIssuesByPreset, onPresetSelected, onPresetBlocked)
-    }
-
-    LaunchedEffect(pagerState, presetIds, activePresetId, modelIssuesByPreset) {
-        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
-            .distinctUntilChanged()
-            .collectLatest { (scrolling, settledPage) ->
-                if (scrolling) {
-                    if (!discoveryScrollObserved) {
-                        discoveryScrollStartPage = settledPage
-                    }
-                    discoveryScrollObserved = true
-                    discoveryGuideVisible = false
-                    pendingAutoApplyPage = null
-                    autoApplyProgress.snapTo(0f)
-                    userScrollObserved = true
-                } else {
-                    if (
-                        discoveryScrollObserved &&
-                        settledPage != discoveryScrollStartPage
-                    ) {
-                        currentOnHorizontalCarouselSeen()
-                    }
-                    discoveryScrollObserved = false
-                    if (!userScrollObserved) return@collectLatest
-                    pendingAutoApplyPage = settledPage
-                    try {
-                        autoApplyProgress.snapTo(0f)
-                        autoApplyProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(
-                                durationMillis = PRESET_AUTO_APPLY_SETTLE_DELAY_MS.toInt(),
-                                easing = LinearEasing,
-                            ),
-                        )
-                        userScrollObserved = false
-                        applySettledPage(settledPage)
-                    } finally {
-                        if (pendingAutoApplyPage == settledPage) {
-                            pendingAutoApplyPage = null
-                        }
-                    }
-                }
+    // Finish synchronising an externally changed selection before listening to the pager.
+    // Accessibility can reach a page without ever emitting an intermediate scrolling frame.
+    LaunchedEffect(pager, ids, activePresetId) {
+        pending = null
+        if (ids.isEmpty()) return@LaunchedEffect
+        val activeIndex = ids.indexOf(activePresetId)
+        if (activeIndex >= 0) {
+            val target = presetCarouselNearestPage(pager.settledPage, ids.size, activeIndex)
+            if (pager.settledPage != target) pager.scrollToPage(target)
+        }
+        val pages = PresetPageVisits(pager.settledPage)
+        snapshotFlow { pager.isScrollInProgress to pager.settledPage }.collectLatest { (moving, page) ->
+            if (moving) {
+                showGuide = false
+                return@collectLatest
             }
+            if (pages.newArrival(page)) seen()
+            if (!pages.needsSelection(page)) return@collectLatest
+            pending = page
+            try {
+                progress.snapTo(0f)
+                progress.animateTo(1f, tween(PRESET_AUTO_APPLY_SETTLE_DELAY_MS.toInt(), easing = LinearEasing))
+                pages.handled(page)
+                select(page)
+            } finally {
+                pending = null
+            }
+        }
     }
-
-    LaunchedEffect(pagerState, showHorizontalDiscoveryHint, presets.size) {
-        discoveryGuideVisible = false
-        if (!showHorizontalDiscoveryHint) return@LaunchedEffect
+    LaunchedEffect(showHorizontalDiscoveryHint, ids.size, pager) {
+        if (!showHorizontalDiscoveryHint || guidePlayed || ids.size < 2) return@LaunchedEffect
         delay(HORIZONTAL_DISCOVERY_HINT_DELAY_MS)
-        if (
-            !shouldRunHorizontalDiscoveryHint(
-                hintEnabled = showHorizontalDiscoveryHint,
-                hintAlreadyPlayed = discoveryHintPlayed,
-                hostVisible = true,
-                isScrollInProgress = pagerState.isScrollInProgress,
-                itemCount = presets.size,
-            )
-        ) {
-            return@LaunchedEffect
-        }
-        discoveryHintPlayed = true
-        discoveryGuideVisible = true
-        try {
-            delay(HORIZONTAL_DISCOVERY_HINT_VISIBLE_MS)
-        } finally {
-            discoveryGuideVisible = false
-        }
+        if (pager.isScrollInProgress) return@LaunchedEffect
+        guidePlayed = true
+        showGuide = true
+        try { delay(HORIZONTAL_DISCOVERY_HINT_VISIBLE_MS) } finally { showGuide = false }
     }
 
-    LaunchedEffect(activePresetId, presetIds) {
-        val targetIndex = presetIds.indexOf(activePresetId)
-        if (targetIndex >= 0) {
-            val targetPage = presetCarouselNearestPage(
-                currentPage = pagerState.settledPage,
-                itemCount = presets.size,
-                targetIndex = targetIndex,
-            )
-            if (targetPage != pagerState.settledPage) pagerState.scrollToPage(targetPage)
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(140.dp),
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 46.dp),
-            pageSpacing = 12.dp,
-            verticalAlignment = Alignment.CenterVertically,
-        ) { page ->
-            val preset = presetCarouselItemIndex(page, presets.size)?.let(presets::get) ?: return@HorizontalPager
-            val pageOffset = (
-                (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
-            ).coerceIn(-1f, 1f)
-            val centered = page == pagerState.settledPage
-            val waitingForAutoApply = page == pendingAutoApplyPage
-            val selected = presetCarouselIsApplied(
-                presetId = preset.id,
-                activePresetId = activePresetId,
-            )
-            val pivotX = when {
-                pageOffset < 0f -> 1f
-                pageOffset > 0f -> 0f
-                else -> 0.5f
-            }
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(132.dp)
-                    .presetAutoApplyFlowBorder(
-                        visible = waitingForAutoApply,
-                        progress = autoApplyProgress.value,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    .graphicsLayer {
-                        rotationY = presetCarouselOutwardRotation(pageOffset)
-                        scaleX = presetCarouselScale(pageOffset)
-                        scaleY = presetCarouselScale(pageOffset)
-                        alpha = 1f - (abs(pageOffset) * 0.22f)
-                        cameraDistance = 14f * density
-                        transformOrigin = TransformOrigin(pivotX, 0.5f)
-                    }
-                    .clickable(enabled = !centered) {
-                        if (!centered) {
-                            scope.launch { pagerState.animateScrollToPage(page) }
-                        }
-                    },
-                colors = CardDefaults.cardColors(
-                    containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    },
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = translationPresetDisplayName(preset),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = mainTranslationPresetNameMaxLines(preset.id),
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    mainPresetDetailLines(translationPresetSummary(preset)).forEach { detail ->
-                        Text(
-                            text = detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+    Box(Modifier.fillMaxWidth().height(presetPaneHeight(140, fonts).dp)) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("preset-pages"),
+            contentPadding = PaddingValues(horizontal = 46.dp), pageSpacing = 12.dp) { page ->
+            val index = presetCarouselItemIndex(page, presets.size) ?: return@HorizontalPager
+            val entry = presets[index]
+            val centered = page == pager.settledPage
+            val applied = entry.id == activePresetId
+            val accent = MaterialTheme.colorScheme.primary
+            val style = Modifier.fillMaxWidth().height(presetPaneHeight(132, fonts).dp)
+                .presetAutoApplyFlowBorder(page == pending, { progress.value }, accent)
+                .graphicsLayer {
+                    val offset = ((page - pager.currentPage) - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                    cameraDistance = 14f * density
+                    transformOrigin = TransformOrigin(when {
+                        offset < 0f -> 1f
+                        offset > 0f -> 0f
+                        else -> 0.5f
+                    }, 0.5f)
+                    rotationY = presetCarouselOutwardRotation(offset)
+                    scaleX = presetCarouselScale(offset)
+                    scaleY = scaleX
+                    alpha = 1f - 0.22f * abs(offset)
                 }
+                .semantics { selected = applied }
+                .testTag("preset-" + entry.id)
+            // A side card and a TalkBack click both move to the same page; the selection
+            // is applied only after the page settles, also for key and swipe navigation.
+            val navigation = if (centered) Modifier else Modifier.clickable {
+                scope.launch { pager.animateScrollToPage(page) }
             }
+            PresetChoiceCard(entry, applied, style.then(navigation))
         }
-        if (discoveryGuideVisible) {
-            SwipeHorizontalGuide(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .offset(
-                        y = horizontalDiscoveryGuideYOffsetDp(
-                            HorizontalDiscoveryGuideHost.PRESET,
-                        ).dp,
-                    )
-                    .size(width = 200.dp, height = 84.dp),
-            )
+        if (showGuide) SwipeHorizontalGuide(
+            Modifier.align(Alignment.Center)
+                .offset(y = horizontalDiscoveryGuideYOffsetDp(HorizontalDiscoveryGuideHost.PRESET).dp)
+                .size(width = 200.dp, height = 84.dp)
+        )
+    }
+}
+
+internal class PresetPageVisits(initialPage: Int) {
+    private var arrival = initialPage
+    private var completed = initialPage
+
+    fun newArrival(page: Int): Boolean {
+        if (page == arrival) return false
+        arrival = page
+        return true
+    }
+
+    fun needsSelection(page: Int): Boolean = page != completed
+    fun handled(page: Int) { completed = page }
+}
+
+internal fun presetPaneHeight(base: Int, fontScale: Float): Float =
+    base + 110f * (fontScale - 1f).coerceAtLeast(0f)
+
+@Composable
+private fun PresetChoiceCard(preset: TranslationPreset, active: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val accent = if (active) colors.primary else colors.outlineVariant
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = colors.onSurface),
+        border = BorderStroke(1.dp, accent), elevation = CardDefaults.cardElevation(0.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(translationPresetDisplayName(preset), style = MaterialTheme.typography.titleSmall,
+                color = if (active) colors.primary else colors.onSurface, fontWeight = FontWeight.SemiBold,
+                maxLines = mainTranslationPresetNameMaxLines(preset.id), overflow = TextOverflow.Ellipsis)
+            for (line in mainPresetDetailLines(translationPresetSummary(preset))) {
+                Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -2300,6 +1871,107 @@ internal fun CoroutineScope.launchPresetEdit(context: Context, edit: suspend () 
     } catch (_: SecureSettingsUnavailableException) {
         Toast.makeText(context, R.string.settings_secure_storage_unavailable, Toast.LENGTH_LONG).show()
     }
+}
+
+internal class HomePresetPicker(
+    val entries: List<TranslationPreset>,
+    val active: String,
+    val issues: Map<String, List<TranslationPresetModelIssue>>?,
+    val select: (TranslationPreset) -> Unit,
+    val blocked: () -> Unit,
+)
+
+@Composable
+internal fun rememberHomePresetPicker(
+    settings: AppSettings?, viewModel: MainViewModel, snackbar: SnackbarHostState, enabled: Boolean = true,
+): HomePresetPicker {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val owner = LocalLifecycleOwner.current
+    val draftLabel = stringResource(R.string.settings_translation_preset_unsaved_name)
+    val missingModels = stringResource(R.string.main_preset_models_not_ready_message)
+    val credentials = remember(settings) { settings?.let { dev.clickn.translate.data.PresetCredentialPolicy.capture("", it) } }
+    var matching by remember(viewModel, settings?.translationPresets, credentials) { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(viewModel, settings?.translationPresets, credentials) {
+        if (settings != null) {
+            matching = try { viewModel.matchingCredentialPresetIds(settings) }
+            catch (_: SecureSettingsUnavailableException) { emptySet() }
+        }
+    }
+    val plans = remember(settings, draftLabel, matching) {
+        if (settings == null) null else matching?.let { presetCarouselPlans(settings, draftLabel, it) }
+    }
+    val entries = plans?.presets.orEmpty()
+    val active = plans?.currentPresetId.orEmpty()
+    var issues by remember(viewModel, entries) { mutableStateOf<Map<String, List<TranslationPresetModelIssue>>?>(null) }
+    LaunchedEffect(owner, viewModel, entries) {
+        if (entries.isNotEmpty()) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            issues = viewModel.presetModelIssues(entries)
+        }
+    }
+    var targetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var saving by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var applying by remember { mutableStateOf(false) }
+    val target = entries.find { it.id == targetId }
+    fun dismiss() { targetId = null; saving = false; name = "" }
+    fun apply(target: TranslationPreset, draft: TranslationPreset? = null) {
+        if (!enabled || applying) return
+        dismiss()
+        applying = true
+        scope.launchPresetEdit(context) {
+            try {
+                val done = if (draft != null) viewModel.saveTranslationPresetAndApply(draft, target.id)
+                    else viewModel.applyTranslationPreset(target.id)
+                if (!done) {
+                    issues = viewModel.presetModelIssues(entries)
+                    snackbar.showSnackbar(missingModels)
+                }
+            } finally { applying = false }
+        }
+    }
+    if (enabled && target != null) {
+        if (saving) {
+            val draft = entries.firstOrNull { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
+            val existing = entries.filter { it.id != TranslationPresetCatalog.UNSAVED_DRAFT_ID }.map { translationPresetDisplayName(it) }
+            val duplicate = translationPresetNameExists(name, existing)
+            CatalystAlertDialog(onDismissRequest = ::dismiss,
+                title = { Text(stringResource(R.string.settings_translation_preset_save_dialog_title)) },
+                text = {
+                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.settings_translation_preset_name)) },
+                        placeholder = { Text(stringResource(R.string.settings_translation_preset_name_placeholder)) },
+                        singleLine = true, isError = duplicate, supportingText = if (duplicate) {
+                            { Text(stringResource(R.string.settings_translation_preset_name_duplicate)) }
+                        } else null)
+                },
+                confirmButton = {
+                    TextButton(enabled = draft != null && normalizedTranslationPresetName(name) != null && !duplicate,
+                        onClick = { draft?.let { namedTranslationPresetOrNull(it, name, newCustomPresetId()) }?.let { apply(target, it) } }) {
+                        Text(stringResource(R.string.main_preset_save_then_apply))
+                    }
+                }, dismissButton = { CancelPresetSwitch(::dismiss) })
+        } else {
+            CatalystAlertDialog(onDismissRequest = ::dismiss, title = { Text(stringResource(R.string.main_preset_unsaved_switch_title)) },
+                text = { Text(stringResource(R.string.main_preset_unsaved_switch_message, translationPresetDisplayName(target))) },
+                confirmButton = { TextButton(onClick = { saving = true }) { Text(stringResource(R.string.main_preset_save_then_apply)) } },
+                dismissButton = { androidx.compose.foundation.layout.FlowRow {
+                    TextButton(onClick = { apply(target) }) { Text(stringResource(R.string.main_preset_discard_then_apply)) }
+                    CancelPresetSwitch(::dismiss)
+                } })
+        }
+    }
+    return HomePresetPicker(entries, active, issues, select = { chosen ->
+        if (enabled && !applying) {
+            if (shouldConfirmUnsavedPresetSwitch(active, chosen.id)) targetId = chosen.id
+            else apply(chosen)
+        }
+    }, blocked = { if (enabled && !applying) scope.launch { snackbar.showSnackbar(missingModels) } })
+}
+
+@Composable
+private fun CancelPresetSwitch(close: () -> Unit) {
+    TextButton(onClick = close) { Text(stringResource(R.string.main_preset_switch_cancel)) }
 }
 
 internal data class PresetCarouselPlans(
@@ -2391,43 +2063,29 @@ internal fun presetFlowSegments(
 
 private fun Modifier.presetAutoApplyFlowBorder(
     visible: Boolean,
-    progress: Float,
+    progress: () -> Float,
     color: Color,
 ): Modifier = if (!visible) {
     this
 } else {
-    drawWithContent {
-        drawContent()
+    drawWithCache {
         val strokeWidth = 1.dp.toPx()
-        val outset = strokeWidth / 2f
-        val radius = 12.dp.toPx() + outset
-        val borderPath = Path().apply {
-            addRoundRect(
-                RoundRect(
-                    left = -outset,
-                    top = -outset,
-                    right = size.width + outset,
-                    bottom = size.height + outset,
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-            )
+        val outset = strokeWidth / 2
+        val corner = CornerRadius(12.dp.toPx() + outset)
+        val outline = Path().apply {
+            addRoundRect(RoundRect(-outset, -outset, size.width + outset, size.height + outset, corner))
         }
-        val pathMeasure = PathMeasure().apply {
-            setPath(borderPath, forceClosed = true)
-        }
-        presetFlowSegments(progress, pathMeasure.length).forEach { segment ->
-            val segmentPath = Path()
-            pathMeasure.getSegment(
-                startDistance = segment.startDistance,
-                stopDistance = segment.stopDistance,
-                destination = segmentPath,
-                startWithMoveTo = true,
-            )
-            drawPath(
-                path = segmentPath,
-                color = color,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-            )
+        val measure = PathMeasure().apply { setPath(outline, true) }
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        val traced = Path()
+        onDrawWithContent {
+            drawContent()
+            val distance = progress().coerceIn(0f, 1f) * measure.length
+            if (distance > 0f) {
+                traced.reset()
+                measure.getSegment(0f, distance, traced)
+                drawPath(traced, color, style = stroke)
+            }
         }
     }
 }

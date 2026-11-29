@@ -67,6 +67,13 @@ class LlamaEngineHolder @Inject constructor(
     fun installedModelFingerprint(kind: LlmModelKind): String? =
         installedGgufFingerprint(File(installer.modelsDir, kind.fileName))
 
+    /** Identity of the file backing an acquired session, even if an import has since replaced its path. */
+    internal fun loadedModelFingerprint(kind: LlmModelKind): String {
+        val session = checkNotNull(loaded) { "No local model session is running" }
+        check(session.kind == kind) { "The active model does not match the requested model" }
+        return session.fileIdentity
+    }
+
     suspend fun <T> withEngineSession(
         kind: LlmModelKind,
         systemPrompt: String? = null,

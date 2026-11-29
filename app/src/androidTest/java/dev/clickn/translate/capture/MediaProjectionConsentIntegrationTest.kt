@@ -46,7 +46,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -69,16 +68,15 @@ class MediaProjectionConsentIntegrationTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val ui get() = instrumentation.uiAutomation
-    private val frames = AtomicInteger()
     private val lastFrameMs = AtomicLong()
     private val phrases = mapOf("Blue door" to "Синяя дверь", "Green door" to "Зелёная дверь")
-    private val recognized = ConcurrentHashMap.newKeySet<String>()
+    private val recognizedAtMs = ConcurrentHashMap<String, Long>()
     private val frameObserver = object : Timber.Tree() {
         override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-            // Emitted after the production screenshotter converts an ImageReader image to a bitmap.
-            if (tag == "VerticalDiag" && message.startsWith("mediaProjection frame image=")) {
+            // Diagnostic timing only. Successful recognition of the card proves frame delivery.
+            if (tag == "VerticalDiag" && message.contains("screenshot completed type=MediaProjectionScreenshotter ") &&
+                message.contains(" success=true")) {
                 lastFrameMs.set(SystemClock.elapsedRealtime())
-                frames.incrementAndGet()
             }
         }
     }
@@ -110,7 +108,7 @@ class MediaProjectionConsentIntegrationTest {
                 if (body.optString("source") != "en" || body.optString("target") != "ru") return MockResponse().setResponseCode(400)
                 val text = body.getString("q").replace(Regex("\\s+"), " ")
                 val match = phrases.entries.firstOrNull { text.contains(it.key, ignoreCase = true) }
-                if (match != null) recognized.add(match.key)
+                if (match != null) recognizedAtMs.putIfAbsent(match.key, SystemClock.elapsedRealtime())
                 if (match?.key == "Blue door") {
                     if (!allowFirstResponse.await(90, TimeUnit.SECONDS)) return MockResponse().setResponseCode(504)
                     firstResponseIssued.countDown()
@@ -244,13 +242,17 @@ class MediaProjectionConsentIntegrationTest {
             !MainCaptureUiVisibility.snapshot().visible && overlayCount() > 0
         }
         withSourceCard(source) {
-            val before = frames.get()
+            assertFalse("The card was submitted before its capture action", recognizedAtMs.containsKey(source))
+            lastFrameMs.set(0)
             val startedMs = SystemClock.elapsedRealtime()
             context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_TRIGGER_ONCE))
-            waitFor("a fresh bitmap from the real screen capture action") { frames.get() > before }
-            waitFor("local ML Kit reads '$source' and sends it to the loopback translator", 60_000) {
-                source in recognized
+            // Only the displayed card contains the expected source. The action carries no text,
+            // and the card after restart differs from the first, so a stale frame cannot pass.
+            waitFor("ML Kit recognizes '$source' in a fresh projected frame and submits it", 60_000) {
+                recognizedAtMs.containsKey(source)
             }
+            val recognizedMs = requireNotNull(recognizedAtMs[source])
+            assertTrue("The recognition belongs to an earlier capture", recognizedMs >= startedMs)
             if (!expectResult) return@withSourceCard
             val translated = phrases.getValue(source)
             waitFor("the real floating window shows '$translated'") {
@@ -260,7 +262,9 @@ class MediaProjectionConsentIntegrationTest {
                 }
                 shown
             }
-            Log.i("ProjectionConsentTest", "restart: trigger_to_bitmap_ms=${lastFrameMs.get() - startedMs} " +
+            val bitmapMs = lastFrameMs.get().takeIf { it >= startedMs }?.minus(startedMs)
+            Log.i("ProjectionConsentTest", "restart: trigger_to_bitmap_ms=${bitmapMs ?: "unavailable"} " +
+                "trigger_to_received_ocr_ms=${recognizedMs - startedMs} " +
                 "trigger_to_rendered_loopback_translation_ms=${SystemClock.elapsedRealtime() - startedMs}")
             saveRestartScreenshot(translated)
         }
@@ -400,7 +404,7 @@ class MediaProjectionConsentIntegrationTest {
         throw AssertionError(
             "$label timed out. Foreground=${root?.packageName}, buttons=$buttons, service=${serviceRunning()}, " +
                 "running=${CaptureServiceState.running.value}, displays=${captureDisplays()}, worker=${captureWorkerAlive()}, " +
-                "overlays=${overlayCount()}, frames=${frames.get()}, ${shell("dumpsys media_projection").trim()}",
+                "overlays=${overlayCount()}, recognized=${recognizedAtMs.keys}, ${shell("dumpsys media_projection").trim()}",
         )
     }
 

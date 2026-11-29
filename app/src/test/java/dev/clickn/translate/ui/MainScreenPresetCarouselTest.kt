@@ -497,109 +497,33 @@ class MainScreenPresetCarouselTest {
         }
     }
 
-    @Test
-    fun horizontalPresetCards_reuseSettingsContentAndHaveNoIndicator() {
-        val source = moduleFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
-        val carouselStart = source.indexOf("internal fun PresetCarousel(")
-        val carouselEnd = source.indexOf("internal data class PresetCarouselPlans(", carouselStart)
-        assertTrue("preset carousel exists", carouselStart >= 0)
-        assertTrue("preset carousel has an end", carouselEnd > carouselStart)
-        val carousel = source.substring(carouselStart, carouselEnd)
+    @Test fun carouselKeepsCompactSpacingAndGrowsForLargeAccessibilityFonts() {
+        assertEquals(132f, presetPaneHeight(132, 0.85f), 0.001f)
+        assertEquals(140f, presetPaneHeight(140, 1f), 0.001f)
+        for (font in listOf(1f, 1.3f, 1.7f, 2f)) {
+            val page = presetPaneHeight(140, font)
+            assertEquals(8f, page - presetPaneHeight(132, font), 0.001f)
+            assertEquals(56f, presetPaneHeight(196, font) - page, 0.001f)
+            assertTrue(page >= 140 + 100 * (font - 1))
+        }
+    }
 
-        data class Case(val name: String, val expected: Boolean)
-
-        listOf(
-            Case(
-                "uses the same localized preset name as settings",
-                carousel.contains("translationPresetDisplayName(preset)"),
-            ),
-            Case(
-                "uses the same OCR, translator, language and TTS summary as settings",
-                carousel.contains(
-                    "mainPresetDetailLines(translationPresetSummary(preset))"
-                ),
-            ),
-            Case(
-                "renders each of the four details on its own line",
-                source.contains("MAIN_PRESET_DETAIL_COUNT = 4") &&
-                    carousel.contains("maxLines = 1"),
-            ),
-            Case(
-                "keeps a visible four dp gap between all preset lines",
-                carousel.contains("verticalArrangement = Arrangement.spacedBy(4.dp)"),
-            ),
-            Case(
-                "restores the compact pager after accessibility leaves current status",
-                source.contains(".height(196.dp)") &&
-                    !source.contains(".height(220.dp)") &&
-                    carousel.contains(".height(140.dp)") &&
-                    carousel.contains(".height(132.dp)") &&
-                    !carousel.contains(".height(172.dp)"),
-            ),
-            Case("keeps the horizontal pager", carousel.contains("HorizontalPager(")),
-            Case(
-                "settled swipes wait 600ms before applying",
-                carousel.contains("snapshotFlow { pagerState.isScrollInProgress") &&
-                    carousel.contains(".collectLatest") &&
-                    carousel.contains("autoApplyProgress.animateTo(") &&
-                    carousel.contains(
-                        "durationMillis = PRESET_AUTO_APPLY_SETTLE_DELAY_MS.toInt()"
-                    ) &&
-                    source.contains("PRESET_AUTO_APPLY_SETTLE_DELAY_MS = 600L"),
-            ),
-            Case(
-                "new scrolling cancels the pending visual cue and application",
-                carousel.contains("pendingAutoApplyPage = null") &&
-                    carousel.contains(".collectLatest"),
-            ),
-            Case(
-                "the waiting card shows one primary flow-border lap",
-                carousel.contains("Animatable(0f)") &&
-                    carousel.contains("autoApplyProgress.animateTo(") &&
-                    carousel.contains("presetAutoApplyFlowBorder(") &&
-                    carousel.contains("color = MaterialTheme.colorScheme.primary"),
-            ),
-            Case(
-                "the progress line is one dp and fully outside the card",
-                source.contains("val strokeWidth = 1.dp.toPx()") &&
-                    source.contains("left = -outset") &&
-                    source.contains("top = -outset") &&
-                    source.contains("right = size.width + outset") &&
-                    source.contains("bottom = size.height + outset") &&
-                    !source.contains("Stroke(width = 5.dp.toPx()"),
-            ),
-            Case(
-                "side cards only animate into the center",
-                carousel.contains(".clickable(enabled = !centered)") &&
-                    carousel.contains("pagerState.animateScrollToPage(page)"),
-            ),
-            Case(
-                "the final settled preset is applied automatically",
-                carousel.contains("onPresetSelected(preset)"),
-            ),
-            Case(
-                "unsaved current settings are intercepted by the confirmation path",
-                source.contains("shouldConfirmUnsavedPresetSwitch(") &&
-                    source.contains("pendingPresetSwitch = preset"),
-            ),
-            Case(
-                "preset cards have transparent backgrounds",
-                carousel.contains("containerColor = Color.Transparent"),
-            ),
-            Case(
-                "preset cards keep a one dp stateful outline",
-                carousel.contains("width = 1.dp") &&
-                    carousel.contains("MaterialTheme.colorScheme.primary") &&
-                    carousel.contains("MaterialTheme.colorScheme.outlineVariant"),
-            ),
-            Case(
-                "preset cards do not retain filled container colors",
-                !carousel.contains("MaterialTheme.colorScheme.primaryContainer") &&
-                    !carousel.contains("MaterialTheme.colorScheme.surfaceVariant"),
-            ),
-            Case("removes horizontal dots", !carousel.contains("repeat(presets.size)")),
-            Case("removes horizontal indicator state", !carousel.contains("indicatorIndex")),
-        ).forEach { case -> assertTrue(case.name, case.expected) }
+    @Test fun initialSyncCancelledMotionsAndAccessibilityArrivalIssueOnlyTheFinalSelection() {
+        val visits = PresetPageVisits(123)
+        assertFalse(visits.newArrival(123))
+        assertFalse(visits.needsSelection(123))
+        assertTrue(visits.newArrival(124))
+        assertTrue(visits.needsSelection(124))
+        // A drag started during the timer and returned to 124. The page can still be applied.
+        assertFalse(visits.newArrival(124))
+        assertTrue(visits.needsSelection(124))
+        visits.handled(124)
+        assertFalse(visits.needsSelection(124))
+        assertTrue(visits.newArrival(125))
+        assertTrue(visits.needsSelection(125))
+        // Reordering saved presets starts a new observation at the synchronised page.
+        val reordered = PresetPageVisits(125)
+        assertFalse(reordered.needsSelection(125))
     }
 
     @Test

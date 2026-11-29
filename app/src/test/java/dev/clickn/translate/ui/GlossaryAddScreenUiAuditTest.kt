@@ -107,10 +107,16 @@ class GlossaryAddScreenUiAuditTest {
             Case("batch file icon", "Icons.Default.Description"),
             Case("single edit icon", "Icons.Default.Edit"),
             Case("main action changes to close", "if (expanded) Icons.Default.Close else Icons.Default.Add"),
-            Case("back closes the menu first", "if (addMenuExpanded) addMenuExpanded = false else if (selectedTab != TranslationLibraryTab.MODES) selectedTab = TranslationLibraryTab.MODES else onBack()"),
+            Case("back closes the menu first", "addMenuExpanded -> addMenuExpanded = false"),
             Case("blank area closes the menu", "indication = null"),
             Case("tab changes close the menu", "LaunchedEffect(selectedTab)"),
         ).forEach { case -> assertTrue(case.name, case.marker in glossaryScreen || case.marker in menu) }
+
+        val back = glossaryScreen.substringAfter("fun navigateUp()").substringBefore("BackHandler(")
+        assertTrue("An expanded menu takes precedence over leaving the tab",
+            back.indexOf("addMenuExpanded ->") in 0 until back.indexOf("selectedTab !="))
+        assertTrue("Both system back and toolbar use the same navigation",
+            "BackHandler(onBack = ::navigateUp)" in glossaryScreen && "IconButton(onClick = ::navigateUp)" in glossaryScreen)
 
         assertEquals(
             "the expanded menu must contain exactly two labeled floating actions",

@@ -41,14 +41,14 @@ class GlossaryScreenUiAuditTest {
             Case("category filter chips", "selected = category in categories"),
             Case("enabled status label", "R.string.glossary_status_enabled"),
             Case("localized language names", "Languages.nameOf(context, term.sourceLang)"),
-            Case("language names are displayed", "text = \"\$sourceLanguage -> \$targetLanguage\""),
+            Case("language names are displayed", "TermMetadata(languageLine)"),
             Case("delete confirmation", "R.string.glossary_delete_confirm_title"),
             Case(
                 "lightweight destructive confirmation",
                 "DestructiveTextButton(label = confirmLabel, onClick = onConfirm)",
             ),
             Case("duplicate confirmation", "R.string.glossary_duplicate_title"),
-            Case("transactional duplicate overwrite", "viewModel.overwriteConflict(conflict.pending)"),
+            Case("transactional duplicate overwrite", "if (overwrite) viewModel.overwriteConflict(term) else viewModel.upsert(term)"),
             Case("searchable app picker", "internal fun GlossaryAppPickerDialog"),
             Case("app name and package search", "SelectableAppPolicy.filter(apps, query)"),
             Case("virtualized app list", "items(filteredApps, key = SelectableApp::packageName)"),
@@ -102,41 +102,30 @@ class GlossaryScreenUiAuditTest {
         )
         assertTrue(
             "status must sit outside the text column and before the edit action",
-            termCard.indexOf("text = \"\$sourceLanguage -> \$targetLanguage\"") <
+            termCard.indexOf("TermMetadata(languageLine)") <
                 termCard.indexOf("GlossaryTermStatus(term.enabled)") &&
                 termCard.indexOf("GlossaryTermStatus(term.enabled)") <
                 termCard.indexOf("IconButton(onClick = onEdit)"),
         )
-        val metadataStart = termCard.indexOf("text = \"\$scopeLabel | \$categoryLabel\"")
-        val metadataLine = termCard.substring(
-            metadataStart,
-            termCard.indexOf("if (sourcePreservation)", metadataStart),
-        )
-        assertFalse("status must not remain in the lower metadata line", metadataLine.contains("GlossaryTermStatus"))
+        val metadataColumnEnd = termCard.indexOf("TermMetadata(languageLine)")
+        assertTrue("The language line precedes the status and its edit controls",
+            metadataColumnEnd >= 0 && metadataColumnEnd < termCard.indexOf("GlossaryTermStatus(term.enabled)"))
         assertFalse("the smaller label baseline must not pull status downward", status.contains("labelSmall"))
     }
 
     @Test
     fun sourcePreservationMasterGate_isTheFixedFirstListItem() {
-        val preservationList = source.substring(
-            source.indexOf("TranslationLibraryTab.PRESERVE_SOURCE -> LazyColumn("),
-            source.indexOf("TranslationLibraryTab.MEMORY -> TranslationMemoryPane("),
-        )
-
-        data class Case(val name: String, val marker: String)
-        listOf(
-            Case("stable item key", "item(key = \"source-preservation-master\")"),
-            Case("master card", "SourcePreservationMasterCard("),
-            Case("persisted action", "viewModel.setSourcePreservationEnabled(!disableAll)"),
-        ).forEach { case -> assertTrue(case.name, preservationList.contains(case.marker)) }
-
-        assertTrue(
-            "master gate precedes empty state and database entries",
-            preservationList.indexOf("source-preservation-master") <
-                preservationList.indexOf("visiblePreservationTerms.isEmpty()") &&
-                preservationList.indexOf("source-preservation-master") <
-                preservationList.indexOf("items(visiblePreservationTerms"),
-        )
+        val header = source.substringAfter("if (preservation) {\n                            sourcePreservationEnabled")
+            .substringBefore("TranslationLibraryTab.MEMORY -> TranslationMemoryPane")
+        val list = source.substringAfter("private fun GlossaryTermList(").substringBefore("private fun GlossaryAddFabMenu(")
+        val master = header.indexOf("source-preservation-master")
+        assertTrue("The master switch precedes the optional manga pack",
+            master >= 0 && master < header.indexOf("manga-sounds-pack"))
+        assertTrue("The action changes the persisted preservation setting",
+            header.contains("viewModel.setSourcePreservationEnabled(!it)"))
+        val controls = list.indexOf("controls()")
+        assertTrue("Header precedes the empty message", controls >= 0 && controls < list.indexOf("if (terms.isEmpty())"))
+        assertTrue("Header precedes keyed term rows", controls < list.indexOf("items(terms, key = GlossaryTermEntity::id)"))
         assertTrue("Chinese label", chineseStrings.contains("全部停用原文保留"))
         assertTrue("English label", englishStrings.contains("Disable all source preservation"))
     }

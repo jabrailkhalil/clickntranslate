@@ -93,7 +93,10 @@ interface TranslationGlossaryDao {
     suspend fun insertAll(terms: List<GlossaryTermEntity>)
 
     @Update
-    suspend fun update(term: GlossaryTermEntity)
+    suspend fun update(term: GlossaryTermEntity): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM translation_glossary_terms WHERE id = :id)")
+    suspend fun hasId(id: Long): Boolean
 
     @Query("DELETE FROM translation_glossary_terms WHERE id = :id")
     suspend fun delete(id: Long)
@@ -103,11 +106,16 @@ interface TranslationGlossaryDao {
 
 
     @Transaction
-    suspend fun replaceConflict(originalId: Long, conflictingId: Long, replacement: GlossaryTermEntity): Long {
-        val destination = originalId.takeUnless { it == 0L } ?: conflictingId
-        if (destination != conflictingId) delete(conflictingId)
-        update(replacement.copy(id = destination))
-        return destination
+    suspend fun overwriteTerm(term: GlossaryTermEntity): Long {
+        val row = term.preparedForStorage()
+        val conflict = lookup(row)
+        if (conflict == null || conflict.id == row.id || row.id == 0L || !hasId(row.id)) {
+            return writeRow(row, conflict, fromImport = false).id
+        }
+        // Keep the identity of the edited term for clients already observing it.
+        // Both the lookup and deletion must be in the same transaction as the replacement.
+        delete(conflict.id)
+        return writeRow(row, previous = null, fromImport = false).id
     }
 
     @Transaction
@@ -209,9 +217,10 @@ private suspend fun TranslationGlossaryDao.writeRow(
         createdAtMs = previous?.createdAtMs ?: if (id == 0L) now else input.createdAtMs,
         updatedAtMs = now,
     )
-    if (id == 0L) return row.copy(id = insert(row))
-    update(row)
-    return row
+    if (id != 0L && update(row) == 1) return row
+    // Another editor may have deleted the original while this form was open.
+    val inserted = row.copy(id = 0L)
+    return inserted.copy(id = insert(inserted))
 }
 
 class GlossaryTypeConverters {
@@ -341,14 +350,8 @@ class TranslationGlossaryRepository @Inject constructor(
         if (hit.id == term.id) null else userTerms(listOf(hit)).firstOrNull()
     }
 
-    suspend fun overwriteConflict(term: GlossaryTermEntity): Long {
-        val clash = findConflict(term) ?: return upsert(term)
-        val row = term.preparedForStorage().copy(
-            createdAtMs = if (term.id != 0L) term.createdAtMs else clash.createdAtMs,
-            updatedAtMs = System.currentTimeMillis(),
-        )
-        return dao.replaceConflict(term.id, clash.id, row)
-    }
+    suspend fun overwriteConflict(term: GlossaryTermEntity): Long =
+        afterRecovery { dao.overwriteTerm(term) }
 
     suspend fun delete(id: Long) = afterRecovery { dao.delete(id) }
 

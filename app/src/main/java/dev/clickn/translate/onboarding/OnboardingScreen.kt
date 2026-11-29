@@ -76,6 +76,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -469,35 +472,14 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun OnboardingProgressRail(
-    current: Int,
-    total: Int,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            Icon(
-                Icons.Default.Language,
-                contentDescription = null,
-                modifier = Modifier.size(40.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                stringResource(R.string.onboarding_rail_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                stringResource(R.string.onboarding_rail_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+private fun OnboardingProgressRail(current: Int, total: Int, modifier: Modifier = Modifier) {
+    val palette = MaterialTheme.colorScheme
+    Surface(modifier, color = palette.surfaceContainerLow) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Icon(Icons.Default.Language, null, Modifier.size(40.dp), tint = palette.primary)
+            Text(stringResource(R.string.onboarding_rail_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.onboarding_rail_body), style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             OnboardingProgressBar(current, total)
         }
@@ -506,21 +488,12 @@ private fun OnboardingProgressRail(
 
 @Composable
 private fun OnboardingProgressBar(current: Int, total: Int) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            stringResource(R.string.onboarding_progress, current + 1, total),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        LinearProgressIndicator(
-            progress = { (current + 1).toFloat() / total.coerceAtLeast(1) },
-            modifier = Modifier.fillMaxWidth(),
-        )
+    val count = total.coerceAtLeast(1)
+    val shown = (current + 1).coerceIn(1, count)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.onboarding_progress, shown, count), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LinearProgressIndicator(progress = { shown.toFloat() / count }, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -599,126 +572,47 @@ private fun OnboardingPageSurface(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pageScrollState = rememberScrollState()
-    val scrollbarTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
-    val scrollbarThumbColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
-    LaunchedEffect(step) {
-        pageScrollState.scrollTo(0)
-    }
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
+    val pageScrollState = key(step) { rememberScrollState() }
+    val palette = MaterialTheme.colorScheme
+    val canAdvance = !saving && canContinue(step, draft, downloadState, recommendedModelsDownloadState, localLlmSupported)
+    Box(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 760.dp)
-                .persistentVerticalScrollbar(
-                    scrollState = pageScrollState,
-                    trackColor = scrollbarTrackColor,
-                    thumbColor = scrollbarThumbColor,
-                )
-                .verticalScroll(pageScrollState)
-                .padding(
-                    end = 16.dp,
-                    top = 12.dp,
-                    bottom = 12.dp,
-                ),
+            Modifier.fillMaxWidth().heightIn(max = 760.dp)
+                .persistentVerticalScrollbar(pageScrollState, palette.outlineVariant.copy(alpha = 0.72f), palette.primary.copy(alpha = 0.92f))
+                .verticalScroll(pageScrollState).padding(end = 16.dp, top = 12.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                tonalElevation = 2.dp,
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), tonalElevation = 2.dp) {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     when (step) {
                         OnboardingStep.WELCOME -> WelcomePage()
-                        OnboardingStep.SOURCE_LANGUAGE -> SourceLanguagePage(
-                            draft,
-                            onDraftChange,
-                        )
-                        OnboardingStep.TARGET_LANGUAGE -> TargetLanguagePage(
-                            draft,
-                            onDraftChange,
-                        )
-                        OnboardingStep.DISPLAY_MODE -> DisplayModePage(
-                            draft,
-                            onDraftChange,
-                        )
+                        OnboardingStep.SOURCE_LANGUAGE -> SourceLanguagePage(draft, onDraftChange)
+                        OnboardingStep.TARGET_LANGUAGE -> TargetLanguagePage(draft, onDraftChange)
+                        OnboardingStep.DISPLAY_MODE -> DisplayModePage(draft, onDraftChange)
                         OnboardingStep.USAGE -> UsagePage(draft, onDraftChange)
-                        OnboardingStep.MANGA_DIRECTION -> MangaDirectionPage(
-                            draft,
-                            onDraftChange,
-                        )
-                        OnboardingStep.TRANSLATION_METHOD -> TranslationMethodPage(
-                            draft,
-                            localLlmSupported,
-                            onDraftChange,
-                        )
+                        OnboardingStep.MANGA_DIRECTION -> MangaDirectionPage(draft, onDraftChange)
+                        OnboardingStep.TRANSLATION_METHOD -> TranslationMethodPage(draft, localLlmSupported, onDraftChange)
                         OnboardingStep.RECOMMENDED_MODELS_DOWNLOAD ->
-                            RecommendedModelsDownloadPage(
-                                recommendedModelsDownloadState,
-                                onDownloadRecommendedModels,
-                            )
-                        OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD -> MlKitDownloadPage(
-                            draft,
-                            downloadState,
-                            onDownload,
-                            onStopMlKitDownload,
-                        )
+                            RecommendedModelsDownloadPage(recommendedModelsDownloadState, onDownloadRecommendedModels)
+                        OnboardingStep.OFFLINE_LANGUAGE_DOWNLOAD ->
+                            MlKitDownloadPage(draft, downloadState, onDownload, onStopMlKitDownload)
                         OnboardingStep.MANGA_OFFLINE_DOWNLOAD -> MangaOfflineDownloadPage(
-                            state = mangaDownloadState,
-                            includeSakura = localLlmSupported &&
-                                OnboardingPolicy.usesSakuraMangaTranslation(draft),
-                            onDownload = onDownloadMangaModels,
+                            mangaDownloadState, localLlmSupported && OnboardingPolicy.usesSakuraMangaTranslation(draft),
+                            onDownloadMangaModels,
                         )
-                        OnboardingStep.CLOUD_CONFIG -> CloudConfigPage(
-                            draft,
-                            onDraftChange,
-                            onTestCloudConnection,
-                        )
+                        OnboardingStep.CLOUD_CONFIG -> CloudConfigPage(draft, onDraftChange, onTestCloudConnection)
                         OnboardingStep.TTS -> TtsPage(draft, onDraftChange)
                         OnboardingStep.SUMMARY -> SummaryPage(draft, localLlmSupported)
                     }
                     HorizontalDivider()
-                    Button(
-                        onClick = onNext,
-                        enabled = canContinue(
-                            step,
-                            draft,
-                            downloadState,
-                            recommendedModelsDownloadState,
-                            localLlmSupported,
-                        ) && !saving,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                    ) {
-                        if (saving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Text(
-                                stringResource(
-                                    when (step) {
-                                        OnboardingStep.WELCOME ->
-                                            R.string.onboarding_welcome_action
-                                        OnboardingStep.SUMMARY ->
-                                            R.string.onboarding_finish
-                                        else ->
-                                            R.string.onboarding_next
-                                    }
-                                )
-                            )
-                        }
+                    val action = when (step) {
+                        OnboardingStep.WELCOME -> R.string.onboarding_welcome_action
+                        OnboardingStep.SUMMARY -> R.string.onboarding_finish
+                        else -> R.string.onboarding_next
+                    }
+                    Button(onClick = onNext, enabled = canAdvance, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        if (saving) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        else Text(stringResource(action))
                     }
                 }
             }
@@ -995,36 +889,21 @@ private fun CloudConfigPage(
     onTestConnection: suspend (OnboardingDraft) -> TestResult,
 ) {
     var fetchedModels by remember(draft.cloudProvider, draft.cloudBaseUrl, draft.cloudApiKey) {
-        mutableStateOf<List<String>>(emptyList())
+        mutableStateOf(emptyList<String>())
     }
-    PageHeading(
-        icon = Icons.Default.Cloud,
-        title = stringResource(R.string.onboarding_cloud_title),
-        body = stringResource(R.string.onboarding_cloud_body),
-    )
-    CloudProvider.sortedChoices.chunked(2).forEach { rowProviders ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            rowProviders.forEach { provider ->
-                ChoiceChip(
-                    label = cloudProviderLabel(provider),
-                    selected = draft.cloudProvider == provider,
-                    onClick = {
-                        onDraftChange(OnboardingPolicy.selectCloudProvider(draft, provider))
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+    PageHeading(Icons.Default.Cloud, stringResource(R.string.onboarding_cloud_title), stringResource(R.string.onboarding_cloud_body))
+    val rows = remember { CloudProvider.sortedChoices.chunked(2) }
+    for (rowProviders in rows) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (provider in rowProviders) {
+                ChoiceChip(cloudProviderLabel(provider), draft.cloudProvider == provider,
+                    onClick = { onDraftChange(OnboardingPolicy.selectCloudProvider(draft, provider)) }, modifier = Modifier.weight(1f))
             }
             if (rowProviders.size == 1) Spacer(Modifier.weight(1f))
         }
     }
     draft.cloudProvider.documentationUrl?.let { url ->
-        ExternalBrowserLinkButton(
-            url = url,
-            actionLabel = stringResource(R.string.settings_mlkit_download_open_browser),
-        )
+        ExternalBrowserLinkButton(url = url, actionLabel = stringResource(R.string.settings_mlkit_download_open_browser))
     }
     if (draft.cloudProvider.supportsRegions) {
         key(draft.cloudProvider) {
@@ -1032,67 +911,48 @@ private fun CloudConfigPage(
                 label = stringResource(R.string.onboarding_cloud_region),
                 value = OnboardingPolicy.cloudApiRegion(draft),
                 options = CloudApiRegion.entries,
-                optionLabel = { region ->
-                    stringResource(when (region) {
-                        CloudApiRegion.MAINLAND_CHINA -> R.string.onboarding_cloud_region_mainland
-                        CloudApiRegion.INTERNATIONAL -> R.string.onboarding_cloud_region_international
-                        null -> R.string.onboarding_cloud_custom
-                    })
-                },
-                onValueChange = { region ->
-                    if (region != null) {
-                        onDraftChange(OnboardingPolicy.selectCloudApiRegion(draft, region))
-                    }
-                },
+                optionLabel = { region -> stringResource(regionLabel(region)) },
+                onValueChange = { region -> if (region != null) onDraftChange(OnboardingPolicy.selectCloudApiRegion(draft, region)) },
             )
         }
     }
-    OutlinedTextField(
-        value = draft.cloudBaseUrl,
-        onValueChange = { onDraftChange(draft.copy(cloudBaseUrl = it)) },
-        label = { Text(stringResource(R.string.onboarding_cloud_url)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = draft.cloudApiKey,
-        onValueChange = { onDraftChange(draft.copy(cloudApiKey = it)) },
-        label = { Text(stringResource(R.string.onboarding_cloud_api_key)) },
-        singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = draft.cloudModel,
-        onValueChange = { onDraftChange(draft.copy(cloudModel = it)) },
-        label = { Text(stringResource(R.string.onboarding_cloud_model)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    TranslatorConnectionTestPanel(
-        inputKey = draft,
-        onTest = { onTestConnection(draft) },
-        onModels = { fetchedModels = it },
-    )
+    CloudField(R.string.onboarding_cloud_url, value = draft.cloudBaseUrl, keyboard = KeyboardType.Uri) {
+        onDraftChange(draft.copy(cloudBaseUrl = it))
+    }
+    CloudField(R.string.onboarding_cloud_api_key, value = draft.cloudApiKey, keyboard = KeyboardType.Password) {
+        onDraftChange(draft.copy(cloudApiKey = it))
+    }
+    CloudField(R.string.onboarding_cloud_model, value = draft.cloudModel) { onDraftChange(draft.copy(cloudModel = it)) }
+    TranslatorConnectionTestPanel(inputKey = draft, onTest = { onTestConnection(draft) }, onModels = { fetchedModels = it })
     TranslatorModelPicker(fetchedModels) { onDraftChange(draft.copy(cloudModel = it)) }
     OnboardingPolicy.cloudConfigError(draft)?.let { error ->
-        Text(
-            text = stringResource(
-                when (error) {
-                    CloudConfigError.BASE_URL_REQUIRED ->
-                        R.string.onboarding_cloud_error_url_required
-                    CloudConfigError.BASE_URL_INVALID ->
-                        R.string.onboarding_cloud_error_url_invalid
-                    CloudConfigError.API_KEY_REQUIRED ->
-                        R.string.onboarding_cloud_error_api_key
-                    CloudConfigError.MODEL_REQUIRED ->
-                        R.string.onboarding_cloud_error_model
-                }
-            ),
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-        )
+        val message = when (error) {
+            CloudConfigError.BASE_URL_REQUIRED -> R.string.onboarding_cloud_error_url_required
+            CloudConfigError.BASE_URL_INVALID -> R.string.onboarding_cloud_error_url_invalid
+            CloudConfigError.API_KEY_REQUIRED -> R.string.onboarding_cloud_error_api_key
+            CloudConfigError.MODEL_REQUIRED -> R.string.onboarding_cloud_error_model
+        }
+        SetupError(stringResource(message))
     }
+}
+
+private fun regionLabel(region: CloudApiRegion?): Int = when (region) {
+    CloudApiRegion.MAINLAND_CHINA -> R.string.onboarding_cloud_region_mainland
+    CloudApiRegion.INTERNATIONAL -> R.string.onboarding_cloud_region_international
+    null -> R.string.onboarding_cloud_custom
+}
+
+@Composable
+private fun CloudField(label: Int, value: String, keyboard: KeyboardType = KeyboardType.Text, edit: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = edit,
+        label = { Text(stringResource(label)) },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
+        visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -1202,7 +1062,7 @@ private fun ChoiceChip(
 ) {
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         border = BorderStroke(
             if (selected) 2.dp else 1.dp,
             if (selected) MaterialTheme.colorScheme.primary

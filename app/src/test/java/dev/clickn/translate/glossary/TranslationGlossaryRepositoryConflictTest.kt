@@ -129,6 +129,29 @@ class TranslationGlossaryRepositoryConflictTest {
         }
     }
 
+    @Test fun confirmingAfterTheOriginalWasDeletedKeepsTheSurvivingDuplicate() = runBlocking {
+        val stale = term(id = 8, source = "Mary", target = "María")
+        val surviving = term(id = 3, source = "Anne", target = "Ana", createdAt = 13)
+        val dao = FakeGlossaryDao(listOf(stale, surviving))
+        val repository = TranslationGlossaryRepository(dao)
+        val pending = stale.copy(sourceTerm = "ANNE", targetTerm = "Ann")
+        assertEquals(3L, repository.findConflict(pending)?.id)
+        dao.delete(stale.id)
+        assertEquals(surviving.id, repository.overwriteConflict(pending))
+        val actual = dao.listAll().single()
+        assertEquals("Ann", actual.targetTerm)
+        assertEquals(surviving.createdAtMs, actual.createdAtMs)
+    }
+
+    @Test fun savingAfterAnExternalDeleteReturnsAnIdThatActuallyExists() = runBlocking {
+        val stale = term(id = 27, source = "Town", target = "Pueblo")
+        val dao = FakeGlossaryDao(emptyList())
+        val repository = TranslationGlossaryRepository(dao)
+        val id = repository.upsert(stale)
+        assertEquals(id, dao.listAll().single().id)
+        assertEquals("Pueblo", dao.listAll().single().targetTerm)
+    }
+
     private fun term(
         id: Long = 0,
         source: String,
@@ -184,8 +207,12 @@ class TranslationGlossaryRepositoryConflictTest {
             terms.forEach { insert(it) }
         }
 
-        override suspend fun update(term: GlossaryTermEntity) {
+        override suspend fun hasId(id: Long) = state.value.any { it.id == id }
+
+        override suspend fun update(term: GlossaryTermEntity): Int {
+            if (!hasId(term.id)) return 0
             state.value = state.value.map { if (it.id == term.id) term else it }
+            return 1
         }
 
         override suspend fun delete(id: Long) {

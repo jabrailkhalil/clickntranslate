@@ -94,6 +94,21 @@ class SettingsGlossaryRollbackIntegrationTest {
         }
     }
 
+    @Test fun confirmationWhileAnotherEditorDeletesTheSourceKeepsTheExistingTerm() = runBlocking {
+        withRepository { dao, repository ->
+            val first = term("First", "Первый").copy(id = 11)
+            val second = term("Second", "Второй").copy(id = 12, createdAtMs = 44)
+            dao.insertAll(listOf(first, second))
+            val pending = first.copy(sourceTerm = "SECOND", targetTerm = "Исправлено")
+            assertEquals(second.id, repository.findConflict(pending)?.id)
+            dao.delete(first.id)
+            assertEquals(second.id, repository.overwriteConflict(pending))
+            val stored = dao.listAll().single()
+            assertEquals("Исправлено", stored.targetTerm)
+            assertEquals(second.createdAtMs, stored.createdAtMs)
+        }
+    }
+
     private suspend fun withRepository(
         block: suspend (TranslationGlossaryDao, TranslationGlossaryRepository) -> Unit,
     ) {

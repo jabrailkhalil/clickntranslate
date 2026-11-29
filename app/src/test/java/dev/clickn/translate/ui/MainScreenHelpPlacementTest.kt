@@ -16,17 +16,11 @@ class MainScreenHelpPlacementTest {
             source.indexOf("TopAppBar("),
             source.indexOf("snackbarHost ="),
         )
-        val captureSection = source.substring(
-            source.indexOf("CaptureGalleryCarousel("),
-            source.indexOf("ActionCard(title = stringResource(R.string.main_section_region))"),
-        )
-        val overlayPermissionGate = captureSection.substring(
-            captureSection.indexOf("if (!showCaptureControls)"),
-            captureSection.indexOf("// 可启动时使用完整说明布局"),
-        )
-        val usageSection = captureSection.substring(
-            captureSection.indexOf("// 可启动时使用完整说明布局"),
-        )
+        val captureSection = source.substringAfter("internal fun HomeCaptureActions(")
+            .substringBefore("private fun HomeGalleryActions(")
+        val usageStart = captureSection.indexOf("horizontalArrangement = Arrangement.SpaceBetween")
+        val overlayPermissionGate = captureSection.substringBefore("horizontalArrangement = Arrangement.SpaceBetween")
+        val usageSection = captureSection.substring(usageStart)
 
         data class Case(
             val name: String,
@@ -145,8 +139,8 @@ class MainScreenHelpPlacementTest {
             main.indexOf("private fun StatusRow("),
         )
         val disabledRegion = main.substring(
-            main.indexOf("BEGIN_DISABLED_SCREENSHOT_REGION"),
-            main.indexOf("END_DISABLED_SCREENSHOT_REGION"),
+            main.indexOf("if (SHOW_HOME_REGION_ACTIONS)"),
+            main.indexOf("ActionCard(title = stringResource(R.string.main_section_rom_guide))"),
         )
 
         data class Case(val name: String, val actual: Boolean)
@@ -154,7 +148,7 @@ class MainScreenHelpPlacementTest {
         listOf(
             Case(
                 "capture region code remains preserved inside the disabled block",
-                disabledRegion.contains(
+                main.contains("const val SHOW_HOME_REGION_ACTIONS = false") && disabledRegion.contains(
                     "ActionCard(title = stringResource(R.string.main_section_region))"
                 ),
             ),

@@ -79,20 +79,16 @@ class GalleryShareImportContractTest {
         assertTrue("gallery preset switcher exists", switcherStart >= 0 && switcherEnd > switcherStart)
         val switcher = gallery.substring(switcherStart, switcherEnd)
 
-        data class Case(
-            val name: String,
-            val marker: String,
-        )
-
-        listOf(
-            Case("reuses the home preset carousel", "PresetCarousel("),
-            Case("uses the shared preset plan", "presetCarouselPlans("),
-            Case("checks model readiness", "viewModel.presetModelIssues("),
-            Case("applies only after carousel selection", "viewModel.applyTranslationPreset("),
-            Case("protects unsaved settings", "shouldConfirmUnsavedPresetSwitch("),
-            Case("supports save then apply", "viewModel.saveTranslationPresetAndApply("),
-        ).forEach { case ->
-            assertTrue(case.name, switcher.contains(case.marker))
+        assertTrue(switcher.contains("PresetCarousel("))
+        assertTrue(switcher.contains("rememberHomePresetPicker(settings, viewModel, snackbarHostState, enabled)"))
+        val home = sourceFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
+        assertTrue(home.contains("rememberHomePresetPicker(appSettings, viewModel, snackbarHostState)"))
+        val controller = home.substringAfter("internal fun rememberHomePresetPicker(")
+            .substringBefore("private fun CancelPresetSwitch(")
+        for (action in listOf("matchingCredentialPresetIds(settings)", "viewModel.presetModelIssues(entries)",
+            "viewModel.applyTranslationPreset(target.id)", "viewModel.saveTranslationPresetAndApply(draft, target.id)",
+            "shouldConfirmUnsavedPresetSwitch(active, chosen.id)")) {
+            assertTrue(action, controller.contains(action))
         }
     }
 
