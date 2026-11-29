@@ -30,6 +30,7 @@ adb -s "$serial" shell wm density >> "$report/system.txt"
 cat "$report/system.txt"
 adb -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s "$serial" shell cat /proc/meminfo > "$report/guest-memory-before-tests.txt"
 
 run_tests() {
   local name=$1
@@ -67,6 +68,7 @@ PY
     # An instrumentation process can exit before reporting its first test.
     adb -s "$serial" logcat -d -b crash -t 300 > "$report/$name-android-crash.txt" || true
     adb -s "$serial" shell dumpsys activity exit-info dev.clickn.translate.debug > "$report/$name-android-exit.txt" || true
+    adb -s "$serial" shell cat /proc/meminfo > "$report/$name-android-memory.txt" || true
     adb -s "$serial" logcat -d -b system -b main -t 2400 ActivityManager:I AndroidRuntime:E DEBUG:F libc:F '*:S' \
       > "$report/$name-android-lifecycle.txt" || true
   fi

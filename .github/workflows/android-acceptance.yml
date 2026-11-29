@@ -113,7 +113,7 @@ jobs:
         id: build
         run: >-
           bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-          --console=plain --no-parallel --max-workers=2 -ParchiveCpuDebug=true
+          --console=plain --no-daemon --no-parallel --max-workers=2 -ParchiveCpuDebug=true
           '-Dorg.gradle.jvmargs=-Xmx4096m -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8'
       - name: Verify native libraries in the APK support 16 KiB pages
         run: |
@@ -156,7 +156,9 @@ jobs:
           avd-name: clickn-16k
           emulator-port: 5556
           cores: 2
-          ram-size: 3072M
+          # The 16 KiB Google APIs image runs ARM64 instrumentation through the native bridge.
+          # A fresh 3 GiB guest can exhaust memory during boot, before JUnit starts.
+          ram-size: 5120M
           disable-animations: true
           emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
           script: bash tools/device_acceptance.sh emulator-5556 native-16k
