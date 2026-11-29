@@ -177,11 +177,11 @@ class MascotStage(QtWidgets.QWidget):
         super().hideEvent(event)
 
     def eventFilter(self, watched, event):
-        if watched in (self.previous_button, self.next_button) and event.type() == QtCore.QEvent.KeyPress:
+        if event.type() == QtCore.QEvent.KeyPress and watched in (self.previous_button, self.next_button):
             if event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right):
                 self._browse(-1 if event.key() == QtCore.Qt.Key_Left else 1)
                 return True
-        if watched is self.owner and event.type() == QtCore.QEvent.WindowStateChange:
+        if event.type() == QtCore.QEvent.WindowStateChange and watched is self.owner:
             if self.owner.isMinimized():
                 self._finish_transition()
             self._sync_animation()
