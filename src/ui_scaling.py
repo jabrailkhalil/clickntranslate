@@ -561,7 +561,8 @@ class MainWindowScaleController(QObject):
         self._screen = None
         self._window_handle = None
         self._shown = False
-        self._initial_position = None
+        self._initial_position = owner.pos()
+        self._welcome_frame = QRect()
         self.canvas = _InterfaceCanvas(owner)
         self._content_timer = QTimer(self)
         self._content_timer.setSingleShot(True)
@@ -616,10 +617,42 @@ class MainWindowScaleController(QObject):
             self._screen_changed(handle.screen())
 
     def available_geometry(self):
-        handle = self.owner.windowHandle()
-        screen = handle.screen() if handle is not None else None
+        if self._shown:
+            screen = self.owner.screen()
+        else:
+            screen = QApplication.screenAt(self._welcome_frame.center()) if self._welcome_frame.isValid() else None
         screen = screen or QApplication.primaryScreen()
         return screen.availableGeometry() if screen is not None else QRect(0, 0, 1920, 1080)
+
+    def place_welcome(self, dialog):
+        if self.owner.isVisible() and not self.owner.isMinimized():
+            target = self.owner.frameGeometry()
+            screen = QApplication.screenAt(target.center()) or self.owner.screen()
+        else:
+            screen = QApplication.primaryScreen()
+            target = screen.availableGeometry()
+        bounds = screen.availableGeometry()
+        # Bind the hidden dialog to its monitor before measuring its scaled layout.
+        dialog.winId()
+        handle = dialog.windowHandle()
+        if handle.screen() != screen:
+            handle.setScreen(screen)
+        dialog.move(centered_window_geometry(dialog.frameGeometry(), target, bounds).topLeft())
+        appearance = getattr(QApplication.instance(), '_dialog_appearance', None)
+        if appearance is not None:
+            appearance.apply(dialog)
+        dialog.move(centered_window_geometry(dialog.frameGeometry(), target, bounds).topLeft())
+
+    def continue_from_welcome(self, dialog):
+        frame = dialog.frameGeometry()
+        screen = QApplication.screenAt(frame.center()) or dialog.screen() or QApplication.primaryScreen()
+        if not self._shown:
+            self._welcome_frame = frame if screen.geometry().contains(frame.center()) else screen.availableGeometry()
+            self._initial_position = self.owner.pos()
+            self.refresh()
+        elif self.owner.screen() != screen:
+            self.owner.move(centered_window_geometry(self.owner.frameGeometry(), frame,
+                                                     screen.availableGeometry()).topLeft())
 
     def _screen_changed(self, screen):
         if self._screen is not None:
@@ -648,11 +681,10 @@ class MainWindowScaleController(QObject):
         factor = actual / BASE_SCALE
         width, height = round(content_size.width() * factor), round(content_size.height() * factor)
         position = self.owner.pos()
-        initial = (not self._shown and anchor_widget is None
-                   and (position == self._initial_position
-                        or (self._initial_position is None and not self.owner.testAttribute(Qt.WA_Moved))))
+        initial = not self._shown and anchor_widget is None and position == self._initial_position
         if initial:
-            position = centered_window_geometry(QRect(0, 0, width, height), available, available).topLeft()
+            target = self._welcome_frame if available.intersects(self._welcome_frame) else available
+            position = centered_window_geometry(QRect(0, 0, width, height), target, available).topLeft()
         if anchor_widget is not None:
             anchor_global = self.view.mouse_global_position
             if anchor_global is None or not self.view.viewport().rect().contains(self.view.viewport().mapFromGlobal(anchor_global)):

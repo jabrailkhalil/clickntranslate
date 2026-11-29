@@ -93,6 +93,7 @@ class DialogAppearance(QtCore.QObject):
         self._windows = weakref.WeakKeyDictionary()
         self._busy = False
         self._pending = weakref.WeakSet()
+        self._opening_centers = weakref.WeakKeyDictionary()
         app.installEventFilter(self)
         app.setProperty('ui_theme', theme)
         from styled_dialogs import install_tooltip_style
@@ -120,6 +121,19 @@ class DialogAppearance(QtCore.QObject):
 
     def eventFilter(self, watched, event):
         event_type = event.type()
+        if (event_type in (QtCore.QEvent.Resize, QtCore.QEvent.Paint, QtCore.QEvent.Hide)
+                and isinstance(watched, QtWidgets.QDialog) and watched in self._opening_centers):
+            previous = self._opening_centers[watched]
+            if event_type == QtCore.QEvent.Hide or watched.pos() != previous:
+                del self._opening_centers[watched]
+            else:
+                # The Windows frame can grow after Show when native font/layout
+                # metrics arrive. Keep the opening frame centered until painted.
+                center_window(watched, available=self.available_geometry(watched))
+                if event_type == QtCore.QEvent.Paint:
+                    del self._opening_centers[watched]
+                else:
+                    self._opening_centers[watched] = watched.pos()
         if (self._busy or event_type not in (QtCore.QEvent.Polish, QtCore.QEvent.Show, QtCore.QEvent.StyleChange)
                 or not isinstance(watched, QtWidgets.QWidget)):
             return False
@@ -139,6 +153,7 @@ class DialogAppearance(QtCore.QObject):
             if automatic_position:
                 center_window(window, available=self.available_geometry(window))
                 position = window.pos()
+                self._opening_centers[window] = position
                 reference = weakref.ref(window)
                 def finish_position():
                     item = reference()
