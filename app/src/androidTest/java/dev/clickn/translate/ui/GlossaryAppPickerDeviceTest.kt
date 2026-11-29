@@ -5,9 +5,11 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -41,13 +43,15 @@ class GlossaryAppPickerDeviceTest {
                 lateinit var manage: String
                 lateinit var add: String
                 lateinit var one: String
+                lateinit var batch: String
                 lateinit var title: String
                 lateinit var source: String
                 lateinit var target: String
                 scenario.onActivity { host ->
-                    manage = host.getString(R.string.library_manage_count, 0).substringBefore('0')
+                    manage = host.getString(R.string.library_manage_count).substringBefore('%')
                     add = host.getString(R.string.glossary_add)
                     one = host.getString(R.string.glossary_add_mode_single)
+                    batch = host.getString(R.string.glossary_add_mode_batch)
                     title = host.getString(R.string.glossary_add_page_title)
                     source = host.getString(R.string.glossary_source_language)
                     target = host.getString(R.string.glossary_target_language)
@@ -55,11 +59,12 @@ class GlossaryAppPickerDeviceTest {
                 }
                 compose.onAllNodes(hasText(manage, substring = true) and hasClickAction()).onFirst().performClick()
                 compose.onNodeWithContentDescription(add).performClick()
-                compose.onNodeWithText(one).performClick()
+                compose.onNode(hasContentDescription(batch) and hasClickAction()).assertIsDisplayed()
+                compose.onNode(hasContentDescription(one) and hasClickAction()).assertIsDisplayed().performClick()
                 compose.waitUntil(8_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
-                compose.onNode(hasText(source) and hasText("ar") and hasClickAction()).assertIsDisplayed()
-                compose.onNode(hasText(target) and hasText("ru") and hasClickAction()).assertIsDisplayed()
+                compose.onNode(hasText(source) and hasText("ar") and hasClickAction()).performScrollTo().assertIsDisplayed()
+                compose.onNode(hasText(target) and hasText("ru") and hasClickAction()).performScrollTo().assertIsDisplayed()
             }
         } finally {
             runBlocking {

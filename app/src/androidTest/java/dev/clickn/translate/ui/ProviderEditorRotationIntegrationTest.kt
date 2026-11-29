@@ -19,12 +19,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.clickn.translate.ClickTranslateApp
 import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.onboarding.OnboardingPrefs
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.AssumptionViolatedException
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,22 +34,96 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ProviderEditorRotationIntegrationTest {
     @get:Rule val compose = createEmptyComposeRule()
+    private var checkpoint = "launch"
+    private var recordedFailure = false
 
-    @Test fun leavingAnInvalidLibreAddressPreservesAKeyBackedByTheDeviceKeystore() {
+    private fun ActivityScenario<MainActivity>.uiString(id: Int): String {
+        lateinit var label: String
+        onActivity { label = AppLocalePrefs.uiContext(it).getString(id) }
+        return label
+    }
+
+    private fun screenshot(file: File) {
+        val frame = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            file.outputStream().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            frame.recycle()
+        }
+    }
+
+    private fun recordFailure(name: String, failure: Throwable) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        val directory = File(app.filesDir, "qa-provider-rotation").apply { mkdirs() }
+        // Capture immediately, without waiting for Compose idle or trying to focus the application.
+        runCatching { screenshot(File(directory, "$name-failure.png")) }.onFailure { failure.addSuppressed(it) }
+        File(directory, "$name-failure.txt").bufferedWriter().use { out ->
+            val config = app.resources.configuration
+            out.appendLine("scenario=$name step=$checkpoint exception=${failure.javaClass.name}")
+            out.appendLine("at=${failure.stackTrace.firstOrNull { it.className.startsWith(javaClass.name) }}")
+            out.appendLine("orientation=${config.orientation} sizeDp=${config.screenWidthDp}x${config.screenHeightDp} " +
+                "density=${config.densityDpi} fontScale=${config.fontScale} systemLocales=${config.locales.toLanguageTags()} " +
+                "appLocale=${AppLocalePrefs.read(app).ifBlank { "system" }}")
+            val automation = instrumentation.uiAutomation
+            val previous = automation.serviceInfo.flags
+            val retrieveWindows = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            try {
+                if (previous and retrieveWindows == 0) {
+                    automation.serviceInfo = automation.serviceInfo.apply { flags = previous or retrieveWindows }
+                }
+                val windows = automation.windows
+                out.appendLine("windows=${windows.size}")
+                for (window in windows) {
+                    val bounds = Rect().also(window::getBoundsInScreen)
+                    val kind = when (window.type) {
+                        AccessibilityWindowInfo.TYPE_APPLICATION -> "application"
+                        AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "keyboard"
+                        else -> window.type.toString()
+                    }
+                    out.appendLine("window=${window.id} type=$kind layer=${window.layer} " +
+                        "focused=${window.isFocused} active=${window.isActive} bounds=${bounds.toShortString()}")
+                }
+            } finally {
+                if (previous and retrieveWindows == 0) automation.serviceInfo = automation.serviceInfo.apply { flags = previous }
+            }
+        }
+    }
+
+    private fun <T> withFailureEvidence(name: String, action: () -> T): T {
+        try {
+            return action()
+        } catch (failure: Throwable) {
+            if (!recordedFailure && failure !is AssumptionViolatedException) {
+                recordedFailure = true
+                runCatching { recordFailure(name, failure) }.onFailure { failure.addSuppressed(it) }
+            }
+            throw failure
+        }
+    }
+
+    private fun exerciseActivity(name: String, exercise: (ActivityScenario<MainActivity>) -> Unit) {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            withFailureEvidence(name) { exercise(scenario) }
+        }
+    }
+
+    @Test fun leavingAnInvalidLibreAddressPreservesAKeyBackedByTheDeviceKeystore() = withFailureEvidence("libre") {
         assumeTrue(InstrumentationRegistry.getArguments().getString("providerRotation") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ClickTranslateApp
         val repo = app.settingsRepository
         val original = runBlocking { repo.get() }
         val savedKey = "disposable-avd-fixture-key"
         val savedUrl = "https://saved.example.invalid"
-        fun button(id: Int) = hasText(app.getString(id)) and hasClickAction()
         try {
             runBlocking {
                 repo.update { it.copy(translatorEngine = TranslatorEngine.GOOGLE, libreTranslateBaseUrl = savedUrl,
                     libreTranslateApiKey = savedKey) }
                 assertEquals("The real Android keystore must preserve the fixture before editing", savedKey, repo.get().libreTranslateApiKey)
             }
-            ActivityScenario.launch(MainActivity::class.java).use {
+            exerciseActivity("libre") { scenario ->
+                checkpoint = "open LibreTranslate in Settings"
+                fun button(id: Int) = hasText(scenario.uiString(id)) and hasClickAction()
                 val settings = button(R.string.mobile_nav_settings)
                 compose.waitUntil(15_000) { compose.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(settings).performClick()
@@ -66,22 +142,10 @@ class ProviderEditorRotationIntegrationTest {
                 compose.waitForIdle()
                 form.performScrollToNode(hasTestTag("provider-save"))
                 compose.onNodeWithTag("provider-save").assertIsNotEnabled()
+                checkpoint = "leave invalid draft through Advanced"
                 form.performScrollToNode(hasTestTag("provider-advanced"))
                 compose.onNodeWithTag("provider-advanced").assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
-                try {
-                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
-                } catch (failure: ComposeTimeoutException) {
-                    val frame = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-                    if (frame != null) {
-                        val directory = File(app.filesDir, "qa-provider-rotation").apply { mkdirs() }
-                        try {
-                            File(directory, "advanced-after-tap.png").outputStream().use {
-                                frame.compress(Bitmap.CompressFormat.PNG, 100, it)
-                            }
-                        } finally { frame.recycle() }
-                    }
-                    throw failure
-                }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
                 val general = button(R.string.refine_general)
                 compose.onNode(hasScrollAction()).performScrollToNode(general)
                 compose.onNode(general).assertIsDisplayed()
@@ -96,7 +160,7 @@ class ProviderEditorRotationIntegrationTest {
         }
     }
 
-    @Test fun largeTextLandscapeEditorCanDiscardAndSaveWithTheKeyboardOpen() {
+    @Test fun largeTextLandscapeEditorCanDiscardAndSaveWithTheKeyboardOpen() = withFailureEvidence("landscape") {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue("Opt-in companion to the emulator onboarding journey",
             InstrumentationRegistry.getArguments().getString("providerRotation") == "true")
@@ -111,9 +175,12 @@ class ProviderEditorRotationIntegrationTest {
         fun restoreSetting(table: String, name: String, value: String) {
             if (value == "null") shell("settings delete $table $name") else shell("settings put $table $name $value")
         }
+        fun pressSystemBack() {
+            // Inject through Android's input dispatcher even when the IME owns window focus.
+            assertEquals("", shell("input keyevent KEYCODE_BACK"))
+        }
         fun keyboardVisible() = ui.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        fun saveOnScreen(): Rect? {
-            val label = app.getString(R.string.mobile_save)
+        fun saveOnScreen(label: String): Rect? {
             fun visibleButton(node: AccessibilityNodeInfo): Rect? {
                 if (node.isVisibleToUser && (node.text?.toString() == label || node.contentDescription?.toString() == label)) {
                     val bounds = Rect().also(node::getBoundsInScreen)
@@ -136,8 +203,8 @@ class ProviderEditorRotationIntegrationTest {
             return null
         }
 
-        fun openService() {
-            val service = hasText(app.getString(R.string.mobile_provider)) and hasClickAction()
+        fun openService(scenario: ActivityScenario<MainActivity>) {
+            val service = hasText(scenario.uiString(R.string.mobile_provider)) and hasClickAction()
             compose.onNodeWithTag("settings-hub").performScrollToNode(service)
             compose.onNode(service).performClick()
             val lingva = hasText("Lingva") and hasClickAction() and hasAnyAncestor(hasTestTag("translation-services"))
@@ -147,29 +214,25 @@ class ProviderEditorRotationIntegrationTest {
         }
         fun capture(name: String) {
             compose.waitForIdle()
-            val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
-            try {
-                File(output, "$name.png").outputStream().use { stream ->
-                    assertTrue("Could not save the test screen", bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
-                }
-            } finally { bitmap.recycle() }
+            screenshot(File(output, "$name.png"))
         }
 
-        fun exerciseForm() = ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        fun exerciseForm() = exerciseActivity("landscape") { scenario ->
+            checkpoint = "open Settings in portrait"
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
             compose.waitUntil(15_000) {
                 val config = app.resources.configuration
                 config.orientation == Configuration.ORIENTATION_PORTRAIT && config.fontScale >= 1.3f
             }
-            val settingsTab = hasText(app.getString(R.string.mobile_nav_settings)) and hasClickAction()
+            val settingsTab = hasText(scenario.uiString(R.string.mobile_nav_settings)) and hasClickAction()
             compose.waitUntil(15_000) { compose.onAllNodes(settingsTab).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(settingsTab).performClick()
-            openService()
+            openService(scenario)
             fun serverField() = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("provider-form")))
             serverField().performTextReplacement(syntheticServer)
             serverField().assertTextContains(syntheticServer)
             assertEquals(original.lingvaBaseUrl, runBlocking { app.settingsRepository.get().lingvaBaseUrl })
-            val testLabel = app.getString(R.string.mobile_test)
+            val testLabel = scenario.uiString(R.string.mobile_test)
             compose.onNodeWithTag("provider-form").performScrollToNode(hasText(testLabel))
             compose.onNodeWithText(testLabel, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { read ->
@@ -179,20 +242,30 @@ class ProviderEditorRotationIntegrationTest {
                 }
             capture("portrait")
 
+            checkpoint = "rotate provider editor"
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-            compose.waitUntil(15_000) { app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+            // Resources can report the new orientation while the separate sheet window still
+            // lays out at its portrait size. Exercise the editor only once its own root rotated.
+            compose.waitUntil(15_000) {
+                val form = compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().singleOrNull()
+                val sheetSize = form?.let { generateSequence(it) { node -> node.parent }.last().size }
+                app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                    sheetSize != null && sheetSize.width > sheetSize.height
+            }
             compose.onNodeWithTag("provider-form").performScrollToNode(hasSetTextAction())
             serverField().assertIsDisplayed().assertTextContains(syntheticServer)
             if (keyboardVisible()) {
-                Espresso.pressBack()
+                pressSystemBack()
                 compose.waitUntil(10_000) { !keyboardVisible() }
             }
             // The resting form must show Save in landscape without dragging the sheet handle.
             compose.onNodeWithTag("provider-save").assertIsDisplayed()
             capture("landscape")
+            checkpoint = "open keyboard for draft"
             serverField().performTouchInput { click() }
             compose.waitUntil(10_000) { keyboardVisible() }
-            Espresso.pressBack()
+            checkpoint = "first Back hides keyboard and preserves draft"
+            pressSystemBack()
             compose.waitUntil(10_000) { !keyboardVisible() }
             // The IME changes the LazyColumn viewport. Verify that Back kept the actual
             // editor, then reach its field through the same scrollable form a user sees.
@@ -201,10 +274,12 @@ class ProviderEditorRotationIntegrationTest {
             assertEquals(syntheticServer, serverField().assertIsDisplayed().fetchSemanticsNode()
                 .config[SemanticsProperties.EditableText].text)
             assertEquals(original.lingvaBaseUrl, runBlocking { app.settingsRepository.get().lingvaBaseUrl })
-            Espresso.pressBack()
+            checkpoint = "second Back closes editor"
+            pressSystemBack()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
 
-            openService()
+            checkpoint = "reopen provider and save with keyboard visible"
+            openService(scenario)
             assertEquals(original.lingvaBaseUrl, serverField().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             assertEquals(original.translatorEngine, runBlocking { app.settingsRepository.get().translatorEngine })
             serverField().performTouchInput { click() }
@@ -214,8 +289,9 @@ class ProviderEditorRotationIntegrationTest {
             compose.onNodeWithTag("provider-save").assertIsDisplayed().assertIsEnabled()
             assertTrue("Keep the real keyboard open during Save", keyboardVisible())
             capture("landscape-ime")
-            compose.waitUntil(10_000) { saveOnScreen() != null }
-            val button = requireNotNull(saveOnScreen())
+            val saveLabel = scenario.uiString(R.string.mobile_save)
+            compose.waitUntil(10_000) { saveOnScreen(saveLabel) != null }
+            val button = requireNotNull(saveOnScreen(saveLabel))
             // A system input tap also verifies that the IME is not covering the touch target.
             shell("input tap ${button.centerX()} ${button.centerY()}")
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }

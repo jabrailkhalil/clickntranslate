@@ -559,10 +559,12 @@ private fun GlossaryAddFabMenu(
         AnimatedVisibility(visible = expanded, enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 }) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExtendedFloatingActionButton(onClick = onBatchImport, text = { Text(stringResource(R.string.glossary_add_mode_batch)) },
-                    icon = { Icon(Icons.Default.Description, null) })
-                ExtendedFloatingActionButton(onClick = onSingleAdd, text = { Text(stringResource(R.string.glossary_add_mode_single)) },
-                    icon = { Icon(Icons.Default.Edit, null) })
+                val batchLabel = stringResource(R.string.glossary_add_mode_batch)
+                val singleLabel = stringResource(R.string.glossary_add_mode_single)
+                ExtendedFloatingActionButton(onClick = onBatchImport, text = { Text(batchLabel) },
+                    icon = { Icon(Icons.Default.Description, batchLabel) })
+                ExtendedFloatingActionButton(onClick = onSingleAdd, text = { Text(singleLabel) },
+                    icon = { Icon(Icons.Default.Edit, singleLabel) })
             }
         }
         FloatingActionButton(onClick = { onExpandedChange(!expanded) }) {

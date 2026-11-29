@@ -3256,34 +3256,35 @@ fun SettingsScreen(
             }
         },
         floatingActionButton = {
-            if (dirty) ExtendedFloatingActionButton(
-                onClick = {
-                    // 防护：load 完成前 state 是默认占位值，此时保存会把空字符串 / 默认 enum
-                    // 写入 DataStore，覆盖用户实际数据。LaunchedEffect 完成（~13ms）才把
-                    // initialSettings 设值，那之后才允许保存。
-                    if (initialSettings == null || !cleartextHostsValidation.isValid || savingEditor) {
-                        return@ExtendedFloatingActionButton
-                    }
-                    scope.launch {
-                        doSave()
-                        if (!dirty) {
-                            if (overlayRenderingOpen) overlayRenderingOpen = false else onBack()
+            if (dirty) {
+                val saveLabel = stringResource(R.string.settings_save_btn)
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (initialSettings == null || !cleartextHostsValidation.isValid || savingEditor) {
+                            return@ExtendedFloatingActionButton
                         }
-                    }
-                },
-                icon = { Icon(Icons.Default.Save, contentDescription = null) },
-                text = { Text(stringResource(if (dirty) R.string.settings_save_btn else R.string.settings_saved_btn)) },
-                containerColor = if (cleartextHostsValidation.isValid) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                contentColor = if (cleartextHostsValidation.isValid) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
+                        scope.launch {
+                            doSave()
+                            if (!dirty) {
+                                if (overlayRenderingOpen) overlayRenderingOpen = false else onBack()
+                            }
+                        }
+                    },
+                    modifier = Modifier.semantics { contentDescription = saveLabel },
+                    icon = { Icon(Icons.Default.Save, contentDescription = null) },
+                    text = { Text(saveLabel) },
+                    containerColor = if (cleartextHostsValidation.isValid) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (cleartextHostsValidation.isValid) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
         }
     ) { inner ->
         Box(

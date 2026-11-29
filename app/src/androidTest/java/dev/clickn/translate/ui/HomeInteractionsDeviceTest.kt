@@ -63,12 +63,37 @@ class HomeInteractionsDeviceTest {
         val remote = InstrumentationRegistry.getInstrumentation()
         compose.waitForIdle()
         remote.waitForIdleSync()
-        val shot = requireNotNull(remote.uiAutomation.takeScreenshot())
-        try {
-            java.io.File(remote.targetContext.filesDir, "qa-home-" + name + ".png").outputStream().use {
-                assertTrue(shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+        // Compose can be idle while WindowManager is still rotating the whole display.
+        // Sample the app area over several frames before archiving the full-resolution screenshot.
+        fun appPixels(bitmap: Bitmap): IntArray {
+            val thumbnail = Bitmap.createScaledBitmap(bitmap, 96, 96, true)
+            val readable = if (thumbnail.config == Bitmap.Config.HARDWARE) thumbnail.copy(Bitmap.Config.ARGB_8888, false) else thumbnail
+            try {
+                return IntArray(96 * 76).also { readable.getPixels(it, 0, 96, 0, 10, 96, 76) }
+            } finally {
+                if (readable !== thumbnail) readable.recycle()
+                if (thumbnail !== bitmap) thumbnail.recycle()
             }
-        } finally { shot.recycle() }
+        }
+        var previous: IntArray? = null
+        var steady = 0
+        val until = android.os.SystemClock.uptimeMillis() + 6_000
+        while (android.os.SystemClock.uptimeMillis() < until) {
+            val shot = requireNotNull(remote.uiAutomation.takeScreenshot())
+            try {
+                val sample = appPixels(shot)
+                steady = if (sample.contentEquals(previous)) steady + 1 else 0
+                previous = sample
+                if (steady >= 2) {
+                    java.io.File(remote.targetContext.filesDir, "qa-home-" + name + ".png").outputStream().use {
+                        assertTrue(shot.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    return
+                }
+            } finally { shot.recycle() }
+            android.os.SystemClock.sleep(120)
+        }
+        fail("The display was still animating while capturing " + name)
     }
 
     @Test fun carouselAcceptsAnAccessibleJumpAndIgnoresExternalSelectionChanges() {
@@ -116,12 +141,19 @@ class HomeInteractionsDeviceTest {
                     val layout = layouts.single()
                     val visible = layout.layoutInput.text.text
                     assertTrue(visible, visible.contains(names) || (!requireFullNames && visible == codes))
-                    assertFalse("Language pair overflowed: " + visible, layout.hasVisualOverflow)
-                    assertEquals(visible, visible.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+                    val paragraphs = layout.multiParagraph
+                    val detail = "Direction '" + visible + "', size=" + layout.size + ", paragraph=" +
+                        paragraphs.width + "x" + paragraphs.height + ", constraints=" + layout.layoutInput.constraints +
+                        ", lines=" + layout.lineCount + ", font=" + layout.layoutInput.style.fontSize
+                    assertFalse(detail, layout.hasVisualOverflow)
+                    assertEquals(detail, visible.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+                    val lastGlyph = layout.getBoundingBox(visible.lastIndex)
+                    assertTrue(detail + ", final glyph=" + lastGlyph,
+                        lastGlyph.left >= 0f && lastGlyph.right <= layout.size.width && lastGlyph.bottom <= layout.size.height)
                 }
             }
-            checkDirection(models[2], requireFullNames = true)
             saveFixture("preset-170")
+            checkDirection(models[2], requireFullNames = true)
             compose.runOnIdle { assertTrue(applied.isEmpty()); assertEquals(0, blocked) }
             val anchor = presetCarouselInitialPage(3, 0)
             compose.onNodeWithTag("preset-pages").performScrollToIndex(anchor)

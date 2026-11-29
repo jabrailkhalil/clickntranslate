@@ -120,10 +120,20 @@ run_tests update-dialog -e class dev.clickn.translate.ui.UpdateDialogSurfaceInte
 if adb -s "$serial" shell run-as dev.clickn.translate.debug test -f files/qa-update-320dp-large-rtl.png; then
   adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat files/qa-update-320dp-large-rtl.png > "$report/update-320dp-large-rtl.png"
 fi
+provider_files=(portrait.png landscape.png landscape-ime.png libre-failure.png libre-failure.txt landscape-failure.png landscape-failure.txt)
+provider_dir=files/qa-provider-rotation
+# install -r reuses private test files. The report should contain images from this run only.
+provider_paths=()
+for item in "${provider_files[@]}"; do provider_paths+=("$provider_dir/$item"); done
+adb -s "$serial" shell run-as dev.clickn.translate.debug rm -f "${provider_paths[@]}" ||
+  { echo "Could not clear previous provider test files" >&2; failure=1; }
 run_tests provider-rotation -e class dev.clickn.translate.ui.ProviderEditorRotationIntegrationTest -e providerRotation true || failure=1
-for orientation in portrait landscape landscape-ime advanced-after-tap; do
-  if adb -s "$serial" shell run-as dev.clickn.translate.debug test -f "files/qa-provider-rotation/$orientation.png"; then
-    adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/qa-provider-rotation/$orientation.png" > "$report/provider-$orientation.png"
+for item in "${provider_files[@]}"; do
+  if adb -s "$serial" shell run-as dev.clickn.translate.debug test -f "$provider_dir/$item"; then
+    adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "$provider_dir/$item" > "$report/provider-$item" ||
+      { echo "Could not collect provider-$item" >&2; failure=1; }
+  else
+    rm -f -- "$report/provider-$item"
   fi
 done
 run_tests home-overlay-denial -e class dev.clickn.translate.ui.HomeOverlayPermissionIntegrationTest -e homeOverlayDenial true || failure=1

@@ -1337,7 +1337,7 @@ private fun PresetLanguageDirection(preset: TranslationPreset, label: String) {
                 measurer.measure(candidate, style = typography, softWrap = false, maxLines = 1).size.width <= width
             } ?: codes
         }
-        Text(direction, modifier = Modifier.testTag("preset-direction-" + preset.id).semantics { contentDescription = label },
+        Text(direction, modifier = Modifier.fillMaxWidth().testTag("preset-direction-" + preset.id).semantics { contentDescription = label },
             style = typography, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
     }
 }
