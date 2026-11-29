@@ -15,9 +15,29 @@ internal class VerticalGlyphs(val text: String) {
         it.setText(text)
         val points = IntArray(text.length + 1)
         var n = 0
+        var regionalStart = 0
+        var regionalEnd = 0
+        fun boundaryInsideGlyph(offset: Int): Boolean {
+            if (offset == 0 || offset == text.length) return false
+            val next = text.codePointAt(offset)
+            val previous = text.codePointBefore(offset)
+            if (previous == 0x0d && next == 0x0a) return true
+            if (previous == 0x200d || next == 0x200d || next in 0xfe00..0xfe0f ||
+                next in 0xe0100..0xe01ef || next in 0x1f3fb..0x1f3ff) return true
+            if (!isRegionalIndicator(previous) || !isRegionalIndicator(next)) return false
+            // Regional indicators are all two UTF-16 units. Inspect each run once, including
+            // on OS versions whose character iterator already skips some pair boundaries.
+            if (offset >= regionalEnd) {
+                regionalStart = offset
+                while (regionalStart > 0 && isRegionalIndicator(text.codePointBefore(regionalStart))) regionalStart -= 2
+                regionalEnd = offset
+                while (regionalEnd < text.length && isRegionalIndicator(text.codePointAt(regionalEnd))) regionalEnd += 2
+            }
+            return (offset - regionalStart) % 4 == 2
+        }
         var end = it.first()
         while (end != BreakIterator.DONE) {
-            if (end == 0 || end == text.length || !joinsPrevious(text, end)) points[n++] = end
+            if (!boundaryInsideGlyph(end)) points[n++] = end
             end = it.next()
         }
         starts = points.copyOf(n)
@@ -27,23 +47,7 @@ internal class VerticalGlyphs(val text: String) {
     fun end(i: Int) = starts[i + 1]
     fun code(i: Int) = text.codePointAt(starts[i])
 
-    // Older platform character iterators can split emoji modifiers or family sequences.
-    private fun joinsPrevious(value: String, at: Int): Boolean {
-        val c = value.codePointAt(at)
-        val p = value.codePointBefore(at)
-        if (p == 0x0d && c == 0x0a) return true
-        if (c == 0x200d || p == 0x200d || c in 0xfe00..0xfe0f || c in 0xe0100..0xe01ef || c in 0x1f3fb..0x1f3ff) return true
-        if (c !in 0x1f1e6..0x1f1ff || p !in 0x1f1e6..0x1f1ff) return false
-        var pos = at
-        var count = 0
-        while (pos > 0) {
-            val before = value.codePointBefore(pos)
-            if (before !in 0x1f1e6..0x1f1ff) break
-            count++
-            pos -= Character.charCount(before)
-        }
-        return count % 2 == 1
-    }
+    private fun isRegionalIndicator(codePoint: Int): Boolean = codePoint in 0x1f1e6..0x1f1ff
 
     inline fun columns(capacity: Int, visit: (first: Int, end: Int) -> Unit) {
         var first = 0

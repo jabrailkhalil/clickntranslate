@@ -4,7 +4,7 @@ The Android archive restoration reintroduced third-party code for capture, OCR, 
 
 The November 28 baseline contained 277 matching Kotlin files among 407 common paths. The comparison normalizes line endings, mapped package names and the application's dated modification comment. It found 354 matches in the October import (`1425c14`) and 282 before the November 28 picker changes. A separate check identified 103 further files sharing at least 25 nonempty lines and 70% of the earlier file. These counts describe the checkout before the subsequent module replacements.
 
-At the November 29 checkpoint, 33 Kotlin files still matched in full. Another 86 shared at least 25 nonempty lines and 70% of the corresponding reference file. The remaining work includes capture, settings and OCR. The last full debug suite passed all 2,061 tests. Subsequent changes received focused tests, and the full suite still needs to run on the saved revision.
+On November 29, the last 33 fully matching Kotlin files were reimplemented. The repeat comparison found zero full matches among the 407 common paths. All 86 original partial matches were reviewed individually. Of these, 63 still share at least 25 nonempty lines and at least 70% of the reference file. Significant application logic remains in settings, screen capture, translation and overlays. [Per-file Android review](ANDROID_SOURCE_REVIEW.ru.md)
 
 The Android assets include the [Apache License 2.0](../app/src/main/assets/third_party_notices/LICENSE). Additional libraries, artwork and downloadable models retain their individual terms.
 
