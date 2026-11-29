@@ -411,43 +411,45 @@ fun SettingsScreen(
     val modelDownloadWorkInfos by viewModel.modelDownloadWorkInfos.collectAsState(initial = emptyList())
     val tesseractModelState by viewModel.tesseractModelState.collectAsState()
     LaunchedEffect(Unit) { viewModel.refreshTesseractModels() }
-    val unfinishedModelDownloads = modelDownloadWorkInfos.filterNot { it.state.isFinished }
-    val activeModelDownloads = unfinishedModelDownloads
-        .sortedByDescending { it.state == WorkInfo.State.RUNNING }
-        .map { info ->
-            ActiveModelDownloadUi(
-                id = info.id,
-                active = info.state == WorkInfo.State.RUNNING && info.progress.getBoolean(
-                    dev.clickn.translate.download.ModelDownloadWorker.KEY_ACTIVE, true,
-                ),
-                spec = ModelDownloadSpec.decode(
-                    info.progress.getString(
-                        dev.clickn.translate.download.ModelDownloadWorker.KEY_CURRENT_SPEC
-                    ).orEmpty()
-                ),
-                specs = ModelDownloadSpec.decodeAll(
-                    info.progress.getStringArray(
-                        dev.clickn.translate.download.ModelDownloadWorker.KEY_SPECS
-                    ).orEmpty()
-                ).orEmpty().ifEmpty { ModelDownloadWorkPolicy.specsFromTags(info.tags) },
-                status = info.progress.getString(
-                    dev.clickn.translate.download.ModelDownloadWorker.KEY_STATUS
-                ).orEmpty(),
-                downloaded = info.progress.getLong(
-                    dev.clickn.translate.download.ModelDownloadWorker.KEY_DOWNLOADED,
-                    0L,
-                ),
-                total = info.progress.getLong(
-                    dev.clickn.translate.download.ModelDownloadWorker.KEY_TOTAL,
-                    -1L,
-                ),
-                ownerPresetId = ModelDownloadWorkPolicy.ownerPresetId(info.tags),
-            )
-        }
+    val unfinishedModelDownloads = remember(modelDownloadWorkInfos) {
+        modelDownloadWorkInfos.filterNot { it.state.isFinished }
+    }
+    val activeModelDownloads = remember(modelDownloadWorkInfos) {
+        unfinishedModelDownloads
+            .sortedByDescending { it.state == WorkInfo.State.RUNNING }
+            .map { info ->
+                ActiveModelDownloadUi(
+                    id = info.id,
+                    active = info.state == WorkInfo.State.RUNNING && info.progress.getBoolean(
+                        dev.clickn.translate.download.ModelDownloadWorker.KEY_ACTIVE, true,
+                    ),
+                    spec = ModelDownloadSpec.decode(
+                        info.progress.getString(
+                            dev.clickn.translate.download.ModelDownloadWorker.KEY_CURRENT_SPEC
+                        ).orEmpty()
+                    ),
+                    specs = ModelDownloadSpec.decodeAll(
+                        info.progress.getStringArray(
+                            dev.clickn.translate.download.ModelDownloadWorker.KEY_SPECS
+                        ).orEmpty()
+                    ).orEmpty().ifEmpty { ModelDownloadWorkPolicy.specsFromTags(info.tags) },
+                    status = info.progress.getString(
+                        dev.clickn.translate.download.ModelDownloadWorker.KEY_STATUS
+                    ).orEmpty(),
+                    downloaded = info.progress.getLong(
+                        dev.clickn.translate.download.ModelDownloadWorker.KEY_DOWNLOADED,
+                        0L,
+                    ),
+                    total = info.progress.getLong(
+                        dev.clickn.translate.download.ModelDownloadWorker.KEY_TOTAL,
+                        -1L,
+                    ),
+                    ownerPresetId = ModelDownloadWorkPolicy.ownerPresetId(info.tags),
+                )
+            }
+    }
     val backgroundModelDownloadActive = activeModelDownloads.isNotEmpty()
-    val activeModelDownloadBySpec = activeModelDownloads
-        .flatMap { item -> item.specs.ifEmpty { listOfNotNull(item.spec) }.map { it to item } }
-        .toMap()
+    val activeModelDownloadBySpec = remember(activeModelDownloads) { downloadsByModel(activeModelDownloads) }
     val tesseractQueued = activeModelDownloadBySpec[ModelDownloadSpec.tesseractArabic()]
     val tesseractUiState = tesseractModelState.copy(busy = tesseractModelState.busy || tesseractQueued != null,
         progress = tesseractModelState.progress ?: tesseractQueued?.takeIf { it.total > 0 }?.let {
@@ -457,53 +459,55 @@ fun SettingsScreen(
         .mapNotNull { it.ownerPresetId }
         .distinct()
         .singleOrNull()
-    val activeModelDownloadRequestKeys = activeModelDownloads
-        .flatMap { it.specs.ifEmpty { listOfNotNull(it.spec) } }
-        .map { ModelDownloadWorkPolicy.requestKey(listOf(it)) }
-        .toSet()
-    val terminalModelDownloads = modelDownloadWorkInfos.mapNotNull { info ->
-        val succeeded = when (info.state) {
-            WorkInfo.State.SUCCEEDED -> true
-            WorkInfo.State.FAILED -> false
-            else -> return@mapNotNull null
-        }
-        val specs = ModelDownloadSpec.decodeAll(
-            info.outputData.getStringArray(
-                dev.clickn.translate.download.ModelDownloadWorker.KEY_SPECS
-            ).orEmpty()
-        ) ?: return@mapNotNull null
-        ModelDownloadTerminalRecord(
-            specs = specs,
-            succeeded = succeeded,
-            status = info.outputData.getString(
-                dev.clickn.translate.download.ModelDownloadWorker.KEY_STATUS
-            ).orEmpty(),
-            error = info.outputData.getString(
-                dev.clickn.translate.download.ModelDownloadWorker.KEY_ERROR
-            ).orEmpty(),
-            file = info.outputData.getString(
-                dev.clickn.translate.download.ModelDownloadWorker.KEY_FILE
-            ).orEmpty(),
-            downloaded = info.outputData.getLong(
-                dev.clickn.translate.download.ModelDownloadWorker.KEY_DOWNLOADED,
-                0L,
-            ),
-            total = info.outputData.getLong(
-                dev.clickn.translate.download.ModelDownloadWorker.KEY_TOTAL,
-                -1L,
-            ),
-            finishedAt = info.outputData.getLong(
-                dev.clickn.translate.download.ModelDownloadWorker.KEY_FINISHED_AT,
-                0L,
-            ),
-            ownerPresetId = ModelDownloadWorkPolicy.ownerPresetId(info.tags),
-        )
+    val activeModelDownloadRequestKeys = remember(activeModelDownloadBySpec) {
+        activeModelDownloadBySpec.keys.mapTo(mutableSetOf()) { ModelDownloadWorkPolicy.requestKey(listOf(it)) }
     }
-    val unresolvedModelDownloadFailure =
+    val terminalModelDownloads = remember(modelDownloadWorkInfos) {
+        modelDownloadWorkInfos.mapNotNull { info ->
+            val succeeded = when (info.state) {
+                WorkInfo.State.SUCCEEDED -> true
+                WorkInfo.State.FAILED -> false
+                else -> return@mapNotNull null
+            }
+            val specs = ModelDownloadSpec.decodeAll(
+                info.outputData.getStringArray(
+                    dev.clickn.translate.download.ModelDownloadWorker.KEY_SPECS
+                ).orEmpty()
+            ) ?: return@mapNotNull null
+            ModelDownloadTerminalRecord(
+                specs = specs,
+                succeeded = succeeded,
+                status = info.outputData.getString(
+                    dev.clickn.translate.download.ModelDownloadWorker.KEY_STATUS
+                ).orEmpty(),
+                error = info.outputData.getString(
+                    dev.clickn.translate.download.ModelDownloadWorker.KEY_ERROR
+                ).orEmpty(),
+                file = info.outputData.getString(
+                    dev.clickn.translate.download.ModelDownloadWorker.KEY_FILE
+                ).orEmpty(),
+                downloaded = info.outputData.getLong(
+                    dev.clickn.translate.download.ModelDownloadWorker.KEY_DOWNLOADED,
+                    0L,
+                ),
+                total = info.outputData.getLong(
+                    dev.clickn.translate.download.ModelDownloadWorker.KEY_TOTAL,
+                    -1L,
+                ),
+                finishedAt = info.outputData.getLong(
+                    dev.clickn.translate.download.ModelDownloadWorker.KEY_FINISHED_AT,
+                    0L,
+                ),
+                ownerPresetId = ModelDownloadWorkPolicy.ownerPresetId(info.tags),
+            )
+        }
+    }
+    val unresolvedModelDownloadFailure = remember(terminalModelDownloads, activeModelDownloadRequestKeys) {
         latestUnresolvedModelDownloadFailure(
             records = terminalModelDownloads,
             activeRequestKeys = activeModelDownloadRequestKeys,
         )
+    }
     fun statusDuringBackgroundDownload(spec: ModelDownloadSpec, fallback: String): String =
         activeModelDownloadBySpec[spec]?.status?.takeIf { it.isNotBlank() } ?: fallback
     val usageAccessGranted = rememberUsageAccessGranted(context)
@@ -11319,7 +11323,7 @@ internal enum class TranslationPresetModelDownloadState {
     BLOCKED_BY_OTHER_DOWNLOAD,
 }
 
-private data class ActiveModelDownloadUi(
+internal data class ActiveModelDownloadUi(
     val id: java.util.UUID,
     val active: Boolean,
     val spec: ModelDownloadSpec?,
@@ -11329,6 +11333,14 @@ private data class ActiveModelDownloadUi(
     val total: Long,
     val ownerPresetId: String?,
 )
+
+/** Running work is ordered first. A queued batch may also own its shared detector. */
+internal fun downloadsByModel(ordered: List<ActiveModelDownloadUi>): Map<ModelDownloadSpec, ActiveModelDownloadUi> =
+    buildMap {
+        for (item in ordered) {
+            for (model in item.specs.ifEmpty { listOfNotNull(item.spec) }) putIfAbsent(model, item)
+        }
+    }
 
 internal fun translationPresetModelDownloadState(
     presetId: String,

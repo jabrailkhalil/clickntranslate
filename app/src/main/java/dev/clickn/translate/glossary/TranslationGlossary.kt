@@ -282,6 +282,7 @@ internal object GlossaryMatcher {
         maxCharacters: Int = 2_000,
     ): List<GlossaryMatch> {
         if (source.isBlank() || maxTerms <= 0 || maxCharacters <= 0) return emptyList()
+        val foldedSource by lazy(LazyThreadSafetyMode.NONE) { normalizeGlossaryTerm(source, false) }
         val scoped = terms.asSequence()
             .filter(GlossaryTermEntity::enabled)
             .filter { it.category != GlossaryTermCategory.PRESERVE_SOURCE }
@@ -290,7 +291,7 @@ internal object GlossaryMatcher {
             .filter { languageMatches(it.targetLang, targetLang, allowAuto = false) }
             .filter { term ->
                 if (term.caseSensitive) source.contains(term.sourceTerm)
-                else normalizeGlossaryTerm(source, false).contains(term.normalizedSourceTerm)
+                else foldedSource.contains(term.normalizedSourceTerm)
             }
             .sortedWith(
                 compareByDescending<GlossaryTermEntity> {
@@ -299,12 +300,12 @@ internal object GlossaryMatcher {
                     .thenByDescending { it.sourceTerm.length }
                     .thenByDescending(GlossaryTermEntity::updatedAtMs)
             )
-            .distinctBy { "${it.normalizedSourceTerm}|${it.caseSensitive}" }
+            .distinctBy { it.normalizedSourceTerm to it.caseSensitive }
 
-        var usedCharacters = 0
+        var usedCharacters = 0L
         val result = mutableListOf<GlossaryMatch>()
         for (term in scoped) {
-            val cost = term.sourceTerm.length + term.targetTerm.length
+            val cost = term.sourceTerm.length.toLong() + term.targetTerm.length
             if (result.size >= maxTerms) break
             if (usedCharacters + cost > maxCharacters) continue
             usedCharacters += cost

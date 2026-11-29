@@ -10,6 +10,13 @@ import dev.clickn.translate.data.SettingsRepository
 import dev.clickn.translate.data.withApiTimeout
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.IOException
+import dev.clickn.translate.translate.executeForTranslation
+import kotlinx.serialization.json.DecodeSequenceMode
+import kotlinx.serialization.json.decodeToSequence
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
@@ -70,8 +77,7 @@ class PaddleAiStudioOcrEngine @Inject constructor(
 
         val jobId = submitJob(token, jpeg, timedClient)
         val resultUrl = pollResultUrl(token, jobId, timedClient, settings.apiTimeoutSeconds)
-        val jsonl = downloadResultJsonl(resultUrl, timedClient)
-        val blocks = parsePaddleAiStudioOcrBlocks(jsonl, bitmap.width, json)
+        val blocks = downloadBlocks(resultUrl, timedClient, bitmap.width)
         Timber.i("PaddleAiStudioOCR done jobId=%s blocks=%d", jobId, blocks.size)
         return blocks
     }
@@ -92,70 +98,42 @@ class PaddleAiStudioOcrEngine @Inject constructor(
                     jpeg.toRequestBody("image/jpeg".toMediaType())
                 )
                 .build()
-            val req = Request.Builder()
+            val req = screenOcrRequest()
                 .url(PADDLE_AI_STUDIO_JOBS_URL)
                 .header("Authorization", "Bearer $token")
                 .post(body)
                 .build()
-            timedClient.newCall(req).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw RuntimeException("PaddleOCR AI Studio submit HTTP ${response.code}: ${raw.take(200)}")
-                }
-                parsePaddleAiStudioSubmitResponse(raw, json)
+            timedClient.newCall(req).readOcrReply("PaddleOCR AI Studio submit") {
+                parsePaddleAiStudioSubmitResponse(it, json)
             }
         }
 
-    private suspend fun pollResultUrl(
-        token: String,
-        jobId: String,
-        timedClient: OkHttpClient,
-        timeoutSeconds: Int
-    ): String {
-        val deadline = System.currentTimeMillis() + timeoutSeconds.coerceAtLeast(5) * 1000L
-        while (System.currentTimeMillis() <= deadline) {
-            val state = fetchJobState(token, jobId, timedClient)
-            when (state.status) {
-                PaddleAiStudioJobStatus.DONE -> return requireNotNull(state.jsonUrl) {
-                    "PaddleOCR AI Studio job done without jsonUrl: $jobId"
+    private suspend fun pollResultUrl(token: String, jobId: String, timedClient: OkHttpClient, timeoutSeconds: Int): String {
+        val request = screenOcrRequest().url(paddleAiStudioJobResultUrl(jobId)).header("Authorization", "Bearer $token").build()
+        return withTimeoutOrNull(timeoutSeconds.coerceAtLeast(5) * 1000L) {
+            var url: String? = null
+            while (url == null) {
+                val state = timedClient.newCall(request).readOcrReply("PaddleOCR AI Studio poll") {
+                    parsePaddleAiStudioJobResponse(it, json)
                 }
-                PaddleAiStudioJobStatus.FAILED ->
-                    throw RuntimeException("PaddleOCR AI Studio job failed: ${state.errorMessage.orEmpty()}")
-                PaddleAiStudioJobStatus.PENDING,
-                PaddleAiStudioJobStatus.RUNNING -> delay(PADDLE_AI_STUDIO_POLL_INTERVAL_MS)
+                when (state.status) {
+                    PaddleAiStudioJobStatus.FAILED -> throw IOException("PaddleOCR AI Studio job failed: " + state.errorMessage.orEmpty())
+                    PaddleAiStudioJobStatus.DONE -> url = state.jsonUrl?.takeIf(String::isNotBlank)
+                        ?: throw IOException("PaddleOCR AI Studio job done without jsonUrl")
+                    else -> delay(PADDLE_AI_STUDIO_POLL_INTERVAL_MS)
+                }
             }
-        }
-        throw RuntimeException("PaddleOCR AI Studio job timeout after ${timeoutSeconds}s: $jobId")
+            url
+        } ?: throw IOException("PaddleOCR AI Studio job timeout after ${timeoutSeconds}s")
     }
 
-    private suspend fun fetchJobState(
-        token: String,
-        jobId: String,
-        timedClient: OkHttpClient
-    ): PaddleAiStudioJobState = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url(paddleAiStudioJobResultUrl(jobId))
-            .header("Authorization", "Bearer $token")
-            .get()
-            .build()
-        timedClient.newCall(req).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw RuntimeException("PaddleOCR AI Studio poll HTTP ${response.code}: ${raw.take(200)}")
-            }
-            parsePaddleAiStudioJobResponse(raw, json)
-        }
-    }
-
-    private suspend fun downloadResultJsonl(url: String, timedClient: OkHttpClient): String =
+    private suspend fun downloadBlocks(url: String, timedClient: OkHttpClient, imageWidth: Int): List<TextBlock> =
         withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(url).get().build()
-            timedClient.newCall(req).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw RuntimeException("PaddleOCR AI Studio result HTTP ${response.code}: ${raw.take(200)}")
-                }
-                raw
+            val request = screenOcrRequest().url(url).build()
+            timedClient.newCall(request).executeForTranslation().use { response ->
+                if (!response.isSuccessful) throw IOException("PaddleOCR AI Studio result HTTP " + response.code)
+                val body = response.body ?: throw IOException("Empty PaddleOCR AI Studio result")
+                readPaddleAiResults(body.byteStream(), imageWidth, json)
             }
         }
 
@@ -163,7 +141,7 @@ class PaddleAiStudioOcrEngine @Inject constructor(
         var quality = 85
         while (true) {
             val out = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out) && out.size() > 0) { "Could not encode OCR image" }
             val bytes = out.toByteArray()
             if (bytes.size <= PADDLE_AI_STUDIO_MAX_JPEG_BYTES || quality <= 35) {
                 return bytes
@@ -230,45 +208,26 @@ internal fun parsePaddleAiStudioOcrBlocks(
     imageWidth: Int,
     json: Json = Json { ignoreUnknownKeys = true }
 ): List<TextBlock> {
-    val parsedLines = parsePaddleAiStudioResultLines(raw, json)
-    val fallbackWidth = imageWidth.coerceAtLeast(1)
-    return parsedLines.mapIndexed { index, line ->
-        TextBlock(
-            text = line.text,
-            boundingBox = line.rect ?: Rect(0, 80 + index * 60, fallbackWidth, 80 + (index + 1) * 60),
-            confidence = line.confidence,
-            recognizedLanguage = "auto"
-        )
-    }
+    return readPaddleAiResults(raw.byteInputStream(), imageWidth, json)
 }
 
-private data class PaddleAiStudioParsedLine(
-    val text: String,
-    val rect: Rect?,
-    val confidence: Float
-)
+private data class PaddleAiStudioParsedLine(val text: String, val rect: Rect?, val confidence: Float)
 
-private fun parsePaddleAiStudioResultLines(raw: String, json: Json): List<PaddleAiStudioParsedLine> {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return emptyList()
-    val whole = runCatching { json.parseToJsonElement(trimmed) }.getOrNull()
-    val elements = if (whole != null) {
-        listOf(whole)
-    } else {
-        trimmed.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { line ->
-                runCatching { json.parseToJsonElement(line) }
-                    .getOrElse { throw RuntimeException("PaddleOCR AI Studio result parse failed: ${line.take(200)}", it) }
+private fun readPaddleAiResults(source: InputStream, width: Int, json: Json): List<TextBlock> = buildList {
+    // The endpoint returns both ordinary JSON (possibly pretty-printed) and JSON Lines.
+    // Parse one top-level value at a time without retaining the entire download and all pages.
+    val documents = json.decodeToSequence<JsonElement>(source, DecodeSequenceMode.WHITESPACE_SEPARATED)
+    try {
+        for (document in documents) {
+            val pages = if (document is JsonArray) document else listOf(document)
+            for (page in pages) for (line in parseResultElement(page)) {
+                val top = 80 + size * 60
+                val box = line.rect ?: Rect(0, top, width.coerceAtLeast(1), top + 60)
+                add(TextBlock(line.text, box, confidence = line.confidence, recognizedLanguage = "auto"))
             }
-            .toList()
-    }
-    return elements.flatMap { element ->
-        when (element) {
-            is JsonArray -> element.flatMap { parseResultElement(it) }
-            else -> parseResultElement(element)
         }
+    } catch (failure: IllegalArgumentException) {
+        throw IllegalStateException("PaddleOCR AI Studio result parse failed", failure)
     }
 }
 
@@ -306,7 +265,7 @@ private fun parseOcrResultItem(element: JsonElement): List<PaddleAiStudioParsedL
     val scores = pruned.numberListAt("rec_scores", "scores", "confidences").orEmpty()
     val boxes = pruned.arrayAt("rec_boxes", "rec_polys", "dt_polys", "polys", "boxes")
     return texts.mapIndexedNotNull { index, text ->
-        val cleanText = text.trim()
+        val cleanText = text?.trim().orEmpty()
         if (cleanText.isEmpty()) return@mapIndexedNotNull null
         PaddleAiStudioParsedLine(
             text = cleanText,
@@ -339,22 +298,22 @@ private fun JsonObject.stringAt(vararg names: String): String? =
 private fun JsonObject.intAt(name: String): Int? =
     this[name].asStringOrNull()?.toIntOrNull()
 
-private fun JsonObject.stringListAt(vararg names: String): List<String>? =
+private fun JsonObject.stringListAt(vararg names: String): List<String?>? =
     names.asSequence()
         .mapNotNull { name ->
             when (val value = this[name]) {
-                is JsonArray -> value.mapNotNull { it.asStringOrNull() }
+                is JsonArray -> value.map { it.asStringOrNull() }
                 is JsonPrimitive -> value.contentOrNull?.let(::listOf)
                 else -> null
             }
         }
         .firstOrNull()
 
-private fun JsonObject.numberListAt(vararg names: String): List<Double>? =
+private fun JsonObject.numberListAt(vararg names: String): List<Double?>? =
     names.asSequence()
         .mapNotNull { name ->
             when (val value = this[name]) {
-                is JsonArray -> value.mapNotNull { it.asStringOrNull()?.toDoubleOrNull() }
+                is JsonArray -> value.map { it.asStringOrNull()?.toDoubleOrNull()?.takeIf(Double::isFinite) }
                 is JsonPrimitive -> value.contentOrNull?.toDoubleOrNull()?.let(::listOf)
                 else -> null
             }
@@ -391,7 +350,7 @@ private fun flattenNumbers(element: JsonElement): List<Double> = when (element) 
 }
 
 private fun rectFromBounds(left: Double?, top: Double?, right: Double?, bottom: Double?): Rect? {
-    if (left == null || top == null || right == null || bottom == null) return null
+    if (left?.isFinite() != true || top?.isFinite() != true || right?.isFinite() != true || bottom?.isFinite() != true) return null
     val l = minOf(left, right).roundToInt()
     val t = minOf(top, bottom).roundToInt()
     val r = maxOf(left, right).roundToInt()

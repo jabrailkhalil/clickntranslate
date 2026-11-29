@@ -1,243 +1,175 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import android.content.Context
-import dev.clickn.translate.R
+import android.net.Uri
+import android.provider.OpenableColumns
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.data.LlmMirrorChoice
 import dev.clickn.translate.data.PaddleModelVersion
+import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.SettingsRepository
-import dev.clickn.translate.download.ModelFileDownloader
 import dev.clickn.translate.download.ModelDownloadWorkPolicy
-import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.clickn.translate.download.ModelFileDownloader
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
-/**
- * PaddleOCR PP-OCRv5 mobile 模型安装器。
- *
- * 三个文件 ([FILE_DET]/[FILE_REC]/[FILE_KEYS_YAML]) 按下载源列表依次尝试：
- * - 1. 用户在 settings 自定义的镜像 URL（如果填了）
- * - 2. PaddlePaddle 官方 Hugging Face 仓库及其 hf-mirror 镜像
- *
- * 每个文件独立 fallback，第一个 HTTP 200 的源就用。所有源都挂才报错。
- *
- * 这样用户开箱即用，不需要手动填 URL；只有所有公开源都挂掉时才需要自架镜像。
- */
 @Singleton
 class PaddleModelInstaller @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloader: ModelFileDownloader,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
 ) {
-
-    val modelsDir: File by lazy { File(context.filesDir, "models/paddle").apply { mkdirs() } }
-
-    /** 每个版本使用独立子目录；v5 迁入子目录以避免继续复用旧社区模型。 */
-    private fun dirFor(version: PaddleModelVersion): File =
-        File(modelsDir, modelDirectoryName(version)).apply { mkdirs() }
+    val modelsDir by lazy { File(context.filesDir, "models/paddle").apply { mkdirs() } }
 
     data class InstalledFiles(val det: File, val rec: File, val keys: File) {
-        val allReady: Boolean get() = det.exists() && rec.exists() && keys.exists()
-        val totalBytes: Long get() = det.length() + rec.length() + keys.length()
+        val allReady get() = listOf(det, rec, keys).all { it.isFile && it.length() > 0L }
+        val totalBytes get() = det.length() + rec.length() + keys.length()
     }
 
-    fun checkInstalled(): InstalledFiles? =
-        PaddleModelVersion.entries.firstNotNullOfOrNull { version -> checkInstalled(version) }
+    data class Progress(val file: String, val mirror: String, val downloaded: Long,
+                        val total: Long, val done: Boolean, val error: String? = null)
+
+    private fun directory(version: PaddleModelVersion) = File(modelsDir, modelDirectoryName(version))
+
+    fun checkInstalled() = PaddleModelVersion.entries.firstNotNullOfOrNull(::checkInstalled)
 
     fun checkInstalled(version: PaddleModelVersion): InstalledFiles? {
-        val dir = dirFor(version)
-        val det = File(dir, FILE_DET)
-        val rec = File(dir, FILE_REC)
-        val keys = File(dir, PaddleModelInstaller.keysFileName(version))
-        val files = InstalledFiles(det, rec, keys)
-        if (version == PaddleModelVersion.V5_ARABIC && PaddleArabicModelSpec.files.any { spec ->
-                File(dir, spec.fileName).length() != spec.bytes
-            }) return null
-        return files.takeIf { it.allReady }
+        val dir = directory(version)
+        val pack = InstalledFiles(File(dir, FILE_DET), File(dir, FILE_REC), File(dir, keysFileName(version)))
+        if (!pack.allReady) return null
+        if (version == PaddleModelVersion.V5_ARABIC &&
+            PaddleArabicModelSpec.files.any { File(dir, it.fileName).length() != it.bytes }) return null
+        return pack
     }
 
-    data class Progress(
-        val file: String,
-        val mirror: String,
-        val downloaded: Long,
-        val total: Long,
-        val done: Boolean,
-        val error: String? = null
-    )
-
-    internal suspend fun downloadProbeUrl(version: PaddleModelVersion): String {
-        val settings = settingsRepository.get()
-        val legacyMirror = settings.paddleModelMirrorUrl.trim().takeIf { it.isNotBlank() }
-        val networkMirror = settings.localLlmMirrorUrl
-            .trim()
-            .takeIf { settings.localLlmMirror == LlmMirrorChoice.CUSTOM && it.isNotBlank() }
-        val defaults = defaultModelUrls(version).det
-        return urlsFor(
-            userMirror = legacyMirror ?: networkMirror,
-            file = FILE_DET,
-            defaults = defaults,
-            choice = settings.localLlmMirror,
-        ).first()
+    private fun sources(version: PaddleModelVersion, settings: Settings): Map<String, List<String>> {
+        val urls = defaultModelUrls(version)
+        val custom = settings.paddleModelMirrorUrl.trim().ifEmpty {
+            if (settings.localLlmMirror == LlmMirrorChoice.CUSTOM) settings.localLlmMirrorUrl.trim() else ""
+        }.ifEmpty { null }
+        return mapOf(FILE_DET to urls.det, FILE_REC to urls.rec, keysFileName(version) to urls.keys)
+            .mapValues { (file, mirrors) -> urlsFor(custom, file, mirrors, settings.localLlmMirror) }
     }
+
+    internal suspend fun downloadProbeUrl(version: PaddleModelVersion) =
+        sources(version, settingsRepository.get()).getValue(FILE_DET).first()
 
     fun downloadAll(): Flow<Progress> = downloadAll(PaddleModelVersion.V5_MOBILE)
 
     fun downloadAll(version: PaddleModelVersion): Flow<Progress> = channelFlow {
-        val settings = settingsRepository.get()
-        val legacyMirror = settings.paddleModelMirrorUrl.trim().takeIf { it.isNotBlank() }
-        val networkMirror = settings.localLlmMirrorUrl
-            .trim()
-            .takeIf { settings.localLlmMirror == LlmMirrorChoice.CUSTOM && it.isNotBlank() }
-        val userMirror = legacyMirror ?: networkMirror
-        val dir = dirFor(version)
-
-        val modelUrls = PaddleModelInstaller.defaultModelUrls(version)
-        val keysFile = PaddleModelInstaller.keysFileName(version)
-
-        val plans: List<Triple<String, File, List<String>>> = listOf(
-            Triple(FILE_DET, File(dir, FILE_DET), urlsFor(userMirror, FILE_DET, modelUrls.det, settings.localLlmMirror)),
-            Triple(FILE_REC, File(dir, FILE_REC), urlsFor(userMirror, FILE_REC, modelUrls.rec, settings.localLlmMirror)),
-            Triple(keysFile, File(dir, keysFile), urlsFor(userMirror, keysFile, modelUrls.keys, settings.localLlmMirror))
-        )
-
-        for ((name, dest, urls) in plans) {
-            if (dest.exists() && dest.length() > 0 &&
-                (version != PaddleModelVersion.V5_ARABIC || validatePackFile(version, name, dest) == null)) {
-                send(Progress(name, "(already installed)", dest.length(), dest.length(), true))
+        val directory = directory(version).apply { mkdirs() }
+        for ((name, urls) in sources(version, settingsRepository.get())) {
+            val destination = File(directory, name)
+            if (validatePackFile(version, name, destination) == null) {
+                send(Progress(name, "(already installed)", destination.length(), destination.length(), true))
                 continue
             }
-            var ok = false
-            var lastErr: Exception? = null
-            for (url in urls) {
-                val mirror = url.substringAfter("//").substringBefore("/")
+            for ((index, url) in urls.withIndex()) {
+                val host = url.substringAfter("//").substringBefore('/')
                 try {
-                    downloadOne(url, dest, channel, name, mirror, version)
-                    ok = true
-                    send(Progress(name, mirror, dest.length(), dest.length(), true))
-                    break
-                } catch (t: Exception) {
-                    if (t is CancellationException) throw t
-                    lastErr = t
-                    if (!ModelDownloadWorkPolicy.mayTryAnotherSource(t)) throw t
-                    Timber.w(t, "镜像失败: $url")
+                    downloader.download(url, destination, { validatePackFile(version, name, it) }) { bytes, size ->
+                        trySend(Progress(name, host, bytes, size, false))
+                    }
+                } catch (failure: Exception) {
+                    if (failure is CancellationException || index == urls.lastIndex ||
+                        !ModelDownloadWorkPolicy.mayTryAnotherSource(failure)) throw failure
+                    Timber.w(failure, "Paddle download failed on %s", host)
+                    continue
                 }
+                send(Progress(name, host, destination.length(), destination.length(), true))
+                break
             }
-            if (!ok) throw lastErr ?: IllegalArgumentException("Model download source is empty")
         }
-        if (version == PaddleModelVersion.V5_MOBILE) deleteLegacyV5Files()
+        if (version == PaddleModelVersion.V5_MOBILE) removeLegacyFiles()
     }.flowOn(Dispatchers.IO)
 
-    private suspend fun downloadOne(
-        url: String,
-        dest: File,
-        channel: SendChannel<Progress>,
-        name: String,
-        mirror: String,
-        version: PaddleModelVersion,
-    ) {
-        downloader.download(url, dest, { validatePackFile(version, name, it) }) { downloaded, total ->
-            channel.trySend(Progress(name, mirror, downloaded, total, false))
-        }
-    }
-
     fun deleteAll() {
-        modelsDir.mkdirs()
-        modelsDir.listFiles()?.forEach { file ->
-            if (file.isDirectory) file.deleteRecursively() else file.delete()
-        }
+        modelsDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
-    private fun deleteLegacyV5Files() {
-        listOf(FILE_DET, FILE_REC, LEGACY_FILE_KEYS).forEach { name ->
+    private fun removeLegacyFiles() {
+        for (name in listOf(FILE_DET, FILE_REC, "keys.txt")) {
             File(modelsDir, name).delete()
             File(modelsDir, "$name.tmp").delete()
         }
     }
 
-    /**
-     * 从用户选的本地文件 Uri 导入模型。按文件名自动识别：
-     * - 名字含 `det` + 扩展名 .onnx → 检测模型
-     * - 名字含 `rec` + 扩展名 .onnx → 识别模型
-     * - 所有版本的 .yml/.yaml → keys.yml（官方 inference.yml 内嵌 character_dict）
-     *
-     * 识别不出来就跳过。返回已成功导入的文件数。
-     */
     suspend fun importFromLocal(
-        uris: List<android.net.Uri>,
+        uris: List<Uri>,
         version: PaddleModelVersion = PaddleModelVersion.V5_MOBILE,
-    ): Int = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        val dir = dirFor(version)
+    ): Int = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val destination = directory(version).apply { mkdirs() }
+        val owner = currentCoroutineContext()
         var imported = 0
         for (uri in uris) {
-            val name = queryDisplayName(uri) ?: continue
-            val target = localImportTargetFileName(name, version) ?: continue
+            owner.ensureActive()
             try {
-                if (version == PaddleModelVersion.V5_ARABIC) {
-                    // An incomplete or different local model must never replace a verified pack file.
-                    val staged = File.createTempFile("$target.", ".import", dir)
-                    try {
-                        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open model file")
-                        input.use { source ->
-                            FileOutputStream(staged).use { output ->
-                                val buffer = ByteArray(16_384)
-                                while (true) {
-                                    currentCoroutineContext().ensureActive()
-                                    val count = source.read(buffer)
-                                    if (count < 0) break
-                                    output.write(buffer, 0, count)
-                                }
-                            }
-                        }
-                        validatePackFile(version, target, staged)?.let { throw IOException(it) }
-                        currentCoroutineContext().ensureActive()
-                        Files.move(
-                            staged.toPath(), File(dir, target).toPath(),
-                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
-                        )
-                    } finally {
-                        staged.delete()
-                    }
-                } else {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(File(dir, target)).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                }
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: continue
+                val targetName = localImportTargetFileName(name, version) ?: continue
+                val stream = resolver.openInputStream(uri) ?: continue
+                stream.use { importModelFile(it, File(destination, targetName), version, owner::ensureActive) }
                 imported++
-                Timber.i("Imported $name → $target")
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                Timber.w(t, "Import failed: $name")
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                Timber.w(failure, "Could not import Paddle model")
             }
         }
-        if (version == PaddleModelVersion.V5_MOBILE && checkInstalled(version) != null) {
-            deleteLegacyV5Files()
-        }
+        if (version == PaddleModelVersion.V5_MOBILE && checkInstalled(version) != null) removeLegacyFiles()
         imported
     }
 
-    private fun queryDisplayName(uri: android.net.Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull()
-
     companion object {
+        const val FILE_DET = "det.onnx"
+        const val FILE_REC = "rec.onnx"
+        const val FILE_KEYS_YAML = "keys.yml"
+
+        internal fun modelDirectoryName(version: PaddleModelVersion): String = version.dirName
+
+        internal fun keysFileName(@Suppress("UNUSED_PARAMETER") version: PaddleModelVersion): String = FILE_KEYS_YAML
+
+        internal fun localImportTargetFileName(displayName: String, version: PaddleModelVersion): String? {
+            val name = displayName.lowercase()
+            return when (name.substringAfterLast('.', "")) {
+                "yaml", "yml" -> keysFileName(version)
+                "onnx" -> when {
+                    "det" in name -> FILE_DET
+                    "rec" in name -> FILE_REC
+                    else -> null
+                }
+                else -> null
+            }
+        }
+
+        internal fun validateDownloadedFile(name: String, file: File): String? {
+            if (!file.isFile || file.length() == 0L) return "empty model file"
+            val header = file.inputStream().use { input ->
+                val bytes = ByteArray(256)
+                val size = input.read(bytes)
+                bytes.decodeToString(0, size.coerceAtLeast(0)).trimStart().lowercase()
+            }
+            val error = listOf("<!doctype", "<html", "<?xml", "version https://git-lfs").any(header::startsWith) ||
+                (name.endsWith(".onnx") && header.startsWith('{'))
+            return if (error) "looks like error response" else null
+        }
+
         internal fun validatePackFile(version: PaddleModelVersion, name: String, file: File): String? {
             validateDownloadedFile(name, file)?.let { return it }
             if (version != PaddleModelVersion.V5_ARABIC) return null
@@ -245,155 +177,71 @@ class PaddleModelInstaller @Inject constructor(
             return spec.validationError(file)
         }
 
-        internal fun validateDownloadedFile(name: String, file: File): String? {
-            if (!file.isFile || file.length() == 0L) return "empty model file"
-            val header = ByteArray(256)
-            val count = file.inputStream().use { it.read(header) }
-            val text = String(header, 0, count.coerceAtLeast(0), Charsets.UTF_8).trimStart().lowercase()
-            return if (text.startsWith("<!doctype") || text.startsWith("<html") ||
-                text.startsWith("<?xml") || text.startsWith("version https://git-lfs") ||
-                (name.endsWith(".onnx") && text.startsWith("{"))) "looks like error response" else null
-        }
-
-        const val FILE_DET = "det.onnx"
-        const val FILE_REC = "rec.onnx"
-        /** PaddleOCR 官方字典内嵌在 inference.yml，下载后统一保存为 keys.yml。 */
-        const val FILE_KEYS_YAML = "keys.yml"
-        private const val LEGACY_FILE_KEYS = "keys.txt"
-
-        internal fun localImportTargetFileName(displayName: String, version: PaddleModelVersion): String? {
-            val lower = displayName.lowercase()
-            return when {
-                lower.endsWith(".onnx") && "det" in lower -> FILE_DET
-                lower.endsWith(".onnx") && "rec" in lower -> FILE_REC
-                lower.endsWith(".yml") || lower.endsWith(".yaml") -> FILE_KEYS_YAML
-                else -> null
+        internal fun importModelFile(source: InputStream, target: File, version: PaddleModelVersion,
+                                     checkpoint: () -> Unit = {}) {
+            val staged = File.createTempFile("paddle-", ".import", target.parentFile)
+            try {
+                staged.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        checkpoint()
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                }
+                validatePackFile(version, target.name, staged)?.let { throw IOException(it) }
+                checkpoint()
+                try {
+                    Files.move(staged.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+            } finally {
+                staged.delete()
             }
         }
 
-        /**
-         * PaddlePaddle 官方 PP-OCRv5 mobile ONNX 下载源，固定到已验证的仓库提交：
-         * - det: PaddlePaddle/PP-OCRv5_mobile_det_onnx
-         * - rec + keys: PaddlePaddle/PP-OCRv5_mobile_rec_onnx
-         */
-        private const val V5_DET_REVISION = "e6f4fa85f00e168c862bc462aebca69eef9b3d3d"
-        private const val V5_REC_REVISION = "ed152b8b495f84de93cda5709d768548a9127622"
-        private val DEFAULT_DET_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/$V5_DET_REVISION/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/$V5_DET_REVISION/inference.onnx"
-        )
-        private val DEFAULT_REC_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/$V5_REC_REVISION/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/$V5_REC_REVISION/inference.onnx"
-        )
-        private val DEFAULT_KEYS_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/$V5_REC_REVISION/inference.yml",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/$V5_REC_REVISION/inference.yml"
-        )
+        internal data class ModelUrls(val det: List<String>, val rec: List<String>, val keys: List<String>)
 
-        /** Official Korean PP-OCRv5 recognition model, pinned to a verified repository revision. */
-        private const val V5_KOREAN_REC_REVISION = "5c6f574b8e2230adf4287b33e736d71b9fabd28e"
-        private val V5_KOREAN_REC_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/$V5_KOREAN_REC_REVISION/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/$V5_KOREAN_REC_REVISION/inference.onnx"
-        )
-        private val V5_KOREAN_YML_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/$V5_KOREAN_REC_REVISION/inference.yml",
-            "https://hf-mirror.com/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/$V5_KOREAN_REC_REVISION/inference.yml"
-        )
-
-        /**
-         * PP-OCRv6 tiny ONNX 模型下载源（PaddlePaddle 官方 HuggingFace 仓库）。
-         * - det: PaddlePaddle/PP-OCRv6_tiny_det_onnx (inference.onnx → 重命名为 det.onnx)
-         * - rec: PaddlePaddle/PP-OCRv6_tiny_rec_onnx (inference.onnx → 重命名为 rec.onnx)
-         * - keys: PP-OCRv6 rec inference.yml（内嵌 character_dict，保存为 keys.yml）
-         *
-         * v6 tiny 用 PPLCNetV4 backbone + CTC+NRTR 多头解码器，比 v5 mobile 更轻量、更快。
-         */
-        private val V6_TINY_DET_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/main/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/main/inference.onnx"
-        )
-        private val V6_TINY_REC_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/main/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/main/inference.onnx"
-        )
-        private val V6_TINY_YML_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/main/inference.yml",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/resolve/main/inference.yml"
-        )
-
-        private val V6_SMALL_DET_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/main/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/main/inference.onnx"
-        )
-        private val V6_SMALL_REC_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.onnx"
-        )
-        private val V6_SMALL_YML_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.yml",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.yml"
-        )
-
-        private val V6_MEDIUM_DET_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/main/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/main/inference.onnx"
-        )
-        private val V6_MEDIUM_REC_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/main/inference.onnx",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/main/inference.onnx"
-        )
-        private val V6_MEDIUM_YML_URLS = listOf(
-            "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/main/inference.yml",
-            "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/main/inference.yml"
-        )
-
-        internal data class ModelUrls(
-            val det: List<String>,
-            val rec: List<String>,
-            val keys: List<String>,
-        )
-
-        internal fun keysFileName(@Suppress("UNUSED_PARAMETER") version: PaddleModelVersion): String = FILE_KEYS_YAML
-
-        internal fun modelDirectoryName(version: PaddleModelVersion): String = version.dirName
-
-        internal fun defaultModelUrls(version: PaddleModelVersion): ModelUrls = when (version) {
-            PaddleModelVersion.V5_MOBILE -> ModelUrls(DEFAULT_DET_URLS, DEFAULT_REC_URLS, DEFAULT_KEYS_URLS)
-            PaddleModelVersion.V5_KOREAN -> ModelUrls(DEFAULT_DET_URLS, V5_KOREAN_REC_URLS, V5_KOREAN_YML_URLS)
-            PaddleModelVersion.V5_ARABIC -> ModelUrls(
+        internal fun defaultModelUrls(version: PaddleModelVersion): ModelUrls {
+            if (version == PaddleModelVersion.V5_ARABIC) return ModelUrls(
                 PaddleArabicModelSpec.detection.urls, PaddleArabicModelSpec.recognition.urls, PaddleArabicModelSpec.keys.urls,
             )
-            PaddleModelVersion.V6_TINY -> ModelUrls(V6_TINY_DET_URLS, V6_TINY_REC_URLS, V6_TINY_YML_URLS)
-            PaddleModelVersion.V6_SMALL -> ModelUrls(V6_SMALL_DET_URLS, V6_SMALL_REC_URLS, V6_SMALL_YML_URLS)
-            PaddleModelVersion.V6_MEDIUM -> ModelUrls(V6_MEDIUM_DET_URLS, V6_MEDIUM_REC_URLS, V6_MEDIUM_YML_URLS)
+            val v5 = version == PaddleModelVersion.V5_MOBILE || version == PaddleModelVersion.V5_KOREAN
+            val family = when (version) {
+                PaddleModelVersion.V5_MOBILE, PaddleModelVersion.V5_KOREAN -> "PP-OCRv5_mobile"
+                PaddleModelVersion.V6_TINY -> "PP-OCRv6_tiny"
+                PaddleModelVersion.V6_SMALL -> "PP-OCRv6_small"
+                PaddleModelVersion.V6_MEDIUM -> "PP-OCRv6_medium"
+                PaddleModelVersion.V5_ARABIC -> error("Arabic files have pinned digests")
+            }
+            val detectorRevision = if (v5) "e6f4fa85f00e168c862bc462aebca69eef9b3d3d" else "main"
+            val korean = version == PaddleModelVersion.V5_KOREAN
+            val recognizerRevision = when {
+                korean -> "5c6f574b8e2230adf4287b33e736d71b9fabd28e"
+                v5 -> "ed152b8b495f84de93cda5709d768548a9127622"
+                else -> "main"
+            }
+            val rec = (if (korean) "korean_" else "") + family + "_rec_onnx"
+            fun mirrors(repo: String, revision: String, fileName: String): List<String> =
+                listOf("https://huggingface.co", "https://hf-mirror.com").map {
+                    "$it/PaddlePaddle/$repo/resolve/$revision/$fileName"
+                }
+            return ModelUrls(mirrors(family + "_det_onnx", detectorRevision, "inference.onnx"),
+                mirrors(rec, recognizerRevision, "inference.onnx"), mirrors(rec, recognizerRevision, "inference.yml"))
         }
 
-        internal fun urlsFor(
-            userMirror: String?,
-            file: String,
-            defaults: List<String>,
-            choice: LlmMirrorChoice,
-        ): List<String> {
-            val list = mutableListOf<String>()
-            if (userMirror != null) list += ensureSlash(userMirror) + file
-            list += orderedDefaults(defaults, choice)
-            return list.distinct()
-        }
-
-        private fun orderedDefaults(defaults: List<String>, choice: LlmMirrorChoice): List<String> {
-            val hfMirror = defaults.filter { it.startsWith(HF_MIRROR_PREFIX) }
-            val official = defaults.filterNot { it.startsWith(HF_MIRROR_PREFIX) }
-            return when (choice) {
-                LlmMirrorChoice.HF_MIRROR -> hfMirror + official
-                LlmMirrorChoice.HF_OFFICIAL -> official + hfMirror
+        internal fun urlsFor(userMirror: String?, file: String, defaults: List<String>, choice: LlmMirrorChoice): List<String> {
+            val ranked = when (choice) {
+                LlmMirrorChoice.HF_MIRROR -> defaults.sortedByDescending { it.startsWith("https://hf-mirror.com/") }
+                LlmMirrorChoice.HF_OFFICIAL -> defaults.sortedBy { it.startsWith("https://hf-mirror.com/") }
                 LlmMirrorChoice.CUSTOM -> defaults
             }
+            return buildList {
+                userMirror?.let { add(it.trimEnd('/') + "/" + file) }
+                addAll(ranked)
+            }.distinct()
         }
-
-        private fun ensureSlash(url: String): String = if (url.endsWith("/")) url else "$url/"
-
-        private const val HF_MIRROR_PREFIX = "https://hf-mirror.com/"
     }
 }

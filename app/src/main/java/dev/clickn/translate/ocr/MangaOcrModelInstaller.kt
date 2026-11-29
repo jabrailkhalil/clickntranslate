@@ -1,213 +1,158 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import android.content.Context
-import dev.clickn.translate.R
+import android.net.Uri
+import android.provider.OpenableColumns
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.data.LlmMirrorChoice
 import dev.clickn.translate.data.SettingsRepository
-import dev.clickn.translate.download.ModelFileDownloader
 import dev.clickn.translate.download.ModelDownloadWorkPolicy
-import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.clickn.translate.download.ModelFileDownloader
+import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.io.File
-import java.io.FileOutputStream
-import java.io.RandomAccessFile
-import java.nio.charset.StandardCharsets
 
-/**
- * l0wgear/manga-ocr-2025-onnx 模型按需下载器。
- *
- * 7 个文件下载到 `<filesDir>/models/manga_ocr/`：
- *  - encoder_model.onnx  (~22MB)
- *  - decoder_model.onnx  (~118MB)
- *  - vocab.txt           (~24KB)  6144 行，行号即 token id
- *  - config.json / generation_config.json / preprocessor_config.json / special_tokens_map.json
- *
- * 下载源沿用用户配置；文件传输、续传校验及安装由 ModelFileDownloader 统一处理。
- */
 @Singleton
 class MangaOcrModelInstaller @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloader: ModelFileDownloader,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
 ) {
-
-    val modelsDir: File by lazy { File(context.filesDir, "models/manga_ocr").apply { mkdirs() } }
-
     data class InstalledFiles(
-        val encoder: File,
-        val decoder: File,
-        val vocab: File,
-        val config: File,
-        val generationConfig: File,
-        val preprocessorConfig: File,
-        val specialTokensMap: File
+        val encoder: File, val decoder: File, val vocab: File, val config: File,
+        val generationConfig: File, val preprocessorConfig: File, val specialTokensMap: File,
     )
 
+    data class Progress(
+        val file: String, val mirror: String, val downloaded: Long, val total: Long,
+        val done: Boolean, val error: String? = null,
+    )
+
+    val modelsDir: File by lazy { context.filesDir.resolve("models/manga_ocr").also { it.mkdirs() } }
+
     fun checkInstalled(): InstalledFiles? {
-        val files = REQUIRED_FILES.map { File(modelsDir, it) }
-        REQUIRED_FILES.zip(files).forEach { (name, file) ->
-            val validationError = validateModelFile(name, file)
-            if (validationError != null) {
-                if (file.exists()) Timber.w("Invalid manga-ocr model $name: $validationError")
+        val directory = modelsDir
+        for (name in REQUIRED_FILES) {
+            val candidate = directory.resolve(name)
+            val error = validateModelFile(name, candidate)
+            if (error != null) {
+                if (candidate.exists()) Timber.w("Manga OCR: %s (%s)", name, error)
                 return null
             }
         }
         return InstalledFiles(
-            encoder = files[0],
-            decoder = files[1],
-            vocab = files[2],
-            config = files[3],
-            generationConfig = files[4],
-            preprocessorConfig = files[5],
-            specialTokensMap = files[6]
+            directory.resolve(FILE_ENCODER), directory.resolve(FILE_DECODER), directory.resolve(FILE_VOCAB),
+            directory.resolve(FILE_CONFIG), directory.resolve(FILE_GEN_CONFIG), directory.resolve(FILE_PREPROC_CONFIG),
+            directory.resolve(FILE_SPECIAL_TOKENS),
         )
     }
 
-    data class Progress(
-        val file: String,
-        val mirror: String,
-        val downloaded: Long,
-        val total: Long,
-        val done: Boolean,
-        val error: String? = null
-    )
-
-    internal suspend fun downloadProbeUrl(): String {
+    private suspend fun sourcePreference(): Pair<String?, LlmMirrorChoice> {
         val settings = settingsRepository.get()
-        val legacyMirror = settings.mangaOcrModelMirrorUrl.trim().takeIf { it.isNotBlank() }
-        val networkMirror = settings.localLlmMirrorUrl
-            .trim()
-            .takeIf { settings.localLlmMirror == LlmMirrorChoice.CUSTOM && it.isNotBlank() }
-        return urlsFor(
-            userMirror = legacyMirror ?: networkMirror,
-            file = FILE_CONFIG,
-            choice = settings.localLlmMirror,
-        ).first()
+        val custom = settings.mangaOcrModelMirrorUrl.trim().ifEmpty {
+            if (settings.localLlmMirror == LlmMirrorChoice.CUSTOM) settings.localLlmMirrorUrl.trim() else ""
+        }
+        return custom.ifEmpty { null } to settings.localLlmMirror
     }
 
-    /**
-     * 下载 7 个文件，单文件失败 → 整体抛错（与 paddle 一致）。
-     *
-     * 保留最后一次真实异常，不将文件错误或 HTTP 状态统一归为网络不可达。
-     */
-    fun downloadAll(): Flow<Progress> = channelFlow {
-        val settings = settingsRepository.get()
-        val legacyMirror = settings.mangaOcrModelMirrorUrl.trim().takeIf { it.isNotBlank() }
-        val networkMirror = settings.localLlmMirrorUrl
-            .trim()
-            .takeIf { settings.localLlmMirror == LlmMirrorChoice.CUSTOM && it.isNotBlank() }
-        val userMirror = legacyMirror ?: networkMirror
+    internal suspend fun downloadProbeUrl(): String {
+        val (custom, choice) = sourcePreference()
+        return urlsFor(custom, FILE_CONFIG, choice).first()
+    }
 
+    fun downloadAll(): Flow<Progress> = channelFlow {
+        val (custom, choice) = sourcePreference()
         for (name in REQUIRED_FILES) {
-            val dest = File(modelsDir, name)
-            if (validateModelFile(name, dest) == null) {
-                send(Progress(name, "(already installed)", dest.length(), dest.length(), true))
-                continue
-            }
-            val urls = urlsFor(userMirror, name, settings.localLlmMirror)
-            var ok = false
-            var lastErr: Exception? = null
-            for (url in urls) {
-                val mirror = url.substringAfter("//").substringBefore("/")
-                try {
-                    downloadOne(url, dest, channel, name, mirror)
-                    ok = true
-                    send(Progress(name, mirror, dest.length(), dest.length(), true))
-                    break
-                } catch (t: Exception) {
-                    if (t is CancellationException) throw t
-                    lastErr = t
-                    if (!ModelDownloadWorkPolicy.mayTryAnotherSource(t)) throw t
-                    Timber.w(t, "manga-ocr 镜像失败: $url")
+            val target = modelsDir.resolve(name)
+            var provider = "(already installed)"
+            if (validateModelFile(name, target) != null) {
+                val sources = urlsFor(custom, name, choice)
+                for ((index, url) in sources.withIndex()) {
+                    provider = url.substringAfter("://").substringBefore('/')
+                    try {
+                        downloader.download(url, target, { validateModelFile(name, it) }) { received, total ->
+                            trySend(Progress(name, provider, received, total, false))
+                        }
+                        break
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        if (index == sources.lastIndex || !ModelDownloadWorkPolicy.mayTryAnotherSource(error)) throw error
+                        Timber.w(error, "Manga OCR download failed at %s", provider)
+                    }
                 }
             }
-            if (!ok) throw lastErr ?: IllegalArgumentException("Model download source is empty")
+            val bytes = target.length()
+            send(Progress(name, provider, bytes, bytes, true))
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun urlsFor(userMirror: String?, file: String): List<String> {
-        val list = mutableListOf<String>()
-        if (userMirror != null) list += ensureSlash(userMirror) + file
-        // 唯一公开源：huggingface.co 原站。hf-mirror 实测 308 不代理。
-        list += "https://huggingface.co/$HF_REPO/resolve/main/$file"
-        return list
-    }
+    fun deleteAll() { modelsDir.listFiles()?.forEach(File::delete) }
 
-    private suspend fun downloadOne(
-        url: String,
-        dest: File,
-        channel: SendChannel<Progress>,
-        name: String,
-        mirror: String,
-    ) {
-        downloader.download(url, dest, { validateModelFile(name, it) }) { downloaded, total ->
-            channel.trySend(Progress(name, mirror, downloaded, total, false))
-        }
-    }
-
-    fun deleteAll() {
-        modelsDir.listFiles()?.forEach { it.delete() }
-    }
-
-    /**
-     * 从用户选的本地文件 Uri 导入模型。按文件名精确匹配 7 个目标——manga-ocr 的文件命名
-     * 都是标准 HF transformer 导出，没有歧义（不像 paddle 要 fuzzy match det/rec/keys）。
-     *
-     * 返回成功导入的文件数。未识别的文件名直接跳过（用户多选无害）。
-     */
-    suspend fun importFromLocal(uris: List<android.net.Uri>): Int = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        var imported = 0
+    suspend fun importFromLocal(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        var count = 0
         for (uri in uris) {
-            val name = queryDisplayName(uri) ?: continue
-            val target = REQUIRED_FILES.firstOrNull { it == name } ?: continue
-            val dest = File(modelsDir, target)
-            val tmp = File(modelsDir, "$target.tmp")
+            currentCoroutineContext().ensureActive()
             try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tmp).use { output ->
-                        input.copyTo(output)
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                } ?: continue
+                if (name !in REQUIRED_FILES) continue
+                val target = modelsDir.resolve(name)
+                val staging = File.createTempFile("manga-import-", ".tmp", modelsDir)
+                try {
+                    val source = resolver.openInputStream(uri) ?: continue
+                    val job = currentCoroutineContext()
+                    source.use { input ->
+                        staging.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                job.ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                output.write(buffer, 0, n)
+                            }
+                        }
                     }
+                    val error = validateModelFile(name, staging)
+                    if (error != null) throw IOException(error)
+                    job.ensureActive()
+                    try {
+                        Files.move(staging.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(staging.toPath(), target.toPath(), REPLACE_EXISTING)
+                    }
+                    count++
+                } finally {
+                    staging.delete()
                 }
-                val validationError = validateModelFile(target, tmp)
-                if (validationError != null) {
-                    throw RuntimeException("invalid manga-ocr model $name: $validationError")
-                }
-                if (dest.exists()) dest.delete()
-                if (!tmp.renameTo(dest)) {
-                    throw RuntimeException(
-                        context.getString(R.string.err_manga_ocr_rename_failed_format, tmp.name, dest.name)
-                    )
-                }
-                imported++
-                Timber.i("manga-ocr imported $name → $target")
-            } catch (t: Throwable) {
-                tmp.delete()
-                Timber.w(t, "manga-ocr import failed: $name")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                Timber.w(failure, "Could not import one Manga OCR file")
             }
         }
-        imported
+        count
     }
-
-    private fun queryDisplayName(uri: android.net.Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull()
-
-    private fun ensureSlash(url: String): String = if (url.endsWith("/")) url else "$url/"
 
     companion object {
         const val HF_REPO = "l0wgear/manga-ocr-2025-onnx"
-
         const val FILE_ENCODER = "encoder_model.onnx"
         const val FILE_DECODER = "decoder_model.onnx"
         const val FILE_VOCAB = "vocab.txt"
@@ -216,121 +161,73 @@ class MangaOcrModelInstaller @Inject constructor(
         const val FILE_PREPROC_CONFIG = "preprocessor_config.json"
         const val FILE_SPECIAL_TOKENS = "special_tokens_map.json"
 
-        /** 7 个必装文件，按"重要性/大小"排序，下载顺序也是这个——失败时大文件已下完不浪费。 */
-        val REQUIRED_FILES = listOf(
-            FILE_ENCODER, FILE_DECODER, FILE_VOCAB,
-            FILE_CONFIG, FILE_GEN_CONFIG, FILE_PREPROC_CONFIG, FILE_SPECIAL_TOKENS
+        private val requiredBytes = linkedMapOf(
+            FILE_ENCODER to 10L * 1024 * 1024, FILE_DECODER to 50L * 1024 * 1024, FILE_VOCAB to 1024L,
+            FILE_CONFIG to 2L, FILE_GEN_CONFIG to 2L, FILE_PREPROC_CONFIG to 2L, FILE_SPECIAL_TOKENS to 2L,
         )
+        val REQUIRED_FILES = requiredBytes.keys.toList()
 
         internal fun urlsFor(userMirror: String?, file: String, choice: LlmMirrorChoice): List<String> {
-            val list = mutableListOf<String>()
-            if (userMirror != null) list += ensureSlash(userMirror) + file
-            list += when (choice) {
-                LlmMirrorChoice.HF_MIRROR -> listOf(hfMirrorUrl(file), officialUrl(file))
-                LlmMirrorChoice.HF_OFFICIAL -> listOf(officialUrl(file), hfMirrorUrl(file))
-                LlmMirrorChoice.CUSTOM -> listOf(officialUrl(file))
-            }
-            return list.distinct()
+            val registryPath = "/$HF_REPO/resolve/main/$file"
+            val official = "https://huggingface.co" + registryPath
+            val mirror = "https://hf-mirror.com" + registryPath
+            return buildList {
+                userMirror?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it.trimEnd('/') + "/" + file) }
+                if (choice == LlmMirrorChoice.HF_MIRROR) add(mirror)
+                add(official)
+                if (choice == LlmMirrorChoice.HF_OFFICIAL) add(mirror)
+            }.distinct()
         }
-
-        private fun officialUrl(file: String): String =
-            "https://huggingface.co/$HF_REPO/resolve/main/$file"
-
-        private fun hfMirrorUrl(file: String): String =
-            "https://hf-mirror.com/$HF_REPO/resolve/main/$file"
-
-        private fun ensureSlash(url: String): String = if (url.endsWith("/")) url else "$url/"
-
-        private const val MIN_ENCODER_BYTES = 10 * 1024 * 1024L
-        private const val MIN_DECODER_BYTES = 50 * 1024 * 1024L
-        private const val MIN_VOCAB_BYTES = 1024L
-        private const val MIN_JSON_BYTES = 2L
-
-        private enum class ModelFileKind { ONNX, VOCAB, JSON }
-
-        private data class ModelFileSpec(
-            val minBytes: Long,
-            val kind: ModelFileKind,
-        )
-
-        private val FILE_SPECS = mapOf(
-            FILE_ENCODER to ModelFileSpec(MIN_ENCODER_BYTES, ModelFileKind.ONNX),
-            FILE_DECODER to ModelFileSpec(MIN_DECODER_BYTES, ModelFileKind.ONNX),
-            FILE_VOCAB to ModelFileSpec(MIN_VOCAB_BYTES, ModelFileKind.VOCAB),
-            FILE_CONFIG to ModelFileSpec(MIN_JSON_BYTES, ModelFileKind.JSON),
-            FILE_GEN_CONFIG to ModelFileSpec(MIN_JSON_BYTES, ModelFileKind.JSON),
-            FILE_PREPROC_CONFIG to ModelFileSpec(MIN_JSON_BYTES, ModelFileKind.JSON),
-            FILE_SPECIAL_TOKENS to ModelFileSpec(MIN_JSON_BYTES, ModelFileKind.JSON),
-        )
 
         internal fun validateModelFile(name: String, file: File): String? {
-            val spec = FILE_SPECS[name] ?: return "unexpected file: $name"
-            if (!file.exists() || !file.isFile) return "missing"
-            val length = file.length()
-            if (length < spec.minBytes) {
-                return "too small: $length bytes, expected at least ${spec.minBytes} bytes"
-            }
-            return when (spec.kind) {
-                ModelFileKind.ONNX -> validateOnnxFile(file)
-                ModelFileKind.VOCAB -> validateVocabFile(file)
-                ModelFileKind.JSON -> validateJsonFile(file)
-            }
-        }
-
-        private fun validateOnnxFile(file: File): String? {
-            return if (looksLikeTextError(file)) "looks like error response" else null
-        }
-
-        private fun validateVocabFile(file: File): String? {
-            // The four required special tokens are at the start; never allocate an unbounded line.
-            val lines = runCatching {
-                val header = ByteArray(256)
-                val count = file.inputStream().use { it.read(header) }
-                String(header, 0, count.coerceAtLeast(0), Charsets.UTF_8).lineSequence().take(4).toList()
-            }
-                .getOrElse { return "unreadable: ${it.message}" }
-            if (lines.size < 4) return "vocab too short"
-            if (lines[0] != "[PAD]" || lines[2] != "[CLS]" || lines[3] != "[SEP]") {
-                return "vocab special tokens mismatch"
-            }
-            return null
-        }
-
-        private fun validateJsonFile(file: File): String? {
-            // Keep the existing envelope validation without materializing a possibly huge response.
-            var first: Char? = null
-            var last: Char? = null
-            try {
-                file.reader(Charsets.UTF_8).use { input ->
-                    val chunk = CharArray(4096)
-                    while (true) {
-                        if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("cancelled")
-                        val count = input.read(chunk)
-                        if (count < 0) break
-                        for (index in 0 until count) if (!chunk[index].isWhitespace()) {
-                            if (first == null) first = chunk[index]
-                            last = chunk[index]
+            val minimum = requiredBytes[name] ?: return "unexpected file: $name"
+            if (!file.isFile) return "missing"
+            if (file.length() < minimum) return "too small: " + file.length() + " bytes, expected at least $minimum bytes"
+            return try {
+                when (name) {
+                    FILE_ENCODER, FILE_DECODER -> {
+                        val prefix = header(file).trimStart().lowercase()
+                        if (listOf("<html", "<!doctype", "<?xml", "{", "version https://git-lfs").any(prefix::startsWith))
+                            "looks like error response" else null
+                    }
+                    FILE_VOCAB -> {
+                        val tokens = header(file).lineSequence().take(4).toList()
+                        when {
+                            tokens.size < 4 -> "vocab too short"
+                            tokens[0] != "[PAD]" || tokens[2] != "[CLS]" || tokens[3] != "[SEP]" -> "vocab special tokens mismatch"
+                            else -> null
                         }
                     }
+                    else -> jsonEnvelopeError(file)
                 }
-            } catch (error: java.io.InterruptedIOException) {
-                throw error
-            } catch (error: java.io.IOException) {
-                return "unreadable: ${error.message}"
+            } catch (interrupted: InterruptedIOException) {
+                throw interrupted
+            } catch (error: IOException) {
+                "unreadable: " + error.message
             }
-            return if (first == '{' && last == '}') null else "invalid json object"
         }
 
-        private fun looksLikeTextError(file: File): Boolean {
-            val header = ByteArray(256)
-            val read = RandomAccessFile(file, "r").use { it.read(header) }
-            if (read <= 0) return true
-            val text = String(header, 0, read, StandardCharsets.UTF_8).trimStart().lowercase()
-            return text.startsWith("<!doctype") ||
-                text.startsWith("<html") ||
-                text.startsWith("{") ||
-                text.startsWith("<?xml") ||
-                text.startsWith("version https://git-lfs")
+        private fun header(file: File): String {
+            val bytes = ByteArray(256)
+            val n = file.inputStream().use { it.read(bytes) }
+            return String(bytes, 0, n.coerceAtLeast(0), Charsets.UTF_8)
+        }
+
+        private fun jsonEnvelopeError(file: File): String? = file.bufferedReader().use { input ->
+            val buffer = CharArray(4096)
+            var first: Char? = null
+            var last: Char? = null
+            while (true) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedIOException("cancelled")
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (first == null) {
+                    for (i in 0 until n) if (!buffer[i].isWhitespace()) { first = buffer[i]; break }
+                    if (first != null && first != '{') return@use "invalid json object"
+                }
+                for (i in n - 1 downTo 0) if (!buffer[i].isWhitespace()) { last = buffer[i]; break }
+            }
+            if (first == '{' && last == '}') null else "invalid json object"
         }
     }
 }

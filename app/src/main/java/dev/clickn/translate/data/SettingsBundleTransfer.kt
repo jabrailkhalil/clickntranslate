@@ -1,7 +1,8 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
-import java.io.ByteArrayOutputStream
+import dev.clickn.translate.util.readChunk
+
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
@@ -432,19 +433,8 @@ object SettingsBundleTransfer {
         )
     }
 
-    private fun readEntryUtf8Limited(input: InputStream, maxBytes: Int): String {
-        val output = ByteArrayOutputStream(minOf(maxBytes, 32 * 1024))
-        val buffer = ByteArray(8 * 1024)
-        var total = 0
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            total += count
-            require(total <= maxBytes) { "Settings package manifest is too large." }
-            output.write(buffer, 0, count)
-        }
-        return decodeStrictUtf8(output.toByteArray()).removePrefix("\uFEFF")
-    }
+    private fun readEntryUtf8Limited(input: InputStream, maxBytes: Int): String =
+        readBoundedTransferText(input, maxBytes, "Settings package manifest is too large.")
 
     private fun stableEntry(name: String): ZipEntry = ZipEntry(name).apply { time = 0L }
 }
@@ -508,7 +498,7 @@ private class LimitedEntryInputStream(
 
     fun drain() {
         val buffer = ByteArray(8 * 1024)
-        while (read(buffer) >= 0) Unit
+        while (readChunk(buffer) >= 0) Unit
     }
 
     private fun record(count: Int) {

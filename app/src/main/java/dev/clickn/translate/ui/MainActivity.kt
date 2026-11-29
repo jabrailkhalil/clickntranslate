@@ -211,26 +211,33 @@ private data class GalleryShareRequest(
 )
 
 internal fun sharedGalleryImageUris(intent: Intent?): List<String> {
-    intent ?: return emptyList()
-    val singleUri = IntentCompat.getParcelableExtra(
-        intent,
-        Intent.EXTRA_STREAM,
-        Uri::class.java,
-    )?.toString()
-    val multipleUris = IntentCompat.getParcelableArrayListExtra(
-        intent,
-        Intent.EXTRA_STREAM,
-        Uri::class.java,
-    ).orEmpty().map(Uri::toString)
+    val action = intent?.action
+    if (intent == null || action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) ||
+        intent.type?.startsWith("image/", ignoreCase = true) != true) return emptyList()
+
+    fun accepted(values: List<String>): List<String> = GalleryTranslationWorkPolicy.sharedImageSelection(
+        Intent.ACTION_SEND_MULTIPLE, intent.type, singleUri = null, multipleUris = values)
+    val fromStream = try {
+        if (action == Intent.ACTION_SEND) {
+            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.toString())
+        } else {
+            // Some older senders mix parcelable types in the list. Keep the usable images.
+            val extras: List<*> = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM,
+                android.os.Parcelable::class.java).orEmpty()
+            extras.filterIsInstance<Uri>().map(Uri::toString)
+        }
+    } catch (_: android.os.BadParcelableException) {
+        emptyList()
+    } catch (_: ClassCastException) {
+        emptyList()
+    }
+    accepted(fromStream).takeIf { it.isNotEmpty() }?.let { return it }
     val clip = intent.clipData
-    val clipUris = (0 until minOf(clip?.itemCount ?: 0, GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK))
+    val fromClip = (0 until minOf(clip?.itemCount ?: 0, GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK))
         .mapNotNull { clip?.getItemAt(it)?.uri?.toString() }
-    return GalleryTranslationWorkPolicy.sharedImageSelection(
-        action = intent.action,
-        mimeType = intent.type,
-        singleUri = singleUri ?: intent.dataString ?: clipUris.firstOrNull(),
-        multipleUris = multipleUris.ifEmpty { clipUris.ifEmpty { listOfNotNull(intent.dataString) } },
-    )
+    val data = listOfNotNull(intent.dataString)
+    return if (action == Intent.ACTION_SEND) accepted(data + fromClip).take(1)
+        else accepted(fromClip).ifEmpty { accepted(data) }
 }
 
 private enum class Route {

@@ -281,6 +281,25 @@ interface GalleryTranslationDao {
         lastError: String,
     )
 
+    /** Read counters and persist their snapshot together, including during a retry or cancellation. */
+    @Transaction
+    suspend fun refreshTaskProgress(taskId: String, lastError: String): GalleryTaskProgress {
+        val row = progress(taskId)
+        val snapshot = GalleryTaskProgress(row.total, row.succeeded, row.failed, row.canceled, row.partial)
+        updateProgress(taskId, snapshot.total, snapshot.completed, snapshot.succeeded, snapshot.failed, lastError)
+        return snapshot
+    }
+
+    @Transaction
+    suspend fun finishIfComplete(taskId: String, lastError: String, now: Long): Boolean {
+        val task = getTask(taskId) ?: return false
+        if (!canProcessGalleryTask(task.status)) return false
+        val snapshot = refreshTaskProgress(taskId, lastError)
+        val status = GalleryTranslationWorkPolicy.terminalStatus(snapshot, canceled = false)
+        if (status == GalleryTaskStatus.RUNNING) return false
+        return finishTask(taskId, status, now, lastError) == 1
+    }
+
     @Query(
         "UPDATE gallery_translation_items SET status = 'QUEUED', errorMessage = '', " +
             "attemptCount = 0, updatedAtMs = MAX(updatedAtMs + 1, :now) WHERE taskId = :taskId AND status = 'FAILED'"

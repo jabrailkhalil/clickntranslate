@@ -200,8 +200,7 @@ class TranslationCardOverlay(
 
     fun applyTranslationCorrection(draft: TranslationCorrectionDraft) {
         if (currentSource != draft.observedSource) return
-        currentSource = draft.correctedSource
-        sourceView?.text = draft.correctedSource
+        updateSource(draft.correctedSource)
         updateTranslation(draft.correctedTranslation, final = true)
     }
 
@@ -1001,10 +1000,7 @@ class TranslationCardOverlay(
                 width = WindowManager.LayoutParams.MATCH_PARENT
                 height = WindowManager.LayoutParams.MATCH_PARENT
                 gravity = Gravity.TOP or Gravity.START
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                }
+                allowOverlayInDisplayCutout()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     fitInsetsTypes = 0
                     fitInsetsSides = 0
@@ -1044,7 +1040,8 @@ class TranslationCardOverlay(
             }
             ViewCompat.requestApplyInsets(backdrop)
         }.onFailure {
-            runCatching { pendingDialog?.dismiss() }
+            if (pendingDialog != null && dialog === pendingDialog) dismiss()
+            else runCatching { pendingDialog?.dismiss() }
             VerticalDiagnosticLog.w(it, "Failed to show translation card overlay dialog")
         }
     }

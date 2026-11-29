@@ -33,7 +33,7 @@ class ModelDownloadCancelActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val workId = runCatching { UUID.fromString(intent.data?.lastPathSegment) }.getOrNull()
+        val workId = modelDownloadNotificationId(intent.data?.lastPathSegment)
         if (workId == null) {
             finishRequest()
             return
@@ -71,7 +71,9 @@ class ModelDownloadCancelActivity : ComponentActivity() {
     private fun finishRequest() {
         handled = true
         showConfirmation = false
-        if (isTaskRoot) finishAndRemoveTask() else finish()
+        if (!isFinishing) {
+            if (isTaskRoot) finishAndRemoveTask() else finish()
+        }
     }
 
     companion object {
@@ -90,3 +92,13 @@ class ModelDownloadCancelActivity : ComponentActivity() {
 
 internal fun canCancelModelDownload(info: WorkInfo?): Boolean =
     info != null && !info.state.isFinished && ModelDownloadWorkPolicy.WORK_TAG in info.tags
+
+
+internal fun modelDownloadNotificationId(raw: String?): UUID? {
+    if (raw == null || raw.length != 36) return null
+    return try {
+        UUID.fromString(raw).takeIf { raw.equals(it.toString(), ignoreCase = true) }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}

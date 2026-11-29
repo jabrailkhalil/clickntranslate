@@ -24,6 +24,16 @@ class PhotoShareIntentIntegrationTest {
         assertEquals(listOf(first.toString()), sharedGalleryImageUris(clip))
     }
 
+    @Test fun invalidExplicitStreamDoesNotHideAValidClip() {
+        val request = Intent(Intent.ACTION_SEND).setType("image/png").apply {
+            putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///not-shared.png"))
+            clipData = ClipData.newRawUri("owned", first)
+        }
+        assertEquals(listOf(first.toString()), sharedGalleryImageUris(request))
+        request.putExtra(Intent.EXTRA_STREAM, "not a Uri")
+        assertEquals(listOf(first.toString()), sharedGalleryImageUris(request))
+    }
+
     @Test fun multipleClipUrisKeepOrderDeduplicateAndRejectFileOrNonImagePayloads() {
         val clip = ClipData.newRawUri("owned", first).apply {
             addItem(ClipData.Item(second))

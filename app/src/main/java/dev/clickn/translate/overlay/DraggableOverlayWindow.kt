@@ -559,9 +559,11 @@ class DraggableOverlayWindow(
         rootView ?: return
         val params = layoutParams ?: return
         val density = context.resources.displayMetrics.density
-        val w = (widthDp * density).roundToInt()
-        val h = (heightDp * density).roundToInt()
         val (screenW, screenH) = currentScreenSize()
+        val (w, h) = constrainOverlayWindowSize(
+            (widthDp * density).roundToInt(), (heightDp * density).roundToInt(),
+            screenW, screenH, 1, 1,
+        )
         params.width = w
         params.height = h
         params.x = ((screenW - w) / 2).coerceAtLeast(0)
@@ -933,7 +935,13 @@ class DraggableOverlayWindow(
                     updateWindowLayout(params)
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_CANCEL -> {
+                    params.x = startX
+                    params.y = startY
+                    updateWindowLayout(params)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
                     initialX = params.x
                     initialY = params.y
                     persistGeometry()
@@ -968,15 +976,22 @@ class DraggableOverlayWindow(
                     val (screenW, screenH) = currentScreenSize()
                     val minW = (MIN_WIDTH_DP * density).roundToInt()
                     val minH = (MIN_HEIGHT_DP * density).roundToInt()
-                    val maxW = (screenW - params.x).coerceAtLeast(minW)
-                    val maxH = (screenH - params.y).coerceAtLeast(minH)
-                    params.width = (startW + dx).coerceIn(minW, maxW)
-                    params.height = (startH + dy).coerceIn(minH, maxH)
+                    val size = constrainOverlayWindowSize(
+                        startW + dx, startH + dy, screenW - params.x, screenH - params.y, minW, minH,
+                    )
+                    params.width = size.widthPx
+                    params.height = size.heightPx
                     rootView ?: return@setOnTouchListener false
                     updateWindowLayout(params)
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_CANCEL -> {
+                    params.width = startW
+                    params.height = startH
+                    updateWindowLayout(params)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
                     widthDp = (params.width / density).roundToInt()
                     heightDp = (params.height / density).roundToInt()
                     persistGeometry()
@@ -1068,10 +1083,7 @@ class DraggableOverlayWindow(
             // 输出黑屏 / 让 Shizuku screencap exit=1"。代价远大于自循环防护。已撤回。
             PixelFormat.TRANSLUCENT
         ).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
+            allowOverlayInDisplayCutout()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 fitInsetsTypes = 0
                 fitInsetsSides = 0

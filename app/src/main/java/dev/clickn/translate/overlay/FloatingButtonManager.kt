@@ -384,9 +384,7 @@ class FloatingButtonManager(
             // 不设的话 system 让开 cutout+status bar（横屏 K60 至尊让出 147+147），params.x=0 实际
             // 物理 X=147，球永远贴不到屏幕物理边。同时**arcMenu menuParams 也必须设 ALWAYS**，
             // 否则两个 window 原点不一致 → 按钮 root 本地坐标对应物理位置偏 cutout 宽，弧菜单歪斜。
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
+            allowOverlayInDisplayCutout()
         }
 
         attachTouchListener(container, params)
@@ -1608,15 +1606,17 @@ class FloatingButtonManager(
             // **必须**与 floating button window 同 cutout mode（这里两者都设 ALWAYS），
             // 否则两个 window 原点差 (cutout, status bar) → 按钮 root 本地坐标对应的物理位置
             // 与球物理位置偏 (147, 147)，弧菜单整体歪斜不绕球。
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
+            allowOverlayInDisplayCutout()
         }
         val addResult = runCatching { addSourceView(root, menuParams) }
+        if (addResult.isFailure) {
+            android.util.Log.e(TAG_MENU, "Could not attach the floating menu", addResult.exceptionOrNull())
+            dismissArcMenu()
+            return
+        }
         arcMenuView = root
         android.util.Log.d(TAG_MENU, "  addView root success=${addResult.isSuccess} buttons=${pageItems.size} baseAngle=${"%.2f".format(Math.toDegrees(baseAngle))}° spread=±${"%.2f".format(Math.toDegrees(spread))}°")
-        addResult.exceptionOrNull()?.let { android.util.Log.e(TAG_MENU, "  addView failed", it) }
-        if (addResult.isSuccess && tourStage != TourStage.NONE) {
+        if (tourStage != TourStage.NONE) {
             if (tourStage == TourStage.WAITING_FOR_LONG_PRESS) {
                 tourStage = TourStage.MENU_ITEMS
             }

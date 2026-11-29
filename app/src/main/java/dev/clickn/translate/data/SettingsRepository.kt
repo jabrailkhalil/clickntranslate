@@ -506,31 +506,33 @@ class SettingsRepository internal constructor(
      * 返回 rescale 后的 region（已经写回 DataStore）。
      */
     suspend fun rescaleCaptureRegionIfNeeded(currentW: Int, currentH: Int): CaptureRegion? =
-        withContext(Dispatchers.IO) {
-            if (currentW <= 0 || currentH <= 0) return@withContext null
-            var result: CaptureRegion? = null
-            settingsStore.edit { prefs ->
-                val region = prefs[Keys.Region]?.takeIf(String::isNotBlank)?.let {
-                    runCatching { json.decodeFromString<CaptureRegion>(it) }.getOrNull()
-                } ?: return@edit
-                val savedW = prefs[Keys.RegionSavedW] ?: 0
-                val savedH = prefs[Keys.RegionSavedH] ?: 0
-                result = if (savedW <= 0 || savedH <= 0 || (savedW == currentW && savedH == currentH)) {
-                    region
-                } else {
-                    val scaleX = currentW.toFloat() / savedW
-                    val scaleY = currentH.toFloat() / savedH
-                    CaptureRegion(
-                        (region.left * scaleX).toInt().coerceIn(0, currentW),
-                        (region.top * scaleY).toInt().coerceIn(0, currentH),
-                        (region.right * scaleX).toInt().coerceIn(0, currentW),
-                        (region.bottom * scaleY).toInt().coerceIn(0, currentH),
-                    )
-                }
-                prefs.writeCaptureRegion(result, currentW, currentH)
-            }
-            result
+        rescaleStoredRegion(Keys.Region, Keys.RegionSavedW, Keys.RegionSavedH, currentW, currentH)
+
+    private suspend fun rescaleStoredRegion(
+        regionKey: Preferences.Key<String>, widthKey: Preferences.Key<Int>, heightKey: Preferences.Key<Int>,
+        width: Int, height: Int,
+    ): CaptureRegion? = withContext(Dispatchers.IO) {
+        if (width <= 0 || height <= 0) return@withContext null
+        var scaled: CaptureRegion? = null
+        settingsStore.edit { prefs ->
+            val encoded = prefs[regionKey]?.takeIf(String::isNotBlank) ?: return@edit
+            val region = runCatching { json.decodeFromString<CaptureRegion>(encoded) }.getOrNull() ?: return@edit
+            val previousWidth = prefs[widthKey] ?: 0
+            val previousHeight = prefs[heightKey] ?: 0
+            if (previousWidth > 0 && previousHeight > 0 && (width != previousWidth || height != previousHeight)) {
+                val x = width.toFloat() / previousWidth
+                val y = height.toFloat() / previousHeight
+                scaled = CaptureRegion(
+                    (region.left * x).toInt().coerceIn(0, width), (region.top * y).toInt().coerceIn(0, height),
+                    (region.right * x).toInt().coerceIn(0, width), (region.bottom * y).toInt().coerceIn(0, height),
+                )
+                prefs[regionKey] = json.encodeToString(checkNotNull(scaled))
+            } else scaled = region
+            prefs[widthKey] = width
+            prefs[heightKey] = height
         }
+        scaled
+    }
 
     /** Region gestures must not decrypt/re-encrypt every credential and preset in Settings. */
     suspend fun setCaptureRegion(region: CaptureRegion?, screenWidth: Int, screenHeight: Int) =
@@ -548,27 +550,7 @@ class SettingsRepository internal constructor(
 
     suspend fun rescaleWordSelectLastRegionIfNeeded(currentW: Int, currentH: Int) {
         if (currentW <= 0 || currentH <= 0) return
-        val s = get()
-        val region = s.wordSelectLastRegion ?: return
-        val savedW = s.wordSelectLastRegionSavedScreenW
-        val savedH = s.wordSelectLastRegionSavedScreenH
-        if (savedW <= 0 || savedH <= 0) {
-            update { it.copy(wordSelectLastRegionSavedScreenW = currentW, wordSelectLastRegionSavedScreenH = currentH) }
-            return
-        }
-        if (savedW == currentW && savedH == currentH) return
-        val scaleX = currentW.toFloat() / savedW
-        val scaleY = currentH.toFloat() / savedH
-        update { it.copy(
-            wordSelectLastRegion = CaptureRegion(
-                left = (region.left * scaleX).toInt().coerceIn(0, currentW),
-                top = (region.top * scaleY).toInt().coerceIn(0, currentH),
-                right = (region.right * scaleX).toInt().coerceIn(0, currentW),
-                bottom = (region.bottom * scaleY).toInt().coerceIn(0, currentH),
-            ),
-            wordSelectLastRegionSavedScreenW = currentW,
-            wordSelectLastRegionSavedScreenH = currentH,
-        ) }
+        rescaleStoredRegion(Keys.WordSelectLastRegion, Keys.WordSelectLastRegionSavedW, Keys.WordSelectLastRegionSavedH, currentW, currentH)
     }
 
     private fun MutablePreferences.putSecure(key: Preferences.Key<String>, value: String) {

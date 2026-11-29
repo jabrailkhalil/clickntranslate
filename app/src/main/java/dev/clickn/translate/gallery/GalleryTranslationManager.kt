@@ -7,6 +7,7 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.await
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -21,9 +22,9 @@ class GalleryTranslationManager @Inject constructor(
 ) {
     private val workManager = WorkManager.getInstance(context)
 
-    fun enqueue(task: GalleryPreparedTask) = enqueue(task, ExistingWorkPolicy.KEEP)
+    suspend fun enqueue(task: GalleryPreparedTask) = enqueue(task, ExistingWorkPolicy.KEEP)
 
-    private fun enqueue(
+    private suspend fun enqueue(
         task: GalleryPreparedTask,
         policy: ExistingWorkPolicy,
         retrySelection: GalleryRetrySelection? = null,
@@ -59,12 +60,12 @@ class GalleryTranslationManager @Inject constructor(
             GalleryTranslationWorkPolicy.uniqueWorkName(task.id),
             policy,
             request,
-        )
+        ).await()
     }
 
     suspend fun cancel(taskId: String) {
         repository.cancelTask(taskId)
-        workManager.cancelUniqueWork(GalleryTranslationWorkPolicy.uniqueWorkName(taskId))
+        workManager.cancelUniqueWork(GalleryTranslationWorkPolicy.uniqueWorkName(taskId)).await()
     }
 
     suspend fun retryFailed(taskId: String): Boolean {
@@ -88,7 +89,7 @@ class GalleryTranslationManager @Inject constructor(
     }
 
     suspend fun delete(taskId: String) {
-        workManager.cancelUniqueWork(GalleryTranslationWorkPolicy.uniqueWorkName(taskId))
+        workManager.cancelUniqueWork(GalleryTranslationWorkPolicy.uniqueWorkName(taskId)).await()
         repository.deleteTask(taskId)
     }
 }

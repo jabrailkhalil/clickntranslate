@@ -53,7 +53,9 @@ class AppPermissionCoordinator @Inject constructor(
                 if (previous != null) {
                     val merged = withAccessibilityService(previous, context.packageName,
                         ClickTranslateAccessibilityService::class.java.name)
-                    shizuku.executeSettingsCommand(accessibilitySettingsCommand(userId, merged)) != null
+                    // Another settings screen can enable the service between the initial check and this read.
+                    // Avoid rewriting Android's service list and restarting connected accessibility clients.
+                    merged == previous.trim() || shizuku.executeSettingsCommand(accessibilitySettingsCommand(userId, merged)) != null
                 } else {
                     false
                 }

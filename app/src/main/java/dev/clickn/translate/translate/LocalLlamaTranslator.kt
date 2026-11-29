@@ -501,136 +501,57 @@ abstract class LocalLlamaTranslator(
         return results
     }
 
-    override suspend fun translate(source: String, settings: Settings): String? {
-        if (source.isBlank()) return null
-        val userPrompt = runtimePrompt(buildUserPrompt(source, settings), settings)
-        val cacheKey = cacheKey(source, settings, userPrompt)
-        cache.get(cacheKey, settings)?.let { cached ->
-            validatedCachedOutput(source, userPrompt, cached, cacheKey, settings)
-        }?.let {
-            Timber.tag(PERF_TAG).i("cache hit kind=%s mode=full inputChars=%d", modelKind.name, source.length)
-            return it
-        }
-        val modelReadyStartedAt = SystemClock.elapsedRealtime()
-        return holder.withEngineSession(modelKind, systemPrompt) { engine ->
-            val sessionReadyAt = SystemClock.elapsedRealtime()
-            val modelReadyMs = InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt)
-            val queuedAt = sessionReadyAt
-            val startedAt = SystemClock.elapsedRealtime()
-            cache.get(cacheKey, settings)?.let { cached ->
-                validatedCachedOutput(source, userPrompt, cached, cacheKey, settings)
-            }?.let {
-                Timber.tag(PERF_TAG).i(
-                    "cache hit kind=%s mode=full afterQueueMs=%d inputChars=%d",
-                    modelKind.name,
-                    InferenceTiming.elapsedMs(queuedAt, startedAt),
-                    source.length,
-                )
-                return@withEngineSession it
-            }
-            val sb = StringBuilder()
-            var firstOutputAt: Long? = null
-            var outputPieces = 0
-            engine.sendUserPrompt(userPrompt, settings.localLlmMaxNewTokens)
-                .collect { token ->
-                    if (firstOutputAt == null) firstOutputAt = SystemClock.elapsedRealtime()
-                    outputPieces++
-                    sb.append(token)
-                }
-            val finishedAt = SystemClock.elapsedRealtime()
-            logGeneration(
-                mode = "full",
-                source = source,
-                userPrompt = userPrompt,
-                outputChars = sb.length,
-                modelReadyMs = modelReadyMs,
-                queuedAt = queuedAt,
-                startedAt = startedAt,
-                firstOutputAt = firstOutputAt,
-                finishedAt = finishedAt,
-                outputPieces = outputPieces,
-                maxNewTokens = settings.localLlmMaxNewTokens,
-            )
-            holder.touch()
-            val generated = sb.toString().trim().ifBlank { null }
-            val resolved = validateAndRecoverOutputLocked(
-                engine = engine,
-                source = source,
-                userPrompt = userPrompt,
-                generated = generated,
-                settings = settings,
-            )
-            resolved.text?.also { text ->
-                if (resolved.cacheable) cache.put(cacheKey, text, settings)
-            }
-        }
-    }
+    override suspend fun translate(source: String, settings: Settings): String? =
+        generateSelection(source, settings, emit = null)
 
     override fun translateStream(source: String, settings: Settings): Flow<String> = flow {
-        if (source.isBlank()) return@flow
-        val userPrompt = runtimePrompt(buildUserPrompt(source, settings), settings)
-        val cacheKey = cacheKey(source, settings, userPrompt)
-        cache.get(cacheKey, settings)?.let { cached ->
-            validatedCachedOutput(source, userPrompt, cached, cacheKey, settings)
-        }?.let { cached ->
-            Timber.tag(PERF_TAG).i("cache hit kind=%s mode=stream inputChars=%d", modelKind.name, source.length)
-            emit(cached)
-            return@flow
+        generateSelection(source, settings, emit = { text -> emit(text) })
+    }
+
+    private suspend fun generateSelection(source: String, settings: Settings, emit: (suspend (String) -> Unit)?): String? {
+        if (source.isBlank()) return null
+        val prompt = runtimePrompt(buildUserPrompt(source, settings), settings)
+        val key = cacheKey(source, settings, prompt)
+        val mode = if (emit == null) "full" else "stream"
+
+        fun recalled(): String? = cache.get(key, settings)?.let { value ->
+            validatedCachedOutput(source, prompt, value, key, settings)
         }
-        val modelReadyStartedAt = SystemClock.elapsedRealtime()
-        holder.withEngineSession(modelKind, systemPrompt) { engine ->
-            val sessionReadyAt = SystemClock.elapsedRealtime()
-            val modelReadyMs = InferenceTiming.elapsedMs(modelReadyStartedAt, sessionReadyAt)
-            val queuedAt = sessionReadyAt
-            val startedAt = SystemClock.elapsedRealtime()
-            cache.get(cacheKey, settings)?.let { cached ->
-                validatedCachedOutput(source, userPrompt, cached, cacheKey, settings)
-            }?.let { cached ->
-                Timber.tag(PERF_TAG).i(
-                    "cache hit kind=%s mode=stream afterQueueMs=%d inputChars=%d",
-                    modelKind.name,
-                    InferenceTiming.elapsedMs(queuedAt, startedAt),
-                    source.length,
-                )
-                emit(cached)
-                return@withEngineSession
+        recalled()?.let {
+            Timber.tag(PERF_TAG).i("cache hit kind=%s mode=%s inputChars=%d", modelKind.name, mode, source.length)
+            emit?.invoke(it)
+            return it
+        }
+        val requested = SystemClock.elapsedRealtime()
+        return holder.withEngineSession(modelKind, systemPrompt) { engine ->
+            val ready = SystemClock.elapsedRealtime()
+            // A matching request may have completed while we waited for the model.
+            recalled()?.let {
+                Timber.tag(PERF_TAG).i("cache hit kind=%s mode=%s afterQueueMs=%d inputChars=%d",
+                    modelKind.name, mode, InferenceTiming.elapsedMs(requested, ready), source.length)
+                emit?.invoke(it)
+                return@withEngineSession it
             }
-            val sb = StringBuilder()
-            var firstOutputAt: Long? = null
-            var outputPieces = 0
-            engine.sendUserPrompt(userPrompt, settings.localLlmMaxNewTokens)
-                .collect { token ->
-                    if (firstOutputAt == null) firstOutputAt = SystemClock.elapsedRealtime()
-                    outputPieces++
-                    sb.append(token)
-                    if (!bufferGeneratedOutputUntilValidated) emit(sb.toString())
-                }
-            val finishedAt = SystemClock.elapsedRealtime()
-            logGeneration(
-                mode = "stream",
-                source = source,
-                userPrompt = userPrompt,
-                outputChars = sb.length,
-                modelReadyMs = modelReadyMs,
-                queuedAt = queuedAt,
-                startedAt = startedAt,
-                firstOutputAt = firstOutputAt,
-                finishedAt = finishedAt,
-                outputPieces = outputPieces,
-                maxNewTokens = settings.localLlmMaxNewTokens,
-            )
+            val generated = StringBuilder()
+            var pieces = 0
+            var first: Long? = null
+            val started = SystemClock.elapsedRealtime()
+            engine.sendUserPrompt(prompt, settings.localLlmMaxNewTokens).collect { token ->
+                if (pieces++ == 0) first = SystemClock.elapsedRealtime()
+                generated.append(token)
+                if (!bufferGeneratedOutputUntilValidated) emit?.invoke(generated.toString())
+            }
+            logGeneration(mode = mode, source = source, userPrompt = prompt, outputChars = generated.length,
+                modelReadyMs = InferenceTiming.elapsedMs(requested, ready), queuedAt = ready, startedAt = started,
+                firstOutputAt = first, finishedAt = SystemClock.elapsedRealtime(), outputPieces = pieces,
+                maxNewTokens = settings.localLlmMaxNewTokens)
             holder.touch()
-            val generated = sb.toString().trim().ifBlank { null }
-            val resolved = validateAndRecoverOutputLocked(
-                engine = engine,
-                source = source,
-                userPrompt = userPrompt,
-                generated = generated,
-                settings = settings,
+            val decision = validateAndRecoverOutputLocked(
+                engine, source, prompt, generated.toString().trim().takeIf(String::isNotEmpty), settings,
             )
-            if (bufferGeneratedOutputUntilValidated) resolved.text?.let { emit(it) }
-            resolved.text?.let { text ->
-                if (resolved.cacheable) cache.put(cacheKey, text, settings)
+            decision.text?.also {
+                if (bufferGeneratedOutputUntilValidated) emit?.invoke(it)
+                if (decision.cacheable) cache.put(key, it, settings)
             }
         }
     }

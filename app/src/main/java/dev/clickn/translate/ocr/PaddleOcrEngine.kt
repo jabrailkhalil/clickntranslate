@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
 import java.nio.FloatBuffer
-import java.security.MessageDigest
+import kotlinx.coroutines.CompletableDeferred
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -368,7 +368,7 @@ class PaddleOcrEngine @Inject constructor(
         val resizePlan: PaddleRecognitionResizePlan,
     )
 
-    private val initLock = Mutex()
+    private val modelUse = PaddleModelUse<PaddleModelVersion>(::releaseSessions)
     private var env: OrtEnvironment? = null
     private var detSession: OrtSession? = null
     private var recSession: OrtSession? = null
@@ -393,8 +393,7 @@ class PaddleOcrEngine @Inject constructor(
         bitmap: Bitmap,
         kind: OcrEngineKind,
         settings: Settings,
-    ): List<TextBlock> {
-        ensureReady(settings.paddleModelVersion)
+    ): List<TextBlock> = withModel(settings.paddleModelVersion) {
         val maskFrameDecision = MangaShapeAwareFramePolicy.decide(
             shapeAwareRenderingEnabled = adaptiveOverlayActive(
                 settings.overlayStyleMode,
@@ -406,7 +405,7 @@ class PaddleOcrEngine @Inject constructor(
             localSegmentationModelAvailable =
                 MangaBubbleSegmentationDebugEngine.isInstalled(context),
         )
-        return withContext(Dispatchers.Default) {
+        withContext(Dispatchers.Default) {
             runFull(
                 bitmap = bitmap,
                 binThresh = settings.dbnetProbThresh,
@@ -423,7 +422,12 @@ class PaddleOcrEngine @Inject constructor(
         ensureReady(settingsRepository.get().paddleModelVersion)
     }
 
-    internal suspend fun ensureReady(version: PaddleModelVersion) = initLock.withLock {
+    internal suspend fun ensureReady(version: PaddleModelVersion) { withModel(version) { } }
+
+    internal suspend fun <T> withModel(version: PaddleModelVersion, work: suspend () -> T): T =
+        modelUse.run(version, { withContext(Dispatchers.IO) { openModels(version) } }, work)
+
+    private fun openModels(version: PaddleModelVersion) {
         val initStart = System.currentTimeMillis()
         Timber.i(
             "PaddleOCR ensureReady requested version=%s loaded=%s detSession=%s recSession=%s",
@@ -449,7 +453,7 @@ class PaddleOcrEngine @Inject constructor(
         }
         if (readiness.reuseLoadedSessions) {
             Timber.i("PaddleOCR ensureReady reuse version=%s keys=%d", version.name, keys.size)
-            return@withLock
+            return
         }
         val files = modelInstaller.checkInstalled(version)
         if (files == null) {
@@ -467,30 +471,21 @@ class PaddleOcrEngine @Inject constructor(
             files.keys.absolutePath,
             files.keys.length(),
         )
-        val fingerprintStartedAt = System.currentTimeMillis()
-        Timber.i(
-            "PaddleOCR model fingerprint version=%s detSha256=%s recSha256=%s keysSha256=%s elapsed=%dms",
-            version.name,
-            files.det.sha256(),
-            files.rec.sha256(),
-            files.keys.sha256(),
-            System.currentTimeMillis() - fingerprintStartedAt,
-        )
-        val e = env ?: OrtEnvironment.getEnvironment().also { env = it }
+        val characters = if (files.keys.extension.lowercase() in setOf("yml", "yaml")) parseYamlDict(files.keys)
+            else files.keys.useLines { lines -> lines.map(String::trim).filter(String::isNotEmpty).toList() }
+        check(characters.isNotEmpty()) { "Empty Paddle recognition dictionary" }
+        val environment = OrtEnvironment.getEnvironment()
         OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(ortThreads)
-            detSession = e.createSession(files.det.absolutePath, options)
-            recSession = e.createSession(files.rec.absolutePath, options)
+            val detector = environment.createSession(files.det.absolutePath, options)
+            val recognizer = try { environment.createSession(files.rec.absolutePath, options) }
+                catch (error: Throwable) { detector.close(); throw error }
+            env = environment
+            detSession = detector
+            recSession = recognizer
         }
-        // PaddlePaddle 官方字典内嵌在 inference.yml 的 character_dict 字段。
-        keys = if (files.keys.name.endsWith(".yml") || files.keys.name.endsWith(".yaml")) {
-            parseYamlDict(files.keys)
-        } else {
-            files.keys.readLines()
-                .map { it.trim('\r', '\n', ' ', '\t') }
-                .filter { it.isNotEmpty() }
-        }
-        fathatanClass = if (version == PaddleModelVersion.V5_ARABIC) keys.indexOf(ArabicFathatanEvidence.FATHATAN) + 1 else 0
+        keys = characters
+        fathatanClass = if (version == PaddleModelVersion.V5_ARABIC) characters.indexOf(ArabicFathatanEvidence.FATHATAN) + 1 else 0
         loadedVersion = version
         Timber.i(
             "PaddleOCR ready version=%s elapsed=%dms det=%dKB rec=%dKB keys=%d " +
@@ -516,19 +511,6 @@ class PaddleOcrEngine @Inject constructor(
         val result = parsePaddleYamlCharacterDict(file.readLines())
         Timber.i("Parsed YAML dict: %d characters", result.size)
         return result
-    }
-
-    private fun File.sha256(): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        inputStream().buffered().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
     }
 
     private suspend fun runFull(
@@ -1707,13 +1689,18 @@ class PaddleOcrEngine @Inject constructor(
         return output
     }
 
-    override fun close() {
+    override fun close() = modelUse.close()
+
+    private fun releaseSessions() {
+        // ORT's environment also belongs to Manga and orientation. Only these two sessions are ours.
         runCatching { detSession?.close() }
         runCatching { recSession?.close() }
-        runCatching { env?.close() }
         detSession = null
         recSession = null
         env = null
+        keys = emptyList()
+        fathatanClass = 0
+        loadedVersion = null
         detInputBufferPool.clear()
     }
 
@@ -1746,4 +1733,55 @@ internal fun isClearPaddleArgbSeparator(pixels: IntArray): Boolean {
         pixels[i] = (77 * red + 150 * green + 29 * blue) ushr 8
     }
     return PaddleTextColumnSplitPolicy.clearSeparator(pixels)
+}
+
+/** Same-version callers share the sessions. A model switch waits for every existing native operation. */
+internal class PaddleModelUse<V : Any>(private val dispose: () -> Unit) {
+    private val admission = Mutex()
+    private val state = Any()
+    private var version: V? = null
+    private var users = 0
+    private var closing = false
+    private var drained = CompletableDeferred<Unit>().apply { complete(Unit) }
+
+    suspend fun <T> run(request: V, initialize: suspend () -> Unit, operation: suspend () -> T): T {
+        admission.withLock {
+            val wait = synchronized(state) { drained.takeIf { users != 0 && (version != request || closing) } }
+            wait?.await()
+            val load = synchronized(state) {
+                if (users == 0) drained = CompletableDeferred()
+                users++
+                version != request
+            }
+            if (load) {
+                try {
+                    initialize()
+                    synchronized(state) { version = request }
+                } catch (error: Throwable) {
+                    synchronized(state) { closing = true }
+                    leave()
+                    throw error
+                }
+            }
+        }
+        return try { operation() } finally { leave() }
+    }
+
+    private fun leave() = synchronized(state) {
+        if (--users == 0) {
+            try {
+                if (closing) reset()
+            } finally { drained.complete(Unit) }
+        }
+    }
+
+    fun close() = synchronized(state) {
+        if (users == 0) reset() else closing = true
+    }
+
+    private fun reset() {
+        version = null
+        closing = false
+        dispose()
+    }
 }

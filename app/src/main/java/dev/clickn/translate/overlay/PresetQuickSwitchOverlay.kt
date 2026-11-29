@@ -183,12 +183,14 @@ class PresetQuickSwitchOverlay(private val context: Context) {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
+            allowOverlayInDisplayCutout()
         }
-        runCatching { wm.addView(backdrop, params) }
+        try {
+            wm.addView(backdrop, params)
+        } catch (failure: RuntimeException) {
+            timber.log.Timber.w(failure, "Couldn't attach the preset picker")
+            return
+        }
         rootView = backdrop
         backdrop.requestFocus()
     }

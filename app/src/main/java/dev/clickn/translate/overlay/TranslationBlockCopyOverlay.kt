@@ -253,6 +253,8 @@ class TranslationBlockCopyOverlay(
         }
         val copySourceLabel = context.getString(R.string.word_card_btn_copy_source)
         val copySource = copyButton(copySourceLabel, palette.accent, density).apply {
+            isEnabled = sourceText.isNotBlank()
+            alpha = if (isEnabled) 1f else 0.45f
             setOnClickListener {
                 copyToClipboard(sourceText)
                 flashCopied(this, copySourceLabel)
@@ -260,6 +262,8 @@ class TranslationBlockCopyOverlay(
         }
         val copyTranslationLabel = context.getString(R.string.word_card_btn_copy_translation)
         val copyTranslation = copyButton(copyTranslationLabel, palette.accent, density).apply {
+            isEnabled = translation.isNotBlank()
+            alpha = if (isEnabled) 1f else 0.45f
             setOnClickListener {
                 copyToClipboard(translation)
                 flashCopied(this, copyTranslationLabel)
@@ -354,10 +358,7 @@ class TranslationBlockCopyOverlay(
                 width = WindowManager.LayoutParams.MATCH_PARENT
                 height = WindowManager.LayoutParams.MATCH_PARENT
                 gravity = Gravity.TOP or Gravity.START
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                }
+                allowOverlayInDisplayCutout()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     fitInsetsTypes = 0
                     fitInsetsSides = 0

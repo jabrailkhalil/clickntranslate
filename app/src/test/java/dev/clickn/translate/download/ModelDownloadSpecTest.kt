@@ -31,6 +31,10 @@ class ModelDownloadSpecTest {
         val cases = listOf(
             "",
             "UNKNOWN|x",
+            "PADDLE|not_an_installed_variant",
+            "LLM|UNKNOWN_MODEL",
+            "ORIENTATION|unexpected",
+            "MANGA_OCR||",
             "LLM|",
             "PADDLE|",
             "LLM",
@@ -176,6 +180,8 @@ class ModelDownloadSpecTest {
         )
         listOf(
             Case("no terminal state", emptyList(), null),
+            Case("a retry batch owns its component models", listOf(record(listOf(manga, paddle, sakura), false, 10)),
+                listOf(sakura), setOf(ModelDownloadWorkPolicy.requestKey(listOf(paddle, manga)))),
             Case("single failure remains visible", listOf(record(listOf(sakura), false, 10)), listOf(sakura)),
             Case(
                 "later success resolves the same failure",

@@ -41,18 +41,19 @@ data class ModelDownloadSpec(
             "${MlKitLanguagePolicy.resolveConfiguredSource(source)}:${MlKitLanguagePolicy.resolveTarget(target)}")
 
         fun decode(value: String): ModelDownloadSpec? {
-            val parts = value.split('|', limit = 2)
-            val type = parts.firstOrNull()?.let { name ->
-                ModelDownloadType.entries.firstOrNull { it.name == name }
-            } ?: return null
-            val variant = parts.getOrElse(1) { "" }
-            if ((type == ModelDownloadType.LLM || type == ModelDownloadType.PADDLE) && variant.isBlank()) {
-                return null
-            }
+            val type = ModelDownloadType.entries.find { it.name == value.substringBefore('|') } ?: return null
+            val variant = value.substringAfter('|', "")
             val spec = ModelDownloadSpec(type, variant)
-            if (type == ModelDownloadType.ML_KIT_TRANSLATION && runCatching { spec.mlKitLanguages() }.isFailure) return null
-            if (type == ModelDownloadType.TESSERACT_ARABIC && variant.isNotEmpty()) return null
-            return spec
+            val valid = when (type) {
+                ModelDownloadType.LLM -> LlmModelKind.entries.any { it.name == variant }
+                ModelDownloadType.PADDLE -> PaddleModelVersion.entries.any { it.name == variant }
+                ModelDownloadType.ML_KIT_TRANSLATION -> try {
+                    spec.mlKitLanguages()
+                    true
+                } catch (_: IllegalArgumentException) { false }
+                else -> variant.isEmpty()
+            }
+            return spec.takeIf { valid }
         }
 
         fun decodeAll(values: Array<out String>): List<ModelDownloadSpec>? =
@@ -81,29 +82,21 @@ internal fun latestUnresolvedModelDownloadFailure(
     records: List<ModelDownloadTerminalRecord>,
     activeRequestKeys: Set<String> = emptySet(),
 ): ModelDownloadTerminalRecord? {
-    val latestSuccessAt = records.asSequence()
-        .filter { it.succeeded }
-        .flatMap { record -> record.specs.asSequence().map { spec -> spec to record.finishedAt } }
-        .groupBy({ it.first }, { it.second })
-        .mapValues { (_, finishedTimes) -> finishedTimes.maxOrNull() ?: Long.MIN_VALUE }
-    val activeSpecs = activeRequestKeys.asSequence()
-        .mapNotNull { requestKey ->
-            requestKey
-                .takeIf { ',' !in it }
-                ?.let(ModelDownloadSpec::decode)
+    val recoveredAt = mutableMapOf<ModelDownloadSpec, Long>()
+    for (record in records) {
+        if (record.succeeded) for (model in record.specs) {
+            recoveredAt[model] = maxOf(recoveredAt[model] ?: Long.MIN_VALUE, record.finishedAt)
         }
-        .toSet()
-
-    return records.asSequence()
-        .filterNot { it.succeeded }
-        .mapNotNull { failure ->
-            val unresolvedSpecs = failure.specs.distinct().filter { spec ->
-                spec !in activeSpecs &&
-                    (latestSuccessAt[spec] ?: Long.MIN_VALUE) <= failure.finishedAt
-            }
-            failure.copy(specs = unresolvedSpecs).takeIf { unresolvedSpecs.isNotEmpty() }
+    }
+    val inProgress = activeRequestKeys.flatMapTo(HashSet()) { key ->
+        key.split(',').mapNotNull(ModelDownloadSpec::decode)
+    }
+    return records.asSequence().filterNot { it.succeeded }.mapNotNull { failed ->
+        val missing = failed.specs.distinct().filter { model ->
+            model !in inProgress && (recoveredAt[model] ?: Long.MIN_VALUE) <= failed.finishedAt
         }
-        .maxByOrNull { it.finishedAt }
+        if (missing.isEmpty()) null else failed.copy(specs = missing)
+    }.maxByOrNull { it.finishedAt }
 }
 
 object ModelDownloadWorkPolicy {

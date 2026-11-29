@@ -1,21 +1,12 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.llm.LlamaMultiSequence
 import java.text.Normalizer
 
-/** Rejects Hy-MT2 prompt/context leakage before it can be displayed or cached. */
 internal object HyMt2OutputPolicy {
-
     enum class Reason {
-        MULTI_SECTION_ECHO,
-        BACKGROUND_HEADER_ECHO,
-        SOURCE_HEADER_ECHO,
-        TRANSLATION_INSTRUCTION_ECHO,
-        MULTI_ITEM_OUTPUT,
-        UNEXPECTED_ITEM_PREFIX,
-        PUNCTUATION_SOURCE_EXPANSION,
-        SHORT_SOURCE_CONTEXT_EXPANSION,
+        MULTI_SECTION_ECHO, BACKGROUND_HEADER_ECHO, SOURCE_HEADER_ECHO, TRANSLATION_INSTRUCTION_ECHO,
+        MULTI_ITEM_OUTPUT, UNEXPECTED_ITEM_PREFIX, PUNCTUATION_SOURCE_EXPANSION, SHORT_SOURCE_CONTEXT_EXPANSION,
         NATIVE_LINE_LIMIT,
     }
 
@@ -24,171 +15,66 @@ internal object HyMt2OutputPolicy {
         data class Reject(val reason: Reason) : Decision
     }
 
-    /**
-     * Removes a harmless list marker that Hy-MT2 occasionally copies from contextual background.
-     * Only a single-line result is eligible, and the stripped result must still pass every output
-     * safety check. Multi-line output and list-like source text are intentionally left untouched.
-     */
-    fun normalizeHarmlessSingleItemPrefix(
-        source: String,
-        output: String,
-        requestHadBackground: Boolean,
-    ): String {
+    private val numberedOrBullet = Regex("""^(?:\d{1,3}[.)、:．：]|[-*•])\s+""")
+    private val removableMarker = Regex("""^(?:[0-9０-９]{1,3}[.)）、．:：]|[-*•])\s+""")
+    private val contextLabel = label("background\\s+information", "背景信息|背景资料|上下文信息")
+    private val sourceLabel = label("source\\s+text", "待翻译文本|原文文本|源文本")
+    private val instructions = listOf(
+        """please\s+translate\s+the\s+following\s+text\s+into.{1,80}taking\s+the\s+provided\s+background\s+information\s+into\s+consideration""",
+        """translate\s+the\s+following\s+text\s+into.{1,80}note\s+that\s+you\s+(?:should|must)\s+only\s+output\s+the\s+translated\s+result""",
+        """请结合背景信息将以下文本翻译为.{1,30}""",
+        """将以下文本翻译[为成].{1,30}[，,。.]?\s*注意.{0,20}只(?:需要|需)输出翻译后的结果""",
+    ).joinToString("|").toRegex(setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    private fun label(english: String, chinese: String) =
+        Regex("""\[\s*$english\s*]|[\[【〖]\s*(?:$chinese)\s*[\]】〗]""", RegexOption.IGNORE_CASE)
+
+    private fun canonical(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC)
+    private fun rows(text: String) = text.lineSequence().map(String::trim).filter(String::isNotEmpty)
+
+    fun normalizeHarmlessSingleItemPrefix(source: String, output: String, requestHadBackground: Boolean): String {
         if (!requestHadBackground) return output
-        val sourceLines = unicodeNormalize(source).nonEmptyLines()
-        if (sourceLines.any(::hasItemPrefix)) return output
-
-        val outputLines = output.nonEmptyLines()
-        if (outputLines.size != 1) return output
-        val stripped = singleItemPrefix.matchEntire(outputLines.single())
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.trim()
-            ?.takeIf(String::isNotEmpty)
-            ?: return output
-        return if (inspect(source, stripped, requestHadBackground) == Decision.Accept) {
-            stripped
-        } else {
-            output
-        }
+        val line = rows(output).singleOrNull() ?: return output
+        val prefix = removableMarker.find(line) ?: return output
+        if (rows(canonical(source)).any(numberedOrBullet::containsMatchIn)) return output
+        val candidate = line.substring(prefix.range.last + 1).trim()
+        return if (candidate.isNotEmpty() && inspect(source, candidate, true) == Decision.Accept) candidate else output
     }
 
-    fun inspect(
-        source: String,
-        output: String,
-        requestHadBackground: Boolean,
-    ): Decision {
+    fun inspect(source: String, output: String, requestHadBackground: Boolean): Decision {
         if (output.isBlank()) return Decision.Accept
-        if (
-            output.contains(LlamaMultiSequence.LINE_LIMIT_SENTINEL) &&
-            !source.contains(LlamaMultiSequence.LINE_LIMIT_SENTINEL)
-        ) {
-            return Decision.Reject(Reason.NATIVE_LINE_LIMIT)
+        val sentinel = LlamaMultiSequence.LINE_LIMIT_SENTINEL
+        if (sentinel in output && sentinel !in source) return Decision.Reject(Reason.NATIVE_LINE_LIMIT)
+        val input = canonical(source)
+        val result = canonical(output)
+        val hasContext = contextLabel.containsMatchIn(result)
+        val hasSource = sourceLabel.containsMatchIn(result)
+        val newContext = hasContext && !contextLabel.containsMatchIn(input)
+        val newSource = hasSource && !sourceLabel.containsMatchIn(input)
+        val issue = when {
+            requestHadBackground && hasSource && hasContext && (newSource || newContext) -> Reason.MULTI_SECTION_ECHO
+            newContext -> Reason.BACKGROUND_HEADER_ECHO
+            newSource -> Reason.SOURCE_HEADER_ECHO
+            instructions.containsMatchIn(result) && !instructions.containsMatchIn(input) -> Reason.TRANSLATION_INSTRUCTION_ECHO
+            requestHadBackground -> contextExpansion(input, result)
+            else -> null
         }
-
-        val normalizedSource = unicodeNormalize(source)
-        val normalizedOutput = unicodeNormalize(output)
-        val outputHasBackgroundHeader = backgroundHeader.containsMatchIn(normalizedOutput)
-        val outputHasSourceHeader = sourceHeader.containsMatchIn(normalizedOutput)
-        val sourceHasBackgroundHeader = backgroundHeader.containsMatchIn(normalizedSource)
-        val sourceHasSourceHeader = sourceHeader.containsMatchIn(normalizedSource)
-        val unexpectedBackgroundHeader = outputHasBackgroundHeader && !sourceHasBackgroundHeader
-        val unexpectedSourceHeader = outputHasSourceHeader && !sourceHasSourceHeader
-
-        if (
-            requestHadBackground &&
-            outputHasBackgroundHeader &&
-            outputHasSourceHeader &&
-            (unexpectedBackgroundHeader || unexpectedSourceHeader)
-        ) {
-            return Decision.Reject(Reason.MULTI_SECTION_ECHO)
-        }
-        if (unexpectedBackgroundHeader) {
-            return Decision.Reject(Reason.BACKGROUND_HEADER_ECHO)
-        }
-        if (unexpectedSourceHeader) {
-            return Decision.Reject(Reason.SOURCE_HEADER_ECHO)
-        }
-        if (
-            translationInstruction.containsMatchIn(normalizedOutput) &&
-            !translationInstruction.containsMatchIn(normalizedSource)
-        ) {
-            return Decision.Reject(Reason.TRANSLATION_INSTRUCTION_ECHO)
-        }
-        if (requestHadBackground) {
-            inspectContextShape(normalizedSource, normalizedOutput)?.let { return it }
-        }
-        return Decision.Accept
+        return issue?.let(Decision::Reject) ?: Decision.Accept
     }
 
-    private fun inspectContextShape(source: String, output: String): Decision.Reject? {
-        val sourceLines = source.nonEmptyLines()
-        val outputLines = output.nonEmptyLines()
-        val sourceItemPrefixes = sourceLines.count(::hasItemPrefix)
-        val outputItemPrefixes = outputLines.count(::hasItemPrefix)
-
-        if (
-            outputItemPrefixes >= 2 &&
-            outputItemPrefixes > sourceItemPrefixes
-        ) {
-            return Decision.Reject(Reason.MULTI_ITEM_OUTPUT)
-        }
-        if (
-            sourceLines.size == 1 &&
-            outputLines.size >= 3 &&
-            outputLines.size > sourceLines.size * 2
-        ) {
-            return Decision.Reject(Reason.MULTI_ITEM_OUTPUT)
-        }
-        if (
-            outputItemPrefixes == 1 &&
-            sourceItemPrefixes == 0 &&
-            outputLines.firstOrNull()?.let(::hasItemPrefix) == true
-        ) {
-            return Decision.Reject(Reason.UNEXPECTED_ITEM_PREFIX)
-        }
-        if (
-            source.isPunctuationOnly() &&
-            output.any(Char::isLetterOrDigit)
-        ) {
-            return Decision.Reject(Reason.PUNCTUATION_SOURCE_EXPANSION)
-        }
-
-        val sourceCodePoints = source.codePointLength()
-        val outputCodePoints = output.codePointLength()
-        if (
-            sourceCodePoints in 1..2 &&
-            outputCodePoints > sourceCodePoints * SHORT_SOURCE_EXPANSION_MULTIPLIER +
-                SHORT_SOURCE_EXPANSION_ALLOWANCE
-        ) {
-            return Decision.Reject(Reason.SHORT_SOURCE_CONTEXT_EXPANSION)
-        }
-        return null
+    private fun contextExpansion(input: String, result: String): Reason? {
+        val from = rows(input).toList()
+        val to = rows(result).toList()
+        val additions = to.count(numberedOrBullet::containsMatchIn)
+        val existing = if (additions == 0) 0 else from.count(numberedOrBullet::containsMatchIn)
+        if ((additions >= 2 && additions > existing) || (from.size == 1 && to.size >= 3)) return Reason.MULTI_ITEM_OUTPUT
+        if (additions == 1 && existing == 0 && numberedOrBullet.containsMatchIn(to.first())) return Reason.UNEXPECTED_ITEM_PREFIX
+        if (input.isNotBlank() && input.codePoints().noneMatch(Character::isLetterOrDigit) &&
+            result.codePoints().anyMatch(Character::isLetterOrDigit)
+        ) return Reason.PUNCTUATION_SOURCE_EXPANSION
+        val n = input.codePointCount(0, input.length)
+        return if (n in 1..2 && result.codePointCount(0, result.length) > 8 * (n + 1)) {
+            Reason.SHORT_SOURCE_CONTEXT_EXPANSION
+        } else null
     }
-
-    private fun unicodeNormalize(text: String): String =
-        Normalizer.normalize(text, Normalizer.Form.NFKC)
-
-    private fun String.nonEmptyLines(): List<String> =
-        lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
-
-    private fun hasItemPrefix(line: String): Boolean = itemPrefix.containsMatchIn(line)
-
-    private fun String.isPunctuationOnly(): Boolean =
-        isNotBlank() && none(Char::isLetterOrDigit)
-
-    private fun String.codePointLength(): Int = codePointCount(0, length)
-
-    private const val SHORT_SOURCE_EXPANSION_MULTIPLIER = 8
-    private const val SHORT_SOURCE_EXPANSION_ALLOWANCE = 8
-
-    private val itemPrefix = Regex(
-        pattern = "^\\s*(?:\\d{1,3}[.)、．:：]|[-*•])\\s+",
-    )
-
-    private val singleItemPrefix = Regex(
-        pattern = "^\\s*(?:[0-9０-９]{1,3}[.)）、．:：]|[-*•])\\s+(.+?)\\s*$",
-    )
-
-    private val backgroundHeader = Regex(
-        pattern = "(?:\\[\\s*background\\s+information\\s*]|[\\[【〖]\\s*(?:背景信息|背景资料|上下文信息)\\s*[\\]】〗])",
-        option = RegexOption.IGNORE_CASE,
-    )
-
-    private val sourceHeader = Regex(
-        pattern = "(?:\\[\\s*source\\s+text\\s*]|[\\[【〖]\\s*(?:待翻译文本|原文文本|源文本)\\s*[\\]】〗])",
-        option = RegexOption.IGNORE_CASE,
-    )
-
-    private val translationInstruction = Regex(
-        pattern = "(?:" +
-            "please\\s+translate\\s+the\\s+following\\s+text\\s+into.{1,80}" +
-            "taking\\s+the\\s+provided\\s+background\\s+information\\s+into\\s+consideration" +
-            "|translate\\s+the\\s+following\\s+text\\s+into.{1,80}" +
-            "note\\s+that\\s+you\\s+(?:should|must)\\s+only\\s+output\\s+the\\s+translated\\s+result" +
-            "|请结合背景信息将以下文本翻译为.{1,30}" +
-            "|将以下文本翻译(?:为|成).{1,30}[，,。.]?\\s*注意.{0,20}只(?:需要|需)输出翻译后的结果" +
-            ")",
-        options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-    )
 }

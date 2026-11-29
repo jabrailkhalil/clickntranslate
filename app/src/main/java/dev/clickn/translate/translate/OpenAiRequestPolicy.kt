@@ -325,27 +325,19 @@ internal object OpenAiRequestPolicy {
             options = normalized,
             textAlreadyPrepared = textAlreadyPrepared,
         )
-        val completeHistory = conversationHistory.mapNotNull { turn ->
-            val source = turn.source.trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
-            val translation = turn.translation?.trim()?.takeIf(String::isNotEmpty)
-                ?: return@mapNotNull null
-            listOf(
-                ResolvedConversationMessage(
-                    role = "user",
-                    content = resolveUserMessage(
-                        text = source,
-                        sourceDisplay = sourceDisplay,
-                        targetDisplay = targetDisplay,
-                        options = normalized,
-                        textAlreadyPrepared = false,
-                    ),
-                ),
-                ResolvedConversationMessage(role = "assistant", content = translation),
-            )
-        }.flatten()
-        val untranslatedHistory = conversationHistory.mapNotNull { turn ->
-            turn.source.trim().takeIf {
-                it.isNotEmpty() && turn.translation.isNullOrBlank()
+        val completeHistory = ArrayList<ResolvedConversationMessage>()
+        val untranslatedHistory = ArrayList<String>()
+        for (turn in conversationHistory) {
+            val source = turn.source.trim()
+            if (source.isEmpty()) continue
+            val translation = turn.translation?.trim()
+            if (translation.isNullOrEmpty()) {
+                untranslatedHistory += source
+            } else {
+                completeHistory += ResolvedConversationMessage(
+                    "user", resolveUserMessage(source, sourceDisplay, targetDisplay, normalized, false),
+                )
+                completeHistory += ResolvedConversationMessage("assistant", translation)
             }
         }
         val encodingProtocol = sourceEncodingProtocol(normalized)
@@ -388,27 +380,16 @@ internal object OpenAiRequestPolicy {
         options: OpenAiRequestOptions,
         textAlreadyPrepared: Boolean,
     ): String {
-        val userTemplate = options.userMessageTemplate.ifBlank { "{text}" }
-        val encodedText = if (textAlreadyPrepared) text else encodeUserText(text, options)
-        val textForTemplate = if (
-            !textAlreadyPrepared &&
-            !options.encodeUserTextBase64 &&
-            !options.encodeUserTextUnicode &&
-            userTemplate.contains("<text_to_translate>") &&
-            userTemplate.contains("</text_to_translate>")
-        ) {
-            text.replace("</text_to_translate>", "[/text_to_translate]")
-        } else {
-            encodedText
+        val template = options.userMessageTemplate.ifBlank { "{text}" }
+        val content = when {
+            textAlreadyPrepared -> text
+            options.encodeUserTextBase64 || options.encodeUserTextUnicode -> encodeUserText(text, options)
+            "<text_to_translate>" in template && "</text_to_translate>" in template ->
+                text.replace("</text_to_translate>", "[/text_to_translate]")
+            else -> text
         }
-        return resolveLanguagePlaceholders(
-            userTemplate,
-            sourceDisplay,
-            targetDisplay,
-        ).let { template ->
-            if (template.contains("{text}")) template.replace("{text}", textForTemplate)
-            else textForTemplate
-        }
+        val rendered = resolveLanguagePlaceholders(template, sourceDisplay, targetDisplay)
+        return if ("{text}" in rendered) rendered.replace("{text}", content) else content
     }
 
     private fun resolveLanguagePlaceholders(

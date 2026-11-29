@@ -4,6 +4,7 @@ package dev.clickn.translate.download
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import dev.clickn.translate.translate.executeForTranslation
 import dev.clickn.translate.data.SettingsRepository
 import dev.clickn.translate.llm.LlmModelInstaller
 import dev.clickn.translate.llm.LlmModelKind
@@ -96,22 +97,19 @@ class ModelDownloadNetworkTester @Inject constructor(
 
     internal suspend fun probeConfiguredSources(): List<ModelDownloadNetworkProbeResult> {
         val settings = settingsRepository.get()
-        val requests = listOf(
-            ModelDownloadNetworkTarget.LOCAL_LLM to runCatching {
-                llmInstaller.downloadProbeUrl(LlmModelKind.SAKURA_1_5B_Q4)
-            },
-            ModelDownloadNetworkTarget.PADDLE_OCR to runCatching {
-                paddleInstaller.downloadProbeUrl(settings.paddleModelVersion)
-            },
-            ModelDownloadNetworkTarget.MANGA_OCR to runCatching {
-                mangaOcrInstaller.downloadProbeUrl()
-            },
+        val sources = listOf<Pair<ModelDownloadNetworkTarget, suspend () -> String>>(
+            ModelDownloadNetworkTarget.LOCAL_LLM to { llmInstaller.downloadProbeUrl(LlmModelKind.SAKURA_1_5B_Q4) },
+            ModelDownloadNetworkTarget.PADDLE_OCR to { paddleInstaller.downloadProbeUrl(settings.paddleModelVersion) },
+            ModelDownloadNetworkTarget.MANGA_OCR to { mangaOcrInstaller.downloadProbeUrl() },
         )
-        return requests.map { (target, resolvedUrl) ->
-            resolvedUrl.fold(
-                onSuccess = { url -> probe(target, url) },
-                onFailure = { error -> failedResolution(target, error) },
-            )
+        return sources.map { (target, resolve) ->
+            try {
+                probe(target, resolve())
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                failedResolution(target, error)
+            }
         }
     }
 
@@ -162,7 +160,7 @@ class ModelDownloadNetworkTester @Inject constructor(
             .build()
         val startedAt = System.nanoTime()
         try {
-            client.newCall(request).execute().use { response ->
+            client.newCall(request).executeForTranslation().use { response ->
                 val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
                 val code = response.code
                 if (!ModelDownloadNetworkPolicy.acceptsHttpCode(code)) {
@@ -176,7 +174,12 @@ class ModelDownloadNetworkTester @Inject constructor(
                         detail = "HTTP $code",
                     )
                 }
-                response.body?.byteStream()?.use { it.read() }
+                val hasPayload = response.body?.source()?.request(1) == true
+                if (!hasPayload) {
+                    val error = java.io.EOFException("Empty model response")
+                    return@withContext ModelDownloadNetworkProbeResult(target, false, response.request.url.host,
+                        code, elapsedMs, ModelDownloadNetworkFailureKind.CONNECTION, error.message.orEmpty(), error)
+                }
                 ModelDownloadNetworkProbeResult(
                     target = target,
                     successful = true,

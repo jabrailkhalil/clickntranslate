@@ -160,90 +160,50 @@ internal object GlossaryImportPreviewPolicy {
         options: GlossaryImportOptions,
         selectedIndices: Set<Int>,
     ): GlossaryImportPreview {
-        val selectedValidEntries = document.entries.filter { entry ->
-            entry.index in selectedIndices && baseValidationStatus(entry) == null
-        }
-        val groups = selectedValidEntries.groupBy { entry ->
-            normalizeGlossaryTerm(entry.source, options.caseSensitive)
-        }
-        val existingBySource = existingTerms.asSequence()
-            .filter { term ->
-                term.scopePackage == options.scopePackage &&
-                    term.sourceLang.equals(options.sourceLang, ignoreCase = true) &&
-                    term.targetLang.equals(options.targetLang, ignoreCase = true) &&
-                    term.caseSensitive == options.caseSensitive
-            }
-            .associateBy { term ->
-                normalizeGlossaryTerm(term.sourceTerm, options.caseSensitive)
-            }
-        val stablePreviewPriorities = stablePreviewPriorities(
-            document = document,
-            existingBySource = existingBySource,
-            options = options,
-        )
+        data class Group(val firstIndex: Int, val target: String, var conflict: Boolean = false)
+        data class Row(val entry: GlossaryImportEntry, val key: String, val invalid: GlossaryImportRowStatus?)
 
         val rows = document.entries.map { entry ->
-                val invalid = baseValidationStatus(entry)
-                if (invalid != null) {
-                    return@map GlossaryImportPreviewRow(
-                        entry = entry,
-                        status = invalid,
-                        selected = false,
-                        selectable = false,
-                    )
-                }
-                if (entry.index !in selectedIndices) {
-                    return@map GlossaryImportPreviewRow(
-                        entry = entry,
-                        status = GlossaryImportRowStatus.DESELECTED,
-                        selected = false,
-                        selectable = true,
-                    )
-                }
-
-                val key = normalizeGlossaryTerm(entry.source, options.caseSensitive)
-                val selectedGroup = groups.getValue(key)
-                val distinctTargets = selectedGroup.map { it.target.trim() }.distinct()
-                if (distinctTargets.size > 1) {
-                    return@map GlossaryImportPreviewRow(
-                        entry = entry,
-                        status = GlossaryImportRowStatus.FILE_CONFLICT,
-                        selected = true,
-                        selectable = true,
-                    )
-                }
-                if (selectedGroup.first().index != entry.index) {
-                    return@map GlossaryImportPreviewRow(
-                        entry = entry,
-                        status = GlossaryImportRowStatus.DUPLICATE,
-                        selected = true,
-                        selectable = true,
-                    )
-                }
-
-                val existing = existingBySource[key]
-                val status = when {
-                    existing == null -> GlossaryImportRowStatus.READY
-                    options.conflictPolicy == GlossaryImportConflictPolicy.OVERWRITE ->
-                        GlossaryImportRowStatus.WILL_OVERWRITE
-                    else -> GlossaryImportRowStatus.WILL_SKIP
-                }
-                GlossaryImportPreviewRow(
-                    entry = entry,
-                    status = status,
-                    selected = true,
-                    selectable = true,
-                    existingTarget = existing?.targetTerm,
-                )
+            Row(entry, normalizeGlossaryTerm(entry.source, options.caseSensitive), baseValidationStatus(entry))
+        }
+        fun groups(selectedOnly: Boolean): Map<String, Group> = buildMap {
+            for ((entry, key, invalid) in rows) {
+                if (invalid != null || (selectedOnly && entry.index !in selectedIndices)) continue
+                val target = entry.target.trim()
+                val group = getOrPut(key) { Group(entry.index, target) }
+                if (group.target != target) group.conflict = true
             }
-        return GlossaryImportPreview(
-            rows = rows.sortedWith(
-                compareBy<GlossaryImportPreviewRow> {
-                    stablePreviewPriorities.getValue(it.entry.index)
-                }
-                    .thenBy { it.entry.index }
-            ),
-        )
+        }
+        val existing = existingTerms.asSequence().filter {
+            it.scopePackage == options.scopePackage && it.caseSensitive == options.caseSensitive &&
+                it.sourceLang.equals(options.sourceLang, true) && it.targetLang.equals(options.targetLang, true)
+        }.associateBy { normalizeGlossaryTerm(it.sourceTerm, options.caseSensitive) }
+
+        val all = groups(selectedOnly = false)
+        val picked = groups(selectedOnly = true)
+        fun status(row: Row, grouping: Map<String, Group>): GlossaryImportRowStatus {
+            row.invalid?.let { return it }
+            val candidate = grouping[row.key] ?: return GlossaryImportRowStatus.DESELECTED
+            return when {
+                candidate.conflict -> GlossaryImportRowStatus.FILE_CONFLICT
+                row.entry.index != candidate.firstIndex -> GlossaryImportRowStatus.DUPLICATE
+                row.key !in existing -> GlossaryImportRowStatus.READY
+                options.conflictPolicy == GlossaryImportConflictPolicy.OVERWRITE -> GlossaryImportRowStatus.WILL_OVERWRITE
+                else -> GlossaryImportRowStatus.WILL_SKIP
+            }
+        }
+
+        // Rank by the original preview so a checkbox interaction never displaces its own row.
+        val ordered = rows.sortedWith(compareBy<Row> { previewPriority(status(it, all)) }.thenBy { it.entry.index })
+        return GlossaryImportPreview(ordered.map { row ->
+            val selected = row.invalid == null && row.entry.index in selectedIndices
+            val state = row.invalid ?: if (selected) status(row, picked) else GlossaryImportRowStatus.DESELECTED
+            val prior = when (state) {
+                GlossaryImportRowStatus.WILL_OVERWRITE, GlossaryImportRowStatus.WILL_SKIP -> existing[row.key]?.targetTerm
+                else -> null
+            }
+            GlossaryImportPreviewRow(row.entry, state, selected, row.invalid == null, prior)
+        })
     }
 
     fun buildTerms(
@@ -275,42 +235,6 @@ internal object GlossaryImportPreviewPolicy {
         entry.target.trim().length > GLOSSARY_IMPORT_MAX_TARGET_LENGTH ->
             GlossaryImportRowStatus.TARGET_TOO_LONG
         else -> null
-    }
-
-    /**
-     * Keeps the preview order stable while the user selects or deselects rows. The initial
-     * review priority is derived from the file, database and import options, never from the
-     * transient checkbox state.
-     */
-    private fun stablePreviewPriorities(
-        document: GlossaryImportDocument,
-        existingBySource: Map<String, GlossaryTermEntity>,
-        options: GlossaryImportOptions,
-    ): Map<Int, Int> {
-        val validGroups = document.entries
-            .filter { baseValidationStatus(it) == null }
-            .groupBy { normalizeGlossaryTerm(it.source, options.caseSensitive) }
-
-        return document.entries.associate { entry ->
-            val validationStatus = baseValidationStatus(entry)
-            val status = if (validationStatus != null) {
-                validationStatus
-            } else {
-                val key = normalizeGlossaryTerm(entry.source, options.caseSensitive)
-                val group = validGroups.getValue(key)
-                when {
-                    group.map { it.target.trim() }.distinct().size > 1 ->
-                        GlossaryImportRowStatus.FILE_CONFLICT
-                    group.first().index != entry.index -> GlossaryImportRowStatus.DUPLICATE
-                    existingBySource[key] != null &&
-                        options.conflictPolicy == GlossaryImportConflictPolicy.OVERWRITE ->
-                        GlossaryImportRowStatus.WILL_OVERWRITE
-                    existingBySource[key] != null -> GlossaryImportRowStatus.WILL_SKIP
-                    else -> GlossaryImportRowStatus.READY
-                }
-            }
-            entry.index to previewPriority(status)
-        }
     }
 
     private fun previewPriority(status: GlossaryImportRowStatus): Int = when (status) {

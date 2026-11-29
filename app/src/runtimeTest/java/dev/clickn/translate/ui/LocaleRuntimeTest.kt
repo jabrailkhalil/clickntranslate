@@ -21,7 +21,8 @@ import org.robolectric.annotation.LooperMode
 class LocaleRuntimeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     @Test fun russianChoiceAppliesToStartupImmediately() {
-        compose.onNodeWithTag("setup-language-ru").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("setup-options").performScrollToNode(hasTestTag("setup-language-ru"))
+        compose.onNodeWithTag("setup-language-ru").performScrollTo().assertIsDisplayed().performClick()
         compose.waitForIdle()
         assertSetupShown("Язык интерфейса")
         compose.onNodeWithTag("setup-language-ru").assertIsSelected()

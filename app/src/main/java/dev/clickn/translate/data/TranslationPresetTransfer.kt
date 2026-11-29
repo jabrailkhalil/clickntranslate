@@ -1,6 +1,8 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
+import dev.clickn.translate.util.readChunk
+
 import dev.clickn.translate.util.decodeStrictUtf8
 
 import java.io.ByteArrayOutputStream
@@ -78,7 +80,7 @@ object TranslationPresetTransfer {
     }
 
     fun decodeEncrypted(text: String): List<TranslationPreset> {
-        require(text.toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES) {
+        require(text.length <= MAX_FILE_BYTES && text.toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES) {
             "Preset export file is too large."
         }
         val envelope = runCatching {
@@ -113,18 +115,7 @@ object TranslationPresetTransfer {
     }
 
     fun readUtf8Limited(input: InputStream, maxBytes: Int = MAX_FILE_BYTES): String {
-        require(maxBytes > 0) { "maxBytes must be positive." }
-        val output = ByteArrayOutputStream(minOf(maxBytes, 32 * 1024))
-        val buffer = ByteArray(8 * 1024)
-        var total = 0
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            total += read
-            require(total <= maxBytes) { "Preset export file is too large." }
-            output.write(buffer, 0, read)
-        }
-        return decodeStrictUtf8(output.toByteArray()).removePrefix("\uFEFF")
+        return readBoundedTransferText(input, maxBytes, "Preset export file is too large.")
     }
 
     fun planImport(
@@ -296,3 +287,16 @@ private data class TranslationPresetEncryptedEnvelope(
     val nonce: String,
     val ciphertext: String,
 )
+
+internal fun readBoundedTransferText(input: InputStream, maxBytes: Int, tooLarge: String): String {
+    require(maxBytes > 0) { "maxBytes must be positive." }
+    val output = ByteArrayOutputStream(minOf(maxBytes, 8192))
+    val buffer = ByteArray(8192)
+    while (true) {
+        val n = input.readChunk(buffer)
+        if (n < 0) break
+        require(n <= maxBytes - output.size()) { tooLarge }
+        output.write(buffer, 0, n)
+    }
+    return decodeStrictUtf8(output.toByteArray()).removePrefix("\uFEFF")
+}

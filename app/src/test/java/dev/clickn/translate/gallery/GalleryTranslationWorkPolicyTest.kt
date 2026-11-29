@@ -8,6 +8,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GalleryTranslationWorkPolicyTest {
+    @Test fun redeliveredWorkersIgnoreAllTerminalTaskStates() {
+        val runnable = setOf(GalleryTaskStatus.QUEUED, GalleryTaskStatus.RUNNING, GalleryTaskStatus.WAITING_RETRY)
+        for (status in GalleryTaskStatus.entries) assertEquals(status.name, status in runnable, canProcessGalleryTask(status))
+    }
+
 
     @Test
     fun `selection normalization is table driven`() {

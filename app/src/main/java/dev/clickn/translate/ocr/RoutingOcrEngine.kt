@@ -78,7 +78,7 @@ class RoutingOcrEngine @Inject constructor(
             kind, raw.size, settings.mergeAdjacentBlocks, settings.mergeStrength
         )
         if (!settings.mergeAdjacentBlocks) {
-            logBoxes("raw-no-merge", raw)
+            if (settings.developerOptionsEnabled) logBoxes("raw-no-merge", raw)
             return raw
         }
         if (OcrMergePresentationPolicy.deferGeometricMerge(
@@ -91,12 +91,12 @@ class RoutingOcrEngine @Inject constructor(
                 "defer geometric merge for floating ALL; preserve %d atomic regions for reading order",
                 raw.size,
             )
-            logBoxes("raw-floating-all", raw)
+            if (settings.developerOptionsEnabled) logBoxes("raw-floating-all", raw)
             return raw
         }
         // 详细日志：打 box 坐标，用于诊断"为什么这两段没合"。仅 Timber（logcat），不写 LogRepository
         // 避免污染用户可见日志。tag = OcrMerge，过滤用。
-        logBoxes("before", raw)
+        if (settings.developerOptionsEnabled) logBoxes("before", raw)
         val protectedCount = raw.count { block ->
             !SemanticBoxMergePolicy.isMergeEligible(
                 granularity = block.regionGranularity,
@@ -120,7 +120,7 @@ class RoutingOcrEngine @Inject constructor(
             "strength=%s, %d -> %d blocks (final) semanticProtected=%d",
             settings.mergeStrength, raw.size, merged.size, protectedCount
         )
-        logBoxes("after", merged)
+        if (settings.developerOptionsEnabled) logBoxes("after", merged)
         return merged
     }
 
@@ -161,7 +161,7 @@ class RoutingOcrEngine @Inject constructor(
     }
 
     private fun previewForLog(text: String, limit: Int = 80): String =
-        text.replace("\r", "\\r").replace("\n", "\\n").take(limit)
+        text.take(limit).replace("\r", "\\r").replace("\n", "\\n").take(limit)
 
     override fun close() {
         mlKit.close()
@@ -719,40 +719,35 @@ internal fun groupHorizontalParagraphRects(
     horizontalOverlapRatio: Float,
 ): List<List<Int>> {
     require(rects.size == bubbleGroupIds.size)
-    if (rects.isEmpty()) return emptyList()
-
-    val sortedIndices = rects.indices.sortedWith(
-        compareBy(
-            { rects[it].top },
-            { rects[it].left },
-        )
-    )
-    val used = BooleanArray(rects.size)
-    val groups = mutableListOf<List<Int>>()
-    sortedIndices.forEachIndexed { sortedPosition, firstIndex ->
-        if (used[firstIndex]) return@forEachIndexed
-        val members = mutableListOf(firstIndex)
-        used[firstIndex] = true
-        var tailIndex = firstIndex
-        for (candidatePosition in sortedPosition + 1 until sortedIndices.size) {
-            val candidateIndex = sortedIndices[candidatePosition]
-            if (used[candidateIndex]) continue
-            if (
-                horizontalParagraphRectsAdjacent(
-                    first = rects[tailIndex],
-                    second = rects[candidateIndex],
-                    sameBubbleBoundary =
-                        bubbleGroupIds[tailIndex] == bubbleGroupIds[candidateIndex],
-                    verticalGapRatio = verticalGapRatio,
-                    horizontalOverlapRatio = horizontalOverlapRatio,
-                )
-            ) {
-                members += candidateIndex
-                used[candidateIndex] = true
-                tailIndex = candidateIndex
+    val order = rects.indices.sortedWith(compareBy({ rects[it].top }, { rects[it].left }))
+    val groups = mutableListOf<MutableList<Int>>()
+    val byBubble = mutableMapOf<Int?, MutableList<MutableList<Int>>>()
+    for (index in order) {
+        val current = rects[index]
+        val active = byBubble.getOrPut(bubbleGroupIds[index]) { mutableListOf() }
+        val it = active.iterator()
+        var joined = false
+        while (it.hasNext()) {
+            val chain = it.next()
+            val tail = rects[chain.last()]
+            // Subsequent rectangles start at the same Y or lower. A chain outside this upper
+            // bound cannot accept any of them, even if their line height differs.
+            val gap = current.top.toLong() - tail.bottom
+            if (gap > tail.height.coerceAtLeast(1) * maxOf(0f, verticalGapRatio)) {
+                it.remove()
+                continue
+            }
+            if (horizontalParagraphRectsAdjacent(tail, current, true, verticalGapRatio, horizontalOverlapRatio)) {
+                chain.add(index)
+                joined = true
+                break
             }
         }
-        groups += members
+        if (!joined) {
+            val chain = mutableListOf(index)
+            active.add(chain)
+            groups.add(chain)
+        }
     }
     return groups
 }

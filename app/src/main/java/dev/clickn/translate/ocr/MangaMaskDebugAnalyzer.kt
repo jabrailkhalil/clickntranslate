@@ -1,1251 +1,464 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.max
 import kotlin.math.roundToInt
 
-/**
- * Pure Kotlin analysis used by the manga mask prototype.
- *
- * The output is diagnostic-only. Production overlay rendering must not consume it until the
- * masks have been validated on representative device captures.
- */
 internal object MangaMaskDebugAnalyzer {
-
     data class Point(val x: Float, val y: Float)
 
     data class Polygon(val points: List<Point>) {
-        init {
-            require(points.size >= 3)
-        }
-
+        init { require(points.size >= 3) }
         val bounds: IntRect
-            get() = IntRect(
-                left = floor(points.minOf { it.x }).toInt(),
-                top = floor(points.minOf { it.y }).toInt(),
-                right = ceil(points.maxOf { it.x }).toInt(),
-                bottom = ceil(points.maxOf { it.y }).toInt(),
-            )
+            get() = IntRect(floor(points.minOf { it.x }).toInt(), floor(points.minOf { it.y }).toInt(),
+                ceil(points.maxOf { it.x }).toInt(), ceil(points.maxOf { it.y }).toInt())
     }
 
-    data class BubbleInput(
-        val contentBounds: IntRect,
-        val memberIndices: List<Int>,
-        val searchBounds: IntRect? = null,
-        val retrySearchBounds: IntRect? = null,
-        /**
-         * Detector boxes already provide bounded local work areas. When true, use the supplied
-         * crops instead of deriving the wider OCR-only heuristic crops. [retrySearchBounds] is
-         * attempted only when the first crop leaks at its boundary.
-         */
-        val useExactSearchBounds: Boolean = false,
-    )
+    data class BubbleInput(val contentBounds: IntRect, val memberIndices: List<Int>,
+        val searchBounds: IntRect? = null, val retrySearchBounds: IntRect? = null,
+        val useExactSearchBounds: Boolean = false)
 
-    data class BubbleDiagnostic(
-        val roi: IntRect,
-        val accepted: Boolean,
-        val confidence: Float,
-        val reason: String,
-        val regionPixels: Int,
-        val attempts: Int = 1,
-        val memberCoverage: Float = 0f,
-    )
+    data class BubbleDiagnostic(val roi: IntRect, val accepted: Boolean, val confidence: Float,
+        val reason: String, val regionPixels: Int, val attempts: Int = 1, val memberCoverage: Float = 0f)
 
-    data class Analysis(
-        val textEraseMask: BooleanArray,
-        val bubbleInteriorMask: BooleanArray,
-        val bubbles: List<BubbleDiagnostic>,
-    ) {
-        val acceptedBubbleCount: Int
-            get() = bubbles.count { it.accepted }
+    data class Analysis(val textEraseMask: BooleanArray, val bubbleInteriorMask: BooleanArray,
+        val bubbles: List<BubbleDiagnostic>) {
+        val acceptedBubbleCount get() = bubbles.count(BubbleDiagnostic::accepted)
     }
 
-    internal data class EdgeTestResult(
-        val mask: BooleanArray?,
-        val regionPixels: Int,
-        val reason: String,
-    )
+    internal data class EdgeTestResult(val mask: BooleanArray?, val regionPixels: Int, val reason: String)
 
     internal class BubbleTiming {
-        var backgroundNs: Long = 0L
-        var luminanceNs: Long = 0L
-        var candidateBuildNs: Long = 0L
-        var seedNs: Long = 0L
-        var floodNs: Long = 0L
-        var edgeNs: Long = 0L
-        var fillNs: Long = 0L
-        var coverageAndCopyNs: Long = 0L
+        var backgroundNs = 0L
+        var luminanceNs = 0L
+        var candidateBuildNs = 0L
+        var seedNs = 0L
+        var floodNs = 0L
+        var edgeNs = 0L
+        var fillNs = 0L
+        var coverageAndCopyNs = 0L
     }
+    internal class Workspace { internal val background = BubbleBackgroundStatistics.Scratch() }
 
-    internal class Workspace {
-        internal val background = BubbleBackgroundStatistics.Scratch()
-    }
+    private fun IntRect.clip(width: Int, height: Int) = IntRect(left.coerceIn(0, width), top.coerceIn(0, height),
+        right.coerceIn(0, width), bottom.coerceIn(0, height))
+    private fun IntRect.grow(amount: Int) = IntRect(left - amount, top - amount, right + amount, bottom + amount)
 
-    fun analyze(
-        width: Int,
-        height: Int,
-        argb: IntArray,
-        probabilityTextMask: BooleanArray,
-        polygons: List<Polygon>,
-        bubbles: List<BubbleInput>,
-    ): Analysis {
-        require(width > 0 && height > 0)
-        require(argb.size == width * height)
-        require(probabilityTextMask.size == width * height)
-
-        val bubbleInteriorMask = BooleanArray(width * height)
-        val workspace = Workspace()
-        val diagnostics = bubbles.map { bubble ->
-            estimateBubble(
-                width = width,
-                height = height,
-                argb = argb,
-                polygons = polygons,
-                bubble = bubble,
-                output = bubbleInteriorMask,
-                workspace = workspace,
-            )
+    // Half-open row intersections preserve the pixel-center convention of the detector.
+    internal fun pointInPolygon(x: Float, y: Float, points: List<Point>): Boolean {
+        var odd = false
+        var previous = points.last()
+        for (p in points) {
+            if ((y < previous.y) != (y < p.y)) {
+                val intercept = p.x + (previous.x - p.x) * (y - p.y) / (previous.y - p.y + 1e-6f)
+                if (x < intercept) odd = !odd
+            }
+            previous = p
         }
-        val textEraseMask = buildTextEraseMask(
-            width = width,
-            height = height,
-            argb = argb,
-            probabilityTextMask = probabilityTextMask,
-            polygons = polygons,
-        )
-        return Analysis(
-            textEraseMask = textEraseMask,
-            bubbleInteriorMask = bubbleInteriorMask,
-            bubbles = diagnostics,
-        )
+        return odd
     }
 
-    internal fun analyzeEdgeRegionForTest(
-        width: Int,
-        height: Int,
-        argb: IntArray,
-        polygons: List<Polygon>,
-        backgroundLuminance: Int,
-        lowBackgroundLuminance: Int,
-    ): EdgeTestResult {
-        val attempt = findEdgeBoundedRegion(
-            argb = argb,
-            imageWidth = width,
-            roi = IntRect(0, 0, width, height),
-            members = polygons,
-            background = BackgroundColor(
-                red = backgroundLuminance,
-                green = backgroundLuminance,
-                blue = backgroundLuminance,
-                luminance = backgroundLuminance,
-                lowLuminance = lowBackgroundLuminance,
-            ),
-        )
-        return EdgeTestResult(
-            mask = attempt.region,
-            regionPixels = attempt.regionPixels,
-            reason = attempt.reason,
-        )
-    }
+    private class Footprint(val shape: Polygon, width: Int, height: Int) {
+        val box = shape.bounds.clip(width, height)
+        val inside = BooleanArray(box.width * box.height)
+        init {
+            var i = 0
+            for (y in box.top until box.bottom) for (x in box.left until box.right) {
+                inside[i++] = pointInPolygon(x + .5f, y + .5f, shape.points)
+            }
+        }
+        fun covers(x: Int, y: Int) = x in box.left until box.right && y in box.top until box.bottom &&
+            inside[(y - box.top) * box.width + x - box.left]
 
-    internal fun estimateBubbleInterior(
-        width: Int,
-        height: Int,
-        argb: IntArray,
-        polygons: List<Polygon>,
-        bubble: BubbleInput,
-        output: BooleanArray,
-        timing: BubbleTiming? = null,
-        workspace: Workspace = Workspace(),
-    ): BubbleDiagnostic {
-        require(width > 0 && height > 0)
-        require(argb.size == width * height)
-        require(output.size == width * height)
-        return estimateBubble(
-            width = width,
-            height = height,
-            argb = argb,
-            polygons = polygons,
-            bubble = bubble,
-            output = output,
-            timing = timing,
-            workspace = workspace,
-        )
-    }
-
-    internal fun rasterizePolygons(
-        width: Int,
-        height: Int,
-        polygons: List<Polygon>,
-    ): BooleanArray {
-        val output = BooleanArray(width * height)
-        polygons.forEach { polygon ->
-            val bounds = clamp(polygon.bounds, width, height)
-            for (y in bounds.top until bounds.bottom) {
-                for (x in bounds.left until bounds.right) {
-                    if (pointInPolygon(x + 0.5f, y + 0.5f, polygon.points)) {
-                        output[y * width + x] = true
-                    }
+        inline fun visit(area: IntRect = box, stride: Int = 1, block: (Int,Int,Int) -> Unit) {
+            val left = maxOf(box.left, area.left)
+            val top = maxOf(box.top, area.top)
+            for (y in top until minOf(box.bottom, area.bottom) step stride) {
+                val offset = (y - box.top) * box.width - box.left
+                for (x in left until minOf(box.right, area.right) step stride) {
+                    if (inside[offset + x]) block(x, y, offset + x)
                 }
             }
         }
-        return output
+
+        fun seedOrder(stride: Int): MangaSeedSearchOrder {
+            val cx = shape.points.map { it.x }.average().toFloat()
+            val cy = shape.points.map { it.y }.average().toFloat()
+            val ids = IntArray(inside.size)
+            val distances = FloatArray(inside.size)
+            var used = 0
+            visit { x, y, _ ->
+                val dx = x + .5f - cx
+                val dy = y + .5f - cy
+                ids[used] = y * stride + x
+                distances[used++] = dx * dx + dy * dy
+            }
+            return MangaSeedSearchOrder.prepare(stride, ids, distances, used)
+        }
     }
 
-    private fun buildTextEraseMask(
-        width: Int,
-        height: Int,
-        argb: IntArray,
-        probabilityTextMask: BooleanArray,
-        polygons: List<Polygon>,
-    ): BooleanArray {
-        val core = BooleanArray(width * height)
-        val polygonMask = BooleanArray(core.size)
-        polygons.forEach { polygon ->
-            val bounds = clamp(polygon.bounds, width, height)
-            if (bounds.width <= 0 || bounds.height <= 0) return@forEach
-            val samples = mutableListOf<Int>()
-            val localSize = bounds.width * bounds.height
-            val localArgb = IntArray(localSize)
-            val localSupport = BooleanArray(localSize)
-            val localStrong = BooleanArray(localSize)
-            // The same point-in-polygon result serves sampling, support and the final clipping
-            // mask. Preserve the original pixel-center rule, including tilted/overlapping boxes.
-            for (y in bounds.top until bounds.bottom) {
-                for (x in bounds.left until bounds.right) {
-                    val index = y * width + x
-                    val localIndex = (y - bounds.top) * bounds.width + (x - bounds.left)
-                    localArgb[localIndex] = argb[index]
-                    val inside = pointInPolygon(x + 0.5f, y + 0.5f, polygon.points)
-                    localSupport[localIndex] = inside
-                    if (inside) polygonMask[index] = true
-                    if (inside && probabilityTextMask[index]) {
-                        samples += luminance(argb[index])
-                    }
-                }
-            }
-            val surroundingColors = surroundingColorSamples(
-                width = width,
-                height = height,
-                argb = argb,
-                probabilityTextMask = probabilityTextMask,
-                polygon = polygon,
-                localSupport = localSupport,
-            )
-            val selection = foregroundSelection(
-                samples = samples,
-                surroundingSamples = surroundingColors.map(::luminance),
-            )
-            for (y in bounds.top until bounds.bottom) {
-                for (x in bounds.left until bounds.right) {
-                    val index = y * width + x
-                    val localIndex = (y - bounds.top) * bounds.width + (x - bounds.left)
-                    localStrong[localIndex] = localSupport[localIndex] &&
-                        probabilityTextMask[index] &&
-                        (selection?.contains(luminance(argb[index])) ?: true)
-                }
-            }
-            val completed = if (selection != null) {
-                TextForegroundMaskCompleter.complete(
-                    width = bounds.width,
-                    height = bounds.height,
-                    argb = localArgb,
-                    strongMask = localStrong,
-                    supportMask = localSupport,
-                    backgroundSamples = surroundingColors.toIntArray(),
-                ).mask
-            } else {
-                localStrong
-            }
-            for (localIndex in completed.indices) {
-                if (!completed[localIndex]) continue
-                val localX = localIndex % bounds.width
-                val localY = localIndex / bounds.width
-                core[(bounds.top + localY) * width + bounds.left + localX] = true
-            }
-        }
-        val dilated = BooleanArray(core.size)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                val index = y * width + x
-                if (!core[index]) continue
-                for (dy in -TEXT_MASK_DILATION_PX..TEXT_MASK_DILATION_PX) {
-                    val ny = y + dy
-                    if (ny !in 0 until height) continue
-                    for (dx in -TEXT_MASK_DILATION_PX..TEXT_MASK_DILATION_PX) {
-                        val nx = x + dx
-                        if (nx !in 0 until width) continue
-                        val next = ny * width + nx
-                        if (polygonMask[next]) dilated[next] = true
-                    }
-                }
-            }
-        }
-        return dilated
+    internal fun rasterizePolygons(width: Int, height: Int, polygons: List<Polygon>): BooleanArray {
+        val union = BooleanArray(width * height)
+        for (polygon in polygons) Footprint(polygon, width, height).visit { x, y, _ -> union[y * width + x] = true }
+        return union
     }
 
-    private data class ForegroundSelection(
-        val threshold: Int,
-        val darkForeground: Boolean,
-    ) {
-        fun contains(value: Int): Boolean =
-            if (darkForeground) value <= threshold else value > threshold
+    private fun gray(argb: Int) =
+        (299 * (argb ushr 16 and 255) + 587 * (argb ushr 8 and 255) + 114 * (argb and 255)) / 1000
+
+    private fun rank(bins: IntArray, rank: Int): Int {
+        var left = rank
+        for (i in bins.indices) {
+            left -= bins[i]
+            if (left < 0) return i
+        }
+        throw IllegalArgumentException("Luminance rank outside sample")
     }
 
-    /**
-     * DBNet predicts a dense text region, not individual glyph pixels. Split the local luminance
-     * histogram and keep the smaller side, which is normally dark ink on a light balloon (or light
-     * ink on a dark balloon). Low-contrast regions keep the DBNet mask as a conservative fallback.
-     */
-    private fun foregroundSelection(
-        samples: List<Int>,
-        surroundingSamples: List<Int>,
-    ): ForegroundSelection? {
-        if (samples.size < MIN_TEXT_LUMINANCE_SAMPLES) return null
-        val histogram = IntArray(256)
-        samples.forEach { histogram[it.coerceIn(0, 255)]++ }
-        val low = histogramValueAt(histogram, (samples.lastIndex * 0.1f).roundToInt())
-        val high = histogramValueAt(histogram, (samples.lastIndex * 0.9f).roundToInt())
-        if (high - low < MIN_TEXT_LUMINANCE_CONTRAST) return null
-        val total = samples.size
-        var totalWeighted = 0L
-        histogram.forEachIndexed { value, count -> totalWeighted += value.toLong() * count }
-        var backgroundWeight = 0
-        var backgroundWeighted = 0L
-        var bestVariance = -1.0
-        var bestThreshold = (low + high) / 2
-        for (threshold in 0 until 255) {
-            val count = histogram[threshold]
-            backgroundWeight += count
-            backgroundWeighted += threshold.toLong() * count
-            if (backgroundWeight == 0) continue
-            val foregroundWeight = total - backgroundWeight
-            if (foregroundWeight == 0) break
-            val backgroundMean = backgroundWeighted.toDouble() / backgroundWeight
-            val foregroundMean = (totalWeighted - backgroundWeighted).toDouble() / foregroundWeight
-            val variance = backgroundWeight.toDouble() * foregroundWeight *
-                (backgroundMean - foregroundMean) * (backgroundMean - foregroundMean)
-            if (variance > bestVariance) {
-                bestVariance = variance
-                bestThreshold = threshold
+    // Otsu separation with polarity determined by the background around the OCR polygon.
+    private fun inkRange(bins: IntArray, neighbors: IntArray): IntRange? {
+        val count = bins.sum()
+        if (count < 16 || rank(bins, ((count - 1) * .9f).roundToInt()) -
+            rank(bins, ((count - 1) * .1f).roundToInt()) < 24) return null
+        val sum = bins.indices.sumOf { it.toLong() * bins[it] }
+        var darkCount = 0
+        var darkSum = 0L
+        var split = 0
+        var peak = -1.0
+        var darkPopulation = 0
+        var meanDark = 0.0
+        var meanBright = 0.0
+        for (level in 0 until 255) {
+            darkSum += level.toLong() * bins[level]
+            darkCount += bins[level]
+            val brightCount = count - darkCount
+            if (brightCount == 0) break
+            if (darkCount == 0) continue
+            val low = darkSum.toDouble() / darkCount
+            val high = (sum - darkSum).toDouble() / brightCount
+            val distance = low - high
+            val score = darkCount.toDouble() * brightCount * distance * distance
+            if (score > peak) {
+                peak = score
+                split = level
+                darkPopulation = darkCount
+                meanDark = low
+                meanBright = high
             }
         }
-        val darkCount = (0..bestThreshold).sumOf { histogram[it] }
-        val lightCount = total - darkCount
-        val surroundingBackground = surroundingSamples
-            .takeIf { it.size >= MIN_SURROUNDING_LUMINANCE_SAMPLES }
-            ?.let { surrounding ->
-                val surroundingHistogram = IntArray(256)
-                surrounding.forEach { surroundingHistogram[it]++ }
-                histogramValueAt(surroundingHistogram, surrounding.size / 2)
-            }
-        val darkForeground = if (
-            surroundingBackground != null &&
-            darkCount > 0 &&
-            lightCount > 0
-        ) {
-            val darkWeighted = (0..bestThreshold).sumOf { it.toLong() * histogram[it] }
-            val darkMean = darkWeighted.toDouble() / darkCount
-            val lightMean = (totalWeighted - darkWeighted).toDouble() / lightCount
-            val darkDistance = abs(darkMean - surroundingBackground)
-            val lightDistance = abs(lightMean - surroundingBackground)
-            when {
-                darkDistance > lightDistance -> true
-                lightDistance > darkDistance -> false
-                else -> darkCount <= lightCount
-            }
-        } else {
-            darkCount <= lightCount
+        var inkIsDark = darkPopulation <= count - darkPopulation
+        if (neighbors.size >= 16) {
+            val surrounding = IntArray(256)
+            for (color in neighbors) surrounding[gray(color)]++
+            val median = rank(surrounding, neighbors.size / 2)
+            val delta = abs(meanDark - median) - abs(meanBright - median)
+            if (delta != 0.0) inkIsDark = delta > 0
         }
-        return ForegroundSelection(
-            threshold = bestThreshold,
-            darkForeground = darkForeground,
-        )
+        return if (inkIsDark) 0..split else (split + 1)..255
     }
 
-    /** Exact zero-based order statistic for byte luminance, without sorting pixel-sized lists. */
-    private fun histogramValueAt(histogram: IntArray, index: Int): Int {
-        var count = 0
-        histogram.forEachIndexed { value, frequency ->
-            count += frequency
-            if (count > index) return value
+    private fun eraseText(width: Int, height: Int, argb: IntArray, probability: BooleanArray,
+        shapes: List<Footprint>): BooleanArray {
+        val core = BooleanArray(argb.size)
+        val union = BooleanArray(argb.size)
+        for (shape in shapes) {
+            val bounds = shape.box
+            if (shape.inside.isEmpty()) continue
+            val bins = IntArray(256)
+            shape.visit { x, y, _ ->
+                val at = y * width + x
+                union[at] = true
+                if (probability[at]) bins[gray(argb[at])]++
+            }
+            val margin = (.25f * minOf(bounds.width, bounds.height)).roundToInt().coerceIn(2, 24)
+            val outer = bounds.grow(margin).clip(width, height)
+            val ring = IntArray(outer.width * outer.height)
+            var used = 0
+            for (y in outer.top until outer.bottom) for (x in outer.left until outer.right) {
+                if (!probability[y * width + x] && !shape.covers(x, y)) ring[used++] = argb[y * width + x]
+            }
+            val neighbors = ring.copyOf(used)
+            val range = inkRange(bins, neighbors)
+            val strong = BooleanArray(shape.inside.size)
+            shape.visit { x, y, local ->
+                val at = y * width + x
+                strong[local] = probability[at] && (range == null || gray(argb[at]) in range)
+            }
+            val confirmed = if (range == null) strong else {
+                val colors = IntArray(strong.size)
+                for (row in 0 until bounds.height) {
+                    val from = (bounds.top + row) * width + bounds.left
+                    argb.copyInto(colors, row * bounds.width, from, from + bounds.width)
+                }
+                TextForegroundMaskCompleter.complete(bounds.width, bounds.height, colors, strong, shape.inside,
+                    backgroundSamples = neighbors).mask
+            }
+            for (i in confirmed.indices) if (confirmed[i]) core[(bounds.top + i / bounds.width) * width + bounds.left + i % bounds.width] = true
         }
-        error("Luminance rank outside histogram: $index")
+        if (shapes.isEmpty()) return core
+        val wide = BinarySquareDilation.dilate(core, width, height, 1)
+        for (i in wide.indices) wide[i] = wide[i] && union[i]
+        return wide
     }
 
-    private fun surroundingColorSamples(
-        width: Int,
-        height: Int,
-        argb: IntArray,
-        probabilityTextMask: BooleanArray,
-        polygon: Polygon,
-        localSupport: BooleanArray,
-    ): List<Int> {
-        val bounds = clamp(polygon.bounds, width, height)
-        val margin = (minOf(bounds.width, bounds.height) * SURROUNDING_SAMPLE_MARGIN_RATIO)
-            .roundToInt()
-            .coerceIn(MIN_SURROUNDING_SAMPLE_MARGIN_PX, MAX_SURROUNDING_SAMPLE_MARGIN_PX)
-        val expanded = clamp(
-            IntRect(
-                left = bounds.left - margin,
-                top = bounds.top - margin,
-                right = bounds.right + margin,
-                bottom = bounds.bottom + margin,
-            ),
-            width,
-            height,
-        )
-        val samples = mutableListOf<Int>()
-        for (y in expanded.top until expanded.bottom) {
-            for (x in expanded.left until expanded.right) {
-                val index = y * width + x
-                if (probabilityTextMask[index]) continue
-                if (x in bounds.left until bounds.right && y in bounds.top until bounds.bottom &&
-                    localSupport[(y - bounds.top) * bounds.width + x - bounds.left]
-                ) continue
-                samples += argb[index]
+    private class Region(val roi: IntRect, imageWidth: Int, argb: IntArray,
+        background: BubbleBackgroundStatistics.Estimate) {
+        val w = roi.width
+        val h = roi.height
+        val light = IntArray(w * h)
+        val distance = IntArray(light.size)
+        private val queue = IntArray(light.size)
+
+        init {
+            var pos = 0
+            for (y in roi.top until roi.bottom) for (x in roi.left until roi.right) {
+                val rgb = argb[y * imageWidth + x]
+                val r = (rgb ushr 16 and 255) - background.red
+                val g = (rgb ushr 8 and 255) - background.green
+                val b = (rgb and 255) - background.blue
+                light[pos] = gray(rgb)
+                distance[pos++] = r * r + g * g + b * b
             }
         }
-        return samples
+
+        private inner class Fill(private val surface: BooleanArray, private val desired: Boolean) {
+            val reached = BooleanArray(surface.size)
+            var count = 0
+            var open = false
+            fun seed(at: Int) {
+                if (surface[at] == desired && !reached[at]) {
+                    reached[at] = true
+                    queue[count++] = at
+                }
+            }
+            fun travel() {
+                var next = 0
+                while (next < count) {
+                    val at = queue[next++]
+                    val x = at % w
+                    val y = at / w
+                    if (x == 0 || y == 0 || x == w - 1 || y == h - 1) open = true
+                    if (x > 0) seed(at - 1)
+                    if (x < w - 1) seed(at + 1)
+                    if (y > 0) seed(at - w)
+                    if (y < h - 1) seed(at + w)
+                }
+            }
+        }
+
+        fun component(mask: BooleanArray, seeds: List<Int>, minPixels: Int, edge: Boolean): EdgeTestResult {
+            val prefix = if (edge) "edge_" else ""
+            val fill = Fill(mask, true)
+            if (seeds.isEmpty()) return EdgeTestResult(null, 0, if (edge) "edge_no_seed" else "no_background_seed")
+            for (seed in seeds) fill.seed(seed)
+            fill.travel()
+            val reason = when {
+                fill.count < minPixels -> prefix + "region_too_small"
+                fill.open -> if (edge) "edge_region_leaked" else "region_leaked_to_roi"
+                fill.count >= (.82f * mask.size).roundToInt() -> prefix + "region_too_large"
+                else -> return EdgeTestResult(fill.reached, fill.count, if (edge) "accepted_edge" else "accepted")
+            }
+            return EdgeTestResult(null, fill.count, reason)
+        }
+
+        fun edges(low: Int, seeds: List<MangaSeedSearchOrder>): EdgeTestResult {
+            val cutoff = (low - 32).coerceIn(24, 64)
+            val boundary = BooleanArray(light.size)
+            for (y in 0 until h) for (x in 0 until w) {
+                val at = y * w + x
+                val dx = light[y * w + minOf(x + 1, w - 1)] - light[y * w + maxOf(x - 1, 0)]
+                val dy = light[minOf(y + 1, h - 1) * w + x] - light[maxOf(y - 1, 0) * w + x]
+                boundary[at] = light[at] <= cutoff || abs(dx) + abs(dy) >= 72
+            }
+            val passable = BinarySquareDilation.dilate(boundary, w, h, 1)
+            for (i in passable.indices) passable[i] = !passable[i]
+            return component(passable, seeds.mapNotNull { it.nearest(passable, roi) }, 24, true)
+        }
+
+        fun solid(shape: BooleanArray): BooleanArray {
+            val exterior = Fill(shape, false)
+            for (x in 0 until w) { exterior.seed(x); exterior.seed((h - 1) * w + x) }
+            for (y in 0 until h) { exterior.seed(y * w); exterior.seed((y + 1) * w - 1) }
+            exterior.travel()
+            for (i in shape.indices) shape[i] = !exterior.reached[i]
+            return shape
+        }
     }
 
-    private fun estimateBubble(
-        width: Int,
-        height: Int,
-        argb: IntArray,
-        polygons: List<Polygon>,
-        bubble: BubbleInput,
-        output: BooleanArray,
-        timing: BubbleTiming? = null,
-        workspace: Workspace = Workspace(),
-    ): BubbleDiagnostic {
-        val members = bubble.memberIndices.mapNotNull(polygons::getOrNull)
-        if (members.isEmpty()) {
-            return rejected(clamp(bubble.contentBounds, width, height), "no_members")
+    private fun regions(input: BubbleInput, content: IntRect, width: Int, height: Int): List<IntRect> {
+        val box = input.searchBounds ?: content
+        if (input.searchBounds != null && input.useExactSearchBounds) {
+            return listOfNotNull(box, input.retrySearchBounds).map { it.clip(width, height) }.distinct()
         }
-
-        val content = clamp(bubble.contentBounds, width, height)
-        if (content.width <= 0 || content.height <= 0) {
-            return rejected(content, "empty_content")
-        }
-        val minimumLongSide = max(
-            MIN_CONTENT_LONG_SIDE_PX,
-            minOf(width, height) / MIN_CONTENT_LONG_SIDE_SCREEN_DIVISOR,
-        )
-        val minimumContentArea = max(
-            MIN_CONTENT_AREA_PX,
-            width.toLong() * height / MIN_CONTENT_AREA_SCREEN_DIVISOR,
-        )
-        if (
-            max(content.width, content.height) < minimumLongSide ||
-            content.width.toLong() * content.height < minimumContentArea
-        ) {
-            return rejected(content, "content_too_small")
-        }
-
-        val candidateRois = if (bubble.useExactSearchBounds && bubble.searchBounds != null) {
-            listOfNotNull(bubble.searchBounds, bubble.retrySearchBounds)
-                .map { bounds -> clamp(bounds, width, height) }
-                .distinct()
-        } else {
-            candidateRois(
-                content = bubble.searchBounds ?: content,
-                width = width,
-                height = height,
-            )
-        }
-        var preparedSeedCandidates: List<MangaSeedSearchOrder>? = null
-        var lastReason = "region_leaked_to_roi"
-        var lastPixels = 0
-        var lastRoi = candidateRois.first()
-        for ((attemptIndex, roi) in candidateRois.withIndex()) {
-            val attempts = attemptIndex + 1
-            lastRoi = roi
-            if (roi.width < MIN_ROI_SIDE_PX || roi.height < MIN_ROI_SIDE_PX) {
-                return rejected(roi, "roi_too_small", attempts = attempts)
-            }
-
-            val backgroundStartedAtNs = System.nanoTime()
-            val background = estimateBackgroundAroundText(
-                argb = argb,
-                width = width,
-                roi = roi,
-                members = members,
-                scratch = workspace.background,
-            )
-            timing?.let { it.backgroundNs += System.nanoTime() - backgroundStartedAtNs }
-            if (background == null) {
-                return rejected(roi, "no_light_background", attempts = attempts)
-            }
-            if (background.luminance < MIN_BACKGROUND_LUMINANCE) {
-                return rejected(roi, "background_too_dark", attempts = attempts)
-            }
-            val seedCandidates = preparedSeedCandidates ?: run {
-                val seedCandidateStartedAtNs = System.nanoTime()
-                members.map { polygon ->
-                    buildSeedCandidates(
-                        polygon = polygon,
-                        imageWidth = width,
-                        imageHeight = height,
-                    )
-                }.also { prepared ->
-                    preparedSeedCandidates = prepared
-                    timing?.let {
-                        it.seedNs += System.nanoTime() - seedCandidateStartedAtNs
-                    }
-                }
-            }
-
-            val luminanceStartedAtNs = System.nanoTime()
-            val roiFeatures = extractRoiFeatures(
-                argb = argb,
-                imageWidth = width,
-                roi = roi,
-                background = background,
-            )
-            timing?.let { it.luminanceNs += System.nanoTime() - luminanceStartedAtNs }
-            val candidate = BooleanArray(roi.width * roi.height)
-            val workQueue = IntArray(candidate.size)
-            var bestRegion: BooleanArray? = null
-            var bestRegionPixels = 0
-            var bestProfileIndex = 0
-            var retryWithExpandedRoi = false
-            var invalidatedByLeak = false
-            for ((profileIndex, profile) in CANDIDATE_PROFILES.withIndex()) {
-                val candidateStartedAtNs = System.nanoTime()
-                val maximumColorDistanceSquared =
-                    profile.maxColorDistance * profile.maxColorDistance
-                val minimumLuminance = minimumCandidateLuminance(background, profile)
-                for (localIndex in candidate.indices) {
-                    candidate[localIndex] =
-                        roiFeatures.colorDistanceSquared[localIndex].toFloat() <=
-                        maximumColorDistanceSquared &&
-                        roiFeatures.luminances[localIndex] >= minimumLuminance
-                }
-                timing?.let { it.candidateBuildNs += System.nanoTime() - candidateStartedAtNs }
-
-                val seedStartedAtNs = System.nanoTime()
-                val seeds = seedCandidates.mapNotNull { it.nearest(candidate, roi) }.distinct()
-                timing?.let { it.seedNs += System.nanoTime() - seedStartedAtNs }
-                if (seeds.isEmpty()) {
-                    lastReason = "no_background_seed"
-                    continue
-                }
-
-                val floodStartedAtNs = System.nanoTime()
-                val flood = floodCandidateRegion(
-                    candidate = candidate,
-                    width = roi.width,
-                    height = roi.height,
-                    seeds = seeds,
-                    queue = workQueue,
-                )
-                timing?.let { it.floodNs += System.nanoTime() - floodStartedAtNs }
-                val region = flood.mask
-                val rawRegionPixels = flood.pixelCount
-                lastPixels = rawRegionPixels
-                if (rawRegionPixels < max(MIN_REGION_PIXELS, content.width * content.height / 5)) {
-                    lastReason = "region_too_small"
-                    continue
-                }
-
-                val leaked = flood.touchesBoundary
-                val tooLarge = rawRegionPixels >=
-                    (roi.width * roi.height * MAX_REGION_ROI_RATIO).roundToInt()
-                if (leaked || tooLarge) {
-                    lastReason = if (leaked) "region_leaked_to_roi" else "region_too_large"
-                    retryWithExpandedRoi = attemptIndex < candidateRois.lastIndex
-                    invalidatedByLeak = true
-                    break
-                }
-                if (rawRegionPixels > bestRegionPixels) {
-                    bestRegion = region
-                    bestRegionPixels = rawRegionPixels
-                    bestProfileIndex = profileIndex
-                }
-            }
-
-            val edgeStartedAtNs = System.nanoTime()
-            val edgeAttempt = findEdgeBoundedRegion(
-                argb = argb,
-                imageWidth = width,
-                roi = roi,
-                members = members,
-                background = background,
-                luminances = roiFeatures.luminances,
-                queue = workQueue,
-                seedCandidates = seedCandidates,
-            )
-            timing?.let { it.edgeNs += System.nanoTime() - edgeStartedAtNs }
-            if (edgeAttempt.regionPixels > lastPixels) {
-                lastPixels = edgeAttempt.regionPixels
-                lastReason = edgeAttempt.reason
-            }
-            val colorRegion = if (invalidatedByLeak) null else bestRegion
-            val useEdgeRegion = edgeAttempt.region != null && (
-                colorRegion == null ||
-                    edgeAttempt.regionPixels >
-                    (bestRegionPixels * EDGE_PREFERRED_SIZE_RATIO).roundToInt()
-                )
-            val selectedRegion = if (useEdgeRegion) edgeAttempt.region else colorRegion
-            if (selectedRegion == null) {
-                if (
-                    attemptIndex < candidateRois.lastIndex &&
-                    (retryWithExpandedRoi || edgeAttempt.canRetryWithExpandedRoi)
-                ) {
-                    continue
-                }
-                return rejected(roi, lastReason, lastPixels, attempts)
-            }
-
-            val fillStartedAtNs = System.nanoTime()
-            val filledRegion = fillEnclosedHoles(
-                region = selectedRegion,
-                width = roi.width,
-                height = roi.height,
-                queue = workQueue,
-            )
-            timing?.let { it.fillNs += System.nanoTime() - fillStartedAtNs }
-            val filled = filledRegion.mask
-            val regionPixels = filledRegion.pixelCount
-            val coverageStartedAtNs = System.nanoTime()
-            val memberCoverage = memberRegionCoverage(
-                region = filled,
-                roi = roi,
-                members = members,
-            )
-            if (memberCoverage < MIN_MEMBER_REGION_COVERAGE) {
-                timing?.let {
-                    it.coverageAndCopyNs += System.nanoTime() - coverageStartedAtNs
-                }
-                return BubbleDiagnostic(
-                    roi = roi,
-                    accepted = false,
-                    confidence = 0f,
-                    reason = "member_coverage_low",
-                    regionPixels = regionPixels,
-                    attempts = attempts,
-                    memberCoverage = memberCoverage,
-                )
-            }
-            val coverage = regionPixels.toFloat() / (roi.width * roi.height).coerceAtLeast(1)
-            val confidence = (
-                1f -
-                    ((coverage - IDEAL_REGION_ROI_RATIO).coerceAtLeast(0f) /
-                        (MAX_REGION_ROI_RATIO - IDEAL_REGION_ROI_RATIO))
-                ).coerceIn(0.1f, 1f)
-
-            for (localY in 0 until roi.height) {
-                val globalY = roi.top + localY
-                val localOffset = localY * roi.width
-                val globalOffset = globalY * width + roi.left
-                for (localX in 0 until roi.width) {
-                    if (filled[localOffset + localX]) {
-                        output[globalOffset + localX] = true
-                    }
-                }
-            }
-            timing?.let { it.coverageAndCopyNs += System.nanoTime() - coverageStartedAtNs }
-            return BubbleDiagnostic(
-                roi = roi,
-                accepted = true,
-                confidence = confidence,
-                reason = if (useEdgeRegion) {
-                    if (attempts > 1) {
-                        "accepted_edge_after_roi_expand"
-                    } else {
-                        "accepted_edge"
-                    }
-                } else {
-                    acceptedReason(attempts, bestProfileIndex)
-                },
-                regionPixels = regionPixels,
-                attempts = attempts,
-                memberCoverage = memberCoverage,
-            )
-        }
-        return rejected(
-            roi = lastRoi,
-            reason = lastReason,
-            regionPixels = lastPixels,
-            attempts = candidateRois.size,
-        )
+        val pad = (.35f * maxOf(box.width, box.height)).roundToInt().coerceIn(32, 160)
+        return listOf(box.grow(pad).clip(width, height), box.grow(2 * pad).clip(width, height)).distinct()
     }
 
-    /**
-     * A narrow vertical OCR box can sit inside a much wider speech balloon. Retry once with a
-     * larger observation window when the color region reaches the first ROI edge. A genuinely
-     * open region keeps leaking after expansion, while a closed balloon becomes bounded.
-     */
-    private fun candidateRois(
-        content: IntRect,
-        width: Int,
-        height: Int,
-    ): List<IntRect> {
-        val maximumContentSpan = max(content.width, content.height)
-        val baseMargin = (maximumContentSpan * ROI_MARGIN_RATIO).roundToInt()
-            .coerceIn(MIN_ROI_MARGIN_PX, MAX_ROI_MARGIN_PX)
-        val expandedMargin = (baseMargin * ROI_RETRY_MARGIN_MULTIPLIER).roundToInt()
-            .coerceAtMost(MAX_RETRY_ROI_MARGIN_PX)
-        return listOf(baseMargin, expandedMargin)
-            .distinct()
-            .map { margin ->
-                IntRect(
-                    left = (content.left - margin).coerceAtLeast(0),
-                    top = (content.top - margin).coerceAtLeast(0),
-                    right = (content.right + margin).coerceAtMost(width),
-                    bottom = (content.bottom + margin).coerceAtMost(height),
-                )
-            }
-            .distinct()
-    }
-
-    private data class BackgroundColor(
-        val red: Int,
-        val green: Int,
-        val blue: Int,
-        val luminance: Int,
-        val lowLuminance: Int,
-    )
-
-    private data class RoiFeatures(
-        val luminances: IntArray,
-        val colorDistanceSquared: IntArray,
-    )
-
-    private data class CandidateProfile(
-        val maxColorDistance: Float,
-        val maxLuminanceDrop: Int,
-        val useSampledLuminanceFloor: Boolean = false,
-    )
-
-    private data class EdgeRegionAttempt(
-        val region: BooleanArray?,
-        val regionPixels: Int,
-        val reason: String,
-        val canRetryWithExpandedRoi: Boolean,
-    )
-
-    private data class FloodRegion(
-        val mask: BooleanArray,
-        val pixelCount: Int,
-        val touchesBoundary: Boolean,
-    )
-
-    private data class FilledRegion(
-        val mask: BooleanArray,
-        val pixelCount: Int,
-    )
-
-    private fun estimateBackgroundAroundText(
-        argb: IntArray,
-        width: Int,
-        roi: IntRect,
-        members: List<Polygon>,
-        scratch: BubbleBackgroundStatistics.Scratch,
-    ): BackgroundColor? {
-        val capacity = members.sumOf { polygon ->
-            val bounds = clamp(polygon.bounds, roi.right, roi.bottom)
-            val sampleWidth = (minOf(bounds.right, roi.right) - max(bounds.left, roi.left))
-                .coerceAtLeast(0)
-            val sampleHeight = (minOf(bounds.bottom, roi.bottom) - max(bounds.top, roi.top))
-                .coerceAtLeast(0)
-            ((sampleWidth + SAMPLE_STRIDE_PX - 1) / SAMPLE_STRIDE_PX) *
-                ((sampleHeight + SAMPLE_STRIDE_PX - 1) / SAMPLE_STRIDE_PX)
+    private fun background(width: Int, argb: IntArray, roi: IntRect, members: List<Footprint>,
+        scratch: BubbleBackgroundStatistics.Scratch): BubbleBackgroundStatistics.Estimate? {
+        val capacity = members.sumOf { m ->
+            val w = (minOf(m.box.right, roi.right) - maxOf(m.box.left, roi.left)).coerceAtLeast(0)
+            val h = (minOf(m.box.bottom, roi.bottom) - maxOf(m.box.top, roi.top)).coerceAtLeast(0)
+            ((w + 2) / 3) * ((h + 2) / 3)
         }
         scratch.ensureSampleCapacity(capacity)
-        var sampleCount = 0
-        members.forEach { polygon ->
-            val bounds = clamp(polygon.bounds, roi.right, roi.bottom)
-            val left = max(bounds.left, roi.left)
-            val top = max(bounds.top, roi.top)
-            val right = minOf(bounds.right, roi.right)
-            val bottom = minOf(bounds.bottom, roi.bottom)
-            var y = top
-            while (y < bottom) {
-                var x = left
-                while (x < right) {
-                    if (pointInPolygon(x + 0.5f, y + 0.5f, polygon.points)) {
-                        scratch.samples[sampleCount++] = argb[y * width + x]
-                    }
-                    x += SAMPLE_STRIDE_PX
+        var used = 0
+        for (m in members) m.visit(roi, 3) { x, y, _ -> scratch.samples[used++] = argb[y * width + x] }
+        return if (used >= 12) scratch.estimate(used, .45f, .30f) else null
+    }
+
+    private inline fun <T> timed(timing: BubbleTiming?, store: (BubbleTiming, Long) -> Unit, action: () -> T): T {
+        if (timing == null) return action()
+        val before = System.nanoTime()
+        return action().also { store(timing, System.nanoTime() - before) }
+    }
+
+    private val retryReasons = setOf("edge_region_leaked", "edge_region_too_large", "region_leaked_to_roi", "region_too_large")
+
+    private fun estimate(width: Int, height: Int, argb: IntArray, bubble: BubbleInput, members: List<Footprint>,
+        output: BooleanArray, workspace: Workspace, timing: BubbleTiming?): BubbleDiagnostic {
+        val content = bubble.contentBounds.clip(width, height)
+        fun rejected(box: IntRect, cause: String, n: Int = 1, size: Int = 0, coverage: Float = 0f) =
+            BubbleDiagnostic(box, false, 0f, cause, size, n, coverage)
+        if (members.isEmpty()) return rejected(content, "no_members")
+        if (minOf(content.width, content.height) <= 0) return rejected(content, "empty_content")
+        if (maxOf(content.width, content.height) < maxOf(24, minOf(width, height) / 40) ||
+            content.width.toLong() * content.height < maxOf(256L, width.toLong() * height / 4000)) {
+            return rejected(content, "content_too_small")
+        }
+        val crops = regions(bubble, content, width, height)
+        var orders: List<MangaSeedSearchOrder>? = null
+        var diagnosis = "region_leaked_to_roi"
+        var observed = 0
+        for ((index, crop) in crops.withIndex()) {
+            val n = index + 1
+            if (crop.width < 12 || crop.height < 12) return rejected(crop, "roi_too_small", n)
+            val bg = timed(timing, { t,d -> t.backgroundNs += d }) { background(width, argb, crop, members, workspace.background) }
+                ?: return rejected(crop, "no_light_background", n)
+            if (bg.luminance < 72) return rejected(crop, "background_too_dark", n)
+            val seeds = orders ?: timed(timing, { t,d -> t.seedNs += d }) {
+                members.map { it.seedOrder(width) }
+            }.also { orders = it }
+            val grid = timed(timing, { t,d -> t.luminanceNs += d }) { Region(crop, width, argb, bg) }
+            var best: EdgeTestResult? = null
+            var strategy = ""
+            var colorLeaked = false
+            for (gradient in listOf(false, true)) {
+                val radius = if (gradient) 225 else 165
+                val floor = maxOf(40, if (gradient) bg.lowLuminance - 24 else bg.luminance - 110)
+                val passable = timed(timing, { t,d -> t.candidateBuildNs += d }) {
+                    BooleanArray(grid.light.size) { i -> grid.light[i] >= floor && grid.distance[i] <= radius * radius }
                 }
-                y += SAMPLE_STRIDE_PX
-            }
-        }
-        if (sampleCount < MIN_BACKGROUND_SAMPLES) return null
-        val estimate = scratch.estimate(
-            count = sampleCount,
-            brightSampleStartRatio = BRIGHT_SAMPLE_START_RATIO,
-            lowSampleRatio = BACKGROUND_LOW_SAMPLE_RATIO,
-        )
-        return BackgroundColor(
-            red = estimate.red,
-            green = estimate.green,
-            blue = estimate.blue,
-            luminance = estimate.luminance,
-            lowLuminance = estimate.lowLuminance,
-        )
-    }
-
-    private fun minimumCandidateLuminance(
-        background: BackgroundColor,
-        profile: CandidateProfile,
-    ): Int = if (profile.useSampledLuminanceFloor) {
-        max(
-            MIN_CANDIDATE_LUMINANCE,
-            background.lowLuminance - SAMPLED_LUMINANCE_FLOOR_TOLERANCE,
-        )
-    } else {
-        max(
-            MIN_CANDIDATE_LUMINANCE,
-            background.luminance - profile.maxLuminanceDrop,
-        )
-    }
-
-    private fun acceptedReason(attempts: Int, profileIndex: Int): String = when {
-        attempts > 1 && profileIndex > 0 -> "accepted_gradient_after_roi_expand"
-        attempts > 1 -> "accepted_after_roi_expand"
-        profileIndex > 0 -> "accepted_gradient"
-        else -> "accepted"
-    }
-
-    /**
-     * Color ranges cannot cover both ends of a strong gray gradient without also admitting
-     * anti-aliased outline pixels. This fallback treats very dark pixels and strong local
-     * luminance gradients as barriers, then floods the area around the OCR members. It is used
-     * only when it produces a larger closed region than color segmentation.
-     */
-    private fun findEdgeBoundedRegion(
-        argb: IntArray,
-        imageWidth: Int,
-        roi: IntRect,
-        members: List<Polygon>,
-        background: BackgroundColor,
-        luminances: IntArray? = null,
-        queue: IntArray? = null,
-        seedCandidates: List<MangaSeedSearchOrder>? = null,
-    ): EdgeRegionAttempt {
-        val localLuminances = luminances ?: extractLuminances(argb, imageWidth, roi)
-        require(localLuminances.size == roi.width * roi.height)
-        val darkBarrierThreshold = (
-            background.lowLuminance - EDGE_DARK_BACKGROUND_GAP
-            ).coerceIn(EDGE_MIN_DARK_THRESHOLD, EDGE_MAX_DARK_THRESHOLD)
-        val barrier = BooleanArray(localLuminances.size)
-        for (y in 0 until roi.height) {
-            for (x in 0 until roi.width) {
-                val index = y * roi.width + x
-                val left = localLuminances[y * roi.width + (x - 1).coerceAtLeast(0)]
-                val right = localLuminances[y * roi.width + (x + 1).coerceAtMost(roi.width - 1)]
-                val top = localLuminances[(y - 1).coerceAtLeast(0) * roi.width + x]
-                val bottom = localLuminances[(y + 1).coerceAtMost(roi.height - 1) * roi.width + x]
-                val gradient = kotlin.math.abs(right - left) + kotlin.math.abs(bottom - top)
-                barrier[index] = localLuminances[index] <= darkBarrierThreshold ||
-                    gradient >= EDGE_GRADIENT_THRESHOLD
-            }
-        }
-        val sealedBarrier = BinarySquareDilation.dilate(
-            input = barrier,
-            width = roi.width,
-            height = roi.height,
-            radius = EDGE_BARRIER_DILATION_PX,
-        )
-        val walkable = BooleanArray(sealedBarrier.size) { index -> !sealedBarrier[index] }
-        val reusableSeeds = seedCandidates ?: members.map { polygon ->
-            buildSeedCandidates(
-                polygon = polygon,
-                imageWidth = imageWidth,
-                imageHeight = argb.size / imageWidth,
-            )
-        }
-        val seeds = reusableSeeds.mapNotNull { it.nearest(walkable, roi) }.distinct()
-        if (seeds.isEmpty()) {
-            return EdgeRegionAttempt(null, 0, "edge_no_seed", false)
-        }
-        val flood = floodCandidateRegion(
-            candidate = walkable,
-            width = roi.width,
-            height = roi.height,
-            seeds = seeds,
-            queue = queue,
-        )
-        val region = flood.mask
-        val regionPixels = flood.pixelCount
-        if (regionPixels < MIN_REGION_PIXELS) {
-            return EdgeRegionAttempt(null, regionPixels, "edge_region_too_small", false)
-        }
-        if (flood.touchesBoundary) {
-            return EdgeRegionAttempt(null, regionPixels, "edge_region_leaked", true)
-        }
-        if (regionPixels >= (roi.width * roi.height * MAX_REGION_ROI_RATIO).roundToInt()) {
-            return EdgeRegionAttempt(null, regionPixels, "edge_region_too_large", true)
-        }
-        return EdgeRegionAttempt(region, regionPixels, "accepted_edge", false)
-    }
-
-    private fun extractLuminances(
-        argb: IntArray,
-        imageWidth: Int,
-        roi: IntRect,
-    ): IntArray {
-        val luminances = IntArray(roi.width * roi.height)
-        for (localY in 0 until roi.height) {
-            val globalOffset = (roi.top + localY) * imageWidth + roi.left
-            val localOffset = localY * roi.width
-            for (localX in 0 until roi.width) {
-                luminances[localOffset + localX] = luminance(argb[globalOffset + localX])
-            }
-        }
-        return luminances
-    }
-
-    private fun extractRoiFeatures(
-        argb: IntArray,
-        imageWidth: Int,
-        roi: IntRect,
-        background: BackgroundColor,
-    ): RoiFeatures {
-        val luminances = IntArray(roi.width * roi.height)
-        val colorDistanceSquared = IntArray(luminances.size)
-        for (localY in 0 until roi.height) {
-            val globalOffset = (roi.top + localY) * imageWidth + roi.left
-            val localOffset = localY * roi.width
-            for (localX in 0 until roi.width) {
-                val localIndex = localOffset + localX
-                val color = argb[globalOffset + localX]
-                val red = color ushr 16 and 0xff
-                val green = color ushr 8 and 0xff
-                val blue = color and 0xff
-                val dr = red - background.red
-                val dg = green - background.green
-                val db = blue - background.blue
-                luminances[localIndex] = luminance(red, green, blue)
-                colorDistanceSquared[localIndex] = dr * dr + dg * dg + db * db
-            }
-        }
-        return RoiFeatures(
-            luminances = luminances,
-            colorDistanceSquared = colorDistanceSquared,
-        )
-    }
-
-    private fun buildSeedCandidates(
-        polygon: Polygon,
-        imageWidth: Int,
-        imageHeight: Int,
-    ): MangaSeedSearchOrder {
-        val bounds = clamp(polygon.bounds, imageWidth, imageHeight)
-        val centerX = polygon.points.map { it.x }.average().toFloat()
-        val centerY = polygon.points.map { it.y }.average().toFloat()
-        val capacity = bounds.width * bounds.height
-        val globalIndices = IntArray(capacity)
-        val distances = FloatArray(capacity)
-        var count = 0
-        for (y in bounds.top until bounds.bottom) {
-            for (x in bounds.left until bounds.right) {
-                if (!pointInPolygon(x + 0.5f, y + 0.5f, polygon.points)) continue
-                val dx = x + 0.5f - centerX
-                val dy = y + 0.5f - centerY
-                globalIndices[count] = y * imageWidth + x
-                distances[count] = dx * dx + dy * dy
-                count++
-            }
-        }
-        return MangaSeedSearchOrder.prepare(
-            imageWidth = imageWidth,
-            globalIndices = globalIndices,
-            distanceSquared = distances,
-            count = count,
-        )
-    }
-
-    private fun memberRegionCoverage(
-        region: BooleanArray,
-        roi: IntRect,
-        members: List<Polygon>,
-    ): Float {
-        var memberPixels = 0
-        var coveredPixels = 0
-        members.forEach { polygon ->
-            val bounds = polygon.bounds
-            val left = max(bounds.left, roi.left)
-            val top = max(bounds.top, roi.top)
-            val right = minOf(bounds.right, roi.right)
-            val bottom = minOf(bounds.bottom, roi.bottom)
-            for (y in top until bottom) {
-                for (x in left until right) {
-                    if (!pointInPolygon(x + 0.5f, y + 0.5f, polygon.points)) continue
-                    memberPixels++
-                    if (region[(y - roi.top) * roi.width + (x - roi.left)]) {
-                        coveredPixels++
+                val starts = timed(timing, { t,d -> t.seedNs += d }) { seeds.mapNotNull { it.nearest(passable, crop) } }
+                val color = timed(timing, { t,d -> t.floodNs += d }) {
+                    grid.component(passable, starts, maxOf(24, content.width * content.height / 5), false)
+                }
+                if (starts.isNotEmpty()) observed = color.regionPixels
+                if (color.mask == null) {
+                    diagnosis = color.reason
+                    if (color.reason in retryReasons) {
+                        colorLeaked = true
+                        best = null
+                        break
                     }
+                } else if (color.regionPixels > (best?.regionPixels ?: 0)) {
+                    best = color
+                    strategy = if (gradient) "_gradient" else ""
+                }
+            }
+            val edge = timed(timing, { t,d -> t.edgeNs += d }) { grid.edges(bg.lowLuminance, seeds) }
+            if (edge.regionPixels > observed) { observed = edge.regionPixels; diagnosis = edge.reason }
+            if (edge.mask != null && (best == null || edge.regionPixels > (best.regionPixels * 1.05f).roundToInt())) {
+                best = edge
+                strategy = "_edge"
+            }
+            val region = best?.mask
+            if (region == null) {
+                if (n < crops.size && (colorLeaked || edge.reason in retryReasons)) continue
+                return rejected(crop, diagnosis, n, observed)
+            }
+            val filled = timed(timing, { t,d -> t.fillNs += d }) { grid.solid(region) }
+            return timed(timing, { t,d -> t.coverageAndCopyNs += d }) {
+                val size = filled.count { it }
+                var total = 0
+                var covered = 0
+                for (member in members) member.visit(crop) { x, y, _ ->
+                    total++
+                    if (filled[(y - crop.top) * crop.width + x - crop.left]) covered++
+                }
+                val coverage = if (total == 0) 0f else covered.toFloat() / total
+                if (coverage < .72f) rejected(crop, "member_coverage_low", n, size, coverage) else {
+                    var i = 0
+                    for (y in crop.top until crop.bottom) for (x in crop.left until crop.right) {
+                        if (filled[i++]) output[y * width + x] = true
+                    }
+                    val excess = (size.toFloat() / filled.size - .35f).coerceAtLeast(0f)
+                    val score = (1f - excess / (.82f - .35f)).coerceIn(.1f,1f)
+                    val status = "accepted" + strategy + if (n > 1) "_after_roi_expand" else ""
+                    BubbleDiagnostic(crop, true, score, status, size, n, coverage)
                 }
             }
         }
-        return if (memberPixels == 0) 0f else coveredPixels.toFloat() / memberPixels
+        return rejected(crops.last(), diagnosis, crops.size, observed)
     }
 
-    private fun floodCandidateRegion(
-        candidate: BooleanArray,
-        width: Int,
-        height: Int,
-        seeds: List<Int>,
-        queue: IntArray? = null,
-    ): FloodRegion {
-        val region = BooleanArray(candidate.size)
-        val workQueue = queue ?: IntArray(candidate.size)
-        require(workQueue.size >= candidate.size)
-        var head = 0
-        var tail = 0
-        var reachedBoundary = false
-        seeds.forEach { seed ->
-            if (seed in candidate.indices && candidate[seed] && !region[seed]) {
-                region[seed] = true
-                workQueue[tail++] = seed
-            }
-        }
-        while (head < tail) {
-            val index = workQueue[head++]
-            val x = index % width
-            val y = index / width
-            if (x == 0 || x + 1 == width || y == 0 || y + 1 == height) {
-                reachedBoundary = true
-            }
-            if (x > 0) tail = enqueue(index - 1, candidate, region, workQueue, tail)
-            if (x + 1 < width) tail = enqueue(index + 1, candidate, region, workQueue, tail)
-            if (y > 0) tail = enqueue(index - width, candidate, region, workQueue, tail)
-            if (y + 1 < height) tail = enqueue(index + width, candidate, region, workQueue, tail)
-        }
-        return FloodRegion(
-            mask = region,
-            pixelCount = tail,
-            touchesBoundary = reachedBoundary,
-        )
+    internal fun analyzeEdgeRegionForTest(width: Int, height: Int, argb: IntArray, polygons: List<Polygon>,
+        backgroundLuminance: Int, lowBackgroundLuminance: Int): EdgeTestResult {
+        val light = backgroundLuminance
+        val bg = BubbleBackgroundStatistics.Estimate(light, light, light, light, lowBackgroundLuminance)
+        val grid = Region(IntRect(0, 0, width, height), width, argb, bg)
+        return grid.edges(bg.lowLuminance, polygons.map { Footprint(it, width, height).seedOrder(width) })
     }
 
-    private fun enqueue(
-        index: Int,
-        candidate: BooleanArray,
-        visited: BooleanArray,
-        queue: IntArray,
-        tail: Int,
-    ): Int {
-        if (!candidate[index] || visited[index]) return tail
-        visited[index] = true
-        queue[tail] = index
-        return tail + 1
+    internal fun estimateBubbleInterior(width: Int, height: Int, argb: IntArray, polygons: List<Polygon>,
+        bubble: BubbleInput, output: BooleanArray, timing: BubbleTiming? = null,
+        workspace: Workspace = Workspace()): BubbleDiagnostic {
+        require(width > 0 && height > 0 && width.toLong() * height == argb.size.toLong() && argb.size == output.size)
+        return estimate(width, height, argb, bubble,
+            bubble.memberIndices.mapNotNull { polygons.getOrNull(it) }.map { Footprint(it, width, height) },
+            output, workspace, timing)
     }
 
-    private fun fillEnclosedHoles(
-        region: BooleanArray,
-        width: Int,
-        height: Int,
-        queue: IntArray? = null,
-    ): FilledRegion {
-        val exterior = BooleanArray(region.size)
-        val workQueue = queue ?: IntArray(region.size)
-        require(workQueue.size >= region.size)
-        var head = 0
-        var tail = 0
-
-        fun seed(index: Int) {
-            if (!region[index] && !exterior[index]) {
-                exterior[index] = true
-                workQueue[tail++] = index
-            }
+    fun analyze(width: Int, height: Int, argb: IntArray, probabilityTextMask: BooleanArray, polygons: List<Polygon>,
+        bubbles: List<BubbleInput>): Analysis {
+        require(width > 0 && height > 0 && width.toLong() * height == argb.size.toLong() && argb.size == probabilityTextMask.size)
+        val shapes = polygons.map { Footprint(it, width, height) }
+        val interior = BooleanArray(argb.size)
+        val scratch = Workspace()
+        val decisions = bubbles.map { bubble ->
+            estimate(width, height, argb, bubble, bubble.memberIndices.mapNotNull(shapes::getOrNull), interior, scratch, null)
         }
-        for (x in 0 until width) {
-            seed(x)
-            seed((height - 1) * width + x)
-        }
-        for (y in 0 until height) {
-            seed(y * width)
-            seed(y * width + width - 1)
-        }
-        while (head < tail) {
-            val index = workQueue[head++]
-            val x = index % width
-            val y = index / width
-            if (x > 0) tail = enqueueComplement(index - 1, region, exterior, workQueue, tail)
-            if (x + 1 < width) {
-                tail = enqueueComplement(index + 1, region, exterior, workQueue, tail)
-            }
-            if (y > 0) tail = enqueueComplement(index - width, region, exterior, workQueue, tail)
-            if (y + 1 < height) {
-                tail = enqueueComplement(index + width, region, exterior, workQueue, tail)
-            }
-        }
-        var pixelCount = 0
-        val filled = BooleanArray(region.size) { index ->
-            (region[index] || !exterior[index]).also { included ->
-                if (included) pixelCount++
-            }
-        }
-        return FilledRegion(filled, pixelCount)
+        return Analysis(eraseText(width, height, argb, probabilityTextMask, shapes), interior, decisions)
     }
-
-    private fun enqueueComplement(
-        index: Int,
-        region: BooleanArray,
-        exterior: BooleanArray,
-        queue: IntArray,
-        tail: Int,
-    ): Int {
-        if (region[index] || exterior[index]) return tail
-        exterior[index] = true
-        queue[tail] = index
-        return tail + 1
-    }
-
-    private fun touchesBoundary(mask: BooleanArray, width: Int, height: Int): Boolean {
-        for (x in 0 until width) {
-            if (mask[x] || mask[(height - 1) * width + x]) return true
-        }
-        for (y in 0 until height) {
-            if (mask[y * width] || mask[y * width + width - 1]) return true
-        }
-        return false
-    }
-
-    private fun rejected(
-        roi: IntRect,
-        reason: String,
-        regionPixels: Int = 0,
-        attempts: Int = 1,
-    ): BubbleDiagnostic = BubbleDiagnostic(
-        roi = roi,
-        accepted = false,
-        confidence = 0f,
-        reason = reason,
-        regionPixels = regionPixels,
-        attempts = attempts,
-    )
-
-    internal fun pointInPolygon(x: Float, y: Float, points: List<Point>): Boolean {
-        var inside = false
-        var previous = points.last()
-        for (current in points) {
-            if (
-                (current.y > y) != (previous.y > y) &&
-                x < (previous.x - current.x) * (y - current.y) /
-                    (previous.y - current.y + 1e-6f) + current.x
-            ) {
-                inside = !inside
-            }
-            previous = current
-        }
-        return inside
-    }
-
-    private fun clamp(rect: IntRect, width: Int, height: Int): IntRect = IntRect(
-        left = rect.left.coerceIn(0, width),
-        top = rect.top.coerceIn(0, height),
-        right = rect.right.coerceIn(0, width),
-        bottom = rect.bottom.coerceIn(0, height),
-    )
-
-    private fun luminance(color: Int): Int = luminance(
-        red = (color ushr 16) and 0xFF,
-        green = (color ushr 8) and 0xFF,
-        blue = color and 0xFF,
-    )
-
-    private fun luminance(red: Int, green: Int, blue: Int): Int =
-        (red * 299 + green * 587 + blue * 114) / 1000
-
-    private const val TEXT_MASK_DILATION_PX = 1
-    private const val ROI_MARGIN_RATIO = 0.35f
-    private const val MIN_ROI_MARGIN_PX = 32
-    private const val MAX_ROI_MARGIN_PX = 160
-    private const val ROI_RETRY_MARGIN_MULTIPLIER = 2f
-    private const val MAX_RETRY_ROI_MARGIN_PX = 320
-    private const val MIN_ROI_SIDE_PX = 12
-    private const val MIN_CONTENT_LONG_SIDE_PX = 24
-    private const val MIN_CONTENT_LONG_SIDE_SCREEN_DIVISOR = 40
-    private const val MIN_CONTENT_AREA_PX = 256L
-    private const val MIN_CONTENT_AREA_SCREEN_DIVISOR = 4_000L
-    private const val MIN_TEXT_LUMINANCE_SAMPLES = 16
-    private const val MIN_TEXT_LUMINANCE_CONTRAST = 24
-    private const val SURROUNDING_SAMPLE_MARGIN_RATIO = 0.25f
-    private const val MIN_SURROUNDING_SAMPLE_MARGIN_PX = 2
-    private const val MAX_SURROUNDING_SAMPLE_MARGIN_PX = 24
-    private const val MIN_SURROUNDING_LUMINANCE_SAMPLES = 16
-    private const val SAMPLE_STRIDE_PX = 3
-    private const val MIN_BACKGROUND_SAMPLES = 12
-    private const val BRIGHT_SAMPLE_START_RATIO = 0.45f
-    private const val BACKGROUND_LOW_SAMPLE_RATIO = 0.30f
-    private const val MIN_BACKGROUND_LUMINANCE = 72
-    private const val MIN_CANDIDATE_LUMINANCE = 40
-    private const val SAMPLED_LUMINANCE_FLOOR_TOLERANCE = 24
-    private val CANDIDATE_PROFILES = listOf(
-        CandidateProfile(
-            maxColorDistance = 165f,
-            maxLuminanceDrop = 110,
-        ),
-        CandidateProfile(
-            maxColorDistance = 225f,
-            maxLuminanceDrop = 0,
-            useSampledLuminanceFloor = true,
-        ),
-    )
-    private const val MIN_REGION_PIXELS = 24
-    private const val MIN_MEMBER_REGION_COVERAGE = 0.72f
-    private const val EDGE_DARK_BACKGROUND_GAP = 32
-    private const val EDGE_MIN_DARK_THRESHOLD = 24
-    private const val EDGE_MAX_DARK_THRESHOLD = 64
-    private const val EDGE_GRADIENT_THRESHOLD = 72
-    private const val EDGE_BARRIER_DILATION_PX = 1
-    private const val EDGE_PREFERRED_SIZE_RATIO = 1.05f
-    private const val IDEAL_REGION_ROI_RATIO = 0.35f
-    private const val MAX_REGION_ROI_RATIO = 0.82f
 }
 
-/**
- * Merges the DBNet probability maps from the full image and optional overlapping tiles into
- * source-image coordinates. Allocation only happens while manga mask diagnostics are enabled.
- */
-internal class MangaProbabilityMaskAccumulator(
-    val width: Int,
-    val height: Int,
-) {
-    private val pixels = BooleanArray(width * height)
+internal class MangaProbabilityMaskAccumulator(val width: Int, val height: Int) {
+    private val merged = BooleanArray(width * height)
 
-    fun merge(
-        probabilityMap: Array<FloatArray>,
-        scaleX: Float,
-        scaleY: Float,
-        offsetX: Int,
-        offsetY: Int,
-        threshold: Float,
-        allowedQuads: List<DBPostprocessor.Quad>? = null,
-    ) {
-        val allowed = allowedQuads?.map { quad ->
-            MangaMaskDebugAnalyzer.Polygon(listOf(quad.p0, quad.p1, quad.p2, quad.p3).map {
-                MangaMaskDebugAnalyzer.Point(it.x, it.y)
-            })
+    fun merge(probabilityMap: Array<FloatArray>, scaleX: Float, scaleY: Float, offsetX: Int, offsetY: Int,
+        threshold: Float, allowedQuads: List<DBPostprocessor.Quad>? = null) {
+        val clip = allowedQuads?.map { q -> MangaMaskDebugAnalyzer.Polygon(listOf(q.p0, q.p1, q.p2, q.p3)
+            .map { MangaMaskDebugAnalyzer.Point(it.x, it.y) }) }?.let { shape ->
+            MangaMaskDebugAnalyzer.rasterizePolygons(width, height, shape)
         }
-        probabilityMap.forEachIndexed { mapY, row ->
-            row.forEachIndexed { mapX, probability ->
-                if (probability < threshold) return@forEachIndexed
-                val left = (floor(mapX * scaleX).toInt() + offsetX).coerceIn(0, width)
-                val top = (floor(mapY * scaleY).toInt() + offsetY).coerceIn(0, height)
-                val right = (ceil((mapX + 1) * scaleX).toInt() + offsetX).coerceIn(0, width)
-                val bottom = (ceil((mapY + 1) * scaleY).toInt() + offsetY).coerceIn(0, height)
+        for ((row, values) in probabilityMap.withIndex()) {
+            val top = (offsetY + floor(row * scaleY).toInt()).coerceIn(0, height)
+            val bottom = (offsetY + ceil((row + 1) * scaleY).toInt()).coerceIn(0, height)
+            for (col in values.indices) {
+                if (values[col] < threshold) continue
+                val left = (offsetX + floor(col * scaleX).toInt()).coerceIn(0, width)
+                val right = (offsetX + ceil((col + 1) * scaleX).toInt()).coerceIn(0, width)
                 for (y in top until bottom) {
-                    val rowOffset = y * width
-                    for (x in left until right) {
-                        if (allowed == null || allowed.any { polygon ->
-                            MangaMaskDebugAnalyzer.pointInPolygon(x + 0.5f, y + 0.5f, polygon.points)
-                        }) pixels[rowOffset + x] = true
-                    }
+                    val start = width * y + left
+                    val end = width * y + right
+                    if (clip == null) merged.fill(true, start, end)
+                    else for (i in start until end) if (clip[i]) merged[i] = true
                 }
             }
         }
     }
 
-    fun snapshot(): BooleanArray = pixels.copyOf()
+    fun snapshot() = merged.copyOf()
 }

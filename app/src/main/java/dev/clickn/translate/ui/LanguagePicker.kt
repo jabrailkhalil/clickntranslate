@@ -58,6 +58,14 @@ import dev.clickn.translate.data.prioritizeLanguages
 import java.text.Collator
 import kotlinx.coroutines.launch
 
+/** Equivalent case variants retain the position of the user's first pin. */
+internal fun indexedLanguageCodes(codes: Iterable<String>): Map<String, Int> = buildMap {
+    for (raw in codes) {
+        val code = raw.trim().lowercase()
+        if (code.isNotEmpty()) putIfAbsent(code, size)
+    }
+}
+
 internal enum class LanguagePickerRowTapAction {
     SELECT,
     DISABLED_ACTION,
@@ -187,9 +195,10 @@ internal fun LanguagePickerSheet(
     var query by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    val disabledCodes = remember(disabledLanguageCodes) {
-        disabledLanguageCodes.mapTo(mutableSetOf()) { it.trim().lowercase() }
-    }
+    val disabledCodes = remember(disabledLanguageCodes) { indexedLanguageCodes(disabledLanguageCodes).keys }
+    val allowedCodes = remember(allowedLanguageCodes) { allowedLanguageCodes?.let { indexedLanguageCodes(it).keys } }
+    val installedCodes = remember(badgedLanguageCodes) { indexedLanguageCodes(badgedLanguageCodes).keys }
+    val pinnedCodes = remember(pinned) { indexedLanguageCodes(pinned).keys }
 
     val results = remember(
         context,
@@ -202,7 +211,7 @@ internal fun LanguagePickerSheet(
     ) {
         val matched = Languages.search(context, query).filter { language ->
             (allowAuto || !language.code.equals(Languages.AUTO.code, ignoreCase = true)) &&
-                (allowedLanguageCodes == null || language.code in allowedLanguageCodes)
+                (allowedCodes == null || language.code.lowercase() in allowedCodes)
         }
         if (query.isBlank()) prioritizeLanguages(matched, pinned + priorityCodes) else matched
     }
@@ -256,13 +265,13 @@ internal fun LanguagePickerSheet(
                         )
                         LanguageRow(
                             lang = lang,
-                            isPinned = lang.code in pinned,
+                            isPinned = lang.code.lowercase() in pinnedCodes,
                             isSelected = lang.code.equals(currentCode, ignoreCase = true),
                             enabled = !disabled,
                             clickEnabled = tapAction != LanguagePickerRowTapAction.NONE,
                             statusLabel = if (disabled) {
                                 disabledStatusLabel
-                            } else if (lang.code in badgedLanguageCodes) {
+                            } else if (lang.code.lowercase() in installedCodes) {
                                 badgeLabel
                             } else {
                                 unbadgedStatusLabel
@@ -386,22 +395,21 @@ private fun <T : Enum<T>> EnumLanguagePickerSheet(
     val listState = rememberLazyListState()
 
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-    val results = remember(query, pinnedBcp47, options, locale) {
-        val q = query.trim()
-        val filtered = options.filter {
-            if (q.isEmpty()) return@filter true
-            val name = context.getString(labelResOf(it))
-            val code = bcp47Of(it) ?: it.name
-            name.contains(q, ignoreCase = true) || code.contains(q, ignoreCase = true)
+    val pinnedOrder = remember(pinnedBcp47) { indexedLanguageCodes(pinnedBcp47) }
+    val results = remember(query, pinnedOrder, options, locale, labelResOf, bcp47Of) {
+        val term = query.trim()
+        val names = options.associateWith { context.getString(labelResOf(it)) }
+        val codes = options.associateWith { bcp47Of(it)?.lowercase() }
+        val matching = options.filter {
+            term.isEmpty() || names.getValue(it).contains(term, ignoreCase = true) ||
+                (codes[it] ?: it.name).contains(term, ignoreCase = true)
         }
-        val pinOrder = if (q.isEmpty()) pinnedBcp47.withIndex().associate { it.value to it.index } else emptyMap()
-        val collator = Collator.getInstance(locale)
-        filtered.sortedWith(
-            compareBy<T> { q.isNotEmpty() && !bcp47Of(it).equals(q, ignoreCase = true) }
-                .thenBy { labelResOf(it) != R.string.ocr_lang_auto_detect }
-                .thenBy { pinOrder[bcp47Of(it)] ?: Int.MAX_VALUE }
-                .thenBy(collator) { context.getString(labelResOf(it)) }
-                .thenBy { it.name })
+        val collation = Collator.getInstance(locale)
+        matching.sortedWith(compareBy<T> { term.isNotEmpty() && !codes[it].equals(term, ignoreCase = true) }
+            .thenBy { labelResOf(it) != R.string.ocr_lang_auto_detect }
+            .thenBy { if (term.isEmpty()) pinnedOrder[codes[it]] ?: Int.MAX_VALUE else 0 }
+            .thenBy(collation) { names.getValue(it) }
+            .thenBy { it.name })
     }
 
     LaunchedEffect(query) { listState.scrollToItem(0) }
@@ -450,7 +458,7 @@ private fun <T : Enum<T>> EnumLanguagePickerSheet(
                             item = item,
                             labelResOf = labelResOf,
                             bcp47Of = bcp47Of,
-                            isPinned = bcp47Of(item) in pinnedBcp47,
+                            isPinned = bcp47Of(item)?.lowercase() in pinnedOrder,
                             isSelected = item == current,
                             onClick = {
                                 scope.launch {

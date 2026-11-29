@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
+import androidx.work.await
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
@@ -18,7 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.supervisorScope
@@ -39,7 +40,7 @@ internal suspend fun <T> runModelDownloadsIndependently(
             try {
                 download(item)
                 null
-            } catch (t: Throwable) {
+            } catch (t: Exception) {
                 if (t is CancellationException) throw t
                 IndependentDownloadFailure(item, t)
             }
@@ -64,7 +65,7 @@ class ModelDownloadManager @Inject constructor(
     ) {
         val workId = enqueue(specs, ownerPresetId)
         val terminal = workManager.getWorkInfoByIdFlow(workId)
-            .filterNotNull()
+            .map { checkNotNull(it) { "Model download is no longer in the work queue" } }
             .onEach { info ->
                 val status = info.progress.getString(ModelDownloadWorker.KEY_STATUS)
                     ?: info.outputData.getString(ModelDownloadWorker.KEY_STATUS)
@@ -133,8 +134,18 @@ class ModelDownloadManager @Inject constructor(
                     }
                 }
                 .build()
-            workManager.enqueueUniqueWork(uniqueName, ExistingWorkPolicy.KEEP, request)
-            request.id
+            workManager.enqueueUniqueWork(uniqueName, ExistingWorkPolicy.KEEP, request).await()
+            // KEEP can adopt work scheduled by another caller. Observe the ID in the database
+            // after the transaction, including a model that was already present and finished early.
+            val committed = workManager.getWorkInfosForUniqueWorkFlow(uniqueName).first()
+            persistedModelWorkId(request.id, committed)
         }
     }
 }
+
+
+internal fun persistedModelWorkId(proposed: UUID, committed: List<WorkInfo>): UUID =
+    committed.find { it.id == proposed }?.id
+        ?: committed.firstOrNull { !it.state.isFinished }?.id
+        ?: committed.singleOrNull()?.id
+        ?: error("Model download could not be identified in the work queue")

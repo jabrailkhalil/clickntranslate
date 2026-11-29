@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @HiltViewModel
 class DictionaryLibraryViewModel @Inject constructor(
@@ -31,26 +33,23 @@ class DictionaryLibraryViewModel @Inject constructor(
         initialValue = Settings(),
     )
 
-    private val _packStatuses = MutableStateFlow<List<DictionaryPackStatus>>(emptyList())
-    val packStatuses: StateFlow<List<DictionaryPackStatus>> = _packStatuses
+    private val inventory = MutableStateFlow<List<DictionaryPackStatus>>(emptyList())
+    private val inventoryLock = Mutex()
+    val packStatuses: StateFlow<List<DictionaryPackStatus>> = inventory
 
-    init {
-        refresh()
-    }
+    init { refresh() }
 
     fun refresh() {
-        viewModelScope.launch { _packStatuses.value = installer.statuses() }
+        viewModelScope.launch { inventoryLock.withLock { inventory.value = installer.statuses() } }
     }
 
     suspend fun selectMode(mode: DictionaryLookupMode): Boolean {
-        val current = settingsRepository.get()
-        if (mode == DictionaryLookupMode.ONLINE &&
-            !supportsOnlineDictionaryLookup(current.translatorEngine)
-        ) {
-            return false
+        var accepted = false
+        settingsRepository.update { current ->
+            accepted = mode != DictionaryLookupMode.ONLINE || supportsOnlineDictionaryLookup(current.translatorEngine)
+            if (accepted) current.copy(dictionaryLookupMode = mode) else current
         }
-        settingsRepository.update { it.copy(dictionaryLookupMode = mode) }
-        return true
+        return accepted
     }
 
     fun setTapLookupEnabled(enabled: Boolean) {
@@ -59,21 +58,15 @@ class DictionaryLibraryViewModel @Inject constructor(
         }
     }
 
-    suspend fun importPack(uri: Uri, id: DictionaryPackId): DictionaryPackInstallResult {
-        val result = installer.importPack(
-            uri = uri,
-            expectedId = id,
-        )
-        if (result is DictionaryPackInstallResult.Success) {
-            val installed = result.status
-            _packStatuses.value = _packStatuses.value.filterNot { it.spec.id == installed.spec.id } + installed
-        }
-        return result
+    suspend fun importPack(uri: Uri, id: DictionaryPackId): DictionaryPackInstallResult = inventoryLock.withLock {
+        val result = installer.importPack(uri, id)
+        if (result is DictionaryPackInstallResult.Success) inventory.value = installer.statuses()
+        result
     }
 
-    suspend fun deletePack(id: DictionaryPackId): Boolean {
-        val deleted = installer.delete(id)
-        _packStatuses.value = installer.statuses()
-        return deleted
+    suspend fun deletePack(id: DictionaryPackId): Boolean = inventoryLock.withLock {
+        val removed = installer.delete(id)
+        inventory.value = installer.statuses()
+        removed
     }
 }

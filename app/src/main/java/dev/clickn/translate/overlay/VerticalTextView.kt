@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.overlay
 
 import android.content.Context
@@ -6,374 +5,144 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View
 import dev.clickn.translate.data.OverlayTextStyle
 import kotlin.math.roundToInt
 
-internal data class AdaptiveVerticalTextFitSnapshot(
-    val phase: AdaptiveTextLayoutPhase,
-    val textHash: Int,
-    val textLength: Int,
-    val initialTextSizePx: Float,
-    val finalTextSizePx: Float,
-    val minTextSizePx: Int,
-    val maxTextSizePx: Int,
-    val probes: Int,
-    val requiredWidthPx: Int,
-    val contentWidthPx: Int,
-    val contentHeightPx: Int,
-    val nextSizeFits: Boolean?,
-    val overflow: Boolean,
-)
+internal data class AdaptiveVerticalTextFitSnapshot(val phase: AdaptiveTextLayoutPhase, val textHash: Int,
+    val textLength: Int, val initialTextSizePx: Float, val finalTextSizePx: Float, val minTextSizePx: Int,
+    val maxTextSizePx: Int, val probes: Int, val requiredWidthPx: Int, val contentWidthPx: Int,
+    val contentHeightPx: Int, val nextSizeFits: Boolean?, val overflow: Boolean)
 
-/**
- * 竖排（tategaki）文本 View。**包装 [VerticalTextDrawer]**——`measure` 走 Drawer.measure，
- * `onDraw` 走 Drawer.draw。架构上是 [android.widget.TextView] 的竖排平替，专门给
- * [OverlayManager] 在 VERTICAL_RTL / VERTICAL_LTR 场景使用。
- *
- * 暴露的属性与 TextView 在Click'n'Translate场景下用到的子集对齐：
- *  - [text] - 单段译文文本
- *  - [setTextSizeSp] - 字号（sp，会乘 density 转 px）
- *  - [setTextColor] - 前景色
- *  - [setLeftToRight] - VERTICAL_LTR=true / VERTICAL_RTL=false（默认 RTL，日漫常态）
- *
- * 背景仍通过标准 [View.setBackground] 用 [GradientDrawable]——和 TextView 同款主题代码可复用。
- */
 class VerticalTextView(context: Context) : View(context) {
-
-    private val paint: TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = sp2px(14f)
-    }
-    private var textColor: Int = Color.WHITE
-    private var textStyle: OverlayTextStyle = OverlayTextStyle()
-    internal var minimumReadableTextSizeSp: Float = 12f
-    internal var minimumReadableTextSizeRatio: Float = 0.86f
-    internal var adaptiveTextFitEnabled: Boolean = false
-    internal var adaptiveMaximumTextSizeSp: Float = ADAPTIVE_MAX_TEXT_SIZE_SP.toFloat()
-    internal var adaptiveTextLayoutPhase: AdaptiveTextLayoutPhase = AdaptiveTextLayoutPhase.FINAL
-        set(value) {
-            if (field == value) return
-            field = value
-            requestLayout()
-            invalidate()
-        }
+    private val brush = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private var normalSize = px(14f)
+    private var fill = Color.WHITE
+    private var style = OverlayTextStyle()
+    private var glyphs = VerticalGlyphs("")
+    private var lastReport: AdaptiveVerticalTextFitSnapshot? = null
+    internal var minimumReadableTextSizeSp = 12f
+        set(value) { if (field != value) { field = value; updateMetrics() } }
+    internal var minimumReadableTextSizeRatio = .86f
+        set(value) { if (field != value) { field = value; updateMetrics() } }
+    internal var adaptiveTextFitEnabled = false
+        set(value) { if (field != value) { field = value; updateMetrics() } }
+    internal var adaptiveMaximumTextSizeSp = ADAPTIVE_MAX_TEXT_SIZE_SP.toFloat()
+        set(value) { if (field != value) { field = value; updateMetrics() } }
+    internal var adaptiveTextLayoutPhase = AdaptiveTextLayoutPhase.FINAL
+        set(value) { if (field != value) { field = value; updateMetrics() } }
     internal var onAdaptiveTextFitResolved: ((AdaptiveVerticalTextFitSnapshot) -> Unit)? = null
-    private var lastAdaptiveTextFitSnapshot: AdaptiveVerticalTextFitSnapshot? = null
-
-    /**
-     * 当前文本。setter 会触发 [requestLayout]（重算尺寸）+ [invalidate]（重绘）。
-     */
+        set(value) { field = value; lastReport = null }
     var text: String = ""
         set(value) {
             if (field == value) return
             field = value
-            requestLayout()
-            invalidate()
+            glyphs = VerticalGlyphs(normalizeVerticalOverlayText(value))
+            updateMetrics()
         }
-
-    /** VERTICAL_LTR=true（蒙古文 / 古籍）；默认 false 走 RTL（日漫常态）。 */
-    var leftToRight: Boolean = false
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
-
-    /** 与 TextView.setPadding 行为一致：上下左右 padding 累加到 measured 尺寸里。 */
+    var leftToRight = false
+        set(value) { if (field != value) { field = value; invalidate() } }
     var typeface: Typeface? = null
-        set(value) {
-            if (field == value) return
-            field = value
-            applyTypefaceStyle()
-            requestLayout()
-            invalidate()
-        }
+        set(value) { if (field != value) { field = value; configureFont() } }
 
-    private var padL = 0
-    private var padT = 0
-    private var padR = 0
-    private var padB = 0
-
-    override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
-        padL = left; padT = top; padR = right; padB = bottom
-        super.setPadding(left, top, right, bottom)
-        requestLayout()
-    }
-
+    init { brush.textSize = normalSize; brush.color = fill }
+    private fun px(sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
+    private fun updateMetrics() { requestLayout(); invalidate() }
     fun setTextSizeSp(sp: Float) {
-        paint.textSize = sp2px(sp)
-        requestLayout()
-        invalidate()
+        normalSize = px(sp)
+        brush.textSize = normalSize
+        updateMetrics()
     }
+    fun setTextColor(color: Int) { fill = color; brush.color = color; invalidate() }
+    fun applyTextStyle(style: OverlayTextStyle) { this.style = style.normalized(); configureFont() }
 
-    fun setTextColor(color: Int) {
-        textColor = color
-        paint.color = color
-        invalidate()
+    private fun configureFont() {
+        val weight = (if (style.bold) Typeface.BOLD else 0) or (if (style.italic) Typeface.ITALIC else 0)
+        brush.typeface = Typeface.create(typeface ?: Typeface.DEFAULT, weight)
+        brush.isUnderlineText = style.underline
+        updateMetrics()
     }
-
-    fun applyTextStyle(style: OverlayTextStyle) {
-        textStyle = style.normalized()
-        applyTypefaceStyle()
-        paint.isUnderlineText = textStyle.underline
-        applyShadowStyle()
-        requestLayout()
-        invalidate()
-    }
-
+    private fun dimensions(h: Int) = VerticalTextDrawer.measure(glyphs, brush, h, style.letterSpacingEm, style.lineSpacingMultiplier)
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val wMode = MeasureSpec.getMode(widthMeasureSpec)
-        val wSize = MeasureSpec.getSize(widthMeasureSpec)
-        val hMode = MeasureSpec.getMode(heightMeasureSpec)
-        val hSize = MeasureSpec.getSize(heightMeasureSpec)
+        val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) 0 else
+            (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
+        brush.textSize = normalSize
+        val (wText, hText) = dimensions(h)
+        setMeasuredDimension(resolveSize(wText + paddingLeft + paddingRight, widthMeasureSpec),
+            resolveSize(hText + paddingTop + paddingBottom, heightMeasureSpec))
+    }
 
-        // 计算可用绘制区域上限（去掉 padding）
-        val maxContentH = when (hMode) {
-            MeasureSpec.EXACTLY, MeasureSpec.AT_MOST -> (hSize - padT - padB).coerceAtLeast(0)
-            else -> 0  // UNSPECIFIED：传 0 给 measure 走"无限高"
+    private fun fit(w: Int, h: Int): AdaptiveVerticalTextFitSnapshot {
+        val adaptive = adaptiveTextFitEnabled && shouldFitAdaptiveFinalBounds(adaptiveTextLayoutPhase)
+        val minimum = if (adaptive) maxOf(1, px(minimumReadableTextSizeSp).roundToInt()).toFloat()
+            else if (glyphs.size == 0) normalSize else verticalTextReadableMinSizePx(normalSize, px(minimumReadableTextSizeSp), minimumReadableTextSizeRatio)
+        val maximum = if (adaptive) maxOf(minimum, px(adaptiveMaximumTextSizeSp).roundToInt().toFloat()) else normalSize
+        var next: Boolean? = null
+        var probes = 0
+        var needed = 0
+        when {
+            glyphs.size == 0 -> brush.textSize = maximum
+            adaptive -> {
+                val result = adaptiveLargestFittingTextSizePx(minimum.toInt(), maximum.toInt()) { size ->
+                    brush.textSize = size.toFloat()
+                    dimensions(h).first <= w
+                }
+                brush.textSize = result.sizePx.toFloat()
+                probes = result.probes
+                next = result.nextSizeFits
+                needed = dimensions(h).first
+            }
+            else -> {
+                brush.textSize = normalSize
+                needed = dimensions(h).first
+                while (probes < 8 && needed > w && brush.textSize > minimum) {
+                    val target = maxOf(minimum, brush.textSize * (w.toFloat() / needed).coerceIn(.65f, .97f))
+                    if (target >= brush.textSize) break
+                    brush.textSize = target
+                    needed = dimensions(h).first
+                    probes++
+                }
+            }
         }
-
-        val layoutText = normalizeVerticalOverlayText(text)
-        val (contentW, contentH) = VerticalTextDrawer.measure(
-            layoutText,
-            paint,
-            maxContentH,
-            letterSpacingEm = textStyle.letterSpacingEm,
-            lineSpacingMultiplier = textStyle.lineSpacingMultiplier
-        )
-        val desiredW = contentW + padL + padR
-        val desiredH = contentH + padT + padB
-
-        val finalW = when (wMode) {
-            MeasureSpec.EXACTLY -> wSize
-            MeasureSpec.AT_MOST -> desiredW.coerceAtMost(wSize)
-            else -> desiredW
-        }
-        val finalH = when (hMode) {
-            MeasureSpec.EXACTLY -> hSize
-            MeasureSpec.AT_MOST -> desiredH.coerceAtMost(hSize)
-            else -> desiredH
-        }
-        setMeasuredDimension(finalW.coerceAtLeast(1), finalH.coerceAtLeast(1))
+        return AdaptiveVerticalTextFitSnapshot(adaptiveTextLayoutPhase, text.hashCode(), text.length, normalSize, brush.textSize,
+            minimum.roundToInt(), maximum.roundToInt(), probes, needed, w, h, next, needed > w)
     }
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)  // 让 background drawable 画完
-        val contentW = (width - padL - padR).toFloat()
-        val contentH = (height - padT - padB).toFloat()
-        if (contentW <= 0f || contentH <= 0f) return
-        val originalTextSize = paint.textSize
-        val layoutText = normalizeVerticalOverlayText(text)
-        val fitSnapshot = if (
-            adaptiveTextFitEnabled && shouldFitAdaptiveFinalBounds(adaptiveTextLayoutPhase)
-        ) {
-            fitAdaptiveTextToBounds(layoutText, contentW, contentH, originalTextSize)
-        } else {
-            shrinkTextToFit(layoutText, contentW, contentH, originalTextSize)
-        }
-        if (
-            shouldReportAdaptiveTextLayout(adaptiveTextLayoutPhase) &&
-            fitSnapshot != lastAdaptiveTextFitSnapshot
-        ) {
-            lastAdaptiveTextFitSnapshot = fitSnapshot
-            onAdaptiveTextFitResolved?.invoke(fitSnapshot)
-        }
-        canvas.save()
-        canvas.clipRect(padL, padT, width - padR, height - padB)
-        canvas.translate(padL.toFloat(), padT.toFloat())
-        if (textStyle.strokeEnabled) {
-            paint.clearShadowLayer()
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = textStyle.strokeWidthDp * resources.displayMetrics.density
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.color = textStyle.strokeColor
-            drawVerticalText(canvas, layoutText, contentW, contentH)
-        }
-        paint.style = Paint.Style.FILL
-        paint.color = textColor
-        applyShadowStyle()
-        drawVerticalText(canvas, layoutText, contentW, contentH)
-        canvas.restore()
-        paint.textSize = originalTextSize
-    }
-
-    private fun drawVerticalText(canvas: Canvas, layoutText: String, contentW: Float, contentH: Float) {
-        VerticalTextDrawer.draw(
-            canvas = canvas,
-            text = layoutText,
-            paint = paint,
-            boundsW = contentW,
-            boundsH = contentH,
-            leftToRight = leftToRight,
-            letterSpacingEm = textStyle.letterSpacingEm,
-            lineSpacingMultiplier = textStyle.lineSpacingMultiplier,
-            alignment = textStyle.alignment
-        )
-    }
-
-    private fun applyTypefaceStyle() {
-        val style = when {
-            textStyle.bold && textStyle.italic -> Typeface.BOLD_ITALIC
-            textStyle.bold -> Typeface.BOLD
-            textStyle.italic -> Typeface.ITALIC
-            else -> Typeface.NORMAL
-        }
-        paint.typeface = Typeface.create(typeface ?: Typeface.DEFAULT, style)
-    }
-
-    private fun applyShadowStyle() {
-        if (textStyle.shadowEnabled) {
+        super.onDraw(canvas)
+        val w = width - paddingLeft - paddingRight
+        val h = height - paddingTop - paddingBottom
+        if (w <= 0 || h <= 0) return
+        val saved = canvas.save()
+        try {
+            val report = fit(w, h)
+            if (shouldReportAdaptiveTextLayout(report.phase) && report != lastReport) {
+                lastReport = report
+                onAdaptiveTextFitResolved?.invoke(report)
+            }
+            canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
+            canvas.clipRect(0, 0, w, h)
             val density = resources.displayMetrics.density
-            paint.setShadowLayer(
-                textStyle.shadowRadiusDp * density,
-                textStyle.shadowOffsetXDp * density,
-                textStyle.shadowOffsetYDp * density,
-                textStyle.shadowColor
-            )
-        } else {
-            paint.clearShadowLayer()
+            fun paintText() = VerticalTextDrawer.draw(canvas, glyphs, brush, w.toFloat(), h.toFloat(), leftToRight,
+                style.letterSpacingEm, style.lineSpacingMultiplier, style.alignment)
+            brush.clearShadowLayer()
+            if (style.strokeEnabled) {
+                brush.style = Paint.Style.STROKE
+                brush.color = style.strokeColor
+                brush.strokeJoin = Paint.Join.ROUND
+                brush.strokeWidth = density * style.strokeWidthDp
+                paintText()
+            }
+            brush.style = Paint.Style.FILL
+            brush.color = fill
+            if (style.shadowEnabled) brush.setShadowLayer(style.shadowRadiusDp * density, style.shadowOffsetXDp * density,
+                style.shadowOffsetYDp * density, style.shadowColor)
+            paintText()
+        } finally {
+            brush.textSize = normalSize
+            canvas.restoreToCount(saved)
         }
-    }
-
-    private fun sp2px(sp: Float): Float =
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP, sp,
-            context.resources.displayMetrics
-        )
-
-    private fun shrinkTextToFit(
-        layoutText: String,
-        contentW: Float,
-        contentH: Float,
-        originalTextSize: Float
-    ): AdaptiveVerticalTextFitSnapshot {
-        if (layoutText.isEmpty()) {
-            return AdaptiveVerticalTextFitSnapshot(
-                phase = adaptiveTextLayoutPhase,
-                textHash = text.hashCode(),
-                textLength = text.length,
-                initialTextSizePx = originalTextSize,
-                finalTextSizePx = originalTextSize,
-                minTextSizePx = originalTextSize.roundToInt(),
-                maxTextSizePx = originalTextSize.roundToInt(),
-                probes = 0,
-                requiredWidthPx = 0,
-                contentWidthPx = contentW.toInt(),
-                contentHeightPx = contentH.toInt(),
-                nextSizeFits = null,
-                overflow = false,
-            )
-        }
-        val minTextSize = verticalTextReadableMinSizePx(
-            originalTextSizePx = originalTextSize,
-            minReadableTextSizePx = sp2px(minimumReadableTextSizeSp),
-            minimumOriginalSizeRatio = minimumReadableTextSizeRatio,
-        )
-        var iterations = 0
-        var requiredWidth = VerticalTextDrawer.measure(
-            layoutText,
-            paint,
-            contentH.toInt(),
-            letterSpacingEm = textStyle.letterSpacingEm,
-            lineSpacingMultiplier = textStyle.lineSpacingMultiplier
-        ).first
-        while (iterations < 8 && requiredWidth > contentW && paint.textSize > minTextSize) {
-            val ratio = (contentW / requiredWidth).coerceIn(0.65f, 0.97f)
-            val nextSize = (paint.textSize * ratio).coerceAtLeast(minTextSize)
-            if (nextSize >= paint.textSize) break
-            paint.textSize = nextSize
-            iterations++
-            requiredWidth = VerticalTextDrawer.measure(
-                layoutText,
-                paint,
-                contentH.toInt(),
-                letterSpacingEm = textStyle.letterSpacingEm,
-                lineSpacingMultiplier = textStyle.lineSpacingMultiplier
-            ).first
-        }
-        return AdaptiveVerticalTextFitSnapshot(
-            phase = adaptiveTextLayoutPhase,
-            textHash = text.hashCode(),
-            textLength = text.length,
-            initialTextSizePx = originalTextSize,
-            finalTextSizePx = paint.textSize,
-            minTextSizePx = minTextSize.roundToInt(),
-            maxTextSizePx = originalTextSize.roundToInt(),
-            probes = iterations,
-            requiredWidthPx = requiredWidth,
-            contentWidthPx = contentW.toInt(),
-            contentHeightPx = contentH.toInt(),
-            nextSizeFits = null,
-            overflow = requiredWidth > contentW,
-        )
-    }
-
-    private fun fitAdaptiveTextToBounds(
-        layoutText: String,
-        contentW: Float,
-        contentH: Float,
-        originalTextSize: Float,
-    ): AdaptiveVerticalTextFitSnapshot {
-        val minTextSizePx = sp2px(minimumReadableTextSizeSp).roundToInt().coerceAtLeast(1)
-        val maxTextSizePx = sp2px(adaptiveMaximumTextSizeSp)
-            .roundToInt()
-            .coerceAtLeast(minTextSizePx)
-        if (layoutText.isEmpty()) {
-            paint.textSize = maxTextSizePx.toFloat()
-            return AdaptiveVerticalTextFitSnapshot(
-                phase = adaptiveTextLayoutPhase,
-                textHash = text.hashCode(),
-                textLength = text.length,
-                initialTextSizePx = originalTextSize,
-                finalTextSizePx = paint.textSize,
-                minTextSizePx = minTextSizePx,
-                maxTextSizePx = maxTextSizePx,
-                probes = 0,
-                requiredWidthPx = 0,
-                contentWidthPx = contentW.toInt(),
-                contentHeightPx = contentH.toInt(),
-                nextSizeFits = null,
-                overflow = false,
-            )
-        }
-
-        fun requiredWidthAt(sizePx: Int): Int {
-            paint.textSize = sizePx.toFloat()
-            return VerticalTextDrawer.measure(
-                layoutText,
-                paint,
-                contentH.toInt(),
-                letterSpacingEm = textStyle.letterSpacingEm,
-                lineSpacingMultiplier = textStyle.lineSpacingMultiplier,
-            ).first
-        }
-
-        val search = adaptiveLargestFittingTextSizePx(
-            minSizePx = minTextSizePx,
-            maxSizePx = maxTextSizePx,
-        ) { candidatePx ->
-            requiredWidthAt(candidatePx) <= contentW
-        }
-        paint.textSize = search.sizePx.toFloat()
-        val requiredWidth = requiredWidthAt(search.sizePx)
-        return AdaptiveVerticalTextFitSnapshot(
-            phase = adaptiveTextLayoutPhase,
-            textHash = text.hashCode(),
-            textLength = text.length,
-            initialTextSizePx = originalTextSize,
-            finalTextSizePx = paint.textSize,
-            minTextSizePx = minTextSizePx,
-            maxTextSizePx = maxTextSizePx,
-            probes = search.probes,
-            requiredWidthPx = requiredWidth,
-            contentWidthPx = contentW.toInt(),
-            contentHeightPx = contentH.toInt(),
-            nextSizeFits = search.nextSizeFits,
-            overflow = requiredWidth > contentW,
-        )
     }
 }

@@ -31,17 +31,21 @@ object OcrEngineCatalog {
         OcrEngineOption(OcrEngineKind.PADDLE_AI_STUDIO, R.string.settings_ocr_chip_paddle_ai_studio, OcrEngineGroup.CLOUD),
     )
 
-    fun option(engine: OcrEngineKind): OcrEngineOption = options.first { it.engine == engine }
+    private val byEngine = options.associateBy(OcrEngineOption::engine)
+    private val byGroup = OcrEngineGroup.entries.associateWith { group ->
+        java.util.Collections.unmodifiableList(options.filter { it.group == group })
+    }
+    private val routable by lazy {
+        java.util.Collections.unmodifiableList(buildList {
+            for (option in options) when (option.engine) {
+                OcrEngineKind.ML_KIT_AUTO -> Unit
+                OcrEngineKind.PADDLE_ONNX -> PaddleModelVersion.entries.forEach { add(AutoOcrRoute(option.engine, it)) }
+                else -> add(AutoOcrRoute(option.engine))
+            }
+        })
+    }
 
-    fun optionsIn(group: OcrEngineGroup): List<OcrEngineOption> = options.filter { it.group == group }
-
-    // Automatic routing cannot select itself. Every other outer option stays visible,
-    // including missing models; language compatibility only affects selection/runtime.
-    fun automaticRoutes(): List<AutoOcrRoute> = options
-        .filterNot { it.engine == OcrEngineKind.ML_KIT_AUTO }
-        .flatMap { option ->
-            if (option.engine == OcrEngineKind.PADDLE_ONNX) {
-                PaddleModelVersion.entries.map { AutoOcrRoute(option.engine, it) }
-            } else listOf(AutoOcrRoute(option.engine))
-        }
+    fun option(engine: OcrEngineKind): OcrEngineOption = byEngine.getValue(engine)
+    fun optionsIn(group: OcrEngineGroup): List<OcrEngineOption> = byGroup.getValue(group)
+    fun automaticRoutes(): List<AutoOcrRoute> = routable
 }

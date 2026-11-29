@@ -78,7 +78,7 @@ class GalleryTranslationWorker @AssistedInject constructor(
             ))
         }
         val task = repository.getTask(taskId) ?: return Result.failure()
-        if (task.status == GalleryTaskStatus.CANCELED) return Result.success()
+        if (!canProcessGalleryTask(task.status)) return Result.success()
 
         val settings = try {
             repository.settingsForTask(task)
@@ -349,4 +349,10 @@ internal fun downscaleGalleryOcrBlock(block: TextBlock): TextBlock {
         boundingBox = block.boundingBox.half(),
         sourceBoxes = block.sourceBoxes.map { it.half() },
     )
+}
+
+/** Replayed work may outlive its Room task, including an already completed retry. */
+internal fun canProcessGalleryTask(status: GalleryTaskStatus): Boolean = when (status) {
+    GalleryTaskStatus.QUEUED, GalleryTaskStatus.RUNNING, GalleryTaskStatus.WAITING_RETRY -> true
+    else -> false
 }

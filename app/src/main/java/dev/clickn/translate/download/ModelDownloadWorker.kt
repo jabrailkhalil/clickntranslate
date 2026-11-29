@@ -86,7 +86,7 @@ class ModelDownloadWorker @AssistedInject constructor(
                 "Required model components did not pass the shared installation check"
             }
             val status = applicationContext.getString(R.string.model_download_complete)
-            publish(status, "", 1, 1, force = true, batchIndex = specs.size, batchCount = specs.size, active = false)
+            publish(status, lastFile, lastDownloaded, lastTotal, force = true, batchIndex = specs.size, batchCount = specs.size, active = false)
             Timber.i("Background model download completed id=%s specs=%d", id, specs.size)
             Result.success(terminalData(specs, status))
         } catch (t: CancellationException) {
@@ -218,7 +218,7 @@ class ModelDownloadWorker @AssistedInject constructor(
             total > 0 -> applicationContext.getString(
                 R.string.model_download_progress_batch_format,
                 label,
-                (downloaded * 100 / total).coerceIn(0, 100),
+                downloadPercent(downloaded, total),
                 file,
                 index + 1,
                 count,
@@ -284,7 +284,6 @@ class ModelDownloadWorker @AssistedInject constructor(
 
     private fun createForegroundInfo(status: String, downloaded: Long, total: Long, active: Boolean): ForegroundInfo {
         createNotificationChannel()
-        val cancelIntent = ModelDownloadCancelActivity.pendingIntent(applicationContext, id)
         val notification = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(applicationContext.getString(R.string.model_download_notification_title))
@@ -292,17 +291,19 @@ class ModelDownloadWorker @AssistedInject constructor(
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setOnlyAlertOnce(true)
-            .setOngoing(true)
+            .setOngoing(active)
             .setProgress(
                 if (total > 0) 100 else 0,
-                if (total > 0) (downloaded * 100 / total).toInt().coerceIn(0, 100) else 0,
+                if (total > 0) downloadPercent(downloaded, total) else 0,
                 active && total <= 0,
             )
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                applicationContext.getString(R.string.model_download_cancel),
-                cancelIntent,
-            )
+            .apply {
+                if (active) addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    applicationContext.getString(R.string.model_download_cancel),
+                    ModelDownloadCancelActivity.pendingIntent(applicationContext, id),
+                )
+            }
             .build()
         return ForegroundInfo(
             notificationId(),
@@ -372,4 +373,10 @@ class ModelDownloadWorker @AssistedInject constructor(
         private const val NOTIFICATION_ID_RANGE = 100_000
         private const val PROGRESS_UPDATE_INTERVAL_MS = 750L
     }
+}
+
+internal fun downloadPercent(downloaded: Long, total: Long): Int = when {
+    total <= 0 || downloaded <= 0 -> 0
+    downloaded >= total -> 100
+    else -> (100.0 * downloaded / total).toInt().coerceAtMost(99)
 }

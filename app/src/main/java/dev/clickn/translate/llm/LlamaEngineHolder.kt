@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import timber.log.Timber
 
 /** An atomic install creates a different inode, even if it preserves size and timestamps. */
@@ -74,7 +75,7 @@ class LlamaEngineHolder @Inject constructor(
         try {
             action(ensureLoaded(kind, systemPrompt))
         } finally {
-            touch()
+            if (currentCoroutineContext().isActive) touch() else releaseWhenIdle()
         }
     }
 
@@ -158,13 +159,18 @@ class LlamaEngineHolder @Inject constructor(
     private fun missing(kind: LlmModelKind) =
         LlmModelNotReadyException(context.getString(R.string.err_llm_not_ready, kind.displayName))
 
-    fun touch() {
+    fun touch() = scheduleIdleRelease(IDLE_TIMEOUT_MS)
+
+    /** Stop requests queue behind native work without blocking the service main thread. */
+    fun releaseWhenIdle() = scheduleIdleRelease(0)
+
+    private fun scheduleIdleRelease(delayMillis: Long) {
         synchronized(idleLock) {
             val session = loaded ?: return
             idleJob?.cancel()
             val generation = ++idleGeneration
             idleJob = idleScope.launch {
-                delay(IDLE_TIMEOUT_MS)
+                if (delayMillis > 0) delay(delayMillis)
                 lifecycleGate.withSession {
                     val expires = synchronized(idleLock) {
                         if (generation == idleGeneration && loaded === session) {

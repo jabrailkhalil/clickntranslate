@@ -253,11 +253,14 @@ class CaptureStartViewModel @Inject constructor(
     fun projectionGranted(code: Int, data: Intent) {
         if (!ownsGate || !admission.consumeProjectionResult()) return
         saveAdmission()
-        currentStage.value = CaptureStartStage.FINISHED
-        try {
+        currentStage.value = try {
             coordinator.start(CaptureBackend.MEDIA_PROJECTION, code, data)
+            CaptureStartStage.FINISHED
         } catch (error: Exception) {
             Timber.w(error, "[capture-start] projection startup failed")
+            // Android may reject a foreground service after granting consent. Back in setup
+            // the user can inspect the current prerequisites and retry with a fresh grant.
+            CaptureStartStage.SETUP
         }
     }
 

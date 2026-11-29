@@ -48,55 +48,27 @@ internal class DialogueHistorySession {
     }
 
     @Synchronized
-    fun commit(
-        contextKey: String,
-        sources: List<String>,
-        translationsByIndex: Map<Int, String>,
-    ): Boolean {
-        if (sources.isEmpty() || sources.any(String::isBlank)) return false
-        if (key != contextKey) key = contextKey
-        previousFrame = DialogueContextFrame(
-            sources.mapIndexed { index, source ->
-                val normalizedSource = source.trim()
-                DialogueContextItem(
-                    id = index + 1,
-                    source = source,
-                    translation = translationsByIndex[index]
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() && it != normalizedSource },
-                    reusableOutput = translationsByIndex[index]
-                        ?.trim()
-                        ?.takeIf(String::isNotEmpty),
-                )
-            }
-        )
-        return true
-    }
+    fun commit(contextKey: String, sources: List<String>, translationsByIndex: Map<Int, String>): Boolean =
+        recordFrame(contextKey, sources.size, translationsByIndex, { sources[it] }, { null })
 
     @Synchronized
-    fun commitUnits(
-        contextKey: String,
-        units: List<PageTranslationUnit>,
-        translationsByIndex: Map<Int, String>,
+    fun commitUnits(contextKey: String, units: List<PageTranslationUnit>, translationsByIndex: Map<Int, String>): Boolean =
+        recordFrame(contextKey, units.size, translationsByIndex, { units[it].sourceText.trim() }, { units[it].geometry })
+
+    private inline fun recordFrame(
+        contextKey: String, size: Int, translations: Map<Int, String>,
+        sourceAt: (Int) -> String, geometryAt: (Int) -> DialogueGeometry?,
     ): Boolean {
-        if (units.isEmpty() || units.any { it.sourceText.isBlank() }) return false
-        if (key != contextKey) key = contextKey
-        previousFrame = DialogueContextFrame(
-            units.mapIndexed { index, unit ->
-                val source = unit.sourceText.trim()
-                DialogueContextItem(
-                    id = index + 1,
-                    source = source,
-                    translation = translationsByIndex[index]
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() && it != source },
-                    reusableOutput = translationsByIndex[index]
-                        ?.trim()
-                        ?.takeIf(String::isNotEmpty),
-                    geometry = unit.geometry,
-                )
-            }
-        )
+        if (size == 0) return false
+        val items = ArrayList<DialogueContextItem>(size)
+        for (i in 0 until size) {
+            val source = sourceAt(i)
+            if (source.isBlank()) return false
+            val result = translations[i]?.trim()?.takeIf(String::isNotEmpty)
+            items += DialogueContextItem(i + 1, source, result?.takeUnless { it == source.trim() }, result, geometryAt(i))
+        }
+        key = contextKey
+        previousFrame = DialogueContextFrame(items)
         return true
     }
 
@@ -115,54 +87,34 @@ internal object ContinuousTranslationReusePolicy {
         previous: DialogueContextFrame?,
     ): Map<Int, String> {
         if (mode != TranslationContextMode.CONTINUOUS_CONTEXT || previous == null) return emptyMap()
-        val candidates = current.flatMapIndexed { currentIndex, unit ->
-            val normalizedSource = unit.sourceText.trim()
-            previous.items.mapIndexedNotNull { previousIndex, item ->
-                val translation = (item.reusableOutput ?: item.translation)
-                    ?.trim()
-                    ?.takeIf(String::isNotBlank)
-                    ?: return@mapIndexedNotNull null
-                if (item.source.trim() != normalizedSource) {
-                    return@mapIndexedNotNull null
-                }
-                val oldGeometry = item.geometry ?: return@mapIndexedNotNull null
-                val intersection = unit.geometry.intersectionArea(oldGeometry)
-                val denominator = minOf(unit.geometry.area, oldGeometry.area)
-                if (intersection <= 0L || denominator <= 0L) return@mapIndexedNotNull null
-                ReuseCandidate(
-                    currentIndex = currentIndex,
-                    previousIndex = previousIndex,
-                    translation = translation,
-                    overlap = intersection.toDouble() / denominator.toDouble(),
-                )
+        val bySource = previous.items.withIndex().groupBy { it.value.source.trim() }
+        val choices = current.mapIndexed { i, unit ->
+            bySource[unit.sourceText.trim()].orEmpty().mapNotNull { (j, earlier) ->
+                val text = (earlier.reusableOutput ?: earlier.translation)?.trim().orEmpty()
+                val rect = earlier.geometry ?: return@mapNotNull null
+                val overlap = unit.geometry.intersectionArea(rect)
+                val smaller = minOf(unit.geometry.area, rect.area)
+                if (text.isEmpty() || overlap <= 0 || smaller <= 0) null
+                else ReuseCandidate(i, j, text, overlap.toDouble() / smaller)
             }
-        }.sortedWith(
-            compareByDescending<ReuseCandidate> { it.overlap }
-                .thenBy { it.currentIndex }
-                .thenBy { it.previousIndex }
-        )
-        val stableRegionCount = candidates.map(ReuseCandidate::currentIndex).distinct().size
-        val frameSize = maxOf(current.size, previous.items.size)
-        if (stableRegionCount * 2 <= frameSize) return emptyMap()
-        val reused = linkedMapOf<Int, String>()
-        val usedPrevious = mutableSetOf<Int>()
-        candidates.forEach { candidate ->
-            if (candidate.currentIndex in reused || candidate.previousIndex in usedPrevious) return@forEach
-            val equallyGoodTranslations = candidates.asSequence()
-                .filter {
-                    it.currentIndex == candidate.currentIndex &&
-                        it.previousIndex !in usedPrevious &&
-                        kotlin.math.abs(it.overlap - candidate.overlap) < 0.000_001
-                }
-                .map(ReuseCandidate::translation)
-                .distinct()
-                .take(2)
-                .toList()
-            if (equallyGoodTranslations.size > 1) return@forEach
-            reused[candidate.currentIndex] = candidate.translation
-            usedPrevious += candidate.previousIndex
         }
-        return reused
+        if (choices.count { it.isNotEmpty() } * 2L <= maxOf(current.size, previous.items.size)) return emptyMap()
+        val preference = compareByDescending<ReuseCandidate> { it.overlap }
+            .thenBy { it.currentIndex }.thenBy { it.previousIndex }
+        val claimed = BooleanArray(previous.items.size)
+        val assigned = linkedMapOf<Int, String>()
+        for (choice in choices.flatten().sortedWith(preference)) {
+            if (assigned.containsKey(choice.currentIndex) || claimed[choice.previousIndex]) continue
+            val ambiguous = choices[choice.currentIndex].any {
+                !claimed[it.previousIndex] && it.translation != choice.translation &&
+                    kotlin.math.abs(it.overlap - choice.overlap) < 1e-6
+            }
+            if (!ambiguous) {
+                assigned[choice.currentIndex] = choice.translation
+                claimed[choice.previousIndex] = true
+            }
+        }
+        return assigned
     }
 
     private data class ReuseCandidate(

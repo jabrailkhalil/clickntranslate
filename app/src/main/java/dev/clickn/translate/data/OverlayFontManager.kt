@@ -14,6 +14,10 @@ import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import dev.clickn.translate.util.readChunk
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -75,7 +79,8 @@ class OverlayFontManager @Inject constructor(
                 tmp.outputStream().use { output ->
                     val buffer = ByteArray(8 * 1024)
                     while (true) {
-                        val read = input.read(buffer)
+                        currentCoroutineContext().ensureActive()
+                        val read = input.readChunk(buffer)
                         if (read < 0) break
                         bytes += read
                         if (bytes > OverlayFontPolicy.MAX_FONT_BYTES) {
@@ -88,6 +93,10 @@ class OverlayFontManager @Inject constructor(
             } ?: return@withContext failAndDelete(tmp, OverlayFontImportError.UNREADABLE)
         }.exceptionOrNull()
 
+        if (copyError is CancellationException) {
+            tmp.delete()
+            throw copyError
+        }
         if (copyError != null) {
             Timber.w(copyError, "Failed to import overlay font")
             return@withContext failAndDelete(tmp, OverlayFontImportError.UNREADABLE)
@@ -104,7 +113,7 @@ class OverlayFontManager @Inject constructor(
         val targetName = OverlayFontPolicy.storedFileNameForSha256(digest.digest().toHexString())
         val target = File(dir, targetName)
         val installed = runCatching {
-            tmp.copyTo(target, overwrite = true)
+            publishAtomicFont(tmp, target)
             tmp.delete()
         }.isSuccess
 
@@ -281,7 +290,7 @@ class OverlayFontManager @Inject constructor(
             tmp.outputStream().buffered().use { output ->
                 val buffer = ByteArray(8 * 1024)
                 while (true) {
-                    val count = input.read(buffer)
+                    val count = input.readChunk(buffer)
                     if (count < 0) break
                     byteCount += count
                     require(byteCount <= OverlayFontPolicy.MAX_FONT_BYTES) {

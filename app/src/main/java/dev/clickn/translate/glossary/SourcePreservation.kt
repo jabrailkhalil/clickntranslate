@@ -32,20 +32,19 @@ internal object SourcePreservationMatcher {
         preservationEnabled: Boolean = true,
     ): Set<Int> {
         if (!preservationEnabled || sources.isEmpty()) return emptySet()
-        val candidates = terms.asSequence()
-            .filter(GlossaryTermEntity::enabled)
-            .filter { it.category == GlossaryTermCategory.PRESERVE_SOURCE }
-            .filter { it.scopePackage.isEmpty() || it.scopePackage == packageName }
-            .filter { languageMatches(it.sourceLang, sourceLang) }
-            .toList()
-        if (candidates.isEmpty()) return emptySet()
-
-        return sources.indices.filterTo(linkedSetOf()) { index ->
-            val source = sources[index]
-            candidates.any { term ->
-                normalize(source, term.caseSensitive) ==
-                    normalize(term.sourceTerm, term.caseSensitive)
-            }
+        val sensitive = HashSet<String>()
+        val folded = HashSet<String>()
+        for (term in terms) {
+            if (!term.enabled || term.category != GlossaryTermCategory.PRESERVE_SOURCE) continue
+            if (term.scopePackage.isNotEmpty() && term.scopePackage != packageName) continue
+            if (!languageMatches(term.sourceLang, sourceLang)) continue
+            val word = normalize(term.sourceTerm, term.caseSensitive)
+            if (term.caseSensitive) sensitive += word else folded += word
+        }
+        if (sensitive.isEmpty() && folded.isEmpty()) return emptySet()
+        return sources.indices.filterTo(linkedSetOf()) { i ->
+            val source = normalize(sources[i], true)
+            source in sensitive || (folded.isNotEmpty() && source.lowercase(Locale.ROOT) in folded)
         }
     }
 

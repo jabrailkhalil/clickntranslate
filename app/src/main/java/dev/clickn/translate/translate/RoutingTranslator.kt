@@ -178,69 +178,35 @@ class RoutingTranslator @Inject constructor(
             return translateFullContextBatch(sources, settings, onUpdate)
         }
         val memoryMatches = translationMemory.recallBatch(sources, settings)
-        val mergedResults = MutableList<String?>(sources.size) { null }
-        val pendingIndexes = mutableListOf<Int>()
-        val pendingSources = mutableListOf<String>()
-        sources.forEachIndexed { index, source ->
-            val memory = memoryMatches.getOrNull(index)
-            if (memory == null) {
-                pendingIndexes += index
-                pendingSources += source
-            } else {
-                val recalled = normalizePlain(memory.correctedTranslation, settings)
-                mergedResults[index] = recalled
-                onUpdate(BatchTranslationUpdate(index = index, text = recalled, elapsedMs = 0L))
+        val result = MutableList<String?>(sources.size) { null }
+        val misses = ArrayList<Int>()
+        val numeric = ArrayList<Int>()
+        for ((i, source) in sources.withIndex()) {
+            val correction = memoryMatches.getOrNull(i)
+            if (correction != null) {
+                val text = normalizePlain(correction.correctedTranslation, settings)
+                result[i] = text
+                onUpdate(BatchTranslationUpdate(i, text, 0))
+            } else if (shouldPassthroughNumericTranslation(source)) numeric += i
+            else misses += i
+        }
+        if (numeric.isNotEmpty()) logNumericPassthrough("batch", numeric.size, sources.size)
+        for (i in numeric) {
+            result[i] = sources[i]
+            onUpdate(BatchTranslationUpdate(i, sources[i], 0))
+        }
+        if (misses.isEmpty()) return result
+        val input = misses.map(sources::get)
+        val enriched = translationContextResolver.enrich(input.joinToString("\n"), settings)
+        val emitted = BatchTranslationProgressState(misses.size)
+        val backend = engineFor(enriched).translateBatchIncremental(input, enriched) { update ->
+            if (emitted.accept(update.index)) {
+                onUpdate(update.copy(index = misses[update.index], text = update.text?.let { normalizePlain(it, enriched) }))
             }
         }
-        if (pendingSources.isEmpty()) return mergedResults
-
-        val passthroughPlan = planNumericTranslationPassthrough(pendingSources)
-        if (passthroughPlan.passthroughUpdates.isNotEmpty()) {
-            logNumericPassthrough(
-                stage = "batch",
-                count = passthroughPlan.passthroughUpdates.size,
-                total = sources.size,
-            )
-            passthroughPlan.passthroughUpdates.forEach { update ->
-                val originalIndex = pendingIndexes.getOrNull(update.index) ?: return@forEach
-                mergedResults[originalIndex] = update.text
-                onUpdate(update.copy(index = originalIndex))
-            }
-        }
-        if (passthroughPlan.translatableSources.isEmpty()) {
-            return mergedResults
-        }
-
-        val enriched = translationContextResolver.enrich(
-            passthroughPlan.translatableSources.joinToString("\n"),
-            settings,
-        )
-        val rawResults = engineFor(enriched).translateBatchIncremental(
-            passthroughPlan.translatableSources,
-            enriched,
-        ) { update ->
-            passthroughPlan.originalIndexFor(update.index)?.let { pendingIndex ->
-                pendingIndexes.getOrNull(pendingIndex)?.let { originalIndex ->
-                onUpdate(
-                    update.copy(
-                        index = originalIndex,
-                        text = update.text?.let { normalizePlain(it, enriched) },
-                    )
-                )
-                }
-            }
-        }
-        val normalizedResults = normalizeBatch(
-            texts = rawResults,
-            settings = enriched,
-            stage = "batch"
-        )
-        passthroughPlan.merge(normalizedResults).forEachIndexed { pendingIndex, text ->
-            pendingIndexes.getOrNull(pendingIndex)?.let { originalIndex ->
-                mergedResults[originalIndex] = text
-            }
-        }
-        return mergedResults
+        val normalized = normalizeBatch(backend, enriched, "batch")
+        misses.forEachIndexed { i, index -> result[index] = normalized.getOrNull(i) }
+        return result
     }
 
     private suspend fun translateFullContextBatch(
@@ -250,10 +216,9 @@ class RoutingTranslator @Inject constructor(
     ): List<String?> {
         val memoryMatches = translationMemory.recallBatch(sources, settings)
         val overrides = MutableList<String?>(sources.size) { null }
-        memoryMatches.forEachIndexed { index, memory ->
-            if (memory != null) {
-                overrides[index] = normalizePlain(memory.correctedTranslation, settings)
-            }
+        for (index in sources.indices) {
+            val match = memoryMatches.getOrNull(index) ?: continue
+            overrides[index] = normalizePlain(match.correctedTranslation, settings)
         }
 
         var passthroughCount = 0
@@ -411,6 +376,7 @@ class RoutingTranslator @Inject constructor(
     }
 
     private fun normalizeWordResult(result: WordResult, settings: Settings): WordResult {
+        if (ChineseScriptNormalizer.targetScriptFor(settings.targetLang) == null) return result
         val normalized = result.copy(
             pos = result.pos.map { normalizePlain(it, settings) },
             definitions = result.definitions.map { normalizePlain(it, settings) },

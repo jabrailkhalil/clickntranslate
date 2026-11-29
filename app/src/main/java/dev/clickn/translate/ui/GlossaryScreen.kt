@@ -188,7 +188,13 @@ fun GlossaryScreen(
     LaunchedEffect(Unit) {
         currentApp = viewModel.currentApp()
         defaultLanguages = viewModel.defaultLanguages()
-        selectableApps = runCatching { viewModel.selectableApps() }.getOrDefault(emptyList())
+        selectableApps = try {
+            viewModel.selectableApps()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
         appsLoading = false
     }
     LaunchedEffect(selectedTab) {

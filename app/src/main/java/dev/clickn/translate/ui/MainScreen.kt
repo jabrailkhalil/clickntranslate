@@ -2123,6 +2123,10 @@ internal fun PresetCarousel(
         mutableIntStateOf(pagerState.settledPage)
     }
 
+    val applySettledPage by rememberUpdatedState<(Int) -> Unit> { page ->
+        selectSettledPreset(page, presets, activePresetId, modelIssuesByPreset, onPresetSelected, onPresetBlocked)
+    }
+
     LaunchedEffect(pagerState, presetIds, activePresetId, modelIssuesByPreset) {
         snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
             .distinctUntilChanged()
@@ -2156,17 +2160,7 @@ internal fun PresetCarousel(
                             ),
                         )
                         userScrollObserved = false
-                        presetCarouselItemIndex(settledPage, presets.size)?.let { index ->
-                            val preset = presets[index]
-                            val modelIssues = modelIssuesByPreset?.get(preset.id)
-                            if (preset.id != activePresetId) {
-                                if (presetCarouselCanApply(modelIssues)) {
-                                    onPresetSelected(preset)
-                                } else {
-                                    onPresetBlocked()
-                                }
-                            }
-                        }
+                        applySettledPage(settledPage)
                     } finally {
                         if (pendingAutoApplyPage == settledPage) {
                             pendingAutoApplyPage = null
@@ -2224,7 +2218,7 @@ internal fun PresetCarousel(
             pageSpacing = 12.dp,
             verticalAlignment = Alignment.CenterVertically,
         ) { page ->
-            val preset = presets[requireNotNull(presetCarouselItemIndex(page, presets.size))]
+            val preset = presetCarouselItemIndex(page, presets.size)?.let(presets::get) ?: return@HorizontalPager
             val pageOffset = (
                 (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
             ).coerceIn(-1f, 1f)
@@ -2319,6 +2313,24 @@ internal fun PresetCarousel(
                     .size(width = 200.dp, height = 84.dp),
             )
         }
+    }
+}
+
+internal fun selectSettledPreset(
+    page: Int,
+    presets: List<TranslationPreset>,
+    activePresetId: String,
+    modelIssuesByPreset: Map<String, List<TranslationPresetModelIssue>>?,
+    onPresetSelected: (TranslationPreset) -> Unit,
+    onPresetBlocked: () -> Unit,
+) {
+    val index = presetCarouselItemIndex(page, presets.size) ?: return
+    val preset = presets[index]
+    if (preset.id == activePresetId) return
+    if (presetCarouselCanApply(modelIssuesByPreset?.get(preset.id))) {
+        onPresetSelected(preset)
+    } else {
+        onPresetBlocked()
     }
 }
 
@@ -2480,14 +2492,18 @@ internal fun presetCarouselNearestPage(
     targetIndex: Int,
 ): Int {
     if (itemCount <= 1) return 0
-    val currentIndex = Math.floorMod(currentPage, itemCount)
-    val normalizedTarget = Math.floorMod(targetIndex, itemCount)
-    val forward = Math.floorMod(normalizedTarget - currentIndex, itemCount)
-    val backward = forward - itemCount
-    val delta = if (abs(backward) < abs(forward)) backward else forward
-    return (currentPage.toLong() + delta)
-        .coerceIn(0L, (Int.MAX_VALUE - 1).toLong())
-        .toInt()
+    val lastPage = (Int.MAX_VALUE - 1).toLong()
+    val current = currentPage.toLong().coerceIn(0L, lastPage)
+    val target = Math.floorMod(targetIndex, itemCount)
+    val forward = Math.floorMod(target - (current % itemCount).toInt(), itemCount)
+    val next = current + forward
+    val previous = next - itemCount
+    return when {
+        next > lastPage -> previous
+        previous < 0L -> next
+        current - previous < next - current -> previous
+        else -> next
+    }.toInt()
 }
 
 internal fun presetCarouselOutwardRotation(pageOffset: Float, maxRotation: Float = 18f): Float =

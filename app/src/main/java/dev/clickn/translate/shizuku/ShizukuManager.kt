@@ -2,6 +2,7 @@
 package dev.clickn.translate.shizuku
 
 import android.content.pm.PackageManager
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -189,31 +190,38 @@ class ShizukuManager @Inject constructor() {
             }
             // A canceled request's late reply must not satisfy the next request.
             val request = permissionRequests.getAndIncrement()
-            suspendCancellableCoroutine { continuation ->
-                lateinit var permissionListener: Shizuku.OnRequestPermissionResultListener
-                lateinit var deathListener: Shizuku.OnBinderDeadListener
-                fun cleanup() {
-                    runCatching { Shizuku.removeRequestPermissionResultListener(permissionListener) }
-                    runCatching { Shizuku.removeBinderDeadListener(deathListener) }
-                }
-                fun complete(granted: Boolean) {
-                    cleanup()
-                    if (!granted) _shellPrivilegeOk.value = false
-                    if (continuation.isActive) continuation.resume(granted)
-                }
-                permissionListener = Shizuku.OnRequestPermissionResultListener { code, result ->
-                    if (code == request) complete(result == PackageManager.PERMISSION_GRANTED)
-                }
-                deathListener = Shizuku.OnBinderDeadListener { complete(false) }
-                try {
-                    Shizuku.addRequestPermissionResultListener(permissionListener)
-                    Shizuku.addBinderDeadListener(deathListener)
-                    continuation.invokeOnCancellation { cleanup() }
+            var removeListeners: (() -> Unit)? = null
+            try {
+                suspendCancellableCoroutine { continuation ->
+                    val delivered = AtomicBoolean(false)
+                    fun finish(granted: Boolean) {
+                        if (!delivered.compareAndSet(false, true)) return
+                        if (!granted) _shellPrivilegeOk.value = false
+                        continuation.resume(granted)
+                    }
+                    val permission = Shizuku.OnRequestPermissionResultListener { code, result ->
+                        if (code == request) finish(result == PackageManager.PERMISSION_GRANTED)
+                    }
+                    val death = Shizuku.OnBinderDeadListener { finish(false) }
+                    removeListeners = {
+                        runCatching { Shizuku.removeRequestPermissionResultListener(permission) }
+                        runCatching { Shizuku.removeBinderDeadListener(death) }
+                        Unit
+                    }
+                    Shizuku.addRequestPermissionResultListener(permission)
+                    Shizuku.addBinderDeadListener(death)
                     if (continuation.isActive && isServiceRunning()) Shizuku.requestPermission(request)
-                    else complete(false)
-                } catch (_: Exception) { complete(false) }
+                    else finish(false)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _shellPrivilegeOk.value = false
+                false
+            } finally {
+                // Cleanup on the main dispatcher also covers cancellation or partial listener registration.
+                removeListeners?.invoke()
             }
         }
     }
-
 }

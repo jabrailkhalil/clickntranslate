@@ -385,10 +385,18 @@ object SettingsFieldPolicy {
 
     fun decodePortable(values: JsonObject): SettingsFieldDecodeResult {
         val defaults = json.encodeToJsonElement(Settings()).asObject().toMutableMap()
+        val incoming = migratePortableAliases(values).filterKeys { it in portableFieldNames }
+        // Packages written by a compatible version are decoded in a single pass. An older or
+        // malformed field still gets an isolated validation so unrelated preferences can import.
+        val whole = runCatching { json.decodeFromJsonElement<Settings>(JsonObject(defaults + incoming)) }.getOrNull()
+        if (whole != null) return SettingsFieldDecodeResult(
+            settings = MangaOcrSettingsPolicy.normalize(whole),
+            skippedFields = emptyList(),
+            appliedFields = incoming.keys,
+        )
         val skipped = mutableListOf<String>()
         val applied = linkedSetOf<String>()
-        migratePortableAliases(values).forEach { (name, value) ->
-            if (name !in portableFieldNames) return@forEach
+        incoming.forEach { (name, value) ->
             val candidate = JsonObject(defaults + (name to value))
             if (runCatching { json.decodeFromJsonElement<Settings>(candidate) }.isSuccess) {
                 defaults[name] = value

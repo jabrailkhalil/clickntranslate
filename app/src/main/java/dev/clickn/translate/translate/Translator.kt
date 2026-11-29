@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.translate
 
 import android.graphics.Bitmap
@@ -6,185 +5,77 @@ import dev.clickn.translate.data.Settings
 import dev.clickn.translate.ocr.TextBlock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicIntegerArray
 
-data class BatchTranslationUpdate(
-    val index: Int,
-    val text: String?,
-    val elapsedMs: Long? = null,
-)
+data class BatchTranslationUpdate(val index: Int, val text: String?, val elapsedMs: Long? = null)
 
-/** Whether items submitted through a batch call can observe one another's source text. */
-enum class BatchPromptScope {
-    /** Items may share transport or a native decode loop, but each item owns an isolated prompt. */
-    ISOLATED_ITEMS,
+enum class BatchPromptScope { ISOLATED_ITEMS, SHARED_PAGE }
 
-    /** Every source must remain available because the engine translates them through a shared page prompt. */
-    SHARED_PAGE,
-}
-
+/** Provider callbacks may arrive on different workers. Claim each source row exactly once. */
 internal class BatchTranslationProgressState(size: Int) {
-    private val emitted = BooleanArray(size.coerceAtLeast(0))
-
-    fun accept(index: Int): Boolean {
-        if (index !in emitted.indices || emitted[index]) return false
-        emitted[index] = true
-        return true
-    }
-
-    fun isEmitted(index: Int): Boolean = index in emitted.indices && emitted[index]
-
-    fun pendingIndexes(): List<Int> = emitted.indices.filterNot { emitted[it] }
+    private val delivered = AtomicIntegerArray(size.coerceAtLeast(0))
+    fun accept(index: Int) = index in 0 until delivered.length() && delivered.compareAndSet(index, 0, 1)
+    fun isEmitted(index: Int) = index in 0 until delivered.length() && delivered[index] != 0
+    fun pendingIndexes(): List<Int> = (0 until delivered.length()).filterNot(::isEmitted)
 }
 
 interface Translator {
-    /**
-     * 翻译一段文本（非流式）。失败抛异常。返回 null 表示空输入。
-     */
     suspend fun translate(source: String, settings: Settings): String?
-
-    /**
-     * 流式翻译。每次发射当前已累积的完整译文（便于 UI 一次性 setText 全量更新）。
-     * 失败抛异常；空输入返回空 Flow。
-     */
+    /** Each emission is the current cumulative translation. */
     fun translateStream(source: String, settings: Settings): Flow<String>
 
-    /**
-     * 该引擎是否倾向批处理：true 表示 CaptureService 应优先用 [translateBatch] 把一帧多段
-     * 合并为单次 API 调用（如 DeepL 免费档限频严格，必须批处理）。false 表示该引擎在配额
-     * 上不需要批处理，且对流式体验敏感（如 OpenAI 兼容 LLM 用户依赖逐 token 流式）。
-     */
     val prefersBatch: Boolean get() = false
-
-    /**
-     * 描述批量项目之间的 Prompt 可见性，而不是传输或执行形态。即使多个独立序列共用一次
-     * decode loop，只要彼此不可见，仍属于 [BatchPromptScope.ISOLATED_ITEMS]。
-     */
-    fun batchPromptScope(settings: Settings): BatchPromptScope = BatchPromptScope.ISOLATED_ITEMS
-
-    /**
-     * true means the engine can translate a whole contextual page in one structured request while
-     * preserving a stable source-to-result mapping. CaptureService only enables this capability for
-     * PAGE_CONTEXT / CONTINUOUS_CONTEXT; FAST_PER_SEGMENT keeps the existing streaming behavior.
-     */
     val supportsStructuredContextBatch: Boolean get() = false
-
-    /**
-     * True when this engine applies the user-controlled translation failure retry internally.
-     * Callers must not add another retry after a null result from such an engine.
-     */
+    val isEndToEnd: Boolean get() = false
+    fun batchPromptScope(settings: Settings) = BatchPromptScope.ISOLATED_ITEMS
     fun handlesTranslationFailureRetry(settings: Settings): Boolean = false
 
-    /**
-     * 批量翻译。默认实现是并发调单条 [translate]；引擎若支持原生批 API 应 override 用单
-     * 次 HTTP 处理多段（DeepL 的 v2/translate 支持 form 里多个 `text` 参数即此目的）。
-     *
-     * 返回值列表长度与 [sources] 一致，索引一一对应；某条失败或空输入用 null 占位，不影响
-     * 其它项。
-     */
     suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> = coroutineScope {
-        sources.map { source ->
+        val requests = sources.map {
             async {
                 try {
-                    translate(source, settings)
-                } catch (cancel: CancellationException) {
-                    this@coroutineScope.cancel(cancel)
-                    throw cancel
-                } catch (_: Exception) {
-                    null
-                }
+                    translate(it, settings)
+                } catch (stopped: CancellationException) {
+                    this@coroutineScope.cancel(stopped)
+                    throw stopped
+                } catch (_: Exception) { null }
             }
-        }.awaitAll()
-    }
-
-    /**
-     * Batch translation with completed-item notifications. The callback is deliberately
-     * non-suspending: native inference may invoke it while holding the engine mutex, so callers
-     * must enqueue UI work and return immediately. Engines without incremental batching retain
-     * the old behavior and emit all items after [translateBatch] completes.
-     */
-    suspend fun translateBatchIncremental(
-        sources: List<String>,
-        settings: Settings,
-        onUpdate: (BatchTranslationUpdate) -> Unit,
-    ): List<String?> {
-        val request = currentCoroutineContext()
-        request.ensureActive()
-        val started = System.nanoTime()
-        val translated = translateBatch(sources, settings)
-        val result = if (translated.size == sources.size) translated else List(sources.size) { translated.getOrNull(it) }
-        val elapsed = (System.nanoTime() - started) / 1_000_000
-        for ((index, text) in result.withIndex()) {
-            request.ensureActive()
-            onUpdate(BatchTranslationUpdate(index, text, elapsed))
         }
-        request.ensureActive()
-        return result
+        requests.awaitAll()
     }
 
-    /**
-     * 连通性测试。用于设置页"测试连接"按钮：验证 key/baseUrl/model 配置可用，并尽可能
-     * 顺带返回有用信息（DeepL：剩余字符额度；OpenAI 兼容：拉到的 model 列表）。
-     *
-     * 实现约定：不抛异常——任何失败都包装成 [TestResult](success=false, message=...)。
-     */
-    suspend fun testConnection(settings: Settings): TestResult =
-        TestResult(false, "testConnection not implemented")
+    /** An implementation may send live row updates. The default publishes aligned terminal results. */
+    suspend fun translateBatchIncremental(
+        sources: List<String>, settings: Settings, onUpdate: (BatchTranslationUpdate) -> Unit,
+    ): List<String?> {
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        val start = System.nanoTime()
+        val rows = translateBatch(sources, settings)
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        val aligned = if (rows.size == sources.size) rows else List(sources.size, rows::getOrNull)
+        for (i in aligned.indices) {
+            caller.ensureActive()
+            onUpdate(BatchTranslationUpdate(i, aligned[i], elapsedMs))
+        }
+        caller.ensureActive()
+        return aligned
+    }
 
-    /**
-     * 端到端引擎能力：true 表示该 Translator 既能 OCR 又能翻译，CaptureService 应跳过
-     * [dev.clickn.translate.ocr.OcrEngine] 阶段，直接调 [ocrAndTranslate]。
-     *
-     * 目前只有有道图片翻译（YOUDAO_PICTRANS）走这条路。
-     */
-    val isEndToEnd: Boolean get() = false
-
-    /**
-     * 端到端"OCR + 翻译"。仅 [isEndToEnd] = true 的引擎实现；其它默认抛 [NotImplementedError]
-     * 不会被 CaptureService 调用到（流程会先判 isEndToEnd 走原 OCR + translate 路径）。
-     *
-     * 返回 List<Pair<TextBlock, String>>：每段原文 box + 对应译文，box 坐标系跟现有 OCR
-     * 引擎一致（屏幕像素，未做 upscale 还原由调用方处理）。
-     */
+    suspend fun testConnection(settings: Settings) = TestResult(false, "testConnection not implemented")
     suspend fun ocrAndTranslate(bitmap: Bitmap, settings: Settings): List<Pair<TextBlock, String>> =
         throw NotImplementedError("ocrAndTranslate not supported by this translator")
-
-    /**
-     * 划词翻译专用：把输入当**单词 / 短语**走字典化 prompt，返回 [WordResult]（音标 / 词性 / 释义
-     * / 词形变化 / 同义词 / 难点解释 / 例句）。默认返回 null 表示「本引擎不支持词典化」，
-     * 调用方应回退到 [translate]。
-     *
-     * OpenAI / Anthropic 兼容引擎通过应用内置的版本化词典协议让 LLM 返回 JSON，解析失败也
-     * 返回 null（CaptureService 看到 null 就走纯翻译）。DeepL / 百度 / 腾讯 / Google / 火山 /
-     * 有道都没有词典 API，全部走默认实现。
-     */
     suspend fun translateWord(source: String, settings: Settings): WordResult? = null
-
-    /**
-     * Compact dictionary lookup used by tap-to-preview surfaces. Implementations should only
-     * request a lemma and grouped part-of-speech meanings so the preview can appear quickly.
-     * Full dictionary details remain the responsibility of [translateWord].
-     */
     suspend fun translateWordCompact(source: String, settings: Settings): WordResult? = null
 }
 
-/**
- * 划词翻译返回结构化数据。任何字段缺失用空串 / 空数组占位，UI 卡片按非空分段渲染。
- *
- * - [phonetic]：单词读音 / 音标（源语言）；CJK 用罗马音或汉语拼音
- * - [senses]：首选结构；每个词性与只属于它的释义保持在同一项
- * - [pos] / [definitions]：兼容旧模型响应的扁平字段，不得按数组下标猜测对应关系
- * - [inflections]：源语言中常见的词形变化，如过去式、过去分词、复数或比较级
- * - [synonyms]：源语言同义词或近义词
- * - [difficultyNotes]：生僻词、专业术语、缩写或易混淆用法的难点解释；普通词留空
- * - [examples]：例句对，最多 2 条
- * - [fallbackTranslation]：当 LLM 拒绝词典化（比如选中其实是短句）时给的纯翻译兜底
- */
 data class WordResult(
     val phonetic: String = "",
     val pos: List<String> = emptyList(),
@@ -194,44 +85,26 @@ data class WordResult(
     val difficultyNotes: List<String> = emptyList(),
     val examples: List<ExamplePair> = emptyList(),
     val fallbackTranslation: String? = null,
-    /** Canonical source-language lemma, for example `display` for `displayed`. */
     val lemma: String = "",
-    /** Meanings grouped with the part of speech they belong to. */
     val senses: List<WordSense> = emptyList(),
 ) {
-    /** 任何字典字段都为空 → 等价于纯翻译失败。 */
-    fun isEmpty(): Boolean = phonetic.isBlank() && pos.isEmpty() &&
-        senses.none { sense -> sense.definitions.any(String::isNotBlank) } &&
-        definitions.isEmpty() && inflections.isEmpty() && synonyms.isEmpty() &&
-        difficultyNotes.isEmpty() && examples.isEmpty()
+    fun isEmpty(): Boolean = phonetic.isBlank() && senses.none { it.definitions.any(String::isNotBlank) } &&
+        pos.isEmpty() && definitions.isEmpty() && inflections.isEmpty() &&
+        synonyms.isEmpty() && difficultyNotes.isEmpty() && examples.isEmpty()
 
-    fun effectiveDefinitions(): List<String> = senses
-        .mapNotNull(WordSense::normalizedOrNull)
-        .flatMap(WordSense::definitions)
-        .takeIf(List<String>::isNotEmpty)
-        ?: definitions
+    fun effectiveDefinitions(): List<String> = senses.asSequence().mapNotNull(WordSense::normalizedOrNull)
+        .flatMap { it.definitions.asSequence() }.toList().ifEmpty { definitions }
 
-    fun effectivePartsOfSpeech(): List<String> = senses
-        .mapNotNull(WordSense::normalizedOrNull)
-        .map(WordSense::partOfSpeech)
-        .filter(String::isNotBlank)
-        .distinct()
-        .takeIf(List<String>::isNotEmpty)
-        ?: pos
+    fun effectivePartsOfSpeech(): List<String> = senses.asSequence().mapNotNull(WordSense::normalizedOrNull)
+        .map { it.partOfSpeech }.filter(String::isNotEmpty).distinct().toList().ifEmpty { pos }
 
-    /**
-     * Legacy responses are grouped only when there is exactly one part of speech. Pairing two
-     * unrelated arrays by index would silently attach meanings to the wrong grammatical role.
-     */
-    fun effectiveSenses(): List<WordSense> = senses
-        .mergeByPartOfSpeech()
-        .takeIf(List<WordSense>::isNotEmpty)
-        ?: if (pos.size == 1 && definitions.isNotEmpty()) {
-            listOf(WordSense(partOfSpeech = pos.single(), definitions = definitions))
-                .mergeByPartOfSpeech()
-        } else {
-            emptyList()
-        }
+    fun effectiveSenses(): List<WordSense> {
+        val grouped = senses.mergeByPartOfSpeech()
+        if (grouped.isNotEmpty()) return grouped
+        // Only a single legacy part of speech has an unambiguous ownership of all flat definitions.
+        val only = pos.singleOrNull() ?: return emptyList()
+        return listOf(WordSense(only, definitions)).mergeByPartOfSpeech()
+    }
 }
 
 data class WordSense(
@@ -240,67 +113,29 @@ data class WordSense(
     val formNote: String = "",
 ) {
     internal fun normalizedOrNull(): WordSense? {
-        val normalizedDefinitions = definitions
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .distinct()
-        if (normalizedDefinitions.isEmpty()) return null
-        return copy(
-            partOfSpeech = partOfSpeech.trim(),
-            definitions = normalizedDefinitions,
-            formNote = formNote.trim(),
-        )
+        val unique = definitions.asSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList()
+        return if (unique.isEmpty()) null else WordSense(partOfSpeech.trim(), unique, formNote.trim())
     }
 }
 
-/**
- * Models sometimes split one grammatical role into several JSON sense objects. Merge only senses
- * whose normalized part-of-speech labels are equal; meanings from different roles never cross.
- */
+private val labelSpacing = Regex("\\s+")
+
 internal fun Iterable<WordSense>.mergeByPartOfSpeech(): List<WordSense> {
-    data class SenseAccumulator(
-        val partOfSpeech: String,
-        val definitions: LinkedHashSet<String> = linkedSetOf(),
-        val formNotes: LinkedHashSet<String> = linkedSetOf(),
-    )
-
-    val grouped = linkedMapOf<String, SenseAccumulator>()
-    for (sense in this) {
-        val normalized = sense.normalizedOrNull() ?: continue
-        val displayPartOfSpeech = normalized.partOfSpeech.replace(POS_WHITESPACE, " ")
-        val key = displayPartOfSpeech.lowercase()
-        val accumulator = grouped.getOrPut(key) {
-            SenseAccumulator(partOfSpeech = displayPartOfSpeech)
+    val buckets = asSequence().mapNotNull(WordSense::normalizedOrNull)
+        .groupBy { labelSpacing.replace(it.partOfSpeech, " ").lowercase(Locale.ROOT) }
+    return buckets.values.map { senses ->
+        val meanings = linkedSetOf<String>()
+        val notes = linkedSetOf<String>()
+        for (entry in senses) {
+            meanings.addAll(entry.definitions)
+            if (entry.formNote.isNotEmpty()) notes += entry.formNote
         }
-        accumulator.definitions.addAll(normalized.definitions)
-        normalized.formNote.takeIf(String::isNotBlank)?.let(accumulator.formNotes::add)
-    }
-    return grouped.values.map { accumulator ->
-        WordSense(
-            partOfSpeech = accumulator.partOfSpeech,
-            definitions = accumulator.definitions.toList(),
-            formNote = accumulator.formNotes.joinToString("；"),
-        )
+        WordSense(labelSpacing.replace(senses.first().partOfSpeech, " "), meanings.toList(), notes.joinToString("；"))
     }
 }
-
-private val POS_WHITESPACE = Regex("\\s+")
 
 data class ExamplePair(val src: String, val dst: String)
-
-/**
- * 翻译引擎连通性测试结果。
- *
- * @property success true=可用
- * @property message 给用户看的简短文案（成功如"OK 已用 X / Y 字符"；失败如"HTTP 401: ..."）
- * @property models OpenAI 兼容 `GET /v1/models` 拉到的 id 列表，便于 UI 让用户从下拉中选；
- *                  DeepL / 失败 / 模型探活模式都返回空列表
- */
 data class TestResult(
-    val success: Boolean,
-    val message: String,
-    val models: List<String> = emptyList(),
-    val balance: ConnectionBalance? = null,
+    val success: Boolean, val message: String, val models: List<String> = emptyList(), val balance: ConnectionBalance? = null,
 )
-
 class TranslationException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)

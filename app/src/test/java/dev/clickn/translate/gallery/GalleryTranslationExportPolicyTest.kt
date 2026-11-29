@@ -6,6 +6,13 @@ import org.junit.Test
 
 class GalleryTranslationExportPolicyTest {
 
+    @Test fun namesRemainValidForDocumentProvidersAtUnicodeAndIntegerBoundaries() {
+        assertEquals("a_b_translated_001.png", galleryTranslatedFileName(0, "a\nb.jpg"))
+        val prefix = "x".repeat(79)
+        assertEquals(prefix + "_translated_001.png", galleryTranslatedFileName(0, prefix + "🎨.jpg"))
+        assertEquals("p_translated_2147483648.png", galleryTranslatedFileName(Int.MAX_VALUE, "p.jpg"))
+    }
+
     @Test
     fun `export availability covers terminal active and empty tasks`() {
         data class Case(

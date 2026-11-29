@@ -77,93 +77,12 @@ class OpenAiTranslator @Inject constructor(
     }
 
     private suspend fun translateStructuredBatch(
-        sources: List<String>,
-        settings: Settings,
-        onUpdate: (BatchTranslationUpdate) -> Unit,
+        sources: List<String>, settings: Settings, onUpdate: (BatchTranslationUpdate) -> Unit,
     ): List<String?> {
         if (sources.isEmpty()) return emptyList()
         validate(settings)
-        val capabilityKey = RemoteStructuredOutputCapability.openAiKey(settings)
-        if (
-            settings.runtimeTranslationVisualContext == null &&
-            !RemoteStructuredOutputCapability.tracker.shouldAttemptStructured(capabilityKey)
-        ) {
-            Timber.w(
-                "OpenAI structuredBatch bypassed count=%d model=%s reason=capability_cooldown",
-                sources.size,
-                settings.model,
-            )
-            return translateStructuredFallbackIndividually(
-                sources = sources,
-                settings = settings.copy(runtimeTranslationVisualContext = null),
-                onUpdate = onUpdate,
-                translateOne = ::translate,
-            )
-        }
-        Timber.i(
-            "OpenAI structuredBatch started count=%d model=%s",
-            sources.size,
-            settings.model,
-        )
-        var completeStructuredBatchObserved = false
-        val results = try {
-            StructuredBatchTranslationRunner.translate(
-                sources = sources,
-                json = json,
-                onUpdate = onUpdate,
-                retryEnabled = settings.retryFailedTranslation,
-                shouldRetryTransportFailure = StructuredBatchTransportRetryPolicy::shouldRetry,
-                onParsed = { attempt, parsed ->
-                    completeStructuredBatchObserved =
-                        completeStructuredBatchObserved || parsed.batchComplete
-                    Timber.i(
-                        "OpenAI structuredBatch parsed ids=%s candidates=%d accepted=%d complete=%s unresolved=%s duplicates=%s unknown=%s structured=%s",
-                        attempt.activeIds,
-                        parsed.candidateCount,
-                        parsed.translationsByIndex.size,
-                        parsed.batchComplete,
-                        parsed.unresolvedIndexes.map { it + 1 },
-                        parsed.duplicateIds,
-                        parsed.unknownIds,
-                        parsed.structuredPayloadFound,
-                    )
-                },
-            ) { attempt ->
-                executeStructuredBatchAttempt(attempt, settings)
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            if (!settings.retryFailedTranslation) throw error
-            Timber.w(
-                error,
-                "OpenAI structuredBatch fallback count=%d model=%s reason=transport_failure",
-                sources.size,
-                settings.model,
-            )
-            return translateStructuredFallbackIndividually(
-                sources = sources,
-                settings = settings.copy(runtimeTranslationVisualContext = null),
-                onUpdate = onUpdate,
-                translateOne = ::translate,
-            )
-        }
-        RemoteStructuredOutputCapability.tracker.record(
-            capabilityKey,
-            completeStructuredBatchObserved,
-        )
-        if (results.any { !it.isNullOrBlank() } || !settings.retryFailedTranslation) return results
-        Timber.w(
-            "OpenAI structuredBatch fallback count=%d model=%s reason=no_accepted_results",
-            sources.size,
-            settings.model,
-        )
-        return translateStructuredFallbackIndividually(
-            sources = sources,
-            settings = settings.copy(runtimeTranslationVisualContext = null),
-            onUpdate = onUpdate,
-            translateOne = ::translate,
-        )
+        return translateRemotePage(sources, settings, json, "OpenAI", RemoteStructuredOutputCapability.openAiKey(settings),
+            onUpdate, ::translate) { attempt -> executeStructuredBatchAttempt(attempt, settings) }
     }
 
     private suspend fun executeStructuredBatchAttempt(

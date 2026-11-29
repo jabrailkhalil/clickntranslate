@@ -100,7 +100,7 @@ class GalleryTranslationExporter @Inject constructor(
                 exported++
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 failed++
                 Timber.w(
                     error,
@@ -226,16 +226,13 @@ internal fun galleryTranslatedFileName(
     position: Int,
     displayName: String,
 ): String {
-    val baseName = displayName
-        .substringBeforeLast('.', displayName)
-        .replace(Regex("""[\\/:*?"<>|]"""), "_")
-        .trim(' ', '.')
-        .take(80)
-        .ifBlank { "image" }
-    return String.format(
-        Locale.ROOT,
-        "%s_translated_%03d.png",
-        baseName,
-        position.coerceAtLeast(0) + 1,
-    )
+    val stem = displayName.substringBeforeLast('.', displayName)
+    val fileName = buildString {
+        for (c in stem.trim(' ', '.')) {
+            if (length == 80) break
+            append(if (c.isISOControl() || c in "\\\\/:*?\\\"<>|") '_' else c)
+        }
+        if (lastOrNull()?.isHighSurrogate() == true) deleteCharAt(lastIndex)
+    }.trimEnd(' ', '.').ifBlank { "image" }
+    return String.format(Locale.ROOT, "%s_translated_%03d.png", fileName, position.coerceAtLeast(0).toLong() + 1L)
 }

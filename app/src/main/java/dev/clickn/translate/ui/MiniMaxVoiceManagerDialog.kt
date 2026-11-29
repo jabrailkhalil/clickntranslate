@@ -225,8 +225,7 @@ private fun VoiceManager(
     LaunchedEffect(baseUrl, apiKey) { if (canConnect) refresh() }
     Dialog(onDismissRequest = { if (!working) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Scaffold(Modifier.fillMaxSize(), containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(messages) }) { insets ->
+        Scaffold(Modifier.fillMaxSize(), containerColor = MaterialTheme.colorScheme.background) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).safeDrawingPadding()) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.settings_tts_minimax_voice_manager_title)) },
@@ -238,7 +237,7 @@ private fun VoiceManager(
                         Tab(selected = tab == section, onClick = { tab = section }, text = { Text(stringResource(section.label)) })
                     }
                 }
-                Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                     when (tab) {
                         VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh, { choice = it }) { id, language ->
                             request {
@@ -253,6 +252,8 @@ private fun VoiceManager(
                         }
                     }
                 }
+                // Reserve the message's own space so it cannot intercept the trial or a catalog action.
+                SnackbarHost(messages)
             }
         }
     }
@@ -334,62 +335,76 @@ private fun VoiceCatalog(
     val voices = directory.voices
     val account = remember(query, voices) { searchMiniMaxManagedVoices(query, voices) }
     val system = remember(query) { searchMiniMaxSystemVoices(query) }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
-            singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
-            trailingIcon = if (query.isEmpty()) null else {
-                { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
-            },
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.settings_tts_minimax_voice_results, system.size + account.size), style = MaterialTheme.typography.bodySmall)
-            IconButton(enabled = canConnect && !busy, onClick = onRefresh) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Refresh, stringResource(R.string.settings_tts_minimax_account_refresh))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 340.dp
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
+                singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = if (query.isEmpty()) null else {
+                    { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
+                },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.settings_tts_minimax_voice_results, system.size + account.size), style = MaterialTheme.typography.bodySmall)
+                IconButton(enabled = canConnect && !busy, onClick = onRefresh) {
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Refresh, stringResource(R.string.settings_tts_minimax_account_refresh))
+                }
+            }
+            if (!compact) VoiceCatalogHints(canConnect)
+
+            LazyColumn(Modifier.weight(1f)) {
+                if (system.isEmpty() && account.isEmpty() && query.isNotBlank()) {
+                    item("no-results") { Text(stringResource(R.string.settings_tts_minimax_voice_no_results), Modifier.padding(16.dp)) }
+                }
+                if (compact) item("hints") { VoiceCatalogHints(canConnect) }
+                if ((directory.loaded && query.isBlank()) || account.isNotEmpty()) {
+                    stickyHeader(key = "account-title") { VoiceSectionTitle(R.string.settings_tts_minimax_account_voices) }
+                    if (account.isEmpty()) {
+                        item("empty-account") {
+                            Text(stringResource(R.string.settings_tts_minimax_account_empty), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    items(account, key = { "account/" + it.type.apiId + "/" + it.voiceId }) { voice ->
+                        val typeLabel = if (voice.type == MiniMaxManagedVoiceType.CLONING) R.string.settings_tts_minimax_voice_type_cloned
+                            else R.string.settings_tts_minimax_voice_type_designed
+                        val info = listOf(stringResource(typeLabel), voice.createdTime).filter(String::isNotBlank).joinToString(" ")
+                        VoiceCatalogRow(
+                            title = voice.voiceId, subtitle = info, detail = voice.description.firstOrNull(), detailLines = 2,
+                            enabled = !busy, previewEnabled = canConnect && !busy,
+                            select = { choose(VoiceChoice.Select(voice.voiceId, voice.voiceId, "")) },
+                            listen = { preview(voice.voiceId, "") }, remove = { choose(VoiceChoice.Remove(voice)) },
+                        )
+                    }
+                }
+                if (system.isNotEmpty()) {
+                    stickyHeader(key = "system-title") { VoiceSectionTitle(R.string.settings_tts_system_voice) }
+                    items(system, key = { "system/" + it.voiceId }) { voice ->
+                        VoiceCatalogRow(
+                            title = voice.name, subtitle = voice.language, detail = voice.voiceId, detailLines = 1,
+                            enabled = !busy, previewEnabled = canConnect && !busy,
+                            select = { choose(VoiceChoice.Select(voice.voiceId, voice.name, voice.language)) },
+                            listen = { preview(voice.voiceId, voice.language) },
+                        )
+                    }
+                }
+                if (system.isEmpty() && account.isEmpty() && query.isBlank()) {
+                    item("no-results") { Text(stringResource(R.string.settings_tts_minimax_voice_no_results), Modifier.padding(16.dp)) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun VoiceCatalogHints(canConnect: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!canConnect) VoiceHint(R.string.settings_tts_minimax_api_key_required)
         VoiceHint(R.string.settings_tts_minimax_voice_select_hint)
         VoiceHint(R.string.settings_tts_minimax_voice_preview_cost_hint, warning = true)
-
-        LazyColumn(Modifier.weight(1f)) {
-            if (directory.loaded || account.isNotEmpty()) {
-                stickyHeader(key = "account-title") { VoiceSectionTitle(R.string.settings_tts_minimax_account_voices) }
-                if (account.isEmpty()) {
-                    item("empty-account") {
-                        Text(stringResource(R.string.settings_tts_minimax_account_empty), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                items(account, key = { "account/" + it.type.apiId + "/" + it.voiceId }) { voice ->
-                    val typeLabel = if (voice.type == MiniMaxManagedVoiceType.CLONING) R.string.settings_tts_minimax_voice_type_cloned
-                        else R.string.settings_tts_minimax_voice_type_designed
-                    val info = listOf(stringResource(typeLabel), voice.createdTime).filter(String::isNotBlank).joinToString(" ")
-                    VoiceCatalogRow(
-                        title = voice.voiceId, subtitle = info, detail = voice.description.firstOrNull(), detailLines = 2,
-                        enabled = !busy, previewEnabled = canConnect && !busy,
-                        select = { choose(VoiceChoice.Select(voice.voiceId, voice.voiceId, "")) },
-                        listen = { preview(voice.voiceId, "") }, remove = { choose(VoiceChoice.Remove(voice)) },
-                    )
-                }
-            }
-            if (system.isNotEmpty()) {
-                stickyHeader(key = "system-title") { VoiceSectionTitle(R.string.settings_tts_system_voice) }
-                items(system, key = { "system/" + it.voiceId }) { voice ->
-                    VoiceCatalogRow(
-                        title = voice.name, subtitle = voice.language, detail = voice.voiceId, detailLines = 1,
-                        enabled = !busy, previewEnabled = canConnect && !busy,
-                        select = { choose(VoiceChoice.Select(voice.voiceId, voice.name, voice.language)) },
-                        listen = { preview(voice.voiceId, voice.language) },
-                    )
-                }
-            }
-            if (system.isEmpty() && account.isEmpty()) {
-                item("no-results") { Text(stringResource(R.string.settings_tts_minimax_voice_no_results), Modifier.padding(16.dp)) }
-            }
-        }
     }
 }
 

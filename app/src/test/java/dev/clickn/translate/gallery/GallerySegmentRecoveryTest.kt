@@ -13,6 +13,17 @@ import org.junit.Test
 class GallerySegmentRecoveryTest {
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
+    @Test fun missingRecognizerConfidenceCannotDiscardTheRecognizedTextDuringPersistence() {
+        for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 0.875f)) {
+            val block = dev.clickn.translate.ocr.TextBlock("مَلَك", android.graphics.Rect(0, 0, 40, 20), value)
+            val saved = GalleryTranslationSegment.from(block, "angel")
+            val restored = json.decodeFromString<GalleryTranslationSegment>(json.encodeToString(saved))
+            assertEquals("مَلَك", restored.sourceText)
+            assertEquals("angel", restored.translatedText)
+            assertEquals(if (value.isFinite()) value else 0f, restored.confidence, 0f)
+        }
+    }
+
     @Test fun retryRequestsOnlyMissingParagraphsAndPreservesGoodResultAndOrder() = runTest {
         val blocks = listOf(segment("First paragraph.", "Первый абзац.", 0),
             segment("Second paragraph.", "", 1), segment("فقرة مستقلة", "", 2))

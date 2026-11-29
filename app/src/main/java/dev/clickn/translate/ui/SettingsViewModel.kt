@@ -78,6 +78,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import java.io.File
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineStart
@@ -325,21 +326,7 @@ class SettingsViewModel @Inject constructor(
                     checkpoint = { exportContext.ensureActive() },
                 )
             }
-            // Validate and finish the package before touching the selected document.
-            exportContext.ensureActive()
-            val output = appContext.contentResolver.openOutputStream(uri, "w")
-                ?: error("Could not open the selected export file.")
-            // A document provider has no portable atomic-replace API. Once writing
-            // starts, finish this bounded, already validated ZIP on IO even if the
-            // screen closes, instead of leaving a ZIP truncated by cancellation.
-            withContext(NonCancellable) {
-                output.use { destination ->
-                    staged.inputStream().use { input ->
-                        input.copyTo(destination, bufferSize = 16 * 1024)
-                    }
-                }
-            }
-            exportContext.ensureActive()
+            publishSettingsArchive(staged) { mode -> appContext.contentResolver.openOutputStream(uri, mode) }
             result
         } finally {
             staged.delete()
@@ -1170,4 +1157,18 @@ internal fun cleartextHostsWithLocalOcrUrls(
         volcengineTtsHost,
     ))
         .distinctBy { it.lowercase() }
+}
+
+/** Completes an already validated ZIP even if the user closes the settings screen during publication. */
+internal suspend fun publishSettingsArchive(staged: File, openDestination: (String) -> OutputStream?) {
+    val caller = currentCoroutineContext()
+    caller.ensureActive()
+    withContext(NonCancellable) {
+        staged.inputStream().use { source ->
+            // Android document providers may leave the previous tail in place for plain "w".
+            val destination = openDestination("wt") ?: error("Could not open the selected export file.")
+            destination.use { source.copyTo(it, bufferSize = 16 * 1024) }
+        }
+    }
+    caller.ensureActive()
 }

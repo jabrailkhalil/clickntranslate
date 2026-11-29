@@ -355,12 +355,14 @@ class TranslationCorrectionOverlay(
         host.setOnDismissListener {
             if (dialog === host) dialog = null
         }
-        host.show()
-        window.setLayout(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-        )
-        dialog = host
+        try {
+            host.show()
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            dialog = host
+        } catch (failure: RuntimeException) {
+            runCatching { host.dismiss() }
+            timber.log.Timber.w(failure, "Could not attach the correction editor")
+        }
     }
 
     private fun editor(

@@ -282,40 +282,13 @@ class GalleryTranslationRepository @Inject constructor(
         ) == 1
 
 
-    suspend fun refreshProgress(taskId: String, lastError: String = ""): GalleryTaskProgress {
-        val row = dao.progress(taskId)
-        val progress = GalleryTaskProgress(
-            total = row.total,
-            succeeded = row.succeeded,
-            failed = row.failed,
-            canceled = row.canceled,
-            partial = row.partial,
-        )
-        dao.updateProgress(
-            taskId = taskId,
-            total = progress.total,
-            completed = progress.completed,
-            succeeded = progress.succeeded,
-            failed = progress.failed,
-            lastError = lastError,
-        )
-        return progress
-    }
+    suspend fun refreshProgress(taskId: String, lastError: String = ""): GalleryTaskProgress =
+        dao.refreshTaskProgress(taskId, lastError)
 
     suspend fun finishTask(taskId: String, lastError: String = ""): GalleryTaskStatus {
-        val task = dao.getTask(taskId)
-        val progress = refreshProgress(taskId, lastError)
-        val status = GalleryTranslationWorkPolicy.terminalStatus(
-            progress = progress,
-            canceled = task?.status == GalleryTaskStatus.CANCELED,
-        )
-        val changed = dao.finishTask(
-            taskId = taskId,
-            status = status,
-            finishedAtMs = System.currentTimeMillis(),
-            lastError = lastError,
-        )
-        if (changed == 1) legacyResultRepair.repairTask(taskId)
+        if (dao.finishIfComplete(taskId, lastError, System.currentTimeMillis())) {
+            legacyResultRepair.repairTask(taskId)
+        }
         return dao.getTask(taskId)?.status ?: GalleryTaskStatus.CANCELED
     }
 

@@ -1,15 +1,6 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.llm
 
-/**
- * 端侧 LLM 翻译模型的元数据。每个 kind 对应一个 GGUF 权重文件：
- * - 名称、文件名、ModelScope/HF 下载链接
- * - 大概体积（MB），用于 UI 提示与流量预警
- * - 限定可用的源/目标语言（Sakura 仅 日译中；Hy-MT2 跟随设置）
- *
- * 只接主线 llama.cpp 可识别的 GGUF。Hy-MT2 的 2bit / 1.25bit AngelSlim 量化仍依赖未合主线
- * 的 PR，这里先接 Q4_K_M，避免用户下载后加载失败。
- */
+/** Immutable distribution metadata. Existing enum names and order are persisted by integrations. */
 enum class LlmModelKind(
     val displayName: String,
     val fileName: String,
@@ -17,20 +8,9 @@ enum class LlmModelKind(
     val revision: String,
     val expectedSizeBytes: Long,
     val expectedSha256: String,
-    val approxSizeMb: Int,
     val targetLangMode: TargetLangMode,
     val onlySourceLangBcp47: String? = null,
 ) {
-    /**
-     * SakuraLLM 的 Qwen2.5-1.5B v1.0 微调版（Q5KS imatrix 量化），日译中 ACGN/VN/Galgame 专用。
-     *
-     * 官方 SakuraLLM/Sakura-1.5B-Qwen2.5-v1.0-GGUF 只发了 fp16（3.56 GB）—— 端侧不可行。
-     * 改用社区 shing3232/Sakura-1.5B-Qwen2.5-v1.0-GGUF-IMX 的 Q5KS（1.26 GB）：
-     * imatrix 校准的 Q5_K_S，质量接近 fp16，体积可控。
-     *
-     * **枚举名保留为 SAKURA_1_5B_Q4** 以维持代码引用稳定性（实际是 Q5KS，与 settings 字符串
-     * "LOCAL_SAKURA" 无关；改 fileName 与 displayName 已经反映真实量化）。
-     */
     SAKURA_1_5B_Q4(
         displayName = "Sakura-1.5B Qwen2.5 (Q5KS)",
         fileName = "sakura-1.5b-qwen2.5-v1.0-Q5KS.gguf",
@@ -38,17 +18,9 @@ enum class LlmModelKind(
         revision = "6b704808673c735e326dfa25fe6fe62ac6ebc401",
         expectedSizeBytes = 1_259_173_504L,
         expectedSha256 = "6722487146c594984e4d222cae0b926c9715ffff712afb5f348b603417c01680",
-        approxSizeMb = 1260,
         targetLangMode = TargetLangMode.FIXED_ZH_CN,
         onlySourceLangBcp47 = "ja",
     ),
-
-    /**
-     * 腾讯 Hy-MT2-1.8B 多语种翻译模型的官方 GGUF Q4_K_M 量化版。
-     *
-     * 官方仓库还提供 Q6_K / Q8_0，以及 2bit / 1.25bit AngelSlim 版本。后两者当前仍依赖
-     * 未合主线的 llama.cpp kernel；Q4_K_M 是体积、兼容性和翻译能力之间更稳的端侧首选。
-     */
     HY_MT2_1_8B_Q4_K_M(
         displayName = "Hy-MT2-1.8B (Q4_K_M)",
         fileName = "Hy-MT2-1.8B-Q4_K_M.gguf",
@@ -56,18 +28,13 @@ enum class LlmModelKind(
         revision = "a0c709d9fac510f2c807aa3af52872340dc37a4a",
         expectedSizeBytes = 1_133_080_448L,
         expectedSha256 = "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
-        approxSizeMb = 1130,
         targetLangMode = TargetLangMode.FOLLOWS_SETTINGS,
     );
 
-    /** Immutable publisher commit; every downloaded byte is checked against the LFS object. */
-    val downloadUrl: String
-        get() = "https://huggingface.co/$repositoryPath/resolve/$revision/$fileName"
+    val downloadUrl = "https://huggingface.co/$repositoryPath/resolve/$revision/$fileName"
 
-    enum class TargetLangMode {
-        /** 跟 Settings 里 targetLang 走（多语种翻译模型用）。当前无此模式枚举值的 kind。 */
-        FOLLOWS_SETTINGS,
-        /** 锁定中文（Sakura 训练目标）。 */
-        FIXED_ZH_CN,
-    }
+    // Rounded decimal MB for the download dialog; installation checks the exact byte count above.
+    val approxSizeMb = (((expectedSizeBytes + 5_000_000) / 10_000_000) * 10).toInt()
+
+    enum class TargetLangMode { FOLLOWS_SETTINGS, FIXED_ZH_CN }
 }

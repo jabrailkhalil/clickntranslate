@@ -4,8 +4,25 @@ package dev.clickn.translate.download
 import dev.clickn.translate.llm.LlmModelKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kotlinx.coroutines.async
 
 class ModelReadinessTest {
+    @Test fun slowSdkResultCannotUndoANewerRefreshOrRemoval() = kotlinx.coroutines.runBlocking {
+        val inventory = MlKitReadinessInventory()
+        suspend fun delayedRefresh(interrupt: suspend () -> Unit) {
+            val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val old = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                inventory.refresh { release.await(); setOf("es") }
+            }
+            interrupt()
+            release.complete(Unit)
+            old.await()
+        }
+        delayedRefresh { inventory.refresh { setOf("fr", "de") } }
+        assertEquals(setOf("fr", "de"), inventory.installed)
+        delayedRefresh { inventory.invalidate() }
+        assertEquals(emptySet<String>(), inventory.installed)
+    }
     @Test
     fun readinessStateAndDownloadPermission_areTableDriven() {
         data class Case(

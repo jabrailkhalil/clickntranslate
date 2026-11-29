@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -55,17 +56,19 @@ internal fun CatalystAlertDialog(
     val accentColor = Color(palette.accent)
     val actionTextColor = Color(palette.actionText)
     val borderColor = Color(palette.border)
-    val dialogColors = baseColors.copy(
-        primary = accentColor,
-        onPrimary = actionTextColor,
-        background = surfaceColor,
-        surface = surfaceColor,
-        onBackground = textColor,
-        onSurface = textColor,
-        onSurfaceVariant = secondaryTextColor,
-        outline = borderColor,
-        outlineVariant = borderColor,
-    )
+    val dialogColors = remember(baseColors, palette) {
+        baseColors.copy(
+            primary = accentColor,
+            onPrimary = actionTextColor,
+            background = surfaceColor,
+            surface = surfaceColor,
+            onBackground = textColor,
+            onSurface = textColor,
+            onSurfaceVariant = secondaryTextColor,
+            outline = borderColor,
+            outlineVariant = borderColor,
+        )
+    }
     val maxHeight = catalystDialogMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
 
     Dialog(

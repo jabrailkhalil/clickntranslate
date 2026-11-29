@@ -135,24 +135,40 @@ done
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW allow
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS allow
 run_tests device-suite || failure=1
-# The main suite records the English/light journey. Exercise form layout
-# and localized confirmations again with a Russian/dark account fixture.
-run_tests voice-dark-ru -e class dev.clickn.translate.ui.MiniMaxVoiceJourneyTest \
-  -e journeyRun candidate -e journeyTheme dark -e journeyLocale ru || failure=1
+mkdir -p "$report/overlay-samples"
+for frame in qa-manga-delayed-horizontal.png qa-manga-delayed-vertical.png qa-overlay-vertical-graphemes.png; do
+  adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/$frame" > "$report/overlay-samples/$frame" || failure=1
+  [[ -s "$report/overlay-samples/$frame" ]] || failure=1
+done
+# The full suite exercises the compact default display. Record both themes at
+# the dimensions used for the reference journey on a second, regular-size viewport.
+adb -s "$serial" shell wm size 720x1440
+adb -s "$serial" shell wm density 240
 for variant in light-en dark-ru; do
+  theme=$(echo "$variant" | cut -d- -f1)
+  lang=$(echo "$variant" | cut -d- -f2)
+  run_tests "voice-$variant" -e class dev.clickn.translate.ui.MiniMaxVoiceJourneyTest \
+    -e journeyRun regular -e journeyTheme "$theme" -e journeyLocale "$lang" || failure=1
   output="$report/voice-$variant"
+  source="files/qa-voice-manager/regular/$variant"
   mkdir -p "$output"
   for state in 01-field 02-catalog 03-no-results 04-delete 05-use 06-clone 07-design 08-create 09-designed; do
     for ext in png json; do
       name="$state.$ext"
-      if ! adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/qa-voice-manager/candidate/$variant/$name" > "$output/$name" ||
-         [[ ! -s "$output/$name" ]]; then
+      if adb -s "$serial" shell run-as dev.clickn.translate.debug test -s "$source/$name"; then
+        adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "$source/$name" > "$output/$name" || failure=1
+      else
         echo "Missing voice journey frame $variant/$name" >&2
         failure=1
       fi
     done
   done
+  for name in $(adb -s "$serial" shell run-as dev.clickn.translate.debug ls "$source" | tr -d '\r' | grep '^failure-after-' || true); do
+    adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "$source/$name" > "$output/$name"
+  done
 done
+adb -s "$serial" shell wm size reset
+adb -s "$serial" shell wm density reset
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW default
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS default
 if ! run_tests screen-consent -e class dev.clickn.translate.capture.MediaProjectionConsentIntegrationTest -e projectionConsent true; then

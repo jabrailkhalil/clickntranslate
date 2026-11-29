@@ -1,7 +1,8 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-/** Group immutable horizontal boxes first, concatenate in reading order only afterwards. */
+import kotlin.math.abs
+
+/** Stable left-to-right assignment. Only fragments in the same bubble can share a row. */
 internal fun groupHorizontalLineRects(
     rects: List<MergeDebugRect>,
     bubbleGroupIds: List<Int?>,
@@ -10,39 +11,50 @@ internal fun groupHorizontalLineRects(
     heightRatioLimit: Float,
 ): List<List<Int>> {
     require(rects.size == bubbleGroupIds.size)
-    val minOverlap = maxOf(0.5f, 1f - alignmentTolerance)
-    fun aligned(a: MergeDebugRect, b: MergeDebugRect): Boolean {
-        val minHeight = minOf(a.height, b.height)
-        val overlap = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
-        return maxOf(a.height, b.height) <= minHeight * heightRatioLimit &&
-            overlap > minHeight * minOverlap
-    }
-    fun overlapAllowed(a: MergeDebugRect, b: MergeDebugRect): Boolean {
-        val (left, right) = if (a.left <= b.left) a to b else b to a
-        val gap = right.left - left.right
-        // Allow modest detector padding overlap, not nested boxes or neighbouring text rows.
-        val maxOverlap = minOf(minOf(a.width, b.width) * 0.25f, minOf(a.height, b.height) * 0.5f)
-        return gap >= -maxOverlap
-    }
-    fun close(a: MergeDebugRect, b: MergeDebugRect): Boolean {
-        val gap = maxOf(a.left, b.left) - minOf(a.right, b.right)
-        return gap <= (a.height + b.height) * 0.5f * adjacentGapRatio
-    }
-    val groups = mutableListOf<MutableList<Int>>()
-    // Sweep left to right so a slightly lower middle box cannot arrive after both ends.
-    val ordered = rects.indices.sortedWith(compareBy({ rects[it].left }, { rects[it].top }))
-    for (index in ordered) {
-        val box = rects[index]
-        val row = groups.filter { members ->
-            bubbleGroupIds[members.first()] == bubbleGroupIds[index] &&
-                // Pairwise vertical compatibility prevents a sloping chain growing across rows.
-                members.all { aligned(rects[it], box) && overlapAllowed(rects[it], box) } &&
-                members.any { close(rects[it], box) }
-        }.minByOrNull { members ->
-            members.minOf { kotlin.math.abs((rects[it].top + rects[it].bottom) - (box.top + box.bottom)) }
+    val minimumCover = maxOf(.5f, 1f - alignmentTolerance)
+    val rowsByBubble = mutableMapOf<Int?, MutableList<MutableList<Int>>>()
+    val orderedRows = mutableListOf<List<Int>>()
+
+    // A new fragment must align with the whole row, but one nearby neighbour is enough.
+    fun rowDistance(row: List<Int>, box: MergeDebugRect): Int? {
+        var nearest = Int.MAX_VALUE
+        var connected = false
+        for (index in row) {
+            val previous = rects[index]
+            val shortHeight = minOf(previous.height, box.height)
+            val commonHeight = minOf(previous.bottom, box.bottom) - maxOf(previous.top, box.top)
+            if (!(maxOf(previous.height, box.height) <= shortHeight * heightRatioLimit &&
+                        commonHeight > shortHeight * minimumCover)) return null
+            val padding = minOf(minOf(previous.width, box.width) * .25f, shortHeight * .5f)
+            if (box.left - previous.right < -padding) return null
+            val separation = box.left - minOf(previous.right, box.right)
+            if (separation <= (previous.height + box.height) * .5f * adjacentGapRatio) connected = true
+            val distance = abs((previous.top + previous.bottom) - (box.top + box.bottom))
+            nearest = minOf(nearest, distance)
         }
-        if (row == null) groups += mutableListOf(index) else row += index
+        return nearest.takeIf { connected }
     }
-    return groups.map { row -> row.sortedWith(compareBy({ rects[it].left }, { rects[it].top })) }
-        .sortedWith(compareBy({ row -> row.minOf { rects[it].top } }, { row -> row.minOf { rects[it].left } }))
+
+    val readingOrder = compareBy<Int> { rects[it].left }.thenBy { rects[it].top }
+    for (index in rects.indices.sortedWith(readingOrder)) {
+        val candidates = rowsByBubble.getOrPut(bubbleGroupIds[index]) { mutableListOf() }
+        var best: MutableList<Int>? = null
+        var distance = Int.MAX_VALUE
+        for (row in candidates) {
+            val current = rowDistance(row, rects[index]) ?: continue
+            if (best == null || current < distance) {
+                best = row
+                distance = current
+            }
+        }
+        if (best == null) {
+            val row = mutableListOf(index)
+            candidates.add(row)
+            orderedRows.add(row)
+        } else {
+            best.add(index)
+        }
+    }
+    return orderedRows.sortedWith(compareBy<List<Int>> { row -> row.minOf { rects[it].top } }
+        .thenBy { row -> rects[row.first()].left })
 }

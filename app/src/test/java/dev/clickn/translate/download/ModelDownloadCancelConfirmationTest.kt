@@ -7,6 +7,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelDownloadCancelConfirmationTest {
+    @Test fun onlyCompleteNotificationIdsCanIdentifyTheWorkToCancel() {
+        val id = UUID.fromString("a73d90a9-16d3-4631-83e8-a84d2e9c5bc5")
+        for (accepted in listOf(id.toString(), id.toString().uppercase())) {
+            assertEquals(id, modelDownloadNotificationId(accepted))
+        }
+        for (invalid in listOf(null, "", "0-0-0-0-1", id.toString().replace('9', 'z'), " " + id)) {
+            assertNull(modelDownloadNotificationId(invalid))
+        }
+    }
+
     @Test
     fun actions_tableDriven_onlyConfirmationCancelsTheSameRequestOnce() {
         data class Case(val action: String, val current: String?, val shouldCancel: Boolean)
@@ -28,6 +38,18 @@ class ModelDownloadCancelConfirmationTest {
             assertNull(confirmation.request.value)
             assertFalse("double confirm ignored", confirmation.consume(case.current))
         }
+    }
+
+    @Test
+    fun keptWorkCanHaveADifferentIdOrAlreadyBeFinished() {
+        val proposed = UUID.randomUUID()
+        val retained = UUID.randomUUID()
+        fun row(id: UUID, state: WorkInfo.State) = WorkInfo(id, state, setOf(ModelDownloadWorkPolicy.WORK_TAG))
+        val completed = row(retained, WorkInfo.State.SUCCEEDED)
+        assertEquals(retained, persistedModelWorkId(proposed, listOf(row(retained, WorkInfo.State.ENQUEUED))))
+        assertEquals(retained, persistedModelWorkId(proposed, listOf(completed)))
+        assertEquals(proposed, persistedModelWorkId(proposed, listOf(completed, row(proposed, WorkInfo.State.RUNNING))))
+        assertTrue(runCatching { persistedModelWorkId(proposed, emptyList()) }.isFailure)
     }
 
     @Test

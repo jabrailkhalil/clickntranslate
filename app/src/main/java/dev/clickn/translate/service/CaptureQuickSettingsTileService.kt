@@ -31,7 +31,7 @@ class CaptureQuickSettingsTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
-        stateJob?.cancel()
+        if (stateJob?.isActive == true) return
         stateJob = serviceScope.launch {
             CaptureServiceState.running.collectLatest(::updateTileState)
         }
@@ -99,7 +99,7 @@ class CaptureQuickSettingsTileService : TileService() {
         val actionLabel = localized.getString(if (running) R.string.integration_tile_stop else R.string.integration_tile_start)
         qsTile?.apply {
             state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            label = getString(R.string.quick_settings_tile_label)
+            label = localized.getString(R.string.quick_settings_tile_label)
             contentDescription = "$label. $actionLabel"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) subtitle = actionLabel
             updateTile()
@@ -122,7 +122,7 @@ class CaptureQuickSettingsTileService : TileService() {
                 val requested = runCatching {
                     statusBarManager.requestAddTileService(
                         ComponentName(context, CaptureQuickSettingsTileService::class.java),
-                        context.getString(R.string.quick_settings_tile_label),
+                        dev.clickn.translate.data.AppLocalePrefs.live(context).getString(R.string.quick_settings_tile_label),
                         Icon.createWithResource(context, R.drawable.ic_menu_full_screen),
                         context.mainExecutor,
                     ) { }
@@ -136,9 +136,12 @@ class CaptureQuickSettingsTileService : TileService() {
                 )
             }.isSuccess
             if (!opened) {
-                context.startActivity(
-                    Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                try {
+                    context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (missing: android.content.ActivityNotFoundException) {
+                    Toast.makeText(dev.clickn.translate.data.AppLocalePrefs.live(context),
+                        R.string.integration_tile_launch_failed, Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

@@ -63,7 +63,7 @@ class MiniMaxVoiceJourneyTest {
         compose.onNodeWithText("FixtureNarrator").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1,account.loads) }
         shot("02-catalog")
-        val search = compose.onAllNodes(hasSetTextAction()).onLast()
+        val search = compose.onNode(hasSetTextAction() and hasText(s(R.string.settings_tts_minimax_voice_search_placeholder)))
         search.performTextReplacement("NoSuchSyntheticName")
         compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_no_results)).assertIsDisplayed()
         shot("03-no-results")
@@ -115,7 +115,9 @@ class MiniMaxVoiceJourneyTest {
             assertEquals("FixtureNewDesign",account.selected.value)
             assertTrue(account.trial.isEmpty())
         }
-        compose.onNodeWithText(s(R.string.settings_tts_minimax_design_trial_play)).performScrollTo().performClick()
+        compose.onNode(hasText(s(R.string.settings_tts_minimax_design_trial_play)) and hasClickAction())
+            .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { account.trial.isNotEmpty() } }
         compose.runOnIdle { assertEquals(listOf("f00d"),account.trial) }
         shot("09-designed")
     }
@@ -162,8 +164,14 @@ class MiniMaxVoiceJourneyTest {
                         }
                     }
                 }
-                try { actions(ctx, account) { captureUiFixture(compose,dir,it) } } catch (e: Throwable) {
-                    runCatching { captureUiFixture(compose,dir,"failure") }
+                var lastFrame = "start"
+                try {
+                    actions(ctx, account) { name ->
+                        captureUiFixture(compose, dir, name)
+                        lastFrame = name
+                    }
+                } catch (e: Throwable) {
+                    runCatching { captureUiFixture(compose, dir, "failure-after-" + lastFrame) }
                     throw e
                 }
             }

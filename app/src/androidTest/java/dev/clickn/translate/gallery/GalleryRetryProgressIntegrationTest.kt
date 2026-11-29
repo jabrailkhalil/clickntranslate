@@ -26,6 +26,21 @@ import org.junit.runner.RunWith
 class GalleryRetryProgressIntegrationTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun finishingAStaleWorkerPreservesARetryAndItsHistory() = runBlocking {
+        withRoom { dao ->
+            seed(dao, "twice", listOf(GalleryItemStatus.SUCCEEDED, GalleryItemStatus.FAILED))
+            assertFalse(dao.finishIfComplete("twice", "stale", 8000L))
+            assertEquals(FIRST_FINISH, dao.getTask("twice")?.finishedAtMs)
+            val retry = requireNotNull(dao.failedRetrySelection("twice"))
+            assertEquals(1, dao.resetSelectedFailures("twice", retry, 9000L))
+            assertFalse(dao.finishIfComplete("twice", "", 9100L))
+            assertNull(dao.getTask("twice")?.finishedAtMs)
+            val progress = dao.refreshTaskProgress("twice", "")
+            assertEquals(1, progress.completed)
+            assertEquals(2, progress.total)
+        }
+    }
+
     @Test fun selectedRetryAtomicallyPublishesEighteenOfTwentyAndStartsANewElapsedInterval() = runBlocking {
         withRoom { dao ->
             val items = seed(dao, "selected", List(18) { GalleryItemStatus.SUCCEEDED } + List(2) { GalleryItemStatus.FAILED })

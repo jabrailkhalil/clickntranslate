@@ -20,10 +20,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.tasks.await
 import timber.log.Timber
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /** Google ML Kit on-device Text Recognition v2. */
 @Singleton
@@ -31,16 +31,16 @@ class MlKitOcrEngine @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : OcrEngine {
 
-    private val latin: TextRecognizer by lazy {
+    private val latin = BorrowedScriptClient(TextRecognizer::close) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
-    private val japanese: TextRecognizer by lazy {
+    private val japanese = BorrowedScriptClient(TextRecognizer::close) {
         TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
     }
-    private val chinese: TextRecognizer by lazy {
+    private val chinese = BorrowedScriptClient(TextRecognizer::close) {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
-    private val korean: TextRecognizer by lazy {
+    private val korean = BorrowedScriptClient(TextRecognizer::close) {
         TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
     }
 
@@ -133,136 +133,124 @@ class MlKitOcrEngine @Inject constructor(
     }
 
     private suspend fun runRecognizer(
-        recognizer: TextRecognizer,
+        recognizer: BorrowedScriptClient<TextRecognizer>,
         bitmap: Bitmap,
         lang: String,
         origin: String,
         japaneseGlyphCollector: MutableList<MlKitJapaneseGlyph>? = null,
-    ): List<TextBlock> = finishBorrowedOcrWork { suspendCancellableCoroutine { cont ->
+    ): List<TextBlock> = finishBorrowedOcrWork { recognizer.withClient { client ->
         val input = InputImage.fromBitmap(bitmap, 0)
         val startedAt = SystemClock.elapsedRealtime()
-        recognizer.process(input)
-            .addOnSuccessListener { result ->
-                var lineCount = 0
-                var outputIndex = 0
-                var elementCount = 0
-                var symbolCount = 0
-                val blocks = result.textBlocks.flatMapIndexed { blockIndex, block ->
-                    elementCount += block.lines.sumOf { it.elements.size }
-                    symbolCount += block.lines.sumOf { line -> line.elements.sumOf { it.symbols.size } }
-                    val lines = block.lines.mapNotNull { line ->
-                        val bbox = line.boundingBox ?: return@mapNotNull null
-                        val text = line.text.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                        val sourceLineIndex = outputIndex++
+        val result = client.process(input).await()
+        withContext(Dispatchers.Default) {
+            var lineCount = 0
+            var outputIndex = 0
+            var elementCount = 0
+            var symbolCount = 0
+            val blocks = result.textBlocks.flatMapIndexed { blockIndex, block ->
+                elementCount += block.lines.sumOf { it.elements.size }
+                symbolCount += block.lines.sumOf { line -> line.elements.sumOf { it.symbols.size } }
+                val lines = block.lines.mapNotNull { line ->
+                    val bbox = line.boundingBox ?: return@mapNotNull null
+                    val text = line.text.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val sourceLineIndex = outputIndex++
+                    val language = MlKitTextResultPolicy.effectiveLanguage(
+                        detectedLineLanguage = line.recognizedLanguage,
+                        detectedBlockLanguage = block.recognizedLanguage,
+                        configuredLanguage = lang,
+                    )
+                    val symbolBounds = line.elements.flatMap { element ->
+                        element.symbols.mapNotNull { symbol -> symbol.boundingBox?.let(::Rect) }
+                    }
+                    japaneseGlyphCollector?.addAll(
+                        symbolBounds.map { symbolBoundsItem ->
+                            MlKitJapaneseGlyph(
+                                bounds = symbolBoundsItem.toGeometryRect(),
+                                sourceLineIndex = sourceLineIndex,
+                            )
+                        },
+                    )
+                    val symbolCenters = symbolBounds.map { symbolBoundsItem ->
+                        symbolBoundsItem.centerPoint()
+                    }
+                    val elementCenters = line.elements.mapNotNull { element ->
+                        element.boundingBox?.centerPoint()
+                    }
+                    val geometryPoints = symbolCenters.takeIf { it.size >= 2 } ?: elementCenters
+                    lineCount++
+                    TextBlock(
+                        text = text,
+                        boundingBox = Rect(bbox),
+                        confidence = MlKitTextResultPolicy.confidence(
+                            lineConfidence = line.confidence,
+                            elementConfidences = line.elements.map { it.confidence },
+                        ),
+                        recognizedLanguage = language,
+                        layoutOrientation = MlKitTextResultPolicy.layoutOrientation(
+                            width = bbox.width(),
+                            height = bbox.height(),
+                            angleDegrees = line.angle,
+                            languageTag = language,
+                            geometryPoints = geometryPoints,
+                        ),
+                        sourceBoxes = listOf(Rect(bbox)),
+                        parentRegionId = blockIndex,
+                        regionGranularity = TextRegionGranularity.LINE,
+                    )
+                }
+                if (lines.isNotEmpty()) {
+                    lines
+                } else {
+                    val bbox = block.boundingBox
+                    val text = block.text.takeIf { it.isNotBlank() }
+                    if (bbox == null || text == null) {
+                        emptyList()
+                    } else {
                         val language = MlKitTextResultPolicy.effectiveLanguage(
-                            detectedLineLanguage = line.recognizedLanguage,
+                            detectedLineLanguage = null,
                             detectedBlockLanguage = block.recognizedLanguage,
                             configuredLanguage = lang,
                         )
-                        val symbolBounds = line.elements.flatMap { element ->
-                            element.symbols.mapNotNull { symbol -> symbol.boundingBox?.let(::Rect) }
-                        }
-                        japaneseGlyphCollector?.addAll(
-                            symbolBounds.map { symbolBoundsItem ->
-                                MlKitJapaneseGlyph(
-                                    bounds = symbolBoundsItem.toGeometryRect(),
-                                    sourceLineIndex = sourceLineIndex,
-                                )
-                            },
-                        )
-                        val symbolCenters = symbolBounds.map { symbolBoundsItem ->
-                            symbolBoundsItem.centerPoint()
-                        }
-                        val elementCenters = line.elements.mapNotNull { element ->
-                            element.boundingBox?.centerPoint()
-                        }
-                        val geometryPoints = symbolCenters.takeIf { it.size >= 2 } ?: elementCenters
-                        lineCount++
-                        TextBlock(
-                            text = text,
-                            boundingBox = Rect(bbox),
-                            confidence = MlKitTextResultPolicy.confidence(
-                                lineConfidence = line.confidence,
-                                elementConfidences = line.elements.map { it.confidence },
-                            ),
-                            recognizedLanguage = language,
-                            layoutOrientation = MlKitTextResultPolicy.layoutOrientation(
-                                width = bbox.width(),
-                                height = bbox.height(),
-                                angleDegrees = line.angle,
-                                languageTag = language,
-                                geometryPoints = geometryPoints,
-                            ),
-                            sourceBoxes = listOf(Rect(bbox)),
-                            parentRegionId = blockIndex,
-                            regionGranularity = TextRegionGranularity.LINE,
-                        )
-                    }
-                    if (lines.isNotEmpty()) {
-                        lines
-                    } else {
-                        val bbox = block.boundingBox
-                        val text = block.text.takeIf { it.isNotBlank() }
-                        if (bbox == null || text == null) {
-                            emptyList()
-                        } else {
-                            val language = MlKitTextResultPolicy.effectiveLanguage(
-                                detectedLineLanguage = null,
-                                detectedBlockLanguage = block.recognizedLanguage,
-                                configuredLanguage = lang,
+                        listOf(
+                            TextBlock(
+                                text = text,
+                                boundingBox = Rect(bbox),
+                                confidence = 0f,
+                                recognizedLanguage = language,
+                                layoutOrientation = MlKitTextResultPolicy.layoutOrientation(
+                                    width = bbox.width(),
+                                    height = bbox.height(),
+                                    angleDegrees = 0f,
+                                    languageTag = language,
+                                ),
+                                sourceBoxes = listOf(Rect(bbox)),
+                                parentRegionId = blockIndex,
+                                regionGranularity = TextRegionGranularity.PARAGRAPH,
                             )
-                            listOf(
-                                TextBlock(
-                                    text = text,
-                                    boundingBox = Rect(bbox),
-                                    confidence = 0f,
-                                    recognizedLanguage = language,
-                                    layoutOrientation = MlKitTextResultPolicy.layoutOrientation(
-                                        width = bbox.width(),
-                                        height = bbox.height(),
-                                        angleDegrees = 0f,
-                                        languageTag = language,
-                                    ),
-                                    sourceBoxes = listOf(Rect(bbox)),
-                                    parentRegionId = blockIndex,
-                                    regionGranularity = TextRegionGranularity.PARAGRAPH,
-                                )
-                            ).also { outputIndex++ }
-                        }
+                        ).also { outputIndex++ }
                     }
                 }
-                val elapsedMs = SystemClock.elapsedRealtime() - startedAt
-                val confidenceValues = blocks.map { it.confidence }
-                Timber.i(
-                    "ML Kit recognize done lang=%s origin=%s image=%dx%d elapsed=%dms blocks=%d lines=%d elements=%d symbols=%d output=%d confidenceMin=%.3f confidenceMean=%.3f confidenceMax=%.3f",
-                    lang,
-                    origin,
-                    input.width,
-                    input.height,
-                    elapsedMs,
-                    result.textBlocks.size,
-                    lineCount,
-                    elementCount,
-                    symbolCount,
-                    blocks.size,
-                    confidenceValues.minOrNull() ?: 0f,
-                    confidenceValues.average().takeIf { it.isFinite() } ?: 0.0,
-                    confidenceValues.maxOrNull() ?: 0f,
-                )
-                if (cont.isActive) cont.resume(blocks)
             }
-            .addOnFailureListener { error ->
-                Timber.w(
-                    error,
-                    "ML Kit recognize failed lang=%s origin=%s image=%dx%d elapsed=%dms",
-                    lang,
-                    origin,
-                    input.width,
-                    input.height,
-                    SystemClock.elapsedRealtime() - startedAt,
-                )
-                if (cont.isActive) cont.resumeWithException(error)
-            }
+            val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+            val confidenceValues = blocks.map { it.confidence }
+            Timber.i(
+                "ML Kit recognize done lang=%s origin=%s image=%dx%d elapsed=%dms blocks=%d lines=%d elements=%d symbols=%d output=%d confidenceMin=%.3f confidenceMean=%.3f confidenceMax=%.3f",
+                lang,
+                origin,
+                input.width,
+                input.height,
+                elapsedMs,
+                result.textBlocks.size,
+                lineCount,
+                elementCount,
+                symbolCount,
+                blocks.size,
+                confidenceValues.minOrNull() ?: 0f,
+                confidenceValues.average().takeIf { it.isFinite() } ?: 0.0,
+                confidenceValues.maxOrNull() ?: 0f,
+            )
+            blocks
+        }
     } }
 
     /**
@@ -548,22 +536,37 @@ class MlKitOcrEngine @Inject constructor(
         sourceBoxes = sourceBoxes.map(mapper),
     )
 
-    private fun containsKana(text: String): Boolean = text.any { character ->
-        character in '\u3040'..'\u309f' ||
-            character in '\u30a0'..'\u30ff' ||
-            character in '\uff65'..'\uff9f'
-    }
-
-    private fun containsHangul(text: String): Boolean = text.any { character ->
-        character in '\uac00'..'\ud7af' ||
-            character in '\u1100'..'\u11ff' ||
-            character in '\u3130'..'\u318f'
-    }
-
     override fun close() {
         runCatching { latin.close() }
         runCatching { japanese.close() }
         runCatching { chinese.close() }
         runCatching { korean.close() }
+    }
+}
+
+/** Retired recognizers close after their last native task; subsequent work obtains a fresh client. */
+internal class BorrowedScriptClient<T>(private val dispose: (T) -> Unit, private val create: () -> T) {
+    private class Slot<T>(val client: T, var users: Int = 0, var retired: Boolean = false)
+    private var current: Slot<T>? = null
+
+    suspend fun <R> withClient(work: suspend (T) -> R): R {
+        val slot = synchronized(this) {
+            (current ?: Slot(create()).also { current = it }).also { it.users++ }
+        }
+        try { return work(slot.client) }
+        finally {
+            val retire = synchronized(this) { --slot.users == 0 && slot.retired }
+            if (retire) dispose(slot.client)
+        }
+    }
+
+    fun close() {
+        val slot = synchronized(this) {
+            val item = current ?: return
+            current = null
+            item.retired = true
+            item.takeIf { it.users == 0 }
+        }
+        if (slot != null) dispose(slot.client)
     }
 }

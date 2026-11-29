@@ -1,0 +1,44 @@
+package dev.clickn.translate.capture
+
+import android.graphics.Bitmap
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlin.math.abs
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LoopRoiSamplingIntegrationTest {
+    @Test fun combinedCropAndScaleSamplesTheSelectedRegionAndKeepsTheCallerBitmap() {
+        val input = Bitmap.createBitmap(187, 93, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(input.width * input.height) { index ->
+            val x = index % input.width
+            val y = index / input.width
+            val level = (x * 7 + y * 3) and 255
+            0xff000000.toInt() or (level * 0x010101)
+        }
+        input.setPixels(pixels, 0, input.width, 0, 0, input.width, input.height)
+        try {
+            val areas = listOf(LoopTextRect(0,0,187,93), LoopTextRect(15,9,141,75), LoopTextRect(8,10,104,58))
+            for (area in areas) {
+                val output = requireNotNull(LoopRoiVisualFingerprintFactory.create(input, area, 4))
+                assertEquals(area, output.roi)
+                assertEquals(96*48, output.luminance.size)
+                val cropped = Bitmap.createBitmap(input, area.left, area.top, area.right-area.left, area.bottom-area.top)
+                val expected = Bitmap.createScaledBitmap(cropped, 96, 48, true)
+                try {
+                    val reference = IntArray(96 * 48)
+                    expected.getPixels(reference, 0, 96, 0, 0, 96, 48)
+                    val meanDifference = reference.indices.sumOf { abs((reference[it] and 255) - (output.luminance[it].toInt() and 255)) } /
+                        reference.size.toDouble()
+                    // Vendor Skia filters may round the sample directly at a clipped edge differently.
+                    assertTrue("mean luminance difference for $area was $meanDifference", meanDifference <= 1.0)
+                } finally {
+                    if (expected !== cropped && expected !== input) expected.recycle()
+                    if (cropped !== input) cropped.recycle()
+                }
+                assertFalse(input.isRecycled)
+            }
+        } finally { input.recycle() }
+    }
+}

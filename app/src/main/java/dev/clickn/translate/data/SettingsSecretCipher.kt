@@ -8,7 +8,6 @@ import android.os.Build
 import android.provider.Settings as AndroidSettings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.KeyStore
 import java.util.Base64
@@ -32,44 +31,19 @@ class AndroidKeystoreSettingsSecretCipher @Inject constructor(
 ) : SettingsSecretCipher {
 
     override fun encrypt(plainText: String): String =
-        KEYSTORE_PREFIX + encryptWithKey(getOrCreateKey(), plainText)
+        KEYSTORE_PREFIX + SettingsGcmEnvelope.seal(getOrCreateKey(), plainText)
 
     override fun decrypt(cipherText: String): String =
         when {
             cipherText.startsWith(KEYSTORE_PREFIX) ->
-                decryptWithKey(getOrCreateKey(), cipherText.removePrefix(KEYSTORE_PREFIX))
+                decryptWithKey(requiredExistingKey(), cipherText.removePrefix(KEYSTORE_PREFIX))
             cipherText.startsWith(FALLBACK_PREFIX) ->
                 decryptWithKey(fallbackKey, cipherText.removePrefix(FALLBACK_PREFIX))
             else ->
-                decryptWithKey(getOrCreateKey(), cipherText)
+                decryptWithKey(requiredExistingKey(), cipherText)
         }
 
-    private fun encryptWithKey(key: SecretKey, plainText: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
-        val iv = requireNotNull(cipher.iv) { "AES-GCM encryption did not provide an IV" }
-        val payload = ByteBuffer.allocate(1 + iv.size + encrypted.size)
-            .put(iv.size.toByte())
-            .put(iv)
-            .put(encrypted)
-            .array()
-        return Base64.getEncoder().encodeToString(payload)
-    }
-
-    private fun decryptWithKey(key: SecretKey, cipherText: String): String {
-        val payload = Base64.getDecoder().decode(cipherText)
-        require(payload.size > 1) { "Encrypted settings payload is empty" }
-        val ivSize = payload[0].toInt() and 0xff
-        require(ivSize == IV_BYTES && payload.size > 1 + ivSize) {
-            "Encrypted settings payload has an invalid IV"
-        }
-        val iv = payload.copyOfRange(1, 1 + ivSize)
-        val encrypted = payload.copyOfRange(1 + ivSize, payload.size)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
-    }
+    private fun decryptWithKey(key: SecretKey, value: String): String = SettingsGcmEnvelope.open(key, value)
 
     // Read-only compatibility for existing fb: records. Never write new fallback ciphertext.
     private val fallbackKey: SecretKey by lazy {
@@ -86,11 +60,17 @@ class AndroidKeystoreSettingsSecretCipher @Inject constructor(
         SecretKeySpec(sha256(material.toByteArray(Charsets.UTF_8)), KeyProperties.KEY_ALGORITHM_AES)
     }
 
+    private fun storedKey(): SecretKey? = KeyStore.getInstance(ANDROID_KEYSTORE).run {
+        load(null)
+        getKey(KEY_ALIAS, null) as? SecretKey
+    }
+
+    private fun requiredExistingKey(): SecretKey = storedKey()
+        ?: throw java.security.UnrecoverableKeyException("Settings key is unavailable")
+
     @Synchronized
     private fun getOrCreateKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-
+        storedKey()?.let { return it }
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         keyGenerator.init(
             KeyGenParameterSpec.Builder(
@@ -139,9 +119,37 @@ class AndroidKeystoreSettingsSecretCipher @Inject constructor(
         const val KEYSTORE_PREFIX = "ak:"
         const val FALLBACK_PREFIX = "fb:"
         const val FALLBACK_KEY_PURPOSE = "clickntranslate_settings_fallback_aes_gcm_v1"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val KEY_BITS = 256
-        const val GCM_TAG_BITS = 128
-        const val IV_BYTES = 12
+    }
+}
+
+/** Compatible wire format: one unsigned length byte, provider-generated nonce, then authenticated ciphertext. */
+internal object SettingsGcmEnvelope {
+    private const val ALGORITHM = "AES/GCM/NoPadding"
+    private const val IV_BYTES = 12
+    private const val TAG_BYTES = 16
+
+    fun seal(key: SecretKey, value: String): String {
+        val cipher = Cipher.getInstance(ALGORITHM)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = requireNotNull(cipher.iv)
+        require(iv.size == IV_BYTES) { "Android settings keys require a 96-bit GCM nonce" }
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        val envelope = ByteArray(1 + iv.size + cipher.getOutputSize(bytes.size))
+        envelope[0] = iv.size.toByte()
+        iv.copyInto(envelope, destinationOffset = 1)
+        val count = cipher.doFinal(bytes, 0, bytes.size, envelope, 1 + iv.size)
+        val used = 1 + iv.size + count
+        return Base64.getEncoder().encodeToString(if (used == envelope.size) envelope else envelope.copyOf(used))
+    }
+
+    fun open(key: SecretKey, encoded: String): String {
+        val bytes = Base64.getDecoder().decode(encoded)
+        require(bytes.size >= 1 + IV_BYTES + TAG_BYTES && bytes[0].toInt() == IV_BYTES) {
+            "Encrypted settings payload has an invalid nonce or tag"
+        }
+        val cipher = Cipher.getInstance(ALGORITHM)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BYTES * 8, bytes, 1, IV_BYTES))
+        return cipher.doFinal(bytes, 1 + IV_BYTES, bytes.size - 1 - IV_BYTES).toString(Charsets.UTF_8)
     }
 }

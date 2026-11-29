@@ -2,6 +2,7 @@
 package dev.clickn.translate.ocr
 
 import android.graphics.PointF
+import java.util.BitSet
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -42,35 +43,31 @@ object DBPostprocessor {
 
     private data class PixelRun(val y: Int, val left: Int, val right: Int)
 
-    /** Consume whole horizontal runs. The one-pixel overlap on adjacent rows preserves 8-connectivity. */
-    private fun takeComponent(ink: Array<BooleanArray>, x: Int, y: Int): List<PixelRun> {
-        val runs = ArrayList<PixelRun>()
-        fun takeRun(rowIndex: Int, seed: Int): Int {
-            val row = ink[rowIndex]
-            var left = seed
-            var right = seed
-            while (left > 0 && row[left - 1]) left--
-            while (right < row.lastIndex && row[right + 1]) right++
-            row.fill(false, left, right + 1)
-            runs.add(PixelRun(rowIndex, left, right))
-            return right
+    /** Remove a connected component from the row masks by visiting only marked spans. */
+    private fun takeComponent(mask: Array<BitSet>, x: Int, y: Int): List<PixelRun> {
+        val pending = ArrayList<PixelRun>()
+        fun extract(row: Int, seed: Int): Int {
+            val bits = mask[row]
+            val first = bits.previousClearBit(seed) + 1
+            val end = bits.nextClearBit(seed)
+            bits.clear(first, end)
+            pending.add(PixelRun(row, first, end - 1))
+            return end
         }
-        takeRun(y, x)
-        var index = 0
-        while (index < runs.size) {
-            val run = runs[index++]
-            val start = maxOf(0, run.left - 1)
-            val end = minOf(ink[run.y].lastIndex, run.right + 1)
-            for (neighbor in maxOf(0, run.y - 1)..minOf(ink.lastIndex, run.y + 1)) {
-                if (neighbor == run.y) continue
-                var next = start
-                while (next <= end) {
-                    if (ink[neighbor][next]) next = takeRun(neighbor, next)
-                    next++
-                }
+        extract(y, x)
+        var i = 0
+        while (i < pending.size) {
+            val run = pending[i++]
+            fun connect(row: Int) {
+                if (row !in mask.indices) return
+                var seed = mask[row].nextSetBit(maxOf(run.left - 1, 0))
+                while (seed >= 0 && seed <= run.right + 1)
+                    seed = mask[row].nextSetBit(extract(row, seed))
             }
+            connect(run.y - 1)
+            connect(run.y + 1)
         }
-        return runs
+        return pending
     }
 
     /**
@@ -97,16 +94,26 @@ object DBPostprocessor {
         columnCutValidator: ((Float, Int, Int) -> Boolean)? = null,
     ): List<Quad> {
         val h = probMap.size
-        val w = probMap[0].size
-        val ink = Array(h) { y -> BooleanArray(w) { x -> !(probMap[y][x] < binThresh) } }
+        val w = probMap.firstOrNull()?.size ?: return emptyList()
+        if (w == 0 || probMap.any { it.size != w } ||
+            !scaleX.isFinite() || scaleX <= 0f || !scaleY.isFinite() || scaleY <= 0f ||
+            !binThresh.isFinite() || !scoreThresh.isFinite() || !unclipRatio.isFinite()) return emptyList()
+        val ink = Array(h) { row ->
+            val values = probMap[row]
+            BitSet(w).apply {
+                for (x in values.indices) if (values[x] >= binThresh && values[x].isFinite()) set(x)
+            }
+        }
         val result = mutableListOf<Quad>()
         val splitIndices = mutableSetOf<Int>()
         val maxUnclip = (minOf(w, h) * 0.05f).coerceAtLeast(4f)
 
         for (y0 in 0 until h) {
-            for (x0 in 0 until w) {
-                if (!ink[y0][x0]) continue
-                val runs = takeComponent(ink, x0, y0)
+            var next = ink[y0].nextSetBit(0)
+            while (next >= 0) {
+                val seed = next
+                val runs = takeComponent(ink, seed, y0)
+                next = ink[y0].nextSetBit(seed)
                 val area = runs.sumOf { it.right - it.left + 1 }
                 if (area < 16) continue
                 // Interior pixels lie on the segment joining the two ends of their run.

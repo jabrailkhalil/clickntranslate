@@ -3,6 +3,7 @@ package dev.clickn.translate.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.clickn.translate.util.readChunk
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,7 +87,7 @@ private suspend fun readGlossaryImportFile(context: Context, uri: Uri): Pair<Str
             val block = ByteArray(DEFAULT_BUFFER_SIZE)
             var total = 0
             while (true) {
-                val length = source.read(block)
+                val length = source.readChunk(block)
                 if (length < 0) break
                 total += length
                 if (total > GLOSSARY_IMPORT_MAX_FILE_BYTES) throw GlossaryFileError(R.string.glossary_import_file_too_large)
@@ -97,7 +98,7 @@ private suspend fun readGlossaryImportFile(context: Context, uri: Uri): Pair<Str
         name to GlossaryImportJson.parse(decodeGlossaryImportUtf8(bytes))
     }
 
-private class GlossaryFormState(
+internal class GlossaryFormState(
     sourceLanguage: String,
     targetLanguage: String,
     foreground: SelectableApp?,
@@ -215,7 +216,9 @@ private fun GlossaryFormScaffold(
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding -> content(Modifier.fillMaxSize().padding(padding)) }
+    ) { padding ->
+        content(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding())
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

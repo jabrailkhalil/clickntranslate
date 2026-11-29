@@ -15,6 +15,10 @@ import dev.clickn.translate.glossary.TranslationGlossaryRepository
 import dev.clickn.translate.translate.TranslationMemoryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import dev.clickn.translate.data.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -43,17 +47,11 @@ class GlossaryViewModel @Inject constructor(
         initialValue = emptyList(),
     )
 
-    val sourcePreservationEnabled: StateFlow<Boolean?> = settingsRepository.settings
-        .map { settings -> settings.sourcePreservationEnabled }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = null,
-        )
-
-    val mangaSoundsEnabled = settingsRepository.settings.map { it.mangaSoundEffectsEnabled }
-        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    private val switches = GlossarySwitchStates(settingsRepository.settings, viewModelScope)
+    val sourcePreservationEnabled = switches.preserveSource
+    val mangaSoundsEnabled = switches.mangaSounds
+    val glossaryEnabled = switches.glossary
+    val memoryEnabled = switches.memory
 
     fun setMangaSoundsEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.update { it.copy(mangaSoundEffectsEnabled = enabled) } }
@@ -63,16 +61,6 @@ class GlossaryViewModel @Inject constructor(
         val settings = settingsRepository.get()
         return foregroundAppResolver.resolve(settings.foregroundAppDetectionMode)
     }
-
-    val glossaryEnabled: StateFlow<Boolean?> = settingsRepository.settings
-        .map { it.translationGlossaryEnabled }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    val memoryEnabled: StateFlow<Boolean?> = settingsRepository.settings
-        .map { it.translationMemoryEnabled }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun setGlossaryEnabled(enabled: Boolean) {
         viewModelScope.launch {
@@ -127,4 +115,24 @@ class GlossaryViewModel @Inject constructor(
     )
 
     suspend fun deleteMemory(id: Long) = translationMemoryRepository.delete(id)
+}
+
+internal class GlossarySwitchStates(settings: Flow<Settings>, scope: CoroutineScope) {
+    private data class Flags(
+        val preserveSource: Boolean,
+        val mangaSounds: Boolean,
+        val glossary: Boolean,
+        val memory: Boolean,
+    )
+
+    // The four UI controls share one read of the encrypted settings snapshot.
+    private val flags = settings.map {
+        Flags(it.sourcePreservationEnabled, it.mangaSoundEffectsEnabled, it.translationGlossaryEnabled, it.translationMemoryEnabled)
+    }.distinctUntilChanged().shareIn(scope, SharingStarted.WhileSubscribed(), replay = 1)
+
+    private val lifetime = SharingStarted.WhileSubscribed(5_000)
+    val preserveSource: StateFlow<Boolean?> = flags.map { it.preserveSource }.stateIn(scope, lifetime, null)
+    val mangaSounds = flags.map { it.mangaSounds }.stateIn(scope, lifetime, false)
+    val glossary: StateFlow<Boolean?> = flags.map { it.glossary }.stateIn(scope, lifetime, null)
+    val memory: StateFlow<Boolean?> = flags.map { it.memory }.stateIn(scope, lifetime, null)
 }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.nio.ByteBuffer
 import timber.log.Timber
 
 /** MediaProjection + VirtualDisplay + ImageReader screenshot implementation. */
@@ -130,7 +131,12 @@ class MediaProjectionScreenshotter(
             display.resize(targetWidth, targetHeight, density)
             display.setSurface(newReader.surface)
         }.onFailure {
-            runCatching { display.setSurface(oldReader?.surface) }
+            // Attaching the new reader can fail after the display already accepted its new size.
+            val restored = runCatching {
+                display.resize(width, height, density)
+                display.setSurface(oldReader?.surface)
+            }
+            if (restored.isFailure) lifetime.systemStopped()
             VerticalDiagnosticLog.w(
                 it,
                 "mediaProjection resize failed reason=$reason current=${width}x$height " +
@@ -242,40 +248,17 @@ class MediaProjectionScreenshotter(
 
     private fun imageToBitmap(image: Image): Bitmap {
         val plane = image.planes[0]
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val frameWidth = image.width
-        val frameHeight = image.height
-        val rowPadding = rowStride - pixelStride * frameWidth
-        val bufferBytes = buffer.remaining()
-        // Image.Plane only guarantees bytes through the final pixel, even with a padded stride.
-        val shortLastRow = rowPadding > 0 && bufferBytes.toLong() < rowStride.toLong() * frameHeight
-        val pixels = if (shortLastRow) {
-            packImageRows(buffer, frameWidth * pixelStride, rowStride, frameHeight)
-        } else buffer
-        val bmpWidth = if (shortLastRow) frameWidth else frameWidth + rowPadding / pixelStride
-        val raw = Bitmap.createBitmap(bmpWidth, frameHeight, Bitmap.Config.ARGB_8888)
-        val output = try {
-            raw.copyPixelsFromBuffer(pixels)
-            if (bmpWidth == frameWidth) {
-                raw
-            } else {
-                Bitmap.createBitmap(raw, 0, 0, frameWidth, frameHeight).also {
-                    if (it !== raw) raw.recycle()
-                }
-            }
+        val pixels = mediaProjectionRgbaPixels(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
+        val frame = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+        try {
+            frame.copyPixelsFromBuffer(pixels)
         } catch (failure: Throwable) {
-            raw.recycle()
+            frame.recycle()
             throw failure
         }
-        VerticalDiagnosticLog.i(
-            "mediaProjection frame image=${image.width}x${image.height} configured=${width}x$height " +
-                "pixelStride=$pixelStride rowStride=$rowStride rowPadding=$rowPadding " +
-                "bufferBytes=$bufferBytes raw=${bmpWidth}x$frameHeight " +
-                "output=${output.width}x${output.height}"
-        )
-        return output
+        VerticalDiagnosticLog.i("mediaProjection frame image=${image.width}x${image.height} configured=${width}x$height " +
+            "pixelStride=${plane.pixelStride} rowStride=${plane.rowStride}")
+        return frame
     }
 
     override fun release() = lifetime.release()
@@ -337,4 +320,28 @@ internal class MediaProjectionLifetime(
         try { releaseResources() }
         finally { onProjectionStopped() }
     }
+}
+
+/** A MediaProjection plane can omit last-row padding. Never treat padding as visible pixels. */
+internal fun mediaProjectionRgbaPixels(source: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): ByteBuffer {
+    require(width > 0 && height > 0 && pixelStride >= 4)
+    val lastRowBytes = (width - 1L) * pixelStride + 4
+    require(rowStride >= lastRowBytes && (height - 1L) * rowStride + lastRowBytes <= source.remaining()) {
+        "Image plane ends before its last RGBA pixel"
+    }
+    val bytesPerRow = width * 4
+    if (pixelStride == 4) {
+        if (rowStride == bytesPerRow) return source.slice().apply { limit(bytesPerRow * height) }
+        return packImageRows(source, bytesPerRow, rowStride, height)
+    }
+    val output = ByteBuffer.allocate(bytesPerRow * height)
+    for (y in 0 until height) {
+        var offset = source.position() + y * rowStride
+        repeat(width) {
+            for (channel in 0 until 4) output.put(source.get(offset + channel))
+            offset += pixelStride
+        }
+    }
+    output.flip()
+    return output
 }

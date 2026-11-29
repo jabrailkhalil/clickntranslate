@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.ocr.BubbleClusterer.IntRect
@@ -6,413 +5,151 @@ import java.text.BreakIterator
 import java.util.Locale
 import kotlin.math.ceil
 
-/**
- * Fits translated text into the actual bubble mask instead of its outer rectangle.
- *
- * Every returned row or column is backed by a complete rectangular run of mask pixels. The
- * renderer can therefore draw inside [Run.bounds] without relying on two edge samples.
- */
 internal object ShapeAwareTextLayout {
+    enum class Orientation { HORIZONTAL, VERTICAL_RIGHT_TO_LEFT, VERTICAL_LEFT_TO_RIGHT }
+    enum class Reason { FIT, EMPTY_TEXT, INVALID_MASK, MASK_TOO_SMALL, NO_FIT }
+    data class Run(val text: String, val bounds: IntRect)
+    data class Result(val accepted: Boolean, val reason: Reason, val orientation: Orientation, val fontSizePx: Int, val runs: List<Run>)
+    fun interface TextMeasurer { fun measure(text: String, fontSizePx: Int): Float }
 
-    enum class Orientation {
-        HORIZONTAL,
-        VERTICAL_RIGHT_TO_LEFT,
-        VERTICAL_LEFT_TO_RIGHT,
-    }
+    private const val closing = "、。，．！？：；）］｝〉》」』】〕〗〙〛”’…ー,.!?:;)]}"
+    private const val opening = "（［｛〈《「『【〔〖〘〚“‘([{"
+    private val spaces = Regex("\\s+")
 
-    enum class Reason {
-        FIT,
-        EMPTY_TEXT,
-        INVALID_MASK,
-        MASK_TOO_SMALL,
-        NO_FIT,
-    }
-
-    data class Run(
-        val text: String,
-        val bounds: IntRect,
-    )
-
-    data class Result(
-        val accepted: Boolean,
-        val reason: Reason,
-        val orientation: Orientation,
-        val fontSizePx: Int,
-        val runs: List<Run>,
-    )
-
-    fun interface TextMeasurer {
-        fun measure(text: String, fontSizePx: Int): Float
+    internal fun respectsKinsoku(lines: List<String>): Boolean = lines.withIndex().all { (i, value) ->
+        value.isNotEmpty() && value.last() !in opening && (i == 0 || value.first() !in closing)
     }
 
     fun layout(
-        width: Int,
-        height: Int,
-        mask: BooleanArray,
-        text: String,
-        orientation: Orientation,
-        minimumFontSizePx: Int,
-        maximumFontSizePx: Int,
-        textMeasurer: TextMeasurer,
+        width: Int, height: Int, mask: BooleanArray, text: String, orientation: Orientation,
+        minimumFontSizePx: Int, maximumFontSizePx: Int, textMeasurer: TextMeasurer,
     ): Result {
-        require(width >= 0 && height >= 0)
-        require(mask.size == width * height)
-        require(minimumFontSizePx > 0)
-        require(maximumFontSizePx >= minimumFontSizePx)
-        val normalized = normalize(text)
-        if (normalized.isEmpty()) return rejected(Reason.EMPTY_TEXT, orientation)
-        if (width == 0 || height == 0 || mask.none { it }) {
-            return rejected(Reason.INVALID_MASK, orientation)
-        }
-        if (width < minimumFontSizePx || height < minimumFontSizePx) {
-            return rejected(Reason.MASK_TOO_SMALL, orientation)
-        }
-
+        require(width >= 0 && height >= 0 && width.toLong() * height == mask.size.toLong())
+        require(minimumFontSizePx in 1..maximumFontSizePx)
+        fun rejected(reason: Reason) = Result(false, reason, orientation, 0, emptyList())
+        val normalized = text.trim().replace(spaces, " ")
+        if (normalized.isEmpty()) return rejected(Reason.EMPTY_TEXT)
+        if (mask.none { it }) return rejected(Reason.INVALID_MASK)
+        if (minOf(width, height) < minimumFontSizePx) return rejected(Reason.MASK_TOO_SMALL)
+        val horizontal = orientation == Orientation.HORIZONTAL
+        val along = if (horizontal) width else height
+        val across = if (horizontal) height else width
+        val content = Paragraph(if (horizontal) normalized else normalized.replace(" ", ""))
+        val bands = Bands(width, mask, horizontal, along, across)
         var low = minimumFontSizePx
         var high = minOf(maximumFontSizePx, maxOf(width, height))
-        var best: Result? = null
+        var best = rejected(Reason.NO_FIT)
         while (low <= high) {
-            val size = (low + high) ushr 1
-            val candidate = when (orientation) {
-                Orientation.HORIZONTAL -> layoutHorizontal(
-                    width = width,
-                    height = height,
-                    mask = mask,
-                    text = normalized,
-                    fontSizePx = size,
-                    textMeasurer = textMeasurer,
-                )
-                Orientation.VERTICAL_RIGHT_TO_LEFT,
-                Orientation.VERTICAL_LEFT_TO_RIGHT -> layoutVertical(
-                    width = width,
-                    height = height,
-                    mask = mask,
-                    text = normalized,
-                    fontSizePx = size,
-                    orientation = orientation,
-                )
-            }
-            if (candidate != null) {
-                best = Result(
-                    accepted = true,
-                    reason = Reason.FIT,
-                    orientation = orientation,
-                    fontSizePx = size,
-                    runs = candidate,
-                )
-                low = size + 1
-            } else {
-                high = size - 1
+            val font = low + (high - low) / 2
+            val runs = arrange(bands, content, orientation, font, textMeasurer)
+            if (runs == null) high = font - 1 else {
+                best = Result(true, Reason.FIT, orientation, font, runs)
+                low = font + 1
             }
         }
-        return best ?: rejected(Reason.NO_FIT, orientation)
+        return best
     }
 
-    internal fun respectsKinsoku(lines: List<String>): Boolean =
-        lines.withIndex().all { (index, line) ->
-            line.isNotEmpty() &&
-                (index == 0 || line.first() !in PROHIBITED_LINE_START) &&
-                line.last() !in PROHIBITED_LINE_END
+    /** A cell records the number of consecutive mask pixels ending here across the writing direction. */
+    private class Bands(width: Int, mask: BooleanArray, horizontal: Boolean, val along: Int, val across: Int) {
+        private val depth = IntArray(mask.size)
+        init {
+            for (v in 0 until across) for (u in 0 until along) {
+                val i = v * along + u
+                val source = if (horizontal) i else u * width + v
+                if (mask[source]) depth[i] = if (v == 0) 1 else depth[i - along] + 1
+            }
         }
 
-    private fun layoutHorizontal(
-        width: Int,
-        height: Int,
-        mask: BooleanArray,
-        text: String,
-        fontSizePx: Int,
-        textMeasurer: TextMeasurer,
-    ): List<Run>? {
-        val lineHeight = ceil(fontSizePx * HORIZONTAL_LINE_HEIGHT_RATIO).toInt().coerceAtLeast(1)
-        val maximumLines = height / lineHeight
-        if (maximumLines == 0) return null
-        val clusters = clusters(text)
-        for (lineCount in 1..maximumLines) {
-            val top = (height - lineCount * lineHeight) / 2
-            val slots = (0 until lineCount).mapNotNull { line ->
-                horizontalSlot(
-                    width = width,
-                    height = height,
-                    mask = mask,
-                    top = top + line * lineHeight,
-                    bottom = top + (line + 1) * lineHeight,
-                    inset = ceil(fontSizePx * SHAPE_INSET_RATIO).toInt(),
-                )
+        /** The longest usable interval; ties go to the first interval in reading order. */
+        fun interval(top: Int, thickness: Int, margin: Int): IntRange? {
+            val offset = (top + thickness - 1) * along
+            var best = 0
+            var end = 0
+            var contiguous = 0
+            for (u in 0 until along) {
+                contiguous = if (depth[offset + u] >= thickness) contiguous + 1 else 0
+                if (contiguous > best) { best = contiguous; end = u + 1 }
             }
-            if (slots.size != lineCount) continue
-            val lines = wrapHorizontal(
-                clusters = clusters,
-                widths = slots.map { it.width.toFloat() },
-                fontSizePx = fontSizePx,
-                textMeasurer = textMeasurer,
-            ) ?: continue
-            if (!respectsKinsoku(lines)) continue
-            return lines.zip(slots).map { (line, slot) ->
-                val measuredWidth = ceil(textMeasurer.measure(line, fontSizePx)).toInt()
-                    .coerceAtMost(slot.width)
-                val left = slot.left + (slot.width - measuredWidth) / 2
-                Run(
-                    text = line,
-                    bounds = IntRect(
-                        left = left,
-                        top = slot.top,
-                        right = left + measuredWidth,
-                        bottom = slot.bottom,
-                    ),
-                )
-            }
+            return if (best > margin * 2) (end - best + margin) until (end - margin) else null
         }
-        return null
     }
 
-    private fun layoutVertical(
-        width: Int,
-        height: Int,
-        mask: BooleanArray,
-        text: String,
-        fontSizePx: Int,
-        orientation: Orientation,
-    ): List<Run>? {
-        val columnWidth = ceil(fontSizePx * VERTICAL_COLUMN_WIDTH_RATIO).toInt().coerceAtLeast(1)
-        val cellHeight = ceil(fontSizePx * VERTICAL_CELL_HEIGHT_RATIO).toInt().coerceAtLeast(1)
-        val maximumColumns = width / columnWidth
-        if (maximumColumns == 0) return null
-        val content = clusters(text).filterNot { it.isBlank() }
-        for (columnCount in 1..maximumColumns) {
-            val left = (width - columnCount * columnWidth) / 2
-            val naturalSlots = (0 until columnCount).mapNotNull { column ->
-                verticalSlot(
-                    width = width,
-                    height = height,
-                    mask = mask,
-                    left = left + column * columnWidth,
-                    right = left + (column + 1) * columnWidth,
-                    inset = ceil(fontSizePx * SHAPE_INSET_RATIO).toInt(),
-                )
+    private class Paragraph(val text: String) {
+        val stops: IntArray
+        init {
+            val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT)
+            boundaries.setText(text)
+            val positions = ArrayList<Int>()
+            var offset = boundaries.first()
+            while (offset != BreakIterator.DONE) {
+                positions += offset
+                offset = boundaries.next()
             }
-            if (naturalSlots.size != columnCount) continue
-            val slots = if (orientation == Orientation.VERTICAL_RIGHT_TO_LEFT) {
-                naturalSlots.reversed()
-            } else {
-                naturalSlots
-            }
-            val columns = wrapVertical(
-                clusters = content,
-                capacities = slots.map { it.height / cellHeight },
-            ) ?: continue
-            if (!respectsKinsoku(columns)) continue
-            return columns.zip(slots).map { (column, slot) ->
-                val contentHeight = columnClusters(column).size * cellHeight
-                val top = slot.top + (slot.height - contentHeight) / 2
-                Run(
-                    text = column,
-                    bounds = IntRect(
-                        left = slot.left,
-                        top = top,
-                        right = slot.right,
-                        bottom = top + contentHeight,
-                    ),
-                )
-            }
+            stops = positions.toIntArray()
         }
-        return null
+        val size get() = stops.lastIndex
+        fun slice(start: Int, end: Int): String = text.substring(stops[start], stops[end])
+        fun blank(i: Int): Boolean = text[stops[i]].isWhitespace()
+
+        fun breakAt(i: Int): Boolean {
+            if (i >= size || i == 0) return true
+            val pos = stops[i]
+            val before = text[pos - 1]
+            val after = text[pos]
+            if (before.isWhitespace()) return true
+            if (before in opening || after in closing) return false
+            fun asciiWord(ch: Char) = ch.code < 128 && (ch.isLetterOrDigit() || ch == '_')
+            return !(asciiWord(before) && asciiWord(after))
+        }
     }
 
-    private fun horizontalSlot(
-        width: Int,
-        height: Int,
-        mask: BooleanArray,
-        top: Int,
-        bottom: Int,
-        inset: Int,
-    ): IntRect? {
-        if (top < 0 || bottom > height || bottom <= top) return null
-        val valid = BooleanArray(width) { true }
-        for (y in top until bottom) {
-            val row = y * width
-            for (x in 0 until width) {
-                valid[x] = valid[x] && mask[row + x]
-            }
-        }
-        val interval = longestTrueInterval(valid) ?: return null
-        val left = interval.first + inset
-        val right = interval.second - inset
-        return if (right > left) IntRect(left, top, right, bottom) else null
-    }
-
-    private fun verticalSlot(
-        width: Int,
-        height: Int,
-        mask: BooleanArray,
-        left: Int,
-        right: Int,
-        inset: Int,
-    ): IntRect? {
-        if (left < 0 || right > width || right <= left) return null
-        val valid = BooleanArray(height) { true }
-        for (x in left until right) {
-            for (y in 0 until height) {
-                valid[y] = valid[y] && mask[y * width + x]
-            }
-        }
-        val interval = longestTrueInterval(valid) ?: return null
-        val top = interval.first + inset
-        val bottom = interval.second - inset
-        return if (bottom > top) IntRect(left, top, right, bottom) else null
-    }
-
-    private fun longestTrueInterval(values: BooleanArray): Pair<Int, Int>? {
-        var bestStart = -1
-        var bestEnd = -1
-        var start = -1
-        for (index in 0..values.size) {
-            val set = index < values.size && values[index]
-            if (set && start < 0) start = index
-            if (!set && start >= 0) {
-                if (index - start > bestEnd - bestStart) {
-                    bestStart = start
-                    bestEnd = index
+    private fun arrange(bands: Bands, text: Paragraph, direction: Orientation, font: Int, measurer: TextMeasurer): List<Run>? {
+        val horizontal = direction == Orientation.HORIZONTAL
+        val stride = ceil(font * if (horizontal) 1.22f else 1.18f).toInt()
+        val cell = ceil(font * 1.12f).toInt()
+        val margin = ceil(font * 0.24f).toInt()
+        val slots = HashMap<Int, IntRange?>()
+        for (count in 1..bands.across / stride) {
+            val first = (bands.across - count * stride) / 2
+            val runs = ArrayList<Run>(count)
+            var start = 0
+            var possible = true
+            for (n in 0 until count) {
+                val index = if (direction == Orientation.VERTICAL_RIGHT_TO_LEFT) count - n - 1 else n
+                val v = first + index * stride
+                val interval = if (v in slots) slots[v] else bands.interval(v, stride, margin).also { slots[v] = it }
+                if (interval == null) { possible = false; break }
+                if (start >= text.size) continue
+                val capacity = interval.last + 1 - interval.first
+                var end: Int
+                if (horizontal) {
+                    var fit = start
+                    while (fit < text.size && measurer.measure(text.slice(start, fit + 1).trimEnd(), font) <= capacity) fit++
+                    if (fit == start) { possible = false; break }
+                    end = fit
+                    while (end > start + 1 && !text.breakAt(end)) end--
+                } else {
+                    val maximum = minOf(text.size, start + capacity / cell)
+                    if (maximum <= start) { possible = false; break }
+                    end = maximum
+                    while (end > start && !text.breakAt(end)) end--
+                    if (end == start) end = maximum
                 }
-                start = -1
+                val value = text.slice(start, end).trim()
+                if (value.isEmpty() || value.last() in opening || (runs.isNotEmpty() && value.first() in closing)) {
+                    possible = false
+                    break
+                }
+                val advance = if (horizontal) ceil(measurer.measure(value, font)).toInt().coerceIn(0, capacity) else (end - start) * cell
+                val u = interval.first + (capacity - advance) / 2
+                val rect = if (horizontal) IntRect(u, v, u + advance, v + stride) else IntRect(v, u, v + stride, u + advance)
+                runs += Run(value, rect)
+                start = end
+                while (start < text.size && text.blank(start)) start++
             }
+            if (possible && start == text.size) return runs
         }
-        return if (bestStart >= 0) bestStart to bestEnd else null
+        return null
     }
-
-    private fun wrapHorizontal(
-        clusters: List<String>,
-        widths: List<Float>,
-        fontSizePx: Int,
-        textMeasurer: TextMeasurer,
-    ): List<String>? {
-        val output = mutableListOf<String>()
-        var start = skipSpaces(clusters, 0)
-        widths.forEach { width ->
-            if (start >= clusters.size) return@forEach
-            val end = fittingBreak(
-                clusters = clusters,
-                start = start,
-                maximumWidth = width,
-            ) { candidate ->
-                textMeasurer.measure(candidate, fontSizePx)
-            }
-            if (end <= start) return null
-            val line = clusters.subList(start, end).joinToString("").trim()
-            if (line.isEmpty()) return null
-            output += line
-            start = skipSpaces(clusters, end)
-        }
-        return output.takeIf { start >= clusters.size }
-    }
-
-    private fun wrapVertical(
-        clusters: List<String>,
-        capacities: List<Int>,
-    ): List<String>? {
-        val output = mutableListOf<String>()
-        var start = 0
-        capacities.forEach { capacity ->
-            if (start >= clusters.size) return@forEach
-            if (capacity <= 0) return null
-            var end = minOf(clusters.size, start + capacity)
-            if (end < clusters.size) {
-                val preferred = (end downTo start + 1).firstOrNull { canBreak(clusters, it) }
-                if (preferred != null) end = preferred
-            }
-            if (end <= start) return null
-            output += clusters.subList(start, end).joinToString("")
-            start = end
-        }
-        return output.takeIf { start >= clusters.size }
-    }
-
-    private fun fittingBreak(
-        clusters: List<String>,
-        start: Int,
-        maximumWidth: Float,
-        measure: (String) -> Float,
-    ): Int {
-        var end = start
-        var lastBreak = -1
-        while (end < clusters.size) {
-            val candidateEnd = end + 1
-            val candidate = clusters.subList(start, candidateEnd).joinToString("").trimEnd()
-            if (candidate.isNotEmpty() && measure(candidate) > maximumWidth) break
-            end = candidateEnd
-            if (canBreak(clusters, end)) lastBreak = end
-        }
-        if (end == clusters.size) return end
-        if (lastBreak > start) return lastBreak
-        if (end <= start) return start
-        var hardBreak = end
-        while (hardBreak > start + 1 && !canBreak(clusters, hardBreak)) hardBreak--
-        return if (hardBreak > start) hardBreak else end
-    }
-
-    private fun canBreak(clusters: List<String>, position: Int): Boolean {
-        if (position <= 0 || position >= clusters.size) return true
-        val before = clusters[position - 1]
-        val after = clusters[position]
-        if (before.isBlank()) return true
-        if (before.last() in PROHIBITED_LINE_END) return false
-        if (after.first() in PROHIBITED_LINE_START) return false
-        if (before == "-" || before == "—") return true
-        if (before.isAsciiWord() && after.isAsciiWord()) return false
-        return true
-    }
-
-    private fun skipSpaces(clusters: List<String>, start: Int): Int {
-        var index = start
-        while (index < clusters.size && clusters[index].isBlank()) index++
-        return index
-    }
-
-    private fun normalize(text: String): String =
-        text.replace(Regex("\\s+"), " ").trim()
-
-    private fun clusters(text: String): List<String> {
-        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
-        iterator.setText(text)
-        val output = mutableListOf<String>()
-        var start = iterator.first()
-        var end = iterator.next()
-        while (end != BreakIterator.DONE) {
-            output += text.substring(start, end)
-            start = end
-            end = iterator.next()
-        }
-        return output
-    }
-
-    private fun columnClusters(text: String): List<String> = clusters(text)
-
-    private fun String.isAsciiWord(): Boolean =
-        length == 1 && first().code < 128 && (first().isLetterOrDigit() || first() == '_')
-
-    private fun rejected(
-        reason: Reason,
-        orientation: Orientation,
-    ) = Result(
-        accepted = false,
-        reason = reason,
-        orientation = orientation,
-        fontSizePx = 0,
-        runs = emptyList(),
-    )
-
-    private const val HORIZONTAL_LINE_HEIGHT_RATIO = 1.22f
-    private const val VERTICAL_COLUMN_WIDTH_RATIO = 1.18f
-    private const val VERTICAL_CELL_HEIGHT_RATIO = 1.12f
-    private const val SHAPE_INSET_RATIO = 0.24f
-
-    private val PROHIBITED_LINE_START = setOf(
-        '、', '。', '，', '．', '！', '？', '：', '；',
-        '）', '］', '｝', '〉', '》', '」', '』', '】',
-        '〕', '〗', '〙', '〛', '”', '’', '…', 'ー',
-        ',', '.', '!', '?', ':', ';', ')', ']', '}',
-    )
-    private val PROHIBITED_LINE_END = setOf(
-        '（', '［', '｛', '〈', '《', '「', '『', '【',
-        '〔', '〖', '〘', '〚', '“', '‘', '(', '[', '{',
-    )
 }

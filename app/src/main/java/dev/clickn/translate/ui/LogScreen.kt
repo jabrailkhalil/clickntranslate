@@ -466,7 +466,7 @@ internal fun calculateImagePreviewSampleSize(width: Int, height: Int, maxDimensi
 }
 
 internal fun zipImageEntryName(logId: Long, imagePath: String): String =
-    "images/$logId-${sanitizeZipFileName(File(imagePath).name)}"
+    "images/$logId-${sanitizeZipFileName(imagePath.substringAfterLast('/').substringAfterLast('\\'))}"
 
 internal fun sanitizeZipFileName(rawName: String): String {
     val safe = buildString(rawName.length) {

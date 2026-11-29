@@ -880,7 +880,7 @@ class MainScreenPresetCarouselTest {
             Case("shorter backward path", 100, 5, 3, 98),
             Case("tie prefers forward", 100, 4, 2, 102),
             Case("target index is normalized", 100, 5, 6, 101),
-            Case("lower boundary is clamped", 0, 5, 4, 0),
+            Case("lower boundary selects the first reachable matching page", 0, 5, 4, 4),
         ).forEach { case ->
             assertEquals(
                 case.name,

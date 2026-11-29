@@ -69,7 +69,8 @@ data class GalleryTranslationSegment(
                 sourceBoxes = block.sourceBoxes
                     .ifEmpty { listOf(block.boundingBox) }
                     .map(GalleryRect::from),
-                confidence = block.confidence,
+                // Some recognizers omit the score. Keep the recognized text JSON-serializable.
+                confidence = block.confidence.takeIf(Float::isFinite) ?: 0f,
                 recognizedLanguage = block.recognizedLanguage,
                 layoutOrientation = block.layoutOrientation
                     ?.takeUnless { it == TextOrientation.UNKNOWN }

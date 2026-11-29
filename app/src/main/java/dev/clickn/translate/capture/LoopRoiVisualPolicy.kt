@@ -1,113 +1,61 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.capture
 
 import android.graphics.Bitmap
-import android.graphics.Rect
+import android.graphics.Matrix
 import kotlin.math.abs
 
-internal data class LoopRoiVisualFingerprint(
-    val contextId: Int,
-    val roi: LoopTextRect,
-    val luminance: ByteArray,
-    val edges: ByteArray,
-)
+internal data class LoopRoiVisualFingerprint(val contextId: Int, val roi: LoopTextRect,
+                                            val luminance: ByteArray, val edges: ByteArray)
 
 internal object LoopRoiVisualFingerprintFactory {
-    private const val SAMPLE_WIDTH = 96
-    private const val SAMPLE_HEIGHT = 48
+    private const val width = 96
+    private const val height = 48
 
-    fun create(
-        bitmap: Bitmap,
-        roi: LoopTextRect,
-        contextId: Int,
-    ): LoopRoiVisualFingerprint? {
-        if (roi.left < 0 || roi.top < 0 || roi.right > bitmap.width || roi.bottom > bitmap.height) {
-            return null
+    fun create(bitmap: Bitmap, roi: LoopTextRect, contextId: Int): LoopRoiVisualFingerprint? {
+        if (bitmap.isRecycled || roi.left !in 0 until bitmap.width || roi.top !in 0 until bitmap.height ||
+            roi.right !in roi.left + 1..bitmap.width || roi.bottom !in roi.top + 1..bitmap.height) return null
+        val w = roi.right - roi.left
+        val h = roi.bottom - roi.top
+        val scale = Matrix().apply { setScale(width.toFloat() / w, height.toFloat() / h) }
+        // A single filtered crop and scale avoids retaining a second full-size region in each capture cycle.
+        val sample = Bitmap.createBitmap(bitmap, roi.left, roi.top, w, h, scale, true)
+        val pixels = IntArray(width * height)
+        try {
+            val readable = if (sample.config == Bitmap.Config.HARDWARE) sample.copy(Bitmap.Config.ARGB_8888, false) else sample
+            try { readable.getPixels(pixels, 0, width, 0, 0, width, height) }
+            finally { if (readable !== sample) readable.recycle() }
+        } finally { if (sample !== bitmap) sample.recycle() }
+        val luma = ByteArray(pixels.size) {
+            val p = pixels[it]
+            ((77 * (p ushr 16 and 255) + 150 * (p ushr 8 and 255) + 29 * (p and 255)) ushr 8).toByte()
         }
-        val androidRect = Rect(roi.left, roi.top, roi.right, roi.bottom)
-        if (!androidRect.intersect(0, 0, bitmap.width, bitmap.height) ||
-            androidRect.width() <= 0 || androidRect.height() <= 0
-        ) {
-            return null
-        }
-        val cropped = Bitmap.createBitmap(
-            bitmap,
-            androidRect.left,
-            androidRect.top,
-            androidRect.width(),
-            androidRect.height(),
-        )
-        var scaled: Bitmap? = null
-        return try {
-            val sampled = Bitmap.createScaledBitmap(cropped, SAMPLE_WIDTH, SAMPLE_HEIGHT, true)
-            scaled = sampled
-            val pixels = IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT)
-            sampled.getPixels(pixels, 0, SAMPLE_WIDTH, 0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT)
-            val luminance = ByteArray(pixels.size) { index ->
-                val color = pixels[index]
-                val red = color shr 16 and 0xFF
-                val green = color shr 8 and 0xFF
-                val blue = color and 0xFF
-                ((77 * red + 150 * green + 29 * blue) shr 8).toByte()
+        val edge = ByteArray(pixels.size)
+        fun contrast(a: Int, b: Int) = abs((luma[a].toInt() and 255) - (luma[b].toInt() and 255))
+        for (row in 1 until height - 1) {
+            for (i in row * width + 1 until (row + 1) * width - 1) {
+                edge[i] = ((contrast(i - 1, i + 1) + contrast(i - width, i + width)) / 2).toByte()
             }
-            LoopRoiVisualFingerprint(
-                contextId = contextId,
-                roi = roi,
-                luminance = luminance,
-                edges = edgeSample(luminance, SAMPLE_WIDTH, SAMPLE_HEIGHT),
-            )
-        } finally {
-            scaled?.takeIf { it !== cropped && it !== bitmap }?.recycle()
-            if (cropped !== bitmap) cropped.recycle()
         }
+        return LoopRoiVisualFingerprint(contextId, roi, luma, edge)
     }
-
-    private fun edgeSample(luminance: ByteArray, width: Int, height: Int): ByteArray =
-        ByteArray(luminance.size) { index ->
-            val x = index % width
-            val y = index / width
-            if (x == 0 || y == 0 || x == width - 1 || y == height - 1) {
-                0
-            } else {
-                val horizontal = abs(unsigned(luminance[index + 1]) - unsigned(luminance[index - 1]))
-                val vertical = abs(unsigned(luminance[index + width]) - unsigned(luminance[index - width]))
-                ((horizontal + vertical) / 2).coerceAtMost(255).toByte()
-            }
-        }
-
-    private fun unsigned(value: Byte): Int = value.toInt() and 0xFF
 }
 
 internal object LoopRoiVisualPolicy {
-    private const val LUMINANCE_WEIGHT = 0.35f
-    private const val EDGE_WEIGHT = 0.65f
-    private const val EDGE_CHANGE_THRESHOLD = 24
-    private const val LOCAL_EDGE_CHANGE_AMPLIFICATION = 12f
-
-    fun similarity(
-        previous: LoopRoiVisualFingerprint,
-        current: LoopRoiVisualFingerprint,
-    ): Float {
+    fun similarity(previous: LoopRoiVisualFingerprint, current: LoopRoiVisualFingerprint): Float {
         if (previous.contextId != current.contextId || previous.roi != current.roi) return 0f
-        val luminanceSimilarity = sampleSimilarity(previous.luminance, current.luminance)
-        val edgeSimilarity = minOf(
-            sampleSimilarity(previous.edges, current.edges),
-            localizedEdgeSimilarity(previous.edges, current.edges),
-        )
-        return (luminanceSimilarity * LUMINANCE_WEIGHT + edgeSimilarity * EDGE_WEIGHT)
-            .coerceIn(0f, 1f)
-    }
-
-    private fun sampleSimilarity(previous: ByteArray, current: ByteArray): Float =
-        LoopFrameChangePolicy.similarity(previous, current)
-
-    private fun localizedEdgeSimilarity(previous: ByteArray, current: ByteArray): Float {
-        if (previous.isEmpty() || previous.size != current.size) return 0f
-        val changed = previous.indices.count { index ->
-            abs((previous[index].toInt() and 0xFF) - (current[index].toInt() and 0xFF)) >=
-                EDGE_CHANGE_THRESHOLD
+        val base = LoopFrameChangePolicy.similarity(previous.luminance, current.luminance)
+        val a = previous.edges
+        val b = current.edges
+        if (a.isEmpty() || a.size != b.size) return .35f * base
+        var sum = 0L
+        var changed = 0
+        for (i in a.indices) {
+            val delta = abs((a[i].toInt() and 255) - (b[i].toInt() and 255))
+            sum += delta
+            if (delta >= 24) changed++
         }
-        val changedRatio = changed.toFloat() / previous.size
-        return (1f - changedRatio * LOCAL_EDGE_CHANGE_AMPLIFICATION).coerceIn(0f, 1f)
+        val mean = 1f - sum / (255f * a.size)
+        val local = (1f - 12f * (changed.toFloat() / a.size)).coerceIn(0f, 1f)
+        return (.35f * base + .65f * minOf(mean, local)).coerceIn(0f, 1f)
     }
 }

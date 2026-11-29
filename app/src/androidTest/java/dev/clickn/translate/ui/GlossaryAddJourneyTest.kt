@@ -74,17 +74,21 @@ class GlossaryAddJourneyTest {
         fun rows() = runBlocking { glossary.glossaryDao().listAll() }
     }
 
-    private fun action(label: String) =
-        compose.onNode((hasText(label) or hasContentDescription(label)) and hasClickAction())
+    private fun actionMatcher(label: String) = (hasText(label) or hasContentDescription(label)) and hasClickAction()
+
+    private fun action(label: String) = compose.onNode(actionMatcher(label))
+
+    private fun visibleControl(list: SemanticsNodeInteraction, matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        // The list first composes the item. Its options card can be taller than the viewport.
+        list.performScrollToNode(matcher)
+        return compose.onNode(matcher).performScrollTo().assertIsDisplayed()
+    }
 
     @Test fun singleTermRequiresBothFieldsAndConfirmsReplacingAnExistingEntry() = withScreen(false) { f ->
         val list = compose.onNode(hasScrollToIndexAction())
         val inputs = compose.onAllNodes(hasSetTextAction())
         val label = f.text(R.string.settings_save)
-        fun saveButton(): SemanticsNodeInteraction {
-            list.performScrollToNode(hasText(label) or hasContentDescription(label))
-            return action(label)
-        }
+        fun saveButton() = visibleControl(list, actionMatcher(label))
         inputs.assertCountEquals(2)
         f.capture("01-single-empty")
         saveButton().assertIsNotEnabled()
@@ -114,19 +118,19 @@ class GlossaryAddJourneyTest {
         inputs[0].performTextReplacement("Scoped sample")
         inputs[1].performTextReplacement("Локальная запись")
         val appButton = f.text(R.string.glossary_scope_select_app)
-        list.performScrollToNode(hasText(appButton))
-        action(appButton).performClick()
+        visibleControl(list, actionMatcher(appButton)).performClick()
         compose.onNode(hasText(f.text(R.string.glossary_app_picker_title)) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         f.capture("08-scope-picker")
         compose.onNodeWithText("Fixture Reader").performClick()
-        fun option(id: Int): SemanticsNodeInteraction {
-            val label = f.text(id)
-            list.performScrollToNode(hasText(label))
-            return action(label)
-        }
-        option(R.string.glossary_category_person).performClick()
-        option(R.string.glossary_case_sensitive).performClick()
-        option(R.string.glossary_enabled).performClick()
+        val category = visibleControl(list, actionMatcher(f.text(R.string.glossary_category_person)))
+        category.performClick()
+        category.assertIsSelected()
+        val matchCase = visibleControl(list, actionMatcher(f.text(R.string.glossary_case_sensitive)) and isToggleable())
+        matchCase.assertIsOff().performClick()
+        matchCase.assertIsOn()
+        val enabled = visibleControl(list, actionMatcher(f.text(R.string.glossary_enabled)) and isToggleable())
+        enabled.assertIsOn().performClick()
+        enabled.assertIsOff()
         f.capture("09-scoped-term")
         saveButton().performClick()
         compose.waitUntil(8_000) { f.exits.get() == 2 }
@@ -144,20 +148,21 @@ class GlossaryAddJourneyTest {
         f.capture("04-import-empty")
         choose.performClick()
         compose.waitUntil(8_000) { f.opens.get() == 1 }
-        val firstImport = action(f.text(R.string.glossary_import_action_count, 1))
-        firstImport.assertIsEnabled()
+        val firstImport = actionMatcher(f.text(R.string.glossary_import_action_count, 1))
+        compose.waitUntil(8_000) { compose.onAllNodes(firstImport).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(firstImport).assertIsEnabled()
         assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
         f.capture("05-import-preview")
         val issues = f.text(R.string.glossary_import_filter_problem, 1)
         val lazyList = compose.onNode(hasScrollToIndexAction())
-        lazyList.performScrollToNode(hasText(issues))
-        action(issues).performClick()
+        visibleControl(lazyList, actionMatcher(issues)).performClick()
         compose.onNodeWithText(f.text(R.string.glossary_import_status_empty_target)).assertExists()
         f.capture("06-import-issues")
         lazyList.performScrollToIndex(0)
         val replace = f.text(R.string.glossary_import_conflict_overwrite)
-        lazyList.performScrollToNode(hasText(replace) and isSelectable())
-        compose.onNode(hasText(replace) and isSelectable()).performClick()
+        val replaceButton = visibleControl(lazyList, hasText(replace) and isSelectable())
+        replaceButton.assertIsNotSelected().performClick()
+        replaceButton.assertIsSelected()
         val commit = action(f.text(R.string.glossary_import_action_count, 2))
         commit.assertIsEnabled()
         f.capture("07-import-replace")

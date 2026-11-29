@@ -73,40 +73,50 @@ internal object PresetCredentialPolicy {
 
     private fun Group.binding(settings: Settings): String = name + ":" + endpoint(settings).trim().trimEnd('/')
 
-    // Never serialize the whole Settings object on every form recomposition just to compare credentials.
-    private fun values(settings: Settings): Map<String, String> = with(settings) { mapOf(
-        "libreTranslateApiKey" to libreTranslateApiKey,
-        "apiKey" to apiKey, "anthropicApiKey" to anthropicApiKey,
-        "deeplApiKey" to deeplApiKey, "deeplCustomToken" to deeplCustomToken,
-        "niuTransApiKey" to niuTransApiKey, "niuTransAppId" to niuTransAppId,
-        "youdaoAppKey" to youdaoAppKey, "youdaoAppSecret" to youdaoAppSecret,
-        "volcAccessKeyId" to volcAccessKeyId, "volcSecretAccessKey" to volcSecretAccessKey,
-        "baiduFanyiAppId" to baiduFanyiAppId, "baiduFanyiSecretKey" to baiduFanyiSecretKey,
-        "tencentSecretId" to tencentSecretId, "tencentSecretKey" to tencentSecretKey,
-        "baiduOcrApiKey" to baiduOcrApiKey, "baiduOcrSecretKey" to baiduOcrSecretKey,
-        "paddleAiStudioToken" to paddleAiStudioToken, "ttsHttpBearerToken" to ttsHttpBearerToken,
-        "ttsVolcengineApiKey" to ttsVolcengineApiKey, "ttsMiniMaxApiKey" to ttsMiniMaxApiKey,
-        "ttsMimoApiKey" to ttsMimoApiKey,
-    ) }
+    private val readers: Map<String, (Settings) -> String> = mapOf(
+        "libreTranslateApiKey" to Settings::libreTranslateApiKey,
+        "apiKey" to Settings::apiKey,
+        "anthropicApiKey" to Settings::anthropicApiKey,
+        "deeplApiKey" to Settings::deeplApiKey,
+        "deeplCustomToken" to Settings::deeplCustomToken,
+        "niuTransApiKey" to Settings::niuTransApiKey,
+        "niuTransAppId" to Settings::niuTransAppId,
+        "youdaoAppKey" to Settings::youdaoAppKey,
+        "youdaoAppSecret" to Settings::youdaoAppSecret,
+        "volcAccessKeyId" to Settings::volcAccessKeyId,
+        "volcSecretAccessKey" to Settings::volcSecretAccessKey,
+        "baiduFanyiAppId" to Settings::baiduFanyiAppId,
+        "baiduFanyiSecretKey" to Settings::baiduFanyiSecretKey,
+        "tencentSecretId" to Settings::tencentSecretId,
+        "tencentSecretKey" to Settings::tencentSecretKey,
+        "baiduOcrApiKey" to Settings::baiduOcrApiKey,
+        "baiduOcrSecretKey" to Settings::baiduOcrSecretKey,
+        "paddleAiStudioToken" to Settings::paddleAiStudioToken,
+        "ttsHttpBearerToken" to Settings::ttsHttpBearerToken,
+        "ttsVolcengineApiKey" to Settings::ttsVolcengineApiKey,
+        "ttsMiniMaxApiKey" to Settings::ttsMiniMaxApiKey,
+        "ttsMimoApiKey" to Settings::ttsMimoApiKey,
+    )
 
     fun capture(id: String, settings: Settings): PresetCredentialRecord {
-        val values = values(settings)
         return PresetCredentialRecord(id, selectedGroups(settings).associate { group ->
-            group.name to PresetCredentialGroup(
-                group.binding(settings),
-                group.fields.associateWith { values.getValue(it) },
-            )
+            group.name to PresetCredentialGroup(group.binding(settings), group.fields.associateWith { readers.getValue(it)(settings) })
         })
     }
 
     fun matches(id: String, settings: Settings, record: PresetCredentialRecord?): Boolean {
-        val expected = capture(id, settings)
-        if (record == null) return !expected.hasCredentials
-        return expected == record
+        val groups = selectedGroups(settings)
+        if (record == null) return groups.none { group -> group.fields.any { readers.getValue(it)(settings).isNotEmpty() } }
+        if (record.ownerId != id || record.groups.size != groups.size) return false
+        return groups.all { group ->
+            val stored = record.groups[group.name] ?: return@all false
+            stored.binding == group.binding(settings) && stored.values.size == group.fields.size &&
+                group.fields.all { stored.values[it] == readers.getValue(it)(settings) }
+        }
     }
 
     fun apply(id: String, settings: Settings, record: PresetCredentialRecord?): Settings {
-        val values = values(settings).toMutableMap()
+        val values = readers.mapValuesTo(mutableMapOf()) { (_, read) -> read(settings) }
         for (group in selectedGroups(settings)) {
             val saved = record?.takeIf { it.ownerId == id }?.groups?.get(group.name)
                 ?.takeIf { it.binding == group.binding(settings) }

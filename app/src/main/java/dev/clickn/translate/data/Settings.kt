@@ -29,11 +29,15 @@ const val MAX_TTS_PLAYBACK_GAIN_DB = 24
 internal fun normalizedFloatingButtonAlpha(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0.1f, 1f) else 1f
 
-fun defaultTranslationTarget(locale: java.util.Locale = java.util.Locale.getDefault()): String = when {
-    locale.language == "zh" -> if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) "zh-TW" else "zh-CN"
-    locale.language == "no" -> "nb"
-    Languages.ALL.any { it.code == locale.language } -> locale.language
-    else -> "en"
+fun defaultTranslationTarget(locale: java.util.Locale = java.util.Locale.getDefault()): String = when (locale.language) {
+    "zh" -> when {
+        locale.script.equals("Hant", true) -> "zh-TW"
+        locale.script.equals("Hans", true) -> "zh-CN"
+        locale.country in listOf("HK", "MO", "TW") -> "zh-TW"
+        else -> "zh-CN"
+    }
+    "no" -> "nb"
+    else -> Languages.byCode(locale.language).takeUnless { it == Languages.AUTO }?.code ?: "en"
 }
 
 /** User configuration shared by screen, image and text translation. */

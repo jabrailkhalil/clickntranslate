@@ -19,11 +19,14 @@ data class AutoOcrSettings(
     val additionalLanguages: List<String> = emptyList(),
 ) {
     fun normalized() = copy(
-        routes = routes.entries
-            .filter { (code, route) -> code.isNotBlank() && languageKey(code) != "auto" &&
-                route.engine != OcrEngineKind.ML_KIT_AUTO }
-            .associate { (code, route) -> languageKey(code) to route }
-            .toSortedMap(),
+        routes = buildMap {
+            for ((language, route) in routes) {
+                val code = languageKey(language)
+                if (code.isNotEmpty() && code != "auto" && code != "und" && route.engine != OcrEngineKind.ML_KIT_AUTO) {
+                    put(code, route)
+                }
+            }
+        }.toSortedMap(),
         additionalLanguages = additionalLanguages.map(::languageKey)
             .filter { it.isNotBlank() && it != "auto" && it != "und" }
             .distinct().sorted(),

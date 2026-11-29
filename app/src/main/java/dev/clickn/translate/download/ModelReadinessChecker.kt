@@ -56,26 +56,18 @@ class ModelReadinessChecker @Inject constructor(
     private val tesseractModels: TesseractModelStore,
     private val mlKit: MlKitOnDeviceTranslator,
 ) {
-    @Volatile private var downloadedMlKitLanguages: Set<String> = emptySet()
-    private val mlKitInventoryLock = Any()
-    private var mlKitInventoryRevision = 0L
+    private val languageModels = MlKitReadinessInventory()
 
-    fun invalidateMlKitInventory() = synchronized(mlKitInventoryLock) {
-        mlKitInventoryRevision++
-        downloadedMlKitLanguages = emptySet()
-    }
+    fun invalidateMlKitInventory() = languageModels.invalidate()
 
-    /** Explicit inventory refresh only; never initiates a model download. */
+    /** Only an explicit readiness check queries the SDK. */
     suspend fun refresh(specs: List<ModelDownloadSpec>) {
         if (specs.any { it.type == ModelDownloadType.TESSERACT_ARABIC }) tesseractModels.refresh()
         if (specs.any { it.type == ModelDownloadType.ML_KIT_TRANSLATION }) {
-            val revision = synchronized(mlKitInventoryLock) { mlKitInventoryRevision }
-            val installed = mlKit.getDownloadedLanguageModels()
-            synchronized(mlKitInventoryLock) {
-                if (revision == mlKitInventoryRevision) downloadedMlKitLanguages = installed
-            }
+            languageModels.refresh { mlKit.getDownloadedLanguageModels() }
         }
     }
+
     fun check(spec: ModelDownloadSpec): ModelReadiness =
         modelReadinessWithDependencies(spec, ::checkArtifact)
 
@@ -85,7 +77,7 @@ class ModelReadinessChecker @Inject constructor(
             if (tesseractModels.state.value.ready) TesseractModelFiles.models.sumOf { it.bytes } else 0L)
         ModelDownloadType.ML_KIT_TRANSLATION -> {
             val (source, target) = spec.mlKitLanguages()
-            ModelReadiness(spec, source == target || downloadedMlKitLanguages.containsAll(
+            ModelReadiness(spec, source == target || languageModels.installed.containsAll(
                 MlKitLanguagePolicy.requiredDownloadLanguages(source, target)), true)
         }
         ModelDownloadType.PADDLE -> {
@@ -141,4 +133,22 @@ class ModelReadinessChecker @Inject constructor(
     fun llm(kind: LlmModelKind): ModelReadiness = check(ModelDownloadSpec.llm(kind))
 
     fun isLocalLlmSupported(): Boolean = localLlmDeviceCapability.isSupported()
+}
+
+/** Discard obsolete SDK snapshots when a deletion or another refresh overlaps this read. */
+internal class MlKitReadinessInventory {
+    @Volatile var installed: Set<String> = emptySet()
+        private set
+    private var generation = 0L
+
+    @Synchronized fun invalidate() {
+        generation++
+        installed = emptySet()
+    }
+
+    suspend fun refresh(query: suspend () -> Set<String>) {
+        val token = synchronized(this) { ++generation }
+        val snapshot = query().toSet()
+        synchronized(this) { if (generation == token) installed = snapshot }
+    }
 }

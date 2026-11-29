@@ -151,15 +151,16 @@ object Languages {
     )
 
     /** 按 code 反查名称（跟随当前 context locale）；找不到时返回 code 本身。 */
+    private fun key(code: String) = code.trim().replace('_', '-').lowercase(java.util.Locale.ROOT)
+    private val indexed = ALL.associateBy { key(it.code) }
+
     fun nameOf(context: Context, code: String): String {
-        val lang = ALL.firstOrNull { it.code.equals(code, ignoreCase = true) }
-            ?: return languageDisplayName(code, context.resources.configuration.locales[0])
-        return context.getString(lang.nameRes)
+        val known = indexed[key(code)]
+        return if (known == null) languageDisplayName(code, context.resources.configuration.locales[0])
+            else context.getString(known.nameRes)
     }
 
-    /** 按 code 查 Language 对象；找不到返回 [AUTO]。 */
-    fun byCode(code: String): Language =
-        ALL.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: AUTO
+    fun byCode(code: String): Language = indexed[key(code)] ?: AUTO
 
     /** 按 code/已解析的 name 子串模糊匹配，大小写不敏感。name 用当前 locale 解析。 */
     fun search(context: Context, query: String): List<Language> {

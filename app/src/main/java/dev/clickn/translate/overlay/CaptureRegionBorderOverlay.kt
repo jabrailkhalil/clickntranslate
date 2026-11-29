@@ -114,9 +114,13 @@ internal class CaptureRegionBorderOverlay(
         )
         val params = borderLayoutParams(screenWidth, screenHeight)
         if (borderView == null) {
-            if (runCatching { addSourceView(view, params) }.isSuccess) {
-                borderView = view
+            try {
+                addSourceView(view, params)
+            } catch (failure: RuntimeException) {
+                timber.log.Timber.w(failure, "Could not attach the capture region border")
+                return
             }
+            borderView = view
         } else {
             runCatching { wm.updateViewLayout(view, params) }
         }
@@ -371,10 +375,7 @@ internal class CaptureRegionBorderOverlay(
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
+        allowOverlayInDisplayCutout()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             fitInsetsTypes = 0
             fitInsetsSides = 0
@@ -382,13 +383,8 @@ internal class CaptureRegionBorderOverlay(
     }
 
     private fun physicalScreenSize(): Pair<Int, Int> {
-        val metrics = android.util.DisplayMetrics()
-        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE)
-            as android.hardware.display.DisplayManager
-        val display = displayManager.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-        @Suppress("DEPRECATION")
-        display.getRealMetrics(metrics)
-        return metrics.widthPixels to metrics.heightPixels
+        val size = dev.clickn.translate.util.physicalDisplaySize(context)
+        return size.width to size.height
     }
 
     private companion object {

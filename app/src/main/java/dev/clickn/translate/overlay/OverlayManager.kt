@@ -166,6 +166,7 @@ class OverlayManager(
     private var loadingView: View? = null
     private var errorView: View? = null
     private var countdownView: View? = null
+    private var countdownGeneration = 0L
     private var performanceView: StyledTranslationTextView? = null
     private var performanceLayoutParams: WindowManager.LayoutParams? = null
     private var performanceCaptureHidden: Boolean = false
@@ -548,7 +549,12 @@ class OverlayManager(
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = (96 * density).toInt()
         }
-        runCatching { addSourceView(container, params) }
+        try {
+            addSourceView(container, params)
+        } catch (failure: RuntimeException) {
+            Timber.w(failure, "Could not attach overlay notice")
+            return
+        }
         errorView = container
 
         // 用户点击立即关闭
@@ -584,6 +590,7 @@ class OverlayManager(
      */
     fun showStartCountdown(seconds: Int = 3, hintText: String, onFinish: () -> Unit) {
         cancelStartCountdown()
+        val generation = countdownGeneration
 
         val density = context.resources.displayMetrics.density
         val circleSize = (140 * density).toInt()
@@ -640,17 +647,24 @@ class OverlayManager(
             height = WindowManager.LayoutParams.WRAP_CONTENT
             gravity = Gravity.CENTER
         }
-        runCatching { addSourceView(container, params) }
-        countdownView = container
+        // The countdown also schedules capture. Keep its timer if Android temporarily refuses the window.
+        try {
+            addSourceView(container, params)
+            countdownView = container
+        } catch (failure: RuntimeException) {
+            Timber.w(failure, "Could not attach countdown")
+        }
 
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         fun tick(left: Int) {
-            if (countdownView !== container) return // 已被 cancelStartCountdown
+            if (countdownGeneration != generation) return
             if (left <= 0) {
-                runCatching { removeSourceView(container) }
-                if (countdownView === container) countdownView = null
+                if (countdownView === container) {
+                    runCatching { removeSourceView(container) }
+                    countdownView = null
+                }
                 // 给 WindowManager ~3 帧时间让圆圈真正从屏幕消失，再放调用方进 captureOnce
-                handler.postDelayed({ onFinish() }, 80L)
+                handler.postDelayed({ if (countdownGeneration == generation) onFinish() }, 80L)
                 return
             }
             countText.text = left.toString()
@@ -661,6 +675,7 @@ class OverlayManager(
 
     /** 倒计时未结束时调用：移除圆圈，**不** 触发 onFinish（适合「用户中途又切回 OFF」的场景）。 */
     fun cancelStartCountdown() {
+        countdownGeneration++
         countdownView?.let { runCatching { removeSourceView(it) } }
         countdownView = null
     }
@@ -702,7 +717,12 @@ class OverlayManager(
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = (96 * density).toInt()
         }
-        runCatching { addSourceView(container, params) }
+        try {
+            addSourceView(container, params)
+        } catch (failure: RuntimeException) {
+            Timber.w(failure, "Could not attach overlay notice")
+            return
+        }
         errorView = container
 
         container.setOnClickListener {
@@ -1666,8 +1686,10 @@ class OverlayManager(
         addResult
             .onSuccess { VerticalDiagnosticLog.i("${diagPrefix}overlay window added host=$host") }
             .onFailure { VerticalDiagnosticLog.w(it, "${diagPrefix}overlay window add failed host=$host") }
-        blocksView = root
-        if (addResult.isSuccess) raisePerformanceOverlayAboveTranslation()
+        if (addResult.isSuccess) {
+            blocksView = root
+            raisePerformanceOverlayAboveTranslation()
+        }
     }
 
     private fun showBlocksInActionModeDialog(
@@ -1774,9 +1796,14 @@ class OverlayManager(
         root.setOnClickListener { clear() }
         val params = newLayoutParams()
         runCatching { addSourceView(root, params) }
-            .onSuccess { raisePerformanceOverlayAboveTranslation() }
-            .onFailure { Timber.w(it, "Failed to show OCR debug boxes") }
-        blocksView = root
+            .onSuccess {
+                blocksView = root
+                raisePerformanceOverlayAboveTranslation()
+            }
+            .onFailure {
+                Timber.w(it, "Failed to show OCR debug boxes")
+                return
+            }
         VerticalDiagnosticLog.i(
             "${diagnosticId.toDiagPrefix()}overlay OCR debug boxes count=${blocks.size} " +
                 "source=$ocrDebugShowSourceText translation=$ocrDebugShowTranslation"
@@ -2397,10 +2424,7 @@ class OverlayManager(
             x = 0
             y = 0
             // 把 cutout / system bar 也算进 layout 区域，确保 overlay (0,0) = 物理屏幕 (0,0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
+            allowOverlayInDisplayCutout()
             // 设置 fitInsetsTypes = 0，告诉系统这个 window 不要让出任何 system inset
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 fitInsetsTypes = 0

@@ -18,6 +18,16 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 class SettingsScreenModelStatusTest {
 
+    @Test fun aQueuedBatchDoesNotReplaceTheVisibleProgressOfARunningModel() {
+        val manga = dev.clickn.translate.download.ModelDownloadSpec.mangaOcr()
+        val paddle = dev.clickn.translate.download.ModelDownloadSpec.paddle(PaddleModelVersion.V6_SMALL)
+        val running = ActiveModelDownloadUi(java.util.UUID.randomUUID(), true, paddle, emptyList(), "running", 45, 100, null)
+        val queued = running.copy(id = java.util.UUID.randomUUID(), active = false, spec = manga, specs = listOf(paddle, manga), downloaded = 0)
+        val visible = downloadsByModel(listOf(running, queued))
+        assertEquals(running, visible[paddle])
+        assertEquals(queued, visible[manga])
+    }
+
     @Test
     fun anthropicCompatibleLlm_hasDedicatedCloudConfigurationAndSearchTargets() {
         val source = File("src/main/java/dev/clickn/translate/ui/SettingsScreen.kt").readText()

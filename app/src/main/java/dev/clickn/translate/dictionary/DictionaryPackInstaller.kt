@@ -1,6 +1,8 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.dictionary
 
+import dev.clickn.translate.util.readChunk
+
 import android.content.Context
 import android.database.sqlite.SQLiteCantOpenDatabaseException
 import android.database.sqlite.SQLiteDatabaseCorruptException
@@ -76,7 +78,7 @@ class DictionaryPackInstaller @Inject constructor(
                             var total = 0L
                             while (true) {
                                 currentCoroutineContext().ensureActive()
-                                val count = packOperation(DictionaryPackFailureKind.READ) { source.read(buffer) }
+                                val count = packOperation(DictionaryPackFailureKind.READ) { source.readChunk(buffer) }
                                 if (count < 0) break
                                 total += count
                                 if (total > MAX_PACK_BYTES) {

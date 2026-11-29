@@ -5,6 +5,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LanguagePickerRowTapPolicyTest {
+    @Test fun regionalTagsKeepTheFirstPinAcrossDifferentProviderCasing() {
+        val order = indexedLanguageCodes(listOf(" ZH-tw ", "en", "zh-TW", "", "EN", "pt-BR"))
+        assertEquals(mapOf("zh-tw" to 0, "en" to 1, "pt-br" to 2), order)
+    }
+
 
     @Test
     fun rowTapAction_tableDriven_routesEnabledConflictAndUnavailableRows() {

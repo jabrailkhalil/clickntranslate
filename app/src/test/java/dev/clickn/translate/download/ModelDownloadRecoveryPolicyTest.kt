@@ -9,6 +9,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelDownloadRecoveryPolicyTest {
+    @Test fun progressStaysBoundedForUnknownAndVeryLargeTransfers() {
+        assertEquals(0, downloadPercent(1L, -1L))
+        assertEquals(0, downloadPercent(-5L, 8L))
+        assertEquals(50, downloadPercent(Long.MAX_VALUE / 2, Long.MAX_VALUE))
+        assertEquals(99, downloadPercent(Long.MAX_VALUE - 1, Long.MAX_VALUE))
+        assertEquals(100, downloadPercent(Long.MAX_VALUE, Long.MAX_VALUE))
+    }
+
     @Test fun pausedAndTerminalProgressNeverAnimates_table() {
         for (active in listOf(true, false)) for (total in listOf(-1L, 0L, 100L)) {
             val progress = dev.clickn.translate.ui.modelDownloadProgressFraction(25, total, active)

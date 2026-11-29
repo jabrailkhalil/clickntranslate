@@ -138,7 +138,7 @@ class AutomaticOcrRecognizer @Inject constructor(
                     }
                 }
                 results[kind] = blocks
-                Timber.tag("AutoOCR").d("candidate=%s blocks=%d score=%.3f languages=%s", kind,
+                if (settings.developerOptionsEnabled) Timber.tag("AutoOCR").d("candidate=%s blocks=%d score=%.3f languages=%s", kind,
                     blocks.size, AutoOcrLanguagePolicy.score(evidence(blocks)),
                     blocks.map { it.recognizedLanguage }.distinct())
             }
@@ -148,11 +148,16 @@ class AutomaticOcrRecognizer @Inject constructor(
             { AutoOcrEvidence(it.text, it.recognizedLanguage, it.confidence) }, ::overlaps)
         if (best.isEmpty()) return AutomaticOcrResult(best)
 
-        val groups = best.filter { it.recognizedLanguage != null }.groupBy { it.recognizedLanguage!! }
+        // Keep only one counter per script. TextBlocks and their crop geometry are already retained in best.
+        val languageSizes = linkedMapOf<String, Long>()
+        for (block in best) {
+            val language = block.recognizedLanguage ?: continue
+            languageSizes[language] = (languageSizes[language] ?: 0L) + block.text.length
+        }
         var result = best
         var usedManga = false
         // One refinement per detected language, never recursive Auto calls or an unbounded retry queue.
-        for ((language) in groups.entries.sortedByDescending { it.value.sumOf { b -> b.text.length } }.take(4)) {
+        for ((language) in languageSizes.entries.sortedByDescending { it.value }.take(4)) {
             val selected = route(language) ?: continue
             val effective = AutoOcrRoutingPolicy.settingsFor(settings, language, selected)
             val refined = try {
@@ -184,15 +189,25 @@ class AutomaticOcrRecognizer @Inject constructor(
                 usedManga = usedManga || selected.engine == OcrEngineKind.MANGA_OCR_JA
             }
         }
-        Timber.tag("AutoOCR").i("bootstrap=regions passes=%d languages=%s blocks=%d", passes.size, groups.keys, result.size)
+        Timber.tag("AutoOCR").i("bootstrap=regions passes=%d languages=%s blocks=%d", passes.size, languageSizes.keys, result.size)
         val mixed = if (wholePage) result else result.map { it.copy(parentRegionId = null) }
         return AutomaticOcrResult(mixed.sortedWith(compareBy({ it.boundingBox.top }, { it.boundingBox.left })), usedManga)
     }
 
     private fun overlaps(a: TextBlock, b: TextBlock): Boolean {
-        val x = (minOf(a.boundingBox.right, b.boundingBox.right) - maxOf(a.boundingBox.left, b.boundingBox.left)).coerceAtLeast(0)
-        val y = (minOf(a.boundingBox.bottom, b.boundingBox.bottom) - maxOf(a.boundingBox.top, b.boundingBox.top)).coerceAtLeast(0)
-        val area = minOf(a.boundingBox.width().toLong() * a.boundingBox.height(), b.boundingBox.width().toLong() * b.boundingBox.height())
-        return area > 0 && x.toLong() * y >= area * 0.5
+        return automaticRegionsOverlap(a.boundingBox, b.boundingBox, { it.left }, { it.top }, { it.right }, { it.bottom })
     }
+}
+
+internal inline fun <T> automaticRegionsOverlap(a: T, b: T, left: (T) -> Int, top: (T) -> Int,
+                                                right: (T) -> Int, bottom: (T) -> Int): Boolean {
+    val w1 = right(a).toLong() - left(a)
+    val h1 = bottom(a).toLong() - top(a)
+    val w2 = right(b).toLong() - left(b)
+    val h2 = bottom(b).toLong() - top(b)
+    if (minOf(w1,h1,w2,h2) <= 0L) return false
+    val width = minOf(right(a), right(b)).toLong() - maxOf(left(a),left(b))
+    val height = minOf(bottom(a),bottom(b)).toLong() - maxOf(top(a),top(b))
+    if (width <= 0L || height <= 0L) return false
+    return width * height.toDouble() >= .5 * minOf(w1 * h1.toDouble(), w2 * h2.toDouble())
 }

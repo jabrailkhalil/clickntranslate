@@ -1,281 +1,170 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
-import kotlin.math.min
+import android.graphics.Rect
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal fun sortTextBlocksForReading(
-    blocks: List<TextBlock>,
-    orientationHint: TextOrientation? = null
-): List<TextBlock> {
-    if (blocks.size <= 1) return blocks
-    val orientation = resolveTextBlockReadingOrientation(blocks, orientationHint)
-    return when (orientation) {
-        TextOrientation.VERTICAL_RTL -> if (blocks.hasMangaRegionSemantics()) {
-            sortMangaVerticalRtl(blocks)
-        } else {
-            sortVertical(blocks, leftToRight = false)
+private enum class ReadingAxis { X, Y }
+private fun Rect.start(axis: ReadingAxis) = if (axis == ReadingAxis.X) left else top
+private fun Rect.end(axis: ReadingAxis) = if (axis == ReadingAxis.X) right else bottom
+private fun Rect.span(axis: ReadingAxis) = end(axis).toLong() - start(axis)
+private fun Rect.mid(axis: ReadingAxis) = (start(axis).toLong() + end(axis)) / 2
+private fun ReadingAxis.other() = if (this == ReadingAxis.X) ReadingAxis.Y else ReadingAxis.X
+
+internal fun resolveTextBlockReadingOrientation(blocks: List<TextBlock>, orientationHint: TextOrientation? = null): TextOrientation {
+    if (orientationHint != null && orientationHint != TextOrientation.UNKNOWN) return orientationHint
+    dominantLayoutOrientation(blocks.map { it.layoutOrientation })?.let { return it }
+    var portrait = 0
+    var landscape = 0
+    for (block in blocks) {
+        val rect = block.boundingBox
+        val height = rect.span(ReadingAxis.Y)
+        val width = rect.span(ReadingAxis.X)
+        if (height > width * 1.3f) portrait++
+        if (width > height * 1.3f) landscape++
+    }
+    return if (portrait > landscape && portrait * 2L >= blocks.size) TextOrientation.VERTICAL_RTL else TextOrientation.HORIZONTAL_LTR
+}
+
+internal fun sortTextBlocksForReading(blocks: List<TextBlock>, orientationHint: TextOrientation? = null): List<TextBlock> {
+    if (blocks.size < 2) return blocks
+    val direction = resolveTextBlockReadingOrientation(blocks, orientationHint)
+    if (direction == TextOrientation.VERTICAL_RTL && blocks.any {
+        it.regionGranularity == TextRegionGranularity.BUBBLE || it.regionGranularity == TextRegionGranularity.FREE_TEXT
+    }) return splitMangaHorizontalBands(blocks).flatMap { orderLines(it, direction) }
+    return orderLines(blocks, direction)
+}
+
+private fun orderLines(blocks: List<TextBlock>, direction: TextOrientation): List<TextBlock> {
+    if (blocks.size < 2) return blocks
+    val columns = direction == TextOrientation.VERTICAL_LTR || direction == TextOrientation.VERTICAL_RTL
+    val axis = if (columns) ReadingAxis.X else ReadingAxis.Y
+    val reverseColumns = direction == TextOrientation.VERTICAL_RTL
+    val thickness = blocks.sumOf { it.boundingBox.span(axis).coerceAtLeast(1) }.toDouble() / blocks.size
+    val tolerance = maxOf(8f, thickness.toFloat() * if (columns) .75f else .65f)
+    val centerOrder = if (reverseColumns) compareByDescending<TextBlock> { it.boundingBox.mid(axis) }
+        else compareBy { it.boundingBox.mid(axis) }
+    val scan = blocks.sortedWith(centerOrder.thenBy { it.boundingBox.start(axis.other()) })
+    val lanes = mutableListOf<MutableList<TextBlock>>()
+    var lane = mutableListOf<TextBlock>()
+    var sum = 0L
+    for (block in scan) {
+        val center = block.boundingBox.mid(axis)
+        // Centers arrive monotonically. Once a lane is too far away it cannot accept a later block.
+        if (lane.isEmpty() || abs((sum.toDouble() / lane.size).toFloat() - center) > tolerance) {
+            lane = mutableListOf()
+            lanes.add(lane)
+            sum = 0L
         }
-        TextOrientation.VERTICAL_LTR -> sortVertical(blocks, leftToRight = true)
-        TextOrientation.HORIZONTAL_RTL -> sortHorizontal(blocks, leftToRight = false)
-        else -> sortHorizontal(blocks, leftToRight = true)
+        lane.add(block)
+        sum += center
     }
-}
-
-/**
- * Resolves a whole-page sequence before the floating-window "merge all" presentation collapses
- * every region into one translation unit.
- *
- * Ordinary OCR rendering deliberately keeps [sortTextBlocksForReading]'s conservative behavior.
- * A whole-page unit has stronger spatial evidence available: a blank horizontal tier separates
- * page sections, while a blank vertical tier separates columns inside a section. The cuts are
- * normalized by source-box thickness. For horizontal layouts, native wrapped paragraphs
- * distinguish prose columns from ordinary rows of controls or table cells.
- */
-internal fun sortTextBlocksForMergedPage(
-    blocks: List<TextBlock>,
-    orientationHint: TextOrientation? = null,
-): List<TextBlock> {
-    if (blocks.size <= 1) return blocks
-    return when (val orientation = resolveTextBlockReadingOrientation(blocks, orientationHint)) {
-        TextOrientation.VERTICAL_RTL -> sortVerticalPageByWhitespace(blocks, leftToRight = false)
-        TextOrientation.VERTICAL_LTR -> sortVerticalPageByWhitespace(blocks, leftToRight = true)
-        TextOrientation.HORIZONTAL_RTL -> sortHorizontalPage(blocks, leftToRight = false)
-        TextOrientation.HORIZONTAL_LTR -> sortHorizontalPage(blocks, leftToRight = true)
-        TextOrientation.STACKED,
-        TextOrientation.UNKNOWN -> sortHorizontal(blocks, leftToRight = true)
-    }
-}
-
-private fun sortHorizontalPage(blocks: List<TextBlock>, leftToRight: Boolean): List<TextBlock> {
-    if (!blocks.hasWrappedParagraph()) return sortHorizontal(blocks, leftToRight)
-    val gutter = 4 * mangaHorizontalBandGapThresholdPx(blocks)
-    fun readColumns(section: List<TextBlock>): List<TextBlock>? {
-        val columns = splitByWhitespace(section, gutter, { it.boundingBox.left },
-            { it.boundingBox.right }, { it.boundingBox.top })
-        if (columns.size < 2 || !columns.all { it.hasWrappedParagraph() }) return null
-        // Side-by-side content must share a vertical band. Staggered sections read top to bottom.
-        if (columns.maxOf { column -> column.minOf { it.boundingBox.top } } >=
-            columns.minOf { column -> column.maxOf { it.boundingBox.bottom } }) return null
-        // A native paragraph crossing the gutter provides conflicting evidence for this cut.
-        val seen = mutableSetOf<Int>()
-        for (column in columns) {
-            if (column.mapNotNull { it.parentRegionId }.toSet().any { !seen.add(it) }) return null
-        }
-        return (if (leftToRight) columns else columns.asReversed()).flatMap { sortHorizontal(it, leftToRight) }
-    }
-    readColumns(blocks)?.let { return it }
-    val sections = splitByWhitespace(blocks, gutter, { it.boundingBox.top },
-        { it.boundingBox.bottom }, { it.boundingBox.left })
-    if (sections.size == 1) return sortHorizontal(blocks, leftToRight)
-    val ordered = sections.map(::readColumns)
-    if (ordered.all { it == null }) return sortHorizontal(blocks, leftToRight)
-    return sections.flatMapIndexed { index, section -> ordered[index] ?: sortHorizontal(section, leftToRight) }
-}
-
-private fun List<TextBlock>.hasWrappedParagraph(): Boolean {
-    fun separateRows(boxes: List<android.graphics.Rect>) =
-        boxes.size > 1 && boxes.minOf { it.bottom } <= boxes.maxOf { it.top }
-    if (any { it.regionGranularity == TextRegionGranularity.PARAGRAPH && separateRows(it.sourceBoxes) }) return true
-    return filter { it.regionGranularity == TextRegionGranularity.LINE && it.parentRegionId != null }
-        .groupBy { it.parentRegionId }
-        .values.any { group -> separateRows(group.map { it.boundingBox }) }
-}
-
-/**
- * Manga pages commonly place right-to-left panels in horizontal tiers. A global X sort can
- * therefore consume a lower-right panel before the upper-left panel. Infer only unambiguous
- * horizontal whitespace tiers, then preserve the existing vertical RTL order inside each tier.
- * If a tall region bridges the whitespace, the page remains one tier and keeps the legacy order.
- */
-private fun sortMangaVerticalRtl(blocks: List<TextBlock>): List<TextBlock> =
-    splitMangaHorizontalBands(blocks).flatMap { band ->
-        sortVertical(band, leftToRight = false)
-    }
-
-private fun sortVerticalPageByWhitespace(
-    blocks: List<TextBlock>,
-    leftToRight: Boolean,
-): List<TextBlock> {
-    if (blocks.size <= 1) return blocks
-    val gapThreshold = mangaHorizontalBandGapThresholdPx(blocks)
-    val horizontalSections = splitByWhitespace(
-        blocks = blocks,
-        gapThreshold = gapThreshold,
-        start = { it.boundingBox.top },
-        end = { it.boundingBox.bottom },
-        secondary = { it.boundingBox.left },
-    )
-    if (horizontalSections.size > 1) {
-        return horizontalSections.flatMap { section ->
-            sortVerticalPageByWhitespace(section, leftToRight)
+    val ordered = if (columns) lanes else lanes.sortedBy { line -> line.minOf { it.boundingBox.top } }
+    return ordered.flatMap { line ->
+        when {
+            columns -> line.sortedBy { it.boundingBox.top }
+            direction == TextOrientation.HORIZONTAL_RTL -> line.sortedByDescending { it.boundingBox.right }
+            else -> line.sortedBy { it.boundingBox.left }
         }
     }
-
-    val verticalSections = splitByWhitespace(
-        blocks = blocks,
-        gapThreshold = gapThreshold,
-        start = { it.boundingBox.left },
-        end = { it.boundingBox.right },
-        secondary = { it.boundingBox.top },
-    )
-    if (verticalSections.size > 1) {
-        val ordered = if (leftToRight) verticalSections else verticalSections.asReversed()
-        return ordered.flatMap { section ->
-            sortVerticalPageByWhitespace(section, leftToRight)
-        }
-    }
-    return sortVertical(blocks, leftToRight)
-}
-
-internal fun splitMangaHorizontalBands(blocks: List<TextBlock>): List<List<TextBlock>> {
-    if (blocks.size <= 1) return listOf(blocks)
-    return splitByWhitespace(
-        blocks = blocks,
-        gapThreshold = mangaHorizontalBandGapThresholdPx(blocks),
-        start = { it.boundingBox.top },
-        end = { it.boundingBox.bottom },
-        secondary = { it.boundingBox.left },
-    )
-}
-
-private fun splitByWhitespace(
-    blocks: List<TextBlock>,
-    gapThreshold: Int,
-    start: (TextBlock) -> Int,
-    end: (TextBlock) -> Int,
-    secondary: (TextBlock) -> Int,
-): List<List<TextBlock>> {
-    if (blocks.size <= 1) return listOf(blocks)
-    val sorted = blocks.sortedWith(compareBy(start, secondary))
-    val bands = mutableListOf<MutableList<TextBlock>>()
-    var current = mutableListOf(sorted.first())
-    var currentEnd = end(sorted.first())
-    sorted.drop(1).forEach { block ->
-        val gap = start(block) - currentEnd
-        if (gap >= gapThreshold) {
-            bands += current
-            current = mutableListOf(block)
-            currentEnd = end(block)
-        } else {
-            current += block
-            currentEnd = maxOf(currentEnd, end(block))
-        }
-    }
-    bands += current
-    return bands
 }
 
 internal fun mangaHorizontalBandGapThresholdPx(blocks: List<TextBlock>): Int {
-    val sourceThicknesses = blocks.flatMap { block ->
-        val sources = block.sourceBoxes.takeIf { it.isNotEmpty() }
-            ?: listOf(block.boundingBox)
-        sources.map { source ->
-            min(source.rectWidth(), source.rectHeight()).coerceAtLeast(1)
-        }
-    }.sorted()
-    if (sourceThicknesses.isEmpty()) return 1
-    val middle = sourceThicknesses.size / 2
-    val median = if (sourceThicknesses.size % 2 == 0) {
-        (sourceThicknesses[middle - 1] + sourceThicknesses[middle]) / 2f
-    } else {
-        sourceThicknesses[middle].toFloat()
+    val sizes = mutableListOf<Long>()
+    fun measure(rect: Rect) { sizes.add(minOf(rect.span(ReadingAxis.X), rect.span(ReadingAxis.Y)).coerceAtLeast(1)) }
+    for (block in blocks) {
+        if (block.sourceBoxes.isEmpty()) measure(block.boundingBox) else block.sourceBoxes.forEach(::measure)
     }
-    return (median * 0.5f).roundToInt().coerceAtLeast(1)
+    if (sizes.isEmpty()) return 1
+    sizes.sort()
+    // Half the median thickness. This also handles an even number of rectangles.
+    return ((sizes[(sizes.size - 1) / 2] + sizes[sizes.size / 2]) * .25f).roundToInt().coerceAtLeast(1)
 }
 
-private fun List<TextBlock>.hasMangaRegionSemantics(): Boolean = any { block ->
-    block.regionGranularity == TextRegionGranularity.BUBBLE ||
-        block.regionGranularity == TextRegionGranularity.FREE_TEXT
+private fun strips(blocks: List<TextBlock>, axis: ReadingAxis, gap: Long): List<List<TextBlock>> {
+    if (blocks.size < 2) return listOf(blocks)
+    val ordered = blocks.sortedWith(compareBy({ it.boundingBox.start(axis) }, { it.boundingBox.start(axis.other()) }))
+    val pieces = mutableListOf<List<TextBlock>>()
+    var first = 0
+    var extent = ordered[0].boundingBox.end(axis)
+    for (i in 1 until ordered.size) {
+        val rect = ordered[i].boundingBox
+        if (rect.start(axis).toLong() - extent >= gap) {
+            pieces.add(ordered.subList(first, i))
+            first = i
+            extent = rect.end(axis)
+        } else extent = maxOf(extent, rect.end(axis))
+    }
+    pieces.add(ordered.subList(first, ordered.size))
+    return pieces
 }
 
-internal fun resolveTextBlockReadingOrientation(
-    blocks: List<TextBlock>,
-    orientationHint: TextOrientation? = null,
-): TextOrientation {
-    val layoutOrientation = dominantLayoutOrientation(blocks.map { it.layoutOrientation })
-    return when {
-        orientationHint != null && orientationHint != TextOrientation.UNKNOWN -> orientationHint
-        layoutOrientation != null -> layoutOrientation
-        inferVerticalByShape(blocks) -> TextOrientation.VERTICAL_RTL
-        else -> TextOrientation.HORIZONTAL_LTR
+internal fun splitMangaHorizontalBands(blocks: List<TextBlock>) =
+    strips(blocks, ReadingAxis.Y, mangaHorizontalBandGapThresholdPx(blocks).toLong())
+
+internal fun sortTextBlocksForMergedPage(blocks: List<TextBlock>, orientationHint: TextOrientation? = null): List<TextBlock> {
+    if (blocks.size < 2) return blocks
+    return when (val direction = resolveTextBlockReadingOrientation(blocks, orientationHint)) {
+        TextOrientation.VERTICAL_LTR, TextOrientation.VERTICAL_RTL -> {
+            val todo = ArrayDeque<List<TextBlock>>()
+            todo.addLast(blocks)
+            buildList {
+                while (todo.isNotEmpty()) {
+                    val section = todo.removeLast()
+                    val gap = mangaHorizontalBandGapThresholdPx(section).toLong()
+                    val tiers = strips(section, ReadingAxis.Y, gap)
+                    val parts = if (tiers.size > 1) tiers else {
+                        val cols = strips(section, ReadingAxis.X, gap)
+                        if (direction == TextOrientation.VERTICAL_RTL) cols.asReversed() else cols
+                    }
+                    if (parts.size > 1) parts.asReversed().forEach(todo::addLast) else addAll(orderLines(section, direction))
+                }
+            }
+        }
+        TextOrientation.HORIZONTAL_LTR, TextOrientation.HORIZONTAL_RTL -> horizontalPage(blocks, direction)
+        else -> orderLines(blocks, direction)
     }
 }
 
-private fun sortHorizontal(blocks: List<TextBlock>, leftToRight: Boolean): List<TextBlock> {
-    val avgHeight = blocks.map { it.boundingBox.rectHeight().coerceAtLeast(1) }.average().toFloat()
-    val sameLineThreshold = (avgHeight * 0.65f).coerceAtLeast(8f)
-    val lines = mutableListOf<MutableList<TextBlock>>()
-    for (block in blocks.sortedWith(compareBy({ it.boundingBox.rectCenterY() }, { it.boundingBox.left }))) {
-        val line = lines.firstOrNull { existing ->
-            kotlin.math.abs(existing.centerY() - block.boundingBox.rectCenterY()) <= sameLineThreshold
-        }
-        if (line == null) {
-            lines += mutableListOf(block)
-        } else {
-            line += block
-        }
+private fun wrapped(blocks: List<TextBlock>): Boolean {
+    val parents = mutableMapOf<Int, Pair<Int, Int>>()
+    for (block in blocks) {
+        if (block.regionGranularity == TextRegionGranularity.PARAGRAPH && block.sourceBoxes.size > 1 &&
+            block.sourceBoxes.minOf { it.bottom } <= block.sourceBoxes.maxOf { it.top }) return true
+        val id = block.parentRegionId ?: continue
+        if (block.regionGranularity != TextRegionGranularity.LINE) continue
+        val box = block.boundingBox
+        val previous = parents[id]
+        val latestTop = maxOf(previous?.first ?: box.top, box.top)
+        val earliestBottom = minOf(previous?.second ?: box.bottom, box.bottom)
+        if (previous != null && latestTop >= earliestBottom) return true
+        parents[id] = latestTop to earliestBottom
     }
-    return lines
-        .sortedBy { it.minOf { block -> block.boundingBox.top } }
-        .flatMap { line ->
-            if (leftToRight) line.sortedBy { it.boundingBox.left }
-            else line.sortedByDescending { it.boundingBox.right }
-        }
+    return false
 }
 
-private fun sortVertical(
-    blocks: List<TextBlock>,
-    leftToRight: Boolean
-): List<TextBlock> {
-    val avgWidth = blocks.map { it.boundingBox.rectWidth().coerceAtLeast(1) }.average().toFloat()
-    val sameColumnThreshold = (avgWidth * 0.75f).coerceAtLeast(8f)
-    val columns = mutableListOf<MutableList<TextBlock>>()
-    val byColumn = if (leftToRight) {
-        blocks.sortedWith(compareBy({ it.boundingBox.rectCenterX() }, { it.boundingBox.top }))
-    } else {
-        blocks.sortedWith(compareByDescending<TextBlock> { it.boundingBox.rectCenterX() }.thenBy { it.boundingBox.top })
-    }
-    for (block in byColumn) {
-        val column = columns.firstOrNull { existing ->
-            kotlin.math.abs(existing.centerX() - block.boundingBox.rectCenterX()) <= sameColumnThreshold
+private fun horizontalPage(blocks: List<TextBlock>, direction: TextOrientation): List<TextBlock> {
+    if (!wrapped(blocks)) return orderLines(blocks, direction)
+    val gutter = mangaHorizontalBandGapThresholdPx(blocks) * 4L
+    fun columns(section: List<TextBlock>): List<TextBlock>? {
+        val cols = strips(section, ReadingAxis.X, gutter)
+        if (cols.size < 2 || !cols.all(::wrapped)) return null
+        val sharedTop = cols.maxOf { c -> c.minOf { it.boundingBox.top } }
+        val sharedBottom = cols.minOf { c -> c.maxOf { it.boundingBox.bottom } }
+        if (sharedTop >= sharedBottom) return null
+        val parentColumn = mutableMapOf<Int, Int>()
+        for ((index, col) in cols.withIndex()) for (block in col) {
+            val id = block.parentRegionId ?: continue
+            if (parentColumn.getOrPut(id) { index } != index) return null
         }
-        if (column == null) {
-            columns += mutableListOf(block)
-        } else {
-            column += block
-        }
+        val order = if (direction == TextOrientation.HORIZONTAL_RTL) cols.asReversed() else cols
+        return order.flatMap { orderLines(it, direction) }
     }
-    val sortedColumns = if (leftToRight) {
-        columns.sortedBy { it.centerX() }
-    } else {
-        columns.sortedByDescending { it.centerX() }
+    columns(blocks)?.let { return it }
+    val tiers = strips(blocks, ReadingAxis.Y, gutter)
+    if (tiers.size > 1) {
+        val resolved = tiers.map(::columns)
+        if (resolved.any { it != null }) return tiers.flatMapIndexed { i, tier -> resolved[i] ?: orderLines(tier, direction) }
     }
-    return sortedColumns.flatMap { column -> column.sortedBy { it.boundingBox.top } }
+    return orderLines(blocks, direction)
 }
-
-private fun inferVerticalByShape(blocks: List<TextBlock>): Boolean {
-    val portrait = blocks.count { block ->
-        val r = block.boundingBox
-        r.rectHeight() > r.rectWidth() * 1.3f
-    }
-    val landscape = blocks.count { block ->
-        val r = block.boundingBox
-        r.rectWidth() > r.rectHeight() * 1.3f
-    }
-    return portrait > landscape && portrait.toFloat() / blocks.size >= 0.5f
-}
-
-private fun List<TextBlock>.centerY(): Float =
-    map { it.boundingBox.rectCenterY() }.average().toFloat()
-
-private fun List<TextBlock>.centerX(): Float =
-    map { it.boundingBox.rectCenterX() }.average().toFloat()
-
-private fun android.graphics.Rect.rectWidth(): Int = right - left
-
-private fun android.graphics.Rect.rectHeight(): Int = bottom - top
-
-private fun android.graphics.Rect.rectCenterX(): Int = (left + right) / 2
-
-private fun android.graphics.Rect.rectCenterY(): Int = (top + bottom) / 2

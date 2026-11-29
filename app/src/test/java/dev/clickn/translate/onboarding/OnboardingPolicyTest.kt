@@ -22,6 +22,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OnboardingPolicyTest {
+    @Test fun closingAWizardStepDoesNotTurnCancellationIntoADownloadFailure() {
+        val cancellation = kotlinx.coroutines.CancellationException("step changed")
+        val failure = java.io.IOException("unavailable")
+        assertEquals(3, onboardingAttempt { 3 }.getOrThrow())
+        assertEquals(failure, onboardingAttempt { throw failure }.exceptionOrNull())
+        assertEquals(cancellation, runCatching { onboardingAttempt { throw cancellation } }.exceptionOrNull())
+    }
+
     @Test
     fun steps_areTableDrivenByLanguageUsageAndTranslationMethod() {
         data class Case(

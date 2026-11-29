@@ -216,7 +216,7 @@ fun OnboardingScreen(
             return@LaunchedEffect
         }
         checkedDownloadState = MlKitDownloadState.Checking
-        checkedDownloadState = runCatching {
+        checkedDownloadState = onboardingAttempt {
             val missing = viewModel.missingMlKitLanguageModels(
                 currentDraft.sourceLang,
                 currentDraft.targetLang,
@@ -254,7 +254,7 @@ fun OnboardingScreen(
         recommendedModelsDownloadState =
             RecommendedModelsDownloadState.Downloading(readiness, "")
         scope.launch {
-            runCatching {
+            onboardingAttempt {
                 viewModel.downloadMissingRecommendedModels(currentDraft) { status ->
                     recommendedModelsDownloadState =
                         RecommendedModelsDownloadState.Downloading(readiness, status)
@@ -277,7 +277,7 @@ fun OnboardingScreen(
         val readiness = viewModel.mangaOfflineModelReadiness(includeSakura)
         mangaDownloadState = MangaOfflineDownloadState.Downloading(readiness, "")
         scope.launch {
-            runCatching {
+            onboardingAttempt {
                 viewModel.downloadMissingMangaOfflineModels(includeSakura) { status ->
                     mangaDownloadState =
                         MangaOfflineDownloadState.Downloading(readiness, status)
@@ -348,7 +348,7 @@ fun OnboardingScreen(
         if (currentStep == OnboardingStep.SUMMARY) {
             saving = true
             scope.launch {
-                runCatching { viewModel.save(currentDraft) }
+                onboardingAttempt { viewModel.save(currentDraft) }
                     .onSuccess { onFinished() }
                     .onFailure { saving = false }
             }
@@ -1720,3 +1720,13 @@ private fun canContinue(
     OnboardingStep.CLOUD_CONFIG -> OnboardingPolicy.cloudConfigError(draft) == null
     else -> true
 }
+
+/** A dismissed step must not publish a failure into a different step. */
+internal inline fun <T> onboardingAttempt(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }

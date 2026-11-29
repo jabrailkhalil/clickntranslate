@@ -5921,13 +5921,9 @@ class CaptureService : Service() {
         stopOwnUiObservation?.invoke()
         stopOwnUiObservation = null
         cleanupCapture()
-        // 释放端侧 LLM 权重。runBlocking 在 onDestroy 是可接受的——cleanUp 内部是同步 JNI 调用，
-        // 几十毫秒级；不阻塞主线程没意义，等 Mutex 拿到锁就立刻返回。
-        runCatching {
-            kotlinx.coroutines.runBlocking { llamaEngineHolder.unload() }
-        }.onFailure { Timber.w(it, "llamaEngineHolder.unload on destroy") }
         scope.cancel()
         mainScope.cancel()
+        llamaEngineHolder.releaseWhenIdle()
         CaptureServiceState.setRunning(false)
         Timber.i("CaptureService destroyed")
         super.onDestroy()

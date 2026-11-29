@@ -2163,7 +2163,14 @@ class GalleryTranslationViewModel @Inject constructor(
 
     suspend fun createAndEnqueue(uriStrings: List<String>, settingsSnapshot: Settings? = null): String {
         val task = repository.createTask(uriStrings, settingsSnapshot = settingsSnapshot)
-        manager.enqueue(task)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            try {
+                manager.enqueue(task)
+            } catch (failure: Exception) {
+                repository.failTaskConfiguration(task.id, failure.localizedMessage ?: failure.javaClass.simpleName)
+                throw failure
+            }
+        }
         return task.id
     }
 

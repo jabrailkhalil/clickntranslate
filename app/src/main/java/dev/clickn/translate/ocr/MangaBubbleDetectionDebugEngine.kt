@@ -1,4 +1,3 @@
-// Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
 import ai.onnxruntime.OnnxTensor
@@ -6,214 +5,144 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.os.SystemClock
 import dev.clickn.translate.util.CpuThreadPolicy
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.nio.LongBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * Runtime adapter for the Apache-2.0 comic bubble RT-DETR-v2 INT8 model.
- *
- * The model is bundled in the APK and pinned by size plus SHA-256. Source:
- * https://huggingface.co/ogkalu/comic-text-and-bubble-detector
- */
+/** The fixed image input shared by the RT-DETR detector and optional segmentation network. */
+internal object BubbleImageInput {
+    const val side = 640
+    const val plane = side * side
+    private val unit = FloatArray(256) { it / 255f }
+
+    fun floats(count: Int): FloatBuffer =
+        ByteBuffer.allocateDirect(count * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+
+    fun write(bitmap: Bitmap, out: FloatBuffer, width: Int = side, height: Int = side, left: Int = 0, top: Int = 0) {
+        require(width > 0 && height > 0 && left >= 0 && top >= 0 && left + width <= side && top + height <= side)
+        require(out.capacity() == plane * 3)
+        val image = if (bitmap.width == width && bitmap.height == height) bitmap else Bitmap.createScaledBitmap(bitmap, width, height, true)
+        try {
+            val stripHeight = minOf(32, height)
+            val pixels = IntArray(width * stripHeight)
+            if (width != side || height != side) {
+                val neutral = unit[114]
+                for (i in 0 until out.capacity()) out.put(i, neutral)
+            }
+            var row = 0
+            while (row < height) {
+                val rows = minOf(stripHeight, height - row)
+                image.getPixels(pixels, 0, width, 0, row, width, rows)
+                for (dy in 0 until rows) {
+                    putRgbRow(pixels, dy * width, width, out, (top + row + dy) * side + left, plane)
+                }
+                row += rows
+            }
+            out.rewind()
+        } finally {
+            if (image !== bitmap) image.recycle()
+        }
+    }
+
+    internal fun putRgbRow(argb: IntArray, from: Int, count: Int, destination: FloatBuffer, start: Int, planeSize: Int) {
+        for (x in 0 until count) {
+            val pixel = argb[from + x]
+            val offset = start + x
+            destination.put(offset, unit[pixel ushr 16 and 255])
+            destination.put(planeSize + offset, unit[pixel ushr 8 and 255])
+            destination.put(2 * planeSize + offset, unit[pixel and 255])
+        }
+    }
+}
+
+/** Each inference adapter holds its own cache under its own coroutine mutex. */
+internal class BubbleNetwork(private val sequential: Boolean) {
+    private var path: String? = null
+    private var length = -1L
+    private var timestamp = -1L
+    private var current: OrtSession? = null
+
+    fun session(file: File): OrtSession {
+        val size = file.length()
+        val modified = file.lastModified()
+        val location = file.absolutePath
+        current?.let { if (path == location && length == size && timestamp == modified) return it }
+        current?.close()
+        current = null
+        val replacement = OrtSession.SessionOptions().use { options ->
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            options.setIntraOpNumThreads(CpuThreadPolicy.select(CpuThreadPolicy.availableProcessors()))
+            if (sequential) {
+                options.setInterOpNumThreads(1)
+                options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+            }
+            OrtEnvironment.getEnvironment().createSession(location, options)
+        }
+        current = replacement
+        length = size
+        timestamp = modified
+        path = location
+        return replacement
+    }
+}
+
 internal object MangaBubbleDetectionDebugEngine {
     data class Output(
         val detections: List<MangaBubbleDetectionPostprocessor.Detection>,
         val textDetections: List<MangaBubbleDetectionPostprocessor.Detection>,
-        val sessionPrepareMs: Long,
-        val preprocessMs: Long,
-        val inferenceMs: Long,
-        val postprocessMs: Long,
-        val totalMs: Long,
+        val sessionPrepareMs: Long, val preprocessMs: Long, val inferenceMs: Long,
+        val postprocessMs: Long, val totalMs: Long,
     )
 
-    private val inferenceLock = Mutex()
-    private var session: OrtSession? = null
-    private var loadedModelStamp: Pair<String, Long>? = null
+    private val network = BubbleNetwork(sequential = true)
+    private val access = Mutex()
     fun modelFile(context: Context): File? = BubbleDetectionModelProvider.prepare(context)
-
     fun isInstalled(context: Context): Boolean = modelFile(context) != null
 
-    suspend fun runIfInstalled(context: Context, bitmap: Bitmap): Output? {
-        val model = modelFile(context) ?: return null
-        return inferenceLock.withLock {
-            withContext(Dispatchers.Default) {
-                runInference(model, bitmap)
-            }
-        }
+    suspend fun runIfInstalled(context: Context, bitmap: Bitmap): Output? = withContext(Dispatchers.Default) {
+        val model = modelFile(context) ?: return@withContext null
+        access.withLock { detect(model, bitmap) }
     }
 
-    private fun runInference(model: File, bitmap: Bitmap): Output {
-        val totalStartedAt = SystemClock.elapsedRealtime()
-        val sessionStartedAt = SystemClock.elapsedRealtime()
-        val activeSession = ensureSession(model)
-        val sessionPrepareMs = SystemClock.elapsedRealtime() - sessionStartedAt
-
-        val preprocessStartedAt = SystemClock.elapsedRealtime()
-        val inputBuffer = allocateFloatBuffer(3 * INPUT_SIZE * INPUT_SIZE)
-        bitmapToResizedRgbNchw(bitmap, inputBuffer)
-        val originalSizeBuffer = allocateLongBuffer(2).apply {
-            put(bitmap.width.toLong())
-            put(bitmap.height.toLong())
-            rewind()
-        }
-        val preprocessMs = SystemClock.elapsedRealtime() - preprocessStartedAt
-
-        val environment = OrtEnvironment.getEnvironment()
-        val imageTensor = OnnxTensor.createTensor(
-            environment,
-            inputBuffer,
-            longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong()),
-        )
-        val originalSizeTensor = OnnxTensor.createTensor(
-            environment,
-            originalSizeBuffer,
-            longArrayOf(1, 2),
-        )
-        val inferenceStartedAt = SystemClock.elapsedRealtime()
-        val raw = imageTensor.use { image ->
-            originalSizeTensor.use { originalSize ->
-                activeSession.run(
-                    mapOf(
-                        pickName(activeSession.inputNames, IMAGE_INPUT_NAME) to image,
-                        pickName(activeSession.inputNames, SIZE_INPUT_NAME) to originalSize,
-                    )
-                ).use { result ->
-                    val labels = readLabels(result.get(0).value)
-                    val boxes = readBoxes(result.get(1).value)
-                    val scores = readScores(result.get(2).value)
-                    RawOutput(labels = labels, boxes = boxes, scores = scores)
+    private fun detect(model: File, bitmap: Bitmap): Output {
+        val start = SystemClock.elapsedRealtime()
+        val session = network.session(model)
+        val opened = SystemClock.elapsedRealtime()
+        val pixels = BubbleImageInput.floats(3 * BubbleImageInput.plane)
+        BubbleImageInput.write(bitmap, pixels)
+        val dimensions = ByteBuffer.allocateDirect(2 * Long.SIZE_BYTES).order(ByteOrder.nativeOrder()).asLongBuffer()
+        dimensions.put(0, bitmap.width.toLong())
+        dimensions.put(1, bitmap.height.toLong())
+        val ready = SystemClock.elapsedRealtime()
+        val env = OrtEnvironment.getEnvironment()
+        val result = OnnxTensor.createTensor(env, pixels, longArrayOf(1, 3, 640, 640)).use { input ->
+            OnnxTensor.createTensor(env, dimensions, longArrayOf(1, 2)).use { originalSize ->
+                val imageName = session.inputNames.firstOrNull { it == "images" } ?: session.inputNames.first { it != "orig_target_sizes" }
+                val sizeName = session.inputNames.firstOrNull { it == "orig_target_sizes" } ?: session.inputNames.first { it != imageName }
+                session.run(mapOf(imageName to input, sizeName to originalSize)).use { output ->
+                    val labelBuffer = (output[0] as OnnxTensor).longBuffer
+                    val coordinates = (output[1] as OnnxTensor).floatBuffer
+                    val scoresBuffer = (output[2] as OnnxTensor).floatBuffer
+                    val labels = LongArray(labelBuffer.remaining()).also(labelBuffer::get)
+                    val scores = FloatArray(scoresBuffer.remaining()).also(scoresBuffer::get)
+                    require(coordinates.remaining() % 4 == 0) { "Each detector box must have four coordinates" }
+                    val boxes = Array(coordinates.remaining() / 4) { FloatArray(4).also(coordinates::get) }
+                    val inferred = SystemClock.elapsedRealtime()
+                    val (bubbles, texts) = MangaBubbleDetectionPostprocessor
+                        .processAll(bitmap.width, bitmap.height, labels, boxes, scores)
+                        .partition { it.kind == MangaBubbleDetectionPostprocessor.Kind.BUBBLE }
+                    val end = SystemClock.elapsedRealtime()
+                    Output(bubbles, texts, opened - start, ready - opened, inferred - ready, end - inferred, end - start)
                 }
             }
         }
-        val inferenceMs = SystemClock.elapsedRealtime() - inferenceStartedAt
-        val postprocessStartedAt = SystemClock.elapsedRealtime()
-        val allDetections = MangaBubbleDetectionPostprocessor.processAll(
-            imageWidth = bitmap.width,
-            imageHeight = bitmap.height,
-            labels = raw.labels,
-            boxes = raw.boxes,
-            scores = raw.scores,
-        )
-        val detections = allDetections.filter { detection ->
-            detection.kind == MangaBubbleDetectionPostprocessor.Kind.BUBBLE
-        }
-        val textDetections = allDetections.filter { detection ->
-            detection.kind != MangaBubbleDetectionPostprocessor.Kind.BUBBLE
-        }
-        val postprocessMs = SystemClock.elapsedRealtime() - postprocessStartedAt
-        return Output(
-            detections = detections,
-            textDetections = textDetections,
-            sessionPrepareMs = sessionPrepareMs,
-            preprocessMs = preprocessMs,
-            inferenceMs = inferenceMs,
-            postprocessMs = postprocessMs,
-            totalMs = SystemClock.elapsedRealtime() - totalStartedAt,
-        )
+        return result
     }
-
-    private fun ensureSession(model: File): OrtSession {
-        val stamp = model.absolutePath to model.lastModified()
-        session?.takeIf { loadedModelStamp == stamp }?.let { return it }
-        runCatching { session?.close() }
-        val options = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(
-                CpuThreadPolicy.select(CpuThreadPolicy.availableProcessors())
-            )
-            setInterOpNumThreads(1)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
-        }
-        return try {
-            OrtEnvironment.getEnvironment().createSession(model.absolutePath, options).also {
-                session = it
-                loadedModelStamp = stamp
-            }
-        } finally {
-            options.close()
-        }
-    }
-
-    private fun bitmapToResizedRgbNchw(
-        bitmap: Bitmap,
-        output: FloatBuffer,
-    ) {
-        val resized = if (bitmap.width == INPUT_SIZE && bitmap.height == INPUT_SIZE) {
-            bitmap
-        } else {
-            Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
-        }
-        try {
-            val pixels = IntArray(INPUT_SIZE * INPUT_SIZE)
-            resized.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
-            val planeSize = INPUT_SIZE * INPUT_SIZE
-            output.clear()
-            pixels.forEachIndexed { index, color ->
-                output.put(index, Color.red(color) / 255f)
-                output.put(planeSize + index, Color.green(color) / 255f)
-                output.put(planeSize * 2 + index, Color.blue(color) / 255f)
-            }
-            output.position(planeSize * 3)
-            output.flip()
-        } finally {
-            if (resized !== bitmap && !resized.isRecycled) resized.recycle()
-        }
-    }
-
-    private fun pickName(names: Set<String>, preferred: String): String =
-        preferred.takeIf(names::contains) ?: names.first()
-
-    private fun readLabels(value: Any): LongArray = when (value) {
-        is LongArray -> value
-        is Array<*> -> value.firstOrNull() as? LongArray
-        else -> null
-    } ?: error("Unexpected RT-DETR labels output: ${value.javaClass.name}")
-
-    private fun readScores(value: Any): FloatArray = when (value) {
-        is FloatArray -> value
-        is Array<*> -> value.firstOrNull() as? FloatArray
-        else -> null
-    } ?: error("Unexpected RT-DETR scores output: ${value.javaClass.name}")
-
-    private fun readBoxes(value: Any): Array<FloatArray> {
-        if (value !is Array<*>) {
-            error("Unexpected RT-DETR boxes output: ${value.javaClass.name}")
-        }
-        val first = value.firstOrNull()
-        val rows = if (first is Array<*>) first else value
-        return rows.map { row ->
-            row as? FloatArray
-                ?: error("Unexpected RT-DETR box row: ${row?.javaClass?.name}")
-        }.toTypedArray()
-    }
-
-    private fun allocateFloatBuffer(elements: Int): FloatBuffer =
-        ByteBuffer.allocateDirect(elements * Float.SIZE_BYTES)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-
-    private fun allocateLongBuffer(elements: Int): LongBuffer =
-        ByteBuffer.allocateDirect(elements * Long.SIZE_BYTES)
-            .order(ByteOrder.nativeOrder())
-            .asLongBuffer()
-
-    private data class RawOutput(
-        val labels: LongArray,
-        val boxes: Array<FloatArray>,
-        val scores: FloatArray,
-    )
-
-    private const val INPUT_SIZE = 640
-    private const val IMAGE_INPUT_NAME = "images"
-    private const val SIZE_INPUT_NAME = "orig_target_sizes"
 }
