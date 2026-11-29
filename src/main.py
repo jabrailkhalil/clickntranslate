@@ -8221,6 +8221,9 @@ class WelcomeDialog(QDialog):
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.init_ui()
+        controller = getattr(parent, '_ui_scale_controller', None)
+        if controller is not None:
+            controller.place_welcome(self)
 
     def init_ui(self):
         previous_checked = (self.checkbox.isChecked() if hasattr(self, 'checkbox') else
@@ -8574,6 +8577,9 @@ class WelcomeDialog(QDialog):
 
     def done(self, result):
         self._stop_animations()
+        controller = getattr(self.parent, '_ui_scale_controller', None)
+        if controller is not None and self.isVisible():
+            controller.continue_from_welcome(self)
         # Persist the preference on Accept, Escape and window-manager Close.
         # Previously only the startup caller's Accepted branch saved it.
         config = getattr(self.parent, 'config', None)
