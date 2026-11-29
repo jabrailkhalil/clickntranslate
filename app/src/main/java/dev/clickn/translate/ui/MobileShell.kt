@@ -867,13 +867,17 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
                 .testTag("provider-compact-editor")
         } else Modifier
         Row(Modifier.fillMaxWidth().then(editorBounds), verticalAlignment = Alignment.Top) {
-            val formPadding = PaddingValues(start = 24.dp, end = if (pinSave) 12.dp else 24.dp, bottom = 24.dp)
+            val compactTyping = pinSave && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val formPadding = PaddingValues(start = 24.dp, end = if (pinSave) 12.dp else 24.dp,
+                bottom = if (compactTyping) 0.dp else 24.dp)
             LazyColumn(Modifier.weight(1f).heightIn(max = 600.dp).imePadding().testTag("provider-form"),
                 contentPadding = formPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item { Text(providerName(engine), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+                if (!compactTyping) item(key = "provider-name") {
+                    Text(providerName(engine), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                }
                 if (fields.isEmpty()) item { Text(stringResource(if (local) R.string.mobile_models_body else R.string.mobile_no_key), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (engine == TranslatorEngine.MYMEMORY) item { Text(stringResource(R.string.mobile_explicit_source), style = MaterialTheme.typography.bodyMedium) }
-                items(fields) { field ->
+                items(fields, key = { "provider-field-" + it.label }) { field ->
                     var visible by remember { mutableStateOf(false) }
                     OutlinedTextField(field.read(draft), { value -> editor.draft.update { field.write(it, value) }; viewModel.clearConnection() }, Modifier.fillMaxWidth(), enabled = !saving,
                         label = { Text(field.label) }, isError = field.label == server && !validConfig, singleLine = true, shape = MaterialTheme.shapes.small,

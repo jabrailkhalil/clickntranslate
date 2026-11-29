@@ -304,9 +304,11 @@ class ProviderEditorRotationIntegrationTest {
             }
             assertTrue("Save overlaps the status bar: save=$button, safe top=$statusBottom", button.top >= statusBottom)
             assertFalse("Save must stay outside the keyboard: save=$button, ime=$imeBounds", Rect.intersects(button, imeBounds))
-            val fieldBounds = serverField().assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-            assertTrue("The text cursor and Save must be visible together: field=$fieldBounds, ime=$imeBounds",
-                fieldBounds.center.y >= statusBottom && fieldBounds.center.y < imeBounds.top)
+            val field = serverField().assertIsDisplayed().fetchSemanticsNode()
+            val fieldBounds = field.boundsInWindow
+            assertTrue("The entire field must fit above the IME: field=$fieldBounds, size=${field.size}, ime=$imeBounds",
+                fieldBounds.top >= statusBottom && fieldBounds.bottom <= imeBounds.top + 1 &&
+                    fieldBounds.height >= field.size.height - 1)
             // A system input tap also verifies that the IME is not covering the touch target.
             shell("input tap ${button.centerX()} ${button.centerY()}")
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
