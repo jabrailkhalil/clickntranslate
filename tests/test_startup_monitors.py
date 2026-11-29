@@ -14,7 +14,9 @@ from window_appearance import install_window_appearance
 def main_window(tmp_path):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     app.setQuitOnLastWindowClosed(False)
-    install_window_appearance(app, 100, 'Темная')
+    previous = getattr(app, '_dialog_appearance', None)
+    saved = (app.property('ui_scale_percent'), app.property('ui_theme'))
+    manager = install_window_appearance(app, 100, 'Темная')
     with (patch.object(main, 'get_cached_config', return_value=dict(main.DEFAULT_CONFIG)),
           patch.object(main.DarkThemeApp, 'save_config'),
           patch.object(main, 'get_data_file', side_effect=lambda name: str(tmp_path / name))):
@@ -23,6 +25,14 @@ def main_window(tmp_path):
         window.force_quit = True
         window.close()
         window.deleteLater()
+        if previous is None:
+            app.removeEventFilter(manager)
+            del app._dialog_appearance
+            manager.deleteLater()
+            app.setProperty('ui_scale_percent', saved[0])
+            app.setProperty('ui_theme', saved[1])
+        else:
+            manager.refresh(*saved)
         app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         app.processEvents()
 
