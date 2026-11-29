@@ -34,11 +34,12 @@ adb -s "$serial" install -r app/build/outputs/apk/androidTest/debug/app-debug-an
 run_tests() {
   local name=$1
   local started_at=$SECONDS
+  local verdict=0
   shift
   adb -s "$serial" shell am instrument -w -r "$@" \
-    dev.clickn.translate.debug.test/androidx.test.runner.AndroidJUnitRunner > "$report/$name.log"
+    dev.clickn.translate.debug.test/androidx.test.runner.AndroidJUnitRunner > "$report/$name.log" || verdict=$?
   printf '\nQA_WALL_SECONDS=%d\n' "$((SECONDS - started_at))" >> "$report/$name.log"
-  python3 - "$name" "$report" <<'PY'
+  python3 - "$name" "$report" <<'PY' || verdict=$?
 import json
 import os
 import sys
@@ -62,6 +63,14 @@ if os.environ.get("GITHUB_STEP_SUMMARY"):
 if result["passed"] == 0 or (name != "device-suite" and result["skipped"]):
     raise SystemExit(f"No complete result for {name}")
 PY
+  if (( verdict != 0 )); then
+    # An instrumentation process can exit before reporting its first test.
+    adb -s "$serial" logcat -d -b crash -t 300 > "$report/$name-android-crash.txt" || true
+    adb -s "$serial" shell dumpsys activity exit-info dev.clickn.translate.debug > "$report/$name-android-exit.txt" || true
+    adb -s "$serial" logcat -d -b system -b main -t 2400 ActivityManager:I AndroidRuntime:E DEBUG:F libc:F '*:S' \
+      > "$report/$name-android-lifecycle.txt" || true
+  fi
+  return "$verdict"
 }
 
 run_native_ocr() {
@@ -148,7 +157,7 @@ for journey in voice-manager glossary-add; do
   fi
 done
 mkdir -p "$report/overlay-samples"
-for frame in qa-manga-delayed-horizontal.png qa-manga-delayed-vertical.png qa-overlay-vertical-graphemes.png; do
+for frame in qa-manga-delayed-horizontal.png qa-manga-delayed-vertical.png qa-overlay-vertical-graphemes.png qa-overlay-emoji-edge.png; do
   if adb -s "$serial" shell run-as dev.clickn.translate.debug test -s "files/$frame"; then
     adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/$frame" > "$report/overlay-samples/$frame" || failure=1
   else

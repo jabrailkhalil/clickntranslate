@@ -2,6 +2,7 @@ package dev.clickn.translate.overlay
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import dev.clickn.translate.data.OverlayTextAlignment
 import java.text.BreakIterator
 import java.util.Locale
@@ -46,6 +47,19 @@ internal class VerticalGlyphs(val text: String) {
     fun start(i: Int) = starts[i]
     fun end(i: Int) = starts[i + 1]
     fun code(i: Int) = text.codePointAt(starts[i])
+
+    /** Emoji, keycaps and font fallback symbols can have ink wider than a CJK em. */
+    fun needsSymbolInkBounds(i: Int): Boolean {
+        val cp = code(i)
+        if (cp in 0x1f000..0x1faff || Character.getType(cp) == Character.OTHER_SYMBOL.toInt()) return true
+        var at = start(i) + Character.charCount(cp)
+        while (at < end(i)) {
+            val next = text.codePointAt(at)
+            if (next == 0xfe0f || next == 0x20e3) return true
+            at += Character.charCount(next)
+        }
+        return false
+    }
 
     private fun isRegionalIndicator(codePoint: Int): Boolean = codePoint in 0x1f1e6..0x1f1ff
 
@@ -96,6 +110,33 @@ object VerticalTextDrawer {
         return when (alignment) { OverlayTextAlignment.START -> 0f; OverlayTextAlignment.CENTER -> gap / 2; OverlayTextAlignment.END -> gap }
     }
 
+    // Color bitmap strikes can extend outside their advance. Fit the ink and the advance
+    // together inside the existing cell, leaving the other rows and columns in place.
+    private fun drawSymbol(canvas: Canvas, text: String, start: Int, end: Int, paint: Paint,
+        ink: Rect, font: Paint.FontMetrics, advance: Float, center: Float, top: Float,
+        cellWidth: Float, cellHeight: Float) {
+        paint.getTextBounds(text, start, end, ink)
+        val left = minOf(0f, ink.left.toFloat())
+        val right = maxOf(advance, ink.right.toFloat())
+        val upper = minOf(font.ascent, ink.top.toFloat())
+        val lower = maxOf(font.descent, ink.bottom.toFloat())
+        val glyphWidth = right - left
+        val glyphHeight = lower - upper
+        if (glyphWidth <= 0f || glyphHeight <= 0f) return
+
+        // A bilinear sample from a color strike may touch a pixel beyond its integer bounds.
+        val guard = minOf(2f, cellWidth * .08f, cellHeight * .08f)
+        val scale = minOf(1f, (cellWidth - 2 * guard) / glyphWidth, (cellHeight - 2 * guard) / glyphHeight)
+        val x = center - scale * (left + right) / 2
+        val baseline = top + cellHeight / 2 - scale * (upper + lower) / 2
+        val saved = canvas.save()
+        try {
+            canvas.translate(x, baseline)
+            canvas.scale(scale, scale)
+            canvas.drawText(text, start, end, 0f, 0f, paint)
+        } finally { canvas.restoreToCount(saved) }
+    }
+
     fun draw(canvas: Canvas, text: String, paint: Paint, boundsW: Float, boundsH: Float, leftToRight: Boolean = false,
         letterSpacingEm: Float = 0f, lineSpacingMultiplier: Float = 1f, alignment: OverlayTextAlignment = OverlayTextAlignment.START) =
         draw(canvas, VerticalGlyphs(text), paint, boundsW, boundsH, leftToRight, letterSpacingEm, lineSpacingMultiplier, alignment)
@@ -107,6 +148,7 @@ object VerticalTextDrawer {
         val width = columnWidth(paint) * lineSpacingMultiplier.coerceIn(1f, 2f)
         val fm = paint.fontMetrics
         var column = 0
+        var symbolInk: Rect? = null
         glyphs.columns(capacity(boundsH, step)) { first, end ->
             val offset = width * (column++ + .5f)
             val center = if (leftToRight) offset else boundsW - offset
@@ -115,8 +157,15 @@ object VerticalTextDrawer {
                 for (i in first until end) {
                     val start = glyphs.start(i)
                     val limit = glyphs.end(i)
-                    val x = center - paint.measureText(glyphs.text, start, limit) / 2
-                    val y = top + (i - first) * step - fm.ascent
+                    val advance = paint.measureText(glyphs.text, start, limit)
+                    val cellTop = top + (i - first) * step
+                    if (glyphs.needsSymbolInkBounds(i)) {
+                        val bounds = symbolInk ?: Rect().also { symbolInk = it }
+                        drawSymbol(canvas, glyphs.text, start, limit, paint, bounds, fm, advance, center, cellTop, width, step)
+                        continue
+                    }
+                    val x = center - advance / 2
+                    val y = cellTop - fm.ascent
                     when (classify(glyphs.code(i))) {
                         GlyphKind.UPRIGHT -> canvas.drawText(glyphs.text, start, limit, x, y, paint)
                         GlyphKind.PUNCT_TOP_RIGHT -> canvas.drawText(glyphs.text, start, limit, x + width / 4, y - step / 3, paint)

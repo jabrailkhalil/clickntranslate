@@ -1,5 +1,6 @@
 package dev.clickn.translate.ui
 
+import android.app.Activity
 import android.content.IntentFilter
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -43,16 +44,19 @@ class HomeOverlayPermissionIntegrationTest {
             .bufferedReader().use { it.readText() }
         fun waitFor(description: String, predicate: () -> Boolean) {
             val end = SystemClock.elapsedRealtime() + 15_000
-            while (!predicate() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(100)
-            assertTrue("$description; foreground=${ui.rootInActiveWindow?.packageName}", predicate())
+            do {
+                if (predicate()) return
+                SystemClock.sleep(100)
+            } while (SystemClock.elapsedRealtime() < end)
+            fail("$description; foreground=${ui.rootInActiveWindow?.packageName}")
         }
         fun isSettings() = ui.rootInActiveWindow?.packageName == "com.android.settings"
-        fun homeIsResumed(): Boolean {
+        fun isResumed(host: Class<out Activity>, previous: Activity? = null): Boolean {
             if (ui.rootInActiveWindow?.packageName != app.packageName) return false
             var resumed = false
             instrumentation.runOnMainSync {
                 resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                    .any { it is MainActivity }
+                    .any { host.isInstance(it) && it !== previous && !it.isFinishing && !it.isDestroyed }
             }
             return resumed
         }
@@ -77,16 +81,24 @@ class HomeOverlayPermissionIntegrationTest {
             val strings = AppLocalePrefs.wrap(app)
             val start = hasText(strings.getString(R.string.mobile_start)) and hasClickAction()
             val configure = hasText(strings.getString(R.string.overlay_guide_open_overlay)) and hasClickAction()
-            fun awaitNode(matcher: SemanticsMatcher): SemanticsNodeInteraction {
-                compose.waitUntil(20_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+            fun awaitNode(
+                matcher: SemanticsMatcher,
+                host: Class<out Activity> = OverlayPermissionGuideActivity::class.java,
+                previous: Activity? = null,
+            ): SemanticsNodeInteraction {
+                // The transparent capture Activity and system Settings have no application Compose root.
+                compose.waitUntil(20_000) {
+                    isResumed(host, previous) &&
+                        compose.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+                }
                 return compose.onNode(matcher).assertIsDisplayed()
             }
             ActivityScenario.launch(MainActivity::class.java).use { home ->
-                awaitNode(start and isEnabled()).performClick()
+                awaitNode(start and isEnabled(), MainActivity::class.java).performClick()
                 awaitNode(configure)
                 val firstGuide = requireNotNull(instrumentation.waitForMonitorWithTimeout(guide, 10_000))
                 instrumentation.runOnMainSync { firstGuide.recreate() }
-                awaitNode(configure).performClick()
+                awaitNode(configure, previous = firstGuide).performClick()
 
                 waitFor("System overlay settings opened") { isSettings() }
                 shell("input keyevent KEYCODE_BACK")
@@ -96,10 +108,7 @@ class HomeOverlayPermissionIntegrationTest {
                 }
                 // The transparent capture-request Activity has the same package as home.
                 // Its permission result and the subsequent model refresh must finish first.
-                waitFor("Denial returned to the visible home screen") {
-                    homeIsResumed() && compose.onNode(start).isDisplayed()
-                }
-                compose.onNode(start).assertIsDisplayed()
+                awaitNode(start, MainActivity::class.java)
                 assertFalse(Settings.canDrawOverlays(app))
                 val completedStarts = monitor.hits
                 assertEquals("The requested start must own its permission result", 1, completedStarts)
@@ -120,19 +129,20 @@ class HomeOverlayPermissionIntegrationTest {
                 shell("$appOp set $permission allow")
                 shell("input keyevent KEYCODE_BACK")
                 waitFor("New grant handed back to the home screen") {
-                    homeIsResumed() && Settings.canDrawOverlays(app)
+                    isResumed(MainActivity::class.java) && Settings.canDrawOverlays(app)
                 }
-                compose.waitUntil(20_000) { compose.onAllNodesWithText(strings.getString(R.string.mobile_ready)).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(20_000) {
+                    compose.onAllNodesWithText(strings.getString(R.string.mobile_ready))
+                        .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                }
                 assertEquals("An old start reappeared after an unrelated grant", completedStarts, monitor.hits)
                 assertFalse(CaptureServiceState.running.value)
 
-                compose.onNode(start).performClick()
+                awaitNode(start and isEnabled(), MainActivity::class.java).performClick()
                 waitFor("A new tap requests capture") { monitor.hits == completedStarts + 1 }
                 waitFor("MediaProjection asks for consent") { ui.rootInActiveWindow?.packageName == "com.android.systemui" }
                 shell("input keyevent KEYCODE_BACK")
-                waitFor("Declining screen capture returns home") {
-                    homeIsResumed() && compose.onNode(start).isDisplayed()
-                }
+                awaitNode(start, MainActivity::class.java)
                 assertFalse(CaptureServiceState.running.value)
             }
         } finally {
