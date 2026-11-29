@@ -472,9 +472,9 @@ class MainScreenPresetCarouselTest {
             Case("uses a bouncy damping ratio", carousel, "Spring.DampingRatioMediumBouncy"),
             Case("uses a slow spring", carousel, "Spring.StiffnessVeryLow"),
             Case("shows the swipe guide during discovery", carousel, "SwipeUpGuide("),
-            Case("starts the guide with the carousel nudge", carousel, "discoveryGuideVisible = true"),
+            Case("starts the guide with the carousel nudge", carousel, "guideVisible = true"),
             Case("always hides the guide after discovery", carousel, "finally {"),
-            Case("clears the guide visibility", carousel, "discoveryGuideVisible = false"),
+            Case("clears the guide visibility", carousel, "guideVisible = false"),
             Case("loads persisted discovery", main, "viewModel.hasSeenMainStatusPreset()"),
             Case("persists preset discovery", main, "viewModel.markMainStatusPresetSeen()"),
             Case(
@@ -746,8 +746,20 @@ class MainScreenPresetCarouselTest {
                 )
                 assertTrue(
                     "${case.name}: centered in the virtual range",
-                    page in Int.MAX_VALUE / 3..(Int.MAX_VALUE / 3 * 2),
+                    page > 1_000 && page.toFloat() + 0.0625f > page.toFloat(),
                 )
+            }
+        }
+    }
+
+    @Test fun restoredBillionPageAndEitherEndRecenterWithoutLosingTheLogicalPreset() {
+        for (count in 2..34) {
+            for (old in listOf(0, 1, 20, Int.MAX_VALUE / 2, Int.MAX_VALUE - 2)) {
+                val restored = precisionSafePagerPage(old, count)
+                assertEquals(old % count, restored % count)
+                assertEquals(restored, precisionSafePagerPage(restored, count))
+                assertTrue(restored > 1000 && restored < 4000)
+                assertTrue(restored.toFloat() + 0.0625f > restored.toFloat())
             }
         }
     }

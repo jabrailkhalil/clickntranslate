@@ -6,7 +6,6 @@ import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -107,6 +106,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
@@ -207,8 +207,6 @@ fun MainScreen(
             value = MainGalleryTaskLoadState.Loaded(task)
         }
     }
-    val featuredGalleryTask =
-        (featuredGalleryTaskState as? MainGalleryTaskLoadState.Loaded)?.task
     val galleryPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(
             GalleryTranslationWorkPolicy.MAX_IMAGES_PER_TASK
@@ -328,51 +326,38 @@ fun MainScreen(
         )
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(R.drawable.brand_logo),
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Text(
-                            stringResource(R.string.app_name),
-                            modifier = Modifier.padding(start = 8.dp),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onOpenLogs) {
-                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.main_logs))
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.main_settings))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { inner ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(inner)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // 状态卡
+    fun requestOverlay() {
+        if (overlayPermissionRequestRunning) return
+        overlayPermissionRequestRunning = true
+        scope.launch {
+            try {
+                shizukuAvail = viewModel.shizukuAvailability(context)
+                val granted = when (resolveOverlayPermissionEntryAction(Settings.canDrawOverlays(context), shizukuAvail)) {
+                    OverlayPermissionEntryAction.ALREADY_GRANTED -> true
+                    OverlayPermissionEntryAction.TRY_SHIZUKU -> viewModel.grantOverlayPermissionViaShizuku()
+                    OverlayPermissionEntryAction.OPEN_SYSTEM_SETTINGS -> false
+                }
+                canDrawOverlay = Settings.canDrawOverlays(context)
+                shizukuAvail = viewModel.shizukuAvailability(context)
+                if (!granted || !canDrawOverlay) openOverlayPermissionSettings(context)
+            } finally { overlayPermissionRequestRunning = false }
+        }
+    }
+    Scaffold(modifier = Modifier.fillMaxSize(), topBar = {
+        TopAppBar(title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.brand_logo), null, Modifier.size(28.dp))
+                Text(stringResource(R.string.app_name), Modifier.padding(start = 8.dp),
+                    fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }, actions = {
+            IconButton(onClick = onOpenLogs) { Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.main_logs)) }
+            IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, stringResource(R.string.main_settings)) }
+        }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
+    }, snackbarHost = { SnackbarHost(snackbarHostState) }) { inner ->
+        Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             StatusPresetCarousel(
                 initialPageIndex = initialStatusPresetPageIndex,
                 onPageChanged = onStatusPresetPageChanged,
@@ -431,265 +416,29 @@ fun MainScreen(
                     featuredGalleryTaskState,
                 ),
                 capturePage = { pageModifier ->
-                    // 主操作：截屏服务
-                    ActionCard(
-                        title = stringResource(R.string.main_section_capture),
-                        modifier = pageModifier,
-                    ) {
-                if (!showCaptureControls) {
-                    Button(
-                        enabled = !overlayPermissionRequestRunning,
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                        onClick = {
-                            if (overlayPermissionRequestRunning) return@Button
-                            overlayPermissionRequestRunning = true
-                            scope.launch {
-                                try {
-                                    shizukuAvail = viewModel.shizukuAvailability(context)
-                                    val action = resolveOverlayPermissionEntryAction(
-                                        overlayPermissionGranted = Settings.canDrawOverlays(context),
-                                        shizukuAvailability = shizukuAvail,
-                                    )
-                                    val granted = when (action) {
-                                        OverlayPermissionEntryAction.ALREADY_GRANTED -> true
-                                        OverlayPermissionEntryAction.TRY_SHIZUKU ->
-                                            viewModel.grantOverlayPermissionViaShizuku()
-                                        OverlayPermissionEntryAction.OPEN_SYSTEM_SETTINGS -> false
-                                    }
-                                    canDrawOverlay = Settings.canDrawOverlays(context)
-                                    shizukuAvail = viewModel.shizukuAvailability(context)
-                                    if (!granted || !canDrawOverlay) {
-                                        openOverlayPermissionSettings(context)
-                                    }
-                                } finally {
-                                    overlayPermissionRequestRunning = false
-                                }
-                            }
-                        }
-                    ) { Text(stringResource(R.string.main_action_grant_overlay_first)) }
-                } else {
-                    val shizukuUsable = shizukuAvail == ShizukuCapabilities.Availability.READY ||
-                        shizukuAvail == ShizukuCapabilities.Availability.INSTALLED_NOT_GRANTED
-
-                    // 大主按钮：未运行 → primary 色"启动"；运行中 → error 色"停止"
-                    if (serviceRunning) {
-                        Button(
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            onClick = { context.startService(CaptureService.stopIntent(context)) }
-                        ) {
-                            Icon(Icons.Default.Stop, contentDescription = null)
-                            Text("  ${stringResource(R.string.main_action_stop)}", modifier = Modifier.padding(start = 4.dp))
-                        }
-                    } else {
-                        val modeLabel = if (startMode == StartMode.SHIZUKU) "Shizuku" else stringResource(R.string.main_capture_system)
-                        Button(
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
-                            onClick = {
-                                context.startActivity(CaptureStartRequestActivity.newIntent(context))
-                            }
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
-                            Text(
-                                "  ${stringResource(R.string.main_action_start_format, modeLabel)}",
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-                    }
-
-                    // 启动方式 tabs：服务运行中禁止切换；Shizuku 不可用时该项禁用
-                    Text(
-                        stringResource(R.string.main_label_start_mode),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = startMode == StartMode.SYSTEM,
-                            onClick = {
-                                CaptureStartPreference.select(StartMode.SYSTEM)
-                            },
-                            enabled = !serviceRunning,
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            label = { Text(stringResource(R.string.main_capture_system)) }
-                        )
-                        SegmentedButton(
-                            selected = startMode == StartMode.SHIZUKU,
-                            onClick = {
-                                CaptureStartPreference.select(StartMode.SHIZUKU)
-                            },
-                            enabled = !serviceRunning && shizukuUsable,
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            label = { Text("Shizuku") }
-                        )
-                    }
-                    val hintRes = when {
-                        startMode == StartMode.SYSTEM -> R.string.main_hint_media_projection
-                        shizukuAvail == ShizukuCapabilities.Availability.READY -> R.string.main_hint_shizuku_ready
-                        shizukuAvail == ShizukuCapabilities.Availability.INSTALLED_NOT_GRANTED -> R.string.main_hint_shizuku_not_granted
-                        shizukuAvail == ShizukuCapabilities.Availability.INSTALLED_NOT_PAIRED -> R.string.main_hint_shizuku_not_paired
-                        shizukuAvail == ShizukuCapabilities.Availability.INSTALLED_COMPATIBILITY_REQUIRED -> R.string.main_hint_shizuku_compatibility_required
-                        shizukuAvail == ShizukuCapabilities.Availability.NOT_RUNNING -> R.string.main_hint_shizuku_not_running
-                        else -> R.string.main_hint_shizuku_not_installed
-                    }
-                    Text(
-                        stringResource(hintRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // 可启动时使用完整说明布局；需要单独授权时紧凑显示授权提示。
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (showCaptureControls) {
-                        Text(
-                            stringResource(R.string.main_label_usage),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.main_label_usage),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                stringResource(mainUsageTextRes(showCaptureControls)),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    TextButton(onClick = onOpenOnboarding) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.HelpOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            stringResource(R.string.main_help),
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                    }
-                }
-                if (showCaptureControls) {
-                    Text(
-                        stringResource(mainUsageTextRes(showCaptureControls)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                    }
+                    HomeCaptureActions(pageModifier, showCaptureControls, serviceRunning, startMode, shizukuAvail,
+                        overlayPermissionRequestRunning, ::requestOverlay, onOpenOnboarding)
                 },
                 galleryPage = { pageModifier ->
-                    ActionCard(
-                        title = stringResource(R.string.gallery_main_title),
-                        modifier = pageModifier,
-                    ) {
-                Text(
-                    text = stringResource(R.string.gallery_main_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        galleryPicker.launch(
-                            PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageOnly
-                            )
-                        )
-                    },
-                ) {
-                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
-                    Text(
-                        stringResource(R.string.gallery_main_import),
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onOpenGalleryTasks,
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
-                    Text(
-                        stringResource(R.string.gallery_main_all_tasks),
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-                when (
-                    mainGalleryTaskSlot(
-                        canDrawOverlay = canDrawOverlay,
-                        isLoaded = featuredGalleryTaskState is MainGalleryTaskLoadState.Loaded,
-                        hasTask = featuredGalleryTask != null,
-                    )
-                ) {
-                    MainGalleryTaskSlot.PLACEHOLDER -> MainGalleryTaskSummaryPlaceholder()
-                    MainGalleryTaskSlot.EMPTY -> MainGalleryTaskEmptyPlaceholder()
-                    MainGalleryTaskSlot.TASK -> {
-                        val task = requireNotNull(featuredGalleryTask)
-                        MainGalleryTaskSummary(
-                            task = task,
-                            onClick = { onOpenGalleryTask(task.id) },
-                        )
-                    }
-                    MainGalleryTaskSlot.HIDDEN -> Unit
-                }
-                    }
+                    HomeGalleryActions(pageModifier, canDrawOverlay, featuredGalleryTaskState,
+                        onImport = { galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onList = onOpenGalleryTasks, onTask = onOpenGalleryTask)
                 },
             )
-
-            // 截屏区域入口暂时隐藏；按产品要求保留完整代码，便于后续恢复。
-            /* BEGIN_DISABLED_SCREENSHOT_REGION
-            ActionCard(title = stringResource(R.string.main_section_region)) {
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        // serviceRunning 时走 CaptureService 的 overlay 路径——floating window 模式，
-                        // 绕开 Activity 在 HyperOS 横屏 long-edge cutout 上被强制 letterbox 的 OS 级硬限制。
-                        // overlay 是 TYPE_APPLICATION_OVERLAY，会直接覆盖到当前主屏上方，无需切走 Activity。
-                        // service 没跑时 fallback 到老 Activity 路径（这种场景通常竖屏，letterbox 影响小）。
-                        if (serviceRunning) {
-                            val intent = Intent(context, CaptureService::class.java).apply {
-                                action = CaptureService.ACTION_PICK_REGION
-                            }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                ContextCompat.startForegroundService(context, intent)
-                            } else {
-                                context.startService(intent)
-                            }
-                        } else {
-                            context.startActivity(RegionPickerActivity.newIntent(context))
+            if (SHOW_HOME_REGION_ACTIONS) {
+                ActionCard(title = stringResource(R.string.main_section_region)) {
+                    OutlinedButton(onClick = {
+                        if (!serviceRunning) context.startActivity(RegionPickerActivity.newIntent(context)) else {
+                            val intent = Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_PICK_REGION)
+                            ContextCompat.startForegroundService(context, intent)
                         }
+                    }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.main_btn_pick_region)) }
+                    if (region != null) OutlinedButton(onClick = { showClearRegionDialog = true }, Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.main_btn_clear_region))
                     }
-                ) { Text(stringResource(R.string.main_btn_pick_region)) }
-                if (region != null) {
-                    // 跟「选择截屏区域」按钮同样的 OutlinedButton 样式，视觉对等；
-                    // 清除是破坏性操作，弹二次确认避免误触。
-                    OutlinedButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { showClearRegionDialog = true }
-                    ) { Text(stringResource(R.string.main_btn_clear_region)) }
                 }
             }
-            END_DISABLED_SCREENSHOT_REGION */
 
-            // 系统兼容：自启动 + 电池白名单是两件事，拆成两个按钮分别引导。
-            // 电池白名单可通过 PowerManager 检测当前状态，已加入时按钮显示已开启并禁用，
-            // 让用户清楚下一步该点哪个；自启动没有公开 API 可探测，按钮始终可点。
             ActionCard(title = stringResource(R.string.main_section_rom_guide)) {
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
@@ -749,6 +498,95 @@ fun MainScreen(
 
             // 底部留空
             Box(Modifier.size(24.dp))
+        }
+    }
+}
+
+private const val SHOW_HOME_REGION_ACTIONS = false
+
+@Composable
+internal fun HomeCaptureActions(
+    modifier: Modifier, showCaptureControls: Boolean, serviceRunning: Boolean, mode: StartMode,
+    availability: ShizukuCapabilities.Availability, requestingPermission: Boolean,
+    onPermission: () -> Unit, onOpenOnboarding: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val wide = Modifier.fillMaxWidth().height(56.dp)
+    val systemMode = mode == StartMode.SYSTEM
+    ActionCard(stringResource(R.string.main_section_capture), modifier) {
+        if (!showCaptureControls) {
+            Button(onClick = onPermission, modifier = wide, enabled = !requestingPermission) {
+                Text(stringResource(R.string.main_action_grant_overlay_first))
+            }
+        } else {
+            val modeName = if (systemMode) stringResource(R.string.main_capture_system) else "Shizuku"
+            val action = if (serviceRunning) stringResource(R.string.main_action_stop)
+                else stringResource(R.string.main_action_start_format, modeName)
+            Button(onClick = {
+                if (serviceRunning) context.startService(CaptureService.stopIntent(context))
+                else context.startActivity(CaptureStartRequestActivity.newIntent(context))
+            }, modifier = wide, colors = if (serviceRunning) ButtonDefaults.buttonColors(
+                containerColor = colors.errorContainer, contentColor = colors.onErrorContainer) else ButtonDefaults.buttonColors()) {
+                Icon(if (serviceRunning) Icons.Default.Stop else Icons.Default.PlayArrow, null)
+                Text(action, Modifier.padding(start = 6.dp))
+            }
+            Text(stringResource(R.string.main_label_start_mode), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            val hasShell = availability == ShizukuCapabilities.Availability.READY || availability == ShizukuCapabilities.Availability.INSTALLED_NOT_GRANTED
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                for ((index, option) in listOf(StartMode.SYSTEM, StartMode.SHIZUKU).withIndex()) {
+                    SegmentedButton(mode == option, onClick = { CaptureStartPreference.select(option) },
+                        shape = SegmentedButtonDefaults.itemShape(index, 2), enabled = !serviceRunning && (index == 0 || hasShell)) {
+                        Text(if (index == 0) stringResource(R.string.main_capture_system) else "Shizuku")
+                    }
+                }
+            }
+            val hint = if (systemMode) R.string.main_hint_media_projection else when (availability) {
+                ShizukuCapabilities.Availability.READY -> R.string.main_hint_shizuku_ready
+                ShizukuCapabilities.Availability.INSTALLED_NOT_GRANTED -> R.string.main_hint_shizuku_not_granted
+                ShizukuCapabilities.Availability.INSTALLED_NOT_PAIRED -> R.string.main_hint_shizuku_not_paired
+                ShizukuCapabilities.Availability.INSTALLED_COMPATIBILITY_REQUIRED -> R.string.main_hint_shizuku_compatibility_required
+                ShizukuCapabilities.Availability.NOT_RUNNING -> R.string.main_hint_shizuku_not_running
+                ShizukuCapabilities.Availability.NOT_INSTALLED -> R.string.main_hint_shizuku_not_installed
+            }
+            Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.main_label_usage), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                if (!showCaptureControls) Text(stringResource(mainUsageTextRes(showCaptureControls)),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            TextButton(onClick = onOpenOnboarding) {
+                Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, Modifier.size(18.dp))
+                Text(stringResource(R.string.main_help), Modifier.padding(start = 4.dp))
+            }
+        }
+        if (showCaptureControls) Text(stringResource(mainUsageTextRes(showCaptureControls)),
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun HomeGalleryActions(modifier: Modifier, canDrawOverlay: Boolean, state: MainGalleryTaskLoadState,
+    onImport: () -> Unit, onList: () -> Unit, onTask: (String) -> Unit) {
+    val task = (state as? MainGalleryTaskLoadState.Loaded)?.task
+    ActionCard(stringResource(R.string.gallery_main_title), modifier) {
+        Text(stringResource(R.string.gallery_main_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.AddPhotoAlternate, null)
+            Text(stringResource(R.string.gallery_main_import), Modifier.padding(start = 6.dp))
+        }
+        OutlinedButton(onClick = onList, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.AutoMirrored.Filled.List, null)
+            Text(stringResource(R.string.gallery_main_all_tasks), Modifier.padding(start = 6.dp))
+        }
+        when (mainGalleryTaskSlot(canDrawOverlay, state is MainGalleryTaskLoadState.Loaded, task != null)) {
+            MainGalleryTaskSlot.PLACEHOLDER -> MainGalleryTaskSummaryPlaceholder()
+            MainGalleryTaskSlot.EMPTY -> MainGalleryTaskEmptyPlaceholder()
+            MainGalleryTaskSlot.TASK -> task?.let { MainGalleryTaskSummary(it) { onTask(it.id) } }
+            MainGalleryTaskSlot.HIDDEN -> Unit
         }
     }
 }
@@ -974,172 +812,84 @@ private fun CaptureGalleryCarousel(
     capturePage: @Composable (Modifier) -> Unit,
     galleryPage: @Composable (Modifier) -> Unit,
 ) {
-    val initialPage = remember { captureGalleryCarouselInitialPage(initialPageIndex) }
-    val pagerState = rememberPagerState(initialPage = initialPage) { Int.MAX_VALUE }
-    val currentOnPageChanged by rememberUpdatedState(onPageChanged)
-    val currentOnCarouselSeen by rememberUpdatedState(onCarouselSeen)
-    val density = LocalDensity.current
-    var captureHeightPx by remember { mutableIntStateOf(0) }
-    var galleryHeightPx by remember { mutableIntStateOf(0) }
-    var discoveryHintPlayed by rememberSaveable { mutableStateOf(false) }
-    var discoveryGuideVisible by remember { mutableStateOf(false) }
-    var discoveryScrollObserved by remember(pagerState) { mutableStateOf(false) }
-    var discoveryScrollStartPage by remember(pagerState) {
-        mutableIntStateOf(pagerState.settledPage)
-    }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
-            .distinctUntilChanged()
-            .collect { (scrolling, settledPage) ->
-                if (scrolling) {
-                    if (!discoveryScrollObserved) {
-                        discoveryScrollStartPage = settledPage
-                    }
-                    discoveryScrollObserved = true
-                    discoveryGuideVisible = false
-                } else {
-                    currentOnPageChanged(captureGalleryCarouselPageIndex(settledPage))
-                    if (
-                        discoveryScrollObserved &&
-                        settledPage != discoveryScrollStartPage
-                    ) {
-                        currentOnCarouselSeen()
-                    }
-                    discoveryScrollObserved = false
-                }
+    val pager = rememberPagerState(initialPage = captureGalleryCarouselInitialPage(initialPageIndex)) { Int.MAX_VALUE }
+    val report by rememberUpdatedState(onPageChanged)
+    val seen by rememberUpdatedState(onCarouselSeen)
+    var guidePlayed by rememberSaveable { mutableStateOf(false) }
+    var guide by remember { mutableStateOf(false) }
+    LaunchedEffect(pager) {
+        var previous = captureGalleryCarouselPageIndex(pager.settledPage)
+        snapshotFlow { pager.isScrollInProgress to pager.settledPage }.collect { (moving, page) ->
+            if (moving) guide = false else {
+                val stable = precisionSafePagerPage(page, CAPTURE_GALLERY_PAGE_COUNT)
+                if (page != stable) pager.scrollToPage(stable)
+                val index = captureGalleryCarouselPageIndex(page)
+                report(index)
+                if (index != previous) { previous = index; seen() }
             }
+        }
     }
-    LaunchedEffect(pagerState, showDiscoveryHint) {
-        discoveryGuideVisible = false
-        if (!showDiscoveryHint) return@LaunchedEffect
+    LaunchedEffect(pager, showDiscoveryHint) {
+        if (!showDiscoveryHint || guidePlayed) return@LaunchedEffect
         delay(HORIZONTAL_DISCOVERY_HINT_DELAY_MS)
-        if (
-            !shouldRunHorizontalDiscoveryHint(
-                hintEnabled = showDiscoveryHint,
-                hintAlreadyPlayed = discoveryHintPlayed,
-                hostVisible = captureGalleryCarouselPageIndex(pagerState.settledPage) ==
-                    CAPTURE_CAROUSEL_PAGE,
-                isScrollInProgress = pagerState.isScrollInProgress,
-                itemCount = CAPTURE_GALLERY_PAGE_COUNT,
-            )
-        ) {
-            return@LaunchedEffect
+        if (!shouldRunHorizontalDiscoveryHint(showDiscoveryHint, guidePlayed,
+                captureGalleryCarouselPageIndex(pager.settledPage) == CAPTURE_CAROUSEL_PAGE,
+                pager.isScrollInProgress, CAPTURE_GALLERY_PAGE_COUNT)) return@LaunchedEffect
+        guidePlayed = true
+        guide = true
+        try { delay(HORIZONTAL_DISCOVERY_HINT_VISIBLE_MS) } finally { guide = false }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val dimensions = remember(captureMeasurementKey, galleryMeasurementKey, maxWidth, density, LocalLayoutDirection.current) {
+                HomePagerHeights()
+            }
+            val common = captureGalleryCarouselCommonHeightPx(dimensions.capture, dimensions.gallery)
+            val viewport = if (common == null) Modifier.wrapContentHeight() else Modifier.height(with(density) { common.toDp() })
+            HorizontalPager(pager, Modifier.fillMaxWidth().then(viewport), beyondViewportPageCount = 1) { page ->
+                val kind = captureGalleryCarouselPageIndex(page)
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val distance = ((page - pager.currentPage) - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                    rotationY = captureGalleryCarouselRotation(distance)
+                    transformOrigin = TransformOrigin(if (distance < 0f) 1f else if (distance > 0f) 0f else 0.5f, 0.5f)
+                    cameraDistance = 16f * this.density
+                }) {
+                    // A new measurement session also reinstalls onSizeChanged, even if one page
+                    // happens to retain the same pixel height after a window or font change.
+                    androidx.compose.runtime.key(dimensions) {
+                        val fit = if (common != null) Modifier.fillMaxHeight() else Modifier.onSizeChanged { size ->
+                            if (kind == CAPTURE_CAROUSEL_PAGE) dimensions.capture = size.height else dimensions.gallery = size.height
+                        }
+                        if (kind == CAPTURE_CAROUSEL_PAGE) capturePage(fit) else galleryPage(fit)
+                    }
+                    if (guide && page == pager.currentPage) SwipeHorizontalGuide(Modifier.align(Alignment.Center)
+                        .offset(y = horizontalDiscoveryGuideYOffsetDp(HorizontalDiscoveryGuideHost.CAPTURE_SERVICE).dp)
+                        .size(width = 200.dp, height = 84.dp))
+                }
+            }
         }
-        discoveryHintPlayed = true
-        discoveryGuideVisible = true
-        try {
-            delay(HORIZONTAL_DISCOVERY_HINT_VISIBLE_MS)
-        } finally {
-            discoveryGuideVisible = false
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            repeat(CAPTURE_GALLERY_PAGE_COUNT) { index ->
+                val active = index == captureGalleryCarouselPageIndex(pager.currentPage)
+                PagerMark(active = active, vertical = false)
+            }
         }
     }
-    LaunchedEffect(captureMeasurementKey) {
-        captureHeightPx = 0
-    }
-    LaunchedEffect(galleryMeasurementKey) {
-        galleryHeightPx = 0
-    }
-    val commonHeightPx = captureGalleryCarouselCommonHeightPx(
-        captureHeightPx = captureHeightPx,
-        galleryHeightPx = galleryHeightPx,
-    )
-    val commonHeight = commonHeightPx?.let { with(density) { it.toDp() } }
-    val indicatorPage = captureGalleryCarouselPageIndex(pagerState.currentPage)
+}
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    commonHeight?.let { Modifier.height(it) }
-                        ?: Modifier.wrapContentHeight()
-                ),
-            beyondViewportPageCount = 1,
-        ) { page ->
-            val pageOffset = (
-                (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
-            ).coerceIn(-1f, 1f)
-            val pivotX = when {
-                pageOffset < 0f -> 1f
-                pageOffset > 0f -> 0f
-                else -> 0.5f
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        rotationY = captureGalleryCarouselRotation(pageOffset)
-                        cameraDistance = 16f * density.density
-                        transformOrigin = TransformOrigin(pivotX, 0.5f)
-                    },
-            ) {
-                when (captureGalleryCarouselPageIndex(page)) {
-                    CAPTURE_CAROUSEL_PAGE -> capturePage(
-                        Modifier
-                            .onSizeChanged { size ->
-                                if (commonHeightPx == null && size.height > 0) {
-                                    captureHeightPx = size.height
-                                }
-                            }
-                            .then(
-                                if (commonHeightPx != null) Modifier.fillMaxHeight()
-                                else Modifier
-                            )
-                    )
-                    GALLERY_CAROUSEL_PAGE -> galleryPage(
-                        Modifier
-                            .onSizeChanged { size ->
-                                if (commonHeightPx == null && size.height > 0) {
-                                    galleryHeightPx = size.height
-                                }
-                            }
-                            .then(
-                                if (commonHeightPx != null) Modifier.fillMaxHeight()
-                                else Modifier
-                            )
-                    )
-                }
-                if (discoveryGuideVisible && page == pagerState.currentPage) {
-                    SwipeHorizontalGuide(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .offset(
-                                y = horizontalDiscoveryGuideYOffsetDp(
-                                    HorizontalDiscoveryGuideHost.CAPTURE_SERVICE,
-                                ).dp,
-                            )
-                            .size(width = 200.dp, height = 84.dp),
-                    )
-                }
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            repeat(CAPTURE_GALLERY_PAGE_COUNT) { page ->
-                val selected = page == indicatorPage
-                Surface(
-                    modifier = Modifier
-                        .padding(horizontal = 3.dp)
-                        .size(
-                            width = if (selected) 18.dp else 6.dp,
-                            height = 6.dp,
-                        ),
-                    shape = CircleShape,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    },
-                ) {}
-            }
-        }
-    }
+private class HomePagerHeights {
+    var capture by mutableIntStateOf(0)
+    var gallery by mutableIntStateOf(0)
+}
+
+@Composable
+private fun PagerMark(active: Boolean, vertical: Boolean) {
+    val length = if (active) (if (vertical) 16.dp else 18.dp) else 6.dp
+    val dimensions = if (vertical) Modifier.size(6.dp, length) else Modifier.size(length, 6.dp)
+    Box(dimensions.background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape))
 }
 
 private const val CAPTURE_GALLERY_PAGE_COUNT = 2
@@ -1151,11 +901,8 @@ private const val HORIZONTAL_DISCOVERY_HINT_VISIBLE_MS = 3_000L
 internal fun captureGalleryCarouselPageIndex(page: Int): Int =
     Math.floorMod(page, CAPTURE_GALLERY_PAGE_COUNT)
 
-internal fun captureGalleryCarouselInitialPage(pageIndex: Int = CAPTURE_CAROUSEL_PAGE): Int {
-    val anchor = Int.MAX_VALUE / 2
-    val captureAnchor = anchor - Math.floorMod(anchor, CAPTURE_GALLERY_PAGE_COUNT)
-    return captureAnchor + Math.floorMod(pageIndex, CAPTURE_GALLERY_PAGE_COUNT)
-}
+internal fun captureGalleryCarouselInitialPage(pageIndex: Int = CAPTURE_CAROUSEL_PAGE): Int =
+    presetCarouselInitialPage(CAPTURE_GALLERY_PAGE_COUNT, pageIndex)
 
 internal fun captureGalleryCarouselRotation(pageOffset: Float): Float =
     pageOffset.coerceIn(-1f, 1f) * 90f
@@ -1210,155 +957,63 @@ private fun MainGalleryTaskSummary(
     task: GalleryTranslationTaskEntity,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        MainGalleryTaskSummaryContent(task)
-    }
+    GalleryTaskOutline(onClick) { MainGalleryTaskSummaryContent(task) }
 }
 
 @Composable
 private fun MainGalleryTaskSummaryPlaceholder() {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        MainGalleryTaskSummaryContent(task = null)
-    }
+    GalleryTaskOutline { MainGalleryTaskSummaryContent(task = null) }
 }
 
 @Composable
 private fun MainGalleryTaskEmptyPlaceholder() {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+    GalleryTaskOutline {
         Box {
             MainGalleryTaskSummaryContent(task = null)
-            Text(
-                stringResource(R.string.gallery_main_no_history_task),
-                modifier = Modifier.align(Alignment.Center),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(stringResource(R.string.gallery_main_no_history_task), Modifier.align(Alignment.Center),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun MainGalleryTaskSummaryContent(
-    task: GalleryTranslationTaskEntity?,
-) {
-    val placeholder = task == null
-    val active = placeholder || isMainGalleryTaskActive(task.status)
-    val totalCount = task?.totalCount ?: 0
-    val completedCount = task?.completedCount ?: 0
-    val successCount = task?.successCount ?: 0
-    val failedCount = task?.failedCount ?: 0
-    val contentModifier = if (placeholder) {
-        Modifier
-            .graphicsLayer { alpha = 0f }
-            .clearAndSetSemantics {}
-    } else {
-        Modifier
-    }
+private fun GalleryTaskOutline(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    if (onClick == null) Surface(Modifier.fillMaxWidth(), shape = shape, color = Color.Transparent,
+        border = border, content = content)
+    else Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = shape, color = Color.Transparent,
+        border = border, content = content)
+}
 
-        Column(
-            modifier = Modifier
-                .padding(12.dp)
-                .then(contentModifier),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(
-                        if (active) {
-                            R.string.gallery_main_active_task
-                        } else {
-                            R.string.gallery_main_latest_task
-                        }
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    stringResource(R.string.gallery_task_images, totalCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                task?.let {
-                    mainGalleryTaskPresetLabel(
-                        storedName = it.presetName,
-                        builtInStoredName = TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH_NAME,
-                        builtInDisplayName = stringResource(
-                            R.string.settings_translation_preset_builtin_manga
-                        ),
-                        unsavedDisplayName = stringResource(
-                            R.string.settings_translation_preset_unsaved_name
-                        ),
-                    )
-                } ?: stringResource(R.string.settings_translation_preset_unsaved_name),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                stringResource(
-                    R.string.gallery_main_progress,
-                    completedCount,
-                    totalCount,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            if (active) {
-                LinearProgressIndicator(
-                    progress = {
-                        mainGalleryTaskProgress(completedCount, totalCount)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    stringResource(
-                        R.string.gallery_task_success_count,
-                        successCount,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    stringResource(
-                        R.string.gallery_task_failed_count,
-                        failedCount,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (failedCount > 0) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
+@Composable
+private fun MainGalleryTaskSummaryContent(task: GalleryTranslationTaskEntity?) {
+    val active = task?.let { isMainGalleryTaskActive(it.status) } ?: true
+    val total = task?.totalCount ?: 0
+    val done = task?.completedCount ?: 0
+    val failed = task?.failedCount ?: 0
+    val colors = MaterialTheme.colorScheme
+    val writing = MaterialTheme.typography
+    val untitled = stringResource(R.string.settings_translation_preset_unsaved_name)
+    val name = mainGalleryTaskPresetLabel(task?.presetName.orEmpty(), TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH_NAME,
+        stringResource(R.string.settings_translation_preset_builtin_manga), untitled)
+    val visibility = if (task != null) Modifier else Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics {}
+    Column(Modifier.padding(12.dp).then(visibility), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(stringResource(if (active) R.string.gallery_main_active_task else R.string.gallery_main_latest_task),
+                style = writing.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.gallery_task_images, total), style = writing.bodySmall, color = colors.onSurfaceVariant)
         }
+        Text(name, style = writing.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(stringResource(R.string.gallery_main_progress, done, total), style = writing.bodyMedium)
+        if (active) LinearProgressIndicator(progress = { mainGalleryTaskProgress(done, total) }, modifier = Modifier.fillMaxWidth())
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(stringResource(R.string.gallery_task_success_count, task?.successCount ?: 0),
+                style = writing.bodySmall, color = colors.primary)
+            Text(stringResource(R.string.gallery_task_failed_count, failed), style = writing.bodySmall,
+                color = if (failed > 0) colors.error else colors.onSurfaceVariant)
+        }
+    }
 }
 
 internal sealed interface MainGalleryTaskLoadState {
@@ -1435,132 +1090,46 @@ private fun StatusPresetCarousel(
     showPresetCarouselDiscoveryHint: Boolean,
     onPresetCarouselSeen: () -> Unit,
 ) {
-    val initialPage = remember {
-        mainStatusPresetInitialPage(initialPageIndex)
-    }
-    val pagerState = rememberPagerState(
-        initialPage = initialPage,
-        pageCount = { STATUS_PRESET_PAGE_COUNT },
-    )
+    val pagerState = rememberPagerState(initialPage = mainStatusPresetInitialPage(initialPageIndex)) { STATUS_PRESET_PAGE_COUNT }
     val currentOnPageChanged by rememberUpdatedState(onPageChanged)
-    val currentOnPresetPageSeen by rememberUpdatedState(onPresetPageSeen)
-    var discoveryHintPlayed by rememberSaveable { mutableStateOf(false) }
-    var discoveryGuideVisible by remember { mutableStateOf(false) }
-
+    val markSeen by rememberUpdatedState(onPresetPageSeen)
+    var nudged by rememberSaveable { mutableStateOf(false) }
+    var guideVisible by remember { mutableStateOf(false) }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
-            .distinctUntilChanged()
-            .collect { settledPage ->
-                currentOnPageChanged(settledPage)
-                if (mainStatusPresetPageWasSeen(settledPage, pagerState.pageCount)) {
-                    currentOnPresetPageSeen()
-                }
-            }
+        snapshotFlow { pagerState.settledPage }.collect { settledPage ->
+            currentOnPageChanged(settledPage)
+            if (mainStatusPresetPageWasSeen(settledPage, pagerState.pageCount)) markSeen()
+        }
     }
-
     LaunchedEffect(pagerState, showPresetDiscoveryHint) {
-        if (!showPresetDiscoveryHint) return@LaunchedEffect
+        if (!showPresetDiscoveryHint || nudged) return@LaunchedEffect
         delay(STATUS_PRESET_DISCOVERY_HINT_DELAY_MS)
-        if (
-            !shouldRunMainStatusPresetHint(
-                presetPageSeen = false,
-                hintAlreadyPlayed = discoveryHintPlayed,
-                settledPage = pagerState.settledPage,
-                isScrollInProgress = pagerState.isScrollInProgress,
-                pageCount = pagerState.pageCount,
-            )
-        ) {
-            return@LaunchedEffect
-        }
-
-        discoveryHintPlayed = true
-        discoveryGuideVisible = true
+        if (!shouldRunMainStatusPresetHint(false, nudged, pagerState.settledPage, pagerState.isScrollInProgress,
+                pagerState.pageCount)) return@LaunchedEffect
+        nudged = true
+        guideVisible = true
         try {
-            pagerState.animateScrollToPage(
-                page = STATUS_PAGE,
-                pageOffsetFraction = STATUS_PRESET_DISCOVERY_HINT_OFFSET_FRACTION,
-                animationSpec = tween(
-                    durationMillis = STATUS_PRESET_DISCOVERY_HINT_REVEAL_MS,
-                    easing = FastOutSlowInEasing,
-                ),
-            )
+            pagerState.animateScrollToPage(STATUS_PAGE, pageOffsetFraction = STATUS_PRESET_DISCOVERY_HINT_OFFSET_FRACTION,
+                animationSpec = tween(STATUS_PRESET_DISCOVERY_HINT_REVEAL_MS, easing = FastOutSlowInEasing))
             delay(STATUS_PRESET_DISCOVERY_HINT_HOLD_MS)
-            pagerState.animateScrollToPage(
-                page = STATUS_PAGE,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessVeryLow,
-                ),
-            )
-        } finally {
-            discoveryGuideVisible = false
-        }
+            pagerState.animateScrollToPage(STATUS_PAGE, animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessVeryLow))
+        } finally { guideVisible = false }
     }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(presetPaneHeight(196, LocalDensity.current.fontScale).dp),
-    ) {
-        VerticalPager(
-            state = pagerState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = MainScreenHorizontalPadding),
-            pageSpacing = 12.dp,
-        ) { page ->
+    Box(Modifier.fillMaxWidth().height(presetPaneHeight(196, LocalDensity.current.fontScale).dp)) {
+        VerticalPager(pagerState, modifier = Modifier.fillMaxSize().padding(horizontal = MainScreenHorizontalPadding),
+            pageSpacing = 12.dp) { page ->
             when (page) {
-                STATUS_PAGE -> StatusCard(
-                    canDrawOverlay = canDrawOverlay,
-                    region = region,
-                    shizukuAvail = shizukuAvail,
-                    batteryOk = batteryOk,
-                    serviceRunning = serviceRunning,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                PRESET_PAGE -> PresetCarouselCard(
-                    presets = presets,
-                    activePresetId = activePresetId,
-                    modelIssuesByPreset = modelIssuesByPreset,
-                    onPresetSelected = onPresetSelected,
-                    onPresetBlocked = onPresetBlocked,
-                    showHorizontalDiscoveryHint =
-                        showPresetCarouselDiscoveryHint &&
-                            pagerState.settledPage == PRESET_PAGE,
-                    onHorizontalCarouselSeen = onPresetCarouselSeen,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                STATUS_PAGE -> StatusCard(canDrawOverlay, region, shizukuAvail, batteryOk, serviceRunning, Modifier.fillMaxSize())
+                PRESET_PAGE -> PresetCarouselCard(presets, activePresetId, modelIssuesByPreset, onPresetSelected, onPresetBlocked,
+                    showPresetCarouselDiscoveryHint && pagerState.settledPage == PRESET_PAGE, onPresetCarouselSeen, Modifier.fillMaxSize())
             }
         }
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            repeat(STATUS_PRESET_PAGE_COUNT) { page ->
-                Surface(
-                    modifier = Modifier.size(
-                        width = 6.dp,
-                        height = if (page == pagerState.currentPage) 16.dp else 6.dp,
-                    ),
-                    shape = CircleShape,
-                    color = if (page == pagerState.currentPage) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    },
-                ) {}
-            }
+        Column(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            repeat(STATUS_PRESET_PAGE_COUNT) { PagerMark(active = it == pagerState.currentPage, vertical = true) }
         }
-        if (discoveryGuideVisible) {
-            SwipeUpGuide(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(width = 64.dp, height = 148.dp),
-            )
-        }
+        if (guideVisible) SwipeUpGuide(Modifier.align(Alignment.Center).size(width = 64.dp, height = 148.dp))
     }
 }
 
@@ -1600,51 +1169,24 @@ private fun StatusCard(
     serviceRunning: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                stringResource(R.string.main_status_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            StatusRow(
-                stringResource(R.string.main_status_capture_service),
-                ok = serviceRunning,
-                detail = stringResource(if (serviceRunning) R.string.main_status_running else R.string.main_status_idle)
-            )
+    val shizukuLabel = when (shizukuAvail) {
+        ShizukuCapabilities.Availability.READY -> R.string.main_status_shizuku_ready
+        ShizukuCapabilities.Availability.NOT_INSTALLED -> R.string.main_status_shizuku_not_installed
+        ShizukuCapabilities.Availability.NOT_RUNNING -> R.string.main_status_shizuku_not_running
+        ShizukuCapabilities.Availability.INSTALLED_COMPATIBILITY_REQUIRED -> R.string.main_status_shizuku_compatibility_required
+        ShizukuCapabilities.Availability.INSTALLED_NOT_GRANTED -> R.string.main_status_shizuku_not_granted
+        ShizukuCapabilities.Availability.INSTALLED_NOT_PAIRED -> R.string.main_status_shizuku_not_paired
+    }
+    HomeSurface(modifier) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeHeading(stringResource(R.string.main_status_title))
+            StatusRow(stringResource(R.string.main_status_capture_service), serviceRunning,
+                stringResource(if (serviceRunning) R.string.main_status_running else R.string.main_status_idle))
             StatusRow(stringResource(R.string.main_status_overlay_perm), canDrawOverlay)
-            StatusRow(
-                stringResource(R.string.main_status_region),
-                ok = true,
-                detail = region?.let {
-                    stringResource(R.string.main_status_region_format, it.width, it.height, it.left, it.top)
-                } ?: stringResource(R.string.main_status_region_full)
-            )
-            StatusRow(
-                stringResource(R.string.main_status_shizuku),
-                ok = shizukuAvail == ShizukuCapabilities.Availability.READY,
-                detail = stringResource(
-                    when (shizukuAvail) {
-                        ShizukuCapabilities.Availability.READY -> R.string.main_status_shizuku_ready
-                        ShizukuCapabilities.Availability.INSTALLED_NOT_GRANTED -> R.string.main_status_shizuku_not_granted
-                        ShizukuCapabilities.Availability.INSTALLED_NOT_PAIRED -> R.string.main_status_shizuku_not_paired
-                        ShizukuCapabilities.Availability.INSTALLED_COMPATIBILITY_REQUIRED -> R.string.main_status_shizuku_compatibility_required
-                        ShizukuCapabilities.Availability.NOT_RUNNING -> R.string.main_status_shizuku_not_running
-                        ShizukuCapabilities.Availability.NOT_INSTALLED -> R.string.main_status_shizuku_not_installed
-                    }
-                )
-            )
+            StatusRow(stringResource(R.string.main_status_region), true, region?.let {
+                stringResource(R.string.main_status_region_format, it.width, it.height, it.left, it.top)
+            } ?: stringResource(R.string.main_status_region_full))
+            StatusRow(stringResource(R.string.main_status_shizuku), shizukuAvail == ShizukuCapabilities.Availability.READY, stringResource(shizukuLabel))
             StatusRow(stringResource(R.string.main_status_battery_whitelist), batteryOk)
         }
     }
@@ -1661,48 +1203,14 @@ internal fun PresetCarouselCard(
     onHorizontalCarouselSeen: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.main_preset_title),
-                modifier = Modifier.padding(horizontal = 16.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (presets.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(122.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.main_preset_loading),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                PresetCarousel(
-                    presets = presets,
-                    activePresetId = activePresetId,
-                    modelIssuesByPreset = modelIssuesByPreset,
-                    onPresetSelected = onPresetSelected,
-                    onPresetBlocked = onPresetBlocked,
-                    showHorizontalDiscoveryHint = showHorizontalDiscoveryHint,
-                    onHorizontalCarouselSeen = onHorizontalCarouselSeen,
-                )
+    HomeSurface(modifier) {
+        Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeHeading(stringResource(R.string.main_preset_title), Modifier.padding(horizontal = 16.dp))
+            if (presets.isNotEmpty()) PresetCarousel(presets, activePresetId, modelIssuesByPreset,
+                onPresetSelected, onPresetBlocked, showHorizontalDiscoveryHint, onHorizontalCarouselSeen)
+            else Box(Modifier.fillMaxWidth().height(presetPaneHeight(122, LocalDensity.current.fontScale).dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.main_preset_loading), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -1739,23 +1247,28 @@ internal fun PresetCarousel(
         pending = null
         if (ids.isEmpty()) return@LaunchedEffect
         val activeIndex = ids.indexOf(activePresetId)
-        if (activeIndex >= 0) {
-            val target = presetCarouselNearestPage(pager.settledPage, ids.size, activeIndex)
-            if (pager.settledPage != target) pager.scrollToPage(target)
-        }
-        val pages = PresetPageVisits(pager.settledPage)
+        val start = precisionSafePagerPage(pager.settledPage, ids.size)
+        val target = if (activeIndex < 0) start else presetCarouselNearestPage(start, ids.size, activeIndex)
+        if (pager.settledPage != target) pager.scrollToPage(target)
+        val pages = PresetPageVisits(Math.floorMod(pager.settledPage, ids.size))
         snapshotFlow { pager.isScrollInProgress to pager.settledPage }.collectLatest { (moving, page) ->
             if (moving) {
                 showGuide = false
                 return@collectLatest
             }
-            if (pages.newArrival(page)) seen()
-            if (!pages.needsSelection(page)) return@collectLatest
+            val stable = precisionSafePagerPage(page, ids.size)
+            if (page != stable) {
+                pager.scrollToPage(stable)
+                return@collectLatest
+            }
+            val index = Math.floorMod(page, ids.size)
+            if (pages.newArrival(index)) seen()
+            if (!pages.needsSelection(index)) return@collectLatest
             pending = page
             try {
                 progress.snapTo(0f)
                 progress.animateTo(1f, tween(PRESET_AUTO_APPLY_SETTLE_DELAY_MS.toInt(), easing = LinearEasing))
-                pages.handled(page)
+                pages.handled(index)
                 select(page)
             } finally {
                 pending = null
@@ -1987,34 +1500,20 @@ internal fun presetCarouselPlans(
     unsavedPresetName: String,
     credentialMatchedPresetIds: Set<String>? = null,
 ): PresetCarouselPlans {
-    val savedPresets = TranslationPresetCatalog.all(settings.translationPresets)
-        .filterNot { it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
-    val settingsHash = TranslationPresetCatalog.hashForSettings(settings)
-    val matchingPreset = savedPresets.firstOrNull {
-        it.id == settings.activeTranslationPresetId &&
-            (credentialMatchedPresetIds == null || it.id in credentialMatchedPresetIds) &&
-            TranslationPresetCatalog.matchesHash(it, settingsHash)
-    } ?: savedPresets.firstOrNull {
-        (credentialMatchedPresetIds == null || it.id in credentialMatchedPresetIds) &&
-        TranslationPresetCatalog.matchesHash(it, settingsHash)
+    val catalog = TranslationPresetCatalog.all(settings.translationPresets)
+        .filter { it.id != TranslationPresetCatalog.UNSAVED_DRAFT_ID }
+    val signature = TranslationPresetCatalog.hashForSettings(settings)
+    var firstCompatible: String? = null
+    for (preset in catalog) {
+        if (credentialMatchedPresetIds != null && preset.id !in credentialMatchedPresetIds) continue
+        if (!TranslationPresetCatalog.matchesHash(preset, signature)) continue
+        if (preset.id == settings.activeTranslationPresetId) return PresetCarouselPlans(catalog, preset.id)
+        if (firstCompatible == null) firstCompatible = preset.id
     }
-    if (matchingPreset != null) {
-        return PresetCarouselPlans(
-            presets = savedPresets,
-            currentPresetId = matchingPreset.id,
-        )
-    }
-
-    val draft = TranslationPresetCatalog.fromSettings(
-        id = TranslationPresetCatalog.UNSAVED_DRAFT_ID,
-        name = unsavedPresetName,
-        shortName = unsavedPresetName.take(8),
-        settings = settings,
-    )
-    return PresetCarouselPlans(
-        presets = listOf(draft) + savedPresets,
-        currentPresetId = draft.id,
-    )
+    if (firstCompatible != null) return PresetCarouselPlans(catalog, firstCompatible)
+    val adjusted = TranslationPresetCatalog.fromSettings(TranslationPresetCatalog.UNSAVED_DRAFT_ID,
+        unsavedPresetName, unsavedPresetName.take(8), settings)
+    return PresetCarouselPlans(listOf(adjusted) + catalog, adjusted.id)
 }
 
 internal fun presetCarouselPageCount(itemCount: Int): Int = when {
@@ -2053,13 +1552,16 @@ internal fun presetFlowSegments(
     pathLength: Float,
 ): List<PresetFlowSegment> {
     if (pathLength <= 0f) return emptyList()
-    val stop = progress.coerceIn(0f, 1f) * pathLength
+    val stop = tracedBorderLength(progress, pathLength)
     return if (stop <= 0f) {
         emptyList()
     } else {
         listOf(PresetFlowSegment(0f, stop))
     }
 }
+
+private fun tracedBorderLength(progress: Float, length: Float): Float =
+    if (progress.isNaN() || length <= 0f) 0f else progress.coerceIn(0f, 1f) * length
 
 private fun Modifier.presetAutoApplyFlowBorder(
     visible: Boolean,
@@ -2080,7 +1582,7 @@ private fun Modifier.presetAutoApplyFlowBorder(
         val traced = Path()
         onDrawWithContent {
             drawContent()
-            val distance = progress().coerceIn(0f, 1f) * measure.length
+            val distance = tracedBorderLength(progress(), measure.length)
             if (distance > 0f) {
                 traced.reset()
                 measure.getSegment(0f, distance, traced)
@@ -2099,9 +1601,20 @@ internal fun shouldConfirmUnsavedPresetSwitch(
 
 internal fun presetCarouselInitialPage(itemCount: Int, activeIndex: Int): Int {
     if (itemCount <= 1) return 0
-    val anchor = Int.MAX_VALUE / 2
-    val normalizedIndex = Math.floorMod(activeIndex, itemCount)
-    return anchor - Math.floorMod(anchor, itemCount) + normalizedIndex
+    val center = virtualPagerCenter(itemCount)
+    val index = Math.floorMod(activeIndex, itemCount)
+    return (center - center % itemCount + index).let { if (it >= Int.MAX_VALUE) index else it.toInt() }
+}
+
+// Accessibility reports fractional page positions as Float. Starting at Int.MAX_VALUE / 2
+// rounds many neighbouring pages to the same value and degrades swipe/fling precision.
+private fun virtualPagerCenter(count: Int) = (count.toLong() * 2).coerceIn(2048L, Int.MAX_VALUE / 2L)
+
+internal fun precisionSafePagerPage(page: Int, itemCount: Int): Int {
+    if (itemCount <= 1) return 0
+    val center = virtualPagerCenter(itemCount)
+    if (page.toLong() in (center / 4)..(center * 2)) return page
+    return presetCarouselInitialPage(itemCount, page)
 }
 
 internal fun presetCarouselNearestPage(
@@ -2132,57 +1645,48 @@ internal fun presetCarouselScale(pageOffset: Float): Float =
 
 @Composable
 private fun StatusRow(label: String, ok: Boolean, detail: String? = null) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = if (ok) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(8.dp)
-        ) {}
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier
-                .padding(start = 12.dp)
-                .weight(1f)
-        )
-        Text(
-            text = detail ?: stringResource(if (ok) R.string.main_status_enabled else R.string.main_status_disabled),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    val colors = MaterialTheme.colorScheme
+    val main = MaterialTheme.typography.bodyMedium
+    val note = MaterialTheme.typography.bodySmall
+    val value = detail ?: stringResource(if (ok) R.string.main_status_enabled else R.string.main_status_disabled)
+    val measure = androidx.compose.ui.text.rememberTextMeasurer()
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val required = remember(label, value, main, note, measure) {
+            measure.measure(label, main, softWrap = false).size.width + measure.measure(value, note, softWrap = false).size.width
+        }
+        val fits = with(density) { required.toDp() + 28.dp <= maxWidth }
+        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(8.dp).background(if (ok) colors.primary else colors.outline, CircleShape))
+            if (fits) {
+                Text(label, Modifier.weight(1f), style = main)
+                Text(value, style = note, color = colors.onSurfaceVariant)
+            } else Column(Modifier.weight(1f)) {
+                Text(label, style = main)
+                Text(value, style = note, color = colors.onSurfaceVariant)
+            }
+        }
     }
 }
 
 @Composable
-private fun ActionCard(
-    title: String,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    Card(
-        modifier = modifier
-            .padding(horizontal = MainScreenHorizontalPadding)
-            .fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
+private fun HomeHeading(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun HomeSurface(modifier: Modifier, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Card(modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = colors.surface, contentColor = colors.onSurface),
+        elevation = CardDefaults.cardElevation(0.dp), border = BorderStroke(1.dp, colors.outlineVariant)) { content() }
+}
+
+@Composable
+private fun ActionCard(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    HomeSurface(modifier.padding(horizontal = MainScreenHorizontalPadding)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeHeading(title)
             content()
         }
     }

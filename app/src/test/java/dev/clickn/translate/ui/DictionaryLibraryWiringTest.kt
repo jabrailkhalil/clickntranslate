@@ -108,8 +108,8 @@ class DictionaryLibraryWiringTest {
                 "app/src/main/java/dev/clickn/translate/service/CaptureService.kt",
                 listOf(
                     "if (settings.dictionaryTapLookupEnabled)",
-                    "if (!settings.dictionaryTapLookupEnabled)",
-                    "updateDictionaryTapLookupEnabled(settings.dictionaryTapLookupEnabled)",
+                    "!settings.dictionaryTapLookupEnabled || !canShowCapturePanel",
+                    "updateDictionaryTapLookupEnabled(presentation.dictionaryTapLookupEnabled)",
                     "translationCard?.setSourceWordLookupEnabled",
                 ),
             ),
@@ -124,6 +124,16 @@ class DictionaryLibraryWiringTest {
             case.required.forEach { marker ->
                 assertTrue("${case.name}: missing $marker", marker in source)
             }
+        }
+    }
+
+    @Test
+    fun aTapPreferenceChangedDuringCaptureStillAppliesWhenTheFrameArrives() {
+        val preferences = dev.clickn.translate.service.CaptureOverlayPreferences()
+        for (enable in listOf(true, false)) {
+            val oldFrame = dev.clickn.translate.data.Settings().copy(dictionaryTapLookupEnabled = !enable)
+            preferences.applied(oldFrame.copy(dictionaryTapLookupEnabled = enable))
+            assertEquals(enable, preferences.style(oldFrame, false).dictionaryTapLookupEnabled)
         }
     }
 

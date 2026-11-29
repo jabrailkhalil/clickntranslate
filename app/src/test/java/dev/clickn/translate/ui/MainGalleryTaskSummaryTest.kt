@@ -273,7 +273,7 @@ class MainGalleryTaskSummaryTest {
             ),
             Case(
                 "summary sends the selected task id",
-                screen.contains("onClick = { onOpenGalleryTask(task.id) }"),
+                screen.contains("onTask = onOpenGalleryTask") && screen.contains("MainGalleryTaskSummary(it) { onTask(it.id) }"),
             ),
             Case(
                 "summary surface is clickable",

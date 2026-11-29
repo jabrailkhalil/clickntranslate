@@ -317,18 +317,18 @@ class CaptureService : Service() {
 
     private var screenshotter: Screenshotter? = null
     private var captureStopRequested = false
-    private var captureUiStartupJob: Job? = null
-    // Main-thread state. The startup coroutine can still be active after it finishes applying settings.
     private var floatingButtonReady = false
     private var captureProbeJob: Job? = null
     private var projection: MediaProjection? = null
     private var floatingButton: FloatingButtonManager? = null
-    private var overlayManager: OverlayManager? = null
+    @Volatile private var overlayManager: OverlayManager? = null
+    private val overlayPreferences = CaptureOverlayPreferences()
     // All presentation paths, including delayed loading/error hints, share this live gate.
     // Configuration and teardown use overlayManager directly and remain effective while hidden.
     private var overlay: OverlayManager?
         get() = overlayManager.takeUnless { MainCaptureUiVisibility.snapshot().visible }
         set(value) {
+            overlayPreferences.reset()
             overlayManager = value
             value?.setPerformanceOverlayHiddenForCapture(MainCaptureUiVisibility.snapshot().visible)
         }
@@ -343,6 +343,9 @@ class CaptureService : Service() {
     private var wordSelectorStart: Job? = null
     private var translationCard: TranslationCardOverlay? = null
     private val shownWordCard = CaptureCardOwner()
+    private val floatingSkillChoices = CaptureSkillChoices()
+    private val ocrNotices = CaptureOcrNotices()
+    private var inputSkillGuide: Job? = null
     private var translationBlockCopyOverlay: TranslationBlockCopyOverlay? = null
     private var translationCorrectionOverlay: TranslationCorrectionOverlay? = null
     private var translationCardWordLookupJob: Job? = null
@@ -635,58 +638,7 @@ class CaptureService : Service() {
             // 在 applySkillIcon 里同步。
             it.onSwitchSkill = { newSkill -> applyFloatingSkill(newSkill) }
         }
-        // 异步读 settings 应用大小 + 还原上次松手位置后再 show，避免阻塞 startForeground 流程
-        captureUiStartupJob = scope.launch {
-            try {
-                val s = settingsRepository.get()
-                withContext(Dispatchers.Main.immediate) {
-                    if (captureStopRequested) return@withContext
-                    floatingButton?.sizeDp = s.floatingButtonSizeDp
-                    floatingButton?.initialX = s.floatingButtonX
-                    floatingButton?.initialY = s.floatingButtonY
-                    floatingButton?.snapToEdgeEnabled = s.floatingButtonSnapToEdge
-                    floatingButton?.autoDockEnabled = s.floatingButtonAutoDock
-                    floatingButton?.dockEdgeInsetPx = (s.floatingButtonDockInsetDp * resources.displayMetrics.density).toInt()
-                    floatingButton?.menuItemOrder = s.floatingMenuItemOrder
-                    floatingButton?.arcMenuPageSize = s.arcMenuPageSize
-                    floatingButton?.skill = s.floatingButtonSkill
-                    floatingButton?.inputTranslationDoubleAction = s.inputTranslationDoubleAction
-                    floatingButton?.applyOpacity(s.floatingButtonAlpha)
-                    floatingButtonReady = true
-                    if (!MainCaptureUiVisibility.snapshot().visible) floatingButton?.show()
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                withContext(Dispatchers.Main.immediate) { failCaptureStart(error) }
-            }
-        }
-
-        // Settings flow 是悬浮窗锁状态的唯一权威来源，首次 emit 同样需要应用初始状态。
-        // 循环截图取得的 Settings 快照可能已经过期，只刷新渲染参数，不能覆盖刚切换的锁状态。
-        settingsCollectJob?.cancel()
-        settingsCollectJob = scope.launch {
-            var lastEngine: dev.clickn.translate.data.TranslatorEngine? = null
-            var previousSettings: Settings? = null
-            settingsRepository.settings.collect { s ->
-                val processingSettings = s.sourceObservationSettings()
-                observedSettings = processingSettings
-                if (previousSettings != null && previousSettings != processingSettings) {
-                    withContext(Dispatchers.Main.immediate) {
-                        captureGeometry.retire { retireCaptureGeometry("settings_changed", clearFloatingResult = true) }
-                    }
-                }
-                previousSettings = processingSettings
-                applyOverlayConfig(s, syncFloatingWindowLock = true)
-                // 端侧 LLM 引擎切走时主动释放权重：避免 500MB+ 模型常驻内存抢 Bitmap / OCR 模型空间。
-                val wasLocal = lastEngine?.name?.startsWith("LOCAL_") == true
-                val isLocal = s.translatorEngine.name.startsWith("LOCAL_")
-                if (wasLocal && !isLocal) {
-                    scope.launch { runCatching { llamaEngineHolder.unload() } }
-                }
-                lastEngine = s.translatorEngine
-            }
-        }
+        observeCaptureSettings(requireNotNull(floatingButton))
         performanceOverlayCollectJob?.cancel()
         performanceOverlayCollectJob = scope.launch {
             performanceDiagnostics.performanceSnapshot.collect { snapshot ->
@@ -725,6 +677,39 @@ class CaptureService : Service() {
                     throw cancelled
                 } catch (error: Exception) {
                     withContext(Dispatchers.Main.immediate) { failCaptureStart(error) }
+                }
+            }
+        }
+    }
+
+    private fun observeCaptureSettings(button: FloatingButtonManager) {
+        settingsCollectJob?.cancel()
+        settingsCollectJob = scope.launch {
+            val timeline = CaptureSettingsChanges()
+            try {
+                settingsRepository.settings.collect { s ->
+                    val change = timeline.receive(s)
+                    observedSettings = change.processing
+                    if (change.invalidatesCapture) withContext(Dispatchers.Main.immediate) {
+                        if (floatingButton === button) captureGeometry.retire {
+                            retireCaptureGeometry("settings_changed", clearFloatingResult = true)
+                        }
+                    }
+                    applyOverlayConfig(s, syncFloatingWindowLock = true)
+                    if (change.initial) withContext(Dispatchers.Main.immediate) {
+                        if (floatingButton !== button || captureStopRequested) return@withContext
+                        button.initialX = s.floatingButtonX
+                        button.initialY = s.floatingButtonY
+                        floatingButtonReady = true
+                        if (!MainCaptureUiVisibility.snapshot().visible) button.show()
+                    }
+                    if (change.retireLocalModel) llamaEngineHolder.releaseWhenIdle()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (floatingButton === button && !captureStopRequested) failCaptureStart(failure)
                 }
             }
         }
@@ -1410,67 +1395,54 @@ class CaptureService : Service() {
         result.source == PaddleTextLineOrientationClassifier.SOURCE && result.rawAngle == 180
 
     private suspend fun rerunOcrRotated180(
-        bitmap: Bitmap,
-        engine: OcrEngineKind,
-        settings: Settings,
-        diagId: Long,
+        bitmap: Bitmap, engine: OcrEngineKind, settings: Settings, diagId: Long,
     ): List<TextBlock> {
-        val rotated = rotateBitmap180(bitmap)
+        val rotation = Matrix().apply { setRotate(180f) }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true)
         return try {
-            logVerticalDiag(diagId, "rerun OCR rotated180 engine=${engine.name} bitmap=${bitmap.width}x${bitmap.height}")
-            val blocks = ocrEngine.recognize(rotated, engine, settings)
-            val mapped = mapBlocksFromRotated180(blocks, bitmap.width, bitmap.height)
-            logVerticalBlocks(diagId, "rerunBlocks rotated180 engine=${engine.name}", mapped)
-            mapped
-        } finally {
-            rotated.recycle()
-        }
-    }
-
-    private fun rotateBitmap180(bitmap: Bitmap): Bitmap {
-        val matrix = Matrix().apply { postRotate(180f) }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-    }
-
-    /**
-     * 切换主球技能：写 Settings 持久化 + 同步 floatingButton 字段 + 弹个 info 提示告诉用户
-     * 新行为。settings flow collect 也会触发 applyOverlayConfig 把图标同步，但这里直接调
-     * applySkillIcon 避免一次跨线程延迟。
-     */
-    private fun applyFloatingSkill(newSkill: FloatingSkill) {
-        if (newSkill != FloatingSkill.LOOP && loopMode) toggleLoopMode()
-        if (newSkill != FloatingSkill.INPUT_TRANSLATE) cancelInputTranslation(silent = true)
-        scope.launch {
-            settingsRepository.update { it.copy(floatingButtonSkill = newSkill) }
-        }
-        floatingButton?.skill = newSkill
-        mainScope.launch { floatingButton?.applySkillIcon() }
-        val msgRes = when (newSkill) {
-            FloatingSkill.FULL_SCREEN -> R.string.toast_skill_switched_full_screen
-            FloatingSkill.WORD_SELECT -> R.string.toast_skill_switched_word_select
-            FloatingSkill.LOOP -> R.string.toast_skill_switched_loop
-            FloatingSkill.INPUT_TRANSLATE -> R.string.toast_skill_switched_input_translate
-        }
-        mainScope.launch {
-            overlay?.showInfoHint(getString(msgRes))
-            if (
-                newSkill == FloatingSkill.INPUT_TRANSLATE &&
-                !InputTranslationGuidePrefs.shouldShow(this@CaptureService)
-            ) {
-                return@launch
+            logVerticalDiag(diagId, "rerun OCR rotated180 engine=$engine bitmap=${bitmap.width}x${bitmap.height}")
+            val rows = ocrEngine.recognize(rotated, engine, settings)
+            mapBlocksFromRotated180(rows, bitmap.width, bitmap.height).also {
+                logVerticalBlocks(diagId, "rerunBlocks rotated180 engine=${engine.name}", it)
             }
-            if (newSkill == FloatingSkill.INPUT_TRANSLATE) {
+        } finally {
+            // Android may return the original bitmap for a transformation it can elide.
+            if (rotated !== bitmap) rotated.recycle()
+        }
+    }
+
+    private fun applyFloatingSkill(skill: FloatingSkill) {
+        mainScope.launch {
+            val button = floatingButton ?: return@launch
+            val choice = floatingSkillChoices.select(skill)
+            val uiRevision = MainCaptureUiVisibility.snapshot().revision
+            inputSkillGuide?.cancel()
+            inputSkillGuide = null
+            if (skill != FloatingSkill.LOOP && loopMode) toggleLoopMode()
+            if (skill != FloatingSkill.INPUT_TRANSLATE) cancelInputTranslation(silent = true)
+            scope.launch { settingsRepository.update { floatingSkillChoices.settingsFor(choice, it) } }
+
+            button.skill = skill
+            button.applySkillIcon()
+            val message = when (skill) {
+                FloatingSkill.WORD_SELECT -> R.string.toast_skill_switched_word_select
+                FloatingSkill.FULL_SCREEN -> R.string.toast_skill_switched_full_screen
+                FloatingSkill.INPUT_TRANSLATE -> R.string.toast_skill_switched_input_translate
+                FloatingSkill.LOOP -> R.string.toast_skill_switched_loop
+            }
+            overlay?.showInfoHint(getString(message))
+            if (skill != FloatingSkill.INPUT_TRANSLATE || !InputTranslationGuidePrefs.shouldShow(this@CaptureService))
+                return@launch
+            inputSkillGuide = mainScope.launch guide@{
                 delay(INPUT_TRANSLATION_GUIDE_DELAY_MS)
-                val actionLabel = when (
-                    floatingButton?.inputTranslationDoubleAction
-                        ?: InputTranslationDoubleAction.FULL_SCREEN
-                ) {
-                    InputTranslationDoubleAction.FULL_SCREEN ->
-                        getString(R.string.menu_full_screen_skill)
-                    InputTranslationDoubleAction.WORD_SELECT ->
-                        getString(R.string.menu_word_select)
+                if (button !== floatingButton || !canShowCapturePanel(uiRevision) ||
+                    !floatingSkillChoices.canGuide(choice, button.skill) ||
+                    !InputTranslationGuidePrefs.shouldShow(this@CaptureService)) return@guide
+                val label = when (button.inputTranslationDoubleAction) {
+                    InputTranslationDoubleAction.FULL_SCREEN -> R.string.menu_full_screen_skill
+                    InputTranslationDoubleAction.WORD_SELECT -> R.string.menu_word_select
                 }
-                floatingButton?.showInputTranslationGuide(actionLabel)
+                button.showInputTranslationGuide(getString(label))
             }
         }
     }
@@ -1681,6 +1653,7 @@ class CaptureService : Service() {
     }
 
     private fun resetLoopCaptureState() {
+        ocrNotices.reset()
         resetLegacyLoopCaptureState()
         settledPageAnchor = null
         settledTextWatch = null
@@ -2317,10 +2290,6 @@ class CaptureService : Service() {
         )
     }
 
-    // Moving the control does not change capture coordinates, OCR or translation. Its screen
-    // pixels are hidden by the lease; a position save must not discard a user's displayed result.
-    private fun Settings.sourceObservationSettings(): Settings = copy(floatingButtonX = -1, floatingButtonY = -1)
-
     private fun retrySettledPageAttempt(attempt: SettledPagePolicy.AttemptTicket?, diagId: Long, reason: String) {
         if (attempt == null || !loopMode || captureStopRequested || MainCaptureUiVisibility.snapshot().visible) return
         if (settledPagePolicy.retryAfterFailure(attempt, SystemClock.elapsedRealtime())) {
@@ -2682,47 +2651,36 @@ class CaptureService : Service() {
             val blocks = recognizedPage.displayBlocks
             val ocrElapsedMs = elapsedSince(ocrStartedAt)
             val normalizedLoopOcrText = LoopFrameChangePolicy.normalizeOcrText(blocks.map { it.text })
-            if (blocks.isEmpty()) {
-                workBitmap.recycle()
-                val emptyStability = LoopFrameStabilityPolicy.afterOcr(
-                    state = loopFrameStabilityState,
-                    current = currentLoopFingerprint,
-                    trigger = stabilityTrigger,
-                    normalizedOcrText = normalizedLoopOcrText,
-                    enabled = smartLoopEnabled,
-                    skipAlreadyProcessed = settings.loopSkipSimilarFrames,
-                    stableDurationMs = settings.loopTextStableDurationMs,
-                    nowElapsedMs = SystemClock.elapsedRealtime(),
-                )
-                loopFrameStabilityState = emptyStability.state
-                commitLoopFrame(currentLoopFingerprint, normalizedLoopOcrText)
-                logVerticalDiag(diagId, "stop: no OCR blocks")
-                logRepository.info(
-                    LogRepository.Category.OCR,
-                    getString(R.string.log_msg_ocr_no_result_format, effectiveEngine.name),
-                    elapsedMs = ocrElapsedMs
-                )
-                val message = getString(R.string.ocr_no_text_help)
-                mainScope.launch { if (captureGeometry.acceptsBatch(diagId)) overlay?.showErrorHint(message, durationMs = 12_000L) }
+            val qualityIssue = if (normalizedLoopOcrText.isEmpty()) null else findOcrResultQualityIssue(blocks)
+            val unreadable = captureOcrIssue(normalizedLoopOcrText, qualityIssue != null)
+            if (unreadable != null) {
+                when (unreadable) {
+                    CaptureOcrIssue.EMPTY -> {
+                        val after = LoopFrameStabilityPolicy.afterOcr(loopFrameStabilityState, currentLoopFingerprint,
+                            stabilityTrigger, normalizedLoopOcrText, smartLoopEnabled, settings.loopSkipSimilarFrames,
+                            settings.loopTextStableDurationMs, SystemClock.elapsedRealtime())
+                        loopFrameStabilityState = after.state
+                        commitLoopFrame(currentLoopFingerprint, normalizedLoopOcrText)
+                        logVerticalDiag(diagId, "stop: no OCR blocks")
+                        logRepository.info(LogRepository.Category.OCR, getString(R.string.log_msg_ocr_no_result_format,
+                            effectiveEngine.name), elapsedMs = ocrElapsedMs)
+                    }
+                    CaptureOcrIssue.UNRELIABLE -> {
+                        val details = requireNotNull(qualityIssue).toLogString()
+                        logVerticalDiag(diagId, "stop: unreliable OCR engine=${effectiveEngine.name} $details")
+                        Timber.tag("OcrQuality").i("Unreliable OCR from %s: %s", effectiveEngine.name, details)
+                        logRepository.warn(LogRepository.Category.OCR, getString(unreadable.message), elapsedMs = ocrElapsedMs)
+                    }
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    if (captureGeometry.acceptsBatch(diagId) && ocrNotices.publish(unreadable, loopMode)) {
+                        overlay?.showErrorHint(getString(unreadable.message), durationMs = unreadable.durationMs)
+                    }
+                }
+                // The common capture finally owns this bitmap for all early returns.
                 return
             }
-            val qualityIssue = findOcrResultQualityIssue(blocks)
-            if (qualityIssue != null) {
-                workBitmap.recycle()
-                val message = getString(R.string.toast_ocr_unreliable_result)
-                logVerticalDiag(
-                    diagId,
-                    "stop: unreliable OCR engine=${effectiveEngine.name} ${qualityIssue.toLogString()}"
-                )
-                Timber.tag("OcrQuality").i(
-                    "unreliable result engine=%s %s",
-                    effectiveEngine.name,
-                    qualityIssue.toLogString()
-                )
-                logRepository.warn(LogRepository.Category.OCR, message, elapsedMs = ocrElapsedMs)
-                mainScope.launch { if (captureGeometry.acceptsBatch(diagId)) overlay?.showErrorHint(message) }
-                return
-            }
+            ocrNotices.reset()
             if (loopMode) {
                 ensureCurrentSettledPage(settledPageRevision)
                 rememberLoopTextSource(workBitmap, blocks, settings)
@@ -3831,77 +3789,54 @@ class CaptureService : Service() {
     private fun android.graphics.Rect.toDiagString(): String =
         "($left,$top,$right,$bottom)"
 
-    private suspend fun applyOverlayConfig(
-        settings: Settings,
-        syncFloatingWindowLock: Boolean,
-    ) {
-        val performanceOverlayActive =
-            settings.developerOptionsEnabled && settings.performanceOverlayEnabled
-        performanceDiagnostics.setPerformanceOverlayEnabled(performanceOverlayActive)
-        val activeRegion = activeCaptureDisplayRegion
-        val displayRegion = if (activeRegion != null) activeRegion.region else settings.captureRegion
-        val displayOrigin = captureRegionOrigin(displayRegion)
-        val typeface = overlayFontManager.typefaceFor(settings)
-        val dockEdgeInsetPx = (settings.floatingButtonDockInsetDp * resources.displayMetrics.density).toInt()
-        val adaptiveBlocksEnabled =
-            adaptiveOverlayActive(settings.overlayStyleMode, settings.renderMode)
-        val effectiveOverlaySettings = settings.effectiveOverlayRenderSettings()
+    private suspend fun applyOverlayConfig(settings: Settings, syncFloatingWindowLock: Boolean) {
+        val owner = overlayManager ?: return
+        // Font lookup may read storage. Completed captures generally only update placement and speech.
+        val typeface = if (overlayPreferences.needsStyle(syncFloatingWindowLock)) overlayFontManager.typefaceFor(settings) else null
         withContext(Dispatchers.Main) {
+            if (owner !== overlayManager) return@withContext
+            val presentation = overlayPreferences.style(settings, syncFloatingWindowLock)
+            val area = activeCaptureDisplayRegion
+            val origin = captureRegionOrigin(if (area == null) presentation.captureRegion else area.region)
+            owner.regionOffset = Point(origin.x, origin.y)
+            owner.bindCaptureSpeech(presentation, captureSequence.get())
+
+            // A settings emission may have applied live preferences while the capture resolved a font.
+            if (!overlayPreferences.needsStyle(syncFloatingWindowLock)) return@withContext
+            val result = presentation.effectiveOverlayRenderSettings()
+            val performance = presentation.developerOptionsEnabled && presentation.performanceOverlayEnabled
+            performanceDiagnostics.setPerformanceOverlayEnabled(performance)
             captureRegionBorder?.applySettings(settings)
-            translationCard?.setSourceWordLookupEnabled(settings.dictionaryTapLookupEnabled)
+            translationCard?.setSourceWordLookupEnabled(presentation.dictionaryTapLookupEnabled)
+
             overlayManager?.apply {
-                overlayStyleMode = if (adaptiveBlocksEnabled) {
-                    OverlayStyleMode.ADAPTIVE
-                } else {
-                    OverlayStyleMode.FIXED
-                }
-                textSizeSp = effectiveOverlaySettings.overlayTextSizeSp
-                alpha = effectiveOverlaySettings.overlayAlpha
-                regionOffset = Point(displayOrigin.x, displayOrigin.y)
-                placement = effectiveOverlaySettings.overlayPlacement
-                offsetX = effectiveOverlaySettings.overlayOffsetX
-                offsetY = effectiveOverlaySettings.overlayOffsetY
-                theme = effectiveOverlaySettings.overlayTheme
-                customBg = settings.customBgColor
-                customFg = settings.customFgColor
-                customBorder = settings.customBorderColor
-                customBorderWidthDp = settings.customBorderWidth
-                allowWrap = effectiveOverlaySettings.overlayAllowWrap
-                avoidCollision = effectiveOverlaySettings.overlayAvoidCollision
-                updateDictionaryTapLookupEnabled(settings.dictionaryTapLookupEnabled)
-                translationBlockInteractionMode = settings.translationBlockInteractionMode
-                translationBlockSelectionSpeechAction = wordSelectTtsAction(
-                    settings = settings,
-                    diagId = captureSequence.get(),
-                    role = "block_translation_direct_selection",
-                    playbackId = "translation-block:${captureSequence.get()}:direct-selection",
-                )
-                floatingWordSpeechAction = wordSelectTtsAction(
-                    settings = settings.forFloatingEnglishWordLookup().copy(targetLang = "en"),
-                    diagId = captureSequence.get(),
-                    role = "floating_word_preview",
-                    playbackId = "floating-word:${captureSequence.get()}:preview",
-                )
-                floatingWindowContentMode = settings.floatingWindowContentMode
-                customBorderStyle = settings.customBorderStyle
+                overlayStyleMode = if (adaptiveOverlayActive(presentation.overlayStyleMode, presentation.renderMode))
+                    OverlayStyleMode.ADAPTIVE else OverlayStyleMode.FIXED
+                textSizeSp = result.overlayTextSizeSp
+                alpha = result.overlayAlpha
+                placement = result.overlayPlacement
+                offsetX = result.overlayOffsetX
+                offsetY = result.overlayOffsetY
+                theme = result.overlayTheme
+                customBg = presentation.customBgColor
+                customFg = presentation.customFgColor
+                customBorder = presentation.customBorderColor
+                customBorderStyle = presentation.customBorderStyle
+                customBorderWidthDp = presentation.customBorderWidth
                 overlayTypeface = typeface
-                overlayTextStyle = effectiveOverlaySettings.overlayTextStyle.normalized()
-                ocrDebugRedBoxActive = DeveloperOcrDebugPolicy.redBoxActive(
-                    settings.developerOptionsEnabled,
-                    settings.ocrRedBoxModeEnabled,
-                )
-                ocrDebugShowSourceText = settings.ocrRedBoxShowSourceText
-                ocrDebugShowTranslation = settings.ocrRedBoxShowTranslation
-                setPerformanceOverlayEnabled(
-                    enabled = performanceOverlayActive,
-                    snapshot = performanceDiagnostics.performanceSnapshot.value,
-                )
-                syncFloatingWindowFromSettings(
-                    effectiveOverlaySettings,
-                    syncLockedState = syncFloatingWindowLock,
-                )
+                overlayTextStyle = result.overlayTextStyle.normalized()
+                allowWrap = result.overlayAllowWrap
+                avoidCollision = result.overlayAvoidCollision
+                floatingWindowContentMode = presentation.floatingWindowContentMode
+                translationBlockInteractionMode = presentation.translationBlockInteractionMode
+                updateDictionaryTapLookupEnabled(presentation.dictionaryTapLookupEnabled)
+                ocrDebugRedBoxActive = DeveloperOcrDebugPolicy.redBoxActive(presentation.developerOptionsEnabled,
+                    presentation.ocrRedBoxModeEnabled)
+                ocrDebugShowSourceText = presentation.ocrRedBoxShowSourceText
+                ocrDebugShowTranslation = presentation.ocrRedBoxShowTranslation
+                setPerformanceOverlayEnabled(performance, performanceDiagnostics.performanceSnapshot.value)
+                syncFloatingWindowFromSettings(result, syncLockedState = syncFloatingWindowLock)
             }
-            // Overlay / floating button both own Android Views; keep every visible update on main.
             floatingButton?.let {
                 it.applyOpacity(settings.floatingButtonAlpha)
                 if (it.sizeDp != settings.floatingButtonSizeDp) {
@@ -3910,7 +3845,7 @@ class CaptureService : Service() {
                 }
                 it.applySnapPreference(settings.floatingButtonSnapToEdge)
                 it.autoDockEnabled = settings.floatingButtonAutoDock
-                it.dockEdgeInsetPx = dockEdgeInsetPx
+                it.dockEdgeInsetPx = (settings.floatingButtonDockInsetDp * resources.displayMetrics.density).toInt()
                 it.menuItemOrder = settings.floatingMenuItemOrder
                 it.arcMenuPageSize = settings.arcMenuPageSize
                 it.inputTranslationDoubleAction = settings.inputTranslationDoubleAction
@@ -3919,7 +3854,15 @@ class CaptureService : Service() {
                     it.applySkillIcon()
                 }
             }
+            if (syncFloatingWindowLock) overlayPreferences.applied(presentation)
         }
+    }
+
+    private fun OverlayManager.bindCaptureSpeech(settings: Settings, captureId: Long) {
+        translationBlockSelectionSpeechAction = wordSelectTtsAction(settings, captureId, "block_translation_direct_selection",
+            "translation-block:$captureId:direct-selection")
+        floatingWordSpeechAction = wordSelectTtsAction(settings.forFloatingEnglishWordLookup().copy(targetLang = "en"),
+            captureId, "floating_word_preview", "floating-word:$captureId:preview")
     }
 
     /** Retire a session before replacing the capture backend or releasing the service. */
@@ -3927,8 +3870,8 @@ class CaptureService : Service() {
         foregroundStart.cancel()
         resumeLoopAfterOwnUi = false
         floatingButtonReady = false
-        captureUiStartupJob?.cancel()
-        captureUiStartupJob = null
+        inputSkillGuide?.cancel()
+        inputSkillGuide = null
         captureProbeJob?.cancel()
         captureProbeJob = null
         captureGeometry.retire { cancelActiveTranslationBatch("cleanupCapture") }
@@ -4063,6 +4006,71 @@ internal suspend fun writeCaptureCorrection(memory: (suspend () -> Unit)?, gloss
     val savedMemory = save(memory)
     val savedGlossary = save(glossary)
     return CaptureCorrectionWrites(savedMemory, savedGlossary, errors)
+}
+
+private fun Settings.sourceObservationSettings(): Settings = copy(floatingButtonX = -1, floatingButtonY = -1)
+
+/** The foreground service initializes once and then follows this same ordered preference stream. */
+internal class CaptureSettingsChanges {
+    data class Change(val processing: Settings, val initial: Boolean, val invalidatesCapture: Boolean, val retireLocalModel: Boolean)
+    private var previous: Settings? = null
+
+    fun receive(next: Settings): Change {
+        val old = previous
+        val processing = next.sourceObservationSettings()
+        previous = processing
+        return Change(processing, old == null, old != null && old != processing,
+            old?.hasNativeModel() == true && !next.hasNativeModel())
+    }
+
+    private fun Settings.hasNativeModel() = translatorEngine == dev.clickn.translate.data.TranslatorEngine.LOCAL_SAKURA ||
+        translatorEngine == dev.clickn.translate.data.TranslatorEngine.LOCAL_HY_MT2
+}
+
+internal enum class CaptureOcrIssue(val message: Int, val durationMs: Long) {
+    EMPTY(R.string.ocr_no_text_help, 12_000L),
+    UNRELIABLE(R.string.toast_ocr_unreliable_result, 4_500L),
+}
+
+internal fun captureOcrIssue(normalizedText: String, unreliable: Boolean): CaptureOcrIssue? = when {
+    normalizedText.isBlank() -> CaptureOcrIssue.EMPTY
+    unreliable -> CaptureOcrIssue.UNRELIABLE
+    else -> null
+}
+
+/** Manual actions always give feedback. An unchanged automatic scan must let its hint expire. */
+internal class CaptureOcrNotices {
+    private var automaticIssue: CaptureOcrIssue? = null
+
+    @Synchronized fun publish(issue: CaptureOcrIssue, automatic: Boolean): Boolean {
+        val show = !automatic || automaticIssue != issue
+        automaticIssue = if (automatic) issue else null
+        return show
+    }
+
+    @Synchronized fun reset() { automaticIssue = null }
+}
+
+/** A capture can initialize a new window; only preference changes restyle an already initialized window. */
+internal class CaptureOverlayPreferences {
+    @Volatile private var live: Settings? = null
+    fun needsStyle(authoritative: Boolean) = authoritative || live == null
+    fun style(snapshot: Settings, authoritative: Boolean) = if (authoritative) snapshot else live ?: snapshot
+    fun applied(settings: Settings) { live = settings }
+    fun reset() { live = null }
+}
+
+/** An asynchronous settings write belongs to the menu choice that produced it, including A → B → A. */
+internal class CaptureSkillChoices {
+    class Choice(val value: FloatingSkill)
+
+    @Volatile private var latest: Choice? = null
+    fun select(skill: FloatingSkill): Choice = Choice(skill).also { latest = it }
+    fun settingsFor(choice: Choice, stored: Settings): Settings =
+        if (latest === choice && stored.floatingButtonSkill != choice.value) stored.copy(floatingButtonSkill = choice.value)
+        else stored
+    fun canGuide(choice: Choice, shown: FloatingSkill): Boolean =
+        latest === choice && choice.value == FloatingSkill.INPUT_TRANSLATE && shown == choice.value
 }
 
 /** One reusable overlay belongs to one capture or dictionary request at a time. Main-thread only. */

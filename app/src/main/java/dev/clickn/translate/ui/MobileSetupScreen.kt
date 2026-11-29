@@ -23,6 +23,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import dev.clickn.translate.BuildConfig
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Settings
+import dev.clickn.translate.onboarding.onboardingAttempt
 import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.data.CompanionPrefs
 import dev.clickn.translate.data.TranslatorEngine
@@ -56,6 +57,7 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var finishing by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
     var appLanguage by remember { mutableStateOf(AppLocalePrefs.read(context)) }
     var step by rememberSaveable { mutableIntStateOf(MobileSetupSteps.LANGUAGE) }
     val optionsState = rememberSaveable(step, saver = LazyListState.Saver) { LazyListState() }
@@ -73,10 +75,13 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
     val finish: () -> Unit = {
         if (!finishing) {
             finishing = true
+            saveFailed = false
             scope.launch {
                 try {
-                    viewModel.ensureCaptureModeInitialized()
-                    onFinished()
+                    onboardingAttempt {
+                        viewModel.ensureCaptureModeInitialized()
+                        onFinished()
+                    }.onFailure { saveFailed = true }
                 } finally { finishing = false }
             }
         }
@@ -100,6 +105,7 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
         bottomBar = {
             Surface {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp)) {
+                    if (saveFailed) Text(stringResource(R.string.setup_settings_write_failed), color = MaterialTheme.colorScheme.error)
                     Button(onClick = {
                         if (step == MobileSetupSteps.HERO) CompanionPrefs.confirmSelection(context)
                         if (step < MobileSetupSteps.LANGUAGES) step++ else finish()

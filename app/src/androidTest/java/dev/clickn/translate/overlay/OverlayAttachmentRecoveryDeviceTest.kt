@@ -338,6 +338,42 @@ class OverlayAttachmentRecoveryDeviceTest {
         } finally { instrumentation.runOnMainSync { floating.hide() } }
     }
 
+    @Test fun copyPanelShowsBothSelectableValuesAndCopiesTheChosenSection() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val context = windowContext()
+        val panel = TranslationBlockCopyOverlay(context)
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        val first = "Original " + UUID.randomUUID()
+        val second = "Translated " + UUID.randomUUID()
+        androidx.test.core.app.ActivityScenario.launch(dev.clickn.translate.ui.MainActivity::class.java).use {
+            try {
+                instrumentation.runOnMainSync { panel.show(first, second, Settings()) }
+                instrumentation.waitForIdleSync()
+                instrumentation.runOnMainSync {
+                    fun views(view: View): List<TextView> = when (view) {
+                        is TextView -> listOf(view)
+                        is ViewGroup -> (0 until view.childCount).flatMap { views(view.getChildAt(it)) }
+                        else -> emptyList()
+                    }
+                    val labels = WindowInspector.getGlobalWindowViews().flatMap(::views)
+                    val old = clipboard.primaryClip
+                    try {
+                        for ((value, buttonId) in listOf(first to R.string.word_card_btn_copy_source,
+                                second to R.string.word_card_btn_copy_translation)) {
+                            val contents = labels.single { it.text.toString() == value }
+                            assertTrue("Selectable content", contents.isTextSelectable)
+                            val action = labels.single { it.text.toString() == context.getString(buttonId) }
+                            assertTrue("Copy action enabled", action.isEnabled)
+                            assertTrue(action.performClick())
+                            assertEquals(value, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                            assertEquals(context.getString(R.string.word_card_btn_copied), action.text.toString())
+                        }
+                    } finally { if (old == null) clipboard.clearPrimaryClip() else clipboard.setPrimaryClip(old) }
+                }
+            } finally { instrumentation.runOnMainSync { panel.dismiss() } }
+        }
+    }
+
     @Test fun emptyTranslationCannotReplaceClipboardFromTheCopyPanel() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         val context = windowContext()

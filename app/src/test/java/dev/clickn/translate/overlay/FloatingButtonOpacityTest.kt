@@ -43,7 +43,9 @@ class FloatingButtonOpacityTest {
         assertTrue(source.contains("button.animate().alpha(0.75f)"))
         assertTrue(source.contains("target.alpha = 1f"))
         val service = File("src/main/java/dev/clickn/translate/service/CaptureService.kt").readText()
-        assertTrue(service.contains("floatingButton?.applyOpacity(s.floatingButtonAlpha)"))
+        val observer = service.substringAfter("private fun observeCaptureSettings(").substringBefore("private fun startOcrWarmup")
+        val styled = observer.indexOf("applyOverlayConfig(s, syncFloatingWindowLock = true)")
+        assertTrue("Initial opacity is applied before the button is shown", styled >= 0 && observer.indexOf("button.show()") > styled)
         assertTrue(service.contains("it.applyOpacity(settings.floatingButtonAlpha)"))
     }
 

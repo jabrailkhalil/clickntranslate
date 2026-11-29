@@ -17,4 +17,6 @@
     <string name="companion_pancake">Pancake</string>
     <string name="companion_raf">Raf</string>
     <string name="companion_lola">Lola</string>
+    <string name="setup_settings_read_failed">Could not load your settings.</string>
+    <string name="setup_settings_write_failed">Could not save your settings. Try again.</string>
 </resources>

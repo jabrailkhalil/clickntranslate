@@ -620,10 +620,8 @@ fun SettingsScreen(
     var systemVoiceInventory by remember { mutableStateOf(EditorVoiceInventory()) }
     var systemTtsVoiceRefreshRequest by remember { mutableStateOf(0) }
     var ttsTestText by remember(defaultTtsTestText) { mutableStateOf(defaultTtsTestText) }
-    var ttsTestRunning by remember { mutableStateOf(false) }
-    var ttsTestMessage by remember { mutableStateOf<String?>(null) }
-    var ttsTestSuccess by remember { mutableStateOf(false) }
-    var ttsTestGeneration by remember { mutableStateOf(0L) }
+    val ttsSample = remember(scope, viewModel) { EditorSpeechSample(scope, viewModel::stopTts) }
+    DisposableEffect(ttsSample, ttsEnabled, ttsProvider) { onDispose { ttsSample.reset() } }
     var ttsEmotion by remember { mutableStateOf("") }
     var ttsSpeed by remember { mutableStateOf(1.0f) }
     var ttsPitch by remember { mutableStateOf(1.0f) }
@@ -1549,7 +1547,7 @@ fun SettingsScreen(
         pendingSettingsExport = null
         if (uri == null || settingsToExport == null) return@rememberLauncherForActivityResult
         scope.launch {
-            runCatching { viewModel.exportSettingsBundle(uri, settingsToExport) }.onSuccess { result ->
+            editorAttempt { viewModel.exportSettingsBundle(uri, settingsToExport) }.onSuccess { result ->
                 presetMessage = context.getString(
                     R.string.settings_bundle_exported_format,
                     result.presetCount,
@@ -1569,7 +1567,7 @@ fun SettingsScreen(
     ) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
-            val preview = runCatching { viewModel.previewSettingsBundle(uri) }.getOrElse { error ->
+            val preview = editorAttempt { viewModel.previewSettingsBundle(uri) }.getOrElse { error ->
                 presetMessage = context.getString(
                     R.string.settings_bundle_import_failed_format,
                     error.message ?: error.javaClass.simpleName
@@ -1640,7 +1638,7 @@ fun SettingsScreen(
                     pendingSettingsImportUri = null
                     scope.launch {
                         val before = beginEditorCommit()
-                        runCatching { viewModel.importSettingsBundle(importUri!!) }
+                        editorAttempt { viewModel.importSettingsBundle(importUri!!) }
                             .onSuccess { result ->
                                 applyCommittedPresetSettings(before, result.settings)
                                 refreshPresetModelReadiness()
@@ -4272,16 +4270,15 @@ fun SettingsScreen(
                     SectionCard(title = stringResource(R.string.settings_section_tts)) {
                         TtsSettings(
                             enabled = ttsEnabled,
-                            onEnabledChange = { ttsEnabled = it },
+                            onEnabledChange = { enabled ->
+                                if (!enabled) ttsSample.reset()
+                                ttsEnabled = enabled
+                            },
                             provider = ttsProvider,
-                            onProviderChange = { nextProvider ->
-                                if (shouldResetTtsTestFeedback(ttsProvider, nextProvider)) {
-                                    ttsTestGeneration++
-                                    viewModel.stopTts()
-                                    ttsProvider = nextProvider
-                                    ttsTestRunning = false
-                                    ttsTestMessage = null
-                                    ttsTestSuccess = false
+                            onProviderChange = { chosen ->
+                                if (shouldResetTtsTestFeedback(ttsProvider, chosen)) {
+                                    ttsSample.reset()
+                                    ttsProvider = chosen
                                 }
                             },
                             voice = ttsVoice,
@@ -4294,39 +4291,17 @@ fun SettingsScreen(
                             previewLanguageTag = targetLang,
                             onTestTextChange = {
                                 ttsTestText = it
-                                ttsTestMessage = null
+                                ttsSample.reset()
                             },
-                            testRunning = ttsTestRunning,
-                            testMessage = ttsTestMessage,
-                            testSuccess = ttsTestSuccess,
+                            testRunning = ttsSample.running,
+                            testMessage = ttsSample.message,
+                            testSuccess = ttsSample.succeeded,
                             onTest = { text ->
-                                val draftSettings = readFormSnapshot()
-                                val generation = ttsTestGeneration + 1
-                                ttsTestGeneration = generation
-                                ttsTestRunning = true
-                                ttsTestMessage = null
-                                scope.launch {
-                                    try {
-                                        viewModel.testTts(text, draftSettings)
-                                        if (generation == ttsTestGeneration) {
-                                            ttsTestSuccess = true
-                                            ttsTestMessage = context.getString(
-                                                R.string.settings_tts_test_success
-                                            )
-                                        }
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (error: Throwable) {
-                                        if (generation == ttsTestGeneration) {
-                                            ttsTestSuccess = false
-                                            ttsTestMessage = context.ttsFailureMessage(error)
-                                        }
-                                    } finally {
-                                        if (generation == ttsTestGeneration) {
-                                            ttsTestRunning = false
-                                        }
-                                    }
-                                }
+                                val draft = readFormSnapshot()
+                                ttsSample.play(
+                                    success = context.getString(R.string.settings_tts_test_success),
+                                    describeFailure = { context.ttsFailureMessage(it) },
+                                ) { viewModel.testTts(text, draft) }
                             },
                             emotion = ttsEmotion,
                             onEmotionChange = { ttsEmotion = it },
@@ -12049,6 +12024,59 @@ internal data class EditorMlKitInventory(
     val pair: Pair<String, String>?,
     val missing: Set<String>?,
 )
+
+internal suspend fun <T> editorAttempt(action: suspend () -> T): Result<T> {
+    val value = try {
+        Result.success(action())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }
+    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+    return value
+}
+
+internal class EditorSpeechSample(private val scope: kotlinx.coroutines.CoroutineScope, private val stopOwnedAudio: () -> Unit) {
+    private var request: kotlinx.coroutines.Job? = null
+    var running by mutableStateOf(false)
+        private set
+    var succeeded by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+
+    fun reset() {
+        val old = request
+        request = null
+        old?.cancel()
+        stopOwnedAudio()
+        running = false
+        succeeded = false
+        message = null
+    }
+
+    fun play(success: String, describeFailure: (Throwable) -> String, speak: suspend () -> Unit) {
+        reset()
+        running = true
+        val sample = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val result = editorAttempt(speak)
+                if (request === coroutineContext[kotlinx.coroutines.Job]) {
+                    succeeded = result.isSuccess
+                    message = result.fold({ success }, describeFailure)
+                }
+            } finally {
+                if (request === coroutineContext[kotlinx.coroutines.Job]) {
+                    request = null
+                    running = false
+                }
+            }
+        }
+        request = sample
+        sample.start()
+    }
+}
 
 internal data class EditorVoiceInventory(
     val voices: List<SystemTtsVoiceOption> = emptyList(),

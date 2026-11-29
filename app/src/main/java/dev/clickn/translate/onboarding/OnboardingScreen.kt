@@ -213,7 +213,10 @@ fun OnboardingScreen(
     var saving by remember { mutableStateOf(false) }
     var showSkipConfirmation by rememberSaveable { mutableStateOf(false) }
     var checkedDownloadState by remember { mutableStateOf<MlKitDownloadState>(MlKitDownloadState.Checking) }
-    LaunchedEffect(visit) {
+    var loadAttempt by remember(visit) { mutableIntStateOf(0) }
+    var loadFailed by remember(visit) { mutableStateOf(false) }
+    var saveFailed by remember(visit) { mutableStateOf(false) }
+    LaunchedEffect(visit, loadAttempt) {
         if (draft == null) {
             if (draftWasEdited) {
                 // A process restart has discarded private draft data; restart at the corresponding step.
@@ -221,16 +224,25 @@ fun OnboardingScreen(
                 cloudMangaOcrReady = false
                 draftWasEdited = false
             }
-            val loaded = viewModel.loadDraft(firstRun)
-            memory.remember(visit, loaded)
-            draft = loaded
+            loadFailed = false
+            onboardingAttempt { viewModel.loadDraft(firstRun) }
+                .onSuccess { loaded ->
+                    memory.remember(visit, loaded)
+                    draft = loaded
+                }
+                .onFailure { loadFailed = true }
         }
     }
 
     val currentDraft = draft
     if (currentDraft == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+        Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+            if (loadFailed) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SetupError(stringResource(R.string.setup_settings_read_failed))
+                    Button(onClick = { loadAttempt++ }) { Text(stringResource(R.string.settings_import_recovery_retry)) }
+                }
+            } else CircularProgressIndicator()
         }
         return
     }
@@ -375,13 +387,17 @@ fun OnboardingScreen(
         if (saving || navigating) return
         if (currentStep == OnboardingStep.SUMMARY) {
             saving = true
+            saveFailed = false
             scope.launch {
                 onboardingAttempt { viewModel.save(currentDraft) }
                     .onSuccess {
                         memory.finish(visit)
                         onFinished()
                     }
-                    .onFailure { saving = false }
+                    .onFailure {
+                        saving = false
+                        saveFailed = true
+                    }
             }
         } else {
             moveStep(forward = true)
@@ -449,7 +465,7 @@ fun OnboardingScreen(
                     modifier = modifier, step = currentStep, draft = currentDraft,
                     downloadState = downloadState, mangaDownloadState = mangaDownloadState,
                     recommendedModelsDownloadState = recommendedModelsDownloadState,
-                    localLlmSupported = localLlmSupported, saving = saving || navigating,
+                    localLlmSupported = localLlmSupported, saving = saving || navigating, saveFailed = saveFailed,
                     onDraftChange = ::changeDraft, onTestCloudConnection = viewModel::testCloudConnection,
                     onDownload = ::startMlKitDownload, onStopMlKitDownload = ::stopWaitingForMlKitDownload,
                     onDownloadRecommendedModels = ::requestRecommendedModelsDownload,
@@ -563,6 +579,7 @@ private fun OnboardingPageSurface(
     recommendedModelsDownloadState: SetupModelTransfer<RecommendedModelsReadiness>,
     localLlmSupported: Boolean,
     saving: Boolean,
+    saveFailed: Boolean,
     onDraftChange: (OnboardingDraft) -> Unit,
     onTestCloudConnection: suspend (OnboardingDraft) -> TestResult,
     onDownload: () -> Unit,
@@ -605,6 +622,7 @@ private fun OnboardingPageSurface(
                         OnboardingStep.SUMMARY -> SummaryPage(draft, localLlmSupported)
                     }
                     HorizontalDivider()
+                    if (saveFailed && step == OnboardingStep.SUMMARY) SetupError(stringResource(R.string.setup_settings_write_failed))
                     val action = when (step) {
                         OnboardingStep.WELCOME -> R.string.onboarding_welcome_action
                         OnboardingStep.SUMMARY -> R.string.onboarding_finish

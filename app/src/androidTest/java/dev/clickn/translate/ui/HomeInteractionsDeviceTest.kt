@@ -65,9 +65,84 @@ class HomeInteractionsDeviceTest {
             compose.onNodeWithTag("preset-pages").performScrollToIndex(anchor)
             compose.waitUntil(5_000) { applied == listOf("first") }
             compose.onNodeWithTag("preset-first").assertIsSelected()
-            compose.onNodeWithTag("preset-pages").performTouchInput { swipeLeft() }
-            compose.waitUntil(5_000) { blocked == 1 }
+            val pages = compose.onNodeWithTag("preset-pages")
+            compose.waitForIdle()
+            pages.performTouchInput { swipe(start = percentOffset(.72f, .5f), end = percentOffset(.19f, .5f), durationMillis = 480) }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(900)
+            compose.waitForIdle()
+            val nodes = compose.onRoot(useUnmergedTree = true).printToString()
+            compose.runOnIdle { assertEquals("Expected the unavailable next page; applied=" + applied + ", tree=" + nodes, 1, blocked) }
             compose.runOnIdle { assertEquals(listOf("first"), applied); assertEquals("first", active.value) }
+        }
+    }
+
+    @Test fun languagePickerKeepsPinnedOrderAndRemembersOnlyTheSourceThatWasPicked() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val strings = AppLocalePrefs.wrap(app)
+        val prefs = app.getSharedPreferences("language_picker", android.content.Context.MODE_PRIVATE)
+        val old = prefs.getString("source", null)
+        val originalTargets = dev.clickn.translate.data.RecentLanguageChoices.read(app, false)
+        val revision = mutableStateOf(0)
+        val chosen = mutableStateOf("ru")
+        try {
+            prefs.edit().putString("source", "de,es").commit()
+            ActivityScenario.launch(MainActivity::class.java).use { screen ->
+                screen.onActivity { activity -> activity.setContent { ClickTranslateTheme {
+                    androidx.compose.runtime.key(revision.value) {
+                        LanguageSheet(isSource = true, selected = chosen.value, pinned = listOf("es", "ru")) {
+                            chosen.value = it; revision.value++
+                        }
+                    }
+                } } }
+                fun row(code: String) = hasText(code) and hasClickAction()
+                fun y(match: SemanticsMatcher) = compose.onNode(match).fetchSemanticsNode().boundsInRoot.top
+                val pinned = hasText(strings.getString(R.string.language_list_pinned))
+                val recent = hasText(strings.getString(R.string.language_list_recent))
+                assertTrue(y(pinned) < y(row("es")))
+                assertTrue(y(row("es")) < y(row("ru")))
+                assertTrue(y(row("ru")) < y(recent))
+                assertTrue(y(recent) < y(row("de")))
+                compose.onNode(hasSetTextAction()).performTextReplacement("fr")
+                compose.onNode(row("fr")).assertIsDisplayed().performClick()
+                assertEquals(listOf("fr", "de", "es"), dev.clickn.translate.data.RecentLanguageChoices.read(app, true))
+                assertEquals(originalTargets, dev.clickn.translate.data.RecentLanguageChoices.read(app, false))
+                val list = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+                list.performScrollToNode(row("fr"))
+                compose.onNode(row("fr")).assertIsSelected()
+            }
+        } finally {
+            val editor = prefs.edit()
+            if (old == null) editor.remove("source") else editor.putString("source", old)
+            editor.commit()
+        }
+    }
+
+    @Test fun grantingOverlaySwitchesFromThePermissionActionToCaptureAndPreservesHelp() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val labels = AppLocalePrefs.wrap(app)
+        val permission = mutableStateOf(false)
+        var grants = 0
+        var help = 0
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            activity.onActivity { host ->
+                host.setContent { ClickTranslateTheme {
+                    HomeCaptureActions(androidx.compose.ui.Modifier, permission.value, false,
+                        dev.clickn.translate.capture.CaptureStartMode.SYSTEM,
+                        dev.clickn.translate.shizuku.ShizukuCapabilities.Availability.NOT_INSTALLED,
+                        requestingPermission = false, onPermission = { grants++ }, onOpenOnboarding = { help++ })
+                } }
+            }
+            val grant = hasText(labels.getString(R.string.main_action_grant_overlay_first)) and hasClickAction()
+            val guide = hasText(labels.getString(R.string.main_help)) and hasClickAction()
+            compose.onNode(grant).assertIsDisplayed().performClick()
+            compose.onNode(guide).assertIsDisplayed().performClick()
+            compose.runOnIdle { permission.value = true }
+            compose.onNode(grant).assertDoesNotExist()
+            val mode = labels.getString(R.string.main_capture_system)
+            compose.onNodeWithText(labels.getString(R.string.main_action_start_format, mode)).assertIsEnabled()
+            compose.onNode(guide).assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(1, grants); assertEquals(2, help) }
         }
     }
 
