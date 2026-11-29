@@ -8233,6 +8233,16 @@ class WelcomeDialog(QDialog):
         if controller is not None:
             controller.place_welcome(self)
 
+    def open(self):
+        if QApplication.platformName() == "cocoa":
+            # QDialog.open() reparents the card as an attached Cocoa sheet.
+            # The welcome card must keep its frame and be draggable to another display.
+            self.setWindowModality(Qt.ApplicationModal)
+            self.setResult(QDialog.Rejected)
+            self.show()
+        else:
+            super().open()
+
     def init_ui(self):
         previous_checked = (self.checkbox.isChecked() if hasattr(self, 'checkbox') else
                             not getattr(self.parent, 'config', {}).get('show_update_info', True))

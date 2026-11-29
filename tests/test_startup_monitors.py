@@ -57,6 +57,7 @@ def test_main_follows_the_moved_welcome_on_one_monitor(main_window):
     welcome = main.WelcomeDialog(window)
     welcome.open()
     QTest.qWait(40)
+    assert welcome.windowFlags() & QtCore.Qt.FramelessWindowHint
     frame_at_target(welcome, primary.availableGeometry(), primary)
     welcome.move(primary.availableGeometry().topLeft() + QtCore.QPoint(12, 18))
     QTest.qWait(30)
@@ -65,6 +66,28 @@ def test_main_follows_the_moved_welcome_on_one_monitor(main_window):
     window.show()
     QTest.qWait(40)
     frame_at_target(window, target, primary)
+    welcome.deleteLater()
+
+
+def test_modal_first_run_hands_off_its_frame(main_window):
+    app, window = main_window
+    primary = app.primaryScreen()
+    welcome = main.WelcomeDialog(window)
+    frames = []
+
+    def move_and_accept():
+        frames.append(welcome.frameGeometry())
+        welcome.move(primary.availableGeometry().topLeft() + QtCore.QPoint(40, 65))
+        frames.append(welcome.frameGeometry())
+        welcome.skip_btn.click()
+
+    QtCore.QTimer.singleShot(40, move_and_accept)
+    assert welcome.exec_() == QtWidgets.QDialog.Accepted
+    bounds = primary.availableGeometry()
+    assert frames[0] == centered_window_geometry(frames[0], bounds, bounds)
+    window.show()
+    QTest.qWait(40)
+    frame_at_target(window, frames[1], primary)
     welcome.deleteLater()
 
 
