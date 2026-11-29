@@ -365,7 +365,7 @@ class MediaProjectionConsentIntegrationTest {
     private fun ownsProjection() = shell("dumpsys media_projection").contains("(${context.packageName}, uid=")
 
     private fun captureDisplays() = requireNotNull(context.getSystemService(DisplayManager::class.java)).displays
-        .filter { it.name == "Click'n'Translate截屏" }.map { it.displayId }
+        .filter { it.name == MEDIA_PROJECTION_CAPTURE_DISPLAY }.map { it.displayId }
 
     @Suppress("DEPRECATION") // Android still reports this app's own running services.
     private fun serviceRunning() = requireNotNull(context.getSystemService(ActivityManager::class.java))

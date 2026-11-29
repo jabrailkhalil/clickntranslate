@@ -143,6 +143,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.viewinterop.AndroidView
@@ -616,9 +617,7 @@ fun SettingsScreen(
     var ttsEnabled by remember { mutableStateOf(false) }
     var ttsProvider by remember { mutableStateOf(TtsProvider.SYSTEM) }
     var ttsVoice by remember { mutableStateOf("") }
-    var systemTtsVoices by remember { mutableStateOf<List<SystemTtsVoiceOption>>(emptyList()) }
-    var systemTtsVoicesLoading by remember { mutableStateOf(false) }
-    var systemTtsVoicesError by remember { mutableStateOf<String?>(null) }
+    var systemVoiceInventory by remember { mutableStateOf(EditorVoiceInventory()) }
     var systemTtsVoiceRefreshRequest by remember { mutableStateOf(0) }
     var ttsTestText by remember(defaultTtsTestText) { mutableStateOf(defaultTtsTestText) }
     var ttsTestRunning by remember { mutableStateOf(false) }
@@ -2839,23 +2838,17 @@ fun SettingsScreen(
         targetLang,
         systemTtsVoiceRefreshRequest,
     ) {
-        if (
-            !settingsLoaded ||
-            !shouldLoadSystemTtsVoices(ttsEnabled, ttsProvider == TtsProvider.SYSTEM)
-        ) {
+        if (!settingsLoaded || !shouldLoadSystemTtsVoices(ttsEnabled, ttsProvider == TtsProvider.SYSTEM)) {
+            systemVoiceInventory = EditorVoiceInventory()
             return@LaunchedEffect
         }
-        systemTtsVoicesLoading = true
-        systemTtsVoicesError = null
-        try {
-            systemTtsVoices = viewModel.loadSystemTtsVoices(targetLang)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            systemTtsVoicesError = error.message ?: error.javaClass.simpleName
-        } finally {
-            systemTtsVoicesLoading = false
-        }
+        val language = targetLang
+        val revision = systemTtsVoiceRefreshRequest
+        val loading = systemVoiceInventory.copy(loading = true, error = null)
+        systemVoiceInventory = loading
+        val result = readEditorVoices(loading) { viewModel.loadSystemTtsVoices(language) }
+        if (ttsEnabled && ttsProvider == TtsProvider.SYSTEM && targetLang == language &&
+            revision == systemTtsVoiceRefreshRequest) systemVoiceInventory = result
     }
     val modelDownloadStateKey = remember(modelDownloadWorkInfos) { modelDownloadWorkInfos.map { it.id to it.state } }
     val modelDownloadStageKey = remember(unfinishedModelDownloads) { unfinishedModelDownloads.map { info ->
@@ -4293,9 +4286,9 @@ fun SettingsScreen(
                             },
                             voice = ttsVoice,
                             onVoiceChange = { ttsVoice = it },
-                            systemVoices = systemTtsVoices,
-                            systemVoicesLoading = systemTtsVoicesLoading,
-                            systemVoicesError = systemTtsVoicesError,
+                            systemVoices = systemVoiceInventory.voices,
+                            systemVoicesLoading = systemVoiceInventory.loading,
+                            systemVoicesError = systemVoiceInventory.error,
                             onRefreshSystemVoices = { systemTtsVoiceRefreshRequest++ },
                             testText = ttsTestText,
                             previewLanguageTag = targetLang,
@@ -7136,7 +7129,7 @@ private val MIMO_VOICE_REFERENCE_OPTIONS = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SystemTtsVoicePicker(
+internal fun SystemTtsVoicePicker(
     value: String,
     voices: List<SystemTtsVoiceOption>,
     loading: Boolean,
@@ -7144,120 +7137,83 @@ private fun SystemTtsVoicePicker(
     onValueChange: (String) -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val preferred = value.trim()
+    val selected = remember(preferred, voices) { voices.firstOrNull { it.name.equals(preferred, ignoreCase = true) } }
+    val defaultVoice = stringResource(R.string.settings_tts_system_voice_default)
+    val label = when {
+        preferred.isEmpty() -> defaultVoice
+        selected != null -> selected.name
+        loading || error != null -> preferred
+        else -> stringResource(R.string.settings_tts_system_voice_unavailable, preferred)
+    }
     var expanded by remember { mutableStateOf(false) }
-    val selectedVoice = voices.firstOrNull { it.name.equals(value.trim(), ignoreCase = true) }
-    val selectedVoiceConnection = selectedVoice?.let { voice ->
-        stringResource(
-            if (voice.networkConnectionRequired) {
-                R.string.settings_tts_system_voice_network
-            } else {
-                R.string.settings_tts_system_voice_offline
-            }
-        )
-    }
-    val selectedLabel = when {
-        value.isBlank() -> stringResource(R.string.settings_tts_system_voice_default)
-        selectedVoice != null -> selectedVoice.name
-        else -> stringResource(R.string.settings_tts_system_voice_unavailable, value.trim())
-    }
+    var anchorWidth by remember { mutableIntStateOf(0) }
+    val availableHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val maxHeight = minOf(360.dp, maxOf(48.dp, availableHeight * 0.5f))
+    val density = LocalDensity.current
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
-            modifier = Modifier.weight(1f),
-        ) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        ExposedDropdownMenuBox(expanded, { expanded = it }, Modifier.weight(1f)) {
             OutlinedTextField(
-                value = selectedLabel,
-                onValueChange = {},
-                readOnly = true,
-                singleLine = true,
+                value = label, onValueChange = {}, readOnly = true, singleLine = true,
                 label = { Text(stringResource(R.string.settings_tts_system_voice)) },
-                supportingText = selectedVoice?.let { voice ->
-                    { Text("${Languages.nameOf(LocalContext.current, voice.localeTag)} - $selectedVoiceConnection") }
-                },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                modifier = Modifier
-                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    .fillMaxWidth(),
+                supportingText = selected?.let { voice -> { Text(systemVoiceDescription(voice)) } },
+                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                    .onSizeChanged { anchorWidth = it.width },
             )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.settings_tts_system_voice_default)) },
-                    onClick = {
-                        expanded = false
-                        onValueChange("")
-                    },
-                )
-                voices.forEach { voice ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(voice.name)
-                                Text(
-                                    "${Languages.nameOf(LocalContext.current, voice.localeTag)} - " + stringResource(
-                                        if (voice.networkConnectionRequired) {
-                                            R.string.settings_tts_system_voice_network
-                                        } else {
-                                            R.string.settings_tts_system_voice_offline
-                                        }
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        onClick = {
+            ExposedDropdownMenu(expanded, { expanded = false }) {
+                // The outer menu supplies anchoring and outside-click dismissal. Give the lazy list
+                // a measured width and a finite viewport so only visible system voices are composed.
+                LazyColumn(Modifier.width(with(density) { anchorWidth.toDp() }).heightIn(max = maxHeight)) {
+                    item {
+                        DropdownMenuItem(text = { Text(defaultVoice) }, onClick = {
                             expanded = false
-                            onValueChange(voice.name)
-                        },
-                    )
+                            onValueChange("")
+                        })
+                    }
+                    items(voices, key = { it.name }) { voice ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(voice.name)
+                                    Text(systemVoiceDescription(voice), style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                            onClick = { expanded = false; onValueChange(voice.name) },
+                        )
+                    }
                 }
             }
         }
+        val refresh = stringResource(R.string.settings_tts_system_voice_refresh)
         TooltipBox(
             positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-            tooltip = {
-                PlainTooltip { Text(stringResource(R.string.settings_tts_system_voice_refresh)) }
-            },
-            state = rememberTooltipState(),
+            state = rememberTooltipState(), tooltip = { PlainTooltip { Text(refresh) } },
         ) {
-            IconButton(
-                onClick = onRefresh,
-                enabled = !loading,
-                modifier = Modifier.size(48.dp),
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = stringResource(R.string.settings_tts_system_voice_refresh),
-                    )
-                }
+            IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.size(48.dp)) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.Refresh, contentDescription = refresh)
             }
         }
     }
-
-    when {
-        error != null -> Text(
-            text = stringResource(R.string.settings_tts_system_voice_error, error),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-        !loading && voices.isEmpty() -> Text(
-            text = stringResource(R.string.settings_tts_system_voice_empty),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    if (error != null) {
+        Text(stringResource(R.string.settings_tts_system_voice_error, error),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    } else if (!loading && voices.isEmpty()) {
+        Text(stringResource(R.string.settings_tts_system_voice_empty),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+@Composable
+private fun systemVoiceDescription(voice: SystemTtsVoiceOption): String {
+    val language = Languages.nameOf(LocalContext.current, voice.localeTag)
+    val network = if (voice.networkConnectionRequired) R.string.settings_tts_system_voice_network
+        else R.string.settings_tts_system_voice_offline
+    return "$language - ${stringResource(network)}"
 }
 
 @Composable
@@ -12085,6 +12041,24 @@ internal data class EditorMlKitInventory(
     val pair: Pair<String, String>?,
     val missing: Set<String>?,
 )
+
+internal data class EditorVoiceInventory(
+    val voices: List<SystemTtsVoiceOption> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal suspend fun readEditorVoices(previous: EditorVoiceInventory, read: suspend () -> List<SystemTtsVoiceOption>): EditorVoiceInventory {
+    val result = try {
+        EditorVoiceInventory(voices = read())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        previous.copy(loading = false, error = failure.localizedMessage ?: failure.javaClass.simpleName)
+    }
+    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+    return result
+}
 
 internal class EditorModelCards(private val states: MutableMap<ModelDownloadSpec, SettingsViewModel.DownloadableModelUiState>) {
     private val unchecked = SettingsViewModel.DownloadableModelUiState("", false)

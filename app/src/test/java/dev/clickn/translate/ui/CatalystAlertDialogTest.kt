@@ -108,23 +108,25 @@ class CatalystAlertDialogTest {
     @Test
     fun updateDownloadKeepsBackgroundAndCancellationDistinctFromInstallation() {
         val source = sourceFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
-        val download = source.substringAfter("is dev.clickn.translate.update.UpdateViewModel.State.Downloading -> CatalystAlertDialog(")
-            .substringBefore("is dev.clickn.translate.update.UpdateViewModel.State.Ready")
+        val download = source.substringAfter("is UpdateViewModel.State.Downloading -> CatalystAlertDialog(")
+            .substringBefore("is UpdateViewModel.State.Ready")
         assertTrue(download.contains("LinearProgressIndicator("))
         assertTrue(download.contains("onClick = onDismiss"))
         assertTrue(download.contains("onClick = onCancel"))
-        val ready = source.substringAfter("is dev.clickn.translate.update.UpdateViewModel.State.Ready -> CatalystAlertDialog(")
-            .substringBefore("is dev.clickn.translate.update.UpdateViewModel.State.Failed")
+        val ready = source.substringAfter("is UpdateViewModel.State.Ready -> CatalystAlertDialog(")
+            .substringBefore("is UpdateViewModel.State.Failed")
         assertTrue(ready.contains("onInstall(state.apk)"))
-        assertTrue(ready.contains("onClick = onDismiss"))
+        assertTrue(ready.contains("later(state.apk.version)"))
+        val controls = source.substringAfter("val later: @Composable").substringBefore("when (state)")
+        assertTrue(controls.contains("onClick = onDismiss"))
     }
 
     @Test
     fun updateDialog_keepsVersionVisibleWhileReleaseNotesScroll() {
         val source = sourceFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
         val loadedState = source
-            .substringAfter("is dev.clickn.translate.update.UpdateViewModel.State.Loaded -> {")
-            .substringBefore("is dev.clickn.translate.update.UpdateViewModel.State.Failed -> {")
+            .substringAfter("is UpdateViewModel.State.Loaded -> {")
+            .substringBefore("is UpdateViewModel.State.Failed -> {")
 
         data class Case(val name: String, val marker: String)
 

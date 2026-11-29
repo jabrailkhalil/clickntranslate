@@ -423,7 +423,7 @@ class PhysicalProjectionConsentIntegrationTest {
         return result
     }
     private fun displays() = requireNotNull(context.getSystemService(DisplayManager::class.java)).displays
-        .filter { it.name == "Click'n'Translate截屏" }.map { it.displayId }
+        .filter { it.name == MEDIA_PROJECTION_CAPTURE_DISPLAY }.map { it.displayId }
     private fun projectionOwner() = projectionOwner(shell("dumpsys media_projection"), context.packageName, context.applicationInfo.uid)
     private fun running() = CaptureServiceState.running.value && displays().size == 1 && projectionOwner() == ProjectionOwner.OURS
     private fun released() = !CaptureServiceState.running.value && displays().isEmpty() &&

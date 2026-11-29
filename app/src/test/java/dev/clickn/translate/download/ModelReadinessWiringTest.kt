@@ -57,7 +57,7 @@ class ModelReadinessWiringTest {
             .substringBefore("onImport =")
         assertFalse("no UI-owned dependent download", mangaDownload.contains("downloadPaddleModels"))
         assertFalse("no swallowed dependent failure", settings.contains("cascade Paddle download after manga-ocr failed"))
-        assertTrue("dependency progress is associated with Manga", worker.contains("KEY_SPECS to requiredSpecs.map"))
+        assertTrue("dependency progress is associated with Manga", worker.contains("KEY_SPECS to requiredSpecKeys") && worker.contains("requiredSpecKeys = specs.map(ModelDownloadSpec::encode)"))
         assertTrue(settings.contains("item.specs.ifEmpty { listOfNotNull(item.spec) }"))
     }
 

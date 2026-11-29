@@ -251,51 +251,18 @@ class MainScreenPresetCarouselTest {
     @Test
     fun mainViewModel_rechecksModelsBeforePersistingAPreset() {
         val source = moduleFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
-        val applyStart = source.indexOf("suspend fun applyTranslationPreset(id: String): Boolean")
-        val applyEnd = source.indexOf("private fun modelIssuesFor(", applyStart)
-        assertTrue("apply function exists", applyStart >= 0)
-        assertTrue("model readiness helper follows apply", applyEnd > applyStart)
-        val applyBlock = source.substring(applyStart, applyEnd)
-
-        data class Case(val name: String, val marker: String)
-
-        listOf(
-            Case("loads the requested preset", "TranslationPresetCatalog.find("),
-            Case("checks shared model issues", "translationPresetCanApply(modelIssuesFor(preset))"),
-            Case("rejects missing models", "if (!canApply) return false"),
-            Case("persists only after validation", "repo.applyTranslationPreset(id)"),
-        ).forEach { case ->
-            assertTrue("${case.name}: missing ${case.marker}", applyBlock.contains(case.marker))
-        }
-        assertTrue(
-            "model validation must precede persistence",
-            applyBlock.indexOf("translationPresetCanApply") < applyBlock.indexOf("repo.applyTranslationPreset"),
-        )
+        val apply = source.substringAfter("suspend fun applyTranslationPreset(id: String): Boolean").substringBefore("suspend fun matchingCredentialPresetIds")
+        assertTrue(apply.indexOf("if (!canSelect(id)) return false") in 0 until apply.indexOf("repo.applyTranslationPreset(id)"))
+        val validator = source.substringAfter("private suspend fun canSelect(")
+        assertTrue(validator.contains("TranslationPresetCatalog.find("))
+        assertTrue(validator.contains("translationPresetCanApply(presetModelIssues(listOf(preset)).getValue(id))"))
     }
 
     @Test
     fun saveThenApply_validatesBeforeTheAtomicSettingsUpdate() {
         val source = moduleFile("src/main/java/dev/clickn/translate/ui/MainScreen.kt").readText()
-        val start = source.indexOf("suspend fun saveTranslationPresetAndApply(")
-        val end = source.indexOf("private fun modelIssuesFor(", start)
-        assertTrue("save-then-apply function exists", start >= 0)
-        assertTrue("save-then-apply function has an end", end > start)
-        val block = source.substring(start, end)
-
-        data class Case(val name: String, val marker: String)
-
-        listOf(
-            Case("loads the target preset", "TranslationPresetCatalog.find("),
-            Case("validates target model readiness", "translationPresetCanApply(modelIssuesFor(target))"),
-            Case("rejects before persistence", "if (!canApply) return false"),
-            Case("saves and switches through the atomic repository operation", "repo.applyTranslationPreset(targetId, presetToSave)"),
-        ).forEach { case ->
-            assertTrue("${case.name}: missing ${case.marker}", block.contains(case.marker))
-        }
-        assertTrue(
-            "validation precedes the settings update",
-            block.indexOf("translationPresetCanApply") < block.indexOf("repo.applyTranslationPreset"),
-        )
+        val save = source.substringAfter("suspend fun saveTranslationPresetAndApply(").substringBefore("private suspend fun canSelect(")
+        assertTrue(save.indexOf("if (!canSelect(targetId)) return false") in 0 until save.indexOf("repo.applyTranslationPreset(targetId, presetToSave)"))
     }
 
     @Test

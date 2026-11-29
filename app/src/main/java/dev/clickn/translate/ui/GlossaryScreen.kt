@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -68,6 +69,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
@@ -95,6 +97,7 @@ import dev.clickn.translate.appcontext.SelectableAppPolicy
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.glossary.GlossaryTermCategory
 import dev.clickn.translate.glossary.GlossaryTermEntity
+import dev.clickn.translate.glossary.normalizeGlossaryTerm
 import dev.clickn.translate.translate.TranslationMemoryEntity
 import kotlinx.coroutines.launch
 
@@ -132,15 +135,17 @@ fun GlossaryScreen(
     var currentApp by remember { mutableStateOf<ForegroundApp?>(null) }
     var defaultLanguages by remember { mutableStateOf("auto" to dev.clickn.translate.data.defaultTranslationTarget()) }
     var selectableApps by remember { mutableStateOf<List<SelectableApp>>(emptyList()) }
-    var appsLoading by remember { mutableStateOf(true) }
-    var editing by remember { mutableStateOf<GlossaryTermEntity?>(null) }
-    var showEditor by remember { mutableStateOf(false) }
+    var appsLoaded by remember { mutableStateOf(false) }
+    val appsLoading = !appsLoaded
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val editing = remember(terms, editingId) { editingId?.let { id -> terms.firstOrNull { it.id == id } } }
+    var showEditor by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showMemoryFilter by rememberSaveable { mutableStateOf(false) }
     var listFilter by remember { mutableStateOf(GlossaryListFilter()) }
     var preservationFilter by remember { mutableStateOf(GlossaryListFilter()) }
-    var editingPreservation by remember { mutableStateOf(false) }
+    var editingPreservation by rememberSaveable { mutableStateOf(false) }
     var memoryQuery by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<GlossaryTermEntity?>(null) }
     var pendingConflict by remember { mutableStateOf<PendingGlossaryConflict?>(null) }
@@ -157,11 +162,8 @@ fun GlossaryScreen(
             stringResource(R.string.source_preservation_category),
     )
     val globalScopeLabel = stringResource(R.string.glossary_scope_global)
-    val glossaryTerms = remember(terms) {
-        terms.filter { it.category != GlossaryTermCategory.PRESERVE_SOURCE }
-    }
-    val preservationTerms = remember(terms) {
-        terms.filter { it.category == GlossaryTermCategory.PRESERVE_SOURCE }
+    val (preservationTerms, glossaryTerms) = remember(terms) {
+        terms.partition { it.category == GlossaryTermCategory.PRESERVE_SOURCE }
     }
     val visibleTerms = remember(glossaryTerms, listFilter, categoryLabels, globalScopeLabel) {
         GlossaryListFilterPolicy.filter(
@@ -188,6 +190,10 @@ fun GlossaryScreen(
     LaunchedEffect(Unit) {
         currentApp = viewModel.currentApp()
         defaultLanguages = viewModel.defaultLanguages()
+    }
+    val needsAppList = showEditor || addRoute != null
+    LaunchedEffect(needsAppList) {
+        if (!needsAppList || appsLoaded) return@LaunchedEffect
         selectableApps = try {
             viewModel.selectableApps()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -195,7 +201,7 @@ fun GlossaryScreen(
         } catch (_: Exception) {
             emptyList()
         }
-        appsLoading = false
+        appsLoaded = true
     }
     LaunchedEffect(selectedTab) {
         addMenuExpanded = false
@@ -226,9 +232,14 @@ fun GlossaryScreen(
         return
     }
 
-    BackHandler {
-        if (addMenuExpanded) addMenuExpanded = false else if (selectedTab != TranslationLibraryTab.MODES) selectedTab = TranslationLibraryTab.MODES else onBack()
+    fun navigateUp() {
+        when {
+            addMenuExpanded -> addMenuExpanded = false
+            selectedTab != TranslationLibraryTab.MODES -> selectedTab = TranslationLibraryTab.MODES
+            else -> onBack()
+        }
     }
+    BackHandler(onBack = ::navigateUp)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -250,7 +261,7 @@ fun GlossaryScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { if (selectedTab == TranslationLibraryTab.MODES) onBack() else selectedTab = TranslationLibraryTab.MODES }) {
+                    IconButton(onClick = ::navigateUp) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back))
                     }
                 },
@@ -308,7 +319,7 @@ fun GlossaryScreen(
                 )
                 TranslationLibraryTab.PRESERVE_SOURCE -> {
                     FloatingActionButton(onClick = {
-                        editing = null
+                        editingId = null
                         editingPreservation = true
                         showEditor = true
                     }) {
@@ -365,7 +376,7 @@ fun GlossaryScreen(
                         GlossaryTermCard(
                             term = term,
                             onEdit = {
-                                editing = term
+                                editingId = term.id
                                 editingPreservation = false
                                 showEditor = true
                             },
@@ -411,7 +422,7 @@ fun GlossaryScreen(
                         GlossaryTermCard(
                             term = term,
                             onEdit = {
-                                editing = term
+                                editingId = term.id
                                 editingPreservation = true
                                 showEditor = true
                             },
@@ -460,7 +471,7 @@ fun GlossaryScreen(
         TranslationLibraryHelpDialog(onDismiss = { showHelp = false })
     }
 
-    if (showEditor) {
+    if (showEditor && (editingId == null || editing != null)) {
         GlossaryTermEditor(
             existing = editing,
             currentApp = currentApp,
@@ -653,6 +664,24 @@ private fun LibraryDialog(
     footer: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    LibraryWindow(title, close, confirmation) {
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) { content() }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { footer() }
+    }
+}
+
+@Composable
+private fun LibraryWindow(
+    title: String,
+    close: () -> Unit,
+    confirmation: Boolean = false,
+    body: @Composable ColumnScope.() -> Unit,
+) {
     val base = MaterialTheme.colorScheme
     val zinc = glossaryEditorZincPalette(base.background.luminance() < 0.5f)
     val colors = base.copy(
@@ -674,11 +703,7 @@ private fun LibraryDialog(
                         }
                     }
                     HorizontalDivider(color = zinc.border)
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
-                    HorizontalDivider(color = zinc.border)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { footer() }
+                    body()
                 }
             }
         }
@@ -923,6 +948,54 @@ private fun GlossaryTermStatus(enabled: Boolean) {
     }
 }
 
+internal data class GlossaryEditorDraft(
+    val source: String,
+    val target: String,
+    val from: String,
+    val to: String,
+    val category: GlossaryTermCategory,
+    val caseSensitive: Boolean,
+    val enabled: Boolean,
+) {
+    fun hasTerms(preserve: Boolean) = source.isNotBlank() && (preserve || target.isNotBlank())
+
+    fun entry(original: GlossaryTermEntity?, preserve: Boolean, app: SelectableApp?): GlossaryTermEntity {
+        val now = System.currentTimeMillis()
+        return GlossaryTermEntity(
+            id = original?.id ?: 0L,
+            scopePackage = app?.packageName.orEmpty(),
+            appLabel = app?.displayName.orEmpty(),
+            sourceLang = from,
+            targetLang = if (preserve) "*" else to,
+            sourceTerm = source,
+            normalizedSourceTerm = normalizeGlossaryTerm(source, caseSensitive),
+            targetTerm = if (preserve) source else target,
+            category = if (preserve) GlossaryTermCategory.PRESERVE_SOURCE else category,
+            caseSensitive = caseSensitive,
+            enabled = enabled,
+            createdAtMs = original?.createdAtMs ?: now,
+            updatedAtMs = original?.updatedAtMs ?: now,
+        )
+    }
+
+    companion object {
+        fun open(term: GlossaryTermEntity?, defaultSource: String, defaultTarget: String) = GlossaryEditorDraft(
+            source = term?.sourceTerm.orEmpty(), target = term?.targetTerm.orEmpty(),
+            from = term?.sourceLang ?: defaultSource, to = term?.targetLang ?: defaultTarget,
+            category = term?.category ?: GlossaryTermCategory.TERM,
+            caseSensitive = term?.caseSensitive == true, enabled = term?.enabled != false,
+        )
+
+        val saver = listSaver<GlossaryEditorDraft, Any>(
+            save = { listOf(it.source, it.target, it.from, it.to, it.category.name, it.caseSensitive, it.enabled) },
+            restore = {
+                GlossaryEditorDraft(it[0] as String, it[1] as String, it[2] as String, it[3] as String,
+                    GlossaryTermCategory.valueOf(it[4] as String), it[5] as Boolean, it[6] as Boolean)
+            },
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GlossaryTermEditor(
@@ -937,419 +1010,136 @@ private fun GlossaryTermEditor(
     onDismiss: () -> Unit,
     onSave: (GlossaryTermEntity) -> Unit,
 ) {
-    var sourceTerm by remember(existing) { mutableStateOf(existing?.sourceTerm.orEmpty()) }
-    var targetTerm by remember(existing, sourcePreservationMode) {
-        mutableStateOf(existing?.targetTerm.orEmpty())
+    var form by rememberSaveable(existing?.id, sourcePreservationMode, stateSaver = GlossaryEditorDraft.saver) {
+        mutableStateOf(GlossaryEditorDraft.open(existing, defaultSourceLang, defaultTargetLang))
     }
-    var sourceLang by remember(existing, sourcePreservationMode) {
-        mutableStateOf(existing?.sourceLang ?: defaultSourceLang)
+    val current = remember(currentApp) { currentApp?.let { SelectableApp(it.packageName, it.displayName) } }
+    val initial = remember(existing, current) {
+        GlossaryScopePolicy.initialSelection(existing?.scopePackage.orEmpty(), existing?.appLabel.orEmpty(), current)
     }
-    var targetLang by remember(existing, sourcePreservationMode) {
-        mutableStateOf(existing?.targetLang ?: if (sourcePreservationMode) "*" else defaultTargetLang)
+    var chosenScope by rememberSaveable(existing?.id) { mutableStateOf<GlossaryScopeMode?>(null) }
+    var packageName by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
+    var packageLabel by rememberSaveable(existing?.id) { mutableStateOf("") }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val scope = chosenScope ?: initial.mode
+    val selected = packageName?.let { SelectableApp(it, packageLabel) } ?: initial.selectedApp
+    val allowed = !saving && form.hasTerms(sourcePreservationMode) && GlossaryScopePolicy.isValid(scope, current, selected)
+    val title = when {
+        sourcePreservationMode && existing == null -> R.string.source_preservation_add
+        sourcePreservationMode -> R.string.source_preservation_edit
+        existing == null -> R.string.glossary_add
+        else -> R.string.glossary_edit
     }
-    val currentScopeApp = remember(currentApp) {
-        currentApp?.let { SelectableApp(packageName = it.packageName, displayName = it.displayName) }
-    }
-    val initialScope = remember(existing, currentScopeApp) {
-        GlossaryScopePolicy.initialSelection(
-            scopePackage = existing?.scopePackage.orEmpty(),
-            appLabel = existing?.appLabel.orEmpty(),
-            currentApp = currentScopeApp,
-        )
-    }
-    var scopeMode by remember(initialScope) { mutableStateOf(initialScope.mode) }
-    var selectedApp by remember(initialScope) { mutableStateOf(initialScope.selectedApp) }
-    var showAppPicker by remember { mutableStateOf(false) }
-    var category by remember(existing, sourcePreservationMode) {
-        mutableStateOf(
-            existing?.category ?: if (sourcePreservationMode) {
-                GlossaryTermCategory.PRESERVE_SOURCE
-            } else {
-                GlossaryTermCategory.TERM
-            }
-        )
-    }
-    var caseSensitive by remember(existing) { mutableStateOf(existing?.caseSensitive == true) }
-    var enabled by remember(existing) { mutableStateOf(existing?.enabled != false) }
-    val scopedApp = GlossaryScopePolicy.scopedApp(scopeMode, currentScopeApp, selectedApp)
-    val canSave = sourceTerm.isNotBlank() && (sourcePreservationMode || targetTerm.isNotBlank()) &&
-        GlossaryScopePolicy.isValid(scopeMode, currentScopeApp, selectedApp)
-
-    val baseColors = MaterialTheme.colorScheme
-    val zinc = glossaryEditorZincPalette(baseColors.background.luminance() < 0.5f)
-    val editorColors = baseColors.copy(
-        background = zinc.surface,
-        surface = zinc.surface,
-        surfaceVariant = zinc.mutedSurface,
-        surfaceContainer = zinc.surface,
-        surfaceContainerHigh = zinc.mutedSurface,
-        surfaceContainerHighest = zinc.border,
-        outline = zinc.outline,
-        outlineVariant = zinc.border,
-    )
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        MaterialTheme(colorScheme = editorColors) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .padding(16.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = zinc.surface,
-                border = BorderStroke(1.dp, zinc.border),
-                shadowElevation = 8.dp,
-            ) {
-                Column(modifier = Modifier.heightIn(max = 640.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (sourcePreservationMode) {
-                                    if (existing == null) R.string.source_preservation_add
-                                    else R.string.source_preservation_edit
-                                } else {
-                                    if (existing == null) R.string.glossary_add else R.string.glossary_edit
-                                }
-                            ),
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, stringResource(R.string.settings_color_cancel))
-                        }
-                    }
-                    HorizontalDivider(color = zinc.border)
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedTextField(
-                    value = sourceTerm,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                    onValueChange = { sourceTerm = it },
-                    label = {
-                        Text(
-                            stringResource(
-                                if (sourcePreservationMode) R.string.source_preservation_source
-                                else R.string.glossary_source_term
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                if (!sourcePreservationMode) {
-                    OutlinedTextField(
-                        value = targetTerm,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                        onValueChange = { targetTerm = it },
-                        label = { Text(stringResource(R.string.glossary_target_term)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                }
-                LanguagePicker(
-                    label = stringResource(R.string.glossary_source_language),
-                    currentCode = sourceLang,
-                    onSelect = { sourceLang = it },
-                )
-                if (!sourcePreservationMode) {
-                    LanguagePicker(
-                        label = stringResource(R.string.glossary_target_language),
-                        currentCode = targetLang,
-                        onSelect = { targetLang = it },
-                    )
-                }
-                Text(stringResource(R.string.glossary_scope), style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    EngineChip(
-                        scopeMode,
-                        GlossaryScopeMode.GLOBAL,
-                        stringResource(R.string.glossary_scope_global),
-                    ) { scopeMode = it }
-                    EngineChip(
-                        scopeMode,
-                        GlossaryScopeMode.CURRENT_APP,
-                        currentApp?.displayName ?: stringResource(R.string.glossary_current_app_unknown),
-                        enabled = currentApp != null,
-                    ) { scopeMode = it }
-                    EngineChip(
-                        scopeMode,
-                        GlossaryScopeMode.SELECTED_APP,
-                        stringResource(R.string.glossary_scope_select_app),
-                    ) {
-                        scopeMode = it
-                        showAppPicker = true
-                    }
-                }
-                if (scopeMode == GlossaryScopeMode.SELECTED_APP && selectedApp != null) {
-                    Surface(
-                        onClick = { showAppPicker = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = selectedApp!!.displayName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = selectedApp!!.packageName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Icon(Icons.Default.Edit, stringResource(R.string.glossary_scope_select_app))
-                        }
-                    }
-                }
-                if (!sourcePreservationMode) {
-                    Text(stringResource(R.string.glossary_category), style = MaterialTheme.typography.labelLarge)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GlossaryTermCategory.entries
-                            .filterNot { it == GlossaryTermCategory.PRESERVE_SOURCE }
-                            .forEach { option ->
-                                EngineChip(category, option, glossaryCategoryLabel(option)) { category = it }
-                            }
-                    }
-                }
-                SwitchRow(stringResource(R.string.glossary_case_sensitive), caseSensitive) {
-                    caseSensitive = it
-                }
-                SwitchRow(stringResource(R.string.glossary_enabled), enabled) { enabled = it }
-            }
-                    HorizontalDivider(color = zinc.border)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.settings_color_cancel))
-                        }
-                        Button(
-                            enabled = canSave && !saving,
-                            onClick = {
-                                val base = existing ?: GlossaryTermEntity(
-                                    sourceLang = sourceLang,
-                                    targetLang = if (sourcePreservationMode) "*" else targetLang,
-                                    sourceTerm = sourceTerm,
-                                    targetTerm = if (sourcePreservationMode) sourceTerm else targetTerm,
-                                )
-                                onSave(base.copy(
-                                    scopePackage = scopedApp?.packageName.orEmpty(),
-                                    appLabel = scopedApp?.displayName.orEmpty(),
-                                    sourceLang = sourceLang,
-                                    targetLang = if (sourcePreservationMode) "*" else targetLang,
-                                    sourceTerm = sourceTerm,
-                                    targetTerm = if (sourcePreservationMode) sourceTerm else targetTerm,
-                                    category = if (sourcePreservationMode) {
-                                        GlossaryTermCategory.PRESERVE_SOURCE
-                                    } else {
-                                        category
-                                    },
-                                    caseSensitive = caseSensitive,
-                                    enabled = enabled,
-                                ))
-                            },
-                        ) { Text(stringResource(R.string.settings_save)) }
-                    }
+    LibraryDialog(stringResource(title), onDismiss, footer = {
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_color_cancel)) }
+        Button(enabled = allowed, onClick = {
+            onSave(form.entry(existing, sourcePreservationMode, GlossaryScopePolicy.scopedApp(scope, current, selected)))
+        }) { Text(stringResource(R.string.settings_save)) }
+    }) {
+        val sourceLabel = if (sourcePreservationMode) R.string.source_preservation_source else R.string.glossary_source_term
+        GlossaryTermField(form.source, sourceLabel) { form = form.copy(source = it) }
+        if (!sourcePreservationMode) {
+            GlossaryTermField(form.target, R.string.glossary_target_term) { form = form.copy(target = it) }
+        }
+        LanguagePicker(label = stringResource(R.string.glossary_source_language), currentCode = form.from,
+            onSelect = { form = form.copy(from = it) })
+        if (!sourcePreservationMode) {
+            LanguagePicker(label = stringResource(R.string.glossary_target_language), currentCode = form.to,
+                onSelect = { form = form.copy(to = it) })
+        }
+        Text(stringResource(R.string.glossary_scope), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EngineChip(scope, GlossaryScopeMode.GLOBAL, stringResource(R.string.glossary_scope_global)) { chosenScope = it }
+            EngineChip(scope, GlossaryScopeMode.CURRENT_APP, current?.displayName ?: stringResource(R.string.glossary_current_app_unknown),
+                enabled = current != null) { chosenScope = it }
+            EngineChip(scope, GlossaryScopeMode.SELECTED_APP, stringResource(R.string.glossary_scope_select_app)) { picking = true }
+        }
+        if (scope == GlossaryScopeMode.SELECTED_APP && selected != null) {
+            Surface(onClick = { picking = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AppIdentity(selected, Modifier.weight(1f))
+                    Icon(Icons.Default.Edit, stringResource(R.string.glossary_scope_select_app))
                 }
             }
         }
+        if (!sourcePreservationMode) {
+            Text(stringResource(R.string.glossary_category), style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlossaryTermCategory.entries.filterNot { it == GlossaryTermCategory.PRESERVE_SOURCE }.forEach { option ->
+                    EngineChip(form.category, option, glossaryCategoryLabel(option)) { form = form.copy(category = it) }
+                }
+            }
+        }
+        SwitchRow(stringResource(R.string.glossary_case_sensitive), form.caseSensitive) { form = form.copy(caseSensitive = it) }
+        SwitchRow(stringResource(R.string.glossary_enabled), form.enabled) { form = form.copy(enabled = it) }
     }
-
-    if (showAppPicker) {
-        GlossaryAppPickerDialog(
-            apps = selectableApps,
-            isLoading = appsLoading,
-            selectedPackage = selectedApp?.packageName,
-            onDismiss = { showAppPicker = false },
-            onSelect = { app ->
-                selectedApp = app
-                scopeMode = GlossaryScopeMode.SELECTED_APP
-                showAppPicker = false
-            },
-        )
+    if (picking) {
+        GlossaryAppPickerDialog(selectableApps, appsLoading, selected?.packageName, onDismiss = { picking = false }) { app ->
+            packageName = app.packageName
+            packageLabel = app.displayName
+            chosenScope = GlossaryScopeMode.SELECTED_APP
+            picking = false
+        }
     }
 }
 
 @Composable
-internal fun GlossaryAppPickerDialog(
-    apps: List<SelectableApp>,
-    isLoading: Boolean,
-    selectedPackage: String?,
-    onDismiss: () -> Unit,
-    onSelect: (SelectableApp) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    val filteredApps = remember(apps, query) { SelectableAppPolicy.filter(apps, query) }
-    val baseColors = MaterialTheme.colorScheme
-    val zinc = glossaryEditorZincPalette(baseColors.background.luminance() < 0.5f)
-    val pickerColors = baseColors.copy(
-        background = zinc.surface,
-        surface = zinc.surface,
-        surfaceVariant = zinc.mutedSurface,
-        surfaceContainer = zinc.surface,
-        surfaceContainerHigh = zinc.mutedSurface,
-        surfaceContainerHighest = zinc.border,
-        outline = zinc.outline,
-        outlineVariant = zinc.border,
+private fun GlossaryTermField(value: String, label: Int, edit: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = edit, modifier = Modifier.fillMaxWidth(), singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+        label = { Text(stringResource(label)) },
     )
+}
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        MaterialTheme(colorScheme = pickerColors) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .heightIn(max = 640.dp)
-                    .padding(16.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = zinc.surface,
-                border = BorderStroke(1.dp, zinc.border),
-                shadowElevation = 8.dp,
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.glossary_app_picker_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, stringResource(R.string.settings_color_cancel))
-                        }
-                    }
-                    HorizontalDivider(color = zinc.border)
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        placeholder = { Text(stringResource(R.string.glossary_app_picker_search_hint)) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = if (query.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { query = "" }) {
-                                    Icon(Icons.Default.Close, stringResource(R.string.glossary_app_picker_clear_search))
+@Composable
+internal fun GlossaryAppPickerDialog(
+    apps: List<SelectableApp>, isLoading: Boolean, selectedPackage: String?,
+    onDismiss: () -> Unit, onSelect: (SelectableApp) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val filteredApps = remember(apps, query) { SelectableAppPolicy.filter(apps, query) }
+    LibraryWindow(stringResource(R.string.glossary_app_picker_title), onDismiss) {
+        Box(Modifier.padding(12.dp)) {
+            FilterSearch(query, { query = it }, R.string.glossary_app_picker_search_hint, R.string.glossary_app_picker_clear_search)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        LazyColumn(Modifier.weight(1f, fill = false)) {
+            when {
+                isLoading -> item { PickerMessage(stringResource(R.string.glossary_app_picker_loading)) }
+                filteredApps.isEmpty() -> item { PickerMessage(stringResource(R.string.glossary_app_picker_empty)) }
+                else -> items(filteredApps, key = SelectableApp::packageName) { app ->
+                    val selected = app.packageName == selectedPackage
+                    Surface(onClick = { onSelect(app) },
+                        color = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(SELECTABLE_APP_ICON_SIZE_DP.dp), contentAlignment = Alignment.Center) {
+                                val icon = app.icon
+                                if (icon == null) {
+                                    Icon(imageVector = Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(24.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    Image(remember(icon) { icon.asImageBitmap() }, null, Modifier.fillMaxSize())
                                 }
                             }
-                        } else {
-                            null
-                        },
-                        singleLine = true,
-                    )
-                    HorizontalDivider(color = zinc.border)
-                    LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-                        when {
-                            isLoading -> item {
-                                PickerMessage(stringResource(R.string.glossary_app_picker_loading))
-                            }
-                            filteredApps.isEmpty() -> item {
-                                PickerMessage(stringResource(R.string.glossary_app_picker_empty))
-                            }
-                            else -> items(filteredApps, key = SelectableApp::packageName) { app ->
-                                Surface(
-                                    onClick = { onSelect(app) },
-                                    color = if (app.packageName == selectedPackage) {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        val icon = app.icon
-                                        if (icon != null) {
-                                            Image(
-                                                bitmap = remember(icon) { icon.asImageBitmap() },
-                                                contentDescription = null,
-                                                modifier = Modifier.size(SELECTABLE_APP_ICON_SIZE_DP.dp),
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier.size(SELECTABLE_APP_ICON_SIZE_DP.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Apps,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(24.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                        Column(
-                                            modifier = Modifier
-                                                .padding(start = 12.dp)
-                                                .weight(1f),
-                                        ) {
-                                            Text(
-                                                text = app.displayName,
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = app.packageName,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        if (app.packageName == selectedPackage) {
-                                            Icon(Icons.Default.Check, contentDescription = null)
-                                        }
-                                    }
-                                }
-                            }
+                            AppIdentity(app, Modifier.weight(1f).padding(start = 12.dp))
+                            if (selected) Icon(Icons.Default.Check, stringResource(R.string.lang_picker_selected))
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AppIdentity(app: SelectableApp, modifier: Modifier) {
+    Column(modifier) {
+        Text(app.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(app.packageName, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

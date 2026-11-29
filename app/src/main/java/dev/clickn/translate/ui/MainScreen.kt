@@ -152,6 +152,8 @@ import dev.clickn.translate.shizuku.ShizukuManager
 import dev.clickn.translate.shizuku.OverlayPermissionEntryAction
 import dev.clickn.translate.shizuku.resolveOverlayPermissionEntryAction
 import dev.clickn.translate.trigger.AccessibilityServiceStatus
+import dev.clickn.translate.update.ReleaseApk
+import dev.clickn.translate.update.UpdateViewModel
 import dev.clickn.translate.update.UpdateChecker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -1193,152 +1195,110 @@ private fun SharePromptDialog(
 }
 
 @Composable
-internal fun ReleaseUpdateHost(updateVm: dev.clickn.translate.update.UpdateViewModel = hiltViewModel()) {
+internal fun ReleaseUpdateHost(updateVm: UpdateViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val state by updateVm.state.collectAsState()
+    val transfer by updateVm.transfer.collectAsState()
+    var requestedPackage by rememberSaveable { mutableStateOf<String?>(null) }
+    var permissionReturned by rememberSaveable { mutableStateOf(false) }
     val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val ready = updateVm.state.value as? dev.clickn.translate.update.UpdateViewModel.State.Ready
-        if (ready != null && context.packageManager.canRequestPackageInstalls()) {
-            updateVm.install(ready.apk) { installer.launch(it) }
-        }
+        permissionReturned = context.packageManager.canRequestPackageInstalls()
+        if (!permissionReturned) requestedPackage = null
     }
+    fun install(apk: ReleaseApk) { updateVm.install(apk) { installer.launch(it) } }
     LaunchedEffect(updateVm) { updateVm.autoCheckIfDue() }
-    UpdateResultDialog(
-        state = state, onDismiss = updateVm::reset, onSkipVersion = updateVm::skipVersion,
+    LaunchedEffect(permissionReturned, requestedPackage, state, transfer) {
+        if (!permissionReturned) return@LaunchedEffect
+        val ready = (state as? UpdateViewModel.State.Ready ?: transfer as? UpdateViewModel.State.Ready) ?: return@LaunchedEffect
+        val sameFile = isRequestedInstall(requestedPackage, ready.apk)
+        permissionReturned = false
+        requestedPackage = null
+        if (sameFile && context.packageManager.canRequestPackageInstalls()) install(ready.apk)
+    }
+    UpdateResultDialog(state, onDismiss = updateVm::reset, onSkipVersion = updateVm::skipVersion,
         onDownload = updateVm::download, onCancel = updateVm::cancelDownload, onRetry = updateVm::retry,
         onInstall = { apk ->
-            if (context.packageManager.canRequestPackageInstalls()) updateVm.install(apk) { installer.launch(it) }
-            else runCatching {
-                permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-            }.onFailure { Toast.makeText(context, R.string.update_install_failed, Toast.LENGTH_LONG).show() }
-        },
-        onOpenRelease = { address ->
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                .onFailure { Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_SHORT).show() }
+            if (context.packageManager.canRequestPackageInstalls()) install(apk) else {
+                requestedPackage = apk.sha256
+                permissionReturned = false
+                try { permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package",context.packageName,null))) }
+                catch (_: RuntimeException) {
+                    requestedPackage = null
+                    Toast.makeText(context, R.string.update_install_failed, Toast.LENGTH_LONG).show()
+                }
+            }
+        }, onOpenRelease = { url ->
+            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            catch (_: RuntimeException) { Toast.makeText(context,R.string.setup_settings_unavailable,Toast.LENGTH_SHORT).show() }
             updateVm.reset()
-        },
-    )
+        })
 }
 
+internal fun isRequestedInstall(hash: String?, apk: ReleaseApk) = !hash.isNullOrEmpty() && hash == apk.sha256
+
 @Composable
-internal fun UpdateResultDialog(
-    state: dev.clickn.translate.update.UpdateViewModel.State,
-    onDismiss: () -> Unit,
-    onOpenRelease: (String) -> Unit,
-    onSkipVersion: (String) -> Unit,
-    onDownload: (dev.clickn.translate.update.ReleaseApk) -> Unit,
-    onInstall: (dev.clickn.translate.update.ReleaseApk) -> Unit,
-    onCancel: () -> Unit,
-    onRetry: () -> Unit,
-) {
+internal fun UpdateResultDialog(state: UpdateViewModel.State, onDismiss: () -> Unit, onOpenRelease: (String) -> Unit,
+    onSkipVersion: (String) -> Unit, onDownload: (ReleaseApk) -> Unit, onInstall: (ReleaseApk) -> Unit,
+    onCancel: () -> Unit, onRetry: () -> Unit) {
+    val later: @Composable (String) -> Unit = { version ->
+        TextButton(onClick = { onSkipVersion(version) }) { Text(stringResource(R.string.update_dialog_btn_skip)) }
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_dialog_btn_later)) }
+    }
     when (state) {
-        is dev.clickn.translate.update.UpdateViewModel.State.Loaded -> {
+        is UpdateViewModel.State.Loaded -> {
             val info = state.info
-            CatalystAlertDialog(
-                modifier = Modifier.testTag(UPDATE_DIALOG_TAG),
-                onDismissRequest = onDismiss,
-                contentScrollable = false,
-                title = {
-                    Text(
-                        text = stringResource(
-                            if (info.compareBuild || info.noCompatiblePackage) R.string.update_btn_check
-                            else if (info.hasUpdate) R.string.update_dialog_title_new
-                            else R.string.update_dialog_title_uptodate
-                        ),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                text = {
+            val offer = info.apk
+            val title = when {
+                info.compareBuild || info.noCompatiblePackage -> R.string.update_btn_check
+                offer != null -> R.string.update_dialog_title_new
+                else -> R.string.update_dialog_title_uptodate
+            }
+            CatalystAlertDialog(onDismissRequest = onDismiss, modifier = Modifier.testTag(UPDATE_DIALOG_TAG),
+                title = { Text(stringResource(title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) },
+                contentScrollable = false, text = {
                     Column {
-                        Text(
-                            text = if (info.compareBuild) stringResource(R.string.update_compare_build, info.currentVersion)
-                            else if (info.noCompatiblePackage) stringResource(R.string.update_no_compatible) else stringResource(
-                                R.string.update_dialog_versions_format,
-                                info.currentVersion,
-                                info.latestVersion,
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        info.apk?.let { Text(android.text.format.Formatter.formatFileSize(LocalContext.current, it.bytes),
-                            style = MaterialTheme.typography.bodySmall) }
-                        if (info.hasUpdate && !info.changelog.isNullOrBlank()) {
-                            Text(
-                                text = info.changelog,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .padding(top = 8.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .testTag(UPDATE_DIALOG_RELEASE_NOTES_TAG)
-                            )
+                        val description = when {
+                            info.compareBuild -> stringResource(R.string.update_compare_build, info.currentVersion)
+                            info.noCompatiblePackage -> stringResource(R.string.update_no_compatible)
+                            else -> stringResource(R.string.update_dialog_versions_format, info.currentVersion, info.latestVersion)
+                        }
+                        Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        if (offer != null) {
+                            Text(android.text.format.Formatter.formatFileSize(LocalContext.current,offer.bytes),
+                                style = MaterialTheme.typography.bodySmall)
+                            val notes = info.changelog
+                            if (!notes.isNullOrBlank()) Text(notes, modifier = Modifier.weight(1f,fill = false).padding(top = 8.dp)
+                                .verticalScroll(rememberScrollState()).testTag(UPDATE_DIALOG_RELEASE_NOTES_TAG),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                },
-                confirmButton = {
-                    if (info.hasUpdate) {
-                        Button(onClick = {
-                            info.apk?.let(onDownload)
-                        }) { Text(stringResource(R.string.update_dialog_btn_download)) }
-                    } else {
-                        Button(onClick = onDismiss) {
-                            Text(stringResource(R.string.update_dialog_btn_ok))
-                        }
+                }, confirmButton = {
+                    Button(onClick = { if (offer != null) onDownload(offer) else onDismiss() }) {
+                        Text(stringResource(if (offer == null) R.string.update_dialog_btn_ok else R.string.update_dialog_btn_download))
                     }
-                },
-                dismissButton = if (info.hasUpdate) {
-                    {
-                        TextButton(onClick = { onSkipVersion(info.latestVersion) }) {
-                            Text(stringResource(R.string.update_dialog_btn_skip))
-                        }
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.update_dialog_btn_later))
-                        }
-                    }
-                } else null
-            )
+                }, dismissButton = if (offer == null) null else { { later(info.latestVersion) } })
         }
-        is dev.clickn.translate.update.UpdateViewModel.State.Downloading -> CatalystAlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("ClicknTranslate ${state.apk.version}") },
-            text = {
+        is UpdateViewModel.State.Downloading -> CatalystAlertDialog(onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.update_dialog_title_new)) }, text = {
+                val percent = state.percent.coerceIn(0,100)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.update_download_progress, state.percent))
-                    LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.update_download_progress,percent))
+                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                 }
-            },
-            confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_dialog_btn_close)) } },
-            dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.model_download_cancel)) } },
-        )
-        is dev.clickn.translate.update.UpdateViewModel.State.Ready -> CatalystAlertDialog(
-            onDismissRequest = onDismiss, title = { Text(stringResource(R.string.update_dialog_title_new)) },
-            text = { Text(stringResource(R.string.update_ready, state.apk.version)) },
+            }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_dialog_btn_close)) } },
+            dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.model_download_cancel)) } })
+        is UpdateViewModel.State.Ready -> CatalystAlertDialog(onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.update_dialog_title_new)) },
+            text = { Text(stringResource(R.string.update_ready,state.apk.version)) },
             confirmButton = { Button(onClick = { onInstall(state.apk) }) { Text(stringResource(R.string.update_install)) } },
-            dismissButton = {
-                TextButton(onClick = { onSkipVersion(state.apk.version) }) { Text(stringResource(R.string.update_dialog_btn_skip)) }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_dialog_btn_later)) }
-            },
-        )
-        is dev.clickn.translate.update.UpdateViewModel.State.Failed -> {
-            CatalystAlertDialog(
-                onDismissRequest = onDismiss,
-                title = { Text(stringResource(R.string.update_error_title)) },
-                text = {
-                    Text(state.errorMessage)
-                },
-                confirmButton = {
-                    Button(onClick = onRetry) { Text(stringResource(R.string.model_download_retry)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { onOpenRelease(UpdateChecker.RELEASE_PAGE_URL) }) {
-                        Text(stringResource(R.string.update_dialog_btn_open_release))
-                    }
-                }
-            )
-        }
+            dismissButton = { later(state.apk.version) })
+        is UpdateViewModel.State.Failed -> CatalystAlertDialog(onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.update_error_title)) }, text = { Text(state.errorMessage) },
+            confirmButton = { Button(onClick = onRetry) { Text(stringResource(R.string.model_download_retry)) } },
+            dismissButton = { TextButton(onClick = { onOpenRelease(UpdateChecker.RELEASE_PAGE_URL) }) {
+                Text(stringResource(R.string.update_dialog_btn_open_release))
+            } })
         else -> Unit
     }
 }
@@ -2587,6 +2547,8 @@ class MainViewModel @Inject constructor(
     private val paddleModelInstaller: PaddleModelInstaller,
     private val mangaOcrModelInstaller: MangaOcrModelInstaller,
     private val orientationModelInstaller: OrientationModelInstaller,
+    private val arabicModels: dagger.Lazy<dev.clickn.translate.ocr.TesseractModelStore>,
+    private val mlKit: dagger.Lazy<dev.clickn.translate.translate.MlKitOnDeviceTranslator>,
 ) : ViewModel() {
     private var sharePromptEntryRecorded = false
     val settings = repo.settings
@@ -2620,48 +2582,68 @@ class MainViewModel @Inject constructor(
         shizukuCapabilities.availability(context)
     suspend fun enableAccessibilityViaShizuku(): Boolean = appPermissions.configureIfReady().accessibilityConnected
     suspend fun grantOverlayPermissionViaShizuku(): Boolean = appPermissions.configure().overlayGranted
-    internal suspend fun presetModelIssues(
-        presets: List<TranslationPreset>,
-    ): Map<String, List<TranslationPresetModelIssue>> = withContext(Dispatchers.IO) {
-        presets.associate { preset -> preset.id to modelIssuesFor(preset) }
-    }
-    suspend fun applyTranslationPreset(id: String): Boolean {
-        val preset = TranslationPresetCatalog.find(repo.get().translationPresets, id)
-            ?: return false
-        val canApply = withContext(Dispatchers.IO) {
-            translationPresetCanApply(modelIssuesFor(preset))
+    internal suspend fun presetModelIssues(presets: List<TranslationPreset>): Map<String, List<TranslationPresetModelIssue>> =
+        withContext(Dispatchers.IO) {
+            inspectHomePresets(presets,
+                deviceSupportsLlm = llamaEngineHolder::isDeviceCapable,
+                llmInstalled = llamaEngineHolder::isModelInstalled,
+                paddleInstalled = { paddleModelInstaller.checkInstalled(it) != null },
+                mangaInstalled = { mangaOcrModelInstaller.checkInstalled() != null },
+                orientationInstalled = { orientationModelInstaller.checkFullyInstalled() != null },
+                arabicInstalled = {
+                    val store = arabicModels.get()
+                    store.refresh()
+                    store.state.value.ready
+                },
+                downloadedLanguages = { mlKit.get().getDownloadedLanguageModels() })
         }
-        if (!canApply) return false
 
+    suspend fun applyTranslationPreset(id: String): Boolean {
+        if (!canSelect(id)) return false
         return repo.applyTranslationPreset(id) != null
     }
-    suspend fun matchingCredentialPresetIds(source: AppSettings): Set<String> = repo.matchingCredentialPresetIds(source)
-    suspend fun saveTranslationPresetAndApply(
-        presetToSave: TranslationPreset,
-        targetId: String,
-    ): Boolean {
-        val target = TranslationPresetCatalog.find(repo.get().translationPresets, targetId)
-            ?: return false
-        val canApply = withContext(Dispatchers.IO) {
-            translationPresetCanApply(modelIssuesFor(target))
-        }
-        if (!canApply) return false
 
+    suspend fun matchingCredentialPresetIds(source: AppSettings) = repo.matchingCredentialPresetIds(source)
+
+    suspend fun saveTranslationPresetAndApply(presetToSave: TranslationPreset, targetId: String): Boolean {
+        if (!canSelect(targetId)) return false
         return repo.applyTranslationPreset(targetId, presetToSave) != null
     }
-    private fun modelIssuesFor(preset: TranslationPreset): List<TranslationPresetModelIssue> =
-        translationPresetModelIssues(
-            preset = preset,
-            localLlmDeviceCapable = llamaEngineHolder.isDeviceCapable(),
-            llmModelReady = llamaEngineHolder::isModelInstalled,
-            paddleModelReady = { version ->
-                paddleModelInstaller.checkInstalled(version) != null
-            },
-            mangaOcrModelReady = mangaOcrModelInstaller.checkInstalled() != null,
-            orientationModelReady = orientationModelInstaller.checkFullyInstalled() != null,
-        )
+
+    private suspend fun canSelect(id: String): Boolean {
+        val preset = TranslationPresetCatalog.find(repo.get().translationPresets, id) ?: return false
+        return translationPresetCanApply(presetModelIssues(listOf(preset)).getValue(id))
+    }
+
     /** 透传 Shizuku binder 状态 flow——UI collect 后状态变化立即重算 Availability。 */
     val shizukuBinderAlive: kotlinx.coroutines.flow.StateFlow<Boolean> = shizukuManager.binderAlive
     /** Shizuku 是否拿到了 shell 特权（已配对）。binder 通但未配对时为 false。 */
     val shizukuShellPrivilegeOk: kotlinx.coroutines.flow.StateFlow<Boolean> = shizukuManager.shellPrivilegeOk
+}
+
+/** Resolve installed packages once for the requested set. A new call re-reads storage after a download or removal. */
+internal suspend fun inspectHomePresets(presets: List<TranslationPreset>, deviceSupportsLlm: () -> Boolean,
+    llmInstalled: (dev.clickn.translate.llm.LlmModelKind) -> Boolean,
+    paddleInstalled: (dev.clickn.translate.data.PaddleModelVersion) -> Boolean, mangaInstalled: () -> Boolean,
+    orientationInstalled: () -> Boolean, arabicInstalled: suspend () -> Boolean,
+    downloadedLanguages: suspend () -> Set<String>): Map<String,List<TranslationPresetModelIssue>> {
+    if (presets.isEmpty()) return emptyMap()
+    val requiresArabic = presets.any { preset ->
+        preset.ocrEngine == dev.clickn.translate.data.OcrEngineKind.TESSERACT_ARABIC ||
+            preset.ocrEngine == dev.clickn.translate.data.OcrEngineKind.ML_KIT_AUTO &&
+            dev.clickn.translate.data.AutoOcrSettings.languageKey(preset.sourceLang) == "ar"
+    }
+    val arabic = requiresArabic && arabicInstalled()
+    val languages = if (presets.any { it.translatorEngine == dev.clickn.translate.data.TranslatorEngine.GOOGLE_ML_KIT }) {
+        try { downloadedLanguages() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { emptySet() }
+    } else emptySet()
+    val capable = presets.any { localLlmModelKindFor(it.translatorEngine) != null } && deviceSupportsLlm()
+    val manga = presets.any { it.ocrEngine == dev.clickn.translate.data.OcrEngineKind.MANGA_OCR_JA } && mangaInstalled()
+    val orientation = presets.any { it.textOrientationAutoDetect } && orientationInstalled()
+    val local = mutableMapOf<dev.clickn.translate.llm.LlmModelKind,Boolean>()
+    val paddle = mutableMapOf<dev.clickn.translate.data.PaddleModelVersion,Boolean>()
+    return presets.associate { p -> p.id to translationPresetModelIssues(p, capable,
+        { kind -> local.getOrPut(kind) { llmInstalled(kind) } },
+        { version -> paddle.getOrPut(version) { paddleInstalled(version) } }, manga, orientation, arabic, languages) }
 }

@@ -27,6 +27,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
+internal const val MEDIA_PROJECTION_CAPTURE_DISPLAY = "Click'n'Translate"
+
 class MediaProjectionScreenshotter(
     private val context: Context,
     private val projection: MediaProjection,
@@ -64,7 +66,7 @@ class MediaProjectionScreenshotter(
             projection.registerCallback(callback, handler)
             val created = newReader(size.width, size.height)
             reader = created
-            val display = checkNotNull(projection.createVirtualDisplay("Click'n'Translate", created.width, created.height,
+            val display = checkNotNull(projection.createVirtualDisplay(MEDIA_PROJECTION_CAPTURE_DISPLAY, created.width, created.height,
                 density, MediaProjectionCaptureConfig.virtualDisplayFlags, created.surface, null, handler))
             output = Output(created, display)
             reader = null

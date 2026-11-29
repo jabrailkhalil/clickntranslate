@@ -28,7 +28,7 @@ class GlossaryScreenUiAuditTest {
         )
 
         listOf(
-            Case("system back handling", "if (addMenuExpanded) addMenuExpanded = false else if (selectedTab != TranslationLibraryTab.MODES) selectedTab = TranslationLibraryTab.MODES else onBack()"),
+            Case("system back handling", "BackHandler(onBack = ::navigateUp)"),
             Case("matching top app bar", "TopAppBarDefaults.topAppBarColors"),
             Case("term card", "private fun GlossaryTermCard"),
             Case("compact card radius", "RoundedCornerShape(8.dp)"),
@@ -54,8 +54,8 @@ class GlossaryScreenUiAuditTest {
             Case("virtualized app list", "items(filteredApps, key = SelectableApp::packageName)"),
             Case("cached application icon", "remember(icon) { icon.asImageBitmap() }"),
             Case("application icon placeholder", "imageVector = Icons.Default.Apps"),
-            Case("selected app package", "text = selectedApp!!.packageName"),
-            Case("custom responsive dialog", "DialogProperties(usePlatformDefaultWidth = false)"),
+            Case("selected app package", "AppIdentity(selected, Modifier.weight(1f))"),
+            Case("custom responsive dialog", "DialogProperties(usePlatformDefaultWidth = confirmation)"),
             Case("fixed dialog footer divider", "HorizontalDivider(color = zinc.border)"),
             Case("shared settings switch", "SwitchRow(stringResource(R.string.glossary_case_sensitive)"),
             Case("light zinc surface", "Color(0xFFFAFAFA)"),
