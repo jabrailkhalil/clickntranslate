@@ -31,6 +31,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -495,7 +497,18 @@ private fun VoiceInput(
 
 @Composable
 private fun VoiceSubmit(enabled: Boolean, working: Boolean, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled && !working, modifier = Modifier.fillMaxWidth()) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    Button(
+        onClick = {
+            // Otherwise returning from confirmation reopens the editor and scrolls away from the new trial.
+            focus.clearFocus()
+            keyboard?.hide()
+            onClick()
+        },
+        enabled = enabled && !working,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         if (working) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(8.dp))

@@ -115,6 +115,7 @@ class MiniMaxVoiceJourneyTest {
             assertEquals("FixtureNewDesign",account.selected.value)
             assertTrue(account.trial.isEmpty())
         }
+        field(R.string.settings_tts_minimax_design_preview_text).assertIsNotFocused()
         compose.onNode(hasText(s(R.string.settings_tts_minimax_design_trial_play)) and hasClickAction())
             .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.waitUntil(5_000) { compose.runOnIdle { account.trial.isNotEmpty() } }

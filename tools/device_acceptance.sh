@@ -183,6 +183,10 @@ for variant in light-en dark-ru; do
     adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "$source/$name" > "$output/$name"
   done
 done
+# Re-open the editor once more. A returning IME used to move the preview
+# button out of view only on some focus/animation schedules.
+run_tests voice-trial-reopen -e class 'dev.clickn.translate.ui.MiniMaxVoiceJourneyTest#cloneOptionsAndDesignedVoiceConfirmation' \
+  -e journeyRun repeat -e journeyTheme light -e journeyLocale en || failure=1
 adb -s "$serial" shell wm size reset
 adb -s "$serial" shell wm density reset
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW default
