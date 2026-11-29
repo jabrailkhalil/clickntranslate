@@ -40,6 +40,7 @@ import dev.clickn.translate.service.CaptureService
 import dev.clickn.translate.service.CaptureServiceState
 import dev.clickn.translate.trigger.AccessibilityServiceStatus
 import dev.clickn.translate.ui.MainActivity
+import dev.clickn.translate.util.physicalDisplaySize
 import java.io.File
 import java.net.InetAddress
 import java.util.concurrent.CompletableFuture
@@ -69,10 +70,18 @@ class MediaProjectionConsentIntegrationTest {
     private val context get() = instrumentation.targetContext
     private val ui get() = instrumentation.uiAutomation
     private val lastFrameMs = AtomicLong()
+    private val settingsChanges = AtomicLong()
+    private val rejectedRegion = CountDownLatch(1)
     private val phrases = mapOf("Blue door" to "Синяя дверь", "Green door" to "Зелёная дверь")
     private val recognizedAtMs = ConcurrentHashMap<String, Long>()
     private val frameObserver = object : Timber.Tree() {
         override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+            if (tag == "VerticalDiag" && message.contains("capture geometry retired reason=settings_changed")) {
+                settingsChanges.incrementAndGet()
+            }
+            if (tag == "VerticalDiag" && message.contains("selected capture region rejected:")) {
+                rejectedRegion.countDown()
+            }
             // Diagnostic timing only. Successful recognition of the card proves frame delivery.
             if (tag == "VerticalDiag" && message.contains("screenshot completed type=MediaProjectionScreenshotter ") &&
                 message.contains(" success=true")) {
@@ -130,6 +139,7 @@ class MediaProjectionConsentIntegrationTest {
             runBlocking {
                 settings.update { it.copy(
                     ocrEngine = OcrEngineKind.ML_KIT_LATIN, sourceLang = "en", targetLang = "ru",
+                    captureRegion = null,
                     translatorEngine = TranslatorEngine.LIBRETRANSLATE, libreTranslateApiKey = "",
                     apiTimeoutSeconds = 120,
                     libreTranslateBaseUrl = "http://127.0.0.1:${translator.port}", renderMode = RenderMode.FLOATING_WINDOW,
@@ -193,10 +203,27 @@ class MediaProjectionConsentIntegrationTest {
                 val restartedDisplay = grantCapture(home, "restart after system revocation")
                 assertNotEquals("Restart reused the old display", firstDisplay, restartedDisplay)
                 triggerTranslation(home, "Green door", expectResult = true)
+                // The two translated cards have already proven the real network path works.
+                // An out-of-frame selection must not send text from any part of this third card.
+                val display = physicalDisplaySize(context)
+                val outside = CaptureRegion(display.width + 10, 16, display.width + 50, 48)
+                val priorSettings = settingsChanges.get()
+                runBlocking { settings.setCaptureRegion(outside, display.width, display.height) }
+                waitFor("the running capture service applies the selection") { settingsChanges.get() > priorSettings }
+                val requests = translator.requestCount
+                withSourceCard("Private region marker") {
+                    context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_TRIGGER_ONCE))
+                    waitFor("the selected frame was rejected before translation") {
+                        rejectedRegion.count == 0L || translator.requestCount > requests
+                    }
+                    assertEquals("Outside selection reached the translation provider", requests, translator.requestCount)
+                    assertEquals("The real capture must finish its region check", 0L, rejectedRegion.count)
+                }
                 context.startService(CaptureService.stopIntent(context))
                 waitFor("normal stop outside the app removes service, display, thread, windows and grant") {
                     appCaptureReleased() && !ownsProjection()
                 }
+                assertEquals("Late translation of rejected pixels", requests, translator.requestCount)
             }
         } catch (failure: Throwable) {
             // The AVD is disposable. Preserve evidence before teardown dismisses its activities.
@@ -214,6 +241,8 @@ class MediaProjectionConsentIntegrationTest {
             runBlocking {
                 settings.update { it.copy(
                     ocrEngine = previous.ocrEngine, sourceLang = previous.sourceLang, targetLang = previous.targetLang,
+                    captureRegion = previous.captureRegion, captureRegionSavedScreenW = previous.captureRegionSavedScreenW,
+                    captureRegionSavedScreenH = previous.captureRegionSavedScreenH,
                     translatorEngine = previous.translatorEngine, libreTranslateApiKey = previous.libreTranslateApiKey,
                     apiTimeoutSeconds = previous.apiTimeoutSeconds,
                     libreTranslateBaseUrl = previous.libreTranslateBaseUrl, renderMode = previous.renderMode,

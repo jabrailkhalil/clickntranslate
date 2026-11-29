@@ -1,6 +1,8 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.data
 
+import dev.clickn.translate.ui.withDetectorTuning
+
 import kotlinx.coroutines.async
 
 import android.content.Context
@@ -651,6 +653,23 @@ class SettingsRepositoryBehaviorTest {
         val restored = fileBackedRepository(root).get()
         assertEquals(0.68f, restored.floatingButtonAlpha, 0f)
         assertEquals("editor value", restored.promptTemplate)
+    }
+
+    @Test fun savingDetectorControlsRetiresLegacyMangaValuesInTheSameWrite() = runBlocking {
+        val folder = Files.createTempDirectory("editor-detector-write").toFile()
+        val repo = fileBackedRepository(folder)
+        repo.update { current ->
+            current.copy(model = "keep", bubbleClusterGap = 47, mangaOcrCropPaddingPx = 29, dbnetUnclipRatio = 1.37f)
+                .withDetectorTuning(OcrEngineKind.MANGA_OCR_JA, .35f, .65f, 1.85f)
+        }
+        val saved = fileBackedRepository(folder).get()
+        assertEquals(0, saved.bubbleClusterGap)
+        assertEquals(0, saved.mangaOcrCropPaddingPx)
+        assertEquals(.35f, saved.dbnetProbThresh)
+        assertEquals(.65f, saved.dbnetBoxScoreThresh)
+        assertEquals(1.37f, saved.dbnetUnclipRatio)
+        assertEquals(1.85f, saved.mangaOcrDbnetUnclipRatio)
+        assertEquals("keep", saved.model)
     }
 
     private fun fileBackedRepository(root: File, cipher: SettingsSecretCipher = PlainTestCipher): SettingsRepository {

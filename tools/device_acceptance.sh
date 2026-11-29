@@ -112,6 +112,7 @@ run_apk_upgrade() {
 failure=0
 if [[ "$mode" == native-16k ]]; then
   run_tests onnx-identity -e class dev.clickn.translate.ocr.OnnxRuntimeIdentityIntegrationTest || failure=1
+  run_tests capture-region-pixels -e class dev.clickn.translate.capture.LoopRoiSamplingIntegrationTest || failure=1
   run_native_ocr
   exit "$failure"
 fi

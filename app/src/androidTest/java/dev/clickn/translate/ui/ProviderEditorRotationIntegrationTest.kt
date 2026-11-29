@@ -140,8 +140,9 @@ class ProviderEditorRotationIntegrationTest {
                 fields[1].performTextReplacement("unused-draft-key")
                 Espresso.closeSoftKeyboard()
                 compose.waitForIdle()
-                form.performScrollToNode(hasTestTag("provider-save"))
-                compose.onNodeWithTag("provider-save").assertIsNotEnabled()
+                val save = compose.onNodeWithTag("provider-save")
+                if (!save.isDisplayed()) form.performScrollToNode(hasTestTag("provider-save"))
+                save.assertIsDisplayed().assertIsNotEnabled()
                 checkpoint = "leave invalid draft through Advanced"
                 form.performScrollToNode(hasTestTag("provider-advanced"))
                 compose.onNodeWithTag("provider-advanced").assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
@@ -247,7 +248,7 @@ class ProviderEditorRotationIntegrationTest {
             // Resources can report the new orientation while the separate sheet window still
             // lays out at its portrait size. Exercise the editor only once its own root rotated.
             compose.waitUntil(15_000) {
-                val form = compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().singleOrNull()
+                val form = compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes(atLeastOneRootRequired = false).singleOrNull()
                 val sheetSize = form?.let { generateSequence(it) { node -> node.parent }.last().size }
                 app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
                     sheetSize != null && sheetSize.width > sheetSize.height
@@ -285,13 +286,17 @@ class ProviderEditorRotationIntegrationTest {
             serverField().performTouchInput { click() }
             compose.waitUntil(10_000) { keyboardVisible() }
             serverField().performTextReplacement(syntheticServer)
-            compose.onNodeWithTag("provider-form").performScrollToNode(hasTestTag("provider-save"))
+            // On a short landscape display the primary action stays above the typing area.
             compose.onNodeWithTag("provider-save").assertIsDisplayed().assertIsEnabled()
             assertTrue("Keep the real keyboard open during Save", keyboardVisible())
             capture("landscape-ime")
             val saveLabel = scenario.uiString(R.string.mobile_save)
             compose.waitUntil(10_000) { saveOnScreen(saveLabel) != null }
             val button = requireNotNull(saveOnScreen(saveLabel))
+            val imeBounds = Rect()
+            val ime = ui.windows.first { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            ime.getBoundsInScreen(imeBounds)
+            assertFalse("Save must stay outside the keyboard: save=$button, ime=$imeBounds", Rect.intersects(button, imeBounds))
             // A system input tap also verifies that the IME is not covering the touch target.
             shell("input tap ${button.centerX()} ${button.centerY()}")
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }

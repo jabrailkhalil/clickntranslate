@@ -160,7 +160,7 @@ class AutoOcrUiWiringTest {
         assertTrue(routing.contains("if (kind == OcrEngineKind.ML_KIT_AUTO)"))
         assertTrue(routing.contains("automatic.recognize(bitmap, settings, ::recognizeRaw)"))
         val capture = source("service/CaptureService.kt")
-        val page = capture.substringAfter("private suspend fun recognizeCapturePage(").substringBefore("private fun cropIfNeeded(")
+        val page = capture.substringAfter("private suspend fun recognizeCapturePage(").substringBefore("private fun maskFloatingWindowFromCapture(")
         assertTrue(page.contains("val effectiveEngine = settings.ocrEngine"))
         assertTrue(page.contains("ocrEngine.recognize(preprocessed, effectiveEngine, settings)"))
         assertTrue(page.contains("rerunOcrRotated180(preprocessed, effectiveEngine, settings, diagId)"))

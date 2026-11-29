@@ -566,38 +566,79 @@ class SettingsRepository internal constructor(
         }
     }
 
-    suspend fun saveTranslationPreset(
-        preset: TranslationPreset,
-        source: Settings? = null,
-    ): TranslationPreset {
+    suspend fun saveTranslationPreset(preset: TranslationPreset, source: Settings? = null): TranslationPreset {
         require(!TranslationPresetCatalog.isBuiltIn(preset.id))
-        updateWithPreferences(explicitTranslationChoice = true) { current, prefs ->
-            prefs.rememberCredentials(preset.id, source ?: current)
-            val next = preset.applyTo(current).copy(
-                translationPresets = TranslationPresetCatalog.upsertCustom(current.translationPresets, preset),
-                activeTranslationPresetId = preset.id,
-            )
-            PresetCredentialPolicy.apply(preset.id, next, prefs.presetCredentials(preset.id, requireReadable = true))
-        }
-        return preset
+        return commitCustomPreset(source) { preset }
     }
 
-    suspend fun duplicateTranslationPreset(id: String, name: String, shortName: String): TranslationPreset? {
-        var duplicated: TranslationPreset? = null
-        updateWithPreferences { current, prefs ->
-            val source = TranslationPresetCatalog.find(current.translationPresets, id)
-                ?: return@updateWithPreferences current
-            val copy = source.copy(
-                id = "custom_${java.util.UUID.randomUUID()}", name = name, shortName = shortName,
+    internal suspend fun createCurrentPreset(name: String, shortName: String): TranslationPreset {
+        val requestedTitle = name.trim()
+        val title = requestedTitle.ifEmpty { "Custom preset" }
+        val abbreviation = shortName.trim().ifEmpty { requestedTitle.take(8).ifEmpty { "Custom" } }
+        return commitCustomPreset { snapshot ->
+            TranslationPresetCatalog.fromSettings(newCustomTranslationPresetId(), title, abbreviation, snapshot)
+        }
+    }
+
+    private suspend fun commitCustomPreset(
+        credentialSource: Settings? = null,
+        profileFor: (Settings) -> TranslationPreset,
+    ): TranslationPreset {
+        lateinit var saved: TranslationPreset
+        updateWithPreferences(explicitTranslationChoice = true) { snapshot, storage ->
+            saved = profileFor(snapshot)
+            val id = saved.id
+            storage.rememberCredentials(id, credentialSource ?: snapshot)
+            val selected = saved.applyTo(snapshot).copy(
+                activeTranslationPresetId = id,
+                translationPresets = TranslationPresetCatalog.upsertCustom(snapshot.translationPresets, saved),
             )
-            val credentials = prefs.presetCredentials(id, requireReadable = true)?.copy(ownerId = copy.id)
-            prefs[presetCredentialKey(copy.id)] = credentials?.let {
+            PresetCredentialPolicy.apply(id, selected, storage.presetCredentials(id, requireReadable = true))
+        }
+        return saved
+    }
+
+    suspend fun duplicateTranslationPreset(id: String, name: String, shortName: String): TranslationPreset? =
+        copyCustomPreset(id) { name to shortName }
+
+    internal suspend fun copyEditorPreset(id: String, name: String, shortName: String): TranslationPreset? =
+        copyCustomPreset(id) { original ->
+            val title = name.trim().ifEmpty { "${original.name} Copy" }
+            title to shortName.trim().ifEmpty { original.shortName }
+        }
+
+    private suspend fun copyCustomPreset(
+        originalId: String,
+        namesFor: (TranslationPreset) -> Pair<String, String>,
+    ): TranslationPreset? {
+        var duplicate: TranslationPreset? = null
+        updateWithPreferences { snapshot, storage ->
+            val original = TranslationPresetCatalog.find(snapshot.translationPresets, originalId)
+                ?: return@updateWithPreferences null
+            val (title, label) = namesFor(original)
+            val id = newCustomTranslationPresetId()
+            val profile = original.copy(id = id, name = title, shortName = label)
+            val binding = storage.presetCredentials(originalId, requireReadable = true)?.copy(ownerId = id)
+            storage[presetCredentialKey(id)] = binding?.let {
                 secretCodec.encryptCredential(json.encodeToString(it))
             }.orEmpty()
-            duplicated = copy
-            current.copy(translationPresets = TranslationPresetCatalog.upsertCustom(current.translationPresets, copy))
+            duplicate = profile
+            snapshot.copy(translationPresets = TranslationPresetCatalog.upsertCustom(snapshot.translationPresets, profile))
         }
-        return duplicated
+        return duplicate
+    }
+
+    internal suspend fun removeCustomPreset(id: String) {
+        if (TranslationPresetCatalog.isBuiltIn(id)) return
+        updateWithPreferences { snapshot, _ ->
+            val retained = snapshot.translationPresets.filterNot { profile -> profile.id == id }
+            val selected = snapshot.activeTranslationPresetId
+            when {
+                selected == id -> snapshot.copy(translationPresets = retained, activeTranslationPresetId = "")
+                retained.size != snapshot.translationPresets.size -> snapshot.copy(translationPresets = retained)
+                else -> null
+            }
+        }
     }
 
     suspend fun applyTranslationPreset(id: String, presetToSave: TranslationPreset? = null): Settings? {
@@ -1358,3 +1399,5 @@ internal fun resolveMimoInstructionValues(
         MimoTtsModel.VOICE_CLONE -> current.copy(voiceClone = legacy)
     }
 }
+
+internal fun newCustomTranslationPresetId(): String = "custom_${java.util.UUID.randomUUID()}"

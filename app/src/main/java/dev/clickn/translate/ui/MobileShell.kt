@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
+import androidx.activity.addCallback
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -30,9 +33,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +71,7 @@ import java.text.Collator
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 private enum class SetupExplanation(val message: Int) {
     START_CAPTURE(R.string.setup_overlay_body),
@@ -826,9 +834,44 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
         skipPartiallyExpanded = true,
         confirmValueChange = { value -> value != SheetValue.Hidden || canDismiss() },
     )
-    ModalBottomSheet(onDismissRequest = { if (canDismiss()) onDismiss() }, sheetState = sheetState) {
+    val window = LocalConfiguration.current
+    val pinSave = window.screenWidthDp > window.screenHeightDp && window.screenHeightDp < 480
+    val saveLabel = stringResource(R.string.mobile_save)
+    val retryLabel = stringResource(R.string.mobile_provider_save_retry)
+    val savingLabel = stringResource(R.string.mobile_provider_saving)
+    val saveAction: @Composable (Modifier) -> Unit = { modifier ->
+        Button(onClick = { saveAndConfirm(openAdvanced = false) }, enabled = !saving && !testing && validConfig,
+            modifier = modifier.testTag("provider-save")) {
+            if (saving) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (saving) savingLabel else if (saveError != null) retryLabel else saveLabel)
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = { if (canDismiss()) onDismiss() },
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+        dragHandle = if (pinSave) null else ({ BottomSheetDefaults.DragHandle() }),
+    ) {
+        val scope = rememberCoroutineScope()
+        ProviderEditorBackHandler {
+            if (canDismiss()) scope.launch {
+                sheetState.hide()
+                if (!sheetState.isVisible && canDismiss()) onDismiss()
+            }
+        }
+        if (pinSave) {
+            // Keep Save in reach when a landscape keyboard leaves room for only one field.
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(providerName(engine), Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                saveAction(Modifier.heightIn(min = 48.dp))
+            }
+        }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 600.dp).imePadding().testTag("provider-form"), contentPadding = PaddingValues(24.dp, 0.dp, 24.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item { Text(providerName(engine), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+            if (!pinSave) item { Text(providerName(engine), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
             if (fields.isEmpty()) item { Text(stringResource(if (local) R.string.mobile_models_body else R.string.mobile_no_key), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (engine == TranslatorEngine.MYMEMORY) item { Text(stringResource(R.string.mobile_explicit_source), style = MaterialTheme.typography.bodyMedium) }
             items(fields) { field ->
@@ -853,9 +896,6 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
             }
             item { BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val testLabel = stringResource(R.string.mobile_test)
-                val saveLabel = stringResource(R.string.mobile_save)
-                val retryLabel = stringResource(R.string.mobile_provider_save_retry)
-                val savingLabel = stringResource(R.string.mobile_provider_saving)
                 val textMeasure = rememberTextMeasurer()
                 val textStyle = MaterialTheme.typography.labelLarge
                 val density = LocalDensity.current
@@ -873,18 +913,7 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
                         if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else Text(testLabel)
                     }
-                    Button(onClick = { saveAndConfirm(openAdvanced = false) }, enabled = !saving && !testing && validConfig,
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("provider-save")) {
-                        if (saving) {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(when {
-                            saving -> savingLabel
-                            saveError != null -> retryLabel
-                            else -> saveLabel
-                        })
-                    }
+                    if (!pinSave) saveAction(Modifier.weight(1f).heightIn(min = 52.dp))
                 }
             } }
             item { TextButton(onClick = {
@@ -894,6 +923,25 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
                 Text(stringResource(if (local) R.string.mobile_manage_models else R.string.mobile_advanced))
             } }
         }
+    }
+}
+
+/** The IME and the editor are separate windows. Back first closes the keyboard in its own window. */
+@Composable
+private fun ProviderEditorBackHandler(closeEditor: () -> Unit) {
+    val view = LocalView.current
+    val close by rememberUpdatedState(closeEditor)
+    val owner = view.findViewTreeOnBackPressedDispatcherOwner() ?: LocalOnBackPressedDispatcherOwner.current
+    DisposableEffect(view, owner) {
+        val callback = owner?.onBackPressedDispatcher?.addCallback {
+            val ime = WindowInsetsCompat.Type.ime()
+            if (ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == true) {
+                ViewCompat.getWindowInsetsController(view)?.hide(ime)
+            } else {
+                close()
+            }
+        }
+        onDispose { callback?.remove() }
     }
 }
 

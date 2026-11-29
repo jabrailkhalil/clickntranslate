@@ -1,6 +1,8 @@
 package dev.clickn.translate.capture
 
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlin.math.abs
 import org.junit.Assert.*
@@ -9,6 +11,42 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LoopRoiSamplingIntegrationTest {
+    @Test fun anExplicitCropNeverReturnsPixelsOutsideItsIntersection() {
+        val source = Bitmap.createBitmap(128, 64, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(source.width * source.height) { position ->
+            Color.rgb(position % source.width, position / source.width, 179)
+        }
+        source.setPixels(pixels, 0, 128, 0, 0, 128, 64)
+        try {
+            assertSame(source, selectedCaptureBitmap(source, null))
+            assertSame(source, selectedCaptureBitmap(source, CaptureRegion(0, 0, 128, 64)))
+            for (region in listOf(CaptureRegion(129, 16, 150, 50), CaptureRegion(-40, 10, -10, 36),
+                CaptureRegion(120, 3, 138, 32), CaptureRegion(1, 56, 34, 78), CaptureRegion(40, 12, 34, 44))) {
+                assertNull(region.toString(), selectedCaptureBitmap(source, region))
+            }
+            val clipped = requireNotNull(selectedCaptureBitmap(source, CaptureRegion(-6, 11, 9, 20)))
+            try {
+                assertEquals(9, clipped.width)
+                assertEquals(9, clipped.height)
+                assertEquals(source.getPixel(0, 11), clipped.getPixel(0, 0))
+                assertEquals(source.getPixel(8, 19), clipped.getPixel(8, 8))
+            } finally { clipped.recycle() }
+
+            val rightEdge = CaptureRegion(111, 27, 128, 54)
+            val landscape = requireNotNull(selectedCaptureBitmap(source, rightEdge))
+            try { assertEquals(source.getPixel(111, 27), landscape.getPixel(0, 0)) }
+            finally { landscape.recycle() }
+            val portrait = Bitmap.createBitmap(source, 0, 0, 128, 64, Matrix().apply { setRotate(90f) }, false)
+            try {
+                assertEquals(64, portrait.width)
+                assertEquals(128, portrait.height)
+                assertNull("The old right edge is outside the rotated frame", selectedCaptureBitmap(portrait, rightEdge))
+                assertSame(portrait, selectedCaptureBitmap(portrait, null))
+            } finally { portrait.recycle() }
+            assertFalse(source.isRecycled)
+        } finally { source.recycle() }
+    }
+
     @Test fun repairedOcrMatchesTheHalfTurnUsingAndroidRectCoordinates() {
         val width = 74
         val height = 101

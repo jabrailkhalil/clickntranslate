@@ -4178,7 +4178,7 @@ fun SettingsScreen(
                             value = localLlmContextSize.toFloat(),
                             onValueChange = { localLlmContextSize = it.toInt() },
                             onValueChangeFinished = saveNow,
-                            valueRange = 512f..4096f,
+                            valueRange = EditorTokenLimit.CONTEXT.sliderRange,
                             steps = 6,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -4191,7 +4191,7 @@ fun SettingsScreen(
                             value = localLlmMaxNewTokens.toFloat(),
                             onValueChange = { localLlmMaxNewTokens = it.toInt() },
                             onValueChangeFinished = saveNow,
-                            valueRange = 32f..512f,
+                            valueRange = EditorTokenLimit.OUTPUT.sliderRange,
                             steps = 14,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -9650,7 +9650,7 @@ private fun DbnetAdvancedSliderSection(
     }
 }
 
-internal fun newCustomPresetId(): String = "custom_${System.currentTimeMillis()}"
+internal fun newCustomPresetId(): String = dev.clickn.translate.data.newCustomTranslationPresetId()
 
 internal const val TRANSLATION_PRESET_COLLAPSED_LIMIT: Int = 3
 

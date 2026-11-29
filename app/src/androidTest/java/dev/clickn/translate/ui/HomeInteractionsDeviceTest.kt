@@ -40,6 +40,7 @@ import dev.clickn.translate.data.TranslationPreset
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.di.TextHistoryModule
 import dev.clickn.translate.ui.theme.ClickTranslateTheme
+import dev.clickn.translate.tts.ttsPresetSummaryLabelRes
 import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -128,7 +129,7 @@ class HomeInteractionsDeviceTest {
             }
             val centered = compose.onNodeWithTag("preset-third").fetchSemanticsNode()
             assertTrue("Preset sits behind the status bar: " + centered.boundsInWindow, centered.boundsInWindow.top >= statusBarHeight)
-            fun checkDirection(preset: TranslationPreset, requireFullNames: Boolean) {
+            fun checkDirection(preset: TranslationPreset) {
                 val labels = AppLocalePrefs.wrap(InstrumentationRegistry.getInstrumentation().targetContext)
                 val names = Languages.nameOf(labels, preset.sourceLang) + " → " + Languages.nameOf(labels, preset.targetLang)
                 val codes = preset.sourceLang.uppercase(java.util.Locale.ROOT) + " → " + preset.targetLang.uppercase(java.util.Locale.ROOT)
@@ -140,7 +141,13 @@ class HomeInteractionsDeviceTest {
                     assertTrue(read(layouts))
                     val layout = layouts.single()
                     val visible = layout.layoutInput.text.text
-                    assertTrue(visible, visible.contains(names) || (!requireFullNames && visible == codes))
+                    val input = layout.layoutInput
+                    val measure = androidx.compose.ui.text.TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+                    val available = androidx.compose.ui.unit.Constraints(maxWidth = layout.size.width, maxHeight = input.constraints.maxHeight)
+                    val fullNames = measure.measure(names, style = input.style, maxLines = 2, constraints = available)
+                    val completeNames = !fullNames.hasVisualOverflow && fullNames.getLineEnd(fullNames.lineCount - 1, visibleEnd = true) == names.length
+                    if (completeNames) assertTrue("Both names fit the measured card: " + names + ", shown: " + visible, visible.contains(names))
+                    else assertEquals("Use both language codes at " + available, codes, visible)
                     val paragraphs = layout.multiParagraph
                     val detail = "Direction '" + visible + "', size=" + layout.size + ", paragraph=" +
                         paragraphs.width + "x" + paragraphs.height + ", constraints=" + layout.layoutInput.constraints +
@@ -151,9 +158,18 @@ class HomeInteractionsDeviceTest {
                     assertTrue(detail + ", final glyph=" + lastGlyph,
                         lastGlyph.left >= 0f && lastGlyph.right <= layout.size.width && lastGlyph.bottom <= layout.size.height)
                 }
+                val speech = labels.getString(R.string.preset_quick_summary_format, "", "", "", "",
+                    labels.getString(ttsPresetSummaryLabelRes(preset.ttsEnabled, preset.ttsProvider))).lineSequence().last()
+                val speechRow = hasText(speech) and hasAnyAncestor(hasTestTag("preset-" + preset.id))
+                compose.onNode(speechRow, useUnmergedTree = true).assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { read ->
+                        val results = mutableListOf<TextLayoutResult>()
+                        assertTrue(read(results))
+                        assertFalse("The language pair displaced the speech row: " + speech, results.single().didOverflowHeight)
+                    }
             }
             saveFixture("preset-170")
-            checkDirection(models[2], requireFullNames = true)
+            checkDirection(models[2])
             compose.runOnIdle { assertTrue(applied.isEmpty()); assertEquals(0, blocked) }
             val anchor = presetCarouselInitialPage(3, 0)
             compose.onNodeWithTag("preset-pages").performScrollToIndex(anchor)
@@ -168,53 +184,78 @@ class HomeInteractionsDeviceTest {
             val nodes = compose.onRoot(useUnmergedTree = true).printToString()
             compose.runOnIdle { assertEquals("Expected the unavailable next page; applied=" + applied + ", tree=" + nodes, 1, blocked) }
             compose.runOnIdle { assertEquals(listOf("first"), applied); assertEquals("first", active.value) }
-            checkDirection(models[1], requireFullNames = false)
+            checkDirection(models[1])
         }
     }
 
     @Test fun languagePickerKeepsPinnedOrderAndRemembersOnlyTheSourceThatWasPicked() {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext
-        val strings = AppLocalePrefs.wrap(app)
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ClickTranslateApp
+        val stored = app.settingsRepository
+        val previous = runBlocking { stored.get() }
         val prefs = app.getSharedPreferences("language_picker", android.content.Context.MODE_PRIVATE)
-        val old = prefs.getString("source", null)
-        val originalTargets = dev.clickn.translate.data.RecentLanguageChoices.read(app, false)
-        val revision = mutableStateOf(0)
-        val chosen = mutableStateOf("ru")
+        val savedRecent = prefs.getString("source", null)
+        val savedTargets = dev.clickn.translate.data.RecentLanguageChoices.read(app, false)
+        val onboarding = app.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE)
+        val savedSetup = onboarding.all["completed_v4"] as? Boolean
         try {
+            OnboardingPrefs.markCompleted(app)
             prefs.edit().putString("source", "de,es").commit()
-            ActivityScenario.launch(MainActivity::class.java).use { screen ->
-                screen.onActivity { activity -> activity.setContent { ClickTranslateTheme {
-                    androidx.compose.runtime.key(revision.value) {
-                        LanguageSheet(isSource = true, selected = chosen.value, pinned = listOf("es", "ru")) {
-                            chosen.value = it; revision.value++
-                        }
-                    }
-                } } }
+            runBlocking { stored.update { it.copy(translatorEngine = TranslatorEngine.LIBRETRANSLATE,
+                sourceLang = "ru", targetLang = "en", pinnedLanguages = listOf("es", "ru")) } }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var labels: android.content.Context
+                scenario.onActivity { labels = AppLocalePrefs.uiContext(it) }
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntil(15_000) {
+                    compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+                }
+                val navigateText = hasClickAction() and hasText(labels.getString(R.string.mobile_nav_text))
+                waitFor(navigateText)
+                compose.onNode(navigateText).performClick()
                 val languageRow = SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton)
                 fun row(code: String) = languageRow and hasText(code) and hasClickAction()
-                fun y(match: SemanticsMatcher) = compose.onNode(match).fetchSemanticsNode().boundsInRoot.top
-                val pinned = hasText(strings.getString(R.string.language_list_pinned))
-                val recent = hasText(strings.getString(R.string.language_list_recent))
-                assertTrue(y(pinned) < y(row("es")))
-                assertTrue(y(row("es")) < y(row("ru")))
-                assertTrue(y(row("ru")) < y(recent))
-                assertTrue(y(recent) < y(row("de")))
-                val search = compose.onNode(hasSetTextAction())
-                search.performTextReplacement("not-a-language-7991")
-                compose.onNodeWithText(strings.getString(R.string.lang_picker_no_match)).assertIsDisplayed()
+                val scrollable = hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+                val sheetRows = scrollable and SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+                fun openSource() {
+                    val source = hasText(labels.getString(R.string.mobile_source)) and hasClickAction()
+                    waitFor(scrollable)
+                    compose.onNode(scrollable).performScrollToNode(source)
+                    compose.onNode(source).performClick()
+                    waitFor(sheetRows)
+                }
+                openSource()
+                val list = compose.onNode(sheetRows)
+                val index = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                val pinned = R.string.language_list_pinned
+                val recent = R.string.language_list_recent
+                val all = R.string.language_list_all
+                val expected = listOf<Any>("auto", pinned, "es", "ru", recent, "de", all)
+                expected.forEachIndexed { position, key ->
+                    assertEquals("Position of " + key, position, index(key))
+                    list.performScrollToKey(key)
+                    val matcher = if (key is Int) hasText(labels.getString(key)) else row(key as String)
+                    compose.onNode(matcher).assertIsDisplayed()
+                }
+                val search = compose.onNode(hasSetTextAction() and hasText(labels.getString(R.string.lang_picker_search_placeholder)))
+                search.performTextReplacement("no-such-language-987")
+                compose.onNodeWithText(labels.getString(R.string.lang_picker_no_match)).assertIsDisplayed()
                 compose.onAllNodes(languageRow).assertCountEquals(0)
                 search.performTextReplacement("fr")
                 compose.onNode(row("fr")).assertIsDisplayed().performClick()
+                compose.waitUntil(10_000) { runBlocking { stored.get() }.sourceLang == "fr" }
                 assertEquals(listOf("fr", "de", "es"), dev.clickn.translate.data.RecentLanguageChoices.read(app, true))
-                assertEquals(originalTargets, dev.clickn.translate.data.RecentLanguageChoices.read(app, false))
-                val list = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
-                list.performScrollToNode(row("fr"))
+                assertEquals(savedTargets, dev.clickn.translate.data.RecentLanguageChoices.read(app, false))
+                openSource()
+                compose.onNode(sheetRows).performScrollToKey("fr")
                 compose.onNode(row("fr")).assertIsSelected()
             }
         } finally {
             val editor = prefs.edit()
-            if (old == null) editor.remove("source") else editor.putString("source", old)
+            if (savedRecent == null) editor.remove("source") else editor.putString("source", savedRecent)
             editor.commit()
+            if (savedSetup == null) onboarding.edit().remove("completed_v4").commit()
+            else onboarding.edit().putBoolean("completed_v4", savedSetup).commit()
+            runBlocking { stored.update { it.copy(sourceLang = previous.sourceLang, targetLang = previous.targetLang,
+                translatorEngine = previous.translatorEngine, pinnedLanguages = previous.pinnedLanguages) } }
         }
     }
 
@@ -405,13 +446,21 @@ class HomeInteractionsDeviceTest {
                 verifyResult()
                 val orientation = app.resources.configuration.orientation
                 val landscape = orientation != Configuration.ORIENTATION_LANDSCAPE
+                var previousRequest = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 scenario.onActivity { activity ->
+                    previousRequest = activity.requestedOrientation
                     activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 }
                 val targetOrientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
-                compose.waitUntil(15_000) { app.resources.configuration.orientation == targetOrientation }
-                verifyResult()
-                saveFixture("gallery-result-rotated")
+                try {
+                    compose.waitUntil(15_000) { app.resources.configuration.orientation == targetOrientation }
+                    verifyResult()
+                    saveFixture("gallery-result-rotated")
+                } finally {
+                    scenario.onActivity { it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                    compose.waitUntil(15_000) { app.resources.configuration.orientation == orientation }
+                    scenario.onActivity { it.requestedOrientation = previousRequest }
+                }
             }
         } finally {
             AppLocalePrefs.write(app, previousLocale)

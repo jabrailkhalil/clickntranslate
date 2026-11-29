@@ -11,7 +11,6 @@ import dev.clickn.translate.capture.CaptureRegionBorderStyle
 import dev.clickn.translate.capture.normalizedCaptureRegionBorderWidthDp
 import dev.clickn.translate.data.FloatingMenu
 import dev.clickn.translate.data.InputTranslationDoubleAction
-import dev.clickn.translate.data.MangaOcrAdvancedSettingsPolicy
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.OpenAiRequestOptions
 import dev.clickn.translate.data.OverlayFontEntry
@@ -55,12 +54,8 @@ import dev.clickn.translate.llm.LlmModelInstaller
 import dev.clickn.translate.llm.LlmModelKind
 import dev.clickn.translate.ocr.OrientationModelInstaller
 import dev.clickn.translate.ocr.PaddleModelInstaller
-import dev.clickn.translate.ocr.lunaOcrHttpHostOrNull
-import dev.clickn.translate.ocr.umiOcrHttpHostOrNull
 import dev.clickn.translate.translate.RoutingTranslator
 import dev.clickn.translate.translate.TestResult
-import dev.clickn.translate.tts.ttsHttpHostOrNull
-import dev.clickn.translate.tts.ttsApiHttpHostOrNull
 import dev.clickn.translate.tts.SystemTtsEngine
 import dev.clickn.translate.tts.SystemTtsVoiceOption
 import dev.clickn.translate.tts.settingsForTtsTest
@@ -89,6 +84,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -453,44 +449,16 @@ class SettingsViewModel @Inject constructor(
         repo.update { it.copy(inputTranslationDoubleAction = action) }
     }
 
-    suspend fun createTranslationPresetFromCurrent(
-        name: String,
-        shortName: String
-    ): TranslationPreset {
-        val current = repo.get()
-        val preset = TranslationPresetCatalog.fromSettings(
-                id = "custom_${java.util.UUID.randomUUID()}",
-                name = name.trim().ifBlank { "Custom preset" },
-                shortName = shortName.trim().ifBlank { name.trim().take(8).ifBlank { "Custom" } },
-                settings = current
-            )
-        return repo.saveTranslationPreset(preset, current)
-    }
+    suspend fun createTranslationPresetFromCurrent(name: String, shortName: String): TranslationPreset =
+        repo.createCurrentPreset(name, shortName)
 
-    suspend fun duplicateTranslationPreset(
-        id: String,
-        name: String,
-        shortName: String
-    ): TranslationPreset? {
-        val source = TranslationPresetCatalog.find(repo.get().translationPresets, id) ?: return null
-        return repo.duplicateTranslationPreset(
-            id, name.trim().ifBlank { "${source.name} Copy" },
-            shortName.trim().ifBlank { source.shortName },
-        )
-    }
+    suspend fun duplicateTranslationPreset(id: String, name: String, shortName: String): TranslationPreset? =
+        repo.copyEditorPreset(id, name, shortName)
 
     suspend fun saveTranslationPreset(preset: TranslationPreset, source: Settings): TranslationPreset =
         repo.saveTranslationPreset(preset, source)
 
-    suspend fun deleteTranslationPreset(id: String) {
-        if (TranslationPresetCatalog.isBuiltIn(id)) return
-        repo.update { current ->
-            current.copy(
-                translationPresets = current.translationPresets.filterNot { it.id == id },
-                activeTranslationPresetId = current.activeTranslationPresetId.takeIf { it != id }.orEmpty()
-            )
-        }
-    }
+    suspend fun deleteTranslationPreset(id: String) = repo.removeCustomPreset(id)
 
     suspend fun importTranslationPresets(
         imported: List<TranslationPreset>
@@ -548,16 +516,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     /** 重置悬浮窗口位置 / 大小到默认（X=Y=-1 居中，W/H 回默认）。 */
-    suspend fun resetFloatingWindowGeometry() {
-        repo.update {
-            it.copy(
-                floatingWindowX = -1,
-                floatingWindowY = -1,
-                floatingWindowWidthDp = 320,
-                floatingWindowHeightDp = 180
-            )
-        }
-    }
+    suspend fun resetFloatingWindowGeometry() = repo.update(Settings::resetWindowPlacement)
 
     suspend fun togglePinLanguage(code: String) {
         repo.update { settings ->
@@ -714,39 +673,14 @@ class SettingsViewModel @Inject constructor(
     }
 
     /** DBNet 阈值即时落盘；prob/score 共用，unclip 按 Paddle/MangaOCR 分开。 */
-    suspend fun saveDbnetThresholds(
-        ocrEngine: OcrEngineKind,
-        prob: Float,
-        score: Float,
-        unclip: Float,
-    ) {
-        repo.update {
-            val clampedUnclip = unclip.coerceIn(1.2f, 2.6f)
-            it.copy(
-                dbnetProbThresh = prob.coerceIn(0.05f, 0.5f),
-                dbnetBoxScoreThresh = score.coerceIn(0.2f, 0.8f),
-                dbnetUnclipRatio = if (ocrEngine == OcrEngineKind.MANGA_OCR_JA) {
-                    it.dbnetUnclipRatio
-                } else {
-                    clampedUnclip
-                },
-                mangaOcrDbnetUnclipRatio = if (ocrEngine == OcrEngineKind.MANGA_OCR_JA) {
-                    clampedUnclip
-                } else {
-                    it.mangaOcrDbnetUnclipRatio
-                },
-                bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
-                mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX,
-            )
-        }
+    suspend fun saveDbnetThresholds(ocrEngine: OcrEngineKind, prob: Float, score: Float, unclip: Float) {
+        repo.update { it.withDetectorTuning(ocrEngine, prob, score, unclip) }
     }
 
     suspend fun saveLocalLlmInferenceParams(contextSize: Int, maxNewTokens: Int) {
-        repo.update {
-            it.copy(
-                localLlmContextSize = contextSize.coerceIn(512, 4096),
-                localLlmMaxNewTokens = maxNewTokens.coerceIn(32, 512),
-            )
+        repo.update { current ->
+            current.copy(localLlmContextSize = EditorTokenLimit.CONTEXT.bound(contextSize),
+                localLlmMaxNewTokens = EditorTokenLimit.OUTPUT.bound(maxNewTokens))
         }
     }
 
@@ -758,6 +692,32 @@ class SettingsViewModel @Inject constructor(
 
 }
 
+/** Reset only the desktop position and dimensions, using the same defaults as a fresh installation. */
+internal fun Settings.resetWindowPlacement(): Settings {
+    val initial = Settings()
+    return copy(floatingWindowX = initial.floatingWindowX, floatingWindowY = initial.floatingWindowY,
+        floatingWindowWidthDp = initial.floatingWindowWidthDp, floatingWindowHeightDp = initial.floatingWindowHeightDp)
+}
+
+internal fun Settings.withDetectorTuning(engine: OcrEngineKind, probability: Float, boxScore: Float, expansion: Float): Settings {
+    if (probability.isNaN() || boxScore.isNaN() || expansion.isNaN()) return this
+    val ratio = expansion.coerceIn(1.2f..2.6f)
+    val mangaDetector = engine == OcrEngineKind.MANGA_OCR_JA
+    return copy(
+        dbnetProbThresh = probability.coerceIn(0.05f..0.5f),
+        dbnetBoxScoreThresh = boxScore.coerceIn(0.2f..0.8f),
+        dbnetUnclipRatio = if (mangaDetector) dbnetUnclipRatio else ratio,
+        mangaOcrDbnetUnclipRatio = if (mangaDetector) ratio else mangaOcrDbnetUnclipRatio,
+    )
+}
+
+internal enum class EditorTokenLimit(private val tokens: IntRange) {
+    CONTEXT(512..4096), OUTPUT(32..512);
+
+    val sliderRange = tokens.first.toFloat()..tokens.last.toFloat()
+    fun bound(value: Int) = value.coerceIn(tokens)
+}
+
 internal fun cleartextHostsWithLocalOcrUrls(
     hosts: List<String>,
     umiOcrBaseUrl: String,
@@ -767,22 +727,17 @@ internal fun cleartextHostsWithLocalOcrUrls(
     ttsMimoBaseUrl: String = "",
     ttsVolcengineBaseUrl: String = "",
 ): List<String> {
-    val normalized = dev.clickn.translate.data.CleartextHostPolicy.normalize(hosts)
-    val umiHost = umiOcrHttpHostOrNull(umiOcrBaseUrl)
-    val lunaHost = lunaOcrHttpHostOrNull(lunaOcrBaseUrl)
-    val ttsHost = ttsHttpHostOrNull(ttsHttpBaseUrl)
-    val miniMaxTtsHost = ttsApiHttpHostOrNull(ttsMiniMaxBaseUrl)
-    val mimoTtsHost = ttsApiHttpHostOrNull(ttsMimoBaseUrl)
-    val volcengineTtsHost = ttsApiHttpHostOrNull(ttsVolcengineBaseUrl)
-    return (normalized + listOfNotNull(
-        umiHost,
-        lunaHost,
-        ttsHost,
-        miniMaxTtsHost,
-        mimoTtsHost,
-        volcengineTtsHost,
-    ))
-        .distinctBy { it.lowercase() }
+    val endpoints = listOf(umiOcrBaseUrl, lunaOcrBaseUrl, ttsHttpBaseUrl, ttsMiniMaxBaseUrl,
+        ttsMimoBaseUrl, ttsVolcengineBaseUrl)
+    val allowed = LinkedHashMap<String, String>()
+    for (entry in dev.clickn.translate.data.CleartextHostPolicy.normalize(hosts)) {
+        allowed[entry.lowercase(java.util.Locale.ROOT)] = entry
+    }
+    for (address in endpoints) {
+        val url = address.trim().toHttpUrlOrNull() ?: continue
+        if (!url.isHttps) allowed.putIfAbsent(url.host, url.host)
+    }
+    return allowed.values.toList()
 }
 
 /** Completes an already validated ZIP even if the user closes the settings screen during publication. */
@@ -803,6 +758,8 @@ internal suspend fun publishSettingsArchive(staged: File, openDestination: (Stri
 internal fun normalizeEditorDraft(draft: Settings): Settings = with(draft) {
     copy(
         sourceLang = sourceLang.trim(), targetLang = targetLang.trim(),
+        localLlmContextSize = EditorTokenLimit.CONTEXT.bound(localLlmContextSize),
+        localLlmMaxNewTokens = EditorTokenLimit.OUTPUT.bound(localLlmMaxNewTokens),
         baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), model = model.trim(),
         anthropicBaseUrl = anthropicBaseUrl.trim(), anthropicApiKey = anthropicApiKey.trim(), anthropicModel = anthropicModel.trim(),
         openAiRequestOptions = openAiRequestOptions.normalized(), autoOcr = autoOcr.normalized(),

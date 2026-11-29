@@ -29,6 +29,7 @@ import dev.clickn.translate.capture.MainCaptureUiVisibility
 import dev.clickn.translate.capture.CaptureContentOrientationPolicy
 import dev.clickn.translate.capture.CaptureRegion
 import dev.clickn.translate.capture.captureRegionOrigin
+import dev.clickn.translate.capture.selectedCaptureBitmap
 import dev.clickn.translate.capture.wordSelectCapturePlan
 import dev.clickn.translate.capture.FloatingWindowCaptureAction
 import dev.clickn.translate.capture.LoopFrameChangePolicy
@@ -1775,9 +1776,8 @@ class CaptureService : Service() {
             return null
         }
         val exclusion = floatingButton?.captureExclusionRect()?.let { screenRect ->
-            val offsetX = settings.captureRegion?.left ?: 0
-            val offsetY = settings.captureRegion?.top ?: 0
-            Rect(screenRect).apply { offset(-offsetX, -offsetY) }
+            val origin = captureRegionOrigin(settings.captureRegion)
+            Rect(screenRect).apply { offset(-origin.x, -origin.y) }
                 .takeIf { it.intersect(0, 0, bitmap.width, bitmap.height) }
         }
         return LoopFrameFingerprintFactory.create(
@@ -1849,7 +1849,7 @@ class CaptureService : Service() {
                 return
             }
             if (!sourceStillCurrent()) return
-            val workBitmap = cropIfNeeded(captured, settings.captureRegion) ?: run {
+            val workBitmap = selectedCaptureBitmap(captured, settings.captureRegion) ?: run {
                 invalidateSettledPageWork(diagId, "invalid_region", geometryGeneration, null, originalAnchor)
                 return
             }
@@ -1979,7 +1979,7 @@ class CaptureService : Service() {
             fresh = shotter?.let { captureCleanSourceFrame(it, diagId, geometryGeneration, settings) }
             val full = fresh
             if (full == null) false else {
-                val crop = cropIfNeeded(full, settings.captureRegion)
+                val crop = selectedCaptureBitmap(full, settings.captureRegion)
                 if (crop == null) false else try {
                     val observation = witness?.observe(crop, contextId)
                     val threshold = LoopFrameChangePolicy.normalizeThreshold(settings.loopFrameSimilarityThreshold)
@@ -2498,8 +2498,8 @@ class CaptureService : Service() {
             logVerticalSettings(diagId, settings, screenNow.width, screenNow.height)
 
             val region = settings.captureRegion
-            val workBitmap = cropIfNeeded(full, region) ?: run {
-                logVerticalDiag(diagId, "crop skipped: invalid bitmap from region=${region.toDiagString()}")
+            val workBitmap = selectedCaptureBitmap(full, region) ?: run {
+                logVerticalDiag(diagId, "selected capture region rejected: ${region.toDiagString()}")
                 full.recycle()
                 return
             }
@@ -2925,16 +2925,6 @@ class CaptureService : Service() {
         } finally {
             if (upright !== image) upright.recycle()
         }
-    }
-
-    private fun cropIfNeeded(src: Bitmap, region: CaptureRegion?): Bitmap? {
-        if (region == null || !region.isValid()) return src
-        val l = region.left.coerceIn(0, src.width)
-        val t = region.top.coerceIn(0, src.height)
-        val r = region.right.coerceIn(0, src.width)
-        val b = region.bottom.coerceIn(0, src.height)
-        if (r - l <= 8 || b - t <= 8) return src
-        return Bitmap.createBitmap(src, l, t, r - l, b - t)
     }
 
     private fun maskFloatingWindowFromCapture(

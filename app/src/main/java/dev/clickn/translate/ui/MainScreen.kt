@@ -1331,11 +1331,17 @@ private fun PresetLanguageDirection(preset: TranslationPreset, label: String) {
     val typography = MaterialTheme.typography.bodySmall
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = constraints.maxWidth
-        val direction = remember(label, names, codes, width, typography, measurer) {
-            listOf(label, names).firstOrNull { candidate ->
-                measurer.measure(candidate, style = typography, softWrap = false, maxLines = 1).size.width <= width
-            } ?: codes
+        val textArea = androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
+        val direction = remember(label, names, codes, textArea, typography, measurer) {
+            fun fits(candidate: String, lines: Int): Boolean {
+                val layout = measurer.measure(candidate, style = typography, maxLines = lines, constraints = textArea)
+                return !layout.hasVisualOverflow
+            }
+            when {
+                fits(label, 1) -> label
+                fits(names, 2) -> names
+                else -> codes
+            }
         }
         Text(direction, modifier = Modifier.fillMaxWidth().testTag("preset-direction-" + preset.id).semantics { contentDescription = label },
             style = typography, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)

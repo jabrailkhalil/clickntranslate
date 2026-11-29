@@ -72,7 +72,7 @@ class CaptureRegionBorderWiringTest {
         val prepare = slice(service, "private suspend fun prepareCleanCaptureFrame", "private fun restoreCaptureChrome")
         val restore = slice(service, "private fun restoreCaptureChrome", "private fun startForegroundCompat")
         val editor = slice(service, "private fun showRegionPickerOverlay", "private fun shortError")
-        val capture = slice(service, "private suspend fun captureOnce", "private fun cropIfNeeded")
+        val capture = slice(service, "private suspend fun captureOnce", "private fun maskFloatingWindowFromCapture")
 
         data class Case(val name: String, val source: String, val marker: String)
         listOf(

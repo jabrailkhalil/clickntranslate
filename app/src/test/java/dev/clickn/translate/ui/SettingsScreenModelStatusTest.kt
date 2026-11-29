@@ -1933,18 +1933,6 @@ class SettingsScreenModelStatusTest {
                 false,
             ),
             Case(
-                "view model saves bubble gap as zero",
-                "src/main/java/dev/clickn/translate/ui/SettingsViewModel.kt",
-                "bubbleClusterGap = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP",
-                true,
-            ),
-            Case(
-                "view model saves crop padding as zero",
-                "src/main/java/dev/clickn/translate/ui/SettingsViewModel.kt",
-                "mangaOcrCropPaddingPx = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX",
-                true,
-            ),
-            Case(
                 "Manga OCR runtime ignores stored bubble gap",
                 "src/main/java/dev/clickn/translate/ocr/MangaOcrEngine.kt",
                 "MangaOcrAdvancedSettingsPolicy.effectiveBubbleClusterGap(",
