@@ -6335,7 +6335,7 @@ def help_text(lang, theme="Темная"):
     </style>"""
     rtl = QtCore.QLocale(lang).textDirection() == Qt.RightToLeft
     direction, alignment = ('rtl', 'right') if rtl else ('ltr', 'left')
-    blocks = [f'<html><head>{style}</head><body dir="{direction}" align="{alignment}">', f'<p>{intro}</p>']
+    blocks = [f'<html><head>{style}</head><body dir="{direction}" align="{alignment}">', f'<p>{intro}</p>', f'<p>V{APP_VERSION}</p>']
     for title, items in sections:
         blocks.append(f'<h3>{title}</h3>')
         blocks.extend(f'<p>{item}</p>' for item in items)
