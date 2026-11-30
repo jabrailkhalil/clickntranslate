@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 from PyQt5 import QtCore, QtGui, QtWidgets, sip
-from PyQt5.QtTest import QTest
+from PyQt5.QtTest import QSignalSpy, QTest
 
 from assistant_text import ASSISTANT_TEXT, assistant_text
 from desktop_assistant import (DesktopAssistant, AssistantMenu, ACTION_METHODS,
@@ -78,14 +78,18 @@ def test_macos_companion_opts_out_of_native_shadow_and_deactivation_hiding(compa
 
 @pytest.mark.parametrize('action', tuple(ACTION_METHODS) + ('text', 'settings'))
 def test_actions_reuse_existing_workflows_and_preserve_provider(companion, action):
+    dispatched = QSignalSpy(companion._dispatch_timer.timeout)
     companion.request_action(action)
     assert not companion.anchor.isVisible()
     companion.request_action(action)  # Ignore a duplicate click during dispatch.
-    QTest.qWait(220)
+    assert dispatched or dispatched.wait(2000)
     method = {'text': 'open_text_translation', 'settings': 'show_settings'}.get(action, ACTION_METHODS.get(action))
     getattr(companion.owner, method).assert_called_once_with()
     assert companion.owner.config['translator_engine'] == 'DeepL'
-    QTest.qWait(370)
+    for _ in range(100):
+        if companion.anchor.isVisible():
+            break
+        QTest.qWait(20)
     assert companion.anchor.isVisible()
 
 
