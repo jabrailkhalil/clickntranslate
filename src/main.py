@@ -4663,7 +4663,7 @@ def help_text(lang, theme="Темная"):
         a {{ color:{accent}; }}
         .item-title, .kbd {{ font-weight:600; }}
     </style>"""
-    blocks = [style, f'<p>{intro}</p>']
+    blocks = [style, f'<p>{intro}</p>', f'<p>V{APP_VERSION}</p>']
     for title, items in sections:
         blocks.append(f'<h3>{title}</h3>')
         blocks.extend(f'<p>{item}</p>' for item in items)
