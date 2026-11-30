@@ -1382,12 +1382,14 @@ enum class BaiduOcrLanguage(
     ARA("ARA", "ar", R.string.lang_ar),
     HIN("HIN", "hi", R.string.lang_hi);
 
-    /** 在 [endpoint] 上是否可用。 */
-    fun supportedOn(endpoint: BaiduOcrEndpoint): Boolean = when (endpoint) {
-        BaiduOcrEndpoint.WEBIMAGE -> false
-        BaiduOcrEndpoint.GENERAL, BaiduOcrEndpoint.GENERAL_BASIC -> this in STANDARD_SUPPORTED
-        else -> true
+    // WEBIMAGE omits language_type, even when the saved choice is CHN_ENG.
+    private fun acceptedLanguage(endpoint: BaiduOcrEndpoint): BaiduOcrLanguage? = when (endpoint) {
+        BaiduOcrEndpoint.WEBIMAGE -> null
+        BaiduOcrEndpoint.GENERAL_BASIC, BaiduOcrEndpoint.GENERAL -> takeIf { it in STANDARD_SUPPORTED }
+        BaiduOcrEndpoint.ACCURATE_BASIC, BaiduOcrEndpoint.ACCURATE -> this
     }
+
+    fun supportedOn(endpoint: BaiduOcrEndpoint): Boolean = acceptedLanguage(endpoint) != null
 
     companion object {
         /** 标准系（general_basic / general）实际支持的子集（官方文档限定 10 种）。 */
@@ -1395,11 +1397,9 @@ enum class BaiduOcrLanguage(
             CHN_ENG, ENG, JAP, KOR, FRE, SPA, POR, GER, ITA, RUS
         )
 
-        /** 在 [endpoint] 不支持当前 [lang] 时返回该端点能用的最近替代值（用于运行时兜底）。 */
-        fun coerceForEndpoint(lang: BaiduOcrLanguage, endpoint: BaiduOcrEndpoint): BaiduOcrLanguage {
-            if (lang.supportedOn(endpoint)) return lang
-            return CHN_ENG // 所有支持 language_type 的端点都支持 CHN_ENG
-        }
+        /** Compatibility value for callers that require a non-null language. */
+        fun coerceForEndpoint(lang: BaiduOcrLanguage, endpoint: BaiduOcrEndpoint): BaiduOcrLanguage =
+            lang.acceptedLanguage(endpoint) ?: CHN_ENG
     }
 }
 
@@ -1596,22 +1596,29 @@ internal fun manualOverlayLayoutControlsEnabled(
 ): Boolean =
     !adaptiveOverlayActive(mode, renderMode)
 
-internal fun Settings.effectiveOverlayRenderSettings(): Settings =
-    if (adaptiveOverlayActive(overlayStyleMode, renderMode)) {
-        copy(
-            overlayTextSizeSp = 14,
-            overlayTextStyle = OverlayTextStyle(),
-            overlayAlpha = 1f,
-            overlayTheme = OverlayTheme.CLASSIC_DARK,
-            overlayPlacement = OverlayPlacement.OVERLAP,
-            overlayOffsetX = 0,
-            overlayOffsetY = 0,
-            overlayAllowWrap = true,
-            overlayAvoidCollision = false,
-        )
-    } else {
-        this
-    }
+private const val ADAPTIVE_BLOCK_TEXT_SIZE_SP = 14
+private val adaptiveBlockTextStyle = OverlayTextStyle()
+
+internal fun Settings.effectiveOverlayRenderSettings(): Settings {
+    if (!adaptiveOverlayActive(overlayStyleMode, renderMode)) return this
+    if (!overlayAvoidCollision && overlayAllowWrap &&
+        overlayPlacement == OverlayPlacement.OVERLAP && overlayOffsetX == 0 && overlayOffsetY == 0 &&
+        overlayTheme == OverlayTheme.CLASSIC_DARK && overlayAlpha == 1f &&
+        overlayTextSizeSp == ADAPTIVE_BLOCK_TEXT_SIZE_SP && overlayTextStyle == adaptiveBlockTextStyle
+    ) return this
+
+    return copy(
+        overlayPlacement = OverlayPlacement.OVERLAP,
+        overlayOffsetX = 0,
+        overlayOffsetY = 0,
+        overlayAllowWrap = true,
+        overlayAvoidCollision = false,
+        overlayTheme = OverlayTheme.CLASSIC_DARK,
+        overlayAlpha = 1f,
+        overlayTextSizeSp = ADAPTIVE_BLOCK_TEXT_SIZE_SP,
+        overlayTextStyle = adaptiveBlockTextStyle,
+    )
+}
 
 @Serializable
 enum class OverlayTheme {

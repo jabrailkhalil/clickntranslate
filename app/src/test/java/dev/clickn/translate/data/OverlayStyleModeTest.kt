@@ -2,9 +2,54 @@
 package dev.clickn.translate.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class OverlayStyleModeTest {
+
+    @Test
+    fun manualModesAndResolvedAdaptiveBlocksReuseTheInput() {
+        val fixed = Settings(overlayStyleMode = OverlayStyleMode.FIXED, overlayTextSizeSp = 27)
+        val floating = fixed.copy(overlayStyleMode = OverlayStyleMode.ADAPTIVE, renderMode = RenderMode.FLOATING_WINDOW)
+        val adaptive = Settings(overlayStyleMode = OverlayStyleMode.ADAPTIVE, overlayAvoidCollision = false)
+        for (settings in listOf(fixed, floating, adaptive)) {
+            assertSame(settings, settings.effectiveOverlayRenderSettings())
+        }
+    }
+
+    @Test
+    fun eachAdaptiveOverrideIsAppliedIndividuallyAndOnlyOnce() {
+        val expected = Settings(
+            targetLang = "fr",
+            renderMode = RenderMode.BLOCKS,
+            overlayStyleMode = OverlayStyleMode.ADAPTIVE,
+            overlayTextSizeSp = 14,
+            overlayTextStyle = OverlayTextStyle(),
+            overlayAlpha = 1f,
+            overlayTheme = OverlayTheme.CLASSIC_DARK,
+            overlayPlacement = OverlayPlacement.OVERLAP,
+            overlayOffsetX = 0,
+            overlayOffsetY = 0,
+            overlayAllowWrap = true,
+            overlayAvoidCollision = false,
+        )
+        val inputs = listOf(
+            expected.copy(overlayTextSizeSp = 21),
+            expected.copy(overlayTextStyle = OverlayTextStyle(italic = true)),
+            expected.copy(overlayAlpha = 0.6f),
+            expected.copy(overlayTheme = OverlayTheme.PAPER_LIGHT),
+            expected.copy(overlayPlacement = OverlayPlacement.ABOVE),
+            expected.copy(overlayOffsetX = 9),
+            expected.copy(overlayOffsetY = -7),
+            expected.copy(overlayAllowWrap = false),
+            expected.copy(overlayAvoidCollision = true),
+        )
+        for (settings in inputs) {
+            val result = settings.effectiveOverlayRenderSettings()
+            assertEquals(expected, result)
+            assertSame(result, result.effectiveOverlayRenderSettings())
+        }
+    }
 
     @Test
     fun adaptiveAndManualLayoutPolicies_tableDriven_followBlockDisplayMode() {

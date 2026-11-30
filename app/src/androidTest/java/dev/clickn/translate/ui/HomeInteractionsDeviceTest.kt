@@ -420,9 +420,23 @@ class HomeInteractionsDeviceTest {
                 scrollToKey(verticalList, "gallery-result-tabs")
                 assertSelected(filter())
                 scrollToKey(verticalList, item.id)
-                waitForVisible(hasText(translation))
+                val translatedText = hasText(translation)
+                // In landscape the card can be taller than the viewport. Its key positions
+                // the start of the card, while the translation is in the lower text pane.
+                compose.waitUntil(15_000) {
+                    val readable = inspectNodes(translatedText) { nodes ->
+                        nodes.singleOrNull()?.let { !it.boundsInWindow.isEmpty && it.boundsInWindow.height >= it.size.height } == true
+                    }
+                    if (!readable) {
+                        inspectNode(verticalList) { list ->
+                            val scroll = requireNotNull(list.config[SemanticsActions.ScrollBy].action)
+                            assertTrue(scroll(0f, list.boundsInWindow.height / 2f))
+                        }
+                    }
+                    readable
+                }
                 assertEquals(1, inspectNodes(hasText(source)) { it.size })
-                assertTrue(inspectNode(hasText(translation)) { !it.boundsInWindow.isEmpty })
+                assertTrue(inspectNode(translatedText) { !it.boundsInWindow.isEmpty })
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 clickVisible(action(R.string.mobile_nav_history))

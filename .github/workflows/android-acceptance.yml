@@ -83,6 +83,7 @@ jobs:
             if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null || ! git diff --quiet "$BEFORE" HEAD -- \
               app/build.gradle.kts app/src/main/cpp app/src/main/jniLibs gradle/libs.versions.toml \
               app/src/main/java/dev/clickn/translate/capture app/src/main/java/dev/clickn/translate/ocr \
+              app/src/main/java/dev/clickn/translate/data/Settings.kt \
               app/src/main/java/dev/clickn/translate/service/CaptureService.kt \
               app/src/androidTest/java/dev/clickn/translate/capture app/src/androidTest/java/dev/clickn/translate/ocr \
               third_party tools/audit_apk.py tools/device_acceptance.sh .github/workflows/android-acceptance.yml; then

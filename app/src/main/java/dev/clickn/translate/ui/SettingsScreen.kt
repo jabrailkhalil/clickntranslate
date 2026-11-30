@@ -9552,7 +9552,7 @@ internal fun translationPresetSummary(preset: TranslationPreset): String {
     val context = LocalContext.current
     return stringResource(
         R.string.preset_quick_summary_format,
-        ocrEngineLabel(preset.ocrEngine),
+        stringResource(ocrEngineLabelRes(preset.ocrEngine)),
         presetLlmLabel(preset),
         Languages.nameOf(context, preset.sourceLang),
         Languages.nameOf(context, preset.targetLang),
@@ -9566,52 +9566,9 @@ private fun presetLlmLabel(preset: TranslationPreset): String = when (preset.tra
     TranslatorEngine.ANTHROPIC -> preset.anthropicModel.ifBlank {
         stringResource(R.string.settings_engine_anthropic_llm)
     }
-    TranslatorEngine.LOCAL_SAKURA -> stringResource(R.string.settings_engine_local_sakura)
-    TranslatorEngine.LOCAL_HY_MT2 -> stringResource(R.string.settings_engine_local_hymt2)
     TranslatorEngine.GOOGLE_ML_KIT -> stringResource(R.string.settings_translation_service_mlkit)
-    else -> translatorEngineLabel(preset.translatorEngine)
+    else -> stringResource(translatorEngineLabelRes(preset.translatorEngine))
 }
-
-@Composable
-private fun ocrEngineLabel(engine: OcrEngineKind): String = stringResource(
-    when (engine) {
-        OcrEngineKind.ML_KIT_AUTO -> R.string.settings_ocr_chip_auto
-        OcrEngineKind.ML_KIT_LATIN -> R.string.settings_ocr_chip_latin
-        OcrEngineKind.ML_KIT_JAPANESE -> R.string.settings_ocr_chip_japanese
-        OcrEngineKind.ML_KIT_KOREAN -> R.string.settings_ocr_chip_korean
-        OcrEngineKind.ML_KIT_CHINESE -> R.string.settings_ocr_chip_chinese
-        OcrEngineKind.BAIDU -> R.string.settings_ocr_chip_baidu
-        OcrEngineKind.TENCENT -> R.string.settings_ocr_chip_tencent
-        OcrEngineKind.YOUDAO -> R.string.settings_ocr_chip_youdao
-        OcrEngineKind.PADDLE_AI_STUDIO -> R.string.settings_ocr_chip_paddle_ai_studio
-        OcrEngineKind.UMI_OCR -> R.string.settings_ocr_chip_umi
-        OcrEngineKind.LUNA_OCR -> R.string.settings_ocr_chip_luna
-        OcrEngineKind.PADDLE_ONNX -> R.string.settings_ocr_chip_paddle
-        OcrEngineKind.MANGA_OCR_JA -> R.string.settings_ocr_chip_manga_ocr_ja
-        OcrEngineKind.TESSERACT_ARABIC -> R.string.settings_ocr_chip_tesseract_arabic
-    }
-)
-
-@Composable
-private fun translatorEngineLabel(engine: TranslatorEngine): String = stringResource(
-    when (engine) {
-        TranslatorEngine.OPENAI -> R.string.settings_engine_openai_llm
-        TranslatorEngine.ANTHROPIC -> R.string.settings_engine_anthropic_llm
-        TranslatorEngine.DEEPL -> R.string.settings_engine_deepl
-        TranslatorEngine.NIUTRANS -> R.string.settings_engine_niutrans
-        TranslatorEngine.YOUDAO_PICTRANS -> R.string.settings_engine_youdao_pictrans
-        TranslatorEngine.GOOGLE -> R.string.settings_engine_google
-        TranslatorEngine.LINGVA -> R.string.settings_engine_lingva
-        TranslatorEngine.MYMEMORY -> R.string.settings_engine_mymemory
-        TranslatorEngine.LIBRETRANSLATE -> R.string.settings_engine_libretranslate
-        TranslatorEngine.GOOGLE_ML_KIT -> R.string.settings_translator_group_on_device
-        TranslatorEngine.VOLC -> R.string.settings_engine_volc
-        TranslatorEngine.BAIDU_FANYI -> R.string.settings_engine_baidu_fanyi
-        TranslatorEngine.TENCENT -> R.string.settings_engine_tencent
-        TranslatorEngine.LOCAL_SAKURA -> R.string.settings_engine_local_sakura
-        TranslatorEngine.LOCAL_HY_MT2 -> R.string.settings_engine_local_hymt2
-    }
-)
 
 @Composable
 private fun DbnetAdvancedSliderSection(
@@ -10237,11 +10194,7 @@ internal fun translationEngineAfterLanguageChange(
         engine
     }
 
-internal fun isLocalLlmEngine(engine: TranslatorEngine): Boolean = when (engine) {
-    TranslatorEngine.LOCAL_SAKURA,
-    TranslatorEngine.LOCAL_HY_MT2 -> true
-    else -> false
-}
+internal fun isLocalLlmEngine(engine: TranslatorEngine): Boolean = localLlmModelKindFor(engine) != null
 
 internal fun localLlmModelKindFor(engine: TranslatorEngine): LlmModelKind? = when (engine) {
     TranslatorEngine.LOCAL_SAKURA -> LlmModelKind.SAKURA_1_5B_Q4

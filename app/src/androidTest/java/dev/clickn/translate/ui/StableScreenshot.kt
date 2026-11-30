@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 
 /** Wait for WindowManager as well as Compose, then archive the full-resolution frame. */
-internal fun ComposeTestRule.captureStableFrame(file: File) {
+internal fun ComposeTestRule.captureStableFrame(file: File, frameReady: (Bitmap) -> Boolean = { true }) {
     waitForIdle()
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     instrumentation.waitForIdleSync()
@@ -19,8 +19,8 @@ internal fun ComposeTestRule.captureStableFrame(file: File) {
     while (SystemClock.uptimeMillis() < until) {
         val frame = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         try {
-            val sample = sampleAppArea(frame)
-            steady = if (sample.contentEquals(previous)) steady + 1 else 0
+            val sample = if (frameReady(frame)) sampleAppArea(frame) else null
+            steady = if (sample != null && sample.contentEquals(previous)) steady + 1 else 0
             previous = sample
             if (steady >= 2) {
                 file.outputStream().use { assertTrue(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -31,7 +31,7 @@ internal fun ComposeTestRule.captureStableFrame(file: File) {
         }
         SystemClock.sleep(120)
     }
-    fail("The display was still animating while capturing " + file.name)
+    fail("No stable frame with the expected content was captured for " + file.name)
 }
 
 private fun sampleAppArea(bitmap: Bitmap): IntArray {

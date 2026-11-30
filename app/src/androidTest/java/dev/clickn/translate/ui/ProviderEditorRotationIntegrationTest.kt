@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
@@ -50,6 +51,23 @@ class ProviderEditorRotationIntegrationTest {
         } finally {
             frame.recycle()
         }
+    }
+
+    private fun Bitmap.showsLandscapeSave(label: Rect?): Boolean {
+        if (width <= height || label == null || label.isEmpty || !Rect(0, 0, width, height).contains(label)) return false
+        // WindowManager can hold a portrait surface in a landscape frame after the
+        // accessibility tree has rotated. Check for rendered text at the live Save bounds.
+        val readable = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) else this
+        val pixels = IntArray(label.width() * label.height())
+        try {
+            readable.getPixels(pixels, 0, label.width(), label.left, label.top, label.width(), label.height())
+        } finally {
+            if (readable !== this) readable.recycle()
+        }
+        val luminance = FloatArray(pixels.size) { Color.luminance(pixels[it]) }.apply { sort() }
+        // Require contrast across at least 2% of the label, ignoring isolated pixels.
+        val margin = pixels.size / 50
+        return (luminance[luminance.lastIndex - margin] + 0.05f) / (luminance[margin] + 0.05f) >= 3f
     }
 
     private fun recordFailure(name: String, failure: Throwable) {
@@ -213,10 +231,6 @@ class ProviderEditorRotationIntegrationTest {
             compose.onNode(lingva).performClick()
             compose.onNodeWithTag("provider-form").performScrollToNode(hasSetTextAction())
         }
-        fun capture(name: String) {
-            compose.captureStableFrame(File(output, "$name.png"))
-        }
-
         fun exerciseForm() = exerciseActivity("landscape") { scenario ->
             checkpoint = "open Settings in portrait"
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
@@ -240,7 +254,7 @@ class ProviderEditorRotationIntegrationTest {
                     assertTrue(read(results))
                     assertEquals("The narrow button must not split connection across lines", 1, results.single().lineCount)
                 }
-            capture("portrait")
+            compose.captureStableFrame(File(output, "portrait.png"))
 
             checkpoint = "rotate provider editor"
             scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
@@ -262,7 +276,13 @@ class ProviderEditorRotationIntegrationTest {
             }
             // The resting form must show Save in landscape without dragging the sheet handle.
             compose.onNodeWithTag("provider-save").assertIsDisplayed()
-            capture("landscape")
+            val saveLabel = scenario.uiString(R.string.mobile_save)
+            fun captureLandscape(name: String) {
+                compose.captureStableFrame(File(output, "$name.png")) { frame ->
+                    frame.showsLandscapeSave(saveOnScreen(saveLabel))
+                }
+            }
+            captureLandscape("landscape")
             checkpoint = "open keyboard for draft"
             serverField().performTouchInput { click() }
             compose.waitUntil(10_000) { keyboardVisible() }
@@ -290,8 +310,7 @@ class ProviderEditorRotationIntegrationTest {
             // On a short landscape display the primary action stays above the typing area.
             compose.onNodeWithTag("provider-save").assertIsDisplayed().assertIsEnabled()
             assertTrue("Keep the real keyboard open during Save", keyboardVisible())
-            capture("landscape-ime")
-            val saveLabel = scenario.uiString(R.string.mobile_save)
+            captureLandscape("landscape-ime")
             compose.waitUntil(10_000) { saveOnScreen(saveLabel) != null }
             val button = requireNotNull(saveOnScreen(saveLabel))
             val imeBounds = Rect()
