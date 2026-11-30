@@ -39,7 +39,7 @@ def window(app, tmp_path):
 
 
 @pytest.mark.parametrize('language', main.INTERFACE_LANGUAGE_BY_CODE)
-def test_settings_and_faq_omit_release_numbers(window, app, monkeypatch, tmp_path, language):
+def test_version_is_in_faq_content_and_window_titles_are_plain(window, app, monkeypatch, tmp_path, language):
     window.settings_button.click()
     window.set_interface_language(language)
     app.processEvents()
@@ -79,8 +79,8 @@ def test_settings_and_faq_omit_release_numbers(window, app, monkeypatch, tmp_pat
     faq_title = main.help_action_text(language, 'title')
     assert system_title == faq_title
     assert faq_title in labels
-    assert body.strip()
-    assert not release_number.search('\n'.join([system_title, *labels, body]))
+    assert body.splitlines().count(f'V{main.APP_VERSION}') == 1
+    assert not release_number.search('\n'.join([system_title, *labels]))
     settings._on_update_check_result('{"status": "up_to_date", "latest_version": "1.8.2"}')
     assert settings._update_progress.label.isVisible()
     assert main.APP_VERSION in settings._update_progress.label.text()
