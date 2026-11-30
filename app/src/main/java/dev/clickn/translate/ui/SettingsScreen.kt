@@ -1,6 +1,17 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ui
 
+import dev.clickn.translate.data.LlmMirrorChoice
+import dev.clickn.translate.data.CleartextHostIssue
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
+import dev.clickn.translate.data.BorderStyle
+import dev.clickn.translate.data.FloatingWindowContentMode
+import dev.clickn.translate.data.builtInOverlayPalette
+import dev.clickn.translate.overlay.overlayThemeFrame
+import dev.clickn.translate.overlay.panelAlpha
 import android.content.Intent
 import android.content.Context
 import android.net.Uri
@@ -205,6 +216,11 @@ import dev.clickn.translate.data.OverlayStyleMode
 import dev.clickn.translate.data.OverlayTheme
 import dev.clickn.translate.data.OverlayTextAlignment
 import dev.clickn.translate.data.OverlayTextStyle
+import dev.clickn.translate.ocr.OcrLanguageCapability
+import dev.clickn.translate.data.BaiduOcrEndpoint
+import dev.clickn.translate.data.BaiduOcrLanguage
+import dev.clickn.translate.data.TencentOcrEndpoint
+import dev.clickn.translate.data.TencentOcrLanguage
 import dev.clickn.translate.data.PaddleModelVersion
 import dev.clickn.translate.download.ModelDownloadSpec
 import dev.clickn.translate.download.ModelDownloadTerminalRecord
@@ -559,29 +575,16 @@ fun SettingsScreen(
     // 镜像选择：radio（HF / hf-mirror / 自定义）；仅 CUSTOM 时 llmMirror 才作为 base URL。
     var llmMirrorChoice by remember { mutableStateOf(dev.clickn.translate.data.LlmMirrorChoice.HF_MIRROR) }
     var llmMirror by remember { mutableStateOf("") }
-    var deeplKey by remember { mutableStateOf("") }
+    val providers = remember { ProviderAccountDraft() }
     var deeplPro by remember { mutableStateOf(false) }
-    var deeplBaseUrl by remember { mutableStateOf("") }
     var deeplBearerAuth by remember { mutableStateOf(false) }
-    var deeplCustomToken by remember { mutableStateOf("") }
     var deeplProtocol by remember { mutableStateOf(dev.clickn.translate.data.DeeplProtocol.OFFICIAL) }
     var deeplAdvancedExpanded by remember { mutableStateOf(false) }
     var niuTransMode by remember { mutableStateOf(dev.clickn.translate.data.NiuTransMode.FLASH) }
-    var niuTransApiKey by remember { mutableStateOf("") }
-    var niuTransAppId by remember { mutableStateOf("") }
-    var niuTransTermLibraryId by remember { mutableStateOf("") }
-    var niuTransMemoryLibraryId by remember { mutableStateOf("") }
     var niuTransAdvancedExpanded by remember { mutableStateOf(false) }
     // 有道智云一套 key（OCR + 图片翻译共用）
-    var youdaoAppKey by remember { mutableStateOf("") }
-    var youdaoAppSecret by remember { mutableStateOf("") }
     // 火山引擎机器翻译 AK/SK + region（SignV4）
-    var volcAk by remember { mutableStateOf("") }
-    var volcSk by remember { mutableStateOf("") }
-    var volcRegion by remember { mutableStateOf("cn-north-1") }
     // 百度翻译开放平台 APPID + 密钥（与百度智能云 OCR 完全不是一回事）
-    var baiduFanyiAppId by remember { mutableStateOf("") }
-    var baiduFanyiSecret by remember { mutableStateOf("") }
     var modelNetworkTestRunning by remember { mutableStateOf(false) }
     var modelNetworkTestResults by remember {
         mutableStateOf<List<ModelDownloadNetworkProbeResult>>(emptyList())
@@ -689,18 +692,10 @@ fun SettingsScreen(
     var autoOcrModelRefresh by remember { mutableIntStateOf(0) }
     var autoOcrSaveRevision by remember { mutableIntStateOf(0) }
     var autoOcrSavedRevision by remember { mutableIntStateOf(0) }
-    var baiduKey by remember { mutableStateOf("") }
-    var baiduSecret by remember { mutableStateOf("") }
     var baiduEndpoint by remember { mutableStateOf(dev.clickn.translate.data.BaiduOcrEndpoint.GENERAL) }
     var baiduLanguage by remember { mutableStateOf(dev.clickn.translate.data.BaiduOcrLanguage.CHN_ENG) }
-    var umiOcrBaseUrl by remember { mutableStateOf("") }
-    var lunaOcrBaseUrl by remember { mutableStateOf("") }
-    var paddleAiStudioToken by remember { mutableStateOf("") }
-    var tencentId by remember { mutableStateOf("") }
-    var tencentKey by remember { mutableStateOf("") }
     // Region 同时被 OCR (ocr.tencentcloudapi.com) 和 TMT (tmt.tencentcloudapi.com) 使用；
     // OCR 端点不分 region（X-TC-Region 仅占位），TMT 端点对 region 敏感（默认 ap-guangzhou 通用）。
-    var tencentRegion by remember { mutableStateOf("ap-guangzhou") }
     var tencentEndpoint by remember { mutableStateOf(dev.clickn.translate.data.TencentOcrEndpoint.GENERAL_BASIC) }
     var tencentLanguage by remember { mutableStateOf(dev.clickn.translate.data.TencentOcrLanguage.AUTO) }
     var paddleModelVersion by remember { mutableStateOf(dev.clickn.translate.data.PaddleModelVersion.V5_MOBILE) }
@@ -1180,38 +1175,38 @@ fun SettingsScreen(
         overlayOffsetX = offsetX.toInt(),
         overlayOffsetY = offsetY.toInt(),
         preprocess = PreprocessOptions(preUpscale, preInvert, preBinarize),
-        baiduOcrApiKey = baiduKey,
-        baiduOcrSecretKey = baiduSecret,
+        baiduOcrApiKey = providers[ProviderSetting.BaiduOcrKey],
+        baiduOcrSecretKey = providers[ProviderSetting.BaiduOcrSecret],
         baiduOcrEndpoint = baiduEndpoint,
         baiduOcrLanguage = baiduLanguage,
-        umiOcrBaseUrl = umiOcrBaseUrl,
-        lunaOcrBaseUrl = lunaOcrBaseUrl,
-        paddleAiStudioToken = paddleAiStudioToken,
-        tencentSecretId = tencentId,
-        tencentSecretKey = tencentKey,
-        tencentRegion = tencentRegion,
+        umiOcrBaseUrl = providers[ProviderSetting.UmiUrl],
+        lunaOcrBaseUrl = providers[ProviderSetting.LunaUrl],
+        paddleAiStudioToken = providers[ProviderSetting.PaddleToken],
+        tencentSecretId = providers[ProviderSetting.TencentId],
+        tencentSecretKey = providers[ProviderSetting.TencentKey],
+        tencentRegion = providers[ProviderSetting.TencentRegion],
         tencentOcrEndpoint = tencentEndpoint,
         tencentOcrLanguage = tencentLanguage,
         a11yVolumeTrigger = a11yVolume,
         translatorEngine = effectiveTranslatorEngine(),
-        deeplApiKey = deeplKey,
+        deeplApiKey = providers[ProviderSetting.DeepLKey],
         deeplPro = deeplPro,
         deeplProtocol = deeplProtocol,
-        deeplBaseUrl = deeplBaseUrl,
+        deeplBaseUrl = providers[ProviderSetting.DeepLUrl],
         deeplBearerAuth = deeplBearerAuth,
-        deeplCustomToken = deeplCustomToken,
+        deeplCustomToken = providers[ProviderSetting.DeepLToken],
         niuTransMode = niuTransMode,
-        niuTransApiKey = niuTransApiKey,
-        niuTransAppId = niuTransAppId,
-        niuTransTermLibraryId = niuTransTermLibraryId,
-        niuTransMemoryLibraryId = niuTransMemoryLibraryId,
-        youdaoAppKey = youdaoAppKey,
-        youdaoAppSecret = youdaoAppSecret,
-        volcAccessKeyId = volcAk,
-        volcSecretAccessKey = volcSk,
-        volcRegion = volcRegion,
-        baiduFanyiAppId = baiduFanyiAppId,
-        baiduFanyiSecretKey = baiduFanyiSecret,
+        niuTransApiKey = providers[ProviderSetting.NiuKey],
+        niuTransAppId = providers[ProviderSetting.NiuApp],
+        niuTransTermLibraryId = providers[ProviderSetting.NiuTerms],
+        niuTransMemoryLibraryId = providers[ProviderSetting.NiuMemory],
+        youdaoAppKey = providers[ProviderSetting.YoudaoKey],
+        youdaoAppSecret = providers[ProviderSetting.YoudaoSecret],
+        volcAccessKeyId = providers[ProviderSetting.VolcKey],
+        volcSecretAccessKey = providers[ProviderSetting.VolcSecret],
+        volcRegion = providers[ProviderSetting.VolcRegion],
+        baiduFanyiAppId = providers[ProviderSetting.BaiduTranslatorId],
+        baiduFanyiSecretKey = providers[ProviderSetting.BaiduTranslatorSecret],
         floatingButtonSizeDp = floatingSize.toInt(),
         floatingButtonAlpha = floatingAlpha,
         floatingButtonSnapToEdge = floatingSnapEdge,
@@ -1224,7 +1219,7 @@ fun SettingsScreen(
         mergeStrength = mergeStrength,
         translationContextMode = translationContextMode,
         cleartextAllowedHosts = cleartextHostsWithLocalOcrUrls(
-            parseCleartextHosts(cleartextHostsText), umiOcrBaseUrl, lunaOcrBaseUrl,
+            parseCleartextHosts(cleartextHostsText), providers[ProviderSetting.UmiUrl], providers[ProviderSetting.LunaUrl],
             networkVoices.httpBaseUrl.value, networkVoices.miniMaxBaseUrl.value,
             networkVoices.mimoBaseUrl.value, networkVoices.volcengineBaseUrl.value,
         )
@@ -1274,24 +1269,11 @@ fun SettingsScreen(
         } else {
             s.translatorEngine
         }
-        deeplKey = s.deeplApiKey
-        youdaoAppKey = s.youdaoAppKey
-        volcAk = s.volcAccessKeyId
-        volcSk = s.volcSecretAccessKey
-        volcRegion = s.volcRegion
-        baiduFanyiAppId = s.baiduFanyiAppId
-        baiduFanyiSecret = s.baiduFanyiSecretKey
-        youdaoAppSecret = s.youdaoAppSecret
+        providers.restore(s)
         deeplPro = s.deeplPro
         deeplProtocol = s.deeplProtocol
-        deeplBaseUrl = s.deeplBaseUrl
         deeplBearerAuth = s.deeplBearerAuth
-        deeplCustomToken = s.deeplCustomToken
         niuTransMode = s.niuTransMode
-        niuTransApiKey = s.niuTransApiKey
-        niuTransAppId = s.niuTransAppId
-        niuTransTermLibraryId = s.niuTransTermLibraryId
-        niuTransMemoryLibraryId = s.niuTransMemoryLibraryId
         textSize = s.overlayTextSizeSp.toFloat()
         overlayTextStyle = s.overlayTextStyle.normalized()
         alpha = s.overlayAlpha
@@ -1351,16 +1333,8 @@ fun SettingsScreen(
         offsetY = s.overlayOffsetY.toFloat()
         ocrEngine = s.ocrEngine
         autoOcr = s.autoOcr
-        baiduKey = s.baiduOcrApiKey
-        baiduSecret = s.baiduOcrSecretKey
         baiduEndpoint = s.baiduOcrEndpoint
         baiduLanguage = s.baiduOcrLanguage
-        umiOcrBaseUrl = s.umiOcrBaseUrl
-        lunaOcrBaseUrl = s.lunaOcrBaseUrl
-        paddleAiStudioToken = s.paddleAiStudioToken
-        tencentId = s.tencentSecretId
-        tencentKey = s.tencentSecretKey
-        tencentRegion = s.tencentRegion
         tencentEndpoint = s.tencentOcrEndpoint
         tencentLanguage = s.tencentOcrLanguage
         paddleModelVersion = s.paddleModelVersion
@@ -1804,13 +1778,18 @@ fun SettingsScreen(
                 activeId = matchingPresetId,
                 unsavedPreset = unsavedPreset,
                 message = presetMessage,
-                localLlmDeviceCapable = localLlmDeviceCapable,
-                llmModelReady = { kind -> presetLlmModelReady[kind] == true },
-                paddleModelReady = { version -> presetPaddleModelReady[version] == true },
-                mangaOcrModelReady = presetMangaOcrModelReady,
-                orientationModelReady = presetOrientationModelReady,
-                tesseractModelReady = tesseractModelState.ready,
-                mlKitDownloadedLanguages = presetMlKitDownloadedLanguages,
+                issuesFor = { preset ->
+                    translationPresetModelIssues(
+                        preset = preset,
+                        localLlmDeviceCapable = localLlmDeviceCapable,
+                        llmModelReady = { presetLlmModelReady[it] == true },
+                        paddleModelReady = { presetPaddleModelReady[it] == true },
+                        mangaOcrModelReady = presetMangaOcrModelReady,
+                        orientationModelReady = presetOrientationModelReady,
+                        tesseractModelReady = tesseractModelState.ready,
+                        mlKitDownloadedLanguages = presetMlKitDownloadedLanguages,
+                    )
+                },
                 modelDownloading = modelDownloadBusy,
                 downloadingPresetId = downloadingPresetId ?: backgroundModelDownloadOwnerPresetId,
                 onExport = {
@@ -2119,127 +2098,63 @@ fun SettingsScreen(
     }
 
     if (showUnsavedDialog) {
+        val keepEditing = { showUnsavedDialog = false }
         CatalystAlertDialog(
-            onDismissRequest = { showUnsavedDialog = false },
             title = { Text(stringResource(R.string.settings_unsaved_title)) },
             text = { Text(stringResource(R.string.settings_unsaved_msg)) },
-            confirmButton = {
-                TextButton(
-                    enabled = cleartextHostsValidation.isValid && !savingEditor,
-                    onClick = {
-                        showUnsavedDialog = false
-                        scope.launch { doSave(); if (!dirty) onBack() }
-                    }
-                ) { Text(stringResource(R.string.settings_unsaved_save)) }
-            },
+            onDismissRequest = keepEditing,
             dismissButton = {
                 Row {
-                    TextButton(onClick = {
-                        showUnsavedDialog = false
-                        onBack()
-                    }) { Text(stringResource(R.string.settings_unsaved_discard)) }
-                    TextButton(onClick = { showUnsavedDialog = false }) {
-                        Text(stringResource(R.string.settings_unsaved_keep_editing))
+                    SettingsDialogAction(R.string.settings_unsaved_discard) { keepEditing(); onBack() }
+                    SettingsDialogAction(R.string.settings_unsaved_keep_editing, onClick = keepEditing)
+                }
+            },
+            confirmButton = {
+                SettingsDialogAction(R.string.settings_unsaved_save, enabled = cleartextHostsValidation.isValid && !savingEditor) {
+                    keepEditing()
+                    scope.launch {
+                        doSave()
+                        if (!dirty) onBack()
                     }
                 }
-            }
+            },
         )
     }
 
     if (showUnsupportedPresetDownloadDialog) {
-        CatalystAlertDialog(
-            onDismissRequest = { showUnsupportedPresetDownloadDialog = false },
-            title = {
-                Text(stringResource(R.string.settings_translation_preset_android_unsupported_title))
-            },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.settings_translation_preset_android_unsupported_message,
-                        Build.VERSION.RELEASE,
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showUnsupportedPresetDownloadDialog = false }) {
-                    Text(stringResource(R.string.settings_translation_preset_android_unsupported_confirm))
-                }
-            },
+        SettingsDecisionDialog(
+            title = stringResource(R.string.settings_translation_preset_android_unsupported_title),
+            message = stringResource(R.string.settings_translation_preset_android_unsupported_message, Build.VERSION.RELEASE),
+            acceptLabel = R.string.settings_translation_preset_android_unsupported_confirm,
+            onClose = { showUnsupportedPresetDownloadDialog = false },
         )
     }
 
-    // 源语言↔OCR 联动：检查能否识别当前源语言；不能则按"用户刚动的是哪一边"决定推荐方向。
     pendingModelDownload?.let { pending ->
-        CatalystAlertDialog(
-            onDismissRequest = { pendingModelDownload = null },
-            title = { Text(stringResource(R.string.settings_model_download_network_warning_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        modelDownloadNetworkWarningMessageRes(pending.warning),
-                        pending.modelLabel
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val confirmed = pending.onConfirmed
-                    pendingModelDownload = null
-                    confirmed()
-                }) {
-                    Text(stringResource(R.string.settings_model_download_network_warning_continue))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingModelDownload = null }) {
-                    Text(stringResource(R.string.settings_model_download_network_warning_cancel))
-                }
-            }
+        SettingsDecisionDialog(
+            title = stringResource(R.string.settings_model_download_network_warning_title),
+            message = stringResource(modelDownloadNetworkWarningMessageRes(pending.warning), pending.modelLabel),
+            acceptLabel = R.string.settings_model_download_network_warning_continue,
+            cancelLabel = R.string.settings_model_download_network_warning_cancel,
+            onClose = { pendingModelDownload = null },
+            onAccept = pending.onConfirmed,
         )
     }
 
     pendingLanguageSwapOrigin?.let { origin ->
-        val swapAvailable =
-            swappedTranslationLanguagePair(sourceLang, targetLang) != null
-        val messageRes = when {
+        val swapAvailable = swappedTranslationLanguagePair(sourceLang, targetLang) != null
+        val explanation = when {
             !swapAvailable -> R.string.settings_language_conflict_cannot_swap_message
-            origin == LanguageSwapRequestOrigin.SOURCE_PICKER ->
-                R.string.settings_source_language_conflict_message
+            origin == LanguageSwapRequestOrigin.SOURCE_PICKER -> R.string.settings_source_language_conflict_message
             else -> R.string.settings_target_language_conflict_message
         }
-        CatalystAlertDialog(
-            onDismissRequest = { pendingLanguageSwapOrigin = null },
-            title = {
-                Text(stringResource(R.string.settings_language_conflict_title))
-            },
-            text = { Text(stringResource(messageRes)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingLanguageSwapOrigin = null
-                        if (swapAvailable) swapSelectedLanguages()
-                    }
-                ) {
-                    Text(
-                        stringResource(
-                            if (swapAvailable) {
-                                R.string.settings_language_swap_confirm
-                            } else {
-                                R.string.settings_language_conflict_acknowledge
-                            }
-                        )
-                    )
-                }
-            },
-            dismissButton = if (swapAvailable) {
-                {
-                    TextButton(onClick = { pendingLanguageSwapOrigin = null }) {
-                        Text(stringResource(R.string.settings_language_swap_cancel))
-                    }
-                }
-            } else {
-                null
-            },
+        SettingsDecisionDialog(
+            title = stringResource(R.string.settings_language_conflict_title),
+            message = stringResource(explanation),
+            acceptLabel = if (swapAvailable) R.string.settings_language_swap_confirm else R.string.settings_language_conflict_acknowledge,
+            cancelLabel = R.string.settings_language_swap_cancel.takeIf { swapAvailable },
+            onClose = { pendingLanguageSwapOrigin = null },
+            onAccept = { if (swapAvailable) swapSelectedLanguages() },
         )
     }
 
@@ -2272,54 +2187,28 @@ fun SettingsScreen(
     }
 
     pendingOverlayFontDelete?.let { font ->
-        CatalystAlertDialog(
-            onDismissRequest = { pendingOverlayFontDelete = null },
-            title = { Text(stringResource(R.string.settings_overlay_font_delete_confirm_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.settings_overlay_font_delete_confirm_message,
-                        font.displayName
-                    )
-                )
-            },
-            confirmButton = {
-                DestructiveTextButton(
-                    label = stringResource(R.string.settings_model_delete_confirm_yes),
-                    onClick = {
-                        pendingOverlayFontDelete = null
-                        scope.launch {
-                            val deleted = withContext(Dispatchers.IO) {
-                                viewModel.deleteOverlayFont(font.fileName)
-                            }
-                            if (deleted) {
-                                overlayFontEntries = OverlayFontPolicy.removeImportedFont(
-                                    overlayFontEntries,
-                                    font.fileName
-                                )
-                                if (overlayFontFileName == font.fileName) {
-                                    overlayFontFileName = ""
-                                    overlayFontDisplayName = ""
-                                    overlayFontTypeface = null
-                                }
-                                overlayFontMessage = context.getString(
-                                    R.string.settings_overlay_font_delete_success_format,
-                                    font.displayName
-                                )
-                                overlayFontMessageIsError = false
-                            } else {
-                                overlayFontMessage = context.getString(R.string.settings_overlay_font_error_invalid)
-                                overlayFontMessageIsError = true
-                            }
+        SettingsDecisionDialog(
+            title = stringResource(R.string.settings_overlay_font_delete_confirm_title),
+            message = stringResource(R.string.settings_overlay_font_delete_confirm_message, font.displayName),
+            acceptLabel = R.string.settings_model_delete_confirm_yes,
+            cancelLabel = R.string.settings_model_delete_confirm_no,
+            destructive = true,
+            onClose = { pendingOverlayFontDelete = null },
+            onAccept = {
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) { viewModel.deleteOverlayFont(font.fileName) }
+                    overlayFontMessageIsError = !deleted
+                    overlayFontMessage = if (deleted) {
+                        overlayFontEntries = OverlayFontPolicy.removeImportedFont(overlayFontEntries, font.fileName)
+                        if (overlayFontFileName == font.fileName) {
+                            overlayFontFileName = ""
+                            overlayFontDisplayName = ""
+                            overlayFontTypeface = null
                         }
-                    },
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingOverlayFontDelete = null }) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
+                        context.getString(R.string.settings_overlay_font_delete_success_format, font.displayName)
+                    } else context.getString(R.string.settings_overlay_font_error_invalid)
                 }
-            }
+            },
         )
     }
 
@@ -2376,375 +2265,66 @@ fun SettingsScreen(
     }
 
     if (showSakuraFallbackDialog) {
-        val sourceName = dev.clickn.translate.data.Languages.nameOf(context, sourceLang)
-        val targetName = dev.clickn.translate.data.Languages.nameOf(context, targetLang)
-        val sakuraLanguageIssue = sakuraLanguageIssue(sourceLang, targetLang)
-        val sakuraIssueMessage = when {
-            sakuraLanguageIssue.sourceUnsupported && sakuraLanguageIssue.targetUnsupported -> stringResource(
-                R.string.sakura_fallback_dialog_issue_pair,
-                sourceName,
-                targetName
-            )
-            sakuraLanguageIssue.sourceUnsupported -> stringResource(
-                R.string.sakura_fallback_dialog_issue_source,
-                sourceName
-            )
-            sakuraLanguageIssue.targetUnsupported -> stringResource(
-                R.string.sakura_fallback_dialog_issue_target,
-                targetName
-            )
-            else -> stringResource(
-                R.string.sakura_fallback_dialog_issue_pair,
-                sourceName,
-                targetName
-            )
-        }
-        val supportedLanguageActionLabel = when {
-            sakuraLanguageIssue.sourceUnsupported && sakuraLanguageIssue.targetUnsupported ->
-                R.string.sakura_fallback_dialog_set_supported_pair
-            sakuraLanguageIssue.targetUnsupported -> R.string.sakura_fallback_dialog_set_target_zh_cn
-            else -> R.string.sakura_fallback_dialog_set_japanese
-        }
-        val missingFallbackFields = missingOpenAiFallbackFields(baseUrl, apiKey, model)
-        val fallbackBaseUrlLabel = stringResource(R.string.settings_base_url)
-        val fallbackApiKeyLabel = stringResource(R.string.settings_api_key)
-        val fallbackModelLabel = stringResource(R.string.settings_model)
-        val missingFallbackLabels = missingFallbackFields.joinToString(", ") { field ->
-            when (field) {
-                OpenAiFallbackField.BASE_URL -> fallbackBaseUrlLabel
-                OpenAiFallbackField.API_KEY -> fallbackApiKeyLabel
-                OpenAiFallbackField.MODEL -> fallbackModelLabel
-            }
-        }
-        CatalystAlertDialog(
-            onDismissRequest = {
-                showSakuraFallbackDialog = false
-                if (missingFallbackFields.isNotEmpty()) {
-                    translatorEngine = TranslatorEngine.OPENAI
-                }
+        val issue = sakuraLanguageIssue(sourceLang, targetLang)
+        val missing = missingOpenAiFallbackFields(baseUrl, apiKey, model)
+        val close = { showSakuraFallbackDialog = false }
+        SakuraLanguageDialog(issue, Languages.nameOf(context, sourceLang), Languages.nameOf(context, targetLang), missing,
+            onDismiss = {
+                close()
+                if (missing.isNotEmpty()) translatorEngine = TranslatorEngine.OPENAI
             },
-            title = { Text(stringResource(R.string.sakura_fallback_dialog_title)) },
-            text = {
-                Text(
-                    if (missingFallbackFields.isEmpty()) {
-                        stringResource(R.string.sakura_fallback_dialog_message_configured, sakuraIssueMessage)
-                    } else {
-                        stringResource(
-                            R.string.sakura_fallback_dialog_message_missing,
-                            sakuraIssueMessage,
-                            missingFallbackLabels
-                        )
-                    }
-                )
+            useFallback = {
+                close()
+                translatorEngine = if (missing.isEmpty()) TranslatorEngine.LOCAL_SAKURA else TranslatorEngine.OPENAI
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showSakuraFallbackDialog = false
-                    if (missingFallbackFields.isEmpty()) {
-                        translatorEngine = TranslatorEngine.LOCAL_SAKURA
-                    } else {
-                        translatorEngine = TranslatorEngine.OPENAI
-                    }
-                }) {
-                    Text(
-                        stringResource(
-                            if (missingFallbackFields.isEmpty()) {
-                                R.string.sakura_fallback_dialog_use_fallback
-                            } else {
-                                R.string.sakura_fallback_dialog_configure_fallback
-                            }
-                        )
-                    )
-                }
+            useSupportedPair = {
+                close()
+                if (issue.sourceUnsupported) sourceLang = "ja"
+                if (issue.targetUnsupported) targetLang = SAKURA_TARGET_LANG_ZH_CN
+                translatorEngine = TranslatorEngine.LOCAL_SAKURA
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    showSakuraFallbackDialog = false
-                    if (sakuraLanguageIssue.sourceUnsupported) {
-                        sourceLang = "ja"
-                    }
-                    if (sakuraLanguageIssue.targetUnsupported) {
-                        targetLang = SAKURA_TARGET_LANG_ZH_CN
-                    }
-                    translatorEngine = TranslatorEngine.LOCAL_SAKURA
-                }) {
-                    Text(stringResource(supportedLanguageActionLabel))
-                }
-            }
         )
     }
 
-    var ocrLangIssue by remember { mutableStateOf<OcrLangIssue?>(null) }
-    var langCheckPrimed by remember { mutableStateOf(false) }
-    var lastCheckedLang by remember { mutableStateOf<String?>(null) }
-    // dismissedFor 只在"本次会话内同一语言已被用户点过保持不变"时生效；用户切到别的语言再切回
-    // 来就重新检查。
-    var langDismissedFor by remember { mutableStateOf<String?>(null) }
-    // 跟踪上次 OCR 端的完整状态。下次 LaunchedEffect 跑时和当前比对，判断这次"主要"是
-    // 改了源语言还是改了 OCR 端，进而决定推荐方向：
-    //  - 源语言变 → 推荐改 OCR（旧行为）
-    //  - OCR 端变 → 推荐改源语言（修复"撤销用户操作"的 bug）
-    var prevOcrEngine by remember { mutableStateOf(ocrEngine) }
-    var prevPaddleModelVersion by remember { mutableStateOf(paddleModelVersion) }
-    var prevBaiduEndpoint by remember { mutableStateOf(baiduEndpoint) }
-    var prevBaiduLanguage by remember { mutableStateOf(baiduLanguage) }
-    var prevTencentEndpoint by remember { mutableStateOf(tencentEndpoint) }
-    var prevTencentLanguage by remember { mutableStateOf(tencentLanguage) }
-    LaunchedEffect(
-        sourceLang, ocrEngine, paddleModelVersion, autoOcr,
-        baiduEndpoint, baiduLanguage,
-        tencentEndpoint, tencentLanguage
-    ) {
-        timber.log.Timber.tag("OcrLangLink").i(
-            "[trigger] sourceLang=%s ocrEngine=%s baiduEp=%s baiduLang=%s tencentEp=%s tencentLang=%s | primed=%s lastChecked=%s dismissedFor=%s",
-            sourceLang, ocrEngine, baiduEndpoint, baiduLanguage,
-            tencentEndpoint, tencentLanguage,
-            langCheckPrimed, lastCheckedLang, langDismissedFor
-        )
-        // 首次跑（load 完成那一瞬间）跳过；只在用户真正改 state 时触发
-        if (!langCheckPrimed) {
-            langCheckPrimed = true
-            lastCheckedLang = sourceLang
-            prevOcrEngine = ocrEngine
-            prevPaddleModelVersion = paddleModelVersion
-            prevBaiduEndpoint = baiduEndpoint
-            prevBaiduLanguage = baiduLanguage
-            prevTencentEndpoint = tencentEndpoint
-            prevTencentLanguage = tencentLanguage
-            timber.log.Timber.tag("OcrLangLink").i(
-                "[skip-prime] first run, set primed=true lastChecked=%s -> no dialog", sourceLang
-            )
-            return@LaunchedEffect
-        }
-        val sourceChanged = sourceLang != lastCheckedLang
-        val ocrSideChanged = ocrEngine != prevOcrEngine ||
-            paddleModelVersion != prevPaddleModelVersion ||
-            baiduEndpoint != prevBaiduEndpoint || baiduLanguage != prevBaiduLanguage ||
-            tencentEndpoint != prevTencentEndpoint || tencentLanguage != prevTencentLanguage
-        timber.log.Timber.tag("OcrLangLink").i(
-            "[direction] sourceChanged=%s ocrSideChanged=%s", sourceChanged, ocrSideChanged
-        )
-        // 源语言换成了别的值：清掉上次 dismissed，相当于"用户对新语言态度待定，需要重新提示"
-        if (sourceChanged) {
-            timber.log.Timber.tag("OcrLangLink").i(
-                "[lang-changed] %s -> %s, clearing dismissedFor(was=%s)",
-                lastCheckedLang, sourceLang, langDismissedFor
-            )
-            langDismissedFor = null
-            lastCheckedLang = sourceLang
-        }
-        // 同步 prev（在所有 early return 之前，避免下次再误判同一次变化）
-        prevOcrEngine = ocrEngine
-        prevPaddleModelVersion = paddleModelVersion
-        prevBaiduEndpoint = baiduEndpoint
-        prevBaiduLanguage = baiduLanguage
-        prevTencentEndpoint = tencentEndpoint
-        prevTencentLanguage = tencentLanguage
-
-        if (sourceLang.isBlank()) {
-            ocrLangIssue = null
-            timber.log.Timber.tag("OcrLangLink").i("[skip-blank] sourceLang is blank -> no dialog")
-            return@LaunchedEffect
-        }
-        if (sourceLang == langDismissedFor) {
-            timber.log.Timber.tag("OcrLangLink").i(
-                "[skip-dismissed] sourceLang=%s already in dismissedFor -> no dialog", sourceLang
-            )
-            return@LaunchedEffect
-        }
-        val supported = if (ocrEngine == OcrEngineKind.ML_KIT_AUTO) {
-            dev.clickn.translate.ocr.OcrLanguageCapability.supports(buildSnapshot(), sourceLang)
-        } else dev.clickn.translate.ocr.OcrLanguageCapability.supports(
-            engine = ocrEngine,
-            sourceCode = sourceLang,
-            baiduEndpoint = baiduEndpoint,
-            tencentEndpoint = tencentEndpoint,
-            baiduLanguage = baiduLanguage,
-            tencentLanguage = tencentLanguage,
-            paddleModelVersion = paddleModelVersion,
-        )
-        timber.log.Timber.tag("OcrLangLink").i(
-            "[supports] engine=%s lang=%s -> %s", ocrEngine, sourceLang, supported
-        )
-        if (supported) {
-            // supports=true 仍可能不是"最优"：云端 AUTO_DETECT / CHN_ENG / MIX 等通用模式
-            // 对小语种识别准确率明显低于精确指定 language。如果用户刚改了 sourceLang 或
-            // OCR 端，且枚举里有精确匹配项，弹"升级"建议——只是切云端内部 language，不换引擎。
-            val better = dev.clickn.translate.ocr.OcrLanguageCapability.betterOcrLanguageFor(
-                sourceCode = sourceLang,
-                engine = ocrEngine,
-                baiduEndpoint = baiduEndpoint,
-                baiduLanguage = baiduLanguage,
-                tencentEndpoint = tencentEndpoint,
-                tencentLanguage = tencentLanguage
-            )
-            if (better != null && (sourceChanged || ocrSideChanged)) {
-                timber.log.Timber.tag("OcrLangLink").i(
-                    "[upgrade] supports=true but better config available: %s", better
-                )
-                ocrLangIssue = OcrLangIssue.FixOcr(sourceLang, better)
-                timber.log.Timber.tag("OcrLangLink").i(
-                    "[dialog] SHOW for sourceLang=%s (upgrade)", sourceLang
-                )
-            } else {
-                ocrLangIssue = null
-                timber.log.Timber.tag("OcrLangLink").i("[skip-supported] -> no dialog")
-            }
-            return@LaunchedEffect
-        }
-        // 方向选择：用户刚动 OCR 端（且源语言没动）→ 优先反向推荐改源语言；反向无解
-        // （OCR 端是通用模式如 CHN_ENG / MIX，没有单一对应 BCP-47）→ fallback 到 forward，
-        // 避免静默——总比让用户摸不清当前配置识别不了源语言强。
-        if (ocrSideChanged && !sourceChanged) {
-            val targetSource = dev.clickn.translate.ocr.OcrLanguageCapability.inferSourceFor(
-                engine = ocrEngine,
-                baiduLanguage = baiduLanguage,
-                tencentLanguage = tencentLanguage
-            )
-            timber.log.Timber.tag("OcrLangLink").i(
-                "[reverse-recommend] inferredSource=%s currentSource=%s", targetSource, sourceLang
-            )
-            if (targetSource != null && targetSource != sourceLang) {
-                ocrLangIssue = OcrLangIssue.FixSource(sourceLang, targetSource)
-                timber.log.Timber.tag("OcrLangLink").i(
-                    "[dialog] SHOW for sourceLang=%s (reverse)", sourceLang
-                )
-                return@LaunchedEffect
-            }
-            // 反向失败 → fallthrough 到 forward 推荐（在下面统一处理）
-            timber.log.Timber.tag("OcrLangLink").i(
-                "[reverse-fallback] no inferred source, fallback to forward recommendation"
-            )
-        }
-        val rec = dev.clickn.translate.ocr.OcrLanguageCapability.recommendFor(
-            sourceCode = sourceLang,
-            currentEngine = ocrEngine,
-            currentBaiduEndpoint = baiduEndpoint,
-            currentTencentEndpoint = tencentEndpoint,
-            hasBaiduKey = baiduKey.isNotBlank() && baiduSecret.isNotBlank(),
-            hasTencentKey = tencentId.isNotBlank() && tencentKey.isNotBlank()
-        )
-        timber.log.Timber.tag("OcrLangLink").i("[recommend] rec=%s", rec)
-        ocrLangIssue = rec?.let { OcrLangIssue.FixOcr(sourceLang, it) }
-        timber.log.Timber.tag("OcrLangLink").i(
-            "[dialog] %s for sourceLang=%s (forward)",
-            if (ocrLangIssue != null) "SHOW" else "skip(no-rec)", sourceLang
-        )
+    val languageReview = remember { EditorOcrLanguageReview() }
+    var languagePrompt by remember { mutableStateOf<OcrLangIssue?>(null) }
+    LaunchedEffect(sourceLang, ocrEngine, paddleModelVersion, autoOcr, baiduEndpoint, baiduLanguage,
+        tencentEndpoint, tencentLanguage) {
+        languagePrompt = languageReview.update(buildSnapshot())
     }
-    ocrLangIssue?.let { issue ->
-        val sourceName = dev.clickn.translate.data.Languages.nameOf(context, issue.sourceCode)
-        CatalystAlertDialog(
-            onDismissRequest = {
-                timber.log.Timber.tag("OcrLangLink").i(
-                    "[dialog-dismiss-outside] mark dismissedFor=%s", issue.sourceCode
-                )
-                langDismissedFor = issue.sourceCode
-                ocrLangIssue = null
+    languagePrompt?.let { issue ->
+        val recommendation = (issue as? OcrLangIssue.FixOcr)?.recommendation
+        val needsAccount = recommendation?.keysMissing == true
+        SettingsDecisionDialog(
+            title = stringResource(R.string.ocr_lang_issue_title),
+            message = issue.description(context, ocrEngine, baiduLanguage, tencentLanguage),
+            acceptLabel = if (needsAccount) R.string.ocr_lang_issue_btn_setup else R.string.ocr_lang_issue_btn_apply,
+            cancelLabel = R.string.ocr_lang_issue_btn_keep,
+            onClose = { languagePrompt = null },
+            onReject = {
+                languageReview.keep(issue.sourceCode)
+                languagePrompt = null
             },
-            title = { Text(stringResource(R.string.ocr_lang_issue_title)) },
-            text = {
+            onAccept = {
                 when (issue) {
+                    is OcrLangIssue.FixSource -> sourceLang = issue.recommendedSourceCode
                     is OcrLangIssue.FixOcr -> {
-                        // 三段式文案：keysMissing > tune（同引擎，仅改内部语种参数）> 默认（换引擎）
-                        val rec = issue.recommendation
-                        val recEngineLabel = stringResource(ocrEngineLabelRes(rec.engine))
-                        val tuneNewLabel: String = when {
-                            rec.engine == OcrEngineKind.BAIDU && rec.baiduLanguage != null ->
-                                stringResource(rec.baiduLanguage.displayNameRes)
-                            rec.engine == OcrEngineKind.TENCENT && rec.tencentLanguage != null ->
-                                stringResource(rec.tencentLanguage.displayNameRes)
-                            else -> ""
-                        }
-                        val tuneOldLabel: String = when (rec.engine) {
-                            OcrEngineKind.BAIDU -> stringResource(baiduLanguage.displayNameRes)
-                            OcrEngineKind.TENCENT -> stringResource(tencentLanguage.displayNameRes)
-                            else -> ""
-                        }
-                        val isTuneMode = !rec.keysMissing && rec.engine == ocrEngine && tuneNewLabel.isNotEmpty()
-                        Text(
-                            when {
-                                rec.keysMissing -> stringResource(
-                                    R.string.ocr_lang_issue_msg_keys_missing, sourceName, recEngineLabel
-                                )
-                                isTuneMode -> stringResource(
-                                    R.string.ocr_lang_issue_msg_tune,
-                                    sourceName, recEngineLabel, tuneOldLabel, tuneNewLabel
-                                )
-                                else -> stringResource(
-                                    R.string.ocr_lang_issue_msg, sourceName, recEngineLabel
-                                )
+                        val fix = issue.recommendation
+                        ocrEngine = fix.engine
+                        fix.baiduEndpoint?.let { baiduEndpoint = it }
+                        fix.tencentEndpoint?.let { tencentEndpoint = it }
+                        if (fix.keysMissing) {
+                            scope.launch {
+                                selectedCategory = SectionKeys.OCR
+                                listState.scrollToItem(0)
                             }
-                        )
-                    }
-                    is OcrLangIssue.FixSource -> {
-                        // 反向：用户改了 OCR 端，推荐改源语言去匹配
-                        val engineLabel = stringResource(ocrEngineLabelRes(ocrEngine))
-                        val ocrLangLabel: String = when (ocrEngine) {
-                            OcrEngineKind.BAIDU -> stringResource(baiduLanguage.displayNameRes)
-                            OcrEngineKind.TENCENT -> stringResource(tencentLanguage.displayNameRes)
-                            // ML_KIT 单语种引擎：用引擎自身的 chip label 代替"识别语种"概念
-                            else -> engineLabel
+                        } else {
+                            fix.baiduLanguage?.let { baiduLanguage = it }
+                            fix.tencentLanguage?.let { tencentLanguage = it }
                         }
-                        val recSourceName = dev.clickn.translate.data.Languages.nameOf(
-                            context, issue.recommendedSourceCode
-                        )
-                        Text(stringResource(
-                            R.string.ocr_lang_issue_msg_source_tune,
-                            engineLabel, ocrLangLabel, sourceName, recSourceName
-                        ))
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    when (issue) {
-                        is OcrLangIssue.FixOcr -> {
-                            val rec = issue.recommendation
-                            timber.log.Timber.tag("OcrLangLink").i(
-                                "[dialog-apply-ocr] keysMissing=%s rec=%s", rec.keysMissing, rec
-                            )
-                            if (rec.keysMissing) {
-                                ocrEngine = rec.engine
-                                rec.baiduEndpoint?.let { baiduEndpoint = it }
-                                rec.tencentEndpoint?.let { tencentEndpoint = it }
-                                scope.launch {
-                                    selectedCategory = SectionKeys.OCR
-                                    listState.scrollToItem(0)
-                                }
-                            } else {
-                                ocrEngine = rec.engine
-                                rec.baiduEndpoint?.let { baiduEndpoint = it }
-                                rec.baiduLanguage?.let { baiduLanguage = it }
-                                rec.tencentEndpoint?.let { tencentEndpoint = it }
-                                rec.tencentLanguage?.let { tencentLanguage = it }
-                            }
-                        }
-                        is OcrLangIssue.FixSource -> {
-                            timber.log.Timber.tag("OcrLangLink").i(
-                                "[dialog-apply-source] %s -> %s",
-                                sourceLang, issue.recommendedSourceCode
-                            )
-                            sourceLang = issue.recommendedSourceCode
-                        }
-                    }
-                    ocrLangIssue = null
-                }) {
-                    val keysMissing = (issue as? OcrLangIssue.FixOcr)?.recommendation?.keysMissing == true
-                    Text(stringResource(
-                        if (keysMissing) R.string.ocr_lang_issue_btn_setup
-                        else R.string.ocr_lang_issue_btn_apply
-                    ))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    timber.log.Timber.tag("OcrLangLink").i(
-                        "[dialog-keep] mark dismissedFor=%s", issue.sourceCode
-                    )
-                    langDismissedFor = issue.sourceCode
-                    ocrLangIssue = null
-                }) { Text(stringResource(R.string.ocr_lang_issue_btn_keep)) }
-            }
         )
     }
 
@@ -3089,10 +2669,7 @@ fun SettingsScreen(
                 unresolvedModelDownloadFailure?.let { failure ->
                     ModelDownloadFailureCard(
                         failure = failure,
-                        onRetry = {
-                            val modelLabel = failure.specs.joinToString(", ") {
-                                modelDownloadSpecDisplayName(context, it)
-                            }
+                        onRetry = { modelLabel ->
                             requestModelDownload(modelLabel) {
                                 if (textOnly) autoOcrDownloadComplete = false
                                 scope.launch {
@@ -3601,12 +3178,7 @@ fun SettingsScreen(
                         R.string.settings_search_item_deepl_pro,
                         R.string.settings_search_item_deepl_advanced,
                     ) {
-                    SecretTextField(
-                        value = deeplKey, onValueChange = { deeplKey = it },
-                        label = stringResource(R.string.settings_deepl_api_key),
-                        placeholder = stringResource(R.string.settings_deepl_key_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    ProviderFields(providers, ProviderSetting.DeepLKey)
                     SwitchRow(
                         stringResource(R.string.settings_deepl_use_pro),
                         deeplPro,
@@ -3658,25 +3230,13 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        OutlinedTextField(
-                            value = deeplBaseUrl,
-                            onValueChange = { deeplBaseUrl = it },
-                            label = { Text(stringResource(R.string.settings_deepl_base_url)) },
-                            placeholder = { Text(stringResource(R.string.settings_deepl_base_url_placeholder)) },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true
-                        )
+                        ProviderFields(providers, ProviderSetting.DeepLUrl)
                         Text(
                             stringResource(R.string.settings_deepl_base_url_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        SecretTextField(
-                            value = deeplCustomToken,
-                            onValueChange = { deeplCustomToken = it },
-                            label = stringResource(R.string.settings_deepl_custom_token),
-                            placeholder = stringResource(R.string.settings_deepl_custom_token_placeholder),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        ProviderFields(providers, ProviderSetting.DeepLToken)
                         Text(
                             stringResource(R.string.settings_deepl_custom_token_hint),
                             style = MaterialTheme.typography.bodySmall,
@@ -3727,21 +3287,9 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        SecretTextField(
-                            value = niuTransApiKey,
-                            onValueChange = { niuTransApiKey = it },
-                            label = stringResource(R.string.settings_niutrans_api_key),
-                            placeholder = stringResource(R.string.settings_niutrans_api_key),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        ProviderFields(providers, ProviderSetting.NiuKey)
                         if (niuTransMode == dev.clickn.translate.data.NiuTransMode.FLASH) {
-                            SecretTextField(
-                                value = niuTransAppId,
-                                onValueChange = { niuTransAppId = it },
-                                label = stringResource(R.string.settings_niutrans_app_id),
-                                placeholder = stringResource(R.string.settings_niutrans_app_id),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            ProviderFields(providers, ProviderSetting.NiuApp)
                         }
                         Text(
                             stringResource(R.string.settings_niutrans_tip),
@@ -3763,37 +3311,13 @@ fun SettingsScreen(
                             )
                         }
                         if (niuTransAdvancedExpanded) {
-                            OutlinedTextField(
-                                value = niuTransTermLibraryId,
-                                onValueChange = { niuTransTermLibraryId = it },
-                                label = { Text(stringResource(R.string.settings_niutrans_term_library_id)) },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            OutlinedTextField(
-                                value = niuTransMemoryLibraryId,
-                                onValueChange = { niuTransMemoryLibraryId = it },
-                                label = { Text(stringResource(R.string.settings_niutrans_memory_library_id)) },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
+                            ProviderFields(providers, ProviderSetting.NiuTerms, ProviderSetting.NiuMemory)
                         }
                     }
                 } else if (translatorEngine == TranslatorEngine.YOUDAO_PICTRANS) {
                     SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_youdao_pictrans) {
                     // YOUDAO_PICTRANS：端到端引擎，OCR + 翻译一起出，会绕过 ocrEngine 设置
-                    SecretTextField(
-                        value = youdaoAppKey, onValueChange = { youdaoAppKey = it },
-                        label = stringResource(R.string.settings_youdao_app_key),
-                        placeholder = stringResource(R.string.settings_youdao_app_key_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    SecretTextField(
-                        value = youdaoAppSecret, onValueChange = { youdaoAppSecret = it },
-                        label = stringResource(R.string.settings_youdao_app_secret),
-                        placeholder = stringResource(R.string.settings_youdao_app_secret_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    ProviderFields(providers, ProviderSetting.YoudaoKey, ProviderSetting.YoudaoSecret)
                     Text(
                         stringResource(R.string.settings_youdao_pictrans_tip),
                         style = MaterialTheme.typography.bodySmall,
@@ -3803,25 +3327,7 @@ fun SettingsScreen(
                 } else if (translatorEngine == TranslatorEngine.VOLC) {
                     SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_volc) {
                     // 火山引擎机器翻译：AK + SK + region；SignV4 鉴权
-                    SecretTextField(
-                        value = volcAk, onValueChange = { volcAk = it },
-                        label = stringResource(R.string.settings_volc_access_key_id),
-                        placeholder = stringResource(R.string.settings_volc_ak_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    SecretTextField(
-                        value = volcSk, onValueChange = { volcSk = it },
-                        label = stringResource(R.string.settings_volc_secret_access_key),
-                        placeholder = stringResource(R.string.settings_volc_sk_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = volcRegion, onValueChange = { volcRegion = it },
-                        label = { Text(stringResource(R.string.settings_volc_region)) },
-                        placeholder = { Text("cn-north-1") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    ProviderFields(providers, ProviderSetting.VolcKey, ProviderSetting.VolcSecret, ProviderSetting.VolcRegion)
                     Text(
                         stringResource(R.string.settings_volc_tip),
                         style = MaterialTheme.typography.bodySmall,
@@ -3831,19 +3337,7 @@ fun SettingsScreen(
                 } else if (translatorEngine == TranslatorEngine.BAIDU_FANYI) {
                     SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_baidu_fanyi) {
                     // 百度翻译开放平台（fanyi-api.baidu.com）—— 与百度智能云 OCR 不是一回事
-                    OutlinedTextField(
-                        value = baiduFanyiAppId, onValueChange = { baiduFanyiAppId = it },
-                        label = { Text(stringResource(R.string.settings_baidu_fanyi_app_id)) },
-                        placeholder = { Text(stringResource(R.string.settings_baidu_fanyi_app_id_placeholder)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    SecretTextField(
-                        value = baiduFanyiSecret, onValueChange = { baiduFanyiSecret = it },
-                        label = stringResource(R.string.settings_baidu_fanyi_secret_key),
-                        placeholder = stringResource(R.string.settings_baidu_fanyi_secret_key_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    ProviderFields(providers, ProviderSetting.BaiduTranslatorId, ProviderSetting.BaiduTranslatorSecret)
                     Text(
                         stringResource(R.string.settings_baidu_fanyi_tip),
                         style = MaterialTheme.typography.bodySmall,
@@ -3854,22 +3348,7 @@ fun SettingsScreen(
                     SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_tencent_translator) {
                     // 腾讯云翻译：与 OCR 共用同一套 SecretId/Key/Region（state 双向绑定，
                     // 在这里改和在 OCR 区改完全等价）。region 默认 ap-guangzhou，TMT 各地域通用。
-                    OutlinedTextField(
-                        value = tencentId, onValueChange = { tencentId = it },
-                        label = { Text(stringResource(R.string.settings_tencent_id_label)) },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
-                    )
-                    SecretTextField(
-                        value = tencentKey, onValueChange = { tencentKey = it },
-                        label = stringResource(R.string.settings_tencent_key_label),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tencentRegion, onValueChange = { tencentRegion = it },
-                        label = { Text(stringResource(R.string.settings_tencent_region)) },
-                        placeholder = { Text("ap-guangzhou") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
-                    )
+                    ProviderFields(providers, ProviderSetting.TencentId, ProviderSetting.TencentKey, ProviderSetting.TencentRegion)
                     Text(
                         stringResource(R.string.settings_tencent_trans_tip),
                         style = MaterialTheme.typography.bodySmall,
@@ -4360,16 +3839,7 @@ fun SettingsScreen(
                     }
                 }
                 if (ocrEngine == OcrEngineKind.BAIDU) {
-                    SecretTextField(
-                        value = baiduKey, onValueChange = { baiduKey = it },
-                        label = stringResource(R.string.settings_baidu_api_key),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    SecretTextField(
-                        value = baiduSecret, onValueChange = { baiduSecret = it },
-                        label = stringResource(R.string.settings_baidu_secret_key),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    ProviderFields(providers, ProviderSetting.BaiduOcrKey, ProviderSetting.BaiduOcrSecret)
                     Text(
                         stringResource(R.string.settings_baidu_endpoint_label),
                         style = MaterialTheme.typography.labelLarge
@@ -4422,15 +3892,7 @@ fun SettingsScreen(
                 }
 
                 if (ocrEngine == OcrEngineKind.UMI_OCR) {
-                    OutlinedTextField(
-                        value = umiOcrBaseUrl,
-                        onValueChange = { umiOcrBaseUrl = it },
-                        label = { Text(stringResource(R.string.settings_umi_ocr_url_label)) },
-                        placeholder = { Text(stringResource(R.string.settings_umi_ocr_url_placeholder)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
-                    )
+                    ProviderFields(providers, ProviderSetting.UmiUrl)
                     Text(
                         stringResource(R.string.settings_umi_ocr_url_hint),
                         style = MaterialTheme.typography.bodySmall,
@@ -4439,15 +3901,7 @@ fun SettingsScreen(
                 }
 
                 if (ocrEngine == OcrEngineKind.LUNA_OCR) {
-                    OutlinedTextField(
-                        value = lunaOcrBaseUrl,
-                        onValueChange = { lunaOcrBaseUrl = it },
-                        label = { Text(stringResource(R.string.settings_luna_ocr_url_label)) },
-                        placeholder = { Text(stringResource(R.string.settings_luna_ocr_url_placeholder)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
-                    )
+                    ProviderFields(providers, ProviderSetting.LunaUrl)
                     Text(
                         stringResource(R.string.settings_luna_ocr_url_hint),
                         style = MaterialTheme.typography.bodySmall,
@@ -4456,22 +3910,7 @@ fun SettingsScreen(
                 }
 
                 if (ocrEngine == OcrEngineKind.TENCENT) {
-                    OutlinedTextField(
-                        value = tencentId, onValueChange = { tencentId = it },
-                        label = { Text(stringResource(R.string.settings_tencent_id_label)) },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
-                    )
-                    SecretTextField(
-                        value = tencentKey, onValueChange = { tencentKey = it },
-                        label = stringResource(R.string.settings_tencent_key_label),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tencentRegion, onValueChange = { tencentRegion = it },
-                        label = { Text(stringResource(R.string.settings_tencent_region)) },
-                        placeholder = { Text("ap-guangzhou") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
-                    )
+                    ProviderFields(providers, ProviderSetting.TencentId, ProviderSetting.TencentKey, ProviderSetting.TencentRegion)
                     Text(
                         stringResource(R.string.settings_tencent_endpoint_label),
                         style = MaterialTheme.typography.labelLarge
@@ -4512,18 +3951,7 @@ fun SettingsScreen(
                 }
 
                 if (ocrEngine == OcrEngineKind.YOUDAO) {
-                    SecretTextField(
-                        value = youdaoAppKey, onValueChange = { youdaoAppKey = it },
-                        label = stringResource(R.string.settings_youdao_app_key),
-                        placeholder = stringResource(R.string.settings_youdao_app_key_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    SecretTextField(
-                        value = youdaoAppSecret, onValueChange = { youdaoAppSecret = it },
-                        label = stringResource(R.string.settings_youdao_app_secret),
-                        placeholder = stringResource(R.string.settings_youdao_app_secret_placeholder),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    ProviderFields(providers, ProviderSetting.YoudaoKey, ProviderSetting.YoudaoSecret)
                     Text(
                         stringResource(R.string.settings_youdao_tip),
                         style = MaterialTheme.typography.bodySmall,
@@ -4542,12 +3970,7 @@ fun SettingsScreen(
                         url = PADDLE_AI_STUDIO_PAGE_URL,
                         actionLabel = openPageLabel,
                     )
-                    SecretTextField(
-                        value = paddleAiStudioToken,
-                        onValueChange = { paddleAiStudioToken = it },
-                        label = stringResource(R.string.settings_paddle_ai_studio_token),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    ProviderFields(providers, ProviderSetting.PaddleToken)
                 }
 
                 if (ocrEngine == OcrEngineKind.TESSERACT_ARABIC || ocrEngine == OcrEngineKind.ML_KIT_AUTO) {
@@ -5893,168 +5316,15 @@ fun SettingsScreen(
             }
 
             if (selectedCategory == SectionKeys.NETWORK) item(key = SectionKeys.NETWORK) {
-            SettingsSearchTarget(searchTargetRegistry, *SEARCH_TARGET_NETWORK) {
-            SectionCard(title = stringResource(R.string.settings_section_network)) {
-                SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_api_timeout) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    stringResource(R.string.settings_api_timeout_format, apiTimeoutSec.toInt()),
-                    style = MaterialTheme.typography.labelLarge
+                SettingsNetworkSection(
+                    searchTargetRegistry, apiTimeoutSec, { apiTimeoutSec = it },
+                    cleartextHostsText, cleartextHostsValidation.firstIssue, { cleartextHostsText = it },
+                    llmMirrorChoice, llmMirror, { choice, url ->
+                        llmMirrorChoice = choice
+                        scope.launch { viewModel.saveLlmMirror(choice, url) }
+                    }, { llmMirror = it },
+                    modelNetworkTestRunning, modelNetworkTestResults, ::startModelNetworkTest,
                 )
-                Slider(
-                    value = apiTimeoutSec,
-                    onValueChange = { apiTimeoutSec = it },
-                    valueRange = 5f..120f,
-                    steps = 22
-                )
-                Text(
-                    stringResource(R.string.settings_api_timeout_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                }
-                }
-
-                SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_cleartext_hosts) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val cleartextHostError = cleartextHostsValidation.firstIssue?.let { issue ->
-                    val messageRes = when (issue.kind) {
-                        CleartextHostIssueKind.SCHEME -> R.string.settings_cleartext_hosts_error_scheme
-                        CleartextHostIssueKind.PATH_OR_PARAMETERS ->
-                            R.string.settings_cleartext_hosts_error_path
-                        CleartextHostIssueKind.PORT -> R.string.settings_cleartext_hosts_error_port
-                        CleartextHostIssueKind.INVALID_HOST ->
-                            R.string.settings_cleartext_hosts_error_invalid
-                    }
-                    stringResource(messageRes, issue.lineNumber)
-                }
-                Text(
-                    stringResource(R.string.settings_cleartext_hosts_label),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                OutlinedTextField(
-                    value = cleartextHostsText,
-                    onValueChange = { cleartextHostsText = it },
-                    placeholder = { Text(stringResource(R.string.settings_cleartext_hosts_placeholder)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = false,
-                    minLines = 2,
-                    isError = cleartextHostError != null,
-                    supportingText = cleartextHostError?.let { message ->
-                        { Text(message) }
-                    }
-                )
-                Text(
-                    stringResource(R.string.settings_cleartext_hosts_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-                }
-                }
-
-                // —— 端侧 LLM 下载源 ——
-                // 放在网络 section（而非端侧 LLM section）：
-                //   1) 选源是网络行为，跟"明文白名单 / 超时"是同一层抽象；
-                //   2) 用户切 chip 时不必每次重看 radio 列表，UI 更紧凑。
-                // Radio 切换立即落盘，避免用户切完忘点下载导致丢失；自定义 URL 字段编辑频繁，
-                // 仅在切回别的 radio 或点下载时落盘。
-                SettingsSearchTarget(searchTargetRegistry, R.string.settings_search_item_llm_mirror) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    stringResource(R.string.llm_mirror_section_label),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                val saveLlmMirrorNow: (dev.clickn.translate.data.LlmMirrorChoice) -> Unit = { c ->
-                    llmMirrorChoice = c
-                    scope.launch { viewModel.saveLlmMirror(c, llmMirror) }
-                }
-                LlmMirrorRadioRow(
-                    label = stringResource(R.string.llm_mirror_hf_official),
-                    selected = llmMirrorChoice == dev.clickn.translate.data.LlmMirrorChoice.HF_OFFICIAL,
-                    enabled = true
-                ) { saveLlmMirrorNow(dev.clickn.translate.data.LlmMirrorChoice.HF_OFFICIAL) }
-                LlmMirrorRadioRow(
-                    label = stringResource(R.string.llm_mirror_hf_mirror),
-                    selected = llmMirrorChoice == dev.clickn.translate.data.LlmMirrorChoice.HF_MIRROR,
-                    enabled = true
-                ) { saveLlmMirrorNow(dev.clickn.translate.data.LlmMirrorChoice.HF_MIRROR) }
-                LlmMirrorRadioRow(
-                    label = stringResource(R.string.llm_mirror_custom),
-                    selected = llmMirrorChoice == dev.clickn.translate.data.LlmMirrorChoice.CUSTOM,
-                    enabled = true
-                ) { saveLlmMirrorNow(dev.clickn.translate.data.LlmMirrorChoice.CUSTOM) }
-                if (llmMirrorChoice == dev.clickn.translate.data.LlmMirrorChoice.CUSTOM) {
-                    OutlinedTextField(
-                        value = llmMirror,
-                        onValueChange = { llmMirror = it },
-                        label = { Text(stringResource(R.string.llm_mirror_label)) },
-                        placeholder = { Text(stringResource(R.string.llm_mirror_placeholder)) },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
-                    )
-                }
-                }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        stringResource(R.string.settings_model_network_test_label),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Text(
-                        stringResource(R.string.settings_model_network_test_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = ::startModelNetworkTest,
-                        enabled = !modelNetworkTestRunning,
-                    ) {
-                        if (modelNetworkTestRunning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(
-                            stringResource(
-                                if (modelNetworkTestRunning) {
-                                    R.string.settings_model_network_test_running
-                                } else {
-                                    R.string.settings_model_network_test_action
-                                }
-                            )
-                        )
-                    }
-                    modelNetworkTestResults.forEach { result ->
-                        val targetName = stringResource(modelNetworkTargetLabel(result.target))
-                        Text(
-                            text = if (result.successful) {
-                                stringResource(
-                                    R.string.settings_model_network_test_success,
-                                    targetName,
-                                    result.elapsedMs,
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.settings_model_network_test_failure,
-                                    modelNetworkFailureMessage(context, result),
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (result.successful) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            },
-                        )
-                    }
-                }
-            }
-
-            // 给 FAB 留出底部空间，避免最后一项被遮挡
-            }
-
             }
 
             item(key = "bottom_spacer") {
@@ -6274,29 +5544,7 @@ private fun TtsSettings(
             stringResource(R.string.settings_tts_provider_label),
             style = MaterialTheme.typography.labelLarge,
         )
-        TtsProviderGroup.entries.forEach { group ->
-            Text(
-                stringResource(ttsProviderGroupLabelRes(group)),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                TtsProvider.entries
-                    .filter { ttsProviderGroup(it) == group }
-                    .forEach { option ->
-                        EngineChip(
-                            provider,
-                            option,
-                            stringResource(option.labelResource),
-                            onSelect = onProviderChange,
-                        )
-                    }
-            }
-        }
+        SpeechProviderGroups(provider, onProviderChange)
         Text(
             stringResource(
                 when (provider) {
@@ -6323,17 +5571,13 @@ private fun TtsSettings(
                 TtsSpeedPitchControls(speed, onSpeedChange, pitch, onPitchChange)
             }
             TtsProvider.GENERIC_HTTP -> {
-                TtsVoiceField(voice, onVoiceChange)
-                TtsEmotionField(emotion, onEmotionChange)
+                SpeechTextField(voice, onVoiceChange, R.string.settings_tts_voice,
+                    stringResource(R.string.settings_tts_voice_placeholder))
+                SpeechTextField(emotion, onEmotionChange, R.string.settings_tts_emotion,
+                    stringResource(R.string.settings_tts_emotion_placeholder))
                 TtsSpeedPitchControls(speed, onSpeedChange, pitch, onPitchChange)
-                OutlinedTextField(
-                    value = network.httpBaseUrl.value,
-                    onValueChange = network.httpBaseUrl::edit,
-                    label = { Text(stringResource(R.string.settings_tts_http_base_url)) },
-                    placeholder = { Text(stringResource(R.string.settings_tts_http_base_url_placeholder)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
+                SpeechTextField(network.httpBaseUrl.value, network.httpBaseUrl::edit, R.string.settings_tts_http_base_url,
+                    stringResource(R.string.settings_tts_http_base_url_placeholder))
                 SecretTextField(
                     value = network.httpBearerToken.value,
                     onValueChange = network.httpBearerToken::edit,
@@ -6345,11 +5589,7 @@ private fun TtsSettings(
                     stringResource(R.string.settings_tts_http_response_mode),
                     style = MaterialTheme.typography.labelLarge,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                SettingsOptionGroup {
                     EngineChip(
                         network.httpResponseMode.value,
                         TtsHttpResponseMode.BINARY_AUDIO,
@@ -6379,23 +5619,11 @@ private fun TtsSettings(
                     onValueChange = network.volcengineResource::edit,
                 )
                 NetworkVoiceAccount(network.volcengineAccount)
-                OutlinedTextField(
-                    value = network.volcengineSpeaker.value,
-                    onValueChange = network.volcengineSpeaker::edit,
-                    label = { Text(stringResource(R.string.settings_tts_voice_id)) },
-                    placeholder = { Text("zh_female_vv_uranus_bigtts") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
+                SpeechTextField(network.volcengineSpeaker.value, network.volcengineSpeaker::edit,
+                    R.string.settings_tts_voice_id, "zh_female_vv_uranus_bigtts")
                 if (network.volcengineResource.value == VolcengineTtsResource.VOICE_CLONE_2_0) {
-                    OutlinedTextField(
-                        value = network.volcengineModel.value,
-                        onValueChange = network.volcengineModel::edit,
-                        label = { Text(stringResource(R.string.settings_tts_model)) },
-                        placeholder = { Text("seed-tts-2.0-standard") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
+                    SpeechTextField(network.volcengineModel.value, network.volcengineModel::edit,
+                        R.string.settings_tts_model, "seed-tts-2.0-standard")
                     SwitchRow(
                         label = stringResource(R.string.settings_tts_volcengine_tone_fidelity),
                         checked = network.volcengineToneFidelity.value,
@@ -6415,16 +5643,7 @@ private fun TtsSettings(
                         maxLines = 4,
                     )
                 }
-                Text(
-                    stringResource(R.string.settings_tts_volcengine_pitch_format, network.volcenginePitch.value),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Slider(
-                    value = network.volcenginePitch.value.coerceIn(-12, 12).toFloat(),
-                    onValueChange = { network.volcenginePitch.edit(it.roundToInt()) },
-                    valueRange = -12f..12f,
-                    steps = 23,
-                )
+                SpeechSemitoneSlider(network.volcenginePitch, R.string.settings_tts_volcengine_pitch_format)
             }
             TtsProvider.MINIMAX -> {
                 SettingsOptionDropdown(
@@ -6450,38 +5669,18 @@ private fun TtsSettings(
                     onTestTextChange = onTestTextChange,
                     onPreviewVoice = onPreviewMiniMaxVoice,
                 )
-                TtsEmotionField(network.miniMaxEmotion.value, network.miniMaxEmotion::edit)
-                Text(
-                    stringResource(R.string.settings_tts_speed_format, network.miniMaxSpeed.value),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Slider(
-                    value = network.miniMaxSpeed.value.coerceIn(0.5f, 2.0f),
-                    onValueChange = network.miniMaxSpeed::edit,
-                    valueRange = 0.5f..2.0f,
-                    steps = 14,
-                )
-                Text(
-                    stringResource(R.string.settings_tts_minimax_pitch_format, network.miniMaxPitch.value),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Slider(
-                    value = network.miniMaxPitch.value.coerceIn(-12, 12).toFloat(),
-                    onValueChange = { network.miniMaxPitch.edit(it.roundToInt()) },
-                    valueRange = -12f..12f,
-                    steps = 23,
-                )
+                SpeechTextField(network.miniMaxEmotion.value, network.miniMaxEmotion::edit, R.string.settings_tts_emotion,
+                    stringResource(R.string.settings_tts_emotion_placeholder))
+                SpeechRatioSlider(network.miniMaxSpeed.value, network.miniMaxSpeed::edit,
+                    R.string.settings_tts_speed_format, 0.5f..2f)
+                SpeechSemitoneSlider(network.miniMaxPitch, R.string.settings_tts_minimax_pitch_format)
             }
             TtsProvider.MIMO -> {
                 Text(
                     stringResource(R.string.settings_tts_model),
                     style = MaterialTheme.typography.labelLarge,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                SettingsOptionGroup {
                     EngineChip(network.mimoModel.value, MimoTtsModel.PRESET, stringResource(R.string.settings_tts_mimo_preset), onSelect = network.mimoModel::edit)
                     EngineChip(network.mimoModel.value, MimoTtsModel.VOICE_DESIGN, stringResource(R.string.settings_tts_mimo_voice_design), onSelect = network.mimoModel::edit)
                     EngineChip(network.mimoModel.value, MimoTtsModel.VOICE_CLONE, stringResource(R.string.settings_tts_mimo_voice_clone), onSelect = network.mimoModel::edit)
@@ -6709,6 +5908,29 @@ private fun TtsSettings(
     }
 }
 
+@Composable
+private fun SpeechProviderGroups(provider: TtsProvider, onProviderChange: (TtsProvider) -> Unit) {
+    TtsProviderGroup.entries.forEach { group ->
+        Text(
+            stringResource(ttsProviderGroupLabelRes(group)),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SettingsOptionGroup {
+            TtsProvider.entries
+                .filter { ttsProviderGroup(it) == group }
+                .forEach { option ->
+                    EngineChip(
+                        provider,
+                        option,
+                        stringResource(option.labelResource),
+                        onSelect = onProviderChange,
+                    )
+                }
+        }
+    }
+}
+
 private val MIMO_PRESET_VOICES = listOf(
     "mimo_default",
     "冰糖",
@@ -6827,55 +6049,44 @@ private fun systemVoiceDescription(voice: SystemTtsVoiceOption): String {
 }
 
 @Composable
-private fun TtsVoiceField(value: String, onValueChange: (String) -> Unit) {
+private fun SpeechTextField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: Int,
+    example: String,
+) {
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(stringResource(R.string.settings_tts_voice)) },
-        placeholder = { Text(stringResource(R.string.settings_tts_voice_placeholder)) },
+        value = value, onValueChange = onChange, singleLine = true,
+        label = { Text(stringResource(label)) },
+        placeholder = { Text(example) },
         modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-    )
-}
-
-@Composable
-private fun TtsEmotionField(value: String, onValueChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(stringResource(R.string.settings_tts_emotion)) },
-        placeholder = { Text(stringResource(R.string.settings_tts_emotion_placeholder)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
     )
 }
 
 @Composable
 private fun TtsSpeedPitchControls(
-    speed: Float,
-    onSpeedChange: (Float) -> Unit,
-    pitch: Float,
-    onPitchChange: (Float) -> Unit,
+    speed: Float, onSpeedChange: (Float) -> Unit,
+    pitch: Float, onPitchChange: (Float) -> Unit,
 ) {
-    Text(
-        stringResource(R.string.settings_tts_speed_format, speed),
-        style = MaterialTheme.typography.labelLarge,
-    )
+    SpeechRatioSlider(speed, onSpeedChange, R.string.settings_tts_speed_format, 0.25f..4f)
+    SpeechRatioSlider(pitch, onPitchChange, R.string.settings_tts_pitch_format, 0.25f..4f)
+}
+
+@Composable
+private fun SpeechRatioSlider(
+    value: Float, onChange: (Float) -> Unit, label: Int, range: ClosedFloatingPointRange<Float>,
+) {
+    Text(stringResource(label, value), style = MaterialTheme.typography.labelLarge)
+    Slider(value.coerceIn(range), onChange, valueRange = range, steps = 14)
+}
+
+@Composable
+private fun SpeechSemitoneSlider(field: VoiceSetting<Int>, label: Int) {
+    Text(stringResource(label, field.value), style = MaterialTheme.typography.labelLarge)
     Slider(
-        value = speed.coerceIn(0.25f, 4.0f),
-        onValueChange = onSpeedChange,
-        valueRange = 0.25f..4.0f,
-        steps = 14,
-    )
-    Text(
-        stringResource(R.string.settings_tts_pitch_format, pitch),
-        style = MaterialTheme.typography.labelLarge,
-    )
-    Slider(
-        value = pitch.coerceIn(0.25f, 4.0f),
-        onValueChange = onPitchChange,
-        valueRange = 0.25f..4.0f,
-        steps = 14,
+        value = field.value.coerceIn(-12, 12).toFloat(),
+        onValueChange = { field.edit(it.roundToInt()) },
+        valueRange = -12f..12f, steps = 23,
     )
 }
 
@@ -6940,83 +6151,47 @@ private fun MimoStyleInstructionEditor(
     }
 }
 
-private data class TtsApiBaseUrlOption(
-    val label: String,
-    val baseUrl: String,
-)
+internal fun matchingVoicePlan(value: String, plans: List<Pair<Int, String>>): Pair<Int, String>? {
+    val saved = value.trim().trimEnd('/')
+    return plans.firstOrNull { (_, url) -> url.trimEnd('/').equals(saved, ignoreCase = true) }
+}
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TtsApiBaseUrlSelector(
     value: String,
-    options: List<TtsApiBaseUrlOption>,
+    options: List<Pair<Int, String>>,
     onValueChange: (String) -> Unit,
     endpointResolver: (String) -> String?,
-    showSelectedUrl: Boolean = true,
-    showResolvedEndpoint: Boolean = true,
+    showSelectedUrl: Boolean,
+    showResolvedEndpoint: Boolean,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var forceCustom by remember { mutableStateOf(false) }
-    val normalized = value.trim().trimEnd('/')
-    val matched = options.firstOrNull {
-        it.baseUrl.trimEnd('/').equals(normalized, ignoreCase = true)
-    }
-    val customSelected = forceCustom || matched == null
-    val selectedLabel = matched?.label
-        ?.takeUnless { customSelected }
-        ?: stringResource(R.string.settings_tts_endpoint_custom)
+    var editingCustom by remember(options) { mutableStateOf(false) }
+    val match = matchingVoicePlan(value, options)
+    val customSelected = editingCustom || match == null
+    val choices = remember(options) { options + listOf(null) }
+    val customLabel = stringResource(R.string.settings_tts_endpoint_custom)
 
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        OutlinedTextField(
-            value = selectedLabel,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(stringResource(R.string.settings_tts_endpoint_plan)) },
-            supportingText = value.takeIf { showSelectedUrl && it.isNotBlank() }?.let { current ->
-                { Text(current, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                .fillMaxWidth(),
-            singleLine = true,
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(option.label)
-                            Text(
-                                option.baseUrl,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        forceCustom = false
-                        onValueChange(option.baseUrl)
-                    },
-                )
+    SettingsDropdownContent(
+        label = stringResource(R.string.settings_tts_endpoint_plan),
+        value = match.takeUnless { customSelected },
+        options = choices,
+        optionLabel = { it?.let { plan -> stringResource(plan.first) } ?: customLabel },
+        supportingText = if (showSelectedUrl && value.isNotBlank()) {
+            { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        } else null,
+        onValueChange = { plan ->
+            editingCustom = plan == null
+            if (plan != null) onValueChange(plan.second)
+        },
+        menuText = { plan ->
+            if (plan == null) Text(customLabel)
+            else Column {
+                Text(stringResource(plan.first))
+                Text(plan.second, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.settings_tts_endpoint_custom)) },
-                onClick = {
-                    expanded = false
-                    forceCustom = true
-                },
-            )
-        }
-    }
+        },
+    )
 
     if (customSelected) {
         val customEndpointValid = endpointResolver(value) != null
@@ -7061,10 +6236,28 @@ internal fun <T> SettingsOptionDropdown(
     modifier: Modifier = Modifier,
     onValueChange: (T) -> Unit,
 ) {
+    SettingsDropdownContent(label, value, options, optionLabel, optionEnabled, compactRow, modifier,
+        onValueChange = onValueChange, menuText = { Text(optionLabel(it)) })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> SettingsDropdownContent(
+    label: String,
+    value: T,
+    options: List<T>,
+    optionLabel: @Composable (T) -> String,
+    optionEnabled: (T) -> Boolean = { true },
+    compactRow: Boolean = false,
+    modifier: Modifier = Modifier,
+    supportingText: (@Composable () -> Unit)? = null,
+    onValueChange: (T) -> Unit,
+    menuText: @Composable (T) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(
         expanded = expanded,
-        onExpandedChange = { expanded = !expanded },
+        onExpandedChange = { expanded = it },
         modifier = modifier.fillMaxWidth(),
     ) {
         if (compactRow) {
@@ -7102,6 +6295,7 @@ internal fun <T> SettingsOptionDropdown(
                 onValueChange = {},
                 readOnly = true,
                 label = { Text(label) },
+                supportingText = supportingText,
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                 modifier = Modifier
                     .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -7115,7 +6309,7 @@ internal fun <T> SettingsOptionDropdown(
         ) {
             options.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(optionLabel(option)) },
+                    text = { menuText(option) },
                     enabled = optionEnabled(option),
                     onClick = {
                         expanded = false
@@ -7856,16 +7050,6 @@ private fun rememberAccessibilityServiceEnabled(context: Context): Boolean {
     return enabled
 }
 
-/**
- * 译文样式实时预览卡。展示一段假的"原文 + 译文"，按当前 theme/字号/透明度/自定义色/边框/边框样式渲染。
- *
- * 与 [dev.clickn.translate.overlay.OverlayManager] / [dev.clickn.translate.overlay.DraggableOverlayWindow] 的视觉保持一致：
- * - 主题颜色映射见 [overlayThemeColors]（务必与 OverlayManager 同步）
- * - alpha 整体应用到 box（模拟 view.setAlpha 的效果，叠加自身像素 alpha）
- * - 棋盘格底色用 linear gradient 模拟实际屏幕背景，让透明度变化肉眼可见
- * - 边框样式：仅 CUSTOM 主题下读 [customBorderStyle]，预设主题恒为 SOLID（与 DraggableOverlayWindow 一致）；
- *   DASH/DOT 间距、DOUBLE 间隙、GROOVE 明暗各 ±40% 全部复制 OverlayManager / DraggableOverlayWindow 的硬编码
- */
 private fun overlayFontImportErrorMessage(
     context: android.content.Context,
     error: OverlayFontImportError
@@ -7880,553 +7064,165 @@ private fun overlayFontImportErrorMessage(
     }
 )
 
-@Composable
-private fun OverlayTextStyleEditor(
-    style: OverlayTextStyle,
-    onChange: (OverlayTextStyle) -> Unit
+private enum class PreviewMetric(
+    val title: Int, val limits: ClosedFloatingPointRange<Float>, val subdivisions: Int, val units: Int,
+    val read: (OverlayTextStyle) -> Float, val write: (OverlayTextStyle, Float) -> OverlayTextStyle,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LETTERS(R.string.settings_letter_spacing_format, OverlayTextStyle.MIN_LETTER_SPACING_EM..OverlayTextStyle.MAX_LETTER_SPACING_EM,
+        19, 100, { it.letterSpacingEm }, { style, value -> style.copy(letterSpacingEm = value) }),
+    LINES(R.string.settings_line_spacing_format, OverlayTextStyle.MIN_LINE_SPACING..OverlayTextStyle.MAX_LINE_SPACING,
+        19, 20, { it.lineSpacingMultiplier }, { style, value -> style.copy(lineSpacingMultiplier = value) }),
+    OUTLINE(R.string.settings_text_stroke_width_format, OverlayTextStyle.MIN_STROKE_WIDTH_DP..OverlayTextStyle.MAX_STROKE_WIDTH_DP,
+        10, 2, { it.strokeWidthDp }, { style, value -> style.copy(strokeWidthDp = value) }),
+    BLUR(R.string.settings_text_shadow_radius_format, OverlayTextStyle.MIN_SHADOW_RADIUS_DP..OverlayTextStyle.MAX_SHADOW_RADIUS_DP,
+        11, 1, { it.shadowRadiusDp }, { style, value -> style.copy(shadowRadiusDp = value) }),
+    X_OFFSET(R.string.settings_text_shadow_offset_x_format, OverlayTextStyle.MIN_SHADOW_OFFSET_DP..OverlayTextStyle.MAX_SHADOW_OFFSET_DP,
+        15, 1, { it.shadowOffsetXDp }, { style, value -> style.copy(shadowOffsetXDp = value) }),
+    Y_OFFSET(R.string.settings_text_shadow_offset_y_format, OverlayTextStyle.MIN_SHADOW_OFFSET_DP..OverlayTextStyle.MAX_SHADOW_OFFSET_DP,
+        15, 1, { it.shadowOffsetYDp }, { style, value -> style.copy(shadowOffsetYDp = value) });
+}
+
+@Composable
+private fun OverlayTextStyleEditor(style: OverlayTextStyle, onChange: (OverlayTextStyle) -> Unit) {
+    val spacing = Arrangement.spacedBy(8.dp)
+    Column(verticalArrangement = spacing) {
         Text(stringResource(R.string.settings_text_style_label), style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StyleIconToggle(
-                checked = style.bold,
-                icon = Icons.Default.FormatBold,
-                label = stringResource(R.string.settings_text_style_bold),
-                onCheckedChange = { onChange(style.copy(bold = it)) }
-            )
-            StyleIconToggle(
-                checked = style.italic,
-                icon = Icons.Default.FormatItalic,
-                label = stringResource(R.string.settings_text_style_italic),
-                onCheckedChange = { onChange(style.copy(italic = it)) }
-            )
-            StyleIconToggle(
-                checked = style.underline,
-                icon = Icons.Default.FormatUnderlined,
-                label = stringResource(R.string.settings_text_style_underline),
-                onCheckedChange = { onChange(style.copy(underline = it)) }
-            )
+        Row(horizontalArrangement = spacing) {
+            StyleIconToggle(style.bold, Icons.Default.FormatBold, R.string.settings_text_style_bold) {
+                onChange(style.copy(bold = it))
+            }
+            StyleIconToggle(style.italic, Icons.Default.FormatItalic, R.string.settings_text_style_italic) {
+                onChange(style.copy(italic = it))
+            }
+            StyleIconToggle(style.underline, Icons.Default.FormatUnderlined, R.string.settings_text_style_underline) {
+                onChange(style.copy(underline = it))
+            }
         }
-
-        Text(
-            stringResource(R.string.settings_letter_spacing_format, style.letterSpacingEm),
-            style = MaterialTheme.typography.labelLarge
-        )
-        Slider(
-            value = style.letterSpacingEm,
-            onValueChange = { value ->
-                onChange(style.copy(letterSpacingEm = (value * 100f).roundToInt() / 100f))
-            },
-            valueRange = OverlayTextStyle.MIN_LETTER_SPACING_EM..OverlayTextStyle.MAX_LETTER_SPACING_EM,
-            steps = 19
-        )
-
-        Text(
-            stringResource(R.string.settings_line_spacing_format, style.lineSpacingMultiplier),
-            style = MaterialTheme.typography.labelLarge
-        )
-        Slider(
-            value = style.lineSpacingMultiplier,
-            onValueChange = { value ->
-                onChange(style.copy(lineSpacingMultiplier = (value * 20f).roundToInt() / 20f))
-            },
-            valueRange = OverlayTextStyle.MIN_LINE_SPACING..OverlayTextStyle.MAX_LINE_SPACING,
-            steps = 19
-        )
-
+        PreviewSlider(PreviewMetric.LETTERS, style, onChange)
+        PreviewSlider(PreviewMetric.LINES, style, onChange)
         Text(stringResource(R.string.settings_text_alignment_label), style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StyleIconToggle(
-                checked = style.alignment == OverlayTextAlignment.START,
-                icon = Icons.AutoMirrored.Filled.FormatAlignLeft,
-                label = stringResource(R.string.settings_text_alignment_start),
-                onCheckedChange = { if (it) onChange(style.copy(alignment = OverlayTextAlignment.START)) }
-            )
-            StyleIconToggle(
-                checked = style.alignment == OverlayTextAlignment.CENTER,
-                icon = Icons.Default.FormatAlignCenter,
-                label = stringResource(R.string.settings_text_alignment_center),
-                onCheckedChange = { if (it) onChange(style.copy(alignment = OverlayTextAlignment.CENTER)) }
-            )
-            StyleIconToggle(
-                checked = style.alignment == OverlayTextAlignment.END,
-                icon = Icons.AutoMirrored.Filled.FormatAlignRight,
-                label = stringResource(R.string.settings_text_alignment_end),
-                onCheckedChange = { if (it) onChange(style.copy(alignment = OverlayTextAlignment.END)) }
-            )
+        Row(horizontalArrangement = spacing) {
+            for (alignment in OverlayTextAlignment.entries) {
+                val (icon, label) = when (alignment) {
+                    OverlayTextAlignment.START -> Icons.AutoMirrored.Filled.FormatAlignLeft to R.string.settings_text_alignment_start
+                    OverlayTextAlignment.CENTER -> Icons.Default.FormatAlignCenter to R.string.settings_text_alignment_center
+                    OverlayTextAlignment.END -> Icons.AutoMirrored.Filled.FormatAlignRight to R.string.settings_text_alignment_end
+                }
+                StyleIconToggle(alignment == style.alignment, icon, label) { selected ->
+                    if (selected) onChange(style.copy(alignment = alignment))
+                }
+            }
         }
-
-        SwitchRow(stringResource(R.string.settings_text_stroke_enabled), style.strokeEnabled) {
-            onChange(style.copy(strokeEnabled = it))
-        }
+        SwitchRow(stringResource(R.string.settings_text_stroke_enabled), style.strokeEnabled) { onChange(style.copy(strokeEnabled = it)) }
         if (style.strokeEnabled) {
-            Text(
-                stringResource(R.string.settings_text_stroke_width_format, style.strokeWidthDp),
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = style.strokeWidthDp,
-                onValueChange = { value ->
-                    onChange(style.copy(strokeWidthDp = (value * 2f).roundToInt() / 2f))
-                },
-                valueRange = OverlayTextStyle.MIN_STROKE_WIDTH_DP..OverlayTextStyle.MAX_STROKE_WIDTH_DP,
-                steps = 10
-            )
-            VisualColorPickerRow(
-                stringResource(R.string.settings_text_stroke_color),
-                style.strokeColor
-            ) { onChange(style.copy(strokeColor = it)) }
+            PreviewSlider(PreviewMetric.OUTLINE, style, onChange)
+            VisualColorPickerRow(stringResource(R.string.settings_text_stroke_color), style.strokeColor) { onChange(style.copy(strokeColor = it)) }
         }
-
-        SwitchRow(stringResource(R.string.settings_text_shadow_enabled), style.shadowEnabled) {
-            onChange(style.copy(shadowEnabled = it))
-        }
+        SwitchRow(stringResource(R.string.settings_text_shadow_enabled), style.shadowEnabled) { onChange(style.copy(shadowEnabled = it)) }
         if (style.shadowEnabled) {
-            Text(
-                stringResource(R.string.settings_text_shadow_radius_format, style.shadowRadiusDp),
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = style.shadowRadiusDp,
-                onValueChange = { onChange(style.copy(shadowRadiusDp = it.roundToInt().toFloat())) },
-                valueRange = OverlayTextStyle.MIN_SHADOW_RADIUS_DP..OverlayTextStyle.MAX_SHADOW_RADIUS_DP,
-                steps = 11
-            )
-            Text(
-                stringResource(R.string.settings_text_shadow_offset_x_format, style.shadowOffsetXDp),
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = style.shadowOffsetXDp,
-                onValueChange = { onChange(style.copy(shadowOffsetXDp = it.roundToInt().toFloat())) },
-                valueRange = OverlayTextStyle.MIN_SHADOW_OFFSET_DP..OverlayTextStyle.MAX_SHADOW_OFFSET_DP,
-                steps = 15
-            )
-            Text(
-                stringResource(R.string.settings_text_shadow_offset_y_format, style.shadowOffsetYDp),
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = style.shadowOffsetYDp,
-                onValueChange = { onChange(style.copy(shadowOffsetYDp = it.roundToInt().toFloat())) },
-                valueRange = OverlayTextStyle.MIN_SHADOW_OFFSET_DP..OverlayTextStyle.MAX_SHADOW_OFFSET_DP,
-                steps = 15
-            )
-            VisualColorPickerRow(
-                stringResource(R.string.settings_text_shadow_color),
-                style.shadowColor
-            ) { onChange(style.copy(shadowColor = it)) }
+            PreviewSlider(PreviewMetric.BLUR, style, onChange)
+            PreviewSlider(PreviewMetric.X_OFFSET, style, onChange)
+            PreviewSlider(PreviewMetric.Y_OFFSET, style, onChange)
+            VisualColorPickerRow(stringResource(R.string.settings_text_shadow_color), style.shadowColor) { onChange(style.copy(shadowColor = it)) }
         }
-
-        TextButton(onClick = { onChange(OverlayTextStyle()) }) {
-            Text(stringResource(R.string.settings_text_style_reset))
-        }
+        TextButton(onClick = { onChange(OverlayTextStyle()) }) { Text(stringResource(R.string.settings_text_style_reset)) }
     }
 }
 
 @Composable
-private fun StyleIconToggle(
-    checked: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-        tooltip = { PlainTooltip { Text(label) } },
-        state = rememberTooltipState()
-    ) {
-        IconToggleButton(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier
-                .size(48.dp)
-                .background(
-                    if (checked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                    RoundedCornerShape(4.dp)
-                )
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (checked) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
+private fun PreviewSlider(metric: PreviewMetric, style: OverlayTextStyle, onChange: (OverlayTextStyle) -> Unit) {
+    val current = metric.read(style)
+    Text(stringResource(metric.title, current), style = MaterialTheme.typography.labelLarge)
+    Slider(value = current, valueRange = metric.limits, steps = metric.subdivisions,
+        onValueChange = { raw -> onChange(metric.write(style, (raw * metric.units).roundToInt().toFloat() / metric.units)) })
+}
+
+@Composable
+private fun StyleIconToggle(selected: Boolean, icon: ImageVector, labelId: Int, change: (Boolean) -> Unit) {
+    val label = stringResource(labelId)
+    val colors = MaterialTheme.colorScheme
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
+        IconToggleButton(selected, change, modifier = Modifier.size(48.dp)
+            .background(if (selected) colors.secondaryContainer else Color.Transparent, RoundedCornerShape(4.dp))) {
+            Icon(icon, label, tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant)
         }
     }
 }
 
+internal fun overlayPreviewUsesFloatingWindow(renderMode: RenderMode) = renderMode == RenderMode.FLOATING_WINDOW
+
 @Composable
-private fun OverlayPreviewCard(
-    renderMode: RenderMode,
-    floatingWindowContentMode: dev.clickn.translate.data.FloatingWindowContentMode,
-    floatingWindowLocked: Boolean,
-    theme: OverlayTheme,
-    customBg: Int,
-    customFg: Int,
-    customBorder: Int,
-    customBorderW: Float,
-    customBorderStyle: dev.clickn.translate.data.BorderStyle,
-    textSize: Float,
-    alpha: Float,
-    overlayTypeface: android.graphics.Typeface?,
+internal fun OverlayPreviewCard(
+    renderMode: RenderMode, floatingWindowContentMode: FloatingWindowContentMode, floatingWindowLocked: Boolean,
+    theme: OverlayTheme, customBg: Int, customFg: Int, customBorder: Int, customBorderW: Float,
+    customBorderStyle: BorderStyle, textSize: Float, alpha: Float, overlayTypeface: android.graphics.Typeface?,
     textStyle: OverlayTextStyle,
 ) {
-    val colors = overlayThemeColors(theme, customBg, customFg, customBorder, customBorderW.toInt())
-    // 仅 CUSTOM 主题 + borderDp > 0 时让用户选的 borderStyle 生效；与 DraggableOverlayWindow 一致
-    val effectiveBorderStyle = if (theme == OverlayTheme.CUSTOM)
-        customBorderStyle else dev.clickn.translate.data.BorderStyle.SOLID
+    val palette = builtInOverlayPalette(theme)
+    val foreground = palette?.foreground ?: customFg
+    val background = palette?.background ?: customBg
+    val floating = overlayPreviewUsesFloatingWindow(renderMode)
+    val sample = stringResource(R.string.settings_overlay_preview_sample)
+    val muted = panelAlpha(foreground, 0x99)
+    val content = remember(sample, floating, floatingWindowContentMode, textSize, foreground, muted) {
+        if (floating) {
+            val lines = sample.lines()
+            val pair = lines.first() to lines.drop(1).joinToString("\n").ifBlank { sample }
+            styledFloatingWindowText(listOf(pair), floatingWindowContentMode, textSize, foreground, muted)
+        } else sample
+    }
+    val frameShape = RoundedCornerShape(6.dp)
+    val frame = Modifier.drawWithCache {
+        // Use the same native drawable as the on-screen translation, including its inner stroke.
+        val drawable = overlayThemeFrame(theme, customBorderW.toInt(), customBorder, customBorderStyle,
+            background, 6.dp.toPx(), density)
+        drawable.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())
+        onDrawBehind { drawIntoCanvas { drawable.draw(it.nativeCanvas) } }
+    }
+    val backdrop = remember { Brush.linearGradient(listOf(Color(0xff1f2937), Color(0xff374151), Color(0xff1f2937))) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            stringResource(R.string.settings_overlay_preview_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF1F2937), Color(0xFF374151), Color(0xFF1F2937))
-                    ),
-                    shape = RoundedCornerShape(8.dp)
-                )
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (overlayPreviewUsesFloatingWindow(renderMode)) {
-                FloatingWindowPreview(
-                    colors = colors,
-                    borderStyle = effectiveBorderStyle,
-                    contentMode = floatingWindowContentMode,
-                    locked = floatingWindowLocked,
-                    textSize = textSize,
-                    alpha = alpha,
-                    overlayTypeface = overlayTypeface,
-                    textStyle = textStyle,
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(alpha)
-                        .background(
-                            Color(colors.bg),
-                            shape = RoundedCornerShape(6.dp)
-                        )
-                        .borderStyleOverlay(
-                            borderDp = colors.borderDp,
-                            borderColor = colors.border,
-                            borderStyle = effectiveBorderStyle,
-                            cornerRadiusDp = 6f
-                        )
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    val previewText = stringResource(R.string.settings_overlay_preview_sample)
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 80.dp),
-                        factory = { ctx ->
-                            StyledTranslationTextView(ctx).apply {
-                                setIncludeFontPadding(true)
-                                gravity = android.view.Gravity.CENTER_VERTICAL
-                            }
-                        },
-                        update = { view ->
-                            view.text = previewText
-                            view.setTextColor(colors.fg)
-                            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSize)
-                            view.applyOverlayTextStyle(textStyle, overlayTypeface)
-                        }
-                    )
+        Text(stringResource(R.string.settings_overlay_preview_label), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.fillMaxWidth().background(backdrop, RoundedCornerShape(8.dp)).padding(16.dp),
+            contentAlignment = Alignment.Center) {
+            val outer = Modifier.fillMaxWidth(if (floating) .86f else 1f).alpha(alpha)
+            Box((if (floating) outer.clip(frameShape) else outer).then(frame)) {
+                Column {
+                    if (floating && !floatingWindowLocked) PreviewWindowGrip(top = true, foreground = foreground, muted = muted)
+                    val space = if (floating) Modifier.height(96.dp).padding(horizontal = 16.dp, vertical = 12.dp)
+                        else Modifier.padding(horizontal = 12.dp, vertical = 10.dp).heightIn(min = 80.dp)
+                    AndroidView(factory = { context -> StyledTranslationTextView(context).also { view ->
+                        view.includeFontPadding = true
+                        view.gravity = android.view.Gravity.CENTER_VERTICAL
+                    } }, modifier = Modifier.fillMaxWidth().then(space), update = { view ->
+                        view.text = content
+                        view.setTextColor(foreground)
+                        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSize)
+                        view.applyOverlayTextStyle(textStyle, overlayTypeface)
+                    })
+                    if (floating && !floatingWindowLocked) PreviewWindowGrip(top = false, foreground = foreground, muted = muted)
                 }
+                if (floating) Icon(if (floatingWindowLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                    contentDescription = null, modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(18.dp),
+                    tint = Color(foreground))
             }
         }
     }
 }
-
-internal fun overlayPreviewUsesFloatingWindow(renderMode: RenderMode): Boolean =
-    renderMode == RenderMode.FLOATING_WINDOW
 
 @Composable
-private fun FloatingWindowPreview(
-    colors: ThemeColors,
-    borderStyle: dev.clickn.translate.data.BorderStyle,
-    contentMode: dev.clickn.translate.data.FloatingWindowContentMode,
-    locked: Boolean,
-    textSize: Float,
-    alpha: Float,
-    overlayTypeface: android.graphics.Typeface?,
-    textStyle: OverlayTextStyle,
-) {
-    val previewText = stringResource(R.string.settings_overlay_preview_sample)
-    val previewLines = previewText.lines()
-    val sourceText = previewLines.firstOrNull().orEmpty()
-    val translationText = previewLines.drop(1).joinToString("\n").ifBlank { previewText }
-    val mutedColor = android.graphics.Color.argb(
-        0x99,
-        android.graphics.Color.red(colors.fg),
-        android.graphics.Color.green(colors.fg),
-        android.graphics.Color.blue(colors.fg),
-    )
-    val renderedText = styledFloatingWindowText(
-        pairs = listOf(sourceText to translationText),
-        mode = contentMode,
-        textSizeSp = textSize,
-        foregroundColor = colors.fg,
-        mutedColor = mutedColor,
-    )
-    Box(
-        modifier = Modifier
-            .fillMaxWidth(0.86f)
-            .alpha(alpha)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(colors.bg), RoundedCornerShape(6.dp))
-            .borderStyleOverlay(
-                borderDp = colors.borderDp,
-                borderColor = colors.border,
-                borderStyle = borderStyle,
-                cornerRadiusDp = 6f,
-            )
-    ) {
-        Column {
-            if (!locked) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(28.dp)
-                        .background(Color.Black.copy(alpha = 0.16f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(width = 32.dp, height = 4.dp)
-                            .background(Color(mutedColor), RoundedCornerShape(99.dp))
-                    )
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = null,
-                        tint = Color(colors.fg),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 6.dp)
-                            .size(18.dp),
-                    )
-                }
-            }
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(96.dp),
-                factory = { ctx ->
-                    StyledTranslationTextView(ctx).apply {
-                        setIncludeFontPadding(true)
-                        gravity = android.view.Gravity.CENTER_VERTICAL
-                        val horizontal = (16 * resources.displayMetrics.density).roundToInt()
-                        val vertical = (12 * resources.displayMetrics.density).roundToInt()
-                        setPadding(horizontal, vertical, horizontal, vertical)
-                    }
-                },
-                update = { view ->
-                    view.text = renderedText
-                    view.setTextColor(colors.fg)
-                    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSize)
-                    view.applyOverlayTextStyle(textStyle, overlayTypeface)
-                },
-            )
-            if (!locked) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(20.dp)
-                        .background(Color.Black.copy(alpha = 0.12f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 8.dp)
-                            .size(width = 40.dp, height = 5.dp)
-                            .background(Color(mutedColor), RoundedCornerShape(99.dp))
-                    )
-                }
-            }
-        }
-        Icon(
-            imageVector = if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
-            contentDescription = null,
-            tint = Color(colors.fg),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(5.dp)
-                .size(18.dp),
-        )
+private fun PreviewWindowGrip(top: Boolean, foreground: Int, muted: Int) {
+    val bar = Modifier.fillMaxWidth().height(if (top) 28.dp else 20.dp)
+        .background(Color.Black.copy(alpha = if (top) .16f else .12f))
+    Box(bar) {
+        val grip = if (top) Modifier.align(Alignment.Center).size(32.dp, 4.dp)
+            else Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(40.dp, 5.dp)
+        Spacer(grip.background(Color(muted), RoundedCornerShape(99.dp)))
+        if (top) Icon(Icons.Default.Close, contentDescription = null,
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(18.dp), tint = Color(foreground))
     }
 }
-
-/**
- * 按 [borderStyle] 在 box 上画一圈边框，五种样式行为复制
- * [dev.clickn.translate.overlay.DraggableOverlayWindow.shellBackground]：
- * - SOLID：单条 stroke
- * - DASHED：dashPathEffect(8dp on, 5dp off)
- * - DOTTED：dashPathEffect(2dp on, 3dp off)
- * - DOUBLE：外圈 + 内圈两条同色 stroke，间距 = w + 3dp
- * - GROOVE：外圈暗色 (-40%)、内圈亮色 (+40%)，inset = w
- *
- * borderDp <= 0 时直接 noop。
- */
-private fun Modifier.borderStyleOverlay(
-    borderDp: Int,
-    borderColor: Int,
-    borderStyle: dev.clickn.translate.data.BorderStyle,
-    cornerRadiusDp: Float
-): Modifier = this.then(
-    Modifier.drawBehind {
-        if (borderDp <= 0) return@drawBehind
-        val w = borderDp.dp.toPx()
-        val cornerPx = cornerRadiusDp.dp.toPx()
-        val color = Color(borderColor)
-        // stroke 居中绘制，rect 往内 inset w/2 才能让外缘正好贴 box 边
-        val inset = w / 2f
-        val outerRect = androidx.compose.ui.geometry.Rect(
-            left = inset,
-            top = inset,
-            right = size.width - inset,
-            bottom = size.height - inset
-        )
-        val outerRadius = (cornerPx - inset).coerceAtLeast(0f)
-        when (borderStyle) {
-            dev.clickn.translate.data.BorderStyle.SOLID -> drawRoundRect(
-                color = color,
-                topLeft = androidx.compose.ui.geometry.Offset(outerRect.left, outerRect.top),
-                size = androidx.compose.ui.geometry.Size(outerRect.width, outerRect.height),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = w)
-            )
-            dev.clickn.translate.data.BorderStyle.DASHED -> drawRoundRect(
-                color = color,
-                topLeft = androidx.compose.ui.geometry.Offset(outerRect.left, outerRect.top),
-                size = androidx.compose.ui.geometry.Size(outerRect.width, outerRect.height),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = w,
-                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                        floatArrayOf(8.dp.toPx(), 5.dp.toPx())
-                    )
-                )
-            )
-            dev.clickn.translate.data.BorderStyle.DOTTED -> drawRoundRect(
-                color = color,
-                topLeft = androidx.compose.ui.geometry.Offset(outerRect.left, outerRect.top),
-                size = androidx.compose.ui.geometry.Size(outerRect.width, outerRect.height),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = w,
-                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                        floatArrayOf(2.dp.toPx(), 3.dp.toPx())
-                    )
-                )
-            )
-            dev.clickn.translate.data.BorderStyle.DOUBLE -> {
-                // 外圈
-                drawRoundRect(
-                    color = color,
-                    topLeft = androidx.compose.ui.geometry.Offset(outerRect.left, outerRect.top),
-                    size = androidx.compose.ui.geometry.Size(outerRect.width, outerRect.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = w)
-                )
-                // 内圈：间距 = w + 3dp（与 LayerDrawable.setLayerInset 一致）
-                val gap = w + 3.dp.toPx()
-                val innerInset = inset + gap
-                val innerRect = androidx.compose.ui.geometry.Rect(
-                    left = innerInset, top = innerInset,
-                    right = size.width - innerInset, bottom = size.height - innerInset
-                )
-                if (innerRect.width > 0f && innerRect.height > 0f) {
-                    drawRoundRect(
-                        color = color,
-                        topLeft = androidx.compose.ui.geometry.Offset(innerRect.left, innerRect.top),
-                        size = androidx.compose.ui.geometry.Size(innerRect.width, innerRect.height),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(
-                            (outerRadius - gap).coerceAtLeast(0f)
-                        ),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = w)
-                    )
-                }
-            }
-            dev.clickn.translate.data.BorderStyle.GROOVE -> {
-                // 外圈暗色
-                drawRoundRect(
-                    color = Color(shadeArgb(borderColor, -0.4f)),
-                    topLeft = androidx.compose.ui.geometry.Offset(outerRect.left, outerRect.top),
-                    size = androidx.compose.ui.geometry.Size(outerRect.width, outerRect.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(outerRadius),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = w)
-                )
-                // 内圈亮色，inset = w
-                val innerInset = inset + w
-                val innerRect = androidx.compose.ui.geometry.Rect(
-                    left = innerInset, top = innerInset,
-                    right = size.width - innerInset, bottom = size.height - innerInset
-                )
-                if (innerRect.width > 0f && innerRect.height > 0f) {
-                    drawRoundRect(
-                        color = Color(shadeArgb(borderColor, 0.4f)),
-                        topLeft = androidx.compose.ui.geometry.Offset(innerRect.left, innerRect.top),
-                        size = androidx.compose.ui.geometry.Size(innerRect.width, innerRect.height),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(
-                            (outerRadius - w).coerceAtLeast(0f)
-                        ),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = w)
-                    )
-                }
-            }
-        }
-    }
-)
-
-/** 与 [dev.clickn.translate.overlay.DraggableOverlayWindow.shadeColor] 行为一致。factor>0 加亮、<0 加暗。 */
-private fun shadeArgb(color: Int, factor: Float): Int {
-    val a = (color shr 24) and 0xFF
-    val r = (color shr 16) and 0xFF
-    val g = (color shr 8) and 0xFF
-    val b = color and 0xFF
-    val nr = if (factor >= 0) r + ((255 - r) * factor).toInt() else (r * (1 + factor)).toInt()
-    val ng = if (factor >= 0) g + ((255 - g) * factor).toInt() else (g * (1 + factor)).toInt()
-    val nb = if (factor >= 0) b + ((255 - b) * factor).toInt() else (b * (1 + factor)).toInt()
-    return (a shl 24) or
-        (nr.coerceIn(0, 255) shl 16) or
-        (ng.coerceIn(0, 255) shl 8) or
-        nb.coerceIn(0, 255)
-}
-
-/** 主题 → ARGB 颜色映射。与 [dev.clickn.translate.overlay.OverlayManager] 内的硬编码必须保持一致。 */
-private data class ThemeColors(val bg: Int, val fg: Int, val border: Int, val borderDp: Int)
-
-private fun overlayThemeColors(
-    theme: OverlayTheme,
-    customBg: Int,
-    customFg: Int,
-    customBorder: Int,
-    customBorderW: Int
-): ThemeColors = when (theme) {
-    OverlayTheme.CLASSIC_DARK ->
-        ThemeColors(bg = dev.clickn.translate.data.builtInOverlayPalette(theme)!!.background,
-            fg = 0xFFFFFFFF.toInt(), border = 0, borderDp = 0)
-    OverlayTheme.AMBER_GOLD ->
-        ThemeColors(bg = 0xF8241608.toInt(), fg = 0xFFFFD27F.toInt(), border = 0xFFE3B65B.toInt(), borderDp = 2)
-    OverlayTheme.PAPER_LIGHT ->
-        ThemeColors(bg = 0xFCF5EFE0.toInt(), fg = 0xFF3E2A1F.toInt(), border = 0xFF604426.toInt(), borderDp = 1)
-    OverlayTheme.FROST_GLASS ->
-        ThemeColors(bg = 0xF51E293B.toInt(), fg = 0xFFE0F2FE.toInt(), border = 0xFF93C5FD.toInt(), borderDp = 1)
-    OverlayTheme.CUSTOM ->
-        ThemeColors(bg = customBg, fg = customFg, border = customBorder, borderDp = customBorderW.coerceAtLeast(0))
-}
-
 
 private object SectionKeys {
     const val TRANSLATE = "translate"
@@ -8995,13 +7791,7 @@ private fun TranslationPresetSection(
     activeId: String,
     unsavedPreset: TranslationPreset?,
     message: String?,
-    localLlmDeviceCapable: Boolean,
-    llmModelReady: (LlmModelKind) -> Boolean,
-    paddleModelReady: (PaddleModelVersion) -> Boolean,
-    mangaOcrModelReady: Boolean,
-    orientationModelReady: Boolean,
-    tesseractModelReady: Boolean,
-    mlKitDownloadedLanguages: Set<String>,
+    issuesFor: (TranslationPreset) -> List<TranslationPresetModelIssue>,
     modelDownloading: Boolean,
     downloadingPresetId: String?,
     onExport: () -> Unit,
@@ -9011,9 +7801,7 @@ private fun TranslationPresetSection(
     onDownloadModels: (TranslationPreset, List<TranslationPresetModelIssue>) -> Unit,
     onDelete: (TranslationPreset) -> Unit
 ) {
-    var pendingDeletePreset by remember { mutableStateOf<TranslationPreset?>(null) }
-    var pendingSavePreset by remember { mutableStateOf<TranslationPreset?>(null) }
-    var pendingSavePresetName by remember { mutableStateOf("") }
+    var prompt by remember { mutableStateOf<PresetPrompt?>(null) }
     var presetsExpanded by remember { mutableStateOf(false) }
 
     message?.let {
@@ -9040,10 +7828,7 @@ private fun TranslationPresetSection(
     HorizontalDivider()
     TranslationPresetUnsavedSlot(
         preset = unsavedPreset,
-        onSave = { preset ->
-            pendingSavePreset = preset
-            pendingSavePresetName = ""
-        }
+        onSave = { prompt = PresetPrompt.Save(it) },
     )
     HorizontalDivider()
     val allPresets = dev.clickn.translate.data.visibleTranslationPresets(
@@ -9051,31 +7836,19 @@ private fun TranslationPresetSection(
         LocalContext.current.resources.configuration.locales[0],
     )
         .filterNot { unsavedPreset != null && it.id == TranslationPresetCatalog.UNSAVED_DRAFT_ID }
-    val existingPresetNames = allPresets.map { translationPresetDisplayName(it) }
     translationPresetVisibleItems(allPresets, presetsExpanded).forEach { preset ->
-        val modelIssues = translationPresetModelIssues(
-            preset = preset,
-            localLlmDeviceCapable = localLlmDeviceCapable,
-            llmModelReady = llmModelReady,
-            paddleModelReady = paddleModelReady,
-            mangaOcrModelReady = mangaOcrModelReady,
-            orientationModelReady = orientationModelReady,
-            tesseractModelReady = tesseractModelReady,
-            mlKitDownloadedLanguages = mlKitDownloadedLanguages,
-        )
-        TranslationPresetRow(
-            preset = preset,
-            selected = preset.id == activeId,
-            modelIssues = modelIssues,
-            downloadState = translationPresetModelDownloadState(
-                presetId = preset.id,
-                activePresetDownloadId = downloadingPresetId,
-                modelDownloading = modelDownloading,
-            ),
-            onApply = { onApply(preset) },
-            onDownloadModels = { onDownloadModels(preset, modelIssues) },
-            onDelete = { pendingDeletePreset = preset }
-        )
+        val issues = issuesFor(preset)
+        val actions = PresetRowActions(preset.id, activeId, issues, downloadingPresetId, modelDownloading)
+        androidx.compose.runtime.key(preset.id) {
+            TranslationPresetRow(
+                preset = preset,
+                actions = actions,
+                modelIssues = issues,
+                onApply = { onApply(preset) },
+                onDownloadModels = { onDownloadModels(preset, issues) },
+                onDelete = { prompt = PresetPrompt.Delete(preset) },
+            )
+        }
     }
     if (translationPresetCollapseToggleVisible(allPresets.size)) {
         Row(
@@ -9102,87 +7875,112 @@ private fun TranslationPresetSection(
             }
         }
     }
-    pendingDeletePreset?.let { preset ->
-        CatalystAlertDialog(
-            onDismissRequest = { pendingDeletePreset = null },
-            title = { Text(stringResource(R.string.settings_translation_preset_delete_confirm_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.settings_translation_preset_delete_confirm_message,
-                        translationPresetDisplayName(preset)
-                    )
-                )
+    val dismiss = { prompt = null }
+    when (val current = prompt) {
+        is PresetPrompt.Save -> SaveTranslationPresetDialog(
+            preset = current.preset,
+            existingPresetNames = allPresets.map { translationPresetDisplayName(it) },
+            onDismiss = dismiss,
+            onSave = { saved ->
+                dismiss()
+                onSaveUnsaved(saved)
             },
-            confirmButton = {
-                DestructiveTextButton(
-                    label = stringResource(R.string.settings_translation_preset_delete),
-                    onClick = {
-                        pendingDeletePreset = null
-                        onDelete(preset)
-                    },
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletePreset = null }) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
-                }
-            }
         )
-    }
-    pendingSavePreset?.let { preset ->
-        val duplicateName = translationPresetNameExists(pendingSavePresetName, existingPresetNames)
-        val saveNameValid = normalizedTranslationPresetName(pendingSavePresetName) != null && !duplicateName
-        CatalystAlertDialog(
-            onDismissRequest = {
-                pendingSavePreset = null
-                pendingSavePresetName = ""
+        is PresetPrompt.Delete -> DeleteTranslationPresetDialog(
+            preset = current.preset,
+            onDismiss = dismiss,
+            onDelete = {
+                dismiss()
+                onDelete(current.preset)
             },
-            title = { Text(stringResource(R.string.settings_translation_preset_save_dialog_title)) },
-            text = {
-                OutlinedTextField(
-                    value = pendingSavePresetName,
-                    onValueChange = { pendingSavePresetName = it },
-                    label = { Text(stringResource(R.string.settings_translation_preset_name)) },
-                    placeholder = { Text(stringResource(R.string.settings_translation_preset_name_placeholder)) },
-                    isError = duplicateName,
-                    supportingText = if (duplicateName) {
-                        { Text(stringResource(R.string.settings_translation_preset_name_duplicate)) }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = saveNameValid,
-                    onClick = {
-                        val presetToSave = namedTranslationPresetOrNull(
-                            preset = preset,
-                            nameInput = pendingSavePresetName,
-                            id = newCustomPresetId(),
-                        ) ?: return@TextButton
-                        pendingSavePreset = null
-                        pendingSavePresetName = ""
-                        onSaveUnsaved(presetToSave)
-                    }
-                ) {
-                    Text(stringResource(R.string.settings_translation_preset_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    pendingSavePreset = null
-                    pendingSavePresetName = ""
-                }) {
-                    Text(stringResource(R.string.settings_model_delete_confirm_no))
-                }
-            }
         )
+        null -> Unit
     }
 }
+
+private sealed interface PresetPrompt {
+    data class Save(val preset: TranslationPreset) : PresetPrompt
+    data class Delete(val preset: TranslationPreset) : PresetPrompt
+}
+
+@Composable
+private fun DeleteTranslationPresetDialog(preset: TranslationPreset, onDismiss: () -> Unit, onDelete: () -> Unit) {
+    CatalystAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_translation_preset_delete_confirm_title)) },
+        text = {
+            Text(
+                stringResource(
+                    R.string.settings_translation_preset_delete_confirm_message,
+                    translationPresetDisplayName(preset)
+                )
+            )
+        },
+        confirmButton = {
+            DestructiveTextButton(
+                label = stringResource(R.string.settings_translation_preset_delete),
+                onClick = onDelete,
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.settings_model_delete_confirm_no))
+            }
+        }
+    )
+}
+@Composable
+private fun SaveTranslationPresetDialog(
+    preset: TranslationPreset,
+    existingPresetNames: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (TranslationPreset) -> Unit,
+) {
+    var pendingSavePresetName by remember(preset.id) { mutableStateOf("") }
+    val duplicateName = translationPresetNameExists(pendingSavePresetName, existingPresetNames)
+    val saveNameValid = normalizedTranslationPresetName(pendingSavePresetName) != null && !duplicateName
+    CatalystAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_translation_preset_save_dialog_title)) },
+        text = {
+            OutlinedTextField(
+                value = pendingSavePresetName,
+                onValueChange = { pendingSavePresetName = it },
+                label = { Text(stringResource(R.string.settings_translation_preset_name)) },
+                placeholder = { Text(stringResource(R.string.settings_translation_preset_name_placeholder)) },
+                isError = duplicateName,
+                supportingText = if (duplicateName) {
+                    { Text(stringResource(R.string.settings_translation_preset_name_duplicate)) }
+                } else {
+                    null
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = saveNameValid,
+                onClick = {
+                    val presetToSave = namedTranslationPresetOrNull(
+                        preset = preset,
+                        nameInput = pendingSavePresetName,
+                        id = newCustomPresetId(),
+                    ) ?: return@TextButton
+                    onSave(presetToSave)
+                }
+            ) {
+                Text(stringResource(R.string.settings_translation_preset_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.settings_model_delete_confirm_no))
+            }
+        }
+    )
+}
+
 
 @Composable
 internal fun ModelDownloadProgressCard(
@@ -9206,84 +8004,61 @@ internal fun ModelDownloadProgressCard(
         }
         return
     }
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        ),
-        modifier = Modifier.fillMaxWidth(),
+    ModelDownloadCard(
+        title = R.string.model_download_in_app_title,
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                stringResource(R.string.model_download_in_app_title),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            val progress = modelDownloadProgressFraction(downloaded, total, active)
-            if (progress == null) {
-                androidx.compose.material3.LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Text(
-                status,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            ModelDownloadCancelButton(requestKey = requestKey, onCancel = onCancel)
+        val progress = modelDownloadProgressFraction(downloaded, total, active)
+        if (progress == null) {
+            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else {
+            androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         }
+        ModelDownloadDetail(status, MaterialTheme.colorScheme.onSecondaryContainer)
+        ModelDownloadCancelButton(requestKey = requestKey, onCancel = onCancel)
     }
 }
 
 @Composable
 private fun ModelDownloadFailureCard(
     failure: ModelDownloadTerminalRecord,
-    onRetry: () -> Unit,
+    onRetry: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val modelLabel = failure.specs.joinToString(", ") {
-        modelDownloadSpecDisplayName(context, it)
+    val modelLabel = failure.specs.joinToString(", ") { modelDownloadSpecDisplayName(context, it) }
+    val detailColor = MaterialTheme.colorScheme.onErrorContainer
+    ModelDownloadCard(
+        title = R.string.model_download_failure_card_title,
+        containerColor = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        ModelDownloadDetail(stringResource(R.string.model_download_failure_model_format, modelLabel), detailColor)
+        ModelDownloadDetail(failure.status.ifBlank { failure.error }, detailColor)
+        ModelDownloadDetail(modelDownloadByteSummary(context, failure.downloaded, failure.total), detailColor)
+        TextButton(onClick = { onRetry(modelLabel) }) {
+            Text(stringResource(R.string.model_download_retry))
+        }
     }
+}
+
+@Composable
+private fun ModelDownloadCard(title: Int, containerColor: Color, content: @Composable () -> Unit) {
     Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                stringResource(R.string.model_download_failure_card_title),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                stringResource(R.string.model_download_failure_model_format, modelLabel),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            Text(
-                failure.status.ifBlank { failure.error },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            Text(
-                modelDownloadByteSummary(context, failure.downloaded, failure.total),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            TextButton(onClick = onRetry) {
-                Text(stringResource(R.string.model_download_retry))
-            }
+            Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+            content()
         }
     }
+}
+
+@Composable
+private fun ModelDownloadDetail(text: String, color: Color) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = color)
 }
 
 private fun modelDownloadSpecDisplayName(
@@ -9388,22 +8163,40 @@ private fun UnsavedTranslationPresetRow(
     }
 }
 
+internal class PresetRowActions(
+    presetId: String,
+    activeId: String,
+    issues: List<TranslationPresetModelIssue>,
+    downloadingPresetId: String?,
+    modelDownloading: Boolean,
+) {
+    val selected = presetId == activeId
+    val applyLabel = if (selected) R.string.settings_translation_preset_applied_button else R.string.settings_translation_preset_apply
+    val canApply = !selected && translationPresetCanApply(issues)
+    val canDelete = !TranslationPresetCatalog.isBuiltIn(presetId)
+
+    private val downloadState = translationPresetModelDownloadState(presetId, downloadingPresetId, modelDownloading)
+    val downloadLabel = when {
+        issues.none { it.downloadable } -> null
+        downloadState == TranslationPresetModelDownloadState.CURRENT_PRESET -> R.string.settings_translation_preset_downloading_models
+        else -> R.string.settings_translation_preset_download_models
+    }
+    val canDownload = translationPresetModelDownloadEnabled(issues, downloadState)
+    val showBusyHint = translationPresetOtherDownloadHintVisible(issues, downloadState)
+}
+
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun TranslationPresetRow(
     preset: TranslationPreset,
-    selected: Boolean,
+    actions: PresetRowActions,
     modelIssues: List<TranslationPresetModelIssue>,
-    downloadState: TranslationPresetModelDownloadState,
     onApply: () -> Unit,
     onDownloadModels: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
+    val colors = MaterialTheme.colorScheme
+    val borderColor = if (actions.selected) colors.primary else colors.outlineVariant
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -9411,70 +8204,39 @@ private fun TranslationPresetRow(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    translationPresetDisplayName(preset),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    maxLines = settingsTranslationPresetNameMaxLines(preset.id),
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    translationPresetSummary(preset),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                translationPresetDisplayName(preset),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (actions.selected) colors.primary else colors.onSurface,
+                maxLines = settingsTranslationPresetNameMaxLines(preset.id),
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                translationPresetSummary(preset),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            OutlinedButton(
-                onClick = onApply,
-                enabled = !selected && translationPresetCanApply(modelIssues)
-            ) {
-                Text(
-                    stringResource(
-                        if (selected) {
-                            R.string.settings_translation_preset_applied_button
-                        } else {
-                            R.string.settings_translation_preset_apply
-                        }
-                    )
-                )
+            OutlinedButton(onClick = onApply, enabled = actions.canApply) {
+                Text(stringResource(actions.applyLabel))
             }
-            if (modelIssues.any { it.downloadable }) {
-                OutlinedButton(
-                    onClick = onDownloadModels,
-                    enabled = translationPresetModelDownloadEnabled(
-                        issues = modelIssues,
-                        downloadState = downloadState
-                    )
-                ) {
-                    Text(
-                        stringResource(
-                            if (downloadState == TranslationPresetModelDownloadState.CURRENT_PRESET) {
-                                R.string.settings_translation_preset_downloading_models
-                            } else {
-                                R.string.settings_translation_preset_download_models
-                            }
-                        )
-                    )
+            actions.downloadLabel?.let { label ->
+                OutlinedButton(onClick = onDownloadModels, enabled = actions.canDownload) {
+                    Text(stringResource(label))
                 }
             }
-            if (!TranslationPresetCatalog.isBuiltIn(preset.id)) {
+            if (actions.canDelete) {
                 TextButton(onClick = onDelete) {
                     Text(stringResource(R.string.settings_translation_preset_delete))
                 }
             }
         }
-        if (translationPresetOtherDownloadHintVisible(modelIssues, downloadState)) {
+        if (actions.showBusyHint) {
             Text(
                 stringResource(R.string.settings_translation_preset_other_download_busy),
                 style = MaterialTheme.typography.bodySmall,
@@ -9759,6 +8521,69 @@ private fun SettingHelpDialogButton(
                 }
             },
         )
+    }
+}
+
+private enum class ProviderInput { Text, Address, Secret }
+
+internal enum class ProviderSetting(
+    val read: (Settings) -> String, val label: Int, private val input: ProviderInput = ProviderInput.Text,
+    val placeholder: Int? = null, val example: String? = null,
+) {
+    DeepLKey(Settings::deeplApiKey, R.string.settings_deepl_api_key, ProviderInput.Secret, placeholder = R.string.settings_deepl_key_placeholder),
+    DeepLUrl(Settings::deeplBaseUrl, R.string.settings_deepl_base_url, placeholder = R.string.settings_deepl_base_url_placeholder),
+    DeepLToken(Settings::deeplCustomToken, R.string.settings_deepl_custom_token, ProviderInput.Secret, placeholder = R.string.settings_deepl_custom_token_placeholder),
+    NiuKey(Settings::niuTransApiKey, R.string.settings_niutrans_api_key, ProviderInput.Secret, placeholder = R.string.settings_niutrans_api_key),
+    NiuApp(Settings::niuTransAppId, R.string.settings_niutrans_app_id, ProviderInput.Secret, placeholder = R.string.settings_niutrans_app_id),
+    NiuTerms(Settings::niuTransTermLibraryId, R.string.settings_niutrans_term_library_id),
+    NiuMemory(Settings::niuTransMemoryLibraryId, R.string.settings_niutrans_memory_library_id),
+    YoudaoKey(Settings::youdaoAppKey, R.string.settings_youdao_app_key, ProviderInput.Secret, placeholder = R.string.settings_youdao_app_key_placeholder),
+    YoudaoSecret(Settings::youdaoAppSecret, R.string.settings_youdao_app_secret, ProviderInput.Secret, placeholder = R.string.settings_youdao_app_secret_placeholder),
+    VolcKey(Settings::volcAccessKeyId, R.string.settings_volc_access_key_id, ProviderInput.Secret, placeholder = R.string.settings_volc_ak_placeholder),
+    VolcSecret(Settings::volcSecretAccessKey, R.string.settings_volc_secret_access_key, ProviderInput.Secret, placeholder = R.string.settings_volc_sk_placeholder),
+    VolcRegion(Settings::volcRegion, R.string.settings_volc_region, example = "cn-north-1"),
+    BaiduTranslatorId(Settings::baiduFanyiAppId, R.string.settings_baidu_fanyi_app_id, placeholder = R.string.settings_baidu_fanyi_app_id_placeholder),
+    BaiduTranslatorSecret(Settings::baiduFanyiSecretKey, R.string.settings_baidu_fanyi_secret_key, ProviderInput.Secret, placeholder = R.string.settings_baidu_fanyi_secret_key_placeholder),
+    BaiduOcrKey(Settings::baiduOcrApiKey, R.string.settings_baidu_api_key, ProviderInput.Secret),
+    BaiduOcrSecret(Settings::baiduOcrSecretKey, R.string.settings_baidu_secret_key, ProviderInput.Secret),
+    UmiUrl(Settings::umiOcrBaseUrl, R.string.settings_umi_ocr_url_label, ProviderInput.Address, placeholder = R.string.settings_umi_ocr_url_placeholder),
+    LunaUrl(Settings::lunaOcrBaseUrl, R.string.settings_luna_ocr_url_label, ProviderInput.Address, placeholder = R.string.settings_luna_ocr_url_placeholder),
+    PaddleToken(Settings::paddleAiStudioToken, R.string.settings_paddle_ai_studio_token, ProviderInput.Secret),
+    TencentId(Settings::tencentSecretId, R.string.settings_tencent_id_label),
+    TencentKey(Settings::tencentSecretKey, R.string.settings_tencent_key_label, ProviderInput.Secret),
+    TencentRegion(Settings::tencentRegion, R.string.settings_tencent_region, example = "ap-guangzhou");
+
+    val secret: Boolean get() = input == ProviderInput.Secret
+    val address: Boolean get() = input == ProviderInput.Address
+}
+
+internal class ProviderAccountDraft(initial: Settings = Settings()) {
+    private val fields = ProviderSetting.entries.associateWith { mutableStateOf(it.read(initial)) }
+
+    operator fun get(field: ProviderSetting): String = fields.getValue(field).value
+    operator fun set(field: ProviderSetting, text: String) { fields.getValue(field).value = text }
+
+    fun restore(settings: Settings) {
+        for (field in ProviderSetting.entries) this[field] = field.read(settings)
+    }
+}
+
+@Composable
+internal fun ProviderFields(draft: ProviderAccountDraft, vararg fields: ProviderSetting) {
+    for (field in fields) androidx.compose.runtime.key(field) {
+        val label = stringResource(field.label)
+        val placeholder = field.placeholder?.let { stringResource(it) } ?: field.example
+        val edit: (String) -> Unit = { draft[field] = it }
+        if (field.secret) {
+            SecretTextField(draft[field], edit, label, Modifier.fillMaxWidth(), placeholder)
+        } else {
+            OutlinedTextField(
+                value = draft[field], onValueChange = edit, singleLine = true,
+                label = { Text(text = label) }, modifier = Modifier.fillMaxWidth(),
+                placeholder = placeholder?.let { { Text(text = it) } },
+                keyboardOptions = if (field.address) KeyboardOptions(keyboardType = KeyboardType.Uri) else KeyboardOptions.Default,
+            )
+        }
     }
 }
 
@@ -10097,19 +8922,82 @@ internal fun translatorEngineLabelRes(engine: TranslatorEngine): Int = when (eng
  *  - [FixSource]：用户改 OCR 端（引擎 / 端点 / 内部语种）后与当前源语言不匹配，
  *                 推荐改源语言到匹配值——不是撤销用户操作
  */
-private sealed class OcrLangIssue {
-    abstract val sourceCode: String
+internal sealed class OcrLangIssue(val sourceCode: String) {
+    class FixOcr(source: String, val recommendation: OcrLanguageCapability.Recommendation) : OcrLangIssue(source)
+    class FixSource(source: String, val recommendedSourceCode: String) : OcrLangIssue(source)
+}
 
-    data class FixOcr(
-        override val sourceCode: String,
-        val recommendation: dev.clickn.translate.ocr.OcrLanguageCapability.Recommendation
-    ) : OcrLangIssue()
+private data class ReviewedOcrOptions(
+    val engine: OcrEngineKind, val version: PaddleModelVersion,
+    val baiduEndpoint: BaiduOcrEndpoint, val baiduLanguage: BaiduOcrLanguage,
+    val tencentEndpoint: TencentOcrEndpoint, val tencentLanguage: TencentOcrLanguage,
+) {
+    constructor(s: Settings) : this(s.ocrEngine, s.paddleModelVersion, s.baiduOcrEndpoint, s.baiduOcrLanguage,
+        s.tencentOcrEndpoint, s.tencentOcrLanguage)
+}
 
-    data class FixSource(
-        override val sourceCode: String,
-        /** 建议把 sourceLang 改成这个 BCP-47 值，跟 OCR 端当前设置匹配。 */
-        val recommendedSourceCode: String
-    ) : OcrLangIssue()
+internal class EditorOcrLanguageReview {
+    private var previousSource: String? = null
+    private var previousOptions: ReviewedOcrOptions? = null
+    private var dismissedSource: String? = null
+
+    fun keep(source: String) { dismissedSource = source }
+
+    fun update(settings: Settings): OcrLangIssue? {
+        val source = settings.sourceLang
+        val options = ReviewedOcrOptions(settings)
+        val initialized = previousOptions != null
+        val changedSource = previousSource != source
+        val changedOptions = previousOptions != options
+        previousOptions = options
+        previousSource = source
+        if (changedSource) dismissedSource = null
+        if (!initialized || source.isBlank() || dismissedSource == source) return null
+
+        if (OcrLanguageCapability.supports(settings, source)) {
+            if (!changedSource && !changedOptions) return null
+            val tuning = OcrLanguageCapability.betterOcrLanguageFor(source, options.engine,
+                options.baiduEndpoint, options.baiduLanguage, options.tencentEndpoint, options.tencentLanguage)
+            return tuning?.let { OcrLangIssue.FixOcr(source, it) }
+        }
+        // An explicit choice of engine takes precedence over the existing source language.
+        if (changedOptions && !changedSource) {
+            val inferred = OcrLanguageCapability.inferSourceFor(options.engine, options.baiduLanguage, options.tencentLanguage)
+            if (inferred != null && inferred != source) return OcrLangIssue.FixSource(source, inferred)
+        }
+        return OcrLanguageCapability.recommendFor(source, settings)?.let { OcrLangIssue.FixOcr(source, it) }
+    }
+}
+
+@Composable
+private fun OcrLangIssue.description(
+    context: Context, engine: OcrEngineKind, baidu: BaiduOcrLanguage, tencent: TencentOcrLanguage,
+): String {
+    val source = Languages.nameOf(context, sourceCode)
+    val currentLanguage = when (engine) {
+        OcrEngineKind.BAIDU -> baidu.displayNameRes
+        OcrEngineKind.TENCENT -> tencent.displayNameRes
+        else -> ocrEngineLabelRes(engine)
+    }
+    return when (this) {
+        is OcrLangIssue.FixSource -> stringResource(R.string.ocr_lang_issue_msg_source_tune,
+            stringResource(ocrEngineLabelRes(engine)), stringResource(currentLanguage),
+            source, Languages.nameOf(context, recommendedSourceCode))
+        is OcrLangIssue.FixOcr -> {
+            val nextEngine = stringResource(ocrEngineLabelRes(recommendation.engine))
+            val nextLanguage = when (recommendation.engine) {
+                OcrEngineKind.BAIDU -> recommendation.baiduLanguage?.displayNameRes
+                OcrEngineKind.TENCENT -> recommendation.tencentLanguage?.displayNameRes
+                else -> null
+            }
+            when {
+                recommendation.keysMissing -> stringResource(R.string.ocr_lang_issue_msg_keys_missing, source, nextEngine)
+                recommendation.engine == engine && nextLanguage != null -> stringResource(R.string.ocr_lang_issue_msg_tune,
+                    source, nextEngine, stringResource(currentLanguage), stringResource(nextLanguage))
+                else -> stringResource(R.string.ocr_lang_issue_msg, source, nextEngine)
+            }
+        }
+    }
 }
 
 /** Four OCR-oriented shortcuts for the explicit source required by on-device translation. */
@@ -10150,10 +9038,42 @@ internal data class MlKitMissingModelsPrompt(
     val missingLanguages: Set<String>,
 )
 
-internal enum class OpenAiFallbackField {
-    BASE_URL,
-    API_KEY,
-    MODEL,
+internal enum class OpenAiFallbackField(val label: Int) {
+    BASE_URL(R.string.settings_base_url),
+    API_KEY(R.string.settings_api_key),
+    MODEL(R.string.settings_model),
+}
+
+@Composable
+private fun SakuraLanguageDialog(
+    issue: SakuraLanguageIssue, source: String, target: String, missing: List<OpenAiFallbackField>,
+    onDismiss: () -> Unit, useFallback: () -> Unit, useSupportedPair: () -> Unit,
+) {
+    val context = LocalContext.current
+    val explanation = when {
+        issue.sourceUnsupported == issue.targetUnsupported -> stringResource(R.string.sakura_fallback_dialog_issue_pair, source, target)
+        issue.sourceUnsupported -> stringResource(R.string.sakura_fallback_dialog_issue_source, source)
+        else -> stringResource(R.string.sakura_fallback_dialog_issue_target, target)
+    }
+    val changeLabel = when {
+        issue.sourceUnsupported && issue.targetUnsupported -> R.string.sakura_fallback_dialog_set_supported_pair
+        issue.targetUnsupported -> R.string.sakura_fallback_dialog_set_target_zh_cn
+        else -> R.string.sakura_fallback_dialog_set_japanese
+    }
+    val configured = missing.isEmpty()
+    val message = if (configured) stringResource(R.string.sakura_fallback_dialog_message_configured, explanation)
+        else stringResource(R.string.sakura_fallback_dialog_message_missing, explanation,
+            missing.joinToString(", ") { field -> context.getString(field.label) })
+    CatalystAlertDialog(
+        title = { Text(stringResource(R.string.sakura_fallback_dialog_title)) },
+        text = { Text(text = message) },
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            SettingsDialogAction(if (configured) R.string.sakura_fallback_dialog_use_fallback
+                else R.string.sakura_fallback_dialog_configure_fallback, onClick = useFallback)
+        },
+        dismissButton = { SettingsDialogAction(changeLabel, onClick = useSupportedPair) },
+    )
 }
 
 internal const val SAKURA_TARGET_LANG_ZH_CN = "zh-CN"
@@ -10736,18 +9656,16 @@ private fun PaddleSection(
     status: String,
     downloading: Boolean,
     modelReady: Boolean,
-    modelVersion: dev.clickn.translate.data.PaddleModelVersion,
-    onModelVersionChange: (dev.clickn.translate.data.PaddleModelVersion) -> Unit,
+    modelVersion: PaddleModelVersion,
+    onModelVersionChange: (PaddleModelVersion) -> Unit,
     onDownload: () -> Unit,
-    onImport: (List<android.net.Uri>) -> Unit,
+    onImport: (List<Uri>) -> Unit,
     onDelete: () -> Unit
 ) {
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetMultipleContents()
-    ) { uris -> if (uris.isNotEmpty()) onImport(uris) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // 模型版本下拉选择
+    ModelPackageControls(
+        ModelPackageLabels.Paddle, status, downloading, modelReady, onDownload, onImport, onDelete,
+        confirmationOwner = modelVersion, deleteEnabled = !downloading,
+    ) {
         var versionExpanded by remember { mutableStateOf(false) }
         var showSupportedLanguages by remember(modelVersion) { mutableStateOf(false) }
         Row(
@@ -10830,363 +9748,114 @@ private fun PaddleSection(
                 },
             )
         }
-        // 状态行
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (downloading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp
-                )
-                Box(modifier = Modifier.size(8.dp))
-            }
-            Text(status, style = MaterialTheme.typography.bodyMedium)
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                enabled = downloadableModelDownloadEnabled(
-                    downloading = downloading,
-                    modelReady = modelReady,
-                ),
-                onClick = onDownload,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(stringResource(
-                    if (downloading) R.string.settings_paddle_btn_processing else R.string.settings_paddle_btn_auto_download
-                ))
-            }
-            OutlinedButton(
-                enabled = downloadableModelImportEnabled(downloading, modelReady),
-                onClick = { importLauncher.launch("*/*") },
-                modifier = Modifier.weight(1f)
-            ) { Text(stringResource(R.string.settings_paddle_btn_local_import)) }
-        }
-
-        var showDeleteConfirm by remember(modelVersion) { mutableStateOf(false) }
-        OutlinedButton(
-            enabled = !downloading,
-            onClick = { showDeleteConfirm = true },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(stringResource(R.string.settings_paddle_btn_delete)) }
-        if (showDeleteConfirm) {
-            CatalystAlertDialog(
-                onDismissRequest = { showDeleteConfirm = false },
-                title = { Text(stringResource(R.string.settings_model_delete_confirm_title)) },
-                text = { Text(stringResource(R.string.settings_model_delete_confirm_message)) },
-                confirmButton = {
-                    DestructiveTextButton(
-                        label = stringResource(R.string.settings_model_delete_confirm_yes),
-                        onClick = {
-                            showDeleteConfirm = false
-                            onDelete()
-                        },
-                    )
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteConfirm = false }) {
-                        Text(stringResource(R.string.settings_model_delete_confirm_no))
-                    }
-                }
-            )
-        }
     }
 }
 
-/** manga-ocr 端侧 OCR Section。与 [PaddleSection] 一一对应；唯一差异在文案与状态格式（MB vs KB）。 */
 @Composable
 private fun MangaOcrSection(
-    status: String,
-    downloading: Boolean,
-    modelReady: Boolean,
-    onDownload: () -> Unit,
-    onImport: (List<android.net.Uri>) -> Unit,
-    onDelete: () -> Unit
+    status: String, downloading: Boolean, modelReady: Boolean,
+    onDownload: () -> Unit, onImport: (List<Uri>) -> Unit, onDelete: () -> Unit,
 ) {
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetMultipleContents()
-    ) { uris -> if (uris.isNotEmpty()) onImport(uris) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                stringResource(R.string.settings_paddle_model_version_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                stringResource(R.string.settings_manga_ocr_model_name),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 6.dp)
-            )
-        }
-        // 模型描述已合并到 OCR 引擎选择那段 settings_ocr_intro 的 bullet 列表里；此处不再重复显示。
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (downloading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp
-                )
-                Box(modifier = Modifier.size(8.dp))
-            }
-            Text(status, style = MaterialTheme.typography.bodyMedium)
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                enabled = downloadableModelDownloadEnabled(
-                    downloading = downloading,
-                    modelReady = modelReady,
-                ),
-                onClick = onDownload,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(stringResource(
-                    if (downloading) R.string.settings_manga_ocr_btn_processing else R.string.settings_manga_ocr_btn_auto_download
-                ))
-            }
-            OutlinedButton(
-                enabled = downloadableModelImportEnabled(downloading, modelReady),
-                onClick = { importLauncher.launch("*/*") },
-                modifier = Modifier.weight(1f)
-            ) { Text(stringResource(R.string.settings_manga_ocr_btn_local_import)) }
-        }
-
-        var showDeleteConfirm by remember { mutableStateOf(false) }
-        OutlinedButton(
-            onClick = { showDeleteConfirm = true },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(stringResource(R.string.settings_manga_ocr_btn_delete)) }
-        if (showDeleteConfirm) {
-            CatalystAlertDialog(
-                onDismissRequest = { showDeleteConfirm = false },
-                title = { Text(stringResource(R.string.settings_model_delete_confirm_title)) },
-                text = { Text(stringResource(R.string.settings_model_delete_confirm_message)) },
-                confirmButton = {
-                    DestructiveTextButton(
-                        label = stringResource(R.string.settings_model_delete_confirm_yes),
-                        onClick = {
-                            showDeleteConfirm = false
-                            onDelete()
-                        },
-                    )
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteConfirm = false }) {
-                        Text(stringResource(R.string.settings_model_delete_confirm_no))
-                    }
-                }
-            )
-        }
+    ModelPackageControls(
+        ModelPackageLabels.Manga, status, downloading, modelReady, onDownload, onImport, onDelete,
+    ) {
+        ModelPackageName(R.string.settings_paddle_model_version_label, stringResource(R.string.settings_manga_ocr_model_name))
     }
 }
 
-/**
- * 弧菜单按钮顺序编辑器。Compose 原生拖拽排序：
- * - 被拖项 zIndex 升层，graphicsLayer.translationY 跟手；
- * - 非拖项按 (draggedIdx, targetIdx) 计算「让位偏移」，animateFloatAsState 平滑过渡，
- *   targetIdx = draggedIdx + round(dragOffsetY / slotHeightPx)；
- * - 落位用相同 round 公式，保证落点与视觉一致。
- */
 @Composable
 private fun OrientationModelSection(
-    status: String,
-    downloading: Boolean,
-    modelReady: Boolean,
-    onDownload: () -> Unit,
-    onImport: (List<android.net.Uri>) -> Unit,
-    onDelete: () -> Unit
+    status: String, downloading: Boolean, modelReady: Boolean,
+    onDownload: () -> Unit, onImport: (List<Uri>) -> Unit, onDelete: () -> Unit,
 ) {
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetMultipleContents()
-    ) { uris -> if (uris.isNotEmpty()) onImport(uris) }
+    ModelPackageControls(
+        ModelPackageLabels.Orientation, status, downloading, modelReady, onDownload, onImport, onDelete,
+    ) {
+        Text(stringResource(R.string.settings_orientation_model_name), style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold)
+        ModelPackageHint(R.string.settings_orientation_model_desc)
+    }
+}
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            stringResource(R.string.settings_orientation_model_name),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            stringResource(R.string.settings_orientation_model_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (downloading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp
-                )
-                Box(modifier = Modifier.size(8.dp))
-            }
-            Text(status, style = MaterialTheme.typography.bodyMedium)
+internal class MenuOrderDrag<T>(private val items: List<T>, private val step: Float) {
+    var active by mutableIntStateOf(-1)
+        private set
+    var distance by mutableStateOf(0f)
+        private set
+
+    private val destination: Int get() {
+        val offset = (distance / step).coerceIn(-active.toFloat(), (items.lastIndex - active).toFloat())
+        return active + offset.roundToInt()
+    }
+
+    fun begin(index: Int) {
+        distance = 0f
+        active = index
+    }
+
+    fun move(pixels: Float) { distance += pixels }
+
+    fun reset() {
+        active = -1
+        distance = 0f
+    }
+
+    fun neighbourOffset(index: Int): Float {
+        if (active < 0 || index == active) return 0f
+        val target = destination
+        return when {
+            index > active && index <= target -> -step
+            index < active && index >= target -> step
+            else -> 0f
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                enabled = downloadableModelDownloadEnabled(
-                    downloading = downloading,
-                    modelReady = modelReady,
-                ),
-                onClick = onDownload,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(
-                    stringResource(
-                        if (downloading) {
-                            R.string.settings_orientation_model_btn_processing
-                        } else {
-                            R.string.settings_orientation_model_btn_auto_download
-                        }
-                    )
-                )
-            }
-            OutlinedButton(
-                enabled = downloadableModelImportEnabled(downloading, modelReady),
-                onClick = { importLauncher.launch("*/*") },
-                modifier = Modifier.weight(1f)
-            ) { Text(stringResource(R.string.settings_orientation_model_btn_local_import)) }
-        }
-        var showDeleteConfirm by remember { mutableStateOf(false) }
-        OutlinedButton(
-            onClick = { showDeleteConfirm = true },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(stringResource(R.string.settings_orientation_model_btn_delete)) }
-        if (showDeleteConfirm) {
-            CatalystAlertDialog(
-                onDismissRequest = { showDeleteConfirm = false },
-                title = { Text(stringResource(R.string.settings_model_delete_confirm_title)) },
-                text = { Text(stringResource(R.string.settings_model_delete_confirm_message)) },
-                confirmButton = {
-                    DestructiveTextButton(
-                        label = stringResource(R.string.settings_model_delete_confirm_yes),
-                        onClick = {
-                            showDeleteConfirm = false
-                            onDelete()
-                        },
-                    )
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteConfirm = false }) {
-                        Text(stringResource(R.string.settings_model_delete_confirm_no))
-                    }
-                }
-            )
-        }
+    }
+
+    fun finish(): List<T>? {
+        if (active < 0) return null
+        val from = active
+        val to = destination
+        reset()
+        if (from == to) return null
+        return items.toMutableList().apply { add(to, removeAt(from)) }
     }
 }
 
 @Composable
-private fun ArcMenuOrderEditor(
-    order: List<MenuItemId>,
-    currentSkill: dev.clickn.translate.data.FloatingSkill,
-    onReorder: (List<MenuItemId>) -> Unit
-) {
-    val itemHeight = 56.dp
-    val itemSpacing = 6.dp
-    // 一个槽 = item + 行间距，落位 / 让位都按这个步长算
-    val slotHeightPx = with(LocalDensity.current) { (itemHeight + itemSpacing).toPx() }
-    var draggedIdx by remember { mutableStateOf(-1) }
-    var dragOffsetY by remember { mutableStateOf(0f) }
-
-    val targetIdx = if (draggedIdx < 0) -1
-        else (draggedIdx + (dragOffsetY / slotHeightPx).roundToInt())
-            .coerceIn(0, order.size - 1)
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        order.forEachIndexed { idx, id ->
-            val isDragged = idx == draggedIdx
-            // 让位规则：拖动项 idx → 目标 targetIdx，途经的项整体向反方向挪 1 个 slot
-            val displacementPx = when {
-                draggedIdx < 0 || isDragged -> 0f
-                // 向下拖：原本在拖动项下方、且 ≤ targetIdx 的项要往上让一格
-                draggedIdx < idx && idx <= targetIdx -> -slotHeightPx
-                // 向上拖：原本在拖动项上方、且 ≥ targetIdx 的项要往下让一格
-                draggedIdx > idx && idx >= targetIdx -> slotHeightPx
-                else -> 0f
+internal fun ArcMenuOrderEditor(order: List<MenuItemId>, currentSkill: FloatingSkill, onReorder: (List<MenuItemId>) -> Unit) {
+    val height = 56.dp
+    val gap = 6.dp
+    val step = with(LocalDensity.current) { (height + gap).toPx() }
+    val drag = remember(order, step) { MenuOrderDrag(order, step) }
+    val submit by androidx.compose.runtime.rememberUpdatedState(onReorder)
+    Column(Modifier.fillMaxWidth()) {
+        for ((index, item) in order.withIndex()) {
+            val held = drag.active == index
+            val offset by animateFloatAsState(drag.neighbourOffset(index), label = "menuItemOffset")
+            val gesture = Modifier.pointerInput(drag, index) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { drag.begin(index) },
+                    onDragCancel = drag::reset,
+                    onDragEnd = { drag.finish()?.let(submit) },
+                    onDrag = { _, movement -> drag.move(movement.y) },
+                )
             }
-            val animatedDisplacement by animateFloatAsState(
-                targetValue = displacementPx,
-                label = "arc_menu_displace_$idx"
-            )
-            val translation = if (isDragged) dragOffsetY else animatedDisplacement
-            val bgColor = if (isDragged) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant
+            val colors = MaterialTheme.colorScheme
             Row(
+                Modifier.fillMaxWidth().height(height).zIndex(if (held) 1f else 0f)
+                    .graphicsLayer { translationY = if (held) drag.distance else offset }
+                    .background(if (held) colors.primaryContainer else colors.surfaceVariant, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp).then(gesture),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(itemHeight)
-                    // 被拖项浮到最上层，避免后绘制的 Row 把它盖住
-                    .zIndex(if (isDragged) 1f else 0f)
-                    .graphicsLayer { translationY = translation }
-                    .background(bgColor, shape = RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp)
-                    .pointerInput(order, idx) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                draggedIdx = idx
-                                dragOffsetY = 0f
-                            },
-                            onDrag = { _, drag ->
-                                dragOffsetY += drag.y
-                            },
-                            onDragEnd = {
-                                val slots = (dragOffsetY / slotHeightPx).roundToInt()
-                                val target = (idx + slots).coerceIn(0, order.size - 1)
-                                if (target != idx) {
-                                    val next = order.toMutableList().apply {
-                                        val moved = removeAt(idx)
-                                        add(target, moved)
-                                    }
-                                    onReorder(next)
-                                }
-                                draggedIdx = -1
-                                dragOffsetY = 0f
-                            },
-                            onDragCancel = {
-                                draggedIdx = -1
-                                dragOffsetY = 0f
-                            }
-                        )
-                    }
             ) {
-                // 左侧：三横杠拖动手柄（自绘 vector），明示「这一行可拖动」
-                Icon(
-                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_drag_handle),
-                    contentDescription = stringResource(R.string.settings_arc_menu_drag_handle),
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Box(modifier = Modifier.width(12.dp))
-                // 中间：菜单项真实图标
-                Icon(
-                    painter = androidx.compose.ui.res.painterResource(menuItemIconRes(id, currentSkill)),
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-                Box(modifier = Modifier.width(12.dp))
-                Text(
-                    menuItemLabel(id, currentSkill),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f)
-                )
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_drag_handle),
+                    stringResource(R.string.settings_arc_menu_drag_handle), Modifier.size(24.dp), tint = colors.onSurfaceVariant)
+                val action = MenuItemRegistry.action(item, currentSkill)
+                Icon(androidx.compose.ui.res.painterResource(action.icon),
+                    contentDescription = null, modifier = Modifier.size(24.dp), tint = colors.onSurface)
+                Text(text = menuItemLabel(item, action), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             }
-            Box(modifier = Modifier.height(itemSpacing))
+            Spacer(Modifier.height(gap))
         }
     }
 }
@@ -11207,167 +9876,212 @@ internal fun modelDownloadNetworkWarningMessageRes(
 }
 
 @Composable
-private fun menuItemLabel(id: MenuItemId, currentSkill: FloatingSkill): String = when (id) {
-        MenuItemId.LOOP,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.INPUT_TRANSLATE_SKILL -> {
-            val targetSkill = checkNotNull(MenuItemRegistry.targetSkill(id, currentSkill))
-            if (targetSkill == FloatingSkill.LOOP) {
-                stringResource(R.string.settings_arc_menu_item_loop)
-            } else {
-                val targetSkillName = stringResource(
-                    when (targetSkill) {
-                        FloatingSkill.FULL_SCREEN -> R.string.menu_full_screen_skill
-                        FloatingSkill.WORD_SELECT -> R.string.menu_word_select
-                        FloatingSkill.LOOP -> error("Handled above")
-                        FloatingSkill.INPUT_TRANSLATE -> R.string.menu_input_translate
-                    }
-                )
-                stringResource(R.string.settings_arc_menu_item_skill_format, targetSkillName)
-            }
-        }
+private fun menuItemLabel(id: MenuItemId, action: MenuItemRegistry.Action): String {
+    return when (id) {
         MenuItemId.REGION -> stringResource(R.string.settings_arc_menu_item_region)
         MenuItemId.LANGUAGE_PAIR -> stringResource(R.string.settings_arc_menu_item_language_pair)
         MenuItemId.PRESET_SWITCH -> stringResource(R.string.settings_arc_menu_item_preset)
-        MenuItemId.SETTINGS -> stringResource(R.string.settings_arc_menu_item_settings)
         MenuItemId.HOME -> stringResource(R.string.settings_arc_menu_item_home)
-    // 技能槽：跟弧菜单实际显示一致，文案 = 「切换主球操作 — <切换目标>」。
-    // 未来加新 FloatingSkill 值时只需扩展 menuItemIconRes / 这里的 when，无需改文案模板。
-}
-
-private fun menuItemIconRes(id: MenuItemId, currentSkill: FloatingSkill): Int = when (id) {
-    MenuItemId.LOOP,
-    MenuItemId.FULL_SCREEN_SKILL,
-    MenuItemId.INPUT_TRANSLATE_SKILL -> when (checkNotNull(MenuItemRegistry.targetSkill(id, currentSkill))) {
-        FloatingSkill.FULL_SCREEN -> R.drawable.ic_menu_full_screen
-        FloatingSkill.WORD_SELECT -> R.drawable.ic_menu_word_select
-        FloatingSkill.LOOP -> R.drawable.ic_menu_loop
-        FloatingSkill.INPUT_TRANSLATE -> R.drawable.ic_menu_input_translate
+        MenuItemId.SETTINGS -> stringResource(R.string.settings_arc_menu_item_settings)
+        MenuItemId.LOOP, MenuItemId.FULL_SCREEN_SKILL, MenuItemId.INPUT_TRANSLATE_SKILL ->
+            if (action.skill == FloatingSkill.LOOP) stringResource(R.string.settings_arc_menu_item_loop)
+            else stringResource(R.string.settings_arc_menu_item_skill_format, stringResource(action.label))
     }
-        MenuItemId.REGION -> R.drawable.ic_menu_region
-        MenuItemId.LANGUAGE_PAIR -> R.drawable.ic_menu_language_pair
-        MenuItemId.PRESET_SWITCH -> R.drawable.ic_menu_preset
-        MenuItemId.SETTINGS -> R.drawable.ic_menu_settings
-        MenuItemId.HOME -> R.drawable.ic_menu_home
-    // 技能槽预览要跟实际弧形菜单一致：图标表示“点击后切到的技能”。
 }
 
-/**
- * 端侧 LLM 翻译 Section。结构与 [PaddleSection] / [MangaOcrSection] 1:1 对应：
- * 模型名 → 描述 → 状态行 → 主按钮对（下载 / 本地导入）→ 镜像 URL → 删除按钮。
- * 与 OCR 两个 Section 唯一差异：不再单独印 "powered by" / license 文案——许可信息走关于页统一展示。
- */
 @Composable
 private fun LocalLlmSection(
-    currentKindLabel: String,
-    deviceCapable: Boolean,
-    modelReady: Boolean,
-    status: String,
-    downloading: Boolean,
-    onDownload: () -> Unit,
-    onImport: (List<android.net.Uri>) -> Unit,
-    onDelete: () -> Unit
+    currentKindLabel: String, deviceCapable: Boolean, modelReady: Boolean, status: String, downloading: Boolean,
+    onDownload: () -> Unit, onImport: (List<Uri>) -> Unit, onDelete: () -> Unit,
 ) {
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetMultipleContents()
-    ) { uris -> if (uris.isNotEmpty()) onImport(uris) }
+    ModelPackageControls(
+        ModelPackageLabels.LocalLlm, status, downloading, modelReady, onDownload, onImport, onDelete,
+        downloadEnabled = localLlmDownloadEnabled(downloading, deviceCapable, modelReady),
+    ) {
+        ModelPackageName(R.string.llm_section_title, currentKindLabel)
+        ModelPackageHint(R.string.llm_section_hint)
+        if (!deviceCapable) ModelPackageHint(R.string.err_llm_device_unsupported, error = true)
+    }
+}
+
+private enum class ModelPackageLabels(val download: Int, val processing: Int, val importFiles: Int, val delete: Int) {
+    Paddle(R.string.settings_paddle_btn_auto_download, R.string.settings_paddle_btn_processing,
+        R.string.settings_paddle_btn_local_import, R.string.settings_paddle_btn_delete),
+    Manga(R.string.settings_manga_ocr_btn_auto_download, R.string.settings_manga_ocr_btn_processing,
+        R.string.settings_manga_ocr_btn_local_import, R.string.settings_manga_ocr_btn_delete),
+    Orientation(R.string.settings_orientation_model_btn_auto_download, R.string.settings_orientation_model_btn_processing,
+        R.string.settings_orientation_model_btn_local_import, R.string.settings_orientation_model_btn_delete),
+    LocalLlm(R.string.llm_download_button, R.string.settings_paddle_btn_processing,
+        R.string.settings_paddle_btn_local_import, R.string.llm_delete_button),
+}
+
+@Composable
+private fun ModelPackageName(label: Int, name: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ModelPackageHint(label: Int, error: Boolean = false) {
+    val ink = MaterialTheme.colorScheme
+    Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = if (error) ink.error else ink.onSurfaceVariant)
+}
+
+@Composable
+private fun ModelPackageControls(
+    labels: ModelPackageLabels, status: String, downloading: Boolean, modelReady: Boolean,
+    onDownload: () -> Unit, onImport: (List<Uri>) -> Unit, onDelete: () -> Unit,
+    confirmationOwner: Any? = null, deleteEnabled: Boolean = true,
+    downloadEnabled: Boolean = downloadableModelDownloadEnabled(downloading, modelReady),
+    heading: @Composable () -> Unit,
+) {
+    val selectFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { files ->
+        if (files.isNotEmpty()) onImport(files)
+    }
+    var confirming by remember(confirmationOwner) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                stringResource(R.string.llm_section_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                currentKindLabel,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 6.dp)
-            )
+        heading()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (downloading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(text = status, style = MaterialTheme.typography.bodyMedium)
         }
-        Text(
-            stringResource(R.string.llm_section_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (!deviceCapable) {
-            Text(
-                stringResource(R.string.err_llm_device_unsupported),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (downloading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp
-                )
-                Box(modifier = Modifier.size(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onDownload, modifier = Modifier.weight(1f), enabled = downloadEnabled) {
+                Text(stringResource(if (downloading) labels.processing else labels.download))
             }
-            Text(status, style = MaterialTheme.typography.bodyMedium)
-        }
-
-        // 下载源选择（含自定义 URL）放在「网络」section 内，跨 OCR / 翻译共用；此处不再重复展示。
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                enabled = localLlmDownloadEnabled(
-                    downloading = downloading,
-                    deviceCapable = deviceCapable,
-                    modelReady = modelReady,
-                ),
-                onClick = onDownload,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(stringResource(
-                    if (downloading) R.string.settings_paddle_btn_processing else R.string.llm_download_button
-                ))
+            OutlinedButton(onClick = { selectFiles.launch("*/*") }, modifier = Modifier.weight(1f),
+                enabled = downloadableModelImportEnabled(downloading, modelReady)) {
+                Text(stringResource(labels.importFiles))
             }
-            OutlinedButton(
-                enabled = downloadableModelImportEnabled(downloading, modelReady),
-                onClick = { importLauncher.launch("*/*") },
-                modifier = Modifier.weight(1f)
-            ) { Text(stringResource(R.string.settings_paddle_btn_local_import)) }
         }
-
-        var showDeleteConfirm by remember { mutableStateOf(false) }
-        OutlinedButton(
-            onClick = { showDeleteConfirm = true },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(stringResource(R.string.llm_delete_button)) }
-        if (showDeleteConfirm) {
-            CatalystAlertDialog(
-                onDismissRequest = { showDeleteConfirm = false },
-                title = { Text(stringResource(R.string.settings_model_delete_confirm_title)) },
-                text = { Text(stringResource(R.string.settings_model_delete_confirm_message)) },
-                confirmButton = {
-                    DestructiveTextButton(
-                        label = stringResource(R.string.settings_model_delete_confirm_yes),
-                        onClick = {
-                            showDeleteConfirm = false
-                            onDelete()
-                        },
-                    )
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteConfirm = false }) {
-                        Text(stringResource(R.string.settings_model_delete_confirm_no))
-                    }
-                }
-            )
+        OutlinedButton(onClick = { confirming = true }, modifier = Modifier.fillMaxWidth(), enabled = deleteEnabled) {
+            Text(stringResource(labels.delete))
         }
     }
+    if (confirming) {
+        SettingsDecisionDialog(
+            title = stringResource(R.string.settings_model_delete_confirm_title),
+            message = stringResource(R.string.settings_model_delete_confirm_message),
+            acceptLabel = R.string.settings_model_delete_confirm_yes,
+            cancelLabel = R.string.settings_model_delete_confirm_no,
+            destructive = true,
+            onClose = { confirming = false },
+            onAccept = onDelete,
+        )
+    }
+}
+
+@Composable
+private fun SettingsDialogAction(label: Int, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled) { Text(stringResource(label)) }
+}
+
+@Composable
+private fun SettingsDecisionDialog(
+    title: String, message: String, acceptLabel: Int, cancelLabel: Int? = null,
+    destructive: Boolean = false, onClose: () -> Unit, onReject: () -> Unit = onClose, onAccept: () -> Unit = {},
+) {
+    val accept = { onClose(); onAccept() }
+    CatalystAlertDialog(
+        title = { Text(text = title) },
+        text = { Text(text = message) },
+        onDismissRequest = onReject,
+        confirmButton = {
+            if (destructive) DestructiveTextButton(label = stringResource(acceptLabel), onClick = accept)
+            else SettingsDialogAction(acceptLabel, onClick = accept)
+        },
+        dismissButton = cancelLabel?.let { label ->
+            { SettingsDialogAction(label, onClick = onReject) }
+        },
+    )
 }
 
 internal fun checkingPlaceholderIfUnresolved(currentStatus: String, checkingPlaceholder: String): String =
     currentStatus.ifBlank { checkingPlaceholder }
+
+@Composable
+private fun NetworkSetting(registry: SettingsSearchTargetRegistry, anchor: Int, title: String, body: @Composable () -> Unit) {
+    SettingsSearchTarget(registry, anchor) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            body()
+        }
+    }
+}
+
+@Composable
+private fun DownloadNetworkStatus(running: Boolean, results: List<ModelDownloadNetworkProbeResult>, runProbe: () -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.settings_model_network_test_label), style = MaterialTheme.typography.labelLarge)
+        Text(stringResource(R.string.settings_model_network_test_hint), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        OutlinedButton(runProbe, enabled = !running) {
+            if (running) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(stringResource(if (running) R.string.settings_model_network_test_running else R.string.settings_model_network_test_action))
+        }
+        for (result in results) {
+            val message = if (result.successful)
+                stringResource(R.string.settings_model_network_test_success, stringResource(modelNetworkTargetLabel(result.target)), result.elapsedMs)
+            else stringResource(R.string.settings_model_network_test_failure, modelNetworkFailureMessage(context, result))
+            Text(message, style = MaterialTheme.typography.bodySmall, color = if (result.successful) colors.primary else colors.error)
+        }
+    }
+}
+
+@Composable
+private fun SettingsNetworkSection(
+    registry: SettingsSearchTargetRegistry, timeout: Float, changeTimeout: (Float) -> Unit,
+    hosts: String, hostIssue: CleartextHostIssue?, editHosts: (String) -> Unit,
+    mirror: LlmMirrorChoice, customUrl: String, chooseMirror: (LlmMirrorChoice, String) -> Unit, editUrl: (String) -> Unit,
+    testing: Boolean, results: List<ModelDownloadNetworkProbeResult>, runProbe: () -> Unit,
+) {
+    SettingsSearchTarget(registry, *SEARCH_TARGET_NETWORK) {
+        SectionCard(title = stringResource(R.string.settings_section_network)) {
+            NetworkSetting(registry, R.string.settings_search_item_api_timeout,
+                stringResource(R.string.settings_api_timeout_format, timeout.toInt())) {
+                Slider(timeout, changeTimeout, valueRange = 5f..120f, steps = 22)
+                Text(stringResource(R.string.settings_api_timeout_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            NetworkSetting(registry, R.string.settings_search_item_cleartext_hosts, stringResource(R.string.settings_cleartext_hosts_label)) {
+                val issueMessage = hostIssue?.let {
+                    val label = when (it.kind) {
+                        CleartextHostIssueKind.INVALID_HOST -> R.string.settings_cleartext_hosts_error_invalid
+                        CleartextHostIssueKind.PORT -> R.string.settings_cleartext_hosts_error_port
+                        CleartextHostIssueKind.SCHEME -> R.string.settings_cleartext_hosts_error_scheme
+                        CleartextHostIssueKind.PATH_OR_PARAMETERS -> R.string.settings_cleartext_hosts_error_path
+                    }
+                    stringResource(label, it.lineNumber)
+                }
+                OutlinedTextField(hosts, editHosts, Modifier.fillMaxWidth(), minLines = 2, isError = issueMessage != null,
+                    placeholder = { Text(stringResource(R.string.settings_cleartext_hosts_placeholder)) },
+                    supportingText = issueMessage?.let { { Text(it) } })
+                Text(stringResource(R.string.settings_cleartext_hosts_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            NetworkSetting(registry, R.string.settings_search_item_llm_mirror, stringResource(R.string.llm_mirror_section_label)) {
+                for (choice in LlmMirrorChoice.entries) {
+                    val label = when (choice) {
+                        LlmMirrorChoice.HF_OFFICIAL -> R.string.llm_mirror_hf_official
+                        LlmMirrorChoice.HF_MIRROR -> R.string.llm_mirror_hf_mirror
+                        LlmMirrorChoice.CUSTOM -> R.string.llm_mirror_custom
+                    }
+                    LlmMirrorRadioRow(stringResource(label), choice == mirror, enabled = true) { chooseMirror(choice, customUrl) }
+                }
+                if (mirror == LlmMirrorChoice.CUSTOM) OutlinedTextField(customUrl, editUrl, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(stringResource(R.string.llm_mirror_label)) }, placeholder = { Text(stringResource(R.string.llm_mirror_placeholder)) })
+            }
+            DownloadNetworkStatus(testing, results, runProbe)
+        }
+    }
+}
 
 private fun modelNetworkTargetLabel(target: ModelDownloadNetworkTarget): Int = when (target) {
     ModelDownloadNetworkTarget.TESSERACT_ARABIC -> R.string.settings_ocr_chip_tesseract_arabic
@@ -11536,10 +10250,10 @@ internal data class VoiceServiceAccount(
 )
 
 @Composable
-internal fun NetworkVoiceAccount(account: VoiceServiceAccount) {
+internal fun NetworkVoiceAccount(account: VoiceServiceAccount) = androidx.compose.runtime.key(account.accessKey) {
     TtsApiBaseUrlSelector(
         value = account.url.value,
-        options = account.plans.map { (label, url) -> TtsApiBaseUrlOption(stringResource(label), url) },
+        options = account.plans,
         onValueChange = account.url::edit,
         endpointResolver = account.resolve,
         showSelectedUrl = false,

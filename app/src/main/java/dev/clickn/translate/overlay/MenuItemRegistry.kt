@@ -27,7 +27,7 @@ object MenuItemRegistry {
         val onSwitchToInputTranslate: () -> Unit,
     )
 
-    private enum class Action(
+    internal enum class Action(
         @DrawableRes val icon: Int,
         @StringRes val label: Int,
         val callback: (Callbacks) -> (() -> Unit),
@@ -48,7 +48,7 @@ object MenuItemRegistry {
     }
 
     // A mode slot switches away from the active mode, even in an order with only one such slot.
-    private fun action(id: MenuItemId, current: FloatingSkill): Action = when (id) {
+    internal fun action(id: MenuItemId, current: FloatingSkill): Action = when (id) {
         MenuItemId.REGION -> Action.REGION
         MenuItemId.LANGUAGE_PAIR -> Action.LANGUAGE
         MenuItemId.PRESET_SWITCH -> Action.PRESET

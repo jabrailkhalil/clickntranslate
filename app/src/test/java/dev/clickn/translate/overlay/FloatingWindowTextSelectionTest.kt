@@ -210,7 +210,7 @@ class FloatingWindowTextSelectionTest {
             Case(
                 "settings preview uses the same styled text renderer",
                 settingsSource,
-                "val renderedText = styledFloatingWindowText(",
+                "styledFloatingWindowText(listOf(pair),",
             ),
             Case(
                 "all rows use one selectable text host",

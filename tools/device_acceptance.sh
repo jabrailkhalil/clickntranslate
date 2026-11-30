@@ -157,6 +157,10 @@ done
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW allow
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS allow
 run_tests device-suite || failure=1
+mkdir -p "$report/settings-preview"
+for frame in SOLID DASHED DOTTED DOUBLE GROOVE; do
+  adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/qa-settings-preview/$frame.png" > "$report/settings-preview/$frame.png" || failure=1
+done
 # Preserve compact-screen layouts and failure states from the actual device suite.
 for journey in voice-manager glossary-add translation-memory; do
   source="files/qa-$journey/candidate/light-en"

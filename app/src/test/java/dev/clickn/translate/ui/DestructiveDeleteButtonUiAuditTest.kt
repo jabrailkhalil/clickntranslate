@@ -31,17 +31,25 @@ class DestructiveDeleteButtonUiAuditTest {
             Case("glossary delete confirmation stays disabled during its write", glossarySource,
                 "DestructiveTextButton(label = confirmLabel, onClick = onConfirm, enabled = !busy)"),
             Case("preset delete confirmation", settingsSource, "label = stringResource(R.string.settings_translation_preset_delete)"),
-            Case("font and model delete confirmations", settingsSource, "label = stringResource(R.string.settings_model_delete_confirm_yes)"),
+            Case("model delete confirmation title", settingsSource, "title = stringResource(R.string.settings_model_delete_confirm_title)"),
+            Case("model delete confirmation action", settingsSource, "acceptLabel = R.string.settings_model_delete_confirm_yes"),
+            Case("destructive dialog action style", settingsSource, "DestructiveTextButton(label = stringResource(acceptLabel)"),
             Case("preset list delete stays neutral", settingsSource, "TextButton(onClick = onDelete)"),
         ).forEach { case ->
             assertTrue(case.name, case.source.contains(case.marker))
         }
 
-        assertEquals(
-            "settings has font, preset, and four model delete confirmations",
-            6,
-            settingsSource.countOccurrences("DestructiveTextButton("),
-        )
+        val controls = settingsSource.substringAfter("private fun ModelPackageControls(")
+            .substringBefore("private fun SettingsDecisionDialog(")
+        assertTrue("model package removal requires destructive confirmation",
+            controls.contains("SettingsDecisionDialog(") && controls.contains("destructive = true"))
+        for (family in listOf("Paddle", "Manga", "Orientation", "LocalLlm")) {
+            assertTrue("$family uses the shared package actions", settingsSource.contains("ModelPackageLabels.$family, status"))
+        }
+        val font = settingsSource.substringAfter("pendingOverlayFontDelete?.let { font ->")
+            .substringBefore("mlKitMissingModelsPrompt?.let")
+        assertTrue("font removal requires destructive confirmation",
+            font.contains("DestructiveTextButton(") || (font.contains("SettingsDecisionDialog(") && font.contains("destructive = true")))
         assertEquals(
             "glossary has one destructive delete confirmation",
             1,

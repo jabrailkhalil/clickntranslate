@@ -30,6 +30,9 @@ class SettingsNetworkVoiceAccountDeviceTest {
         lateinit var plan: String
         lateinit var warning: String
         lateinit var defaultMiniMax: String
+        lateinit var keyLabel: String
+        lateinit var reveal: String
+        lateinit var conceal: String
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 official = activity.getString(form.mimoAccount.plans.first().first)
@@ -38,13 +41,13 @@ class SettingsNetworkVoiceAccountDeviceTest {
                 custom = activity.getString(R.string.settings_tts_endpoint_custom)
                 warning = activity.getString(R.string.settings_tts_mimo_token_plan_restriction)
                 address = activity.getString(R.string.settings_tts_api_base_url)
+                keyLabel = activity.getString(R.string.settings_tts_api_key)
+                reveal = activity.getString(R.string.secret_show)
+                conceal = activity.getString(R.string.secret_hide)
                 activity.setContent {
                     MaterialTheme {
                         Column(Modifier.width(290.dp)) {
-                            when (provider) {
-                                0 -> NetworkVoiceAccount(form.mimoAccount)
-                                else -> NetworkVoiceAccount(form.miniMaxAccount)
-                            }
+                            NetworkVoiceAccount(if (provider == 0) form.mimoAccount else form.miniMaxAccount)
                         }
                     }
                 }
@@ -52,10 +55,16 @@ class SettingsNetworkVoiceAccountDeviceTest {
             compose.onNodeWithText(official).assertIsDisplayed().performClick()
             compose.onNodeWithText(custom).performClick()
             compose.onNode(hasSetTextAction() and hasText(address)).performTextReplacement("https://speech.example.test/v1")
+            compose.onNode(hasSetTextAction() and hasText(keyLabel)).performTextReplacement("sample-mimo-key")
+            compose.onNodeWithContentDescription(reveal).performClick()
+            compose.onNodeWithContentDescription(conceal).assertIsDisplayed()
             compose.runOnIdle { assertEquals("https://speech.example.test/v1", form.mimoBaseUrl.value); provider = 1 }
             compose.onNodeWithText(defaultMiniMax).assertIsDisplayed()
             compose.onNodeWithText(warning).assertDoesNotExist()
+            compose.onNodeWithContentDescription(reveal).assertIsDisplayed()
+            compose.onNode(hasSetTextAction() and hasText(keyLabel)).performTextReplacement("sample-minimax-key")
             compose.runOnIdle { provider = 0 }
+            compose.onNodeWithContentDescription(reveal).assertIsDisplayed()
             compose.onNodeWithText("https://speech.example.test/v1").assertIsDisplayed()
             compose.onNodeWithText(custom).performClick()
             compose.onNodeWithText(plan).performClick()
@@ -64,6 +73,8 @@ class SettingsNetworkVoiceAccountDeviceTest {
             compose.runOnIdle {
                 assertEquals(form.mimoAccount.plans.last().second, form.mimoBaseUrl.value)
                 assertEquals(form.miniMaxAccount.plans.first().second, form.miniMaxBaseUrl.value)
+                assertEquals("sample-minimax-key", form.miniMaxApiKey.value)
+                assertEquals("sample-mimo-key", form.mimoApiKey.value)
             }
         }
     }

@@ -5,10 +5,12 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
@@ -19,7 +21,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.clickn.translate.R
 import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.data.FloatingSkill
 import dev.clickn.translate.data.Languages
+import dev.clickn.translate.data.MenuItemId
 import dev.clickn.translate.translate.BalanceAmount
 import dev.clickn.translate.translate.ConnectionBalance
 import dev.clickn.translate.translate.TestResult
@@ -42,6 +46,46 @@ import org.junit.runner.RunWith
 class TranslatorSettingsJourneyTest {
     @get:Rule val compose = createEmptyComposeRule()
     private enum class Choice(val code: String) { ENGLISH("en"), FRENCH("fr") }
+
+    @Test fun providerCredentialsAndMenuOrderOnCompactForm() {
+        val accounts = ProviderAccountDraft()
+        val showOrder = mutableStateOf(false)
+        val firstOrder = listOf(MenuItemId.HOME, MenuItemId.SETTINGS, MenuItemId.REGION)
+        val order = mutableStateOf(firstOrder)
+        host(content = {
+            Column(Modifier.widthIn(max = 288.dp)) {
+                if (showOrder.value) ArcMenuOrderEditor(order.value, FloatingSkill.FULL_SCREEN) { order.value = it }
+                else ProviderFields(accounts, ProviderSetting.YoudaoKey, ProviderSetting.YoudaoSecret)
+            }
+        }) { ctx, _, shot ->
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields.assertCountEquals(2)
+            fields[0].performTextReplacement("fixture-account")
+            fields[1].performTextReplacement("fixture-password")
+            compose.onAllNodesWithContentDescription(ctx.getString(R.string.secret_show))[1].performClick()
+            compose.onNodeWithText("fixture-password").assertIsDisplayed()
+            shot("07-account-fields")
+            compose.runOnIdle {
+                assertEquals("fixture-account", accounts[ProviderSetting.YoudaoKey])
+                assertEquals("fixture-password", accounts[ProviderSetting.YoudaoSecret])
+                showOrder.value = true
+            }
+            val handles = compose.onAllNodesWithContentDescription(ctx.getString(R.string.settings_arc_menu_drag_handle))
+            handles.assertCountEquals(3)
+            val home = compose.onNodeWithText(ctx.getString(R.string.settings_arc_menu_item_home))
+            val region = compose.onNodeWithText(ctx.getString(R.string.settings_arc_menu_item_region))
+            val before = home.fetchSemanticsNode().boundsInRoot.center
+            val after = region.fetchSemanticsNode().boundsInRoot.center
+            handles[0].performTouchInput {
+                down(center)
+                advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+                moveBy(Offset(0f, after.y - before.y))
+                up()
+            }
+            compose.runOnIdle { assertEquals(listOf(MenuItemId.SETTINGS, MenuItemId.REGION, MenuItemId.HOME), order.value) }
+            shot("08-reordered-menu")
+        }
+    }
 
     @Test fun connectionStatesAndPicker() {
         val key = mutableStateOf(0)

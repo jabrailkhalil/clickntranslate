@@ -1017,7 +1017,7 @@ class SettingsScreenModelStatusTest {
             ),
             Case(
                 name = "typography preview reserves space and grows for larger text",
-                expectedPattern = Regex("""AndroidView\([\s\S]*?\.heightIn\(min = 80\.dp\)"""),
+                expectedPattern = Regex("""\.heightIn\(min = 80\.dp\)[\s\S]*?AndroidView\([\s\S]*?then\(space\)"""),
             ),
             Case(
                 name = "font message keeps stable reserved height",

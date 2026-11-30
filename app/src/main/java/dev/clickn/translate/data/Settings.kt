@@ -24,6 +24,23 @@ const val DEFAULT_ANTHROPIC_MODEL = "deepseek-v4-flash"
 const val MIN_TTS_PLAYBACK_GAIN_DB = 0
 const val MAX_TTS_PLAYBACK_GAIN_DB = 24
 
+/** Values used when settings or portable presets omit the corresponding fields. */
+private object TranslationDefaults {
+    const val OPENAI_URL = "https://api.deepseek.com/v1/"
+    const val OPENAI_MODEL = "deepseek-v4-flash"
+    const val LINGVA_URL = "https://lingva.vercel.app"
+    const val LIBRETRANSLATE_URL = "https://translate.disroot.org"
+    const val TENCENT_REGION = "ap-guangzhou"
+    const val API_TIMEOUT_SECONDS = 30
+    const val CONTEXT_TOKENS = 2048
+    const val OUTPUT_TOKENS = 256
+    const val TEXT_SIZE_SP = 14
+    const val DBNET_PROBABILITY = 0.25f
+    const val DBNET_BOX_SCORE = 0.5f
+    const val PADDLE_UNCLIP = 1.55f
+    const val MANGA_UNCLIP = 1.65f
+}
+
 /** Keep the operation button visible even with malformed imported settings. */
 internal fun normalizedFloatingButtonAlpha(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0.1f, 1f) else 1f
@@ -66,9 +83,9 @@ fun defaultTranslationTarget(locale: java.util.Locale = java.util.Locale.getDefa
 /** User configuration shared by screen, image and text translation. */
 @Serializable
 data class Settings(
-    val baseUrl: String = "https://api.deepseek.com/v1/",
+    val baseUrl: String = TranslationDefaults.OPENAI_URL,
     val apiKey: String = "",
-    val model: String = "deepseek-v4-flash",
+    val model: String = TranslationDefaults.OPENAI_MODEL,
     val anthropicBaseUrl: String = DEFAULT_ANTHROPIC_BASE_URL,
     val anthropicApiKey: String = "",
     val anthropicModel: String = DEFAULT_ANTHROPIC_MODEL,
@@ -110,7 +127,7 @@ data class Settings(
     val captureRegionBorderStyle: CaptureRegionBorderStyle = CaptureRegionBorderStyle.SOLID,
     val captureRegionAdjustmentEnabled: Boolean = false,
     val overlayStyleMode: OverlayStyleMode = OverlayStyleMode.FIXED,
-    val overlayTextSizeSp: Int = 14,
+    val overlayTextSizeSp: Int = TranslationDefaults.TEXT_SIZE_SP,
     val overlayTextStyle: OverlayTextStyle = OverlayTextStyle(),
     val overlayAlpha: Float = 1f,
     val overlayFontFileName: String = "",
@@ -207,7 +224,7 @@ data class Settings(
     val paddleAiStudioToken: String = "",
     val tencentSecretId: String = "",
     val tencentSecretKey: String = "",
-    val tencentRegion: String = "ap-guangzhou",
+    val tencentRegion: String = TranslationDefaults.TENCENT_REGION,
     /** 腾讯云 OCR 接口类型。三种选择各自有独立配额、价格、识别能力。 */
     val tencentOcrEndpoint: TencentOcrEndpoint = TencentOcrEndpoint.GENERAL_BASIC,
     /**
@@ -238,8 +255,8 @@ data class Settings(
     val translationMemoryEnabled: Boolean = true,
     val foregroundAppDetectionMode: ForegroundAppDetectionMode = ForegroundAppDetectionMode.AUTO,
     val sendAppNameToTranslator: Boolean = false,
-    val lingvaBaseUrl: String = "https://lingva.vercel.app",
-    val libreTranslateBaseUrl: String = "https://translate.disroot.org",
+    val lingvaBaseUrl: String = TranslationDefaults.LINGVA_URL,
+    val libreTranslateBaseUrl: String = TranslationDefaults.LIBRETRANSLATE_URL,
     val libreTranslateApiKey: String = "",
     val myMemoryEmail: String = "",
     val deeplApiKey: String = "",
@@ -335,7 +352,7 @@ data class Settings(
      * connect/read/write/call 都用这个值（call 是总超时上限）。
      * 模型下载（PaddleOCR 模型 ~20MB）不受这个限制，走默认 60s 的下载 client。
      */
-    val apiTimeoutSeconds: Int = 30,
+    val apiTimeoutSeconds: Int = TranslationDefaults.API_TIMEOUT_SECONDS,
     /**
      * OCR 后合并相邻 box：把同一行内左右邻接的小 box 合并成一个，文本用空格拼接，
      * box 取 union。漫画 / 字幕场景百度等引擎经常把一句话拆成多段，开启后能让译文
@@ -402,30 +419,30 @@ data class Settings(
      */
     val dictionaryPrompt: String = DEFAULT_DICTIONARY_PROMPT,
     /** 端侧 LLM 上下文窗口大小（token）。Click'n'Translate OCR 段落短，2048 足够；越大越占内存。 */
-    val localLlmContextSize: Int = 2048,
+    val localLlmContextSize: Int = TranslationDefaults.CONTEXT_TOKENS,
     /** 端侧 LLM 单次最长生成 token 数。Click'n'Translate场景译文很少超过 256 token。 */
-    val localLlmMaxNewTokens: Int = 256,
+    val localLlmMaxNewTokens: Int = TranslationDefaults.OUTPUT_TOKENS,
     /**
      * PaddleOCR / MangaOCR 共用 DBNet 检测的二值化阈值。prob map > 此值视为前景。
      * 主线 PaddleOCR 默认 0.3；Click'n'Translate降到 0.25 让漫画小气泡、淡色字、长竖排能稳定捕获。
      * 用户可在设置→OCR→"检测高级阈值"调到 0.15–0.4，过低引入噪声 box / 过高漏小字。
      */
-    val dbnetProbThresh: Float = 0.25f,
+    val dbnetProbThresh: Float = TranslationDefaults.DBNET_PROBABILITY,
     /**
      * DBNet 连通域平均概率阈值。连通域内像素的 prob 均值低于此值视为噪声丢弃。
      * 主线默认 0.6；Click'n'Translate降到 0.5 配合 [dbnetProbThresh] 一起放宽，捕获概率响应在边界的小字。
      */
-    val dbnetBoxScoreThresh: Float = 0.5f,
+    val dbnetBoxScoreThresh: Float = TranslationDefaults.DBNET_BOX_SCORE,
     /**
      * PaddleOCR DBNet 旋转矩形外扩比例。从二值连通域到最终 box 的 unclip 操作，
      * 越大 box 包得越宽。普通 PaddleOCR 保持 1.55，避免为了日漫 crop 需求改变通用 OCR 行为。
      */
-    val dbnetUnclipRatio: Float = 1.55f,
+    val dbnetUnclipRatio: Float = TranslationDefaults.PADDLE_UNCLIP,
     /**
      * manga-ocr 专用 DBNet 外扩比例。manga-ocr 识别整气泡 crop，竖排/手绘字体更怕首尾字被裁；
      * 1.65 比 PaddleOCR 常见 1.5 默认值多一点裁剪余量，同时仍避免过度吞邻泡。
      */
-    val mangaOcrDbnetUnclipRatio: Float = 1.65f,
+    val mangaOcrDbnetUnclipRatio: Float = TranslationDefaults.MANGA_UNCLIP,
     /** 兼容旧存档保留的退役字段；读取、保存和运行时始终强制为 0。 */
     val bubbleClusterGap: Int = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
     /** 兼容旧存档保留的退役字段；读取、保存和运行时始终强制为 0。 */
@@ -550,7 +567,7 @@ data class OpenAiRequestOptions(
     val customThinkingEnabledJson: String = "{}",
     /** Root JSON fields merged only when custom thinking format is selected and thinking is off. */
     val customThinkingDisabledJson: String = "{}",
-    val temperature: Double = 0.3,
+    val temperature: Double = DEFAULT_TEMPERATURE,
     val topP: Double? = null,
     val maxTokens: Int? = null,
     /**
@@ -561,25 +578,40 @@ data class OpenAiRequestOptions(
     val timeoutSeconds: Int = 120,
 ) {
     fun normalized(): OpenAiRequestOptions {
-        val unicode = !encodeUserTextBase64 && encodeUserTextUnicode
-        val detail = customImageDetail.trim().take(64)
-        val effort = customReasoningEffort.trim().take(64)
-        val enabled = customThinkingEnabledJson.trim().ifEmpty { "{}" }
-        val disabled = customThinkingDisabledJson.trim().ifEmpty { "{}" }
-        val warmth = if (temperature.isFinite()) temperature.coerceIn(0.0, 2.0) else .3
-        val nucleus = topP?.takeIf(Double::isFinite)?.coerceIn(0.0, 1.0)
-        val tokens = maxTokens?.takeIf { it > 0 }?.coerceAtMost(16384)
-        if (unicode == encodeUserTextUnicode && detail == customImageDetail && effort == customReasoningEffort &&
-            enabled == customThinkingEnabledJson && disabled == customThinkingDisabledJson && warmth == temperature &&
-            nucleus == topP && tokens == maxTokens) return this
-        return copy(temperature = warmth, topP = nucleus, maxTokens = tokens, encodeUserTextUnicode = unicode,
-            customImageDetail = detail, customReasoningEffort = effort, customThinkingEnabledJson = enabled, customThinkingDisabledJson = disabled)
+        // Most requests use the same already-normalized snapshot for multiple text segments.
+        if (!(encodeUserTextBase64 && encodeUserTextUnicode) &&
+            customImageDetail.isWireToken() && customReasoningEffort.isWireToken() &&
+            customThinkingEnabledJson.isTrimmedNonempty() && customThinkingDisabledJson.isTrimmedNonempty() &&
+            temperature in 0.0..2.0 && (topP == null || topP in 0.0..1.0) &&
+            (maxTokens == null || maxTokens in 1..MAX_OUTPUT_TOKENS)
+        ) return this
+
+        return copy(
+            encodeUserTextUnicode = encodeUserTextUnicode && !encodeUserTextBase64,
+            customImageDetail = customImageDetail.wireToken(),
+            customReasoningEffort = customReasoningEffort.wireToken(),
+            customThinkingEnabledJson = customThinkingEnabledJson.trim().ifEmpty { "{}" },
+            customThinkingDisabledJson = customThinkingDisabledJson.trim().ifEmpty { "{}" },
+            temperature = temperature.takeIf(Double::isFinite)?.coerceIn(0.0, 2.0) ?: DEFAULT_TEMPERATURE,
+            topP = topP?.takeIf(Double::isFinite)?.coerceIn(0.0, 1.0),
+            maxTokens = maxTokens?.takeIf { it > 0 }?.coerceAtMost(MAX_OUTPUT_TOKENS),
+        )
     }
 
-    fun imageDetailWireValue(): String? =
-        if (imageDetail == RemoteImageDetail.CUSTOM) customImageDetail.trim().take(64).takeIf(String::isNotEmpty) else imageDetail.wireValue
+    fun imageDetailWireValue(): String? = when (imageDetail) {
+        RemoteImageDetail.CUSTOM -> customImageDetail.wireToken().ifEmpty { null }
+        else -> imageDetail.wireValue
+    }
+
+    private fun String.isTrimmedNonempty() = isNotEmpty() && !first().isWhitespace() && !last().isWhitespace()
+    private fun String.isWireToken() = isEmpty() || (length <= MAX_TOKEN_LENGTH && isTrimmedNonempty())
+    private fun String.wireToken() = trim().take(MAX_TOKEN_LENGTH)
 
     companion object {
+        private const val DEFAULT_TEMPERATURE = 0.3
+        private const val MAX_OUTPUT_TOKENS = 16_384
+        private const val MAX_TOKEN_LENGTH = 64
+
         const val DEFAULT_USER_MESSAGE_TEMPLATE: String =
             "<text_to_translate>\n{text}\n</text_to_translate>"
 
@@ -594,8 +626,8 @@ data class TranslationPreset(
     val id: String,
     val name: String,
     val shortName: String = name.take(8),
-    val baseUrl: String = "https://api.deepseek.com/v1/",
-    val model: String = "deepseek-v4-flash",
+    val baseUrl: String = TranslationDefaults.OPENAI_URL,
+    val model: String = TranslationDefaults.OPENAI_MODEL,
     val anthropicBaseUrl: String = DEFAULT_ANTHROPIC_BASE_URL,
     val anthropicModel: String = DEFAULT_ANTHROPIC_MODEL,
     val sourceLang: String = Languages.AUTO.code,
@@ -616,7 +648,7 @@ data class TranslationPreset(
     val customBorderColor: Int = 0x00000000,
     val customBorderWidth: Int = 0,
     val customBorderStyle: BorderStyle = BorderStyle.SOLID,
-    val overlayTextSizeSp: Int = 14,
+    val overlayTextSizeSp: Int = TranslationDefaults.TEXT_SIZE_SP,
     val overlayTextStyle: OverlayTextStyle = OverlayTextStyle(),
     val overlayAlpha: Float = 0.85f,
     val overlayFontFileName: String = "",
@@ -632,8 +664,8 @@ data class TranslationPreset(
     val ttsEnabled: Boolean = false,
     val ttsProvider: TtsProvider = TtsProvider.SYSTEM,
     val translatorEngine: TranslatorEngine = TranslatorEngine.OPENAI,
-    val lingvaBaseUrl: String = "https://lingva.vercel.app",
-    val libreTranslateBaseUrl: String = "https://translate.disroot.org",
+    val lingvaBaseUrl: String = TranslationDefaults.LINGVA_URL,
+    val libreTranslateBaseUrl: String = TranslationDefaults.LIBRETRANSLATE_URL,
     val deeplPro: Boolean = false,
     val deeplProtocol: DeeplProtocol = DeeplProtocol.OFFICIAL,
     val deeplBaseUrl: String = "",
@@ -645,12 +677,12 @@ data class TranslationPreset(
     val baiduOcrLanguage: BaiduOcrLanguage = BaiduOcrLanguage.CHN_ENG,
     val umiOcrBaseUrl: String = "",
     val lunaOcrBaseUrl: String = "",
-    val tencentRegion: String = "ap-guangzhou",
+    val tencentRegion: String = TranslationDefaults.TENCENT_REGION,
     val tencentOcrEndpoint: TencentOcrEndpoint = TencentOcrEndpoint.GENERAL_BASIC,
     val tencentOcrLanguage: TencentOcrLanguage = TencentOcrLanguage.AUTO,
     val paddleModelVersion: PaddleModelVersion = PaddleModelVersion.V5_MOBILE,
     val paddleDetectionProfile: PaddleDetectionProfile = PaddleDetectionProfile.FAST,
-    val apiTimeoutSeconds: Int = 30,
+    val apiTimeoutSeconds: Int = TranslationDefaults.API_TIMEOUT_SECONDS,
     val mergeAdjacentBlocks: Boolean = false,
     val mergeStrength: MergeStrength = MergeStrength.STANDARD,
     val textOrientationAutoDetect: Boolean = true,
@@ -661,12 +693,12 @@ data class TranslationPreset(
     val translationOutputDirection: TranslationOutputDirection = TranslationOutputDirection.FOLLOW_RECOGNITION,
     val translationGlossaryEnabled: Boolean = true,
     val sendAppNameToTranslator: Boolean = false,
-    val localLlmContextSize: Int = 2048,
-    val localLlmMaxNewTokens: Int = 256,
-    val dbnetProbThresh: Float = 0.25f,
-    val dbnetBoxScoreThresh: Float = 0.5f,
-    val dbnetUnclipRatio: Float = 1.55f,
-    val mangaOcrDbnetUnclipRatio: Float = 1.65f,
+    val localLlmContextSize: Int = TranslationDefaults.CONTEXT_TOKENS,
+    val localLlmMaxNewTokens: Int = TranslationDefaults.OUTPUT_TOKENS,
+    val dbnetProbThresh: Float = TranslationDefaults.DBNET_PROBABILITY,
+    val dbnetBoxScoreThresh: Float = TranslationDefaults.DBNET_BOX_SCORE,
+    val dbnetUnclipRatio: Float = TranslationDefaults.PADDLE_UNCLIP,
+    val mangaOcrDbnetUnclipRatio: Float = TranslationDefaults.MANGA_UNCLIP,
     val bubbleClusterGap: Int = MangaOcrAdvancedSettingsPolicy.BUBBLE_CLUSTER_GAP,
     val mangaOcrCropPaddingPx: Int = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX,
     val settingsHash: String = ""
@@ -885,98 +917,62 @@ enum class MenuItemId {
     INPUT_TRANSLATE_SKILL,
 }
 
-/** 弧菜单分页 / 默认顺序常量。 */
+/** Saved menu layouts are ordered action IDs. Page size includes the button to advance a page. */
 object FloatingMenu {
-    /** 每页按钮数范围；该数量包含「下一组」翻页键。 */
     const val MIN_PAGE_SIZE: Int = 2
     const val MAX_PAGE_SIZE: Int = 6
     const val DEFAULT_PAGE_SIZE: Int = 5
-    /** 旧调用点兼容别名，等同 [DEFAULT_PAGE_SIZE]。 */
     const val PAGE_SIZE: Int = DEFAULT_PAGE_SIZE
 
     fun coercePageSize(value: Int): Int = value.coerceIn(MIN_PAGE_SIZE, MAX_PAGE_SIZE)
 
-    /**
-     * 全部已知 MenuItemId 的稳定顺序（用于读 Settings 时补齐遗漏 + 默认值）。
-     * 任何不在此列表的 id（未来新增引脚 / 引入第三方 plugin）都视为未知 silently 跳过。
-     */
-    val ALL_ORDER: List<MenuItemId> = listOf(
-        MenuItemId.LOOP,
-        MenuItemId.REGION,
-        MenuItemId.LANGUAGE_PAIR,
-        MenuItemId.PRESET_SWITCH,
-        MenuItemId.SETTINGS,
-        MenuItemId.HOME,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.INPUT_TRANSLATE_SKILL,
-    )
+    // Enum declaration order is also the order in which absent actions were appended on upgrade.
+    val ALL_ORDER: List<MenuItemId> = MenuItemId.entries
 
-    /**
-     * 首次安装默认顺序：循环、选区、两个技能槽、语言、预设、设置、返回主应用。
-     * 把「技能槽」放在「返回主应用」之前——拖球到菜单时手指先经过的位置留给「常用动作」，
-     * HOME 作为"离场"动作放最后符合直觉。
-     */
-    val DEFAULT_ORDER: List<MenuItemId> = listOf(
-        MenuItemId.LOOP,
-        MenuItemId.REGION,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.INPUT_TRANSLATE_SKILL,
-        MenuItemId.LANGUAGE_PAIR,
-        MenuItemId.PRESET_SWITCH,
-        MenuItemId.SETTINGS,
-        MenuItemId.HOME
-    )
-
-    /**
-     * Keeps a user's custom order, removes unknown/duplicate entries, and inserts newly added
-     * actions beside the existing mode slots instead of hiding them on the last page.
-     */
-    fun normalizeOrder(order: List<MenuItemId>): List<MenuItemId> {
-        val valid = order.filterTo(linkedSetOf()) { it in ALL_ORDER }
-        if (valid.isEmpty()) return DEFAULT_ORDER
-        val resolved = valid.toMutableList()
-        for (action in ALL_ORDER) {
-            if (action in valid) continue
-            val previous = if (action == MenuItemId.INPUT_TRANSLATE_SKILL) resolved.indexOf(MenuItemId.FULL_SCREEN_SKILL) else -1
-            if (previous == -1) resolved += action else resolved.add(previous + 1, action)
-        }
-        val older = resolved - MenuItemId.INPUT_TRANSLATE_SKILL
-        return when (older) {
-            LEGACY_DEFAULT_ORDER_BEFORE_PRESET_LANGUAGE_SWAP, LEGACY_DEFAULT_ORDER_BEFORE_PRESET_SKILL_SWAP,
-            LEGACY_DEFAULT_ORDER_BEFORE_SKILL_SWAP -> DEFAULT_ORDER
-            else -> resolved
-        }
+    private fun defaultLayout(vararg middle: MenuItemId): List<MenuItemId> = buildList {
+        add(MenuItemId.LOOP)
+        add(MenuItemId.REGION)
+        addAll(middle)
+        add(MenuItemId.HOME)
     }
 
-    val LEGACY_DEFAULT_ORDER_BEFORE_PRESET_LANGUAGE_SWAP: List<MenuItemId> = listOf(
-        MenuItemId.LOOP,
-        MenuItemId.REGION,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.PRESET_SWITCH,
-        MenuItemId.LANGUAGE_PAIR,
-        MenuItemId.SETTINGS,
-        MenuItemId.HOME
+    val DEFAULT_ORDER = defaultLayout(
+        MenuItemId.FULL_SCREEN_SKILL, MenuItemId.INPUT_TRANSLATE_SKILL,
+        MenuItemId.LANGUAGE_PAIR, MenuItemId.PRESET_SWITCH, MenuItemId.SETTINGS,
+    )
+    val LEGACY_DEFAULT_ORDER_BEFORE_PRESET_LANGUAGE_SWAP = defaultLayout(
+        MenuItemId.FULL_SCREEN_SKILL, MenuItemId.PRESET_SWITCH, MenuItemId.LANGUAGE_PAIR, MenuItemId.SETTINGS,
+    )
+    val LEGACY_DEFAULT_ORDER_BEFORE_PRESET_SKILL_SWAP = defaultLayout(
+        MenuItemId.PRESET_SWITCH, MenuItemId.FULL_SCREEN_SKILL, MenuItemId.LANGUAGE_PAIR, MenuItemId.SETTINGS,
+    )
+    val LEGACY_DEFAULT_ORDER_BEFORE_SKILL_SWAP = defaultLayout(
+        MenuItemId.PRESET_SWITCH, MenuItemId.SETTINGS, MenuItemId.LANGUAGE_PAIR, MenuItemId.FULL_SCREEN_SKILL,
     )
 
-    val LEGACY_DEFAULT_ORDER_BEFORE_PRESET_SKILL_SWAP: List<MenuItemId> = listOf(
-        MenuItemId.LOOP,
-        MenuItemId.REGION,
-        MenuItemId.PRESET_SWITCH,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.LANGUAGE_PAIR,
-        MenuItemId.SETTINGS,
-        MenuItemId.HOME
+    private val historicalLayouts = setOf(
+        LEGACY_DEFAULT_ORDER_BEFORE_PRESET_LANGUAGE_SWAP,
+        LEGACY_DEFAULT_ORDER_BEFORE_PRESET_SKILL_SWAP,
+        LEGACY_DEFAULT_ORDER_BEFORE_SKILL_SWAP,
     )
 
-    val LEGACY_DEFAULT_ORDER_BEFORE_SKILL_SWAP: List<MenuItemId> = listOf(
-        MenuItemId.LOOP,
-        MenuItemId.REGION,
-        MenuItemId.PRESET_SWITCH,
-        MenuItemId.SETTINGS,
-        MenuItemId.LANGUAGE_PAIR,
-        MenuItemId.FULL_SCREEN_SKILL,
-        MenuItemId.HOME
-    )
+    fun normalizeOrder(order: List<MenuItemId>): List<MenuItemId> {
+        val saved = order.filterTo(linkedSetOf()) { it in ALL_ORDER }
+        if (saved.isEmpty()) return DEFAULT_ORDER
+
+        val input = MenuItemId.INPUT_TRANSLATE_SKILL
+        for (action in ALL_ORDER) if (action != input) saved.add(action)
+        // Old defaults can also arrive from an intermediate version that already wrote an input slot.
+        if (saved.filterNot { it == input } in historicalLayouts) return DEFAULT_ORDER
+        if (input in saved) return saved.toList()
+
+        return buildList {
+            for (action in saved) {
+                add(action)
+                if (action == MenuItemId.FULL_SCREEN_SKILL) add(input)
+            }
+        }
+    }
 }
 
 /**
@@ -1244,10 +1240,10 @@ object TtsProviderSerializer : KSerializer<TtsProvider> {
 }
 
 internal fun parseTtsProvider(raw: String, fallback: TtsProvider = TtsProvider.SYSTEM): TtsProvider =
-    when (raw.trim()) {
-        "VOLCENGINE_GATEWAY" -> TtsProvider.VOLCENGINE
+    when (val value = raw.trim()) {
         "ALIYUN_GATEWAY" -> TtsProvider.SYSTEM
-        else -> runCatching { TtsProvider.valueOf(raw.trim()) }.getOrDefault(fallback)
+        "VOLCENGINE_GATEWAY" -> TtsProvider.VOLCENGINE
+        else -> TtsProvider.entries.firstOrNull { it.name == value } ?: fallback
     }
 
 @Serializable
@@ -1449,12 +1445,12 @@ enum class TencentOcrLanguage(
 }
 
 @Serializable
-enum class OcrEngineKind {
+enum class OcrEngineKind(internal val preserveImageTones: Boolean = false) {
     UMI_OCR,          // Umi-OCR HTTP service running on LAN/PC.
     LUNA_OCR,         // LunaTranslator HTTP service running on LAN/PC.
-    ML_KIT_AUTO,      // 自动选 latin / 日 / 韩 / 中（按文字类型探测）
+    ML_KIT_AUTO(preserveImageTones = true),      // 自动选 latin / 日 / 韩 / 中（按文字类型探测）
     ML_KIT_LATIN,
-    ML_KIT_JAPANESE,
+    ML_KIT_JAPANESE(preserveImageTones = true),
     ML_KIT_CHINESE,
     ML_KIT_KOREAN,    // ML Kit 韩文识别器（端侧、~20MB 模型按需下载）
     BAIDU,            // 百度通用文字识别（云端，需要 API Key + Secret）
@@ -1462,7 +1458,7 @@ enum class OcrEngineKind {
     YOUDAO,           // 有道智云通用文字识别 ocrapi（云端，需要 AppKey + AppSecret）
     PADDLE_AI_STUDIO, // PaddleOCR AI Studio async jobs API (cloud, requires bearer token)
     PADDLE_ONNX,      // PaddleOCR PP-OCRv5 mobile (ONNX Runtime 端侧，按需下载模型)
-    MANGA_OCR_JA,     // l0wgear/manga-ocr-2025-onnx 日漫专用（端侧；复用 PaddleOCR DBNet 检测；~140MB 按需下载，需开代理）
+    MANGA_OCR_JA(preserveImageTones = true),     // l0wgear/manga-ocr-2025-onnx 日漫专用（端侧；复用 PaddleOCR DBNet 检测；~140MB 按需下载，需开代理）
     TESSERACT_ARABIC, // Local Arabic + English; explicit verified ara/eng model download.
 }
 
@@ -1480,17 +1476,9 @@ enum class LoopTextRegionMode {
     ANYWHERE,
 }
 
-/**
- * 此引擎是否要求 [CaptureService] 跳过 [PreprocessOptions.invert] / [PreprocessOptions.binarize]
- * 预处理，保留原图的颜色、灰阶和抗锯齿边缘。MANGA_OCR_JA 依赖漫画原图细节；ML Kit
- * Japanese 的字符识别也会被全屏 Otsu 二值化破坏细笔画和描边，因此这两个引擎和可能选择日文的 ML_KIT_AUTO 都走保真输入路径。
- *
- * 注：[PreprocessOptions.upscale2x] 仍会应用——DBNet 对小字检测有帮助，对 manga-ocr 224×224
- * squash resize 后无副作用。
- */
+/** Inversion and binarization erase detail used by these recognizers. Upscaling remains available. */
 val OcrEngineKind.needsRawBitmap: Boolean
-    get() = this == OcrEngineKind.MANGA_OCR_JA || this == OcrEngineKind.ML_KIT_JAPANESE ||
-        this == OcrEngineKind.ML_KIT_AUTO
+    get() = preserveImageTones
 
 fun Settings.dbnetUnclipRatioFor(engine: OcrEngineKind): Float =
     if (engine == OcrEngineKind.MANGA_OCR_JA) mangaOcrDbnetUnclipRatio else dbnetUnclipRatio
@@ -1596,7 +1584,7 @@ internal fun manualOverlayLayoutControlsEnabled(
 ): Boolean =
     !adaptiveOverlayActive(mode, renderMode)
 
-private const val ADAPTIVE_BLOCK_TEXT_SIZE_SP = 14
+private const val ADAPTIVE_BLOCK_TEXT_SIZE_SP = TranslationDefaults.TEXT_SIZE_SP
 private val adaptiveBlockTextStyle = OverlayTextStyle()
 
 internal fun Settings.effectiveOverlayRenderSettings(): Settings {
