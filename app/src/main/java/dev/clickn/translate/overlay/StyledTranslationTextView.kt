@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.TextView
 import dev.clickn.translate.data.OverlayTextAlignment
 import dev.clickn.translate.data.OverlayTextStyle
+import dev.clickn.translate.data.resolveTypeface
 import dev.clickn.translate.util.VerticalDiagnosticLog
 
 internal data class AdaptiveHorizontalTextLayoutSnapshot(val phase: AdaptiveTextLayoutPhase, val textHash: Int,
@@ -116,8 +117,7 @@ class StyledTranslationTextView(context: Context) : TextView(context) {
 
 fun StyledTranslationTextView.applyOverlayTextStyle(style: OverlayTextStyle, baseTypeface: Typeface?, baseLineSpacingMultiplier: Float = 1f) {
     val s = style.normalized()
-    val weight = (if (s.bold) Typeface.BOLD else 0) or (if (s.italic) Typeface.ITALIC else 0)
-    typeface = Typeface.create(baseTypeface ?: Typeface.DEFAULT, weight)
+    typeface = s.resolveTypeface(baseTypeface)
     paintFlags = if (s.underline) paintFlags or Paint.UNDERLINE_TEXT_FLAG else paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
     letterSpacing = s.letterSpacingEm
     setLineSpacing(0f, s.lineSpacingMultiplier * baseLineSpacingMultiplier)

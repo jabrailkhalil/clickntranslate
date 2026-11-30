@@ -9,6 +9,7 @@ import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View
 import dev.clickn.translate.data.OverlayTextStyle
+import dev.clickn.translate.data.resolveTypeface
 import kotlin.math.roundToInt
 
 internal data class AdaptiveVerticalTextFitSnapshot(val phase: AdaptiveTextLayoutPhase, val textHash: Int,
@@ -59,8 +60,7 @@ class VerticalTextView(context: Context) : View(context) {
     fun applyTextStyle(style: OverlayTextStyle) { this.style = style.normalized(); configureFont() }
 
     private fun configureFont() {
-        val weight = (if (style.bold) Typeface.BOLD else 0) or (if (style.italic) Typeface.ITALIC else 0)
-        brush.typeface = Typeface.create(typeface ?: Typeface.DEFAULT, weight)
+        brush.typeface = style.resolveTypeface(typeface)
         brush.isUnderlineText = style.underline
         updateMetrics()
     }

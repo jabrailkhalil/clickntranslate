@@ -313,7 +313,10 @@ private fun LogImageDialog(path: String, dismiss: () -> Unit) {
 
 @Composable
 private fun LogImage(path: String, maxDimension: Int, modifier: Modifier) {
-    val decoded by produceState<Pair<Boolean, ImageBitmap?>>(false to null, path, maxDimension) {
+    var decoded by remember(path, maxDimension) {
+        mutableStateOf<Pair<Boolean, ImageBitmap?>>(false to null)
+    }
+    LaunchedEffect(path, maxDimension) {
         val image = withContext(Dispatchers.IO) {
             val metadata = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, metadata)
@@ -323,7 +326,7 @@ private fun LogImage(path: String, maxDimension: Int, modifier: Modifier) {
             }
             BitmapFactory.decodeFile(path, options)?.asImageBitmap()
         }
-        value = true to image
+        decoded = true to image
     }
     val bitmap = decoded.second
     if (bitmap != null) {

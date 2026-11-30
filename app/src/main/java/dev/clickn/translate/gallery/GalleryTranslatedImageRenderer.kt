@@ -18,6 +18,7 @@ import dev.clickn.translate.data.OverlayTextAlignment
 import dev.clickn.translate.data.OverlayTextStyle
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.effectiveOverlayRenderSettings
+import dev.clickn.translate.data.resolveTypeface
 import dev.clickn.translate.ocr.TextBlock
 import dev.clickn.translate.ocr.TextOrientation
 import dev.clickn.translate.overlay.ADAPTIVE_MIN_TEXT_SIZE_SP
@@ -153,8 +154,7 @@ class GalleryTranslatedImageRenderer @Inject constructor(
     }
 
     private class Lettering(private val canvas: Canvas, private val textStyle: OverlayTextStyle, base: Typeface?, private val scale: Float) {
-        private val font = Typeface.create(base ?: Typeface.DEFAULT,
-            (if (textStyle.bold) Typeface.BOLD else 0) or (if (textStyle.italic) Typeface.ITALIC else 0))
+        private val font = textStyle.resolveTypeface(base)
         private val alignment = when (textStyle.alignment) {
             OverlayTextAlignment.START -> Layout.Alignment.ALIGN_NORMAL
             OverlayTextAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER

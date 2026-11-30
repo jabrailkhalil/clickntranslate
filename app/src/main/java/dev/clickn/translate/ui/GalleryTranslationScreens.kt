@@ -828,13 +828,14 @@ private fun GalleryTaskHeading(task: GalleryTranslationTaskEntity, showTime: Boo
         Column(horizontalAlignment = Alignment.End) {
             GalleryStatusText(task.status)
             if (showTime && task.startedAtMs != null) {
-                val seconds by produceState<Long?>(initialValue = galleryTaskElapsedSeconds(task.startedAtMs, task.finishedAtMs, System.currentTimeMillis()),
-                    key1 = task.startedAtMs, key2 = task.finishedAtMs, key3 = task.status) {
-                    do {
-                        value = galleryTaskElapsedSeconds(task.startedAtMs, task.finishedAtMs, System.currentTimeMillis())
-                        if (task.finishedAtMs != null || task.status !in activeTaskStatuses) break
+                var seconds by remember(task.startedAtMs, task.finishedAtMs, task.status) {
+                    mutableStateOf(galleryTaskElapsedSeconds(task.startedAtMs, task.finishedAtMs, System.currentTimeMillis()))
+                }
+                LaunchedEffect(task.startedAtMs, task.finishedAtMs, task.status) {
+                    while (task.finishedAtMs == null && task.status in activeTaskStatuses) {
                         delay(1_000L)
-                    } while (true)
+                        seconds = galleryTaskElapsedSeconds(task.startedAtMs, null, System.currentTimeMillis())
+                    }
                 }
                 seconds?.let { Text(context.getString(R.string.gallery_task_duration, DateUtils.formatElapsedTime(it)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -1100,14 +1101,15 @@ private fun GalleryImagePreviewDialog(
 @OptIn(ExperimentalFoundationApi::class)
 private fun GalleryImagePreviewPage(source: GalleryPreviewSource, imageDecoder: GalleryImageDecoder,
     resultPreviewLoader: (suspend (GalleryTranslationItemEntity) -> android.graphics.Bitmap?)?) = key(source) {
-    val image by produceState(GalleryPreviewLoadState(), source) {
+    var image by remember { mutableStateOf(GalleryPreviewLoadState()) }
+    LaunchedEffect(source) {
         val resultItem = source.resultItem
         val resultLoader = resultPreviewLoader
         val bitmap = loadGalleryBitmap {
             if (resultItem != null && resultLoader != null) resultLoader(resultItem)
             else imageDecoder.decodePreview(source.sourceUri, source.localPath)
         }
-        value = GalleryPreviewLoadState(false, bitmap)
+        image = GalleryPreviewLoadState(false, bitmap)
     }
     val bitmap = image.bitmap
     var scale by remember { mutableStateOf(GALLERY_PREVIEW_MIN_SCALE) }

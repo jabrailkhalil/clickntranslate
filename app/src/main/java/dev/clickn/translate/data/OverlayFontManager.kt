@@ -23,6 +23,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
+internal fun OverlayTextStyle.resolveTypeface(base: Typeface?): Typeface {
+    val style = when {
+        bold && italic -> Typeface.BOLD_ITALIC
+        bold -> Typeface.BOLD
+        italic -> Typeface.ITALIC
+        else -> Typeface.NORMAL
+    }
+    return Typeface.create(base ?: Typeface.DEFAULT, style)
+}
+
 internal data class StagedOverlayFont(val entry: OverlayFontEntry, val file: File)
 internal data class OverlayFontCommit(val entry: OverlayFontEntry, val target: File, val backup: File?, val modified: Boolean)
 
