@@ -461,8 +461,6 @@ def test_faq_uses_custom_chrome_and_exposes_project_links():
             and guide.width() >= guide.sizeHint().width()
         )
         observed["frame"] = dialog.findChild(QtWidgets.QFrame, "helpDialogFrame") is not None
-        version = dialog.findChild(QtWidgets.QLabel, "helpVersionLabel")
-        observed["version"] = version.text() if version is not None else ""
         dialog.accept()
 
     QtCore.QTimer.singleShot(0, inspect_and_close)
@@ -476,7 +474,6 @@ def test_faq_uses_custom_chrome_and_exposes_project_links():
         "bug_report": True,
         "guide_fits": True,
         "frame": True,
-        "version": f"V{main.APP_VERSION}",
     }
     assert "background-color: transparent" in main._HELP_STYLE
     owner.close()

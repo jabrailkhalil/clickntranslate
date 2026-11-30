@@ -1,4 +1,5 @@
 """Desktop DPI, companion behavior and hover hints are explicit UI contracts."""
+import re
 from types import SimpleNamespace
 from unittest import mock
 
@@ -35,6 +36,52 @@ def window(app, tmp_path):
         window.deleteLater()
         app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         app.processEvents()
+
+
+@pytest.mark.parametrize('language', main.INTERFACE_LANGUAGE_BY_CODE)
+def test_settings_and_faq_omit_release_numbers(window, app, monkeypatch, tmp_path, language):
+    window.settings_button.click()
+    window.set_interface_language(language)
+    app.processEvents()
+    heading = window.title_bar
+    title = main.INTERFACE_TEXT[language]['title']
+    assert heading.text() == title
+    assert window.windowTitle() == main.APP_WINDOW_TITLE
+    release_number = re.compile(r'\d+\.\d+\.\d+')
+    assert not release_number.search(window.windowTitle())
+    assert not release_number.search(title)
+    settings = window.settings_window
+    for label in settings.findChildren(QtWidgets.QLabel):
+        if label.isVisible():
+            assert not release_number.search(label.text())
+    if language == 'ru':
+        assert window.grab().save(str(tmp_path / 'settings.png'))
+    observed = []
+
+    def read_faq(dialog):
+        dialog.show()
+        app.processEvents()
+        labels = [label.text() for label in dialog.findChildren(QtWidgets.QLabel) if label.isVisible()]
+        browser = dialog.findChild(QtWidgets.QTextBrowser)
+        observed.append((dialog.windowTitle(), labels, browser.toPlainText()))
+        if language == 'ru':
+            assert dialog.grab().save(str(tmp_path / 'faq.png'))
+        dialog.close()
+        return QtWidgets.QDialog.Rejected
+
+    monkeypatch.setattr(main.CenteredFramelessDialog, 'exec_', read_faq)
+    window.help_button.click()
+    (system_title, labels, body), = observed
+    faq_title = main.help_action_text(language, 'title')
+    assert system_title == faq_title
+    assert faq_title in labels
+    assert body.strip()
+    assert not release_number.search('\n'.join([system_title, *labels, body]))
+    settings._on_update_check_result('{"status": "up_to_date", "latest_version": "1.8.2"}')
+    assert settings._update_progress.label.isVisible()
+    assert main.APP_VERSION in settings._update_progress.label.text()
+    window.settings_button.click()
+    assert heading.text() == title
 
 
 @pytest.mark.parametrize('dpi,dpr,expected', [(96, 1, 1), (144, 1, 1.5), (192, 1, 2), (96, 2, 1)])
