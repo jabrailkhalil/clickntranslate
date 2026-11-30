@@ -58,7 +58,7 @@ class CatalystAlertDialogTest {
         data class Case(
             val name: String,
             val path: String,
-            val expectedSharedDialogCalls: Int,
+            val expectedSharedDialogCalls: Int? = null,
         )
 
         listOf(
@@ -85,15 +85,14 @@ class CatalystAlertDialogTest {
             Case(
                 name = "settings",
                 path = "src/main/java/dev/clickn/translate/ui/SettingsScreen.kt",
-                expectedSharedDialogCalls = 21,
             ),
         ).forEach { case ->
             val source = sourceFile(case.path).readText()
-            assertEquals(
-                case.name,
-                case.expectedSharedDialogCalls,
-                source.countOccurrences("CatalystAlertDialog("),
-            )
+            if (case.expectedSharedDialogCalls != null) {
+                assertEquals(case.name, case.expectedSharedDialogCalls, source.countOccurrences("CatalystAlertDialog("))
+            } else {
+                checkSettingsDialogRoutes(source)
+            }
             assertFalse(
                 "${case.name} must not import Material AlertDialog",
                 source.contains("import androidx.compose.material3.AlertDialog"),
@@ -152,6 +151,44 @@ class CatalystAlertDialogTest {
             assertTrue(path, source.contains("import android.app.Dialog"))
             assertTrue(path, source.contains("Theme_ClickTranslate_Transparent"))
             assertFalse(path, source.contains("CatalystAlertDialog("))
+        }
+    }
+
+    private fun checkSettingsDialogRoutes(source: String) {
+        val routes = mapOf(
+            "pendingPresetImportPlan?.takeIf" to "CatalystAlertDialog",
+            "if (showUnsavedDialog)" to "CatalystAlertDialog",
+            "if (showUnsupportedPresetDownloadDialog)" to "SettingsDecisionDialog",
+            "pendingModelDownload?.let" to "SettingsDecisionDialog",
+            "pendingLanguageSwapOrigin?.let" to "SettingsDecisionDialog",
+            "if (showOverlayFontDeleteTip)" to "CatalystAlertDialog",
+            "pendingOverlayFontDelete?.let" to "SettingsDecisionDialog",
+            "mlKitMissingModelsPrompt?.let" to "CatalystAlertDialog",
+            "if (showSakuraFallbackDialog)" to "SakuraLanguageDialog",
+            "private fun SakuraLanguageDialog(" to "CatalystAlertDialog",
+            "languagePrompt?.let" to "SettingsDecisionDialog",
+            "if (showDbnetResetConfirm)" to "CatalystAlertDialog",
+            "if (showResetMainPromptDialog)" to "CatalystAlertDialog",
+            "if (showResetRequestOptionsDialog)" to "CatalystAlertDialog",
+            "private fun DeleteTranslationPresetDialog(" to "CatalystAlertDialog",
+            "private fun SaveTranslationPresetDialog(" to "CatalystAlertDialog",
+            "private fun SettingHelpDialogButton(" to "CatalystAlertDialog",
+            "if (showSupportedLanguages)" to "CatalystAlertDialog",
+            "private fun PaddleSection(" to "ModelPackageControls",
+            "private fun MangaOcrSection(" to "ModelPackageControls",
+            "private fun OrientationModelSection(" to "ModelPackageControls",
+            "private fun LocalLlmSection(" to "ModelPackageControls",
+            "if (confirming)" to "SettingsDecisionDialog",
+            "private fun SettingsDecisionDialog(" to "CatalystAlertDialog",
+        )
+        val lines = source.lines()
+        for ((anchor, component) in routes) {
+            val starts = lines.indices.filter { lines[it].trimStart().startsWith(anchor) }
+            assertTrue("$anchor must use $component", starts.any { start ->
+                val closingBrace = lines[start].takeWhile(Char::isWhitespace) + "}"
+                lines.asSequence().drop(start + 1).takeWhile { it != closingBrace }
+                    .any { it.contains("$component(") }
+            })
         }
     }
 

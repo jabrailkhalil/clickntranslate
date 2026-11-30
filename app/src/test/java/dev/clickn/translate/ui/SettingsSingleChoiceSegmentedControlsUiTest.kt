@@ -64,12 +64,13 @@ class SettingsSingleChoiceSegmentedControlsUiTest {
             Case(
                 name = "NiuTrans version",
                 startMarker = "val niuTransModes =",
-                endMarker = "SecretTextField(",
+                endMarker = "if (niuTransMode == dev.clickn.translate.data.NiuTransMode.FLASH)",
                 requiredMarkers = listOf(
                     "NiuTransMode.FLASH",
                     "NiuTransMode.PRO",
                     "selected = niuTransMode == mode",
                     "if (niuTransMode != mode)",
+                    "niuTransMode = mode",
                 ),
             ),
         )
