@@ -53,35 +53,32 @@ class _NewsOwner(QtWidgets.QWidget):
 
 
 def test_startup_news_is_localized_and_explains_user_benefits():
-    download_words = {
-        "en": "downloads",
-        "ru": "скачиван",
-        "es": "descargas",
-        "de": "downloads",
-        "fr": "téléchargements",
-        "zh": "下载",
-    }
-    user_words = {
-        "en": "users",
-        "ru": "пользовател",
-        "es": "usuarios",
-        "de": "nutzer",
-        "fr": "utilisateurs",
-        "zh": "用户",
-    }
-    for language in ("en", "ru", "es", "de", "fr", "zh"):
+    from html import escape
+    for language in main.INTERFACE_LANGUAGE_BY_CODE:
         text = main.startup_news_text(language)
         assert 'changes' not in text and 'promise' not in text
+        assert main.APP_VERSION not in str(text)
         assert len(text['intro']) < 190
         assert text["continue"]
-        assert "000" in f"{text['title']} {text['intro']}"
-        milestone = f"{text['window']} {text['title']} {text['intro']}".lower()
-        assert download_words[language] in milestone
-        assert user_words[language] not in milestone
-        html = main.startup_news_html(language, "9.9.9")
-        assert "9.9.9" in html
-        assert text["title"] in html
-        assert text['intro'] in html
+        assert '000' not in str(text)
+        html = main.startup_news_html(language)
+        assert main.APP_VERSION not in html
+        assert escape(text["title"]) in html
+        assert escape(text['intro']) in html
+        assert html.count('<li>') == 5
+        assert all(escape(point) in html for point in main.welcome_text(language)['features'])
+
+
+def test_startup_news_escapes_localized_content(monkeypatch):
+    monkeypatch.setitem(main.STARTUP_NEWS_TEXT['en'], 'intro', '<img src=x>')
+    html = main.startup_news_html('en')
+    assert '<img' not in html
+    assert '&lt;img src=x&gt;' in html
+
+
+def test_legacy_news_callers_cannot_add_a_version_to_the_ui():
+    assert main.startup_news_text('en', version='9.9.9') == main.startup_news_text('en')
+    assert main.startup_news_html('ru', '9.9.9') == main.startup_news_html('ru')
 
 
 def test_startup_news_is_shown_once_per_announcement_and_remembered():
@@ -97,6 +94,7 @@ def test_startup_news_is_shown_once_per_announcement_and_remembered():
     assert dialog.isVisible()
     assert isinstance(dialog, main.WelcomeDialog)
     assert dialog.windowTitle() == main.welcome_text('ru')['window']
+    assert all(main.APP_VERSION not in label.text() for label in dialog.findChildren(QtWidgets.QLabel))
     assert dialog.findChild(QtWidgets.QLabel, 'welcomeBody').text() == main.welcome_text('ru')['body']
     assert not dialog.telegram_btn.icon().isNull()
     assert not dialog.github_btn.icon().isNull()

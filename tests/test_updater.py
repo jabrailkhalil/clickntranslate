@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -476,7 +477,11 @@ class TestUpdaterCommands(unittest.TestCase):
             os.environ.get("SystemRoot", r"C:\Windows"),
             "System32", "WindowsPowerShell", "v1.0", "powershell.exe",
         )
-        return subprocess.run(
+        # The updater logs both a successful apply and a rollback before its shell exits.
+        # Keep each log with the synthetic installation so failing assertions can show it.
+        work = Path(app_dir).parent / "updater-temp"
+        work.mkdir()
+        result = subprocess.run(
             [
                 powershell,
                 "-NoProfile",
@@ -493,7 +498,12 @@ class TestUpdaterCommands(unittest.TestCase):
             timeout=60,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             cwd=cwd,
+            env={**os.environ, "TEMP": str(work), "TMP": str(work)},
         )
+        log = work / "clickntranslate_update.log"
+        if log.is_file():
+            result.stderr += "\n" + log.read_text(encoding="mbcs", errors="replace")
+        return result
 
     def test_launch_zip_updater_generates_expected_script(self):
         dummy = types.SimpleNamespace()
@@ -653,7 +663,7 @@ class TestUpdaterCommands(unittest.TestCase):
             result = self._run_updater_script(script_path, app_dir, zip_path)
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(os.path.isfile(os.path.join(app_dir, "_internal", "new.txt")))
+            self.assertTrue(os.path.isfile(os.path.join(app_dir, "_internal", "new.txt")), result.stderr)
             self.assertFalse(os.path.exists(os.path.join(app_dir, "_internal", "old.txt")))
             self.assertTrue(os.path.isfile(os.path.join(app_dir, "data", "marker.txt")))
             self.assertFalse(any(name.startswith(".clickntranslate_backup_") for name in os.listdir(root)))
@@ -703,7 +713,7 @@ class TestUpdaterCommands(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(os.path.isfile(os.path.join(inner_dir, "_internal", "new.txt")))
+            self.assertTrue(os.path.isfile(os.path.join(inner_dir, "_internal", "new.txt")), result.stderr)
             self.assertFalse(os.path.exists(os.path.join(inner_dir, "_internal", "old.txt")))
             self.assertTrue(os.path.isfile(os.path.join(app_dir, "data", "marker.txt")))
             self.assertTrue(os.path.isfile(os.path.join(app_dir, "unins000.exe")))
@@ -758,7 +768,7 @@ class TestUpdaterCommands(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(os.path.isfile(os.path.join(inner_dir, "_internal", "new.txt")))
+            self.assertTrue(os.path.isfile(os.path.join(inner_dir, "_internal", "new.txt")), result.stderr)
             self.assertFalse(os.path.exists(os.path.join(inner_dir, "_internal", "old.txt")))
             self.assertTrue(os.path.isfile(os.path.join(app_dir, "data", "marker.txt")))
             try:
@@ -810,6 +820,76 @@ class TestUpdaterCommands(unittest.TestCase):
             self.assertFalse(any(name.startswith(".clickntranslate_backup_") for name in os.listdir(root)))
         finally:
             shutil.rmtree(root, ignore_errors=True)
+
+
+class TestMalformedReleaseResponses(unittest.TestCase):
+    def test_invalid_release_metadata_finishes_check_and_releases_busy_state(self):
+        releases = [None, [], "text", {}, {"tag_name": 42},
+            {"tag_name": "not-a-version", "assets": []},
+            {"tag_name": "v9.9.9", "assets": None},
+            {"tag_name": "v9.9.9", "assets": {}},
+            {"tag_name": "v9.9.9", "assets": [None]},
+            {"tag_name": "v9.9.9", "assets": [{"name": 42}]},
+            {"tag_name": "v9.9.9", "assets": [{"name": "app.zip", "url": []}]}]
+        for release in releases:
+            with self.subTest(release=release):
+                owner = types.SimpleNamespace(
+                    parent=types.SimpleNamespace(current_interface_language="en"),
+                    _update_in_progress=True, _update_phase="checking",
+                    _update_cancel_requested=threading.Event(),
+                    _set_update_controls_enabled=mock.Mock(),
+                    _set_parent_update_flow_active=mock.Mock(),
+                    _start_update_check=mock.Mock(), _leave_update_page=mock.Mock())
+                completed = []
+                def deliver(payload):
+                    completed.append(payload)
+                    sw.SettingsWindow._on_update_check_result(owner, json.dumps(payload))
+                owner._post_update_check_result = deliver
+                owner._pick_update_asset = lambda assets: sw.SettingsWindow._pick_update_asset(owner, assets)
+                owner._pick_checksum_url = lambda assets, name: sw.SettingsWindow._pick_checksum_url(owner, assets, name)
+                response = mock.Mock()
+                response.json.return_value = release
+                with mock.patch.object(sw.requests, "get", return_value=response), \
+                     mock.patch("inline_update.result") as shown:
+                    sw.SettingsWindow._check_latest_release_worker(owner)
+                self.assertEqual(len(completed), 1)
+                self.assertEqual(completed[0]["status"], "error")
+                self.assertFalse(owner._update_in_progress)
+                self.assertEqual(owner._update_phase, "idle")
+                owner._set_update_controls_enabled.assert_called_once_with(True)
+                owner._set_parent_update_flow_active.assert_called_once_with(False)
+                shown.assert_called_once()
+
+    def test_asset_selection_failure_posts_one_terminal_error(self):
+        owner = types.SimpleNamespace(
+            parent=types.SimpleNamespace(current_interface_language="en"),
+            _update_cancel_requested=threading.Event(),
+            _post_update_check_result=mock.Mock(),
+            _pick_checksum_url=mock.Mock(),
+            _pick_update_asset=mock.Mock(side_effect=OSError("injected selection failure")))
+        response = mock.Mock()
+        response.json.return_value = {"tag_name": "v99.9.9", "assets": []}
+        with mock.patch.object(sw.requests, "get", return_value=response):
+            sw.SettingsWindow._check_latest_release_worker(owner)
+        owner._pick_update_asset.assert_called_once()
+        owner._pick_checksum_url.assert_not_called()
+        owner._post_update_check_result.assert_called_once()
+        self.assertEqual(owner._post_update_check_result.call_args.args[0]["status"], "error")
+
+    def test_cancelled_response_posts_one_terminal_cancellation(self):
+        owner = types.SimpleNamespace(
+            parent=types.SimpleNamespace(current_interface_language="en"),
+            _update_cancel_requested=threading.Event(),
+            _post_update_check_result=mock.Mock(), _pick_update_asset=mock.Mock(), _pick_checksum_url=mock.Mock())
+        response = mock.Mock()
+        def cancelled_json():
+            owner._update_cancel_requested.set()
+            return None
+        response.json.side_effect = cancelled_json
+        with mock.patch.object(sw.requests, "get", return_value=response):
+            sw.SettingsWindow._check_latest_release_worker(owner)
+        owner._post_update_check_result.assert_called_once_with({"status": "cancelled"})
+        owner._pick_update_asset.assert_not_called()
 
 
 class TestUpdateCancellation(unittest.TestCase):

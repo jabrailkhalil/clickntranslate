@@ -10,6 +10,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 
+@pytest.fixture
+def active_dropdown():
+    """A field in an exposed window, as it would be when clicked by a user."""
+    from PyQt5 import QtCore, QtWidgets
+    from PyQt5.QtTest import QTest
+    from settings_window import DropDownCombo
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    host = QtWidgets.QWidget()
+    host.resize(360, 340)
+    combo = DropDownCombo(host)
+    combo.setGeometry(15, 10, 260, 32)
+    try:
+        host.show()
+        host.activateWindow()
+        if app.platformName() == 'windows':
+            # The native activation from the previous test's window can
+            # otherwise arrive after showPopup and dismiss the new list.
+            assert QTest.qWaitForWindowActive(host, 3000)
+        app.processEvents()
+        yield combo
+    finally:
+        combo.hidePopup()
+        host.close()
+        host.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        app.processEvents()
+
+
 @pytest.fixture(autouse=True)
 def isolated_clipboard(monkeypatch):
     """Exercise copying without replacing text while the user is working."""
@@ -25,11 +53,13 @@ def isolated_clipboard(monkeypatch):
         def __init__(self):
             super().__init__()
             self._text = {}
+            self._mime = {}
 
         def text(self, mode=0):
             return self._text.get(mode, '')
 
         def setText(self, value, mode=0):
+            self._mime.pop(mode, None)
             self._text[mode] = str(value)
             self.changed.emit(mode)
             (self.selectionChanged if mode == self.Selection else self.dataChanged).emit()
@@ -41,12 +71,15 @@ def isolated_clipboard(monkeypatch):
             return True
 
         def mimeData(self, mode=0):
+            if mode in self._mime:
+                return self._mime[mode]
             data = QtCore.QMimeData()
             data.setText(self.text(mode))
             return data
 
         def setMimeData(self, data, mode=0):
             self.setText(data.text(), mode)
+            self._mime[mode] = data
 
     clipboard = MemoryClipboard()
     monkeypatch.setattr(pyperclip, 'copy', clipboard.setText)

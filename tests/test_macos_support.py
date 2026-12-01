@@ -270,6 +270,31 @@ def test_vision_does_not_silently_change_an_unsupported_language():
         vision.recognition_languages('ru', ['en-US'])
 
 
+@pytest.mark.parametrize('locale', ['en', 'ru', 'ar'])
+def test_vision_inventory_uses_the_interface_locale_and_keeps_native_variants(monkeypatch, locale):
+    from settings_window import OcrLanguageManagerDialog
+
+    labels = {
+        'en': ('English (United States)', 'Simplified Chinese', 'Traditional Chinese', 'Cantonese'),
+        'ru': ('Английский (США)', 'Китайский (упрощённый)', 'Китайский (традиционный)', 'Кантонский'),
+        'ar': ('الإنجليزية (الولايات المتحدة)', 'الصينية المبسطة', 'الصينية التقليدية', 'الكانتونية'),
+    }
+    tags = ('en-US', 'zh-Hans', 'zh-Hant', 'yue-Hant')
+    names = dict(zip(tags, labels[locale]))
+    native = mock.Mock()
+    native.localeWithLocaleIdentifier_.return_value.localizedStringForLocaleIdentifier_.side_effect = names.get
+    monkeypatch.setitem(sys.modules, 'Foundation', SimpleNamespace(NSLocale=native))
+    monkeypatch.setattr(vision, 'supported_languages', lambda: (*tags, 'x-fixture'))
+    manager = SimpleNamespace(lang=locale, _status_installed=lambda: 'OK', _set_language_rows=mock.Mock())
+    OcrLanguageManagerDialog._populate_apple_vision_table(manager, object())
+    rows = manager._set_language_rows.call_args.args[1]
+    assert [row['code'] for row in rows] == [*tags, 'x-fixture']
+    assert [row['name'] for row in rows] == [*labels[locale], 'x-fixture']
+    assert [row['icon'] for row in rows] == ['icons/flags/us.svg', *['icons/flags/cn.svg'] * 3, '']
+    assert all(row['code'] in row['package'] for row in rows)
+    assert all(call.args == (locale,) for call in native.localeWithLocaleIdentifier_.call_args_list)
+
+
 def test_retina_frozen_region_preserves_resolution_and_position(app):
     from PyQt5 import QtCore, QtGui
     import ocr
@@ -297,15 +322,20 @@ def test_denied_screen_permission_does_not_capture_or_prompt(mac, app, monkeypat
 @pytest.mark.parametrize('engine', ['apple vision', 'tesseract', 'rapidocr', 'easyocr'])
 def test_fullscreen_worker_uses_exactly_the_selected_engine(app, monkeypatch, engine):
     import ocr
+    from threading import Event
     recognize = mock.Mock(return_value=[(10, 20, 30, 40, 'Text')])
     monkeypatch.setattr(ocr, '_recognize_image_layout', recognize)
     captured = []
     image = object()
-    worker = ocr.FullScreenOCRWorker(image, 'ru', engine=engine)
+    cancelled = Event()
+    worker = ocr.FullScreenOCRWorker(image, 'ru', engine=engine, cancel_check=cancelled.is_set)
     worker.result_ready.connect(captured.append)
     worker.run()
-    recognize.assert_called_once_with(image, engine, 'ru')
+    recognize.assert_called_once_with(image, engine, 'ru', cancel_check=worker._is_cancelled)
     assert captured == [[(10, 20, 30, 40, 'Text')]]
+    assert not recognize.call_args.kwargs['cancel_check']()
+    cancelled.set()
+    assert recognize.call_args.kwargs['cancel_check']()
 
 
 def test_macos_never_downloads_windows_installers(mac):
@@ -331,7 +361,8 @@ def test_macos_engine_picker_has_vision_and_no_windows(mac, app):
 
 def test_macos_permission_copy_is_localized():
     from macos_text import TEXT
-    assert set(TEXT) == {'en', 'ru', 'de', 'es', 'fr', 'zh', 'pt', 'it'}
+    from main import INTERFACE_LANGUAGE_BY_CODE
+    assert set(TEXT) == set(INTERFACE_LANGUAGE_BY_CODE)
     assert all(set(values) == set(TEXT['en']) and all(values.values()) for values in TEXT.values())
 
 
@@ -352,13 +383,26 @@ def test_position_factory_keeps_selected_engine_and_retina_pixels(mac, app, monk
     import ocr
     from PyQt5.QtGui import QImage
     image = QImage(400, 200, QImage.Format_RGB32)
-    image.fill(0xffffffff)
+    image.fill(0xffff0000)
     image.setDevicePixelRatio(2)
-    constructor = mock.Mock()
-    monkeypatch.setattr(ocr, 'FullScreenOCRWorker', constructor)
-    ocr.create_position_ocr_worker(image, 'en', engine)
-    assert constructor.call_args.kwargs['engine'] == engine.lower()
-    assert constructor.call_args.args[0].size == (400, 200)
+    convert = mock.Mock(wraps=ocr._position_ocr_bitmap)
+    recognize = mock.Mock(return_value=[(10, 20, 30, 40, 'Text')])
+    monkeypatch.setattr(ocr, '_position_ocr_bitmap', convert)
+    monkeypatch.setattr(ocr, '_recognize_image_layout', recognize)
+    worker = ocr.create_position_ocr_worker(image, 'en', engine)
+    assert worker.engine == engine.lower()
+    assert isinstance(worker.bitmap, QImage)
+    assert (worker.bitmap.width(), worker.bitmap.height(), worker.bitmap.devicePixelRatio()) == (400, 200, 2)
+    convert.assert_not_called()  # Conversion belongs to the worker, not its GUI caller.
+    image.fill(0xff00ff00)  # The worker retains its submitted frame after a source edit.
+    captured = []
+    worker.result_ready.connect(captured.append)
+    worker.run()
+    convert.assert_called_once()
+    converted = recognize.call_args.args[0]
+    assert converted.size == (400, 200) and converted.getpixel((399, 199)) == (255, 0, 0)
+    assert recognize.call_args.args[1:] == (engine.lower(), 'en')
+    assert captured == [[(10, 20, 30, 40, 'Text')]]
 
 
 def test_dynamic_position_mode_passes_its_selected_engine(app, monkeypatch):

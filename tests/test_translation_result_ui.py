@@ -14,7 +14,9 @@ import main  # noqa: E402
 import ocr  # noqa: E402
 import platform_support  # noqa: E402
 import translater  # noqa: E402
-from PyQt5.QtWidgets import QWidget  # noqa: E402
+import pytest
+from selection_test_support import editable_editor
+from PyQt5.QtWidgets import QSizeGrip, QWidget  # noqa: E402
 
 
 def _immediate_thread(target=None, daemon=None, **_kwargs):
@@ -110,6 +112,7 @@ class _PairMemoryParent(QWidget):
         self.save_count += 1
 
 
+@pytest.mark.usefixtures('editable_editor')
 class TranslationResultUiTest(unittest.TestCase):
     def setUp(self):
         history = mock.patch.object(main, "save_translation_history")
@@ -139,13 +142,16 @@ class TranslationResultUiTest(unittest.TestCase):
             self.assertEqual(dialog.title_label.text(), main.TRANSLATION_RESULT_DIALOG_TEXT[lang]["workspace_title"])
             self.assertGreaterEqual(
                 dialog.title_label.contentsRect().width(),
-                dialog.title_label.fontMetrics().horizontalAdvance(dialog.title_label.text()),
+                dialog.title_label.fontMetrics().boundingRect(dialog.title_label.text()).width(),
                 lang,
             )
             self.assertGreater(dialog.title_label.width(), 0, lang)
             self.assertTrue(dialog.windowFlags() & main.Qt.FramelessWindowHint)
             self.assertTrue(dialog.windowFlags() & main.Qt.WindowStaysOnTopHint)
             self.assertTrue(dialog.testAttribute(main.Qt.WA_TranslucentBackground))
+            for grip in dialog.findChildren(QSizeGrip):
+                bounds = main.QtCore.QRect(grip.mapTo(dialog.frame, main.QtCore.QPoint()), grip.size())
+                self.assertTrue(dialog.frame.rect().contains(bounds), (lang, bounds))
             self.assertGreaterEqual(dialog.width(), dialog.minimumSizeHint().width())
             self.assertFalse(dialog.copy_button.autoDefault())
             self.assertFalse(dialog.translate_button.autoDefault())
@@ -156,9 +162,9 @@ class TranslationResultUiTest(unittest.TestCase):
             for button in (dialog.copy_button, dialog.translate_button, dialog.close_button):
                 self.assertGreaterEqual(button.width(), button.sizeHint().width())
             if theme == "Темная":
-                self.assertIn("background: #111216", dialog.styleSheet())
+                self.assertIn("background: #111111", dialog.styleSheet())
             else:
-                self.assertIn("background: #ece7f0", dialog.styleSheet())
+                self.assertIn("background: #f0ecf3", dialog.styleSheet())
             dialog.close()
 
     def test_copy_button_works_without_closing_the_result(self):
@@ -183,7 +189,8 @@ class TranslationResultUiTest(unittest.TestCase):
         dialog = mock.Mock()
         dialog.isVisible.return_value = True
         main._translation_result_dialogs.clear()
-        with mock.patch.object(platform_support, "copy_text") as copy:
+        with mock.patch.object(platform_support, "copy_text") as copy, \
+                mock.patch.object(main, "save_copy_history") as history:
             with mock.patch.object(main, "TranslationResultDialog", return_value=dialog) as dialog_class:
                 result = main.show_translation_dialog(
                     None,
@@ -194,6 +201,7 @@ class TranslationResultUiTest(unittest.TestCase):
                 )
 
         copy.assert_called_once_with("Coreano")
+        history.assert_called_once_with("Coreano")
         dialog_class.assert_called_once_with(
             None,
             "Coreano",
@@ -228,15 +236,22 @@ class TranslationResultUiTest(unittest.TestCase):
 
     def test_safe_selection_replacement_revalidates_then_pastes(self):
         copied = []
+        clipboard = ['Previous clipboard text']
+
+        def copy(value):
+            copied.append(value)
+            clipboard[0] = value
+            return True
+
         with mock.patch.multiple(platform_support, IS_WINDOWS=True, IS_LINUX=False, IS_MAC=False), \
                 mock.patch.object(main, "_windows_foreground_window", return_value=42), \
-                mock.patch.object(platform_support, "copy_text",
-                                  side_effect=lambda value: copied.append(value) or True), \
+                mock.patch.object(platform_support, "copy_text", side_effect=copy), \
                 mock.patch.object(main, "_clipboard_sequence_number", return_value=7), \
                 mock.patch.object(main, "_wait_for_clipboard_change", return_value=True), \
-                mock.patch.object(main, "simulate_copy") as simulate_copy, \
+                mock.patch.object(main, "simulate_copy",
+                                  side_effect=lambda: clipboard.__setitem__(0, "Hello world")) as simulate_copy, \
                 mock.patch.object(main, "simulate_paste") as simulate_paste, \
-                mock.patch.object(main.pyperclip, "paste", return_value="Hello world"), \
+                mock.patch.object(main.pyperclip, "paste", side_effect=lambda: clipboard[0]), \
                 mock.patch.object(main.time, "sleep"):
             success, reason = main.replace_selected_text_in_foreground(
                 "Hello world", "Привет, мир", 42
@@ -264,14 +279,19 @@ class TranslationResultUiTest(unittest.TestCase):
         paste.assert_not_called()
 
     def test_selection_replacement_never_pastes_over_changed_text(self):
+        publications = ["Previous clipboard text"]
+
+        def publish(value):
+            publications.append(value)
+            return True
+
         with mock.patch.multiple(platform_support, IS_WINDOWS=True, IS_LINUX=False, IS_MAC=False), \
                 mock.patch.object(main, "_windows_foreground_window", return_value=42), \
-                mock.patch.object(platform_support, "copy_text", return_value=True), \
-                mock.patch.object(main, "_clipboard_sequence_number", return_value=7), \
-                mock.patch.object(main, "_wait_for_clipboard_change", return_value=True), \
-                mock.patch.object(main, "simulate_copy"), \
+                mock.patch.object(platform_support, "copy_text", side_effect=publish), \
+                mock.patch.object(main, "_clipboard_sequence_number", side_effect=lambda: len(publications)), \
+                mock.patch.object(main, "simulate_copy", side_effect=lambda: publish("Different text")), \
                 mock.patch.object(main, "simulate_paste") as paste, \
-                mock.patch.object(main.pyperclip, "paste", return_value="Different text"):
+                mock.patch.object(main.pyperclip, "paste", side_effect=lambda: publications[-1]):
             success, reason = main.replace_selected_text_in_foreground(
                 "Hello", "Привет", 42
             )
@@ -285,6 +305,7 @@ class TranslationResultUiTest(unittest.TestCase):
             # The ordinary selection result window is enabled. Replacement is
             # still a separate seamless mode and must not inherit that UI.
             "result_window_hidden_modes": [],
+            "restore_clipboard_after_selection": True,
         })
         fake_user32 = SimpleNamespace(keybd_event=mock.Mock())
 
@@ -309,7 +330,8 @@ class TranslationResultUiTest(unittest.TestCase):
                 mock.patch.object(main, "save_translation_history"):
             harness.launch_translate_replace_selection()
 
-        replace.assert_called_once_with("Hola mundo", "Hello world", 42)
+        replace.assert_called_once_with("Hola mundo", "Hello world", 42,
+                                        clipboard_preservation=mock.ANY, expected_edit_target=mock.ANY)
         self.assertEqual(copy.call_args_list, [mock.call(""), mock.call("Hola mundo")])
         history.assert_not_called()
         self.assertEqual(harness.shown_dialogs, [])
@@ -373,17 +395,18 @@ class TranslationResultUiTest(unittest.TestCase):
     def test_regular_selection_hotkey_never_attempts_replacement(self):
         harness = _SelectionHarness({"result_window_hidden_modes": ["selection"]})
 
-        with mock.patch.object(
-            main, "replace_selected_text_in_foreground"
-        ) as replace:
+        with mock.patch.object(main, "replace_selected_text_in_foreground") as replace, \
+                mock.patch.object(main, "save_copy_history") as history:
             harness.run_selection_worker("Hola mundo", "Hello world")
 
         replace.assert_not_called()
+        history.assert_called_once_with("Hello world")
 
     def test_visible_selection_with_auto_copy_off_restores_previous_clipboard(self):
         harness = _SelectionHarness({
             "result_window_hidden_modes": [],
             "copy_translated_text": False,
+            "restore_clipboard_after_selection": True,
         })
         fake_user32 = SimpleNamespace(keybd_event=mock.Mock())
 
@@ -395,7 +418,7 @@ class TranslationResultUiTest(unittest.TestCase):
                 mock.patch.object(main.threading, "Thread", _immediate_thread), \
                 mock.patch.object(main.time, "sleep"), \
                 mock.patch.object(main, "simulate_copy"), \
-                mock.patch.object(main.pyperclip, "paste", side_effect=["Before", "Hola mundo"]), \
+                mock.patch.object(main.pyperclip, "paste", side_effect=["Before", "Hola mundo", "Hola mundo"]), \
                 mock.patch.object(translater, "translate_text", return_value="Hello world"), \
                 mock.patch.object(platform_support, "copy_text") as copy, \
                 mock.patch.object(main, "save_translation_history"):
@@ -404,11 +427,10 @@ class TranslationResultUiTest(unittest.TestCase):
         self.assertEqual(copy.call_args_list, [mock.call(""), mock.call("Before")])
         self.assertEqual(len(harness.shown_dialogs), 1)
 
-    def test_clipboard_restore_setting_can_leave_the_captured_selection(self):
+    def test_absent_clipboard_restore_setting_leaves_the_captured_selection(self):
         harness = _SelectionHarness({
             "result_window_hidden_modes": [],
             "copy_translated_text": False,
-            "restore_clipboard_after_selection": False,
         })
         fake_user32 = SimpleNamespace(keybd_event=mock.Mock())
 

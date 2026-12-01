@@ -28,8 +28,12 @@ class CaptureError(RuntimeError):
     """Raised when no capture backend can produce an image."""
 
 
-class CaptureCancelled(CaptureError):
-    """The user cancelled the portal; do not try another capture backend."""
+class CaptureDeclined(CaptureError):
+    """A screenshot permission request ended without authorization to capture."""
+
+
+class CaptureCancelled(CaptureDeclined):
+    """The user cancelled the portal."""
 
 
 #: External helpers, in the order they are tried. Each entry builds the command
@@ -103,7 +107,7 @@ def portal_available():
         return False
 
 
-def capture_with_portal():
+def capture_with_portal(*, capture_mode=None):
     """Ask the desktop portal for a screenshot. Returns a PNG path.
 
     The portal answers asynchronously: the method call returns the object path
@@ -142,6 +146,8 @@ def capture_with_portal():
         wlroots' real ``Response(uint, a{sv})`` signal does.
         """
 
+        owner_changed = QtCore.pyqtSignal()
+
         @QtCore.pyqtSlot("uint", "QVariantMap")
         def receive(self, response_code, results):
             result["response"] = int(response_code)
@@ -179,7 +185,10 @@ def capture_with_portal():
             "Response",
             receiver.receive,
         )
-        raise CaptureError(f"The portal refused the screenshot request: {reply.error().message()}")
+        error = reply.error()
+        if error.name() in ('org.freedesktop.portal.Error.NotAllowed', 'org.freedesktop.DBus.Error.AccessDenied'):
+            raise CaptureDeclined(f"The portal denied screenshot access: {error.message()}")
+        raise CaptureError(f"The portal refused the screenshot request: {error.message()}")
 
     returned_path = (
         str(reply.value().path()) if hasattr(reply.value(), "path") else str(reply.value())
@@ -213,14 +222,40 @@ def capture_with_portal():
         ):
             raise CaptureError("Could not listen for the portal response.")
 
+    def close_request():
+        message = QtDBus.QDBusMessage.createMethodCall(
+            "org.freedesktop.portal.Desktop", request_path,
+            "org.freedesktop.portal.Request", "Close",
+        )
+        try:
+            bus.asyncCall(message)
+        except RuntimeError as exc:
+            logging.debug("Could not close the pending portal request: %s", exc)
+
+    superseded = False
+    def stop_waiting():
+        nonlocal superseded
+        if result["response"] is None and not superseded:
+            superseded = True
+            close_request()
+            # A closed portal request sends no Response.
+            loop.quit()
+
+    from mode_coordinator import active_mode, subscribe
+    unsubscribe = None
+    if result["response"] is None and capture_mode is not None and active_mode() == capture_mode:
+        receiver.owner_changed.connect(stop_waiting)
+        unsubscribe = subscribe(receiver.owner_changed.emit)
     timer = QtCore.QTimer()
     timer.setSingleShot(True)
     timer.timeout.connect(loop.quit)
     timer.start(_PORTAL_TIMEOUT_MS)
     try:
-        if result["response"] is None:
+        if result["response"] is None and not superseded:
             loop.exec_()
     finally:
+        if unsubscribe is not None:
+            unsubscribe()
         timer.stop()
         bus.disconnect(
             "org.freedesktop.portal.Desktop",
@@ -230,20 +265,18 @@ def capture_with_portal():
             receiver.receive,
         )
 
+    if superseded:
+        raise CaptureCancelled("The capture mode was stopped while waiting for the screenshot.")
     if result["response"] is None:
         # A timeout only ends our wait. Explicitly dismiss the outstanding
         # request so its permission dialog cannot remain on the desktop.
-        message = QtDBus.QDBusMessage.createMethodCall(
-            "org.freedesktop.portal.Desktop", request_path,
-            "org.freedesktop.portal.Request", "Close",
-        )
-        bus.asyncCall(message)
-        raise CaptureError("The desktop portal did not answer the screenshot request.")
+        close_request()
+        raise CaptureDeclined("The desktop portal did not answer the screenshot request.")
     if result["response"] == 1:
         raise CaptureCancelled("The screenshot request was cancelled.")
     if result["response"] != 0:
-        # 1 = cancelled by the user, 2 = ended some other way.
-        raise CaptureError("The screenshot permission was declined.")
+        # Response 2 includes both a stored denial and the portal's Deny button.
+        raise CaptureDeclined("The desktop portal ended the screenshot request without an image.")
 
     path = uri_to_path(result["uri"])
     if not path or not os.path.isfile(path):
@@ -252,15 +285,22 @@ def capture_with_portal():
 
 
 def uri_to_path(uri):
-    """Local filesystem path for a file:// URI."""
+    """Decode explicitly local file URIs, retaining legacy plain paths."""
     from urllib.parse import unquote, urlparse
 
     text = str(uri or "")
     if not text:
         return ""
-    if not text.startswith("file://"):
+    if not text.lower().startswith("file:"):
         return text
-    parsed = urlparse(text)
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return ""
+    # Dropping a remote authority could load and then delete a different local
+    # file with the same path. No hostname lookup is needed for local forms.
+    if parsed.netloc.lower() not in ("", "localhost") or not parsed.path.startswith('/'):
+        return ""
     return unquote(parsed.path)
 
 
@@ -317,17 +357,24 @@ def crop_to_screen(pixmap, screen):
         return pixmap
     if ratio <= 0:
         return pixmap
-    expected_width = int(round(geometry.width() * ratio))
-    expected_height = int(round(geometry.height() * ratio))
-    if pixmap.width() <= expected_width and pixmap.height() <= expected_height:
+    # A compositor can round 853.33 logical pixels to 853. Dividing the
+    # composite width by that integer changes which physical pixels are
+    # selected. Fractional Wayland scales use units of 1/120. Accept that
+    # scale only when both dimensions agree within one physical pixel.
+    candidate = round(ratio * 120) / 120
+    if (candidate > 0 and abs(desktop.width() * candidate - pixmap.width()) <= 1
+            and abs(desktop.height() * candidate - pixmap.height()) <= 1):
+        ratio = candidate
+    from capture_regions import scaled_pixel_rect
+    region = scaled_pixel_rect(geometry.translated(-desktop.topLeft()), ratio)
+    region = region.intersected(pixmap.rect())
+    if region.isEmpty():
+        from PyQt5.QtGui import QPixmap
+        return QPixmap()
+    if region == pixmap.rect():
         pixmap.setDevicePixelRatio(ratio)
         return pixmap
-    result = pixmap.copy(
-        int(round((geometry.x() - desktop.x()) * ratio)),
-        int(round((geometry.y() - desktop.y()) * ratio)),
-        expected_width,
-        expected_height,
-    )
+    result = pixmap.copy(region)
     # PNG has no Qt DPR metadata. Selection overlays use that metadata to map
     # logical coordinates back to pixels. A compositor may capture every output
     # at its highest scale, so screen.devicePixelRatio() is not sufficient.
@@ -386,7 +433,7 @@ def qt_platform_name():
         return ""
 
 
-def grab_screen(screen):
+def grab_screen(screen, *, capture_mode=None):
     """Full-screen pixmap for `screen`, using the best available backend.
 
     Raises CaptureError when nothing on this system can produce a screenshot.
@@ -424,7 +471,7 @@ def grab_screen(screen):
 
     if portal_available():
         try:
-            path = capture_with_portal()
+            path = capture_with_portal(capture_mode=capture_mode)
             try:
                 pixmap = QtGui.QPixmap(path)
                 if not pixmap.isNull():
@@ -432,7 +479,7 @@ def grab_screen(screen):
                 errors.append("portal: the returned image could not be read")
             finally:
                 _discard(path)
-        except CaptureCancelled:
+        except CaptureDeclined:
             raise
         except CaptureError as exc:
             errors.append(str(exc))

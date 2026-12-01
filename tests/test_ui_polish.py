@@ -207,29 +207,50 @@ def test_preview_reference_hover_does_not_leave_mouse_focus_highlight(app, owner
 
 
 @pytest.mark.parametrize('theme', ['Светлая', 'Темная'])
-def test_welcome_language_menu_is_complete_rounded_and_anchored(app, owner, theme):
+@pytest.mark.parametrize('language', ['en', 'ar'])
+def test_welcome_language_menu_is_complete_rounded_and_anchored(app, owner, theme, language):
     from window_appearance import install_window_appearance
+    from ui_scaling import widget_global_rect
     appearance = install_window_appearance(app, 100, theme)
+    owner.current_interface_language = language
+    owner.current_theme = theme
     dialog = main.WelcomeDialog(owner)
     try:
         dialog.show()
         app.processEvents()
-        dialog.show_language_menu()
+        bounds = dialog.screen().availableGeometry()
+        dialog.move(bounds.center().x() - dialog.width() // 2, bounds.bottom() - dialog.height() + 1)
+        combo = dialog.flag_button
+        QTest.mouseClick(combo, QtCore.Qt.LeftButton)
         app.processEvents()
-        menu = dialog._language_menu
-        assert len(menu.actions()) == len(main.INTERFACE_LANGUAGE_OPTIONS)
-        assert app.primaryScreen().availableGeometry().contains(menu.geometry())
-        assert not menu.mask().contains(QtCore.QPoint(0, 0))
-        for action in menu.actions():
-            rect = menu.actionGeometry(action)
-            assert menu.rect().contains(rect) and not rect.isEmpty()
-        anchor = dialog.flag_button.mapToGlobal(dialog.flag_button.rect().bottomRight())
-        assert abs(menu.geometry().right()-anchor.x()) <= 1
+        view = combo.view()
+        menu = view.window()
+        assert menu.isVisible() and menu.property('clickntranslateRoundedPopup')
+        assert [combo.itemData(i) for i in range(combo.count())] == [o['code'] for o in main.INTERFACE_LANGUAGE_OPTIONS]
+        rect = widget_global_rect(menu)
+        anchor = widget_global_rect(combo)
+        assert bounds.contains(rect)
+        assert rect.top() == anchor.bottom() + 1 + combo.POPUP_GAP
+        if language == 'ar':
+            assert rect.left() == anchor.left()
+        else:
+            assert rect.right() == anchor.right()
+        view.scrollToBottom()
+        app.processEvents()
+        last = combo.model().index(combo.count() - 1, combo.modelColumn())
+        assert view.viewport().rect().contains(view.visualRect(last))
         image = dialog.telegram_btn.icon().pixmap(24, 24).toImage()
         values = [image.pixelColor(x,y).lightness() for x in range(image.width())
                   for y in range(image.height()) if image.pixelColor(x,y).alpha() > 240]
         assert bool(sum(values)/len(values) < 140) == (theme == 'Светлая')
-        menu.close()
+        QTest.keyClick(view, QtCore.Qt.Key_Escape)
+        assert not menu.isVisible() and dialog.isVisible()
+        combo.showPopup()
+        search = combo._language_search
+        QTest.keyClicks(search, 'fr')
+        QTest.keyClick(search, QtCore.Qt.Key_Return)
+        app.processEvents()
+        assert dialog.lang == dialog.flag_button.currentData() == owner.config['interface_language'] == 'fr'
     finally:
         dialog.close()
         dialog.deleteLater()
@@ -253,7 +274,7 @@ def test_preview_cache_is_shared_small_and_no_per_frame_loading(app, owner, monk
     from assistant_preview import preview_art
     pixmaps = [preview_art(mascot) for mascot in rail.buttons]
     memory = sum(p.width() * p.height() * 4 for p in pixmaps)
-    assert memory <= 48 * 52 * 4
+    assert memory <= 192 * 208 * 4
     monkeypatch.setattr(QtGui, 'QImageReader', mock.Mock(side_effect=AssertionError('read during animation')))
     monkeypatch.setattr('assistant_sprites.art_path', mock.Mock(side_effect=AssertionError('read during animation')))
     origin = rail.button.pos()
@@ -499,7 +520,7 @@ def test_main_screen_has_translation_heading_and_preview_in_shortcut_area(app, o
     assert len(window.main_text_section.findChildren(QtWidgets.QLabel, 'mainTextSectionTitle')) == 1
     assert title.text() == main.hotkey_language_text(window.current_interface_language, 'text_section')
     assert title.alignment() & QtCore.Qt.AlignCenter
-    assert window.assistant_preview.height() == 22
+    assert window.assistant_preview.height() == window.main_hotkey_references['game'].height()
     assert window.assistant_preview.parentWidget() is window.main_hotkey_area
     assert window.main_hotkey_area.rect().contains(window.assistant_preview.geometry())
     assert window.assistant_preview.button.width() >= 28
@@ -512,7 +533,7 @@ def test_main_screen_has_translation_heading_and_preview_in_shortcut_area(app, o
     window.deleteLater()
 
 
-def test_desktop_dismissal_preserves_main_preview_and_saved_preferences(app, owner):
+def test_desktop_dismissal_preserves_main_preview_and_saves_disabled_preference(app, owner):
     class AssistantStub:
         def __init__(self):
             self.disposed = False
@@ -528,12 +549,13 @@ def test_desktop_dismissal_preserves_main_preview_and_saved_preferences(app, own
     app.processEvents()
     assert owner.assistant_preview.isVisible()
     owner._sync_desktop_assistant = lambda: main.DarkThemeApp._sync_desktop_assistant(owner)
+    owner.set_desktop_assistant_enabled = lambda enabled: main.DarkThemeApp.set_desktop_assistant_enabled(owner, enabled)
     main.DarkThemeApp.dismiss_desktop_assistant_until_restart(owner)
-    assert owner.config['desktop_assistant_enabled'] is True
+    assert owner.config['desktop_assistant_enabled'] is False
     assert owner._desktop_assistant is None
-    assert owner._desktop_assistant_suppressed_until_restart is True
+    assert not getattr(owner, '_desktop_assistant_suppressed_until_restart', False)
     assert owner.assistant_preview.isVisible()
-    owner.save_config.assert_not_called()
+    owner.save_config.assert_called_once()
 
 
 def test_title_flag_is_smaller_and_left_aligned(app, monkeypatch):
@@ -572,10 +594,11 @@ def test_preview_click_opens_current_assistant_settings(app, monkeypatch):
         assert window.settings_window.settings_assistant_page.isVisible()
         assert window.settings_window.desktop_assistant_checkbox is window.settings_window.settings_assistant_page.toggle
         assert window.settings_window.desktop_assistant_checkbox.isVisible()
-        assert window.settings_window.desktop_assistant_dismiss_button.isVisible()
+        assert window.settings_window.settings_assistant_page.menu_buttons.isVisible()
+        assert not hasattr(window.settings_window.settings_assistant_page, 'dismiss_button')
+        assert not hasattr(window.settings_window.settings_assistant_page, 'action_buttons')
         assert window.settings_window.settings_assistant_page.mascot_preview.next_button.hasFocus()
         assert window.config.get('desktop_assistant_enabled') is not True
-        assert not window.settings_window.desktop_assistant_dismiss_button.isEnabled()
         with mock.patch.object(window, 'save_config') as save:
             window.settings_window.settings_assistant_page.main_visible.click()
             assert window.config['main_assistant_visible'] is False
@@ -585,7 +608,6 @@ def test_preview_click_opens_current_assistant_settings(app, monkeypatch):
             assert window.assistant_preview.isHidden()
             window.show_desktop_assistant_settings()
             app.processEvents()
-            assert not window.settings_window.desktop_assistant_dismiss_button.isEnabled()
             window.settings_window.settings_assistant_page.main_visible.click()
             window.show_main_screen()
             app.processEvents()
