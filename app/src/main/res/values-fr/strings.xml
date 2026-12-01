@@ -628,7 +628,7 @@
     <string name="settings_ocr_chip_paddle_ai_studio">Le PrésidentOCRv6 En ligne</string>
     <string name="settings_ocr_group_local">Sur-appareil (pas de réseau, modèles téléchargés sur demande)</string>
     <string name="settings_ocr_group_cloud">Nuage (nécessite API  clé, salaire par appel)</string>
-    <string name="settings_ocr_disabled_by_pictrans">"Youdao Le moteur de bout en bout PicTrans est actif — il le fait OCR + traduction en un seul appel, donc le OCR les paramètres ci-dessous sont ignorés.</string>
+    <string name="settings_ocr_disabled_by_pictrans">Youdao PicTrans reconnaît et traduit directement le texte de l’image.</string>
     <string name="settings_help_content_description">Afficher l\'aide</string>
     <string name="settings_ocr_chip_paddle">PaddleOCR</string>
     <string name="settings_ocr_chip_umi">- OuiOCR</string>

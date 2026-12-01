@@ -628,7 +628,7 @@
     <string name="settings_ocr_chip_paddle_ai_studio">PP-OCRv6 Online</string>
     <string name="settings_ocr_group_local">On-device (sin red, modelos descargados bajo demanda)</string>
     <string name="settings_ocr_group_cloud">Cloud (requiere API llave, paga por llamada)</string>
-    <string name="settings_ocr_disabled_by_pictrans">"Youdao PicTrans\" motor de extremo a extremo es activo - lo hace OCR + traducción en una sola llamada, por lo que OCR Los ajustes a continuación se ignoran.</string>
+    <string name="settings_ocr_disabled_by_pictrans">Youdao PicTrans reconoce y traduce el texto de la imagen en un solo paso.</string>
     <string name="settings_help_content_description">Mostrar ayuda</string>
     <string name="settings_ocr_chip_paddle">PaddleOCR</string>
     <string name="settings_ocr_chip_umi">UmiOCR</string>

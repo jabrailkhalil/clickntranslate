@@ -631,7 +631,7 @@
     <string name="settings_ocr_chip_paddle_ai_studio">PP-OCRv6 在线</string>
     <string name="settings_ocr_group_local">端侧（无网，按需下载模型）</string>
     <string name="settings_ocr_group_cloud">云端（需 API Key，按量计费）</string>
-    <string name="settings_ocr_disabled_by_pictrans">已选「有道图翻」端到端引擎，OCR + 翻译由它一并完成，下方 OCR 引擎设置不生效。</string>
+    <string name="settings_ocr_disabled_by_pictrans">有道图片翻译会直接识别并翻译图片中的文字。</string>
     <string name="settings_help_content_description">显示帮助</string>
     <string name="settings_ocr_chip_paddle">PaddleOCR</string>
     <string name="settings_ocr_chip_umi">Umi-OCR</string>

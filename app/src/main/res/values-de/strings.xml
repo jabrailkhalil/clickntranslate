@@ -628,7 +628,7 @@
     <string name="settings_ocr_chip_paddle_ai_studio">PPOCRv6 Online</string>
     <string name="settings_ocr_group_local">On-device (kein Netzwerk, Modelle auf Anfrage heruntergeladen)</string>
     <string name="settings_ocr_group_cloud">Cloud (erfordert) API Schlüssel, zahlen pro Anruf</string>
-    <string name="settings_ocr_disabled_by_pictrans">"Youdao PicTrans\" End-to-End-Motor ist aktiv — es tut OCR + Übersetzung in einem Anruf, so die OCR Einstellungen unten werden ignoriert.</string>
+    <string name="settings_ocr_disabled_by_pictrans">Youdao PicTrans erkennt und übersetzt den Text im Bild in einem Schritt.</string>
     <string name="settings_help_content_description">Hilfe anzeigen</string>
     <string name="settings_ocr_chip_paddle">PaddleOCR</string>
     <string name="settings_ocr_chip_umi">ÄhmOCR</string>

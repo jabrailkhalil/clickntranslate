@@ -632,7 +632,7 @@
     <string name="settings_ocr_chip_paddle_ai_studio">PP-OCRv6 Online</string>
     <string name="settings_ocr_group_local">На телефоне: без интернета после скачивания моделей</string>
     <string name="settings_ocr_group_cloud">В облаке: нужен API-ключ, возможна плата за запросы</string>
-    <string name="settings_ocr_disabled_by_pictrans">"Youdao Сквозной двигатель PicTrans активен — он работает OCR + перевод в один звонок, так что OCR Настройки ниже игнорируются.</string>
+    <string name="settings_ocr_disabled_by_pictrans">Youdao PicTrans сам распознаёт текст на изображении и сразу переводит его.</string>
     <string name="settings_help_content_description">Показать помощь</string>
     <string name="settings_ocr_chip_paddle">PaddleOCR</string>
     <string name="settings_ocr_chip_umi">Umi-OCR</string>

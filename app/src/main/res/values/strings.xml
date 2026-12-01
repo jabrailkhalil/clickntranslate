@@ -634,7 +634,7 @@
     <string name="settings_ocr_chip_paddle_ai_studio">PP-OCRv6 Online</string>
     <string name="settings_ocr_group_local">On-device recognition with downloadable models</string>
     <string name="settings_ocr_group_cloud">Cloud (requires API key, pay per call)</string>
-    <string name="settings_ocr_disabled_by_pictrans">Youdao PicTrans returns translated regions directly from the image, so the separate OCR settings below are inactive.</string>
+    <string name="settings_ocr_disabled_by_pictrans">Youdao PicTrans recognizes and translates the text in an image in one step.</string>
     <string name="settings_help_content_description">Show help</string>
     <string name="settings_ocr_chip_paddle">PaddleOCR</string>
     <string name="settings_ocr_chip_umi">Umi-OCR</string>
