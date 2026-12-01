@@ -11133,6 +11133,11 @@ class DarkThemeApp(QMainWindow):
         # the user's attention, and after the first-run guide has had its turn.
         if services:
             QTimer.singleShot(9000, self._maybe_check_updates_on_launch)
+            if getattr(sys, 'frozen', False) and not portable_paths.is_windows_packaged():
+                self._update_recheck_timer = QTimer(self)
+                self._update_recheck_timer.setInterval(6 * 60 * 60 * 1000)
+                self._update_recheck_timer.timeout.connect(self._periodic_update_check)
+                self._update_recheck_timer.start()
 
         # Подписка на события хоткеев из потоков
         try:
@@ -12377,6 +12382,11 @@ class DarkThemeApp(QMainWindow):
             return
         self.minimize_to_taskbar()
 
+    def _periodic_update_check(self):
+        if not getattr(self, '_update_flow_active', False):
+            self._launch_update_checked = False
+            self._maybe_check_updates_on_launch()
+
     def _maybe_check_updates_on_launch(self):
         """Ask the releases feed once per start, and stay quiet unless there is
         something to say.
@@ -12445,6 +12455,7 @@ class DarkThemeApp(QMainWindow):
             # A start-up check is a courtesy; a failed one says nothing.
             return
         if offer['status'] == 'ready':
+            self._launch_update_offer = offer
             self._launch_update_signal.emit(offer['latest_version'])
 
     @QtCore.pyqtSlot(str)
@@ -12464,28 +12475,40 @@ class DarkThemeApp(QMainWindow):
                 pass
         if latest_version == str(self.config.get("skipped_update_version", "")):
             return
-        # A manual check owns the update UI.  In particular, do not let the
-        # delayed launch check open its Update/Skip dialog while Settings is
-        # already on screen: two top-level windows competing for activation is
-        # what produced the visible flashing reported by users.
-        settings = getattr(self, "settings_window", None)
-        if getattr(self, "_update_flow_active", False) or settings is not None:
+        if getattr(self, "_update_flow_active", False) or latest_version == getattr(self, "_last_offered_update", ""):
             return
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(1500, lambda: self._on_launch_update_found(latest_version))
+            return
+        self._last_offered_update = latest_version
+        if self.isVisible() and not self.isMinimized():
+            self.raise_()
+            self.activateWindow()
+        else:
+            self.show_window_from_tray(force_show=True)
+        settings = getattr(self, "settings_window", None)
+        if settings is None or getattr(settings, '_secondary_view_kind', None):
+            self.show_settings()
+            settings = self.settings_window
         lang = self.current_interface_language
-
-        # Keep the offer and subsequent download in the app's own viewport.
-        self.show_settings()
         from inline_update import result, page
-        settings = self.settings_window
-        result(settings, update_text(lang, "launch_prompt", latest=latest_version, current=APP_VERSION),
-               update_text(lang, "launch_update"), settings.check_for_updates,
-               update_text(lang, "launch_later"), settings._leave_update_page)
+        offer = getattr(self, '_launch_update_offer', {})
+        if offer.get('latest_version') == latest_version:
+            settings._on_update_check_result(json.dumps(offer))
+        else:
+            result(settings, update_text(lang, "launch_prompt", latest=latest_version, current=APP_VERSION),
+                   update_text(lang, "launch_update"), settings.check_for_updates,
+                   update_text(lang, "launch_later"), settings._leave_update_page)
         panel = page(settings)
         def skip():
             self.config["skipped_update_version"] = latest_version
             self.save_config()
             settings._leave_update_page()
         panel.extra.setText(update_text(lang, "launch_skip"))
+        try:
+            panel.extra.clicked.disconnect()
+        except TypeError:
+            pass
         panel.extra.clicked.connect(skip)
         panel.extra.show()
 

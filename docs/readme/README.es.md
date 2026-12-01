@@ -14,7 +14,11 @@
   <a href="README.fr.md">Français</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.pt.md">Português</a> ·
-  <a href="README.it.md">Italiano</a>
+  <a href="README.it.md">Italiano</a> ·
+  <a href="README.ar.md">العربية</a> ·
+  <a href="README.tr.md">Türkçe</a> ·
+  <a href="README.hi.md">हिन्दी</a> ·
+  <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
 <p align="center"><strong>Lee el texto de tu pantalla en tu idioma.</strong></p>
@@ -54,22 +58,28 @@ Traduce juegos, copia texto de imágenes, entiende documentos y sustituye mensaj
   <img src="../images/translation-demo-v2.gif" alt="Traducir una zona de la pantalla" width="640">
 </p>
 
+<details>
+<summary>Actualizar en Windows</summary>
+
+![Actualizar en Windows](../images/update-demo.gif)
+
+Actualización de 1.8.2 a 1.8.3. La descarga se muestra a cámara rápida.
+
+</details>
+
 <a name="android"></a>
 
 ## En Android: traduce sin salir de tu aplicación
 
 **Un botón flotante para juegos y aplicaciones, además de traducción de texto y fotos.** Funciona en el teléfono; no necesita ordenador ni acceso root.
 
-<p align="center">
-  <img src="../images/android-setup-1.8.3.png" alt="Configuración inicial" width="220">
-  <img src="../images/android-engines-1.8.3.png" alt="Idiomas y motores en los ajustes" width="220">
-</p>
-
 Elige los idiomas, el traductor y el reconocimiento de texto al iniciar la aplicación por primera vez. Puedes cambiarlos o conectar una API en Ajustes → Idiomas y motores.
 
 1. **Instala el APK** en un dispositivo Android 8.0+ ARM64. Elige el idioma de la interfaz, el tema y los idiomas de traducción.
 2. **Inicia la traducción de pantalla.** Permite mostrar sobre otras aplicaciones y acepta la captura de pantalla. En Android 14+, comparte toda la pantalla para traducir entre aplicaciones.
 3. **Abre tu juego o aplicación y toca el botón flotante.** Lee la traducción sobre la pantalla. Mantén pulsado el botón para elegir una región u otro modo en su menú.
+
+<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="Selección de idiomas y motores en Android" width="240"></p>
 
 También puedes escribir o pegar texto, compartirlo con **Clickn** desde otra aplicación y traducir fotos o capturas de la galería. Copia o comparte los resultados y consulta el historial local de texto. Google funciona sin clave; ML Kit permite traducir sin conexión tras descargar los modelos de los idiomas compatibles. Los servicios API adicionales utilizan tus propias credenciales.
 
@@ -100,6 +110,8 @@ La versión de escritorio 1.8.3 descarga actualizaciones de GitHub Releases dent
 Android tiene sus propias vistas de pantalla, texto, fotos e historial: [guía](https://github.com/jabrailkhalil/clickntranslate/tree/android#readme).
 
 [Guía completa en inglés](../../README.md) · [Ayuda y errores](https://github.com/jabrailkhalil/clickntranslate/issues) · [GPL-3.0](../../LICENSE)
+
+Puedes usar, modificar y distribuir el programa, incluso con fines comerciales. Si distribuyes una versión modificada, indica los cambios y conserva los avisos aplicables. Al distribuir binarios, facilita el código fuente correspondiente de acuerdo con la GPLv3.
 
 ## Más ejemplos
 

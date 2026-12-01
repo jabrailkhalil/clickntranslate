@@ -14,7 +14,11 @@
   <strong>Français</strong> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.pt.md">Português</a> ·
-  <a href="README.it.md">Italiano</a>
+  <a href="README.it.md">Italiano</a> ·
+  <a href="README.ar.md">العربية</a> ·
+  <a href="README.tr.md">Türkçe</a> ·
+  <a href="README.hi.md">हिन्दी</a> ·
+  <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
 <p align="center"><strong>Lisez le texte à l’écran dans votre langue.</strong></p>
@@ -54,22 +58,28 @@ Traduisez un jeu, copiez le texte d’une image, lisez un document ou remplacez 
   <img src="../images/translation-demo-v2.gif" alt="Traduire une zone de l’écran" width="640">
 </p>
 
+<details>
+<summary>Mise à jour sous Windows</summary>
+
+![Mise à jour sous Windows](../images/update-demo.gif)
+
+Passage de la version 1.8.2 à la version 1.8.3. Le téléchargement est présenté en accéléré.
+
+</details>
+
 <a name="android"></a>
 
 ## Sur Android : traduisez sans quitter votre application
 
 **Un bouton flottant pour les jeux et applications, ainsi que la traduction de texte et de photos.** Tout fonctionne sur le téléphone, sans ordinateur ni accès root.
 
-<p align="center">
-  <img src="../images/android-setup-1.8.3.png" alt="Configuration initiale" width="220">
-  <img src="../images/android-engines-1.8.3.png" alt="Langues et moteurs dans les paramètres" width="220">
-</p>
-
 Au premier lancement, choisissez les langues, le traducteur et le moteur de reconnaissance de texte. Dans les paramètres, la rubrique « Langues et moteurs » permet de les modifier ou de connecter une API.
 
 1. **Installez l’APK** sur un appareil Android 8.0+ ARM64. Choisissez la langue de l’interface, le thème et les langues de traduction.
 2. **Lancez la traduction de l’écran.** Autorisez l’affichage par-dessus les applications et acceptez la capture. À partir d’Android 14, partagez tout l’écran pour traduire dans d’autres applications.
 3. **Ouvrez votre jeu ou application et touchez le bouton flottant.** La traduction apparaît sur l’écran. Maintenez le bouton pour choisir une zone ou un autre mode dans son menu.
+
+<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="Choix des langues et des moteurs sur Android" width="240"></p>
 
 Vous pouvez aussi saisir ou coller du texte, le partager vers **Clickn** depuis une autre application et traduire une photo ou capture de la galerie. Copiez ou partagez les résultats et retrouvez l’historique local des textes. Google fonctionne sans clé ; ML Kit traduit hors ligne après téléchargement des modèles compatibles. Les services API supplémentaires utilisent vos propres identifiants.
 
@@ -100,6 +110,8 @@ La version de bureau 1.8.3 télécharge les mises à jour GitHub Releases dans l
 Android propose ses propres vues écran, texte, photos et historique : [guide](https://github.com/jabrailkhalil/clickntranslate/tree/android#readme).
 
 [Guide complet en anglais](../../README.md) · [Signaler un problème](https://github.com/jabrailkhalil/clickntranslate/issues) · [GPL-3.0](../../LICENSE)
+
+Vous pouvez utiliser, modifier et distribuer le logiciel, y compris à des fins commerciales. Si vous distribuez une version modifiée, signalez vos modifications et conservez les mentions applicables. Pour les binaires, fournissez le code source correspondant selon les modalités de la GPLv3.
 
 ## Autres exemples
 

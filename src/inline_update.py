@@ -18,6 +18,7 @@ class InlineUpdatePage(QWidget):
         title.setStyleSheet('font-size:18px; font-weight:600; background:transparent;')
         layout.addWidget(title)
         self.label = QLabel()
+        self.label.setTextFormat(Qt.PlainText)
         self.label.setWordWrap(True)
         self.label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.label.setStyleSheet('font-size:14px; background:transparent;')
@@ -27,6 +28,17 @@ class InlineUpdatePage(QWidget):
         self.progress.setFixedHeight(8)
         layout.addWidget(self.progress)
         layout.addStretch(1)
+        self.manual = QWidget()
+        manual_row = QHBoxLayout(self.manual)
+        manual_row.setContentsMargins(0, 0, 0, 0)
+        self.browser_button = QPushButton()
+        self.file_button = QPushButton()
+        manual_row.addWidget(self.browser_button)
+        manual_row.addWidget(self.file_button)
+        layout.addWidget(self.manual)
+        self.manual.hide()
+        self.browser_button.clicked.connect(lambda: self._open_release())
+        self.file_button.clicked.connect(lambda: self._choose_file())
         actions = QHBoxLayout()
         actions.addStretch(1)
         self.extra = QPushButton()
@@ -43,12 +55,21 @@ class InlineUpdatePage(QWidget):
         self._secondary_action = lambda: None
         owner.settings_pages.addWidget(self)
         self.setStyleSheet('QWidget#inlineUpdatePage { background:transparent; }')
-        for button in (self.primary, self.secondary, self.extra):
+        for button in (self.primary, self.secondary, self.extra, self.browser_button, self.file_button):
             button.setStyleSheet(button_qss(dark=owner.parent.current_theme != 'Светлая'))
         from styled_dialogs import install_accent_controls
         install_accent_controls(self, dark=owner.parent.current_theme != 'Светлая')
 
+    def manual_actions(self, language, open_release, choose_file):
+        from settings_window import update_text
+        self._open_release = open_release
+        self._choose_file = choose_file
+        self.browser_button.setText(update_text(language, 'open_github'))
+        self.file_button.setText(update_text(language, 'choose_package'))
+        self.manual.show()
+
     def actions(self, primary='', callback=None, secondary='', secondary_callback=None):
+        self.manual.hide()
         self.extra.hide()
         self.primary.setText(primary)
         self.primary.setVisible(bool(primary))
@@ -68,7 +89,9 @@ class InlineUpdatePage(QWidget):
         self.progress.setValue(value)
 
     def bring_to_front(self):
-        self.owner._set_settings_page(self.owner.settings_pages.indexOf(self))
+        index = self.owner.settings_pages.indexOf(self)
+        if self.owner.settings_pages.currentIndex() != index:
+            self.owner._set_settings_page(index)
 
 
 def page(owner):

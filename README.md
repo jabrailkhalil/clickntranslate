@@ -14,7 +14,11 @@
   <a href="docs/readme/README.fr.md">Français</a> ·
   <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
   <a href="docs/readme/README.pt.md">Português</a> ·
-  <a href="docs/readme/README.it.md">Italiano</a>
+  <a href="docs/readme/README.it.md">Italiano</a> ·
+  <a href="docs/readme/README.ar.md">العربية</a> ·
+  <a href="docs/readme/README.tr.md">Türkçe</a> ·
+  <a href="docs/readme/README.hi.md">हिन्दी</a> ·
+  <a href="docs/readme/README.id.md">Bahasa Indonesia</a>
 </p>
 
 <p align="center"><strong>Your screen. Your language.</strong></p>
@@ -54,22 +58,28 @@
   <img src="docs/images/translation-demo-v2.gif" alt="Translate a screen region" width="640">
 </p>
 
+<details>
+<summary>Updating on Windows</summary>
+
+![Updating on Windows](docs/images/update-demo.gif)
+
+Update from 1.8.2 to 1.8.3. The download is shown in time-lapse.
+
+</details>
+
 <a name="android"></a>
 
 ## On Android: translate without leaving your app
 
 **A floating button for games and apps, plus text and photo translation.** The Android app runs on your phone; no computer or root access is needed.
 
-<p align="center">
-  <img src="docs/images/android-setup-1.8.3.png" alt="First-run setup" width="220">
-  <img src="docs/images/android-engines-1.8.3.png" alt="Languages and engines in Settings" width="220">
-</p>
-
 Choose your languages, translator and OCR at first launch. Change them or connect an API later in Settings → Languages and engines.
 
 1. **Install the APK** on an Android 8.0+ ARM64 device. Choose the interface language, theme and translation languages.
 2. **Start screen translation.** Allow display over other apps and approve Android’s screen-sharing prompt. On Android 14+, share the entire screen to translate across apps.
 3. **Open your game or app and tap the floating button.** Read the translation over the screen. Hold the button to open its menu and choose a region or another translation mode.
+
+<p align="center"><img src="docs/images/android-setup-en-1.8.3.png" alt="Select languages and engines on Android" width="240"></p>
 
 You can also type or paste text, share text to **Clickn** from another app, or translate a photo or screenshot from your gallery. Copy or share results and revisit local text history. Google works without a key; ML Kit offers offline translation after downloading supported language models. Additional API services use your own credentials.
 
@@ -150,6 +160,8 @@ Desktop 1.8.3 downloads GitHub Releases updates inside the app. Mac/Linux 1.8.1 
 [Report a problem](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Setup guide](docs/guides/setup.en.md) · [Source and builds](docs/REPOSITORY_LAYOUT.md)
 
 For troubleshooting, attach the ZIP from **Settings → Bug report**. It excludes clipboard contents, documents, histories and credentials. Source code is available under [GPL-3.0](LICENSE); Android development lives in the [android branch](https://github.com/jabrailkhalil/clickntranslate/tree/android).
+
+You may use, modify and distribute the software, including commercially. When distributing a modified version, identify your changes and keep applicable notices. When distributing binaries, make the corresponding source available as required by GPLv3.
 
 <details>
 <summary>Checksums and signatures</summary>

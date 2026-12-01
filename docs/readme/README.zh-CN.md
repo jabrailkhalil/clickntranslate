@@ -14,7 +14,11 @@
   <a href="README.fr.md">Français</a> ·
   <strong>简体中文</strong> ·
   <a href="README.pt.md">Português</a> ·
-  <a href="README.it.md">Italiano</a>
+  <a href="README.it.md">Italiano</a> ·
+  <a href="README.ar.md">العربية</a> ·
+  <a href="README.tr.md">Türkçe</a> ·
+  <a href="README.hi.md">हिन्दी</a> ·
+  <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
 <p align="center"><strong>用自己的语言，读懂屏幕上的文字。</strong></p>
@@ -54,22 +58,28 @@
   <img src="../images/translation-demo-v2.gif" alt="翻译屏幕区域" width="640">
 </p>
 
+<details>
+<summary>在 Windows 上更新</summary>
+
+![在 Windows 上更新](../images/update-demo.gif)
+
+从 1.8.2 更新到 1.8.3。下载过程已加速播放。
+
+</details>
+
 <a name="android"></a>
 
 ## Android：无需离开当前应用即可翻译
 
 **用悬浮按钮翻译游戏和应用，也能翻译文字与照片。** 应用直接在手机上运行，无需电脑或 root 权限。
 
-<p align="center">
-  <img src="../images/android-setup-1.8.3.png" alt="首次启动设置" width="220">
-  <img src="../images/android-engines-1.8.3.png" alt="设置中的语言和引擎" width="220">
-</p>
-
 首次启动时可选择源语言、目标语言、翻译服务和文字识别引擎。之后可在设置的“语言和引擎”中更改这些选项或配置 API。
 
 1. **安装 APK**，需要 Android 8.0 及以上版本的 ARM64 设备。选择界面语言、主题和翻译语言。
 2. **启动屏幕翻译。** 授予悬浮窗权限，并确认 Android 的屏幕共享请求。在 Android 14 及以上版本中，选择共享整个屏幕，以便在其他应用中翻译。
 3. **打开游戏或应用，点击悬浮按钮。** 译文会显示在屏幕上。长按按钮打开菜单，可选择区域或切换翻译模式。
+
+<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="在 Android 上选择语言和引擎" width="240"></p>
 
 还可以输入或粘贴文字，从其他应用分享文字到 **Clickn**，或者翻译图库中的照片和截图。结果可复制、分享，文字翻译会保存在本地历史记录中。Google 无需密钥；下载支持的语言模型后，可使用 ML Kit 离线翻译。其他 API 服务使用你自己的凭据。
 
@@ -100,6 +110,8 @@
 Android 有独立的屏幕、文字、照片与历史界面：[移动版指南](https://github.com/jabrailkhalil/clickntranslate/tree/android#readme)。
 
 [完整英文指南](../../README.md) · [反馈问题](https://github.com/jabrailkhalil/clickntranslate/issues) · [GPL-3.0](../../LICENSE)
+
+本软件可用于商业用途，也可以修改和再分发。分发修改版时，请注明修改并保留适用的声明。分发二进制文件时，请按 GPLv3 的规定提供相应的源代码。
 
 ## 更多演示
 

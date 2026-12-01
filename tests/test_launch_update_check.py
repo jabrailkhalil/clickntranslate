@@ -46,6 +46,9 @@ class _App:
         self.current_interface_language = "en"
         self.saved = 0
         self.emitted = []
+        self.show_window_from_tray = mock.Mock()
+        self.isVisible = mock.Mock(return_value=False)
+        self.settings_window = None
         self._launch_update_signal = mock.Mock()
         self._launch_update_signal.emit = self.emitted.append
 
@@ -140,6 +143,19 @@ class LaunchCheckGatesTest(unittest.TestCase):
             self.assertTrue(app._launch_update_checked)
             self.assertEqual(thread.return_value.start.call_count, 2)
 
+    def test_periodic_check_rearms_the_gate_only_while_idle(self):
+        app = _App()
+        app._maybe_check_updates_on_launch = mock.Mock()
+        app._launch_update_checked = True
+        app._update_flow_active = True
+        main.DarkThemeApp._periodic_update_check(app)
+        self.assertTrue(app._launch_update_checked)
+        app._maybe_check_updates_on_launch.assert_not_called()
+        app._update_flow_active = False
+        main.DarkThemeApp._periodic_update_check(app)
+        self.assertFalse(app._launch_update_checked)
+        app._maybe_check_updates_on_launch.assert_called_once_with()
+
     def test_a_dev_checkout_does_not_check(self):
         started, _app = self._thread_starts(frozen=False)
         self.assertFalse(started)
@@ -200,14 +216,23 @@ class LaunchPromptTest(unittest.TestCase):
         skip()
         self.assertEqual(app.config["skipped_update_version"], "10.0.0")
 
-    def test_manual_settings_update_owns_the_ui_without_a_second_prompt(self):
-        for marker in ("settings", "manual-flow"):
-            app = _App()
-            app.settings_window = object() if marker == "settings" else None
-            app._update_flow_active = marker == "manual-flow"
-            with mock.patch.object(main, "QMessageBox") as box:
+    def test_tray_offer_uses_existing_settings_and_cached_release_once(self):
+        app = _App()
+        app.settings_window = mock.Mock()
+        app.settings_window._secondary_view_kind = None
+        offer = {"status": "ready", "latest_version": "10.0.0"}
+        app._launch_update_offer = offer
+        with mock.patch("inline_update.page"):
+            for _ in range(2):
                 main.DarkThemeApp._on_launch_update_found(app, "10.0.0")
-            box.assert_not_called()
+        app.show_window_from_tray.assert_called_once_with(force_show=True)
+        app.settings_window._on_update_check_result.assert_called_once_with(main.json.dumps(offer))
+
+    def test_active_manual_download_is_left_alone(self):
+        app = _App()
+        app._update_flow_active = True
+        main.DarkThemeApp._on_launch_update_found(app, "10.0.0")
+        app.show_window_from_tray.assert_not_called()
 
 
 if __name__ == "__main__":

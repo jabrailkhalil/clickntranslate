@@ -14,7 +14,11 @@
   <a href="README.fr.md">Français</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.pt.md">Português</a> ·
-  <a href="README.it.md">Italiano</a>
+  <a href="README.it.md">Italiano</a> ·
+  <a href="README.ar.md">العربية</a> ·
+  <a href="README.tr.md">Türkçe</a> ·
+  <a href="README.hi.md">हिन्दी</a> ·
+  <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
 <p align="center"><strong>Lies Bildschirmtext in deiner Sprache.</strong></p>
@@ -54,22 +58,28 @@
   <img src="../images/translation-demo-v2.gif" alt="Einen Bildschirmbereich übersetzen" width="640">
 </p>
 
+<details>
+<summary>Update unter Windows</summary>
+
+![Update unter Windows](../images/update-demo.gif)
+
+Update von 1.8.2 auf 1.8.3. Der Download ist im Zeitraffer zu sehen.
+
+</details>
+
 <a name="android"></a>
 
 ## Auf Android: übersetzen, ohne die App zu verlassen
 
 **Eine schwebende Schaltfläche für Spiele und Apps sowie Text- und Fotoübersetzung.** Die App läuft auf dem Smartphone; Computer und Root-Zugriff sind nicht nötig.
 
-<p align="center">
-  <img src="../images/android-setup-1.8.3.png" alt="Ersteinrichtung" width="220">
-  <img src="../images/android-engines-1.8.3.png" alt="Sprachen und Engines in den Einstellungen" width="220">
-</p>
-
 Wähle beim ersten Start Sprachen, Übersetzungsdienst und Texterkennung. Unter „Sprachen und Engines“ in den Einstellungen kannst du die Auswahl ändern und einen API-Dienst einrichten.
 
 1. **Installiere die APK** auf einem ARM64-Gerät mit Android 8.0 oder neuer. Wähle Sprache, Design und Übersetzungssprachen.
 2. **Starte die Bildschirmübersetzung.** Erlaube die Anzeige über anderen Apps und bestätige die Bildschirmfreigabe. Wähle ab Android 14 den gesamten Bildschirm, um in anderen Apps zu übersetzen.
 3. **Öffne dein Spiel oder deine App und tippe auf die schwebende Schaltfläche.** Die Übersetzung erscheint darüber. Halte die Schaltfläche gedrückt, um einen Bereich oder einen anderen Modus auszuwählen.
+
+<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="Sprachen und Engines unter Android auswählen" width="240"></p>
 
 Du kannst auch Text eingeben, einfügen oder aus einer anderen App mit **Clickn** teilen sowie Fotos und Screenshots aus der Galerie übersetzen. Ergebnisse lassen sich kopieren, teilen und im lokalen Textverlauf wiederfinden. Google benötigt keinen Schlüssel; ML Kit übersetzt nach dem Herunterladen unterstützter Sprachmodelle offline. Zusätzliche API-Dienste verwenden deine eigenen Zugangsdaten.
 
@@ -94,6 +104,8 @@ Python ist enthalten. Windows und Mac nutzen das selbstsignierte jabrailkhalil-Z
 Desktop 1.8.3 lädt Updates von GitHub Releases innerhalb der App. Bei Mac/Linux 1.8.1 und älter ist dieses erste Upgrade manuell zu installieren; geschützte Installationsorte können einen manuellen Austausch erfordern. Store-Versionen nutzen Microsoft Store. Android hat eine eigene [Oberfläche und Anleitung](https://github.com/jabrailkhalil/clickntranslate/tree/android#readme).
 
 [Ausführliche englische Anleitung](../../README.md) · [Fehler melden](https://github.com/jabrailkhalil/clickntranslate/issues) · [GPL-3.0](../../LICENSE)
+
+Die Software darf auch gewerblich verwendet, verändert und weitergegeben werden. Wer eine geänderte Version weitergibt, muss Änderungen kennzeichnen und geltende Hinweise beibehalten. Bei der Weitergabe von Binärdateien ist der zugehörige Quellcode gemäß GPLv3 bereitzustellen.
 
 ## Weitere Beispiele
 

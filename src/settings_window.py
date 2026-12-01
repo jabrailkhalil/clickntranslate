@@ -2361,8 +2361,12 @@ def _desktop_release_offer(release, current_version, pick_asset=_desktop_update_
         url = _update_asset_download_url(asset)
         checksum = pick_checksum(uploaded, asset['name'])
         if url and checksum:
-            return {'status': 'ready', 'latest_version': latest, 'asset_name': asset['name'],
-                    'asset_url': url, 'checksum_url': checksum}
+            offer = {'status': 'ready', 'latest_version': latest, 'asset_name': asset['name'],
+                     'asset_url': url, 'checksum_url': checksum}
+            digest = asset.get('digest')
+            if isinstance(digest, str) and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest):
+                offer['sha256'] = digest[7:].lower()
+            return offer
         candidates.remove(asset)
         asset = pick_asset(candidates)
     return {'status': 'no_asset', 'latest_version': latest}
@@ -2421,7 +2425,7 @@ def _check_desktop_update(current_version, *, timeout=15, cancelled=None,
 SETTINGS_TEXT = {
     "en": {
         "autostart": "Start with OS",
-        "update_check_on_launch": "Check for updates when the app starts",
+        "update_check_on_launch": "Automatically check for updates",
         "dim_screen_during_ocr": "Dim the screen while selecting an OCR area",
         "ocr_dim_strength_tooltip": "Choose how dark the area outside the OCR selection becomes.",
         "restore_clipboard_after_selection": "Restore clipboard after selected-text actions",
@@ -2560,7 +2564,7 @@ SETTINGS_TEXT = {
     },
     "ru": {
         "autostart": "Запускать вместе с ОС",
-        "update_check_on_launch": "Проверять обновления при запуске",
+        "update_check_on_launch": "Автоматически проверять обновления",
         "dim_screen_during_ocr": "Затемнять экран при выборе области OCR",
         "ocr_dim_strength_tooltip": "Настройте силу затемнения за пределами выбранной области OCR.",
         "restore_clipboard_after_selection": "Восстанавливать буфер после работы с выделением",
@@ -2700,7 +2704,7 @@ SETTINGS_TEXT = {
     },
     "es": {
         "autostart": "Iniciar con el sistema",
-        "update_check_on_launch": "Buscar actualizaciones al iniciar",
+        "update_check_on_launch": "Buscar actualizaciones automáticamente",
         "dim_screen_during_ocr": "Oscurecer la pantalla al seleccionar un área OCR",
         "ocr_dim_strength_tooltip": "Elige cuánto se oscurece el área fuera de la selección OCR.",
         "restore_clipboard_after_selection": "Restaurar el portapapeles tras usar texto seleccionado",
@@ -2838,7 +2842,7 @@ SETTINGS_TEXT = {
     },
     "de": {
         "autostart": "Mit dem System starten",
-        "update_check_on_launch": "Beim Start nach Updates suchen",
+        "update_check_on_launch": "Automatisch nach Updates suchen",
         "dim_screen_during_ocr": "Bildschirm bei der OCR-Auswahl abdunkeln",
         "ocr_dim_strength_tooltip": "Legt fest, wie stark der Bereich außerhalb der OCR-Auswahl abgedunkelt wird.",
         "restore_clipboard_after_selection": "Zwischenablage nach Textauswahl wiederherstellen",
@@ -2976,7 +2980,7 @@ SETTINGS_TEXT = {
     },
     "fr": {
         "autostart": "Démarrer avec le système",
-        "update_check_on_launch": "Rechercher les mises à jour au démarrage",
+        "update_check_on_launch": "Rechercher automatiquement les mises à jour",
         "dim_screen_during_ocr": "Assombrir l’écran pendant la sélection OCR",
         "ocr_dim_strength_tooltip": "Choisissez l’intensité de l’assombrissement hors de la sélection OCR.",
         "restore_clipboard_after_selection": "Restaurer le presse-papiers après une sélection",
@@ -3114,7 +3118,7 @@ SETTINGS_TEXT = {
     },
     "zh": {
         "autostart": "随系统启动",
-        "update_check_on_launch": "启动时检查更新",
+        "update_check_on_launch": "自动检查更新",
         "dim_screen_during_ocr": "选择 OCR 区域时调暗屏幕",
         "ocr_dim_strength_tooltip": "设置 OCR 选择区域外的变暗程度。",
         "restore_clipboard_after_selection": "处理所选文本后恢复剪贴板",
@@ -3251,7 +3255,7 @@ SETTINGS_TEXT = {
         "settings_reset_done": "设置已重置"
     },
     'pt': {'autostart': 'Iniciar com o sistema',
-     'update_check_on_launch': 'Buscar atualizações ao iniciar',
+     'update_check_on_launch': 'Verificar atualizações automaticamente',
      'dim_screen_during_ocr': 'Escureça a tela ao selecionar uma área de OCR',
      'ocr_dim_strength_tooltip': 'Escolha o quão escura ficará a área fora da seleção de OCR.',
      'restore_clipboard_after_selection': 'Restaurar a área de transferência após ações de texto '
@@ -3413,7 +3417,7 @@ SETTINGS_TEXT = {
      'clear_histories_question': 'Limpar histórico de tradução e histórico de cópias?',
      'settings_reset_done': 'As configurações foram redefinidas'},
     'it': {'autostart': 'Avvia con il sistema',
-     'update_check_on_launch': "Controlla aggiornamenti all'avvio",
+     'update_check_on_launch': "Controlla automaticamente gli aggiornamenti",
      'dim_screen_during_ocr': "Oscura lo schermo mentre selezioni un'area OCR",
      'ocr_dim_strength_tooltip': "Scegli quanto scura diventa l'area al di fuori della selezione OCR.",
      'restore_clipboard_after_selection': 'Ripristina gli appunti dopo le azioni del testo selezionato',
@@ -3578,7 +3582,7 @@ SETTINGS_TEXT = {
      'settings_reset_done': 'Le impostazioni sono state ripristinate'},
 
     'ar': {'autostart': 'التشغيل مع النظام',
-     'update_check_on_launch': 'التحقق من التحديثات عند بدء التطبيق',
+     'update_check_on_launch': 'التحقق تلقائيًا من التحديثات',
      'dim_screen_during_ocr': 'تعتيم الشاشة أثناء تحديد منطقة OCR',
      'ocr_dim_strength_tooltip': 'اختر شدة تعتيم المنطقة خارج تحديد OCR.',
      'restore_clipboard_after_selection': 'استعادة الحافظة بعد إجراءات النص المحدد',
@@ -3729,7 +3733,7 @@ SETTINGS_TEXT = {
      'settings_reset_done': 'تمت إعادة ضبط الإعدادات'},
 
     'tr': {'autostart': 'İşletim sistemiyle başlat',
-     'update_check_on_launch': 'Başlangıçta güncellemeleri denetle',
+     'update_check_on_launch': 'Güncellemeleri otomatik denetle',
      'dim_screen_during_ocr': 'OCR alanı seçerken ekranı karart',
      'ocr_dim_strength_tooltip': 'OCR seçiminin dışının ne kadar kararacağını seçin.',
      'restore_clipboard_after_selection': 'Seçili metin işlemlerinden sonra panoyu geri yükle',
@@ -3882,7 +3886,7 @@ SETTINGS_TEXT = {
      'clear_histories_question': 'Çeviri ve kopyalama geçmişi temizlensin mi?',
      'settings_reset_done': 'Ayarlar sıfırlandı'},
     'hi': {'autostart': 'सिस्टम के साथ शुरू करें',
-     'update_check_on_launch': 'शुरू होते समय अपडेट जाँचें',
+     'update_check_on_launch': 'अपडेट अपने आप जाँचें',
      'dim_screen_during_ocr': 'OCR क्षेत्र चुनते समय स्क्रीन मंद करें',
      'ocr_dim_strength_tooltip': 'OCR चयन के बाहर का अँधेरा स्तर चुनें।',
      'restore_clipboard_after_selection': 'चुने टेक्स्ट की क्रिया के बाद क्लिपबोर्ड बहाल करें',
@@ -4031,7 +4035,7 @@ SETTINGS_TEXT = {
      'clear_histories_question': 'अनुवाद और कॉपी इतिहास साफ़ करें?',
      'settings_reset_done': 'सेटिंग्स रीसेट हुईं'},
     'id': {'autostart': 'Mulai bersama OS',
-     'update_check_on_launch': 'Periksa pembaruan saat mulai',
+     'update_check_on_launch': 'Periksa pembaruan secara otomatis',
      'dim_screen_during_ocr': 'Redupkan layar saat memilih area OCR',
      'ocr_dim_strength_tooltip': 'Pilih tingkat keredupan di luar area OCR.',
      'restore_clipboard_after_selection': 'Pulihkan papan klip setelah tindakan teks pilihan',
@@ -5295,6 +5299,20 @@ ENGINE_TEXT = {
      'hymt_model': 'Mengunduh model Hy-MT...',
      'hymt_license': 'Menyimpan lisensi Hy-MT...'},
 }
+
+
+UPDATE_TEXT['en'].update(open_github='Open GitHub', choose_package='Choose downloaded file…', copy_package='Copying the selected package…')
+UPDATE_TEXT['ru'].update(open_github='Открыть GitHub', choose_package='Выбрать скачанный файл…', copy_package='Копируем выбранный пакет…')
+UPDATE_TEXT['de'].update(open_github='GitHub öffnen', choose_package='Datei auswählen…', copy_package='Paket wird kopiert…')
+UPDATE_TEXT['es'].update(open_github='Abrir GitHub', choose_package='Elegir archivo descargado…', copy_package='Copiando el paquete…')
+UPDATE_TEXT['fr'].update(open_github='Ouvrir GitHub', choose_package='Choisir le fichier téléchargé…', copy_package='Copie du paquet…')
+UPDATE_TEXT['it'].update(open_github='Apri GitHub', choose_package='Scegli il file scaricato…', copy_package='Copia del pacchetto…')
+UPDATE_TEXT['pt'].update(open_github='Abrir GitHub', choose_package='Escolher arquivo baixado…', copy_package='Copiando o pacote…')
+UPDATE_TEXT['zh'].update(open_github='打开 GitHub', choose_package='选择已下载的文件…', copy_package='正在复制所选安装包…')
+UPDATE_TEXT['ar'].update(open_github='فتح GitHub', choose_package='اختيار ملف تم تنزيله…', copy_package='جارٍ نسخ الحزمة…')
+UPDATE_TEXT['tr'].update(open_github='GitHub’ı aç', choose_package='İndirilen dosyayı seç…', copy_package='Paket kopyalanıyor…')
+UPDATE_TEXT['hi'].update(open_github='GitHub खोलें', choose_package='डाउनलोड की गई फ़ाइल चुनें…', copy_package='पैकेज कॉपी हो रहा है…')
+UPDATE_TEXT['id'].update(open_github='Buka GitHub', choose_package='Pilih berkas unduhan…', copy_package='Menyalin paket…')
 
 
 def update_text(lang, key, **values):
@@ -14505,16 +14523,28 @@ class SettingsWindow(QWidget):
         elif status == "up_to_date":
             result(self, update_text(lang, "up_to_date", version=APP_VERSION), back, self._leave_update_page)
         elif status == "ready" and payload.get("asset_url") and platform_support.supports_in_app_update():
-            def install():
-                self._set_parent_update_flow_active(True)
-                self._start_update_download(payload['asset_url'], payload['asset_name'], latest, payload.get('checksum_url', ''))
-            result(self, update_text(lang, "available_prompt", latest=latest, current=APP_VERSION),
+            def install(local_file=None):
+                self._start_update_download(payload['asset_url'], payload['asset_name'], latest,
+                                            payload.get('checksum_url', ''), local_file, payload.get('sha256', ''))
+            prompt = update_text(lang, "available_prompt", latest=latest, current=APP_VERSION)
+            result(self, f"{prompt}\n{payload['asset_name']}",
                    settings_text(lang, "install"), install, settings_text(lang, "later"), self._leave_update_page)
+            from inline_update import page
+            panel = page(self)
+            def choose_file():
+                suffix = '.tar.gz' if payload['asset_name'].lower().endswith('.tar.gz') else os.path.splitext(payload['asset_name'])[1]
+                source, _ = QtWidgets.QFileDialog.getOpenFileName(
+                    self, update_text(lang, 'choose_package'), QtCore.QStandardPaths.writableLocation(
+                        QtCore.QStandardPaths.DownloadLocation), f"{payload['asset_name']} (*{suffix})")
+                if source:
+                    install(source)
+            panel.manual_actions(lang, lambda: QDesktopServices.openUrl(QUrl(
+                GITHUB_RELEASES_PAGE + "tag/v" + latest)), choose_file)
         else:
             result(self, update_text(lang, "no_asset"), settings_text(lang, "update"),
                    self._start_update_check, back, self._leave_update_page)
 
-    def _start_update_download(self, asset_url, asset_name, latest_version, checksum_url=""):
+    def _start_update_download(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         if self._update_in_progress:
             return
         lang = self.parent.current_interface_language
@@ -14528,7 +14558,7 @@ class SettingsWindow(QWidget):
         try:
             worker = threading.Thread(
                 target=self._download_and_prepare_update,
-                args=(asset_url, asset_name, latest_version, checksum_url),
+                args=(asset_url, asset_name, latest_version, checksum_url, local_file, expected_hash),
                 daemon=True
             )
             worker.start()
@@ -14725,7 +14755,7 @@ class SettingsWindow(QWidget):
 
         raise RuntimeError("The update download was interrupted repeatedly.") from last_error
 
-    def _download_and_prepare_update(self, asset_url, asset_name, latest_version, checksum_url=""):
+    def _download_and_prepare_update(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         temp_dir = None
         try:
             lang = getattr(getattr(self, "parent", None), "current_interface_language", "en")
@@ -14742,7 +14772,14 @@ class SettingsWindow(QWidget):
                     QtCore.Q_ARG(str, stage_text)
                 )
 
+            last_progress_at = 0.0
+
             def _emit_download_progress(stage_text, downloaded, total):
+                nonlocal last_progress_at
+                now = time.monotonic()
+                if downloaded and downloaded != total and now - last_progress_at < 0.15:
+                    return
+                last_progress_at = now
                 QMetaObject.invokeMethod(
                     self,
                     "_on_update_download_progress",
@@ -14767,38 +14804,52 @@ class SettingsWindow(QWidget):
                 raise RuntimeError("The release is missing its SHA256 checksum. Your current version has not been changed.")
 
             self._check_update_cancel_requested()
-            self._update_phase = "downloading"
-            _emit_stage_text(stage_download)
-            self._download_file(
-                asset_url,
-                package_path,
-                timeout=120,
-                progress_callback=lambda done, total: _emit_download_progress(stage_download, done, total),
-                cancel_callback=lambda: self._update_cancel_requested.is_set()
-            )
+            transfer_start = time.monotonic()
+            if local_file:
+                self._update_phase = "copying"
+                stage = update_text(lang, 'copy_package')
+                _emit_stage_text(stage)
+                # Take a private snapshot. Only the verified snapshot is handed to the updater.
+                with open(local_file, 'rb') as source, open(package_path, 'xb') as dest:
+                    total = os.fstat(source.fileno()).st_size
+                    copied = 0
+                    for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                        self._check_update_cancel_requested()
+                        dest.write(chunk)
+                        copied += len(chunk)
+                        _emit_download_progress(stage, copied, total)
+            else:
+                self._update_phase = "downloading"
+                _emit_stage_text(stage_download)
+                self._download_file(
+                    asset_url, package_path, timeout=120,
+                    progress_callback=lambda done, total: _emit_download_progress(stage_download, done, total),
+                    cancel_callback=self._update_cancel_requested.is_set,
+                )
             self._check_update_cancel_requested()
-            if checksum_url:
+            logger.info("Update %s: %d bytes in %.2f s", self._update_phase,
+                        os.path.getsize(package_path), time.monotonic() - transfer_start)
+            expected = expected_hash
+            if not re.fullmatch(r'[0-9a-f]{64}', expected):
                 checksum_path = os.path.join(temp_dir, f"{safe_name}.sha256")
                 self._update_phase = "checksum"
                 _emit_stage_text(stage_checksum)
                 self._download_file(
-                    checksum_url,
-                    checksum_path,
-                    timeout=120,
+                    checksum_url, checksum_path, timeout=120,
                     progress_callback=lambda done, total: _emit_download_progress(stage_checksum, done, total),
-                    cancel_callback=lambda: self._update_cancel_requested.is_set()
+                    cancel_callback=self._update_cancel_requested.is_set,
                 )
-                self._check_update_cancel_requested()
-                self._update_phase = "verifying"
-                _emit_stage_text(stage_verify)
                 expected = self._read_checksum(checksum_path, safe_name)
-                if not expected:
-                    raise RuntimeError("The release checksum is invalid or does not identify this update package.")
-                actual = self._compute_sha256(package_path)
-                if not actual:
-                    raise RuntimeError("Не удалось вычислить SHA256 для загруженного архива.")
-                if actual != expected:
-                    raise RuntimeError("Контрольная сумма обновления не совпала (checksum mismatch).")
+            if not expected:
+                raise RuntimeError("The release checksum is invalid or does not identify this update package.")
+            self._update_phase = "verifying"
+            _emit_stage_text(stage_verify)
+            verify_start = time.monotonic()
+            actual = self._compute_sha256(package_path)
+            logger.info("Update SHA-256 verification took %.2f s", time.monotonic() - verify_start)
+            if not actual or actual != expected:
+                raise RuntimeError("Контрольная сумма обновления не совпала (checksum mismatch).")
+            self._check_update_cancel_requested()
             if package_kind == ".zip" and not zipfile.is_zipfile(package_path):
                 raise RuntimeError("Скачанный файл не является zip архивом.")
 
