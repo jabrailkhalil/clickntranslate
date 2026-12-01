@@ -6,6 +6,6 @@ Name each public Android APK for its version and architecture, for example `Clic
 
 Keep the `clickntranslate-downloads:start` and `clickntranslate-downloads:end` comments around the table when editing notes. The refresh preserves the text outside them. A release description written directly in GitHub receives the table above the existing text.
 
-The Downloads badges use the public GitHub counter for each filename and tag. They become available after publication. VirusTotal links identify the uploaded bytes by GitHub's SHA-256 digest. The optional Actions secret `VIRUSTOTAL_API_KEY` adds a dated result when VirusTotal has analysed the file. The workflow only looks up hashes. “Flagged” counts malicious and suspicious verdicts among engines that completed the analysis.
+Each row covers one system and architecture. The recommended format comes first, with the rounded download size beside each link. The table links to the uploaded `SHA256SUMS.txt` immediately below the rows. When a release has no combined manifest, a collapsible list shows the SHA-256 digests available from GitHub. Review the system requirements in `tools/release_download_table.py` when platform support changes.
 
 To preview locally, save the release JSON from GitHub's REST API and render it with `python tools/release_download_table.py --repository OWNER/REPO --preview-json release.json`.

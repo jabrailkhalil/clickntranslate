@@ -6,9 +6,6 @@ on:
       release_id:
         type: string
         required: true
-    secrets:
-      VIRUSTOTAL_API_KEY:
-        required: false
   workflow_dispatch:
     inputs:
       draft_tag:
@@ -36,7 +33,6 @@ jobs:
       - name: Refresh the package links in the release notes
         env:
           GH_TOKEN: ${{ github.token }}
-          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
           RELEASE_ID: ${{ inputs.release_id || github.event.release.id }}
           DRAFT_TAG: ${{ inputs.draft_tag }}
         run: |
