@@ -11,9 +11,6 @@
     <string name="library_manga_pack">Japanische Manga-Geräusche</string>
     <string name="library_manga_pack_body">Optionales Paket mit japanischen Lautwörtern. Passende Texte bleiben unverändert; die vollständige Liste erscheint nicht im Glossar.</string>
     <string name="setup_simple_appearance">Wähle ein angenehmes Design. Du kannst es später ändern.</string>
-    <string name="setup_simple_languages">Wähle deine Lesesprache. Für die Ausgangssprache genügt meist die automatische Erkennung.</string>
-    <string name="setup_simple_usage_title">So übersetzt du</string>
-    <string name="setup_simple_usage_body">Bildschirm: Aufnahme starten, andere App öffnen und die schwebende Taste antippen. Gedrückt halten öffnet Auswahl und weitere Aktionen. Texte und Fotos werden in der App übersetzt. Berechtigungen fragen wir bei Bedarf ab.</string>
     <string name="floating_keep_visible">Taste sichtbar lassen</string>
     <string name="floating_keep_visible_body">Aus: Die Taste verschwindet nach 45 Sekunden ohne Aktion oder nach Schließen der Übersetzungskarte. Hole sie über die Aufnahmebenachrichtigung zurück. Anheften hält eine Karte offen.</string>
     <string name="floating_show_button">Taste anzeigen</string>

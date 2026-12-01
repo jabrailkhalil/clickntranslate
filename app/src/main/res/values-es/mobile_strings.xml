@@ -21,7 +21,6 @@
     <string name="mobile_photo_body">Elige una foto o captura</string>
     <string name="mobile_text_action">Escribe o pega texto</string>
     <string name="mobile_provider">Servicio de traducción</string>
-    <string name="mobile_services">Servicios en línea</string>
     <string name="mobile_change">Cambiar</string>
     <string name="mobile_permission_title">Permitir botón flotante</string>
     <string name="mobile_permission_body">Un permiso permite traducir dentro de otras apps. La captura se solicita al iniciar.</string>

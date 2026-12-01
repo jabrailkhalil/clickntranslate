@@ -21,7 +21,6 @@
     <string name="mobile_photo_body">Choose a photo or screenshot</string>
     <string name="mobile_text_action">Write or paste text</string>
     <string name="mobile_provider">Translation service</string>
-    <string name="mobile_services">Online services</string>
     <string name="mobile_change">Change</string>
     <string name="mobile_permission_title">Allow the floating button</string>
     <string name="mobile_permission_body">One permission lets you translate inside other apps. Screen capture is requested when you start.</string>

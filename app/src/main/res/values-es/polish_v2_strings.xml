@@ -11,9 +11,6 @@
     <string name="library_manga_pack">Sonidos de manga japonés</string>
     <string name="library_manga_pack_body">Paquete opcional integrado. Los sonidos japoneses coincidentes se mantienen; la lista completa no llena tu glosario.</string>
     <string name="setup_simple_appearance">Elige un tema cómodo. Puedes cambiarlo más adelante.</string>
-    <string name="setup_simple_languages">Elige el idioma en el que lees. La detección automática suele bastar para el idioma de origen.</string>
-    <string name="setup_simple_usage_title">Cómo traducir</string>
-    <string name="setup_simple_usage_body">Pantalla: inicia la captura, abre otra app y toca el botón flotante. Mantenlo pulsado para seleccionar y ver más acciones. Los textos y fotos se traducen dentro de la app. Pediremos permisos cuando hagan falta.</string>
     <string name="floating_keep_visible">Mantener el botón visible</string>
     <string name="floating_keep_visible_body">Desactivado: el botón se oculta tras 45 segundos sin acciones o al cerrar la tarjeta. Puedes recuperarlo desde la notificación de captura. Fijar mantiene una tarjeta abierta.</string>
     <string name="floating_show_button">Mostrar botón</string>

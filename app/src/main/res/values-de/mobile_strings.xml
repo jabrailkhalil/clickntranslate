@@ -21,7 +21,6 @@
     <string name="mobile_photo_body">Foto oder Screenshot wählen</string>
     <string name="mobile_text_action">Text schreiben oder einfügen</string>
     <string name="mobile_provider">Übersetzungsdienst</string>
-    <string name="mobile_services">Online-Dienste</string>
     <string name="mobile_change">Ändern</string>
     <string name="mobile_permission_title">Schwebende Schaltfläche erlauben</string>
     <string name="mobile_permission_body">Eine Berechtigung ermöglicht Übersetzungen in anderen Apps. Die Bildschirmaufnahme wird beim Start angefragt.</string>

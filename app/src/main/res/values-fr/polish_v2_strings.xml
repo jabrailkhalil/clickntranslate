@@ -11,9 +11,6 @@
     <string name="library_manga_pack">Bruitages de mangas japonais</string>
     <string name="library_manga_pack_body">Pack intégré facultatif. Les bruitages japonais correspondants restent inchangés ; la liste complète ne remplit pas votre glossaire.</string>
     <string name="setup_simple_appearance">Choisissez un thème agréable. Vous pourrez le modifier plus tard.</string>
-    <string name="setup_simple_languages">Choisissez votre langue de lecture. La détection automatique suffit généralement pour la langue source.</string>
-    <string name="setup_simple_usage_title">Comment traduire</string>
-    <string name="setup_simple_usage_body">Écran : lancez la capture, ouvrez une autre appli et touchez le bouton flottant. Un appui long ouvre la sélection et les autres actions. Les textes et photos se traduisent dans cette appli. Les autorisations seront demandées au besoin.</string>
     <string name="floating_keep_visible">Garder le bouton visible</string>
     <string name="floating_keep_visible_body">Désactivé : le bouton disparaît après 45 secondes sans action ou à la fermeture de la fiche. Retrouvez-le depuis la notification de capture. Épingler garde une fiche ouverte.</string>
     <string name="floating_show_button">Afficher le bouton</string>

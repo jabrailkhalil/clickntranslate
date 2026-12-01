@@ -21,7 +21,6 @@
     <string name="mobile_photo_body">选择照片或截图</string>
     <string name="mobile_text_action">输入或粘贴文本</string>
     <string name="mobile_provider">翻译服务</string>
-    <string name="mobile_services">在线服务</string>
     <string name="mobile_change">更改</string>
     <string name="mobile_permission_title">允许悬浮按钮</string>
     <string name="mobile_permission_body">授权后即可在其他应用中翻译。开始时会请求屏幕录制权限。</string>

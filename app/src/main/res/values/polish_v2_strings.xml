@@ -11,9 +11,6 @@
     <string name="library_manga_pack">Japanese manga sounds</string>
     <string name="library_manga_pack_body">Optional built-in sound effects pack. Keeps matching Japanese captions unchanged; the full word list stays out of your glossary.</string>
     <string name="setup_simple_appearance">Choose a comfortable look. You can change it later in Settings.</string>
-    <string name="setup_simple_languages">Choose the language you read. Automatic source detection is usually enough.</string>
-    <string name="setup_simple_usage_title">How to translate</string>
-    <string name="setup_simple_usage_body">Screen: start capture, open another app, then tap the floating button. Hold it for selection and other actions. Text and photos work from the app. Permissions are requested when needed.</string>
     <string name="floating_keep_visible">Keep the button visible</string>
     <string name="floating_keep_visible_body">Off: the button hides after 45 seconds of inactivity or when you close a translation card. Bring it back from the capture notification. Cards close after reading; Pin keeps one open.</string>
     <string name="floating_show_button">Show button</string>

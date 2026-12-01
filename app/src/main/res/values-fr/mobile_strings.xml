@@ -21,7 +21,6 @@
     <string name="mobile_photo_body">Choisir une photo ou capture</string>
     <string name="mobile_text_action">Saisir ou coller du texte</string>
     <string name="mobile_provider">Service de traduction</string>
-    <string name="mobile_services">Services en ligne</string>
     <string name="mobile_change">Modifier</string>
     <string name="mobile_permission_title">Autoriser le bouton flottant</string>
     <string name="mobile_permission_body">Une autorisation permet de traduire dans d’autres applis. La capture d’écran est demandée au démarrage.</string>

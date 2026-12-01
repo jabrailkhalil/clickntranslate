@@ -21,7 +21,6 @@
     <string name="mobile_photo_body">Выбери фото или скриншот</string>
     <string name="mobile_text_action">Напиши или вставь текст</string>
     <string name="mobile_provider">Сервис перевода</string>
-    <string name="mobile_services">Онлайн-сервисы</string>
     <string name="mobile_change">Изменить</string>
     <string name="mobile_permission_title">Разреши плавающую кнопку</string>
     <string name="mobile_permission_body">Одно разрешение позволит переводить в других приложениях. Захват экрана запросим при запуске.</string>
