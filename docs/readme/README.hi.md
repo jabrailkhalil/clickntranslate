@@ -1,11 +1,12 @@
-<p align="center"><img src="../../src/icons/icon.png" alt="" width="72" height="72"></p>
-
 <h1 align="center">Click’n’Translate</h1>
 
-<a name="readme-languages"></a>
+<p align="center">गेम और ऐप के लिए मुफ़्त, ओपन सोर्स स्क्रीन अनुवादक। गेम के किसी संवाद के चारों ओर बॉक्स बनाएँ और उसे अपनी भाषा में पढ़ें। शुरुआत के लिए API कुंजी की ज़रूरत नहीं है।</p>
 
-<p align="center">
-  <a href="../../README.md">English</a> ·
+<p align="center"><strong><a href="#download">डाउनलोड करें</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">गेम के संवाद का अनुवाद कैसे करें (EN)</a> · <a href="#android">Android</a></p>
+
+<a name="readme-languages"></a>
+<p align="center"><sub>
+<a href="../../README.md">English</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.de.md">Deutsch</a> ·
@@ -17,13 +18,13 @@
   <a href="README.tr.md">Türkçe</a> ·
   <strong>हिन्दी</strong> ·
   <a href="README.id.md">Bahasa Indonesia</a>
-</p>
+</sub></p>
 
-गेम, चित्र और चुना हुआ टेक्स्ट अपनी भाषा में पढ़ें। स्क्रीन के किसी हिस्से का अनुवाद करें या चित्र में लिखे ऐसे शब्द कॉपी करें जिन्हें माउस से चुनना मुश्किल है।
+<p align="center"><img src="../images/translation-demo-v2.gif" alt="गेम के संवाद का अनुवाद कैसे करें" width="600"></p>
 
 <a name="download"></a>
 
-## डाउनलोड 1.8.3
+## डाउनलोड करें 1.8.3
 
 | सिस्टम | इंस्टॉल करें | पोर्टेबल |
 | --- | --- | --- |
@@ -33,13 +34,28 @@
 | **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
 | **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
-## कंप्यूटर पर अनुवाद
+## कंप्यूटर पर
 
-मूल भाषा और अनुवाद की भाषा चुनें। Windows पर **Ctrl + Alt + T** दबाएँ और गेम के संवाद के चारों ओर एक आयत बनाएँ। किसी अन्य ऐप में चुने हुए टेक्स्ट का अनुवाद करने के लिए **Ctrl + Alt + Q** दबाएँ।
+Windows में **Ctrl + Alt + T** दबाएँ और स्क्रीन का एक हिस्सा चुनें। टेक्स्ट पहचान (OCR) तस्वीरों में लिखे शब्द भी पढ़ सकती है। उसी जगह बदलते संवाद पढ़ने के लिए डायनैमिक अनुवाद चालू करें।
 
-डायनेमिक अनुवाद स्क्रीन के उस हिस्से पर नज़र रखता है जहाँ संवाद बदलता रहता है। दस्तावेज़ खोलकर मूल पाठ और अनुवाद को साथ पढ़ सकते हैं।
+<a name="android"></a>
 
-![कंप्यूटर पर अनुवाद](../images/translation-demo-v2.gif)
+## Android
+
+APK इंस्टॉल करें, भाषाएँ चुनें और स्क्रीन अनुवाद शुरू करें। दूसरे ऐप के ऊपर दिखाने और स्क्रीन साझा करने की अनुमति दें। अब गेम में तैरते हुए बटन पर टैप करें। गैलरी की तस्वीर का भी अनुवाद कर सकते हैं।
+
+[सेटअप गाइड (EN)](../guides/setup.en.md) · [Android गाइड (EN)](../ANDROID.md) · [वेबसाइट (EN)](https://translate.clickn.dev/en/)
+
+<details>
+<summary>सहायता और लिंक</summary>
+
+Google से अनुवाद के लिए कुंजी नहीं चाहिए। कंप्यूटर पर ऑफ़लाइन अनुवाद के लिए इंजन और API सेटिंग्स से भाषा मॉडल डाउनलोड करें। बाहरी API सेवाएँ शुल्क ले सकती हैं।
+
+[SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [लाइसेंस GPLv3](../../LICENSE)
+
+आप इस सॉफ़्टवेयर का व्यावसायिक उपयोग भी कर सकते हैं और इसे बदल तथा वितरित कर सकते हैं। बदला हुआ संस्करण वितरित करते समय बदलाव बताएँ और लागू सूचनाएँ बनाए रखें। बाइनरी फ़ाइलें वितरित करते समय GPLv3 की शर्तों के अनुसार संबंधित स्रोत कोड उपलब्ध कराएँ।
+
+</details>
 
 <details>
 <summary>Windows पर अपडेट</summary>
@@ -49,42 +65,3 @@
 1.8.2 से 1.8.3 पर अपडेट। वीडियो में डाउनलोड वाला हिस्सा तेज़ चलाया गया है।
 
 </details>
-
-## इंजन और गोपनीयता
-
-शुरुआत Google के ऑनलाइन अनुवाद से कर सकते हैं। ऑफ़लाइन उपयोग के लिए सेटिंग्स में इंजन और API वाला अनुभाग खोलें और Argos या Hy-MT के साथ ज़रूरी मॉडल इंस्टॉल करें। आप अपनी API कुंजी भी जोड़ सकते हैं। स्थानीय OCR चित्र को डिवाइस पर पढ़ता है। ऑनलाइन अनुवाद में पाठ चुनी हुई सेवा को भेजा जाता है।
-
-### तस्वीरें और दस्तावेज़ खोलें
-
-स्क्रीनशॉट को इनपुट बॉक्स में खींचें या Ctrl+V से पेस्ट करें। आप TXT, Markdown, DOCX, टेक्स्ट वाले PDF, HTML और RTF दस्तावेज़ भी खोल सकते हैं। अनुवाद से पहले पंक्तियों को जोड़ने के लिए OCR सेटिंग्स में पैराग्राफ़ वाला विकल्प चालू करें।
-
-<details>
-<summary>Windows की शॉर्टकट कुंजियाँ</summary>
-
-- `Ctrl + Alt + T` — चुने हुए हिस्से का अनुवाद करें
-- `Ctrl + Alt + C` — किसी हिस्से से टेक्स्ट कॉपी करें
-- `Ctrl + Alt + F` — पूरी स्क्रीन का अनुवाद करें
-- `Ctrl + Alt + Q` — चुने हुए टेक्स्ट का अनुवाद करें
-- `Ctrl + Shift + Q` — मूल टेक्स्ट को अनुवाद से बदलें
-- `Ctrl + Alt + G` — डायनैमिक अनुवाद शुरू या बंद करें
-- `Ctrl + Shift + Space` — ऐप दिखाएँ या छिपाएँ
-
-सेटिंग्स में शॉर्टकट बदले जा सकते हैं। Mac पर Ctrl की जगह Command और Alt की जगह Option दबाएँ। Linux पर अपने डेस्कटॉप की सेटिंग्स में शॉर्टकट बनाएँ।
-
-</details>
-
-<a name="android"></a>
-
-## Android पर इस्तेमाल
-
-1. Android 8 या इसके बाद के संस्करण वाले ARM64 फ़ोन पर APK इंस्टॉल करें। पहली बार खोलते समय दोनों भाषाएँ, अनुवाद सेवा और टेक्स्ट पहचानने वाला इंजन चुनें।
-2. गेम में इस्तेमाल के लिए स्क्रीन अनुवाद शुरू करें। दूसरे ऐप्स के ऊपर दिखाने की अनुमति दें और स्क्रीन शेयर करने की पुष्टि करें। गेम खोलें और अनुवाद देखने के लिए तैरते बटन पर टैप करें। कोई खास क्षेत्र चुनने के लिए बटन को दबाए रखें।
-3. सिर्फ़ फ़ोटो या टेक्स्ट का अनुवाद करने के लिए गैलरी से चित्र खोलें या Android के शेयर मेन्यू से टेक्स्ट Clickn को भेजें। ऑफ़लाइन अनुवाद के लिए समर्थित भाषाओं के ML Kit मॉडल पहले डाउनलोड करें।
-
-<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="Android पर भाषाएँ और इंजन चुनना" width="240"></p>
-
-[Android गाइड (EN)](../ANDROID.md) · [समस्या की रिपोर्ट करें](https://github.com/jabrailkhalil/clickntranslate/issues) · [लाइसेंस GPLv3](../../LICENSE)
-
-आप इस सॉफ़्टवेयर का व्यावसायिक उपयोग भी कर सकते हैं और इसे बदल तथा वितरित कर सकते हैं। बदला हुआ संस्करण वितरित करते समय बदलाव बताएँ और लागू सूचनाएँ बनाए रखें। बाइनरी फ़ाइलें वितरित करते समय GPLv3 की शर्तों के अनुसार संबंधित स्रोत कोड उपलब्ध कराएँ।
-
-[सेटअप गाइड (EN)](../guides/setup.en.md) · [निजता (EN)](../PRIVACY.md) · [डाउनलोड की जाँच (SHA-256)](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [हस्ताक्षर (EN)](../SIGNING_IDENTITIES.md)

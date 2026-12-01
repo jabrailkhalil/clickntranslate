@@ -1,11 +1,12 @@
-<p align="center"><img src="../../src/icons/icon.png" alt="" width="72" height="72"></p>
-
 <h1 align="center">Click’n’Translate</h1>
 
-<a name="readme-languages"></a>
+<p align="center">مترجم شاشة مجاني ومفتوح المصدر للألعاب والتطبيقات. ارسم إطارًا حول جملة في اللعبة لتقرأها بلغتك. يمكنك البدء من دون مفتاح API.</p>
 
-<p align="center">
-  <a href="../../README.md">English</a> ·
+<p align="center"><strong><a href="#download">تنزيل</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">كيفية ترجمة حوار لعبة (EN)</a> · <a href="#android">Android</a></p>
+
+<a name="readme-languages"></a>
+<p align="center"><sub>
+<a href="../../README.md">English</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.de.md">Deutsch</a> ·
@@ -17,9 +18,9 @@
   <a href="README.tr.md">Türkçe</a> ·
   <a href="README.hi.md">हिन्दी</a> ·
   <a href="README.id.md">Bahasa Indonesia</a>
-</p>
+</sub></p>
 
-مترجم الشاشة للألعاب والصور والنص المحدد. حدّد جزءًا من الشاشة لقراءة الترجمة، أو انسخ النص الذي يتعذّر تحديده بالماوس.
+<p align="center"><img src="../images/translation-demo-v2.gif" alt="كيفية ترجمة حوار لعبة" width="600"></p>
 
 <a name="download"></a>
 
@@ -33,13 +34,28 @@
 | **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
 | **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
-## الترجمة على الكمبيوتر
+## على الكمبيوتر
 
-افتح التطبيق واختر لغة النص ولغة الترجمة. في Windows اضغط على **Ctrl + Alt + T** وارسم مستطيلاً حول الحوار في اللعبة. للترجمة من تطبيق آخر حدّد النص ثم اضغط على **Ctrl + Alt + Q**.
+في Windows اضغط على **Ctrl + Alt + T** وحدّد منطقة. يتعرّف البرنامج على النص الظاهر على الشاشة (OCR)، حتى لو كان داخل صورة. فعّل الترجمة الديناميكية لمتابعة الحوار عندما يتغيّر في المنطقة نفسها.
 
-يتابع وضع الترجمة الديناميكية منطقة تتغير باستمرار مثل حوار اللعبة. لقراءة مستند افتحه في التطبيق واعرض الأصل والترجمة جنبًا إلى جنب.
+<a name="android"></a>
 
-![الترجمة على الكمبيوتر](../images/translation-demo-v2.gif)
+## Android
+
+ثبّت ملف APK واختر اللغات ثم شغّل ترجمة الشاشة. اسمح بالظهور فوق التطبيقات الأخرى وبمشاركة الشاشة، ثم اضغط على الزر العائم داخل اللعبة. يمكنك أيضًا ترجمة صورة من المعرض.
+
+[دليل التثبيت (EN)](../guides/setup.en.md) · [دليل Android (EN)](../ANDROID.md) · [الموقع (EN)](https://translate.clickn.dev/en/)
+
+<details>
+<summary>المساعدة والروابط</summary>
+
+تعمل ترجمة Google من دون مفتاح. للترجمة على الكمبيوتر دون إنترنت، نزّل نموذجًا لغويًا من إعدادات المحركات وواجهات API. قد تفرض خدمات API الخارجية رسومًا.
+
+[SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [الترخيص GPLv3](../../LICENSE)
+
+يجوز استخدام البرنامج وتعديله وتوزيعه، حتى لأغراض تجارية. عند توزيع نسخة معدّلة، بيّن التغييرات واحتفظ بالإشعارات المنطبقة. وعند توزيع الملفات التنفيذية، أتِح الشفرة المصدرية المقابلة وفقًا لشروط GPLv3.
+
+</details>
 
 <details>
 <summary>التحديث على Windows</summary>
@@ -49,42 +65,3 @@
 تحديث من 1.8.2 إلى 1.8.3. سُرّع مقطع التنزيل في التسجيل.
 
 </details>
-
-## المحركات والخصوصية
-
-يمكنك البدء بخدمة Google عبر الإنترنت. للترجمة محليًا، افتح إعدادات المحركات وواجهة API وثبّت Argos أو Hy-MT والنموذج المناسب. يمكنك أيضًا ربط خدمة بمفتاح API خاص بك. يعالج OCR المحلي الصورة على جهازك. يرسل المترجم عبر الإنترنت النص إلى الخدمة المختارة.
-
-### فتح الصور والمستندات
-
-اسحب لقطة شاشة إلى خانة الإدخال أو الصقها باستخدام Ctrl+V. يمكنك فتح ملفات TXT وMarkdown وDOCX وPDF النصية وHTML وRTF. لعرض نص متصل، فعّل دمج أسطر OCR في فقرات.
-
-<details>
-<summary>اختصارات Windows</summary>
-
-- `Ctrl + Alt + T` — ترجمة منطقة
-- `Ctrl + Alt + C` — نسخ النص من منطقة
-- `Ctrl + Alt + F` — ترجمة الشاشة كاملة
-- `Ctrl + Alt + Q` — ترجمة النص المحدد
-- `Ctrl + Shift + Q` — استبدال النص بترجمته
-- `Ctrl + Alt + G` — بدء الترجمة الديناميكية أو إيقافها
-- `Ctrl + Shift + Space` — إظهار التطبيق أو إخفاؤه
-
-يمكن تغيير الاختصارات من الإعدادات. على Mac استخدم Command بدل Ctrl وOption بدل Alt. على Linux اضبط الاختصارات في بيئة سطح المكتب.
-
-</details>
-
-<a name="android"></a>
-
-## استخدام Android
-
-1. ثبّت ملف APK على هاتف ARM64 يعمل بنظام Android 8 أو أحدث. اختر لغتي المصدر والهدف، ثم خدمة الترجمة ومحرك التعرف على النص.
-2. للترجمة داخل لعبة، ابدأ ترجمة الشاشة واسمح بالعرض فوق التطبيقات ووافق على مشاركة الشاشة. افتح اللعبة واضغط على الزر العائم لعرض الترجمة. اضغط مطولًا لاختيار منطقة.
-3. لترجمة صورة أو نص فقط، افتح الصورة من المعرض أو شارك النص مع Clickn. يمكنك تنزيل نموذج PaddleOCR العربي للتعرف على النص العربي محليًا.
-
-<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="اختيار اللغات ومحركات الترجمة على Android" width="240"></p>
-
-[دليل Android (EN)](../ANDROID.md) · [الإبلاغ عن مشكلة](https://github.com/jabrailkhalil/clickntranslate/issues) · [الترخيص GPLv3](../../LICENSE)
-
-يجوز استخدام البرنامج وتعديله وتوزيعه، حتى لأغراض تجارية. عند توزيع نسخة معدّلة، بيّن التغييرات واحتفظ بالإشعارات المنطبقة. وعند توزيع الملفات التنفيذية، أتِح الشفرة المصدرية المقابلة وفقًا لشروط GPLv3.
-
-[دليل التثبيت (EN)](../guides/setup.en.md) · [الخصوصية (EN)](../PRIVACY.md) · [تحقق من التنزيل (SHA-256)](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [التوقيعات (EN)](../SIGNING_IDENTITIES.md)

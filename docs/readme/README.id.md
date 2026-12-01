@@ -1,11 +1,12 @@
-<p align="center"><img src="../../src/icons/icon.png" alt="" width="72" height="72"></p>
-
 <h1 align="center">Click’n’Translate</h1>
 
-<a name="readme-languages"></a>
+<p align="center">Penerjemah layar gratis dan bersumber terbuka untuk gim dan aplikasi. Tandai dialog di layar untuk membacanya dalam bahasa Anda. Anda bisa langsung mulai tanpa kunci API.</p>
 
-<p align="center">
-  <a href="../../README.md">English</a> ·
+<p align="center"><strong><a href="#download">Unduh</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cara menerjemahkan dialog gim (EN)</a> · <a href="#android">Android</a></p>
+
+<a name="readme-languages"></a>
+<p align="center"><sub>
+<a href="../../README.md">English</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.de.md">Deutsch</a> ·
@@ -17,9 +18,9 @@
   <a href="README.tr.md">Türkçe</a> ·
   <a href="README.hi.md">हिन्दी</a> ·
   <strong>Bahasa Indonesia</strong>
-</p>
+</sub></p>
 
-Terjemahkan teks dalam gim, gambar, dan aplikasi lain. Pilih area layar untuk membaca dialog atau menyalin tulisan yang tidak bisa diseleksi dengan tetikus.
+<p align="center"><img src="../images/translation-demo-v2.gif" alt="Cara menerjemahkan dialog gim" width="600"></p>
 
 <a name="download"></a>
 
@@ -33,13 +34,28 @@ Terjemahkan teks dalam gim, gambar, dan aplikasi lain. Pilih area layar untuk me
 | **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
 | **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
-## Menerjemahkan di komputer
+## Di komputer
 
-Pilih bahasa sumber dan tujuan. Di Windows, tekan **Ctrl + Alt + T**, lalu tarik kotak mengelilingi dialog gim. Untuk menerjemahkan teks dari aplikasi lain, seleksi teks lalu tekan **Ctrl + Alt + Q**.
+Di Windows, tekan **Ctrl + Alt + T** lalu tandai area layar. Pengenalan teks (OCR) juga dapat membaca tulisan di dalam gambar. Aktifkan terjemahan dinamis untuk mengikuti dialog yang berubah di area yang sama.
 
-Terjemahan dinamis mengikuti perubahan teks di area yang dipilih. Buka dokumen di aplikasi untuk membaca teks asli dan terjemahannya berdampingan.
+<a name="android"></a>
 
-![Menerjemahkan di komputer](../images/translation-demo-v2.gif)
+## Android
+
+Pasang APK, pilih bahasa, lalu mulai terjemahan layar. Izinkan tampilan di atas aplikasi lain dan berbagi layar. Setelah itu, ketuk tombol mengambang saat bermain. Anda juga bisa menerjemahkan foto dari galeri.
+
+[Panduan pemasangan (EN)](../guides/setup.en.md) · [Panduan Android (EN)](../ANDROID.md) · [Situs web (EN)](https://translate.clickn.dev/en/)
+
+<details>
+<summary>Bantuan dan tautan</summary>
+
+Google dapat digunakan tanpa kunci. Untuk menerjemahkan secara luring di komputer, unduh model bahasa melalui pengaturan mesin dan API. Penyedia API eksternal mungkin mengenakan biaya.
+
+[SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lisensi GPLv3](../../LICENSE)
+
+Perangkat lunak ini boleh digunakan, diubah, dan didistribusikan, termasuk untuk tujuan komersial. Jika membagikan versi yang diubah, cantumkan perubahannya dan pertahankan pemberitahuan yang berlaku. Saat membagikan berkas biner, sediakan kode sumber yang sesuai menurut ketentuan GPLv3.
+
+</details>
 
 <details>
 <summary>Pembaruan di Windows</summary>
@@ -49,42 +65,3 @@ Terjemahan dinamis mengikuti perubahan teks di area yang dipilih. Buka dokumen d
 Pembaruan dari 1.8.2 ke 1.8.3. Bagian pengunduhan dipercepat dalam rekaman.
 
 </details>
-
-## Mesin dan privasi
-
-Anda bisa mulai dengan Google untuk terjemahan daring. Untuk penggunaan luring, buka bagian mesin dan API di pengaturan, lalu pasang Argos atau Hy-MT beserta model yang diperlukan. Anda juga dapat memakai kunci API sendiri. OCR lokal memproses gambar di perangkat. Terjemahan daring mengirimkan teks ke layanan yang dipilih.
-
-### Membuka gambar dan dokumen
-
-Seret tangkapan layar ke kolom masukan atau tempel dengan Ctrl+V. Anda juga dapat membuka TXT, Markdown, DOCX, PDF berbasis teks, HTML, dan RTF. Aktifkan penggabungan baris menjadi paragraf di pengaturan OCR untuk merapikan teks sebelum diterjemahkan.
-
-<details>
-<summary>Pintasan Windows</summary>
-
-- `Ctrl + Alt + T` — Terjemahkan area
-- `Ctrl + Alt + C` — Salin teks dari area
-- `Ctrl + Alt + F` — Terjemahkan seluruh layar
-- `Ctrl + Alt + Q` — Terjemahkan teks yang diseleksi
-- `Ctrl + Shift + Q` — Ganti teks dengan terjemahannya
-- `Ctrl + Alt + G` — Mulai atau hentikan terjemahan dinamis
-- `Ctrl + Shift + Space` — Tampilkan atau sembunyikan aplikasi
-
-Ubah pintasan di Pengaturan. Di Mac, gunakan Command sebagai pengganti Ctrl dan Option sebagai pengganti Alt. Di Linux, atur pintasan melalui lingkungan desktop Anda.
-
-</details>
-
-<a name="android"></a>
-
-## Menggunakan Android
-
-1. Pasang APK di ponsel ARM64 dengan Android 8 atau yang lebih baru. Saat pertama membuka aplikasi, pilih bahasa sumber dan tujuan, layanan terjemahan, serta mesin pengenal teks.
-2. Untuk menerjemahkan gim, mulai terjemahan layar. Izinkan aplikasi tampil di atas aplikasi lain dan setujui berbagi layar. Buka gim lalu ketuk tombol mengambang untuk melihat terjemahan. Tekan dan tahan untuk memilih area tertentu.
-3. Untuk foto atau teks saja, buka gambar dari galeri atau kirim teks ke Clickn melalui menu Bagikan Android. Unduh model bahasa ML Kit terlebih dahulu jika ingin menerjemahkan secara luring.
-
-<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="Memilih bahasa dan mesin di Android" width="240"></p>
-
-[Panduan Android (EN)](../ANDROID.md) · [Laporkan masalah](https://github.com/jabrailkhalil/clickntranslate/issues) · [Lisensi GPLv3](../../LICENSE)
-
-Perangkat lunak ini boleh digunakan, diubah, dan didistribusikan, termasuk untuk tujuan komersial. Jika membagikan versi yang diubah, cantumkan perubahannya dan pertahankan pemberitahuan yang berlaku. Saat membagikan berkas biner, sediakan kode sumber yang sesuai menurut ketentuan GPLv3.
-
-[Panduan penyiapan (EN)](../guides/setup.en.md) · [Privasi (EN)](../PRIVACY.md) · [Verifikasi unduhan (SHA-256)](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [Tanda tangan (EN)](../SIGNING_IDENTITIES.md)

@@ -1,13 +1,12 @@
-<p align="center">
-  <img src="../../src/icons/icon.png" alt="" width="72" height="72">
-</p>
-
 <h1 align="center">Click’n’Translate</h1>
 
-<a name="readme-languages"></a>
+<p align="center">Kostenloser Open-Source-Bildschirmübersetzer für Spiele und Apps. Ziehe einen Rahmen um einen Dialog und lies ihn in deiner Sprache. Für den Einstieg brauchst du keinen API-Schlüssel.</p>
 
-<p align="center">
-  <a href="../../README.md">English</a> ·
+<p align="center"><strong><a href="#download">Herunterladen</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Spieltexte übersetzen (EN)</a> · <a href="#android">Android</a></p>
+
+<a name="readme-languages"></a>
+<p align="center"><sub>
+<a href="../../README.md">English</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.es.md">Español</a> ·
   <strong>Deutsch</strong> ·
@@ -19,26 +18,9 @@
   <a href="README.tr.md">Türkçe</a> ·
   <a href="README.hi.md">हिन्दी</a> ·
   <a href="README.id.md">Bahasa Indonesia</a>
-</p>
+</sub></p>
 
-<p align="center"><strong>Lies Bildschirmtext in deiner Sprache.</strong></p>
-<p align="center">Windows · macOS · Linux · <a href="#android">Android</a></p>
-
-<p align="center">
-  <a href="https://github.com/jabrailkhalil/clickntranslate/releases/latest"><img src="https://img.shields.io/github/v/release/jabrailkhalil/clickntranslate?style=flat&amp;label=release&amp;color=73529a" alt="Latest release"></a>
-  &nbsp;&nbsp;
-  <a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;label=downloads&amp;color=73529a" alt="GitHub release downloads"></a>
-</p>
-
-<p align="center">
-  <strong><a href="#download">Herunterladen</a></strong>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://translate.clickn.dev/en/">Website</a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://t.me/jabrail_digital">Telegram</a>
-</p>
-
-Übersetze Spiele, kopiere Text aus Bildern, lies Dokumente und ersetze Nachrichten durch ihre Übersetzung. Kostenlos und quelloffen für **Windows, macOS und Linux**, mit einer eigenen **Android-Ausgabe**.
+<p align="center"><img src="../images/translation-demo-v2.gif" alt="Spieltexte übersetzen" width="600"></p>
 
 <a name="download"></a>
 
@@ -52,11 +34,28 @@
 | **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
 | **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
-[Alle Downloads](https://github.com/jabrailkhalil/clickntranslate/releases/latest)
+## Am Computer
 
-<p align="center">
-  <img src="../images/translation-demo-v2.gif" alt="Einen Bildschirmbereich übersetzen" width="640">
-</p>
+Drücke unter Windows **Ctrl + Alt + T** und markiere einen Bereich. Die Texterkennung (OCR) liest auch Schrift aus Bildern. Mit der dynamischen Übersetzung kannst du wechselnde Dialoge im selben Bereich verfolgen.
+
+<a name="android"></a>
+
+## Android
+
+Installiere die APK, wähle deine Sprachen und starte die Bildschirmübersetzung. Erlaube die Anzeige über anderen Apps und die Bildschirmfreigabe. Tippe dann im Spiel auf die schwebende Schaltfläche. Auch Fotos aus der Galerie lassen sich übersetzen.
+
+[Erste Schritte](../guides/setup.de.md) · [Android-Anleitung (EN)](../ANDROID.md) · [Website](https://translate.clickn.dev/de/)
+
+<details>
+<summary>Hilfe und Links</summary>
+
+Google funktioniert ohne Schlüssel. Für die Offline-Übersetzung am Computer kannst du in den Einstellungen für Engines und APIs ein Sprachmodell herunterladen. Externe API-Anbieter können Gebühren berechnen.
+
+[SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lizenz GPLv3](../../LICENSE)
+
+Die Software darf auch gewerblich verwendet, verändert und weitergegeben werden. Wer eine geänderte Version weitergibt, muss Änderungen kennzeichnen und geltende Hinweise beibehalten. Bei der Weitergabe von Binärdateien ist der zugehörige Quellcode gemäß GPLv3 bereitzustellen.
+
+</details>
 
 <details>
 <summary>Update unter Windows</summary>
@@ -66,59 +65,3 @@
 Update von 1.8.2 auf 1.8.3. Der Download ist im Zeitraffer zu sehen.
 
 </details>
-
-<a name="android"></a>
-
-## Auf Android: übersetzen, ohne die App zu verlassen
-
-**Eine schwebende Schaltfläche für Spiele und Apps sowie Text- und Fotoübersetzung.** Die App läuft auf dem Smartphone; Computer und Root-Zugriff sind nicht nötig.
-
-Wähle beim ersten Start Sprachen, Übersetzungsdienst und Texterkennung. Unter „Sprachen und Engines“ in den Einstellungen kannst du die Auswahl ändern und einen API-Dienst einrichten.
-
-1. **Installiere die APK** auf einem ARM64-Gerät mit Android 8.0 oder neuer. Wähle Sprache, Design und Übersetzungssprachen.
-2. **Starte die Bildschirmübersetzung.** Erlaube die Anzeige über anderen Apps und bestätige die Bildschirmfreigabe. Wähle ab Android 14 den gesamten Bildschirm, um in anderen Apps zu übersetzen.
-3. **Öffne dein Spiel oder deine App und tippe auf die schwebende Schaltfläche.** Die Übersetzung erscheint darüber. Halte die Schaltfläche gedrückt, um einen Bereich oder einen anderen Modus auszuwählen.
-
-<p align="center"><img src="../images/android-setup-en-1.8.3.png" alt="Sprachen und Engines unter Android auswählen" width="240"></p>
-
-Du kannst auch Text eingeben, einfügen oder aus einer anderen App mit **Clickn** teilen sowie Fotos und Screenshots aus der Galerie übersetzen. Ergebnisse lassen sich kopieren, teilen und im lokalen Textverlauf wiederfinden. Google benötigt keinen Schlüssel; ML Kit übersetzt nach dem Herunterladen unterstützter Sprachmodelle offline. Zusätzliche API-Dienste verwenden deine eigenen Zugangsdaten.
-
-[Android-Anleitung (Englisch)](../ANDROID.md) · [Android-Quellcode](https://github.com/jabrailkhalil/clickntranslate/tree/android)
-
-## Auf dem Desktop: Text verstehen, ohne Umwege
-
-Bereichs-OCR, Vollbildübersetzung, markierter Text in anderen Apps, Ersetzen durch Übersetzung und dynamische Übersetzung mehrerer Bereiche. Dokumente lassen sich mit Original und Übersetzung nebeneinander bearbeiten.
-
-Online: Google, MyMemory, Lingva und LibreTranslate. Offline: Argos Translate und Hy-MT nach dem Modelldownload. Lokale OCR: Windows OCR, Apple Vision, Tesseract, RapidOCR und EasyOCR, je nach System.
-
-Eigene Schlüssel für OpenAI, Gemini, Claude, DeepL, LibreTranslate und Custom API werden unter **Settings → Engines and API → API** eingerichtet. Aktivierte Bildeingabe erlaubt passenden Vision-Modellen Erkennung und Übersetzung mit einem Anbieter.
-
-<p align="center"><img src="../images/desktop-settings-1.8.3.png" alt="Desktop-Einstellungen" width="640"></p>
-
-Lokale OCR verarbeitet Bilder auf dem Gerät. Online-Dienste erhalten Text; eine aktivierte Vision-API erhält auch das ausgewählte Bild. Preise und Limits legt der Anbieter fest. [Datenschutz](../PRIVACY.md).
-
-Zwölf Oberflächensprachen, einschließlich Arabisch mit Rechts-nach-links-Layout, mit Hinweisen und Anleitung, helle und dunkle Themes, getrennte Skalierung und Ergebnis-Schriftgröße, anpassbare Tastenkürzel, Einstellungsimport/-export und optionale lokale Verläufe.
-
-Python ist enthalten. Windows und Mac nutzen das selbstsignierte jabrailkhalil-Zertifikat; SmartScreen kann warnen, die Mac-App ist nicht notarisiert. [Erster Start](../guides/setup.de.md). Für passende Mac-Funktionen sind Bildschirmaufnahme und Bedienungshilfen nötig. [Linux](../LINUX.md).
-
-Desktop 1.8.3 lädt Updates von GitHub Releases innerhalb der App. Bei Mac/Linux 1.8.1 und älter ist dieses erste Upgrade manuell zu installieren; geschützte Installationsorte können einen manuellen Austausch erfordern. Store-Versionen nutzen Microsoft Store. Android hat eine eigene [Oberfläche und Anleitung](https://github.com/jabrailkhalil/clickntranslate/tree/android#readme).
-
-[Ausführliche englische Anleitung](../../README.md) · [Fehler melden](https://github.com/jabrailkhalil/clickntranslate/issues) · [GPL-3.0](../../LICENSE)
-
-Die Software darf auch gewerblich verwendet, verändert und weitergegeben werden. Wer eine geänderte Version weitergibt, muss Änderungen kennzeichnen und geltende Hinweise beibehalten. Bei der Weitergabe von Binärdateien ist der zugehörige Quellcode gemäß GPLv3 bereitzustellen.
-
-## Weitere Beispiele
-
-### Text aus einem Bild kopieren
-
-![Text aus einem Bild kopieren](../images/area-ocr-demo-v2.gif)
-
-### Markierten Text übersetzen
-
-![Markierten Text übersetzen](../images/selected-text-demo-v2.gif)
-
-### Den ganzen Bildschirm übersetzen
-
-![Den ganzen Bildschirm übersetzen](../images/fullscreen-translation-demo-v2.gif)
-
-<sub>Aufnahmen der Desktop-Abläufe; das aktuelle Fensterdesign kann abweichen.</sub>
