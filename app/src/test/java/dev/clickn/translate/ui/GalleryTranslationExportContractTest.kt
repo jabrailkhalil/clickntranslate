@@ -18,6 +18,7 @@ class GalleryTranslationExportContractTest {
         val renderer = sourceFile(
             "src/main/java/dev/clickn/translate/gallery/GalleryTranslatedImageRenderer.kt"
         ).readText()
+        val fonts = sourceFile("src/main/java/dev/clickn/translate/data/OverlayFontManager.kt").readText()
         val receipts = sourceFile("src/main/java/dev/clickn/translate/gallery/GalleryExportReceipts.kt").readText()
         val keepStart = receipts.indexOf("suspend fun keepFiles(expectedReviewToken:")
         val keepEnd = receipts.indexOf("suspend fun export(", keepStart.coerceAtLeast(0))
@@ -158,8 +159,11 @@ class GalleryTranslationExportContractTest {
             ),
             Case(
                 "renderer applies typography effects and spacing",
-                renderer.contains("textStyle.bold") &&
-                    renderer.contains("textStyle.italic") &&
+                renderer.contains("textStyle.resolveTypeface(base)") &&
+                    fonts.contains("bold && italic -> Typeface.BOLD_ITALIC") &&
+                    fonts.contains("bold -> Typeface.BOLD") &&
+                    fonts.contains("italic -> Typeface.ITALIC") &&
+                    fonts.contains("else -> Typeface.NORMAL") &&
                     renderer.contains("isUnderlineText = textStyle.underline") &&
                     renderer.contains("letterSpacing = textStyle.letterSpacingEm") &&
                     renderer.contains("textStyle.lineSpacingMultiplier") &&
