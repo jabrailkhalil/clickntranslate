@@ -36,23 +36,23 @@
 
 Übersetze Spiele, kopiere Text aus Bildern, lies Dokumente und ersetze Nachrichten durch ihre Übersetzung. Kostenlos und quelloffen für **Windows, macOS und Linux**, mit einer eigenen **Android-Ausgabe**.
 
-<p align="center">
-  <img src="../../docs/images/translation-demo-v2.gif" alt="Lies Bildschirmtext in deiner Sprache." width="640">
-</p>
-
 <a name="download"></a>
 
-## Herunterladen 1.8.2
+## Herunterladen 1.8.3
 
 | System | Installieren | Portabel |
 | --- | --- | --- |
-| **Windows** 10/11 · x64 | [EXE](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-windows-x64-installer.exe) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-windows-portable-x64.zip) |
-| **macOS** 13.4+ · Apple Silicon (M1+) | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-macos-arm64.dmg) | — |
-| **macOS** 13.4+ · Intel | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-macos-x86_64.dmg) | — |
-| **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-linux-x86_64.tar.gz) |
-| **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/ClicknTranslate-1.8.2-arm64.apk) | — |
+| **Windows** 10/11 · x64 | [EXE](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-windows-x64-installer.exe) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-windows-portable-x64.zip) |
+| **macOS** 13.4+ · Apple Silicon (M1+) | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-arm64.dmg) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-arm64.zip) |
+| **macOS** 13.4+ · Intel | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-x86_64.dmg) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-x86_64.zip) |
+| **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
+| **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
 [Alle Downloads](https://github.com/jabrailkhalil/clickntranslate/releases/latest)
+
+<p align="center">
+  <img src="../images/translation-demo-v2.gif" alt="Einen Bildschirmbereich übersetzen" width="640">
+</p>
 
 <a name="android"></a>
 
@@ -61,13 +61,11 @@
 **Eine schwebende Schaltfläche für Spiele und Apps sowie Text- und Fotoübersetzung.** Die App läuft auf dem Smartphone; Computer und Root-Zugriff sind nicht nötig.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../images/android-home-dark-1.8.2.png">
-    <img src="../images/android-home-light-1.8.2.png" alt="Android-Startseite mit Sprachauswahl sowie Bildschirm-, Bild- und Textübersetzung" width="280">
-  </picture>
+  <img src="../images/android-setup-1.8.3.png" alt="Ersteinrichtung" width="220">
+  <img src="../images/android-engines-1.8.3.png" alt="Sprachen und Engines in den Einstellungen" width="220">
 </p>
 
-<p align="center"><sub>Android 1.8.2, hier auf Russisch. Sechs Oberflächensprachen stehen zur Verfügung, darunter Deutsch.</sub></p>
+Wähle beim ersten Start Sprachen, Übersetzungsdienst und Texterkennung. Unter „Sprachen und Engines“ in den Einstellungen kannst du die Auswahl ändern und einen API-Dienst einrichten.
 
 1. **Installiere die APK** auf einem ARM64-Gerät mit Android 8.0 oder neuer. Wähle Sprache, Design und Übersetzungssprachen.
 2. **Starte die Bildschirmübersetzung.** Erlaube die Anzeige über anderen Apps und bestätige die Bildschirmfreigabe. Wähle ab Android 14 den gesamten Bildschirm, um in anderen Apps zu übersetzen.
@@ -83,7 +81,9 @@ Bereichs-OCR, Vollbildübersetzung, markierter Text in anderen Apps, Ersetzen du
 
 Online: Google, MyMemory, Lingva und LibreTranslate. Offline: Argos Translate und Hy-MT nach dem Modelldownload. Lokale OCR: Windows OCR, Apple Vision, Tesseract, RapidOCR und EasyOCR, je nach System.
 
-Eigene Schlüssel für OpenAI, Gemini, Claude, DeepL, LibreTranslate und Custom API werden unter **Settings → Translation and OCR → Language packages → API** eingerichtet. Aktivierte Bildeingabe erlaubt passenden Vision-Modellen Erkennung und Übersetzung mit einem Anbieter.
+Eigene Schlüssel für OpenAI, Gemini, Claude, DeepL, LibreTranslate und Custom API werden unter **Settings → Engines and API → API** eingerichtet. Aktivierte Bildeingabe erlaubt passenden Vision-Modellen Erkennung und Übersetzung mit einem Anbieter.
+
+<p align="center"><img src="../images/desktop-settings-1.8.3.png" alt="Desktop-Einstellungen" width="640"></p>
 
 Lokale OCR verarbeitet Bilder auf dem Gerät. Online-Dienste erhalten Text; eine aktivierte Vision-API erhält auch das ausgewählte Bild. Preise und Limits legt der Anbieter fest. [Datenschutz](../PRIVACY.md).
 
@@ -91,7 +91,7 @@ Zwölf Oberflächensprachen, einschließlich Arabisch mit Rechts-nach-links-Layo
 
 Python ist enthalten. Windows und Mac nutzen das selbstsignierte jabrailkhalil-Zertifikat; SmartScreen kann warnen, die Mac-App ist nicht notarisiert. [Erster Start](../guides/setup.de.md). Für passende Mac-Funktionen sind Bildschirmaufnahme und Bedienungshilfen nötig. [Linux](../LINUX.md).
 
-Desktop 1.8.2 lädt Updates von GitHub Releases innerhalb der App. Bei Mac/Linux 1.8.1 und älter ist dieses erste Upgrade manuell zu installieren; geschützte Installationsorte können einen manuellen Austausch erfordern. Store-Versionen nutzen Microsoft Store. Android hat eine eigene [Oberfläche und Anleitung](https://github.com/jabrailkhalil/clickntranslate/tree/android#readme).
+Desktop 1.8.3 lädt Updates von GitHub Releases innerhalb der App. Bei Mac/Linux 1.8.1 und älter ist dieses erste Upgrade manuell zu installieren; geschützte Installationsorte können einen manuellen Austausch erfordern. Store-Versionen nutzen Microsoft Store. Android hat eine eigene [Oberfläche und Anleitung](https://github.com/jabrailkhalil/clickntranslate/tree/android#readme).
 
 [Ausführliche englische Anleitung](../../README.md) · [Fehler melden](https://github.com/jabrailkhalil/clickntranslate/issues) · [GPL-3.0](../../LICENSE)
 

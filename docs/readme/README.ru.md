@@ -36,23 +36,23 @@
 
 Переводите игры, копируйте текст с картинок, читайте документы и заменяйте сообщения переводом. Бесплатное приложение с открытым кодом для **Windows, macOS и Linux**. Для **Android** есть отдельная мобильная версия.
 
-<p align="center">
-  <img src="../../docs/images/translation-demo-v2.gif" alt="Читайте текст с экрана на своём языке." width="640">
-</p>
-
 <a name="download"></a>
 
-## Скачать 1.8.2
+## Скачать 1.8.3
 
 | Система | Установка | Без установки |
 | --- | --- | --- |
-| **Windows** 10/11 · x64 | [EXE](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-windows-x64-installer.exe) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-windows-portable-x64.zip) |
-| **macOS** 13.4+ · Apple Silicon (M1+) | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-macos-arm64.dmg) | — |
-| **macOS** 13.4+ · Intel | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-macos-x86_64.dmg) | — |
-| **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-linux-x86_64.tar.gz) |
-| **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/ClicknTranslate-1.8.2-arm64.apk) | — |
+| **Windows** 10/11 · x64 | [EXE](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-windows-x64-installer.exe) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-windows-portable-x64.zip) |
+| **macOS** 13.4+ · Apple Silicon (M1+) | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-arm64.dmg) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-arm64.zip) |
+| **macOS** 13.4+ · Intel | [DMG](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-x86_64.dmg) | [ZIP](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-macos-x86_64.zip) |
+| **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
+| **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
 [Все загрузки](https://github.com/jabrailkhalil/clickntranslate/releases/latest)
+
+<p align="center">
+  <img src="../images/translation-demo-v2.gif" alt="Перевод области экрана" width="640">
+</p>
 
 <a name="android"></a>
 
@@ -61,13 +61,11 @@
 **Плавающая кнопка для игр и приложений, перевод текста и фотографий.** Мобильная версия работает на телефоне — компьютер и root не нужны.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../images/android-home-dark-1.8.2.png">
-    <img src="../images/android-home-light-1.8.2.png" alt="Главный экран Android: языки перевода, запуск захвата, перевод изображения и текста" width="280">
-  </picture>
+  <img src="../images/android-setup-1.8.3.png" alt="Первый запуск" width="220">
+  <img src="../images/android-engines-1.8.3.png" alt="Языки и движки в настройках" width="220">
 </p>
 
-<p align="center"><sub>Интерфейс Android 1.8.2. Доступны русский, английский, немецкий, французский, испанский и китайский.</sub></p>
+При первом запуске выберите языки, переводчик и распознавание текста. Поменять выбор или подключить свой API можно в «Настройки → Языки и движки».
 
 1. **Установите APK** на устройство с Android 8.0+ и ARM64. Выберите язык интерфейса, тему и языки перевода.
 2. **Запустите перевод экрана.** Разрешите отображение поверх приложений и подтвердите системный запрос захвата. На Android 14+ выберите весь экран для перевода в других приложениях.
@@ -108,7 +106,9 @@
 
 **Свои ключи:** OpenAI, Gemini, Claude, DeepL, LibreTranslate и совместимые API. Для поддерживаемых vision-моделей можно включить передачу изображения и получить распознавание с переводом одним запросом.
 
-Движки, модели и подключения находятся в **Настройки → Перевод и OCR → Языковые пакеты**. Выберите вкладку **OCR**, **Переводчики** или **API**. Если локального компонента не хватает, приложение предложит перейти к установке.
+Движки, модели и подключения находятся в **Настройки → Движки и API**. Выберите вкладку **OCR**, **Переводчики** или **API**. Если локального компонента не хватает, приложение предложит перейти к установке.
+
+<p align="center"><img src="../images/desktop-settings-1.8.3.png" alt="Настройки настольной версии" width="640"></p>
 
 Локальный OCR обрабатывает изображения на устройстве. Онлайн-сервис получает текст; включённый vision API — ещё и выбранное изображение. После загрузки моделей офлайн-перевод работает локально. Тарифы и лимиты зависят от провайдера. [Приватность](../PRIVACY.md).
 
@@ -136,12 +136,12 @@
 ## Первый запуск на компьютере
 
 1. **Установите свою сборку.** Python уже включён. Если выбрали Windows portable, распакуйте архив целиком.
-2. **Выберите сервис и языки.** Для офлайн-режима сначала установите движок и нужное направление в языковых пакетах.
+2. **Выберите сервис и языки.** Для офлайн-режима сначала установите движок и нужную языковую пару в разделе **«Движки и API»**.
 3. **Выделите область, текст или напечатайте сообщение.** Используйте горячую клавишу, меню маскота или главное окно.
 
 Сборки Windows и Mac подписаны самоподписанным сертификатом `jabrailkhalil`. При первом запуске возможен запрос SmartScreen или Gatekeeper; у Mac нет Apple-нотаризации. В [инструкции](../guides/setup.ru.md) описаны первый запуск и разрешения «Запись экрана» и «Универсальный доступ» на Mac.
 
-Настольная версия 1.8.2 скачивает обновления из GitHub Releases внутри приложения. Mac/Linux 1.8.1 и старше сначала нужно обновить вручную до этой версии. Защищённое расположение установки может требовать ручной замены; Store-сборки обновляются через Microsoft Store.
+Настольная версия 1.8.3 скачивает обновления из GitHub Releases внутри приложения. Mac/Linux 1.8.1 и старше сначала нужно обновить вручную до этой версии. Защищённое расположение установки может требовать ручной замены; Store-сборки обновляются через Microsoft Store.
 
 ## Помощь и участие
 
@@ -152,6 +152,6 @@
 <details>
 <summary>Контрольные суммы и подписи</summary>
 
-Маленькие файлы `.sha256` используются автообновлением для проверки скачанных сборок. Вручную загружать их не нужно. Необязательный [архив проверки](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.2/Click-n-Translate-1.8.2-verification.zip) содержит контрольные суммы, подписи и публичные сертификаты. [Данные подписей](../SIGNING_IDENTITIES.md).
+[Контрольные суммы SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [Сертификаты и отпечатки](../SIGNING_IDENTITIES.md)
 
 </details>
