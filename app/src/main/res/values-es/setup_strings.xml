@@ -48,4 +48,8 @@
     <string name="access_guide_open">Abrir accesibilidad</string>
     <string name="access_guide_still_off">El servicio sigue desactivado. Puedes seguir traduciendo texto y fotos.</string>
     <string name="access_guide_retry">En los ajustes de Android, abre Accesibilidad, selecciona %1$s en las aplicaciones descargadas y activa el servicio.</string>
+    <string name="engine_preferences">Idiomas y motores</string>
+    <string name="engine_setup_body">Elige los idiomas, el traductor y cómo reconocer el texto de la pantalla.</string>
+    <string name="engine_edit_connection">Configurar conexión</string>
+    <string name="engine_key_for_host">Clave API para %1$s</string>
 </resources>

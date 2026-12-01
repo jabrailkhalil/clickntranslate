@@ -8,7 +8,7 @@ import org.junit.Test
 class MlKitModelDownloadWiringTest {
     @Test
     fun confirmingAPairOrProviderUsesTheRevisionCheckedByTheDownload() {
-        for (path in listOf("ui/MobileShell.kt", "ui/MobileSetupScreen.kt")) {
+        for (path in listOf("ui/MobileShell.kt", "ui/MobileEnginePreferences.kt")) {
             assertTrue(path, source(path).contains("viewModel.selectTranslation { mobileLanguagePair("))
         }
         val viewModel = source("ui/MobileViewModel.kt")

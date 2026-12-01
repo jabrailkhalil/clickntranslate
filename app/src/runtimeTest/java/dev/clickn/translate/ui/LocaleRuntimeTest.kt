@@ -110,7 +110,7 @@ class LocaleRuntimeTest {
         compose.onNodeWithTag("setup-next").performClick()
         assertTrue(prefs.hasSelection(compose.activity))
         assertEquals("chester", prefs.read(compose.activity))
-        compose.onNodeWithText(resource(R.string.setup_translation)).assertIsDisplayed()
+        compose.onNodeWithText(resource(R.string.engine_preferences)).assertIsDisplayed()
     }
 
     @Test fun setupKeepsSavedCustomWithoutAPictureUntilAnotherCharacterIsExplicitlyChosen() {

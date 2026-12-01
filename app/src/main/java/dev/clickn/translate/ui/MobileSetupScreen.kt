@@ -68,7 +68,6 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
             companionPicture = withContext(Dispatchers.IO) { BrandIconPrefs.bitmap(context, floating = true) }
         }
     }
-    var sheet by rememberSaveable { mutableStateOf("") }
     var pairEdited by rememberSaveable { mutableStateOf(false) }
     var automaticTarget by rememberSaveable { mutableStateOf(
         defaultTranslationTarget(android.content.res.Resources.getSystem().configuration.locales[0])) }
@@ -86,6 +85,7 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
             }
         }
     }
+    BackHandler(step > MobileSetupSteps.LANGUAGE) { step-- }
     Scaffold(
         topBar = { TopAppBar(title = {
             if (showingHelp) {
@@ -128,14 +128,14 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
                         MobileSetupSteps.LANGUAGE -> R.string.mobile_interface_language
                         MobileSetupSteps.THEME -> R.string.polish_choose_theme
                         MobileSetupSteps.HERO -> R.string.setup_hero_title
-                        else -> R.string.setup_translation
+                        else -> R.string.engine_preferences
                     }),
                         Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineMedium)
                     Text(stringResource(when (step) {
                         MobileSetupSteps.LANGUAGE -> R.string.setup_choose_language_body
                         MobileSetupSteps.THEME -> R.string.setup_simple_appearance
                         MobileSetupSteps.HERO -> R.string.setup_hero_body
-                        else -> R.string.setup_simple_languages
+                        else -> R.string.engine_setup_body
                     }),
                         Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -156,45 +156,12 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
                     companionChoices(companionChoice, companionPicture) { CompanionPrefs.write(context, it) }
                 } else {
                     settings?.let { current ->
-                        item { LanguagePair(current, { sheet = "source" }, { sheet = "target" }, {
-                            if (current.sourceLang != "auto") {
-                                pairEdited = true
-                                viewModel.selectTranslation { it.copy(sourceLang = current.targetLang, targetLang = current.sourceLang) }
-                            }
-                        }) }
-                        if (!setupLanguagePairReady(current)) item {
-                            Text(stringResource(R.string.mobile_explicit_source), color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    item {
-                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(stringResource(R.string.setup_simple_usage_title), style = MaterialTheme.typography.titleMedium)
-                                Text(stringResource(R.string.setup_simple_usage_body), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                        item { LanguageEnginePreferences(current, viewModel, onAdvanced) { pairEdited = true } }
                     }
                 }
             }
         }
     }
-    if (sheet.isNotEmpty()) ModalBottomSheet(onDismissRequest = { sheet = "" },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        when (sheet) {
-            "source", "target" -> {
-                val source = sheet == "source"
-                val current = settings ?: Settings()
-                LanguageSheet(source, if (source) current.sourceLang else current.targetLang,
-                    allowAuto = current.translatorEngine !in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT),
-                    mlKitOnly = current.translatorEngine == TranslatorEngine.GOOGLE_ML_KIT, pinned = current.pinnedLanguages) { code ->
-                    pairEdited = true
-                    viewModel.selectTranslation { mobileLanguagePair(it, source, code) }
-                    sheet = ""
-                }
-            }
-        }
-    }
-    BackHandler(step > MobileSetupSteps.LANGUAGE && sheet.isEmpty()) { step-- }
 }
 
 /** A new installation translates into the chosen interface language until the pair is edited. */

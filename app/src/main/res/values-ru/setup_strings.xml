@@ -48,4 +48,8 @@
     <string name="access_guide_open">Открыть спецвозможности</string>
     <string name="access_guide_still_off">Служба пока выключена. Перевод текста и фотографий доступен.</string>
     <string name="access_guide_retry">В настройках Android открой «Специальные возможности». Найди %1$s среди установленных служб и включи её.</string>
+    <string name="engine_preferences">Языки и движки</string>
+    <string name="engine_setup_body">Выберите языки, переводчик и способ распознавания текста на экране.</string>
+    <string name="engine_edit_connection">Настроить подключение</string>
+    <string name="engine_key_for_host">API-ключ для %1$s</string>
 </resources>

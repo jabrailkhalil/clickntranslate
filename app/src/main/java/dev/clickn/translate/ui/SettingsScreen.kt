@@ -166,6 +166,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -6242,7 +6244,7 @@ internal fun <T> SettingsOptionDropdown(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> SettingsDropdownContent(
+internal fun <T> SettingsDropdownContent(
     label: String,
     value: T,
     options: List<T>,
@@ -6251,6 +6253,7 @@ private fun <T> SettingsDropdownContent(
     compactRow: Boolean = false,
     modifier: Modifier = Modifier,
     supportingText: (@Composable () -> Unit)? = null,
+    optionGroup: ((T) -> Int)? = null,
     onValueChange: (T) -> Unit,
     menuText: @Composable (T) -> Unit,
 ) {
@@ -6307,9 +6310,17 @@ private fun <T> SettingsDropdownContent(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            options.forEach { option ->
+            options.forEachIndexed { index, option ->
+                if (optionGroup != null && (index == 0 || optionGroup(option) != optionGroup(options[index - 1]))) {
+                    if (index > 0) HorizontalDivider()
+                    Text(stringResource(optionGroup(option)),
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).semantics { heading() },
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
                 DropdownMenuItem(
                     text = { menuText(option) },
+                    trailingIcon = if (optionGroup != null && option == value) ({ Icon(Icons.Default.Check, null) }) else null,
+                    modifier = if (optionGroup != null) Modifier.semantics { selected = option == value } else Modifier,
                     enabled = optionEnabled(option),
                     onClick = {
                         expanded = false
@@ -8569,16 +8580,16 @@ internal class ProviderAccountDraft(initial: Settings = Settings()) {
 }
 
 @Composable
-internal fun ProviderFields(draft: ProviderAccountDraft, vararg fields: ProviderSetting) {
+internal fun ProviderFields(draft: ProviderAccountDraft, vararg fields: ProviderSetting, enabled: Boolean = true) {
     for (field in fields) androidx.compose.runtime.key(field) {
         val label = stringResource(field.label)
         val placeholder = field.placeholder?.let { stringResource(it) } ?: field.example
         val edit: (String) -> Unit = { draft[field] = it }
         if (field.secret) {
-            SecretTextField(draft[field], edit, label, Modifier.fillMaxWidth(), placeholder)
+            SecretTextField(draft[field], edit, label, Modifier.fillMaxWidth(), placeholder, enabled)
         } else {
             OutlinedTextField(
-                value = draft[field], onValueChange = edit, singleLine = true,
+                value = draft[field], onValueChange = edit, enabled = enabled, singleLine = true,
                 label = { Text(text = label) }, modifier = Modifier.fillMaxWidth(),
                 placeholder = placeholder?.let { { Text(text = it) } },
                 keyboardOptions = if (field.address) KeyboardOptions(keyboardType = KeyboardType.Uri) else KeyboardOptions.Default,
@@ -8594,11 +8605,13 @@ private fun SecretTextField(
     label: String,
     modifier: Modifier = Modifier,
     placeholder: String? = null,
+    enabled: Boolean = true,
 ) {
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
+        enabled = enabled,
         label = { Text(label) },
         placeholder = placeholder?.let { p -> { Text(p) } },
         singleLine = true,
@@ -8606,7 +8619,7 @@ private fun SecretTextField(
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         trailingIcon = {
-            IconButton(onClick = { visible = !visible }) {
+            IconButton(enabled = enabled, onClick = { visible = !visible }) {
                 Icon(
                     imageVector = if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                     contentDescription = stringResource(

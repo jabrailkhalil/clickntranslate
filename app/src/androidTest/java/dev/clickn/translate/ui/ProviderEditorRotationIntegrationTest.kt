@@ -145,11 +145,11 @@ class ProviderEditorRotationIntegrationTest {
                 val settings = button(R.string.mobile_nav_settings)
                 compose.waitUntil(15_000) { compose.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(settings).performClick()
-                val service = button(R.string.mobile_provider)
+                val service = button(R.string.engine_preferences)
                 compose.onNodeWithTag("settings-hub").performScrollToNode(service)
                 compose.onNode(service).performClick()
-                val libre = hasText("LibreTranslate") and hasClickAction() and hasAnyAncestor(hasTestTag("translation-services"))
-                compose.onNodeWithTag("translation-services").performScrollToNode(libre)
+                compose.onNodeWithTag("translation-engine").performTouchInput { click() }
+                val libre = hasText("LibreTranslate") and hasClickAction() and hasAnyAncestor(isPopup())
                 compose.onNode(libre).performClick()
                 val form = compose.onNodeWithTag("provider-form")
                 val fields = compose.onAllNodes(hasSetTextAction() and hasAnyAncestor(hasTestTag("provider-form")))
@@ -165,9 +165,8 @@ class ProviderEditorRotationIntegrationTest {
                 form.performScrollToNode(hasTestTag("provider-advanced"))
                 compose.onNodeWithTag("provider-advanced").assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
-                val general = button(R.string.refine_general)
-                compose.onNode(hasScrollAction()).performScrollToNode(general)
-                compose.onNode(general).assertIsDisplayed()
+                val title = scenario.uiString(R.string.settings_section_translator)
+                compose.waitUntil(10_000) { compose.onNodeWithText(title).isDisplayed() }
                 val stored = runBlocking { repo.get() }
                 assertEquals(TranslatorEngine.GOOGLE, stored.translatorEngine)
                 assertEquals(savedUrl, stored.libreTranslateBaseUrl)
@@ -222,12 +221,9 @@ class ProviderEditorRotationIntegrationTest {
             return null
         }
 
-        fun openService(scenario: ActivityScenario<MainActivity>) {
-            val service = hasText(scenario.uiString(R.string.mobile_provider)) and hasClickAction()
-            compose.onNodeWithTag("settings-hub").performScrollToNode(service)
-            compose.onNode(service).performClick()
-            val lingva = hasText("Lingva") and hasClickAction() and hasAnyAncestor(hasTestTag("translation-services"))
-            compose.onNodeWithTag("translation-services").performScrollToNode(hasText("Lingva"))
+        fun openLingva() {
+            compose.onNodeWithTag("translation-engine").performScrollTo().performTouchInput { click() }
+            val lingva = hasText("Lingva") and hasClickAction() and hasAnyAncestor(isPopup())
             compose.onNode(lingva).performClick()
             compose.onNodeWithTag("provider-form").performScrollToNode(hasSetTextAction())
         }
@@ -241,7 +237,10 @@ class ProviderEditorRotationIntegrationTest {
             val settingsTab = hasText(scenario.uiString(R.string.mobile_nav_settings)) and hasClickAction()
             compose.waitUntil(15_000) { compose.onAllNodes(settingsTab).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(settingsTab).performClick()
-            openService(scenario)
+            val service = hasText(scenario.uiString(R.string.engine_preferences)) and hasClickAction()
+            compose.onNodeWithTag("settings-hub").performScrollToNode(service)
+            compose.onNode(service).performClick()
+            openLingva()
             fun serverField() = compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("provider-form")))
             serverField().performTextReplacement(syntheticServer)
             serverField().assertTextContains(syntheticServer)
@@ -301,7 +300,7 @@ class ProviderEditorRotationIntegrationTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
 
             checkpoint = "reopen provider and save with keyboard visible"
-            openService(scenario)
+            openLingva()
             assertEquals(original.lingvaBaseUrl, serverField().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             assertEquals(original.translatorEngine, runBlocking { app.settingsRepository.get().translatorEngine })
             serverField().performTouchInput { click() }

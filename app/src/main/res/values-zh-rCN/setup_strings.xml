@@ -48,4 +48,8 @@
     <string name="access_guide_open">打开无障碍设置</string>
     <string name="access_guide_still_off">服务尚未开启。你仍然可以翻译文字和照片。</string>
     <string name="access_guide_retry">在 Android 设置中打开「无障碍」，在已安装的应用中选择 %1$s，然后启用服务。</string>
+    <string name="engine_preferences">语言与引擎</string>
+    <string name="engine_setup_body">选择源语言、目标语言、翻译服务和屏幕文字识别引擎。</string>
+    <string name="engine_edit_connection">配置连接</string>
+    <string name="engine_key_for_host">%1$s 的 API 密钥</string>
 </resources>

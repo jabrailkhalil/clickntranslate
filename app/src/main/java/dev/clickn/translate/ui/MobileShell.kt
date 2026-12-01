@@ -63,6 +63,7 @@ import dev.clickn.translate.service.CaptureService
 import dev.clickn.translate.service.CaptureServiceState
 import dev.clickn.translate.ui.theme.*
 import dev.clickn.translate.translate.MlKitLanguagePolicy
+import dev.clickn.translate.data.DeeplProtocol
 import dev.clickn.translate.translate.providerBaseUrl
 import dev.clickn.translate.capture.CaptureStartMode
 import dev.clickn.translate.capture.CaptureStartPreference
@@ -100,6 +101,7 @@ fun MobileShell(
     onImages: (List<String>) -> Unit,
     onImageHistory: () -> Unit,
     onAdvancedSection: (String) -> Unit = { onAdvanced() },
+    onEngines: () -> Unit = { onAdvancedSection("translate") },
     viewModel: MobileViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -267,7 +269,7 @@ fun MobileShell(
                         onClear = { confirmClear = true }, onRetry = viewModel::reloadHistory, onEntry = {
                             historyEntryId = it.id
                         })
-                    MobileTab.SETTINGS -> SettingsHub(current, onProvider = ::openService,
+                    MobileTab.SETTINGS -> SettingsHub(current, onProvider = onEngines,
                         onAppearance = { sheet = "appearance" }, onLanguage = { sheet = "language" },
                         onAdvanced, onGlossary, onDictionaries, onLogs, onCapture = { sheet = "capture" }, onIcon = { sheet = "icon" }, onOffline = { sheet = "offline" },
                         onFloating = { sheet = "floating" }, updater = updater,
@@ -607,11 +609,11 @@ internal fun SettingsHub(settings: Settings, onProvider: () -> Unit, onAppearanc
     fun browse(url: String) = openExternalBrowser(context, url)
     LazyColumn(Modifier.testTag("settings-hub"), contentPadding = PaddingValues(24.dp, 4.dp, 24.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { readiness() }
+        item { SettingsRow(Icons.Outlined.Language, stringResource(R.string.engine_preferences),
+            providerName(settings.translatorEngine) + ", " + ocrChoiceName(settings.ocrEngine), onProvider) }
         item { SettingsRow(Icons.Outlined.Download, stringResource(R.string.refine_offline), stringResource(R.string.refine_offline_body), onOffline) }
         item { SettingsRow(Icons.Outlined.Image, stringResource(R.string.refine_icon), stringResource(R.string.refine_brand_logo), onIcon) }
         item { SettingsRow(Icons.Outlined.TouchApp, stringResource(R.string.refine_floating), stringResource(R.string.polish_floating_summary), onFloating) }
-        item { SectionLabel(R.string.mobile_services) }
-        item { ServiceRow(settings, onProvider) }
         item { SettingsRow(Icons.Outlined.CropFree, stringResource(R.string.setup_capture),
             if (capture == CaptureStartMode.SHIZUKU) "Shizuku" else stringResource(R.string.main_capture_system), onCapture) }
         item { SettingsRow(Icons.Outlined.Palette, stringResource(R.string.mobile_appearance), stringResource(R.string.mobile_appearance_body), onAppearance) }
@@ -755,9 +757,9 @@ internal fun providerName(engine: TranslatorEngine): String = when (engine) {
 internal fun ServicesSheet(selected: TranslatorEngine, targetLang: String = defaultTranslationTarget(), onSelect: (TranslatorEngine) -> Unit) {
     val locale = LocalContext.current.resources.configuration.locales[0]
     var showAll by rememberSaveable { mutableStateOf(false) }
-    val free = setOf(TranslatorEngine.GOOGLE, TranslatorEngine.LINGVA, TranslatorEngine.MYMEMORY, TranslatorEngine.LIBRETRANSLATE)
-    val offline = setOf(TranslatorEngine.GOOGLE_ML_KIT, TranslatorEngine.LOCAL_SAKURA, TranslatorEngine.LOCAL_HY_MT2)
-    val available = TranslatorEngine.entries.filter { android.os.Build.VERSION.SDK_INT >= 33 || it !in setOf(TranslatorEngine.LOCAL_SAKURA, TranslatorEngine.LOCAL_HY_MT2) }.toSet()
+    val free = onlineTranslationEngines.toSet()
+    val offline = offlineTranslationEngines
+    val available = mobileTranslationOptions(android.os.Build.VERSION.SDK_INT).toSet()
     val visible = if (showAll || chineseToolsRelevant(targetLang, locale)) available
         else available - (specializedTranslationEngines - selected)
     LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.8f).testTag("translation-services"), contentPadding = PaddingValues(24.dp, 0.dp, 24.dp, 24.dp)) {
@@ -797,7 +799,16 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
     val testing by viewModel.testing.collectAsState()
     val connection by viewModel.connection.collectAsState()
     val server = stringResource(R.string.mobile_server)
-    val key = stringResource(R.string.mobile_api_key)
+    val accountEndpoint = when (engine) {
+        TranslatorEngine.OPENAI -> draft.baseUrl
+        TranslatorEngine.ANTHROPIC -> draft.anthropicBaseUrl
+        else -> null
+    }
+    val accountHost = remember(accountEndpoint) {
+        accountEndpoint?.let { runCatching { providerBaseUrl(it).host }.getOrNull() }
+    }
+    val key = if (accountHost == null) stringResource(R.string.mobile_api_key)
+        else stringResource(R.string.engine_key_for_host, accountHost)
     val model = stringResource(R.string.mobile_model)
     val fields = when (engine) {
         TranslatorEngine.OPENAI -> listOf(ProviderField(server, read = { it.baseUrl }, write = { s,v -> s.copy(baseUrl = v) }), ProviderField(key, true, { it.apiKey }, { s,v -> s.copy(apiKey = v) }), ProviderField(model, read = { it.model }, write = { s,v -> s.copy(model = v) }))
@@ -805,7 +816,9 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
         TranslatorEngine.LINGVA -> listOf(ProviderField(server, read = { it.lingvaBaseUrl }, write = { s,v -> s.copy(lingvaBaseUrl = v) }))
         TranslatorEngine.LIBRETRANSLATE -> listOf(ProviderField(server, read = { it.libreTranslateBaseUrl }, write = { s,v -> s.copy(libreTranslateBaseUrl = v) }), ProviderField("$key (${stringResource(R.string.mobile_optional)})", true, { it.libreTranslateApiKey }, { s,v -> s.copy(libreTranslateApiKey = v) }))
         TranslatorEngine.MYMEMORY -> listOf(ProviderField("${stringResource(R.string.mobile_email)} (${stringResource(R.string.mobile_optional)})", read = { it.myMemoryEmail }, write = { s,v -> s.copy(myMemoryEmail = v) }))
-        TranslatorEngine.DEEPL -> listOf(ProviderField(key, true, { it.deeplApiKey }, { s,v -> s.copy(deeplApiKey = v) }))
+        TranslatorEngine.DEEPL -> if (draft.deeplProtocol == DeeplProtocol.OFFICIAL)
+            listOf(ProviderField(key, true, { it.deeplApiKey }, { s,v -> s.copy(deeplApiKey = v) }))
+        else listOf(ProviderField(server, read = { it.deeplBaseUrl }, write = { s,v -> s.copy(deeplBaseUrl = v) }))
         TranslatorEngine.NIUTRANS -> listOf(ProviderField(key, true, { it.niuTransApiKey }, { s,v -> s.copy(niuTransApiKey = v) }), ProviderField("App ID", read = { it.niuTransAppId }, write = { s,v -> s.copy(niuTransAppId = v) }))
         TranslatorEngine.BAIDU_FANYI -> listOf(ProviderField("App ID", read = { it.baiduFanyiAppId }, write = { s,v -> s.copy(baiduFanyiAppId = v) }), ProviderField(key, true, { it.baiduFanyiSecretKey }, { s,v -> s.copy(baiduFanyiSecretKey = v) }))
         TranslatorEngine.YOUDAO_PICTRANS -> listOf(ProviderField("App Key", true, { it.youdaoAppKey }, { s,v -> s.copy(youdaoAppKey = v) }), ProviderField("App Secret", true, { it.youdaoAppSecret }, { s,v -> s.copy(youdaoAppSecret = v) }))
@@ -816,7 +829,8 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
     val validConfig = when (engine) {
         TranslatorEngine.LINGVA -> runCatching { providerBaseUrl(draft.lingvaBaseUrl) }.isSuccess
         TranslatorEngine.LIBRETRANSLATE -> runCatching { providerBaseUrl(draft.libreTranslateBaseUrl) }.isSuccess
-        else -> true
+        TranslatorEngine.OPENAI, TranslatorEngine.ANTHROPIC -> accountHost != null && !translationNeedsConfiguration(draft)
+        else -> !translationNeedsConfiguration(draft)
     }
     val local = engine in setOf(TranslatorEngine.GOOGLE_ML_KIT, TranslatorEngine.LOCAL_SAKURA, TranslatorEngine.LOCAL_HY_MT2)
     fun saveAndConfirm(openAdvanced: Boolean) {
@@ -880,14 +894,14 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
                 items(fields, key = { "provider-field-" + it.label }) { field ->
                     var visible by remember { mutableStateOf(false) }
                     OutlinedTextField(field.read(draft), { value -> editor.draft.update { field.write(it, value) }; viewModel.clearConnection() }, Modifier.fillMaxWidth(), enabled = !saving,
-                        label = { Text(field.label) }, isError = field.label == server && !validConfig, singleLine = true, shape = MaterialTheme.shapes.small,
+                        label = { Text(field.label) }, isError = field.label == server && engine in setOf(TranslatorEngine.LINGVA, TranslatorEngine.LIBRETRANSLATE) && !validConfig, singleLine = true, shape = MaterialTheme.shapes.small,
                         visualTransformation = if (field.secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
                         trailingIcon = if (field.secret) ({ IconButton(onClick = { visible = !visible }, enabled = !saving) {
                             Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 stringResource(if (visible) R.string.mobile_hide_key else R.string.mobile_show_key))
                         } }) else null)
                 }
-                if (engine == TranslatorEngine.DEEPL) item {
+                if (engine == TranslatorEngine.DEEPL && draft.deeplProtocol == DeeplProtocol.OFFICIAL) item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("DeepL API Pro", Modifier.weight(1f)); Switch(draft.deeplPro, { value -> editor.draft.update { it.copy(deeplPro = value) }; viewModel.clearConnection() }, enabled = !saving)
                     }

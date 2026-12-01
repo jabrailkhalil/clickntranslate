@@ -243,6 +243,7 @@ internal fun sharedGalleryImageUris(intent: Intent?): List<String> {
 private enum class Route {
     Main,
     Onboarding,
+    Engines,
     Settings,
     Glossary,
     DictionaryLibrary,
@@ -319,6 +320,7 @@ private fun AppRoot(
             Route.Main -> screenState.SaveableStateProvider("mobile") { MobileShell(
                 onAdvanced = { settingsReturn = Route.Main.name; settingsSection = null; routeName = Route.Settings.name },
                 onAdvancedSection = { section -> settingsReturn = Route.Main.name; settingsSection = section; routeName = Route.Settings.name },
+                onEngines = { routeName = Route.Engines.name },
                 onLogs = { routeName = Route.Logs.name },
                 onHelp = {
                     val decision = FloatingTourRerunPolicy.onHelpOpened()
@@ -363,6 +365,8 @@ private fun AppRoot(
                     }
                 },
             ) }
+            Route.Engines -> MobileEngineSettingsScreen(onBack = { routeName = Route.Main.name },
+                onAdvanced = { section -> settingsReturn = Route.Engines.name; settingsSection = section; routeName = Route.Settings.name })
             Route.Settings -> SettingsScreen(
                 initialSection = settingsSection,
                 onBack = { routeName = settingsReturn },

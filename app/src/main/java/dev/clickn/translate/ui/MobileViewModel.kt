@@ -287,6 +287,26 @@ class MobileViewModel @Inject constructor(
 
     fun selectTranslation(transform: (Settings) -> Settings) = viewModelScope.launch { repo.selectTranslation(transform) }
 
+    private val ocrSaves = ProviderSaveCoordinator(viewModelScope)
+    internal val ocrSaveStatus = ocrSaves.status
+    private val editOcr = MutableStateFlow<MobileOcrConnection?>(null)
+    internal val ocrConnection = editOcr.asStateFlow()
+
+    internal fun openOcrConnection(current: Settings, engine: dev.clickn.translate.data.OcrEngineKind) {
+        ocrSaves.clearFailure()
+        editOcr.value = MobileOcrConnection(engine, current)
+    }
+
+    internal fun closeOcrConnection() {
+        if (ocrSaveStatus.value != ProviderSaveStatus.SAVING) editOcr.value = null
+    }
+
+    internal fun saveOcrConnection(connection: MobileOcrConnection) {
+        if (editOcr.value !== connection) return
+        val save = ocrSaves.save { repo.update(connection::applyTo) }
+        viewModelScope.launch { if (save.await()) editOcr.compareAndSet(connection, null) }
+    }
+
     private val providerSaves = ProviderSaveCoordinator(viewModelScope)
     internal val providerSaveState = providerSaves.status
     private val _providerEditor = MutableStateFlow<ProviderEditSession?>(null)

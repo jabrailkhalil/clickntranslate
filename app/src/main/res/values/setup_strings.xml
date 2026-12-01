@@ -48,4 +48,8 @@
     <string name="access_guide_open">Open accessibility settings</string>
     <string name="access_guide_still_off">The service is still off. You can continue using text and photo translation.</string>
     <string name="access_guide_retry">In Android Settings, open Accessibility, select %1$s under downloaded apps and turn on the service.</string>
+    <string name="engine_preferences">Languages and engines</string>
+    <string name="engine_setup_body">Choose the languages, translation service and how to recognize text on screen.</string>
+    <string name="engine_edit_connection">Edit connection</string>
+    <string name="engine_key_for_host">API key for %1$s</string>
 </resources>

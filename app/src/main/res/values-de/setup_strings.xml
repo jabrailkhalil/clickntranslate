@@ -48,4 +48,8 @@
     <string name="access_guide_open">Bedienungshilfen öffnen</string>
     <string name="access_guide_still_off">Der Dienst ist weiterhin aus. Text und Fotos lassen sich weiterhin übersetzen.</string>
     <string name="access_guide_retry">Öffne die Bedienungshilfen in den Android-Einstellungen. Wähle %1$s unter den installierten Diensten aus und aktiviere den Dienst.</string>
+    <string name="engine_preferences">Sprachen und Engines</string>
+    <string name="engine_setup_body">Wähle die Sprachen, den Übersetzungsdienst und die Texterkennung für den Bildschirm.</string>
+    <string name="engine_edit_connection">Verbindung bearbeiten</string>
+    <string name="engine_key_for_host">API-Schlüssel für %1$s</string>
 </resources>

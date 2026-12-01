@@ -49,11 +49,11 @@ class ProviderAdvancedNavigationRuntimeTest {
             val settings = button(R.string.mobile_nav_settings)
             compose.waitUntil(15_000) { compose.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(settings).performClick()
-            val service = button(R.string.mobile_provider)
+            val service = button(R.string.engine_preferences)
             compose.onNodeWithTag("settings-hub").performScrollToNode(service)
             compose.onNode(service).performClick()
-            val choice = hasText(providerName(engine)) and hasClickAction() and hasAnyAncestor(hasTestTag("translation-services"))
-            compose.onNodeWithTag("translation-services").performScrollToNode(choice)
+            compose.onNodeWithTag("translation-engine").performTouchInput { click() }
+            val choice = hasText(providerName(engine)) and hasClickAction() and hasAnyAncestor(isPopup())
             compose.onNode(choice).performClick()
 
             val form = compose.onNodeWithTag("provider-form")
@@ -70,9 +70,8 @@ class ProviderAdvancedNavigationRuntimeTest {
             form.performScrollToNode(hasTestTag("provider-advanced"))
             compose.onNodeWithTag("provider-advanced").assertIsEnabled().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("provider-form").fetchSemanticsNodes().isEmpty() }
-            val general = button(R.string.refine_general)
-            compose.onNode(hasScrollAction()).performScrollToNode(general)
-            compose.onNode(general).assertIsDisplayed()
+            val title = app.getString(R.string.settings_section_translator)
+            compose.waitUntil(10_000) { compose.onNodeWithText(title).isDisplayed() }
         }
         val committed = runBlocking { repo.selectionSnapshots.first() }
         val stored = committed.settings
