@@ -38,6 +38,20 @@
 
 Di Windows, tekan **Ctrl + Alt + T** lalu tandai area layar. Pengenalan teks (OCR) juga dapat membaca tulisan di dalam gambar. Aktifkan terjemahan dinamis untuk mengikuti dialog yang berubah di area yang sama.
 
+### Pintasan keyboard bawaan
+
+| Tindakan | Windows | macOS |
+| --- | --- | --- |
+| Terjemahkan area layar | `Ctrl+Alt+T` | `⌘⌥T` |
+| Salin teks dari suatu area | `Ctrl+Alt+C` | `⌘⌥C` |
+| Terjemahkan seluruh layar | `Ctrl+Alt+F` | `⌘⌥F` |
+| Terjemahkan teks yang dipilih | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| Ganti teks yang dipilih dengan terjemahannya | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| Mulai atau hentikan terjemahan dinamis | `Ctrl+Alt+G` | `⌘⌥G` |
+| Tampilkan atau sembunyikan aplikasi | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+Di Linux, tetapkan pintasan untuk perintah di [pengaturan keyboard desktop](../LINUX.md).
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@ Pasang APK, pilih bahasa, lalu mulai terjemahan layar. Izinkan tampilan di atas 
 
 [Panduan pemasangan (EN)](../guides/setup.en.md) · [Panduan Android (EN)](../ANDROID.md) · [Situs web (EN)](https://translate.clickn.dev/en/)
 
-<details>
-<summary>Bantuan dan tautan</summary>
+## Contoh di komputer
+
+### Salin teks dari suatu area
+
+<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Salin teks dari suatu area" width="600"></p>
+
+### Terjemahkan teks yang dipilih
+
+<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Terjemahkan teks yang dipilih" width="600"></p>
+
+### Terjemahkan seluruh layar
+
+<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Terjemahkan seluruh layar" width="600"></p>
+
+### Pembaruan di Windows
+
+![Pembaruan di Windows](../images/update-demo.gif)
+
+Pembaruan dari 1.8.2 ke 1.8.3. Bagian pengunduhan dipercepat dalam rekaman.
+
+## Bantuan dan tautan
 
 Google dapat digunakan tanpa kunci. Untuk menerjemahkan secara luring di komputer, unduh model bahasa melalui pengaturan mesin dan API. Penyedia API eksternal mungkin mengenakan biaya.
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lisensi GPLv3](../../LICENSE)
 
 Perangkat lunak ini boleh digunakan, diubah, dan didistribusikan, termasuk untuk tujuan komersial. Jika membagikan versi yang diubah, cantumkan perubahannya dan pertahankan pemberitahuan yang berlaku. Saat membagikan berkas biner, sediakan kode sumber yang sesuai menurut ketentuan GPLv3.
-
-</details>
-
-<details>
-<summary>Pembaruan di Windows</summary>
-
-![Pembaruan di Windows](../images/update-demo.gif)
-
-Pembaruan dari 1.8.2 ke 1.8.3. Bagian pengunduhan dipercepat dalam rekaman.
-
-</details>

@@ -38,6 +38,20 @@
 
 Sous Windows, appuyez sur **Ctrl + Alt + T** et sélectionnez une zone. La reconnaissance de texte (OCR) lit aussi les inscriptions dans une image. Activez la traduction dynamique pour suivre les dialogues qui défilent au même endroit.
 
+### Raccourcis clavier par défaut
+
+| Action | Windows | macOS |
+| --- | --- | --- |
+| Traduire une zone de l’écran | `Ctrl+Alt+T` | `⌘⌥T` |
+| Copier le texte d’une zone | `Ctrl+Alt+C` | `⌘⌥C` |
+| Traduire tout l’écran | `Ctrl+Alt+F` | `⌘⌥F` |
+| Traduire le texte sélectionné | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| Remplacer la sélection par sa traduction | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| Démarrer ou arrêter la traduction dynamique | `Ctrl+Alt+G` | `⌘⌥G` |
+| Afficher ou masquer l’application | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+Sous Linux, associez les commandes à des touches dans les [paramètres du clavier de votre environnement de bureau](../LINUX.md).
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@ Installez l’APK, choisissez vos langues et lancez la traduction d’écran. Au
 
 [Premiers pas](../guides/setup.fr.md) · [Guide Android (EN)](../ANDROID.md) · [Site web](https://translate.clickn.dev/fr/)
 
-<details>
-<summary>Aide et liens</summary>
+## Démonstrations sur ordinateur
+
+### Copier le texte d’une zone
+
+<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Copier le texte d’une zone" width="600"></p>
+
+### Traduire le texte sélectionné
+
+<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Traduire le texte sélectionné" width="600"></p>
+
+### Traduire tout l’écran
+
+<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Traduire tout l’écran" width="600"></p>
+
+### Mise à jour sous Windows
+
+![Mise à jour sous Windows](../images/update-demo.gif)
+
+Passage de la version 1.8.2 à la version 1.8.3. Le téléchargement est présenté en accéléré.
+
+## Aide et liens
 
 Google fonctionne sans clé. Pour traduire hors ligne sur ordinateur, téléchargez un modèle dans les paramètres des moteurs et des API. Les fournisseurs d’API externes peuvent facturer leur service.
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Licence GPLv3](../../LICENSE)
 
 Vous pouvez utiliser, modifier et distribuer le logiciel, y compris à des fins commerciales. Si vous distribuez une version modifiée, signalez vos modifications et conservez les mentions applicables. Pour les binaires, fournissez le code source correspondant selon les modalités de la GPLv3.
-
-</details>
-
-<details>
-<summary>Mise à jour sous Windows</summary>
-
-![Mise à jour sous Windows](../images/update-demo.gif)
-
-Passage de la version 1.8.2 à la version 1.8.3. Le téléchargement est présenté en accéléré.
-
-</details>

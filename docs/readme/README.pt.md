@@ -38,6 +38,20 @@
 
 No Windows, pressione **Ctrl + Alt + T** e selecione uma área. O reconhecimento de texto (OCR) também lê palavras em imagens. Ative a tradução dinâmica para acompanhar as falas que mudam na mesma área.
 
+### Atalhos de teclado padrão
+
+| Ação | Windows | macOS |
+| --- | --- | --- |
+| Traduzir uma área da tela | `Ctrl+Alt+T` | `⌘⌥T` |
+| Copiar o texto de uma área | `Ctrl+Alt+C` | `⌘⌥C` |
+| Traduzir a tela inteira | `Ctrl+Alt+F` | `⌘⌥F` |
+| Traduzir o texto selecionado | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| Substituir a seleção pela tradução | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| Iniciar ou parar a tradução dinâmica | `Ctrl+Alt+G` | `⌘⌥G` |
+| Mostrar ou ocultar o aplicativo | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+No Linux, atribua os comandos nas [configurações de teclado do ambiente gráfico](../LINUX.md).
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@ Instale o APK, escolha os idiomas e inicie a tradução de tela. Permita a exibi
 
 [Guia de instalação (EN)](../guides/setup.en.md) · [Guia do Android (EN)](../ANDROID.md) · [Site (EN)](https://translate.clickn.dev/en/)
 
-<details>
-<summary>Ajuda e links</summary>
+## Demonstrações no computador
+
+### Copiar o texto de uma área
+
+<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Copiar o texto de uma área" width="600"></p>
+
+### Traduzir o texto selecionado
+
+<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Traduzir o texto selecionado" width="600"></p>
+
+### Traduzir a tela inteira
+
+<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Traduzir a tela inteira" width="600"></p>
+
+### Atualização no Windows
+
+![Atualização no Windows](../images/update-demo.gif)
+
+Atualização da versão 1.8.2 para a 1.8.3. O trecho do download está acelerado.
+
+## Ajuda e links
 
 O Google funciona sem chave. Para traduzir offline no computador, baixe um modelo nas configurações de mecanismos e APIs. Provedores de APIs externas podem cobrar pelo uso.
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Licença GPLv3](../../LICENSE)
 
 O software pode ser usado, modificado e distribuído, inclusive comercialmente. Ao distribuir uma versão modificada, identifique as alterações e preserve os avisos aplicáveis. Ao distribuir binários, disponibilize o código-fonte correspondente conforme a GPLv3.
-
-</details>
-
-<details>
-<summary>Atualização no Windows</summary>
-
-![Atualização no Windows](../images/update-demo.gif)
-
-Atualização da versão 1.8.2 para a 1.8.3. O trecho do download está acelerado.
-
-</details>

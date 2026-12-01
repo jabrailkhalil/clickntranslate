@@ -38,6 +38,20 @@
 
 Drücke unter Windows **Ctrl + Alt + T** und markiere einen Bereich. Die Texterkennung (OCR) liest auch Schrift aus Bildern. Mit der dynamischen Übersetzung kannst du wechselnde Dialoge im selben Bereich verfolgen.
 
+### Standard-Tastenkürzel
+
+| Aktion | Windows | macOS |
+| --- | --- | --- |
+| Bildschirmbereich übersetzen | `Ctrl+Alt+T` | `⌘⌥T` |
+| Text aus einem Bereich kopieren | `Ctrl+Alt+C` | `⌘⌥C` |
+| Gesamten Bildschirm übersetzen | `Ctrl+Alt+F` | `⌘⌥F` |
+| Markierten Text übersetzen | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| Markierten Text durch die Übersetzung ersetzen | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| Dynamische Übersetzung starten oder stoppen | `Ctrl+Alt+G` | `⌘⌥G` |
+| App ein- oder ausblenden | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+Unter Linux lassen sich die Befehle in den [Tastatureinstellungen der Desktop-Umgebung](../LINUX.md) zuweisen.
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@ Installiere die APK, wähle deine Sprachen und starte die Bildschirmübersetzung
 
 [Erste Schritte](../guides/setup.de.md) · [Android-Anleitung (EN)](../ANDROID.md) · [Website](https://translate.clickn.dev/de/)
 
-<details>
-<summary>Hilfe und Links</summary>
+## Beispiele am Computer
+
+### Text aus einem Bereich kopieren
+
+<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Text aus einem Bereich kopieren" width="600"></p>
+
+### Markierten Text übersetzen
+
+<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Markierten Text übersetzen" width="600"></p>
+
+### Gesamten Bildschirm übersetzen
+
+<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Gesamten Bildschirm übersetzen" width="600"></p>
+
+### Update unter Windows
+
+![Update unter Windows](../images/update-demo.gif)
+
+Update von 1.8.2 auf 1.8.3. Der Download ist im Zeitraffer zu sehen.
+
+## Hilfe und Links
 
 Google funktioniert ohne Schlüssel. Für die Offline-Übersetzung am Computer kannst du in den Einstellungen für Engines und APIs ein Sprachmodell herunterladen. Externe API-Anbieter können Gebühren berechnen.
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lizenz GPLv3](../../LICENSE)
 
 Die Software darf auch gewerblich verwendet, verändert und weitergegeben werden. Wer eine geänderte Version weitergibt, muss Änderungen kennzeichnen und geltende Hinweise beibehalten. Bei der Weitergabe von Binärdateien ist der zugehörige Quellcode gemäß GPLv3 bereitzustellen.
-
-</details>
-
-<details>
-<summary>Update unter Windows</summary>
-
-![Update unter Windows](../images/update-demo.gif)
-
-Update von 1.8.2 auf 1.8.3. Der Download ist im Zeitraffer zu sehen.
-
-</details>

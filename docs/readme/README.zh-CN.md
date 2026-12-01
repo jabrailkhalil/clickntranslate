@@ -38,6 +38,20 @@
 
 在 Windows 上按 **Ctrl + Alt + T** 并框选屏幕区域。文字识别（OCR）也能读取图片中的文字。如果对白不断变化，可开启动态翻译，持续翻译同一区域。
 
+### 默认快捷键
+
+| 操作 | Windows | macOS |
+| --- | --- | --- |
+| 翻译屏幕选区 | `Ctrl+Alt+T` | `⌘⌥T` |
+| 复制选区内的文字 | `Ctrl+Alt+C` | `⌘⌥C` |
+| 翻译整个屏幕 | `Ctrl+Alt+F` | `⌘⌥F` |
+| 翻译选中的文字 | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| 用译文替换选中的文字 | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| 启动或停止动态翻译 | `Ctrl+Alt+G` | `⌘⌥G` |
+| 显示或隐藏应用 | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+在 Linux 上，请在[桌面环境的键盘设置](../LINUX.md)中为相应命令分配快捷键。
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@
 
 [安装指南](../guides/setup.zh-CN.md) · [Android 使用指南 (EN)](../ANDROID.md) · [网站](https://translate.clickn.dev/zh-CN/)
 
-<details>
-<summary>帮助与链接</summary>
+## 桌面操作演示
+
+### 复制选区内的文字
+
+<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="复制选区内的文字" width="600"></p>
+
+### 翻译选中的文字
+
+<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="翻译选中的文字" width="600"></p>
+
+### 翻译整个屏幕
+
+<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="翻译整个屏幕" width="600"></p>
+
+### 在 Windows 上更新
+
+![在 Windows 上更新](../images/update-demo.gif)
+
+从 1.8.2 更新到 1.8.3。下载过程已加速播放。
+
+## 帮助与链接
 
 使用 Google 翻译无需密钥。要在电脑上离线翻译，可以在引擎与 API 设置中下载语言模型。第三方 API 服务可能收费。
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [许可证 GPLv3](../../LICENSE)
 
 本软件可用于商业用途，也可以修改和再分发。分发修改版时，请注明修改并保留适用的声明。分发二进制文件时，请按 GPLv3 的规定提供相应的源代码。
-
-</details>
-
-<details>
-<summary>在 Windows 上更新</summary>
-
-![在 Windows 上更新](../images/update-demo.gif)
-
-从 1.8.2 更新到 1.8.3。下载过程已加速播放。
-
-</details>

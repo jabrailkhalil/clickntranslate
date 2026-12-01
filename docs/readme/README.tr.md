@@ -38,6 +38,20 @@
 
 Windows’ta **Ctrl + Alt + T** tuşlarına basıp bir alan seçin. Metin tanıma (OCR), resimlerdeki yazıları da okur. Aynı alanda değişen diyalogları takip etmek için dinamik çeviriyi açın.
 
+### Varsayılan klavye kısayolları
+
+| İşlem | Windows | macOS |
+| --- | --- | --- |
+| Ekranın bir bölümünü çevir | `Ctrl+Alt+T` | `⌘⌥T` |
+| Bir bölgedeki metni kopyala | `Ctrl+Alt+C` | `⌘⌥C` |
+| Tüm ekranı çevir | `Ctrl+Alt+F` | `⌘⌥F` |
+| Seçili metni çevir | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| Seçili metni çevirisiyle değiştir | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| Dinamik çeviriyi başlat veya durdur | `Ctrl+Alt+G` | `⌘⌥G` |
+| Uygulamayı göster veya gizle | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+Linux’ta komutlara [masaüstünün klavye ayarlarından](../LINUX.md) kısayol atayabilirsiniz.
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@ APK’yı yükleyin, dilleri seçin ve ekran çevirisini başlatın. Diğer uygu
 
 [Kurulum kılavuzu (EN)](../guides/setup.en.md) · [Android kılavuzu (EN)](../ANDROID.md) · [Web sitesi (EN)](https://translate.clickn.dev/en/)
 
-<details>
-<summary>Yardım ve bağlantılar</summary>
+## Bilgisayarda kullanım örnekleri
+
+### Bir bölgedeki metni kopyala
+
+<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Bir bölgedeki metni kopyala" width="600"></p>
+
+### Seçili metni çevir
+
+<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Seçili metni çevir" width="600"></p>
+
+### Tüm ekranı çevir
+
+<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Tüm ekranı çevir" width="600"></p>
+
+### Windows’ta güncelleme
+
+![Windows’ta güncelleme](../images/update-demo.gif)
+
+1.8.2 sürümünden 1.8.3 sürümüne geçiş. İndirme bölümü hızlandırılmıştır.
+
+## Yardım ve bağlantılar
 
 Google anahtarsız çalışır. Bilgisayarda çevrimdışı çeviri için motor ve API ayarlarından bir dil modeli indirin. Harici API sağlayıcıları ücret alabilir.
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lisans GPLv3](../../LICENSE)
 
 Yazılımı ticari amaçlar dahil kullanabilir, değiştirebilir ve dağıtabilirsiniz. Değiştirilmiş sürümleri dağıtırken değişiklikleri belirtin ve geçerli bildirimleri koruyun. İkili dosyaları dağıtırken karşılık gelen kaynak kodu GPLv3 koşullarına uygun olarak sunun.
-
-</details>
-
-<details>
-<summary>Windows’ta güncelleme</summary>
-
-![Windows’ta güncelleme](../images/update-demo.gif)
-
-1.8.2 sürümünden 1.8.3 sürümüne geçiş. İndirme bölümü hızlandırılmıştır.
-
-</details>

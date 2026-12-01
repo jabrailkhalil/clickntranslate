@@ -38,6 +38,20 @@
 
 On Windows, press **Ctrl + Alt + T** and select an area. OCR reads text from the screen, even from an image. Turn on dynamic translation to follow changing dialogue in the same area.
 
+### Default keyboard shortcuts
+
+| Action | Windows | macOS |
+| --- | --- | --- |
+| Translate an area | `Ctrl+Alt+T` | `⌘⌥T` |
+| Copy text from an area | `Ctrl+Alt+C` | `⌘⌥C` |
+| Translate the entire screen | `Ctrl+Alt+F` | `⌘⌥F` |
+| Translate selected text | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| Replace selected text with its translation | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| Start or stop dynamic translation | `Ctrl+Alt+G` | `⌘⌥G` |
+| Show or hide the app | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+On Linux, assign the commands in your [desktop keyboard settings](docs/LINUX.md).
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@ Install the APK, choose your languages and start screen translation. Allow the o
 
 [Setup guide](docs/guides/setup.en.md) · [Android guide](docs/ANDROID.md) · [Website](https://translate.clickn.dev/en/)
 
-<details>
-<summary>Help and links</summary>
+## Desktop demos
+
+### Copy text from an area
+
+<p align="center"><img src="docs/images/area-ocr-demo-v2.gif" alt="Copy text from an area" width="600"></p>
+
+### Translate selected text
+
+<p align="center"><img src="docs/images/selected-text-demo-v2.gif" alt="Translate selected text" width="600"></p>
+
+### Translate the entire screen
+
+<p align="center"><img src="docs/images/fullscreen-translation-demo-v2.gif" alt="Translate the entire screen" width="600"></p>
+
+### Updating on Windows
+
+![Updating on Windows](docs/images/update-demo.gif)
+
+Update from 1.8.2 to 1.8.3. The download is shown in time-lapse.
+
+## Help and links
 
 Google works without a key. For offline desktop translation, download a language model in **Settings → Engines and API**. External API providers may charge for use.
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [License GPLv3](LICENSE)
 
 You may use, modify and distribute the software, including commercially. When distributing a modified version, identify your changes and keep applicable notices. When distributing binaries, make the corresponding source available as required by GPLv3.
-
-</details>
-
-<details>
-<summary>Updating on Windows</summary>
-
-![Updating on Windows](docs/images/update-demo.gif)
-
-Update from 1.8.2 to 1.8.3. The download is shown in time-lapse.
-
-</details>

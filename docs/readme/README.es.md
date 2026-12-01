@@ -38,6 +38,20 @@
 
 En Windows, pulsa **Ctrl + Alt + T** y selecciona una zona. El reconocimiento de texto (OCR) también lee las letras de una imagen. Activa la traducción dinámica para seguir un diálogo a medida que cambia.
 
+### Atajos de teclado predeterminados
+
+| Acción | Windows | macOS |
+| --- | --- | --- |
+| Traducir una zona de la pantalla | `Ctrl+Alt+T` | `⌘⌥T` |
+| Copiar el texto de una zona | `Ctrl+Alt+C` | `⌘⌥C` |
+| Traducir toda la pantalla | `Ctrl+Alt+F` | `⌘⌥F` |
+| Traducir el texto seleccionado | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| Reemplazar la selección por su traducción | `Ctrl+Shift+Q` | `⌘⇧Q` |
+| Iniciar o detener la traducción dinámica | `Ctrl+Alt+G` | `⌘⌥G` |
+| Mostrar u ocultar la aplicación | `Ctrl+Shift+Space` | `⌘⇧Space` |
+
+En Linux, asigna los comandos en la [configuración del teclado del escritorio](../LINUX.md).
+
 <a name="android"></a>
 
 ## Android
@@ -46,22 +60,30 @@ Instala el APK, elige los idiomas e inicia la traducción de pantalla. Autoriza 
 
 [Primeros pasos](../guides/setup.es.md) · [Guía de Android (EN)](../ANDROID.md) · [Sitio web](https://translate.clickn.dev/es/)
 
-<details>
-<summary>Ayuda y enlaces</summary>
+## Ejemplos en el ordenador
+
+### Copiar el texto de una zona
+
+<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Copiar el texto de una zona" width="600"></p>
+
+### Traducir el texto seleccionado
+
+<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Traducir el texto seleccionado" width="600"></p>
+
+### Traducir toda la pantalla
+
+<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Traducir toda la pantalla" width="600"></p>
+
+### Actualizar en Windows
+
+![Actualizar en Windows](../images/update-demo.gif)
+
+Actualización de 1.8.2 a 1.8.3. La descarga se muestra a cámara rápida.
+
+## Ayuda y enlaces
 
 Google funciona sin clave. Para traducir sin conexión en el ordenador, descarga un modelo desde los ajustes de motores y API. Los proveedores de API externas pueden cobrar por el uso.
 
 [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Licencia GPLv3](../../LICENSE)
 
 Puedes usar, modificar y distribuir el programa, incluso con fines comerciales. Si distribuyes una versión modificada, indica los cambios y conserva los avisos aplicables. Al distribuir binarios, facilita el código fuente correspondiente de acuerdo con la GPLv3.
-
-</details>
-
-<details>
-<summary>Actualizar en Windows</summary>
-
-![Actualizar en Windows](../images/update-demo.gif)
-
-Actualización de 1.8.2 a 1.8.3. La descarga se muestra a cámara rápida.
-
-</details>
