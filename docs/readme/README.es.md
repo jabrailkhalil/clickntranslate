@@ -1,12 +1,12 @@
+<a name="readme-languages"></a>
+
+[English](../../README.md) · [Русский](README.ru.md) · **Español** · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
+
 <h1 align="center">Click’n’Translate</h1>
 
 <p align="center">Traductor de pantalla gratuito y de código abierto para juegos y aplicaciones. Enmarca un diálogo y léelo en tu idioma. Puedes empezar sin clave de API.</p>
 
 <p align="center"><strong><a href="#download">Descargar</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cómo traducir un juego (EN)</a> · <a href="#android">Android</a></p>
-
-<a name="readme-languages"></a>
-
-[English](../../README.md) · [Русский](README.ru.md) · **Español** · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Cómo traducir un juego" width="600"></p>
 

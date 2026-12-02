@@ -1,12 +1,12 @@
+<a name="readme-languages"></a>
+
+[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · **Türkçe** · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
+
 <h1 align="center">Click’n’Translate</h1>
 
 <p align="center">Oyunlar ve uygulamalar için ücretsiz ve açık kaynaklı ekran çevirmeni. Bir repliğin etrafına kutu çizerek çevirisini okuyabilirsiniz. Başlamak için API anahtarı gerekmez.</p>
 
 <p align="center"><strong><a href="#download">İndir</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Oyun metni nasıl çevrilir? (EN)</a> · <a href="#android">Android</a></p>
-
-<a name="readme-languages"></a>
-
-[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · **Türkçe** · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Oyun metni nasıl çevrilir?" width="600"></p>
 

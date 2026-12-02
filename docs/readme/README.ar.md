@@ -1,12 +1,12 @@
+<a name="readme-languages"></a>
+
+[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · **العربية** · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
+
 <h1 align="center">Click’n’Translate</h1>
 
 <p align="center">مترجم شاشة مجاني ومفتوح المصدر للألعاب والتطبيقات. ارسم إطارًا حول جملة في اللعبة لتقرأها بلغتك. يمكنك البدء من دون مفتاح API.</p>
 
 <p align="center"><strong><a href="#download">تنزيل</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">كيفية ترجمة حوار لعبة (EN)</a> · <a href="#android">Android</a></p>
-
-<a name="readme-languages"></a>
-
-[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · **العربية** · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="كيفية ترجمة حوار لعبة" width="600"></p>
 

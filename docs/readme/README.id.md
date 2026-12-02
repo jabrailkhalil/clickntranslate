@@ -1,12 +1,12 @@
+<a name="readme-languages"></a>
+
+[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · **Bahasa Indonesia**
+
 <h1 align="center">Click’n’Translate</h1>
 
 <p align="center">Penerjemah layar gratis dan bersumber terbuka untuk gim dan aplikasi. Tandai dialog di layar untuk membacanya dalam bahasa Anda. Anda bisa langsung mulai tanpa kunci API.</p>
 
 <p align="center"><strong><a href="#download">Unduh</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cara menerjemahkan dialog gim (EN)</a> · <a href="#android">Android</a></p>
-
-<a name="readme-languages"></a>
-
-[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · **Bahasa Indonesia**
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Cara menerjemahkan dialog gim" width="600"></p>
 
