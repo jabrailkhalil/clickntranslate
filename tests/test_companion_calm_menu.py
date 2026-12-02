@@ -4,13 +4,105 @@ from unittest import mock
 
 import pytest
 from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtTest import QTest
 
 from assistant_art import MASCOTS
 from assistant_motion import PetMotion, paint_pet
 from assistant_settings import ASSISTANT_ACTIONS, LEGACY_DEFAULT_ACTIONS, normalized_assistant_actions
 from assistant_text import ASSISTANT_TEXT, assistant_action_text
 from desktop_assistant import AssistantMenu, FOREGROUND_ACTIONS
-from test_desktop_assistant import app, companion
+from test_desktop_assistant import app, companion, windows_selection_platform
+
+
+@pytest.mark.parametrize('locale,dark,factor', [('ar', True, 1.5), ('en', False, 1.0)])
+def test_title_button_paints_only_the_inset_keyboard_cue(app, locale, dark, factor):
+    from keyboard_navigation import focus_control
+    menu = AssistantMenu(locale, dark, factor=factor, keyboard=True)
+    try:
+        menu.open_beside(QtCore.QRect(92, 95, 80, 84), QtCore.QRect(0, 0, 900, 650))
+        app.processEvents()
+        close = menu.header.findChild(QtWidgets.QPushButton)
+        bounds = QtCore.QRect(close.mapTo(menu, QtCore.QPoint()), close.size())
+        focus_control(menu.buttons['open'])
+        app.processEvents()
+        plain = menu.grab(bounds).toImage().scaled(close.size())
+        focus_control(close)
+        app.processEvents()
+        focused = menu.grab(bounds).toImage().scaled(close.size())
+        x = close.width() // 2
+        assert focused.pixelColor(x, 0) == plain.pixelColor(x, 0)
+        assert any(focused.pixelColor(x, y) != plain.pixelColor(x, y) for y in range(2, 6))
+    finally:
+        menu.close()
+        menu.deleteLater()
+
+
+@pytest.mark.parametrize('locale', ('en', 'ar'))
+def test_scrolling_a_short_menu_clips_the_focus_cue_to_its_action(app, locale):
+    from keyboard_navigation import focus_control
+    menu = AssistantMenu(locale, True, factor=1.5, keyboard=True)
+    try:
+        menu.open_beside(QtCore.QRect(92, 95, 80, 84), QtCore.QRect(0, 0, 540, 268))
+        app.processEvents()
+        button = menu.buttons['open']
+        focus_control(button)
+        app.processEvents()
+        ring = menu._keyboard_focus_ring
+
+        def cue_is_painted():
+            outlined = menu.grab().toImage()
+            ring.hide()
+            plain = menu.grab().toImage()
+            ring.show()
+            return outlined != plain
+
+        assert cue_is_painted()
+        bar = menu.scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        app.processEvents()
+        assert menu.focusWidget() is button
+        viewport = menu.scroll.viewport()
+        assert button.mapTo(viewport, button.rect().bottomLeft()).y() < 0
+        assert not cue_is_painted()
+        bar.setValue(0)
+        app.processEvents()
+        assert menu.scroll.verticalScrollBar().value() == 0
+        assert cue_is_painted()
+    finally:
+        menu.close()
+        menu.deleteLater()
+
+
+@pytest.mark.parametrize('locale', ('en', 'ar'))
+def test_page_keys_keep_enter_on_a_visible_action_in_the_same_column(app, locale):
+    from keyboard_navigation import focus_control
+    menu = AssistantMenu(locale, True, factor=1.5, keyboard=True)
+    triggered = []
+    menu.action_requested.connect(triggered.append)
+    try:
+        menu.open_beside(QtCore.QRect(92, 95, 80, 84), QtCore.QRect(0, 0, 540, 268))
+        app.processEvents()
+        button = menu.buttons['area']
+        focus_control(button)
+        viewport = menu.scroll.viewport()
+        column_x = button.mapTo(viewport, button.rect().center()).x()
+        for key in (QtCore.Qt.Key_PageDown, QtCore.Qt.Key_PageUp):
+            QTest.keyClick(button, key)
+            app.processEvents()
+            chosen = menu.focusWidget()
+            assert chosen is not button
+            row = QtCore.QRect(chosen.mapTo(viewport, QtCore.QPoint()), chosen.size())
+            assert viewport.rect().contains(row)
+            assert row.contains(QtCore.QPoint(column_x, row.center().y()))
+            assert app._keyboard_navigation._focused() is chosen
+            action = next(action for action, control in menu.buttons.items() if control is chosen)
+            QTest.keyClick(chosen, QtCore.Qt.Key_Return)
+            assert triggered == [action]
+            triggered.clear()
+            button = chosen
+    finally:
+        menu.close()
+        menu.deleteLater()
 
 
 def render(mascot, action='idle', time=0., state_time=0., gaze=None):
@@ -112,7 +204,8 @@ def test_activity_changes_remeasure_the_menu_without_clipping_its_footer(app):
 
 
 @pytest.mark.parametrize('action,method', [('selection', 'launch_translate_selection'), ('replace', 'launch_translate_replace_selection')])
-def test_selection_modes_restore_external_focus_before_dispatch(companion, app, action, method):
+def test_selection_modes_restore_external_focus_before_dispatch(companion, app, action, method,
+                                                               windows_selection_platform):
     assert action in FOREGROUND_ACTIONS
     companion._selection_target = 123
     order = []
@@ -130,7 +223,7 @@ def test_selection_modes_restore_external_focus_before_dispatch(companion, app, 
 
 
 def test_unsupported_linux_replacement_is_clear_and_never_dispatched(companion):
-    with mock.patch('desktop_assistant.sys.platform', 'linux'):
+    with mock.patch('platform_support.IS_LINUX', True):
         companion.toggle_menu()
         assert not companion.menu.buttons['replace'].isEnabled()
         assert companion.menu.buttons['replace'].toolTip()

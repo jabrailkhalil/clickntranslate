@@ -9,6 +9,7 @@ import main
 import platform_support
 import selection_platform
 import translater
+from test_desktop_ux import app
 from test_translation_result_ui import _SelectionHarness, _immediate_thread
 from selection_test_support import editable_editor
 
@@ -227,3 +228,165 @@ def test_replacement_preserves_a_copy_made_before_the_paste_transaction(clipboar
     owner.launch_translate_replace_selection()
     main.simulate_paste.assert_called_once_with()
     assert clipboard.text == "A newer user copy"
+
+
+@pytest.mark.parametrize('scenario', ['visible_result', 'successful_replace', 'provider_error',
+                                      'new_rich_copy_before_replace', 'new_rich_copy_before_result'])
+def test_office_formats_survive_selection_while_their_text_representation_remains_available(
+        app, clipboard, isolated_clipboard, monkeypatch, scenario):
+    from PyQt5 import QtCore
+
+    board = isolated_clipboard
+    generation = [1]
+    board.dataChanged.connect(lambda: generation.__setitem__(0, generation[0] + 1))
+
+    def rich(text):
+        data = QtCore.QMimeData()
+        data.setText(text)
+        data.setHtml('<table><tr><td><b>' + text + '</b></td></tr></table>')
+        data.setData('text/rtf', ('{\\rtf1\\ansi\\b ' + text + '}').encode())
+        data.setData('application/x-synthetic-office-row', b'\x00\x0d\x14' + text.encode())
+        board.setMimeData(data)
+        return {kind: bytes(data.data(kind)) for kind in data.formats()}
+
+    expected = [rich('First office cell')]
+    monkeypatch.setattr(main, '_clipboard_sequence_number', lambda: generation[0])
+    monkeypatch.setattr(clipboard_preservation, 'clipboard_sequence_number', lambda: generation[0])
+    monkeypatch.setattr(platform_support, 'copy_text', lambda text: (board.setText(text) or True))
+    monkeypatch.setattr(main.pyperclip, 'paste', board.text)
+    monkeypatch.setattr(main, 'simulate_copy', lambda: board.setText('Selected source text'))
+    monkeypatch.setattr(main, 'simulate_paste', mock.Mock())
+    owner = _SelectionHarness({'copy_translated_text': False, 'restore_clipboard_after_selection': True})
+
+    def translate(*_args, **_kwargs):
+        if scenario.startswith('new_rich_copy'):
+            expected[0] = rich('Later office cell')
+        if scenario == 'provider_error':
+            raise RuntimeError('synthetic provider failure')
+        return 'Selected translation'
+
+    monkeypatch.setattr(translater, 'translate_text', translate)
+    if 'replace' in scenario:
+        owner.launch_translate_replace_selection()
+        main.simulate_paste.assert_called_once_with()
+    else:
+        owner.launch_translate_selection()
+    actual = board.mimeData()
+    assert {kind: bytes(actual.data(kind)) for kind in actual.formats()} == expected[0]
+
+
+def test_delayed_gui_restoration_respects_the_copy_that_arrived_while_queued(app, isolated_clipboard):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from PyQt5 import QtCore
+    from PyQt5.QtTest import QTest
+    from clipboard_formats import application_clipboard_formats
+
+    data = QtCore.QMimeData()
+    data.setText('Spreadsheet cell')
+    data.setHtml('<b>Spreadsheet cell</b>')
+    isolated_clipboard.setMimeData(data)
+    service = application_clipboard_formats()
+    snapshot = service.capture()
+    queued = Event()
+
+    def scheduled(_operation):
+        queued.set()
+
+    service._requested.connect(scheduled, type=QtCore.Qt.DirectConnection)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            isolated_clipboard.setText('Temporary translation')
+            result = worker.submit(service.restore, snapshot, lambda: isolated_clipboard.text() == 'Temporary translation')
+            assert queued.wait(2)
+            isolated_clipboard.setText('A newer user copy')
+            for _ in range(100):
+                if result.done():
+                    break
+                QTest.qWait(10)
+            assert result.result(1) is False
+    finally:
+        service._requested.disconnect(scheduled)
+    assert isolated_clipboard.text() == 'A newer user copy'
+
+
+@pytest.mark.parametrize('restore', [False, True])
+def test_translation_reads_an_accessible_selection_without_rendering_the_clipboard(
+        app, clipboard, monkeypatch, restore):
+    from clipboard_formats import application_clipboard_formats
+
+    formats = application_clipboard_formats()
+    snapshot = mock.Mock(side_effect=AssertionError('This clipboard must not be materialized'))
+    monkeypatch.setattr(formats, 'capture', snapshot)
+    monkeypatch.setattr(selection_platform, 'read_selected_text', lambda **_kwargs: 'Directly selected text')
+    shortcut = mock.Mock()
+    monkeypatch.setattr(main, 'simulate_copy', shortcut)
+    owner = _SelectionHarness({'restore_clipboard_after_selection': restore, 'copy_translated_text': False})
+    provider = mock.Mock(return_value='Translation')
+    monkeypatch.setattr(translater, 'translate_text', provider)
+    owner.launch_translate_selection()
+    provider.assert_called_once_with('Directly selected text', 'es', 'en')
+    assert len(owner.shown_dialogs) == 1
+    shortcut.assert_not_called()
+    snapshot.assert_not_called()
+    assert clipboard.text == 'Clipboard before selection'
+
+
+@pytest.mark.parametrize('unavailable', ['file_promise', 'unreadable', 'over_budget'])
+def test_unavailable_rich_clipboard_stops_before_select_all_or_temporary_writes(
+        app, clipboard, isolated_clipboard, monkeypatch, unavailable):
+    from PyQt5 import QtCore
+    import clipboard_formats
+
+    reads = []
+    kind = ('application/x-qt-windows-mime;value="FileContents";index=0'
+            if unavailable == 'file_promise' else 'text/rtf')
+
+    class OfficeMime(QtCore.QMimeData):
+        def formats(self):
+            return ['text/plain', kind]
+
+        def data(self, requested):
+            reads.append(requested)
+            if requested == kind:
+                return QtCore.QByteArray() if unavailable == 'unreadable' else QtCore.QByteArray(b'large format')
+            return super().data(requested)
+
+    data = OfficeMime()
+    data.setText('cell')
+    isolated_clipboard.setMimeData(data)
+    if unavailable == 'over_budget':
+        monkeypatch.setattr(clipboard_formats, 'MAX_SNAPSHOT_BYTES', 8)
+    select_all, copy, provider = mock.Mock(), mock.Mock(), mock.Mock()
+    monkeypatch.setattr(main, 'select_all_text_in_foreground', select_all)
+    monkeypatch.setattr(main, 'simulate_copy', copy)
+    monkeypatch.setattr(translater, 'translate_text', provider)
+    owner = _SelectionHarness({'replace_selection_select_all': True, 'restore_clipboard_after_selection': True})
+    owner.launch_translate_replace_selection()
+    assert isolated_clipboard.mimeData() is data and clipboard.text == 'Clipboard before selection'
+    assert (kind in reads) is (unavailable != 'file_promise')
+    select_all.assert_not_called()
+    copy.assert_not_called()
+    provider.assert_not_called()
+
+
+def test_qt_five_restores_office_data_under_its_original_windows_registration(app, isolated_clipboard, monkeypatch):
+    from PyQt5 import QtCore
+    from clipboard_formats import application_clipboard_formats
+
+    service = application_clipboard_formats()
+    monkeypatch.setattr(service, '_windows', True)
+    original = QtCore.QMimeData()
+    original.setText('Cell')
+    first = 'application/x-qt-windows-mime;value="Rich Text Format"'
+    second = 'application/x-qt-windows-mime;value="Custom Spreadsheet Row"'
+    original.setData(first, b'{RTF}')
+    original.setData(second, bytes((0, 13, 20)))
+    isolated_clipboard.setMimeData(original)
+    snapshot = service.capture()
+    isolated_clipboard.setText('Temporary')
+    assert service.restore(snapshot, lambda: True)
+    restored = isolated_clipboard.mimeData()
+    assert restored.formats() == ['text/plain', 'Rich Text Format', 'Custom Spreadsheet Row']
+    assert bytes(restored.data('Rich Text Format')) == b'{RTF}'
+    assert bytes(restored.data('Custom Spreadsheet Row')) == bytes((0, 13, 20))

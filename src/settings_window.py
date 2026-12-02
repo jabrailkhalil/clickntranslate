@@ -1,6 +1,7 @@
 from icon_rendering import load_icon
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
 from number_controls import ChoiceStepper, StepperFrame
+from atomic_storage import ensure_json_file
 from numeric_stepper import NumericStepper
 from control_hints import control_hint
 from settings_sections import (
@@ -66,6 +67,7 @@ from languages import (
     easyocr_language_codes,
     language_display_name,
     language_icon_path,
+    locale_icon_path,
     tesseract_language_code,
     windows_ocr_tag,
 )
@@ -426,11 +428,21 @@ class DropDownCombo(QComboBox):
     """
 
     POPUP_GAP = 3
+    ALIGN_POPUP_TO_TRAILING_EDGE = False
     GROUP_HEADER_ROLE = Qt.UserRole + 100
     aboutToShowPopup = QtCore.pyqtSignal()
 
     def set_group_header(self, index):
         _configure_engine_group_header(self, index)
+
+    def initStyleOption(self, option):
+        super().initStyleOption(option)
+        # The native combo adds its placeholder in paintEvent, which this
+        # control replaces to draw its own arrow and elide the label.
+        if self.currentIndex() < 0 and not self.isEditable() and self.placeholderText():
+            option.currentText = self.placeholderText()
+            option.palette.setBrush(QtGui.QPalette.ButtonText,
+                                    option.palette.brush(QtGui.QPalette.PlaceholderText))
 
     def _closed_display_text(self):
         option = QtWidgets.QStyleOptionComboBox()
@@ -533,6 +545,7 @@ class DropDownCombo(QComboBox):
         self.setStyle(self._drop_down_style)
         self._laying_out_popup = False
         self._popup_model = None
+        self._popup_model_changed = False
         self._language_popup_origin = None
         self._language_popup_anchor = None
         self._language_popup_bounds = None
@@ -642,10 +655,10 @@ class DropDownCombo(QComboBox):
         if model is not self._popup_model:
             if self._popup_model is not None and not sip.isdeleted(self._popup_model):
                 for name in ('rowsInserted', 'rowsRemoved', 'modelReset', 'dataChanged', 'layoutChanged'):
-                    getattr(self._popup_model, name).disconnect(self._queue_popup_layout)
+                    getattr(self._popup_model, name).disconnect(self._on_popup_model_change)
             self._popup_model = model
             for name in ('rowsInserted', 'rowsRemoved', 'modelReset', 'dataChanged', 'layoutChanged'):
-                getattr(model, name).connect(self._queue_popup_layout)
+                getattr(model, name).connect(self._on_popup_model_change)
         return popup
 
     def showPopup(self):
@@ -718,6 +731,7 @@ class DropDownCombo(QComboBox):
         super().hidePopup()
 
     def _clear_popup_session(self):
+        self._popup_model_changed = False
         self._language_popup_size = None
         self._language_popup_origin = None
         self._language_popup_anchor = None
@@ -764,7 +778,7 @@ class DropDownCombo(QComboBox):
         # Native child popups can use the desktop space beneath lower fields.
         popup = self.view().window()
         before = getattr(self, '_popup_native_factor', 1.)
-        if sys.platform == 'win32' and getattr(self.window(), '_ui_native_owner', None) is not None:
+        if sys.platform in ('win32', 'darwin') and getattr(self.window(), '_ui_native_owner', None) is not None:
             popup.setWindowFlag(Qt.BypassGraphicsProxyWidget, True)
             self._popup_native_factor = widget_global_rect(self).width() / max(1, self.width())
         else:
@@ -821,6 +835,11 @@ class DropDownCombo(QComboBox):
         if not self._laying_out_popup and self.view().window().isVisible():
             self._popup_layout_timer.start(0)
 
+    def _on_popup_model_change(self, *args):
+        if self.view().window().isVisible():
+            self._popup_model_changed = True
+            self._queue_popup_layout()
+
     def _popup_content_size(self):
         view = self.view()
         heights, widest = [], 0
@@ -856,7 +875,12 @@ class DropDownCombo(QComboBox):
         chrome = margins.top()+margins.bottom()+sum(
             max(widget.minimumHeight(), min(widget.maximumHeight(), widget.sizeHint().height()))
             for widget in extras)+len(extras)*layout.spacing()
-        scrollbar = view.verticalScrollBar().sizeHint().width() if len(heights)>visible else 0
+        # At the physical screen edge the search bar and one complete item
+        # still have to fit. The remaining items are reached by scrolling.
+        self._popup_minimum_height = chrome + max(heights, default=0)
+        # Even a short list needs a scrollbar when the display edge limits
+        # its height. Leave enough width for the longest row in either state.
+        scrollbar = view.verticalScrollBar().sizeHint().width() if len(heights) > 1 else 0
         from combo_popup import popup_scale
         search = getattr(self, '_language_search', None)
         search_width = round(240*popup_scale(self)) if search is not None and not search.isHidden() else 0
@@ -873,18 +897,24 @@ class DropDownCombo(QComboBox):
         self._laying_out_popup = True
         try:
             self._sync_popup_host_metrics()
+            if self._popup_model_changed:
+                self._popup_model_changed = False
+                from language_search import prepare_language_search
+                prepare_language_search(self, model_changed=True)
             popup = self.view().window()
             desired = self._popup_content_size()
             from language_search import stable_search_popup_size
             desired = stable_search_popup_size(self, desired)
             popup.setMinimumSize(0, 0)
             anchor = widget_global_rect(self)
-            embedded = position_embedded_combo_popup(self, popup, self.POPUP_GAP, desired)
+            align_right = self.ALIGN_POPUP_TO_TRAILING_EDGE and self.layoutDirection() == Qt.LeftToRight
+            embedded = position_embedded_combo_popup(self, popup, self.POPUP_GAP, desired,
+                                                     minimum_height=self._popup_minimum_height, align_right=align_right)
             if not embedded:
                 available = self._available_screen_rect()
-                popup.setGeometry(combo_popup_geometry(anchor, desired,
-                                                       available, self.POPUP_GAP,
-                                                       prefer_below=True))
+                popup.setGeometry(combo_popup_geometry(
+                    anchor, desired, available, self.POPUP_GAP,
+                    prefer_below=True, minimum_height=self._popup_minimum_height, align_right=align_right))
             search = getattr(self, '_language_search', None)
             if search is not None and not search.isHidden():
                 proxy = popup.graphicsProxyWidget() if embedded else None
@@ -961,6 +991,8 @@ def modern_combo_style(dark, font_size=15):
         }}
         QComboBox:focus, QComboBox:on {{
             background-color: {bg_lit};
+        }}
+        QComboBox:on {{
             border-color: {accent};
         }}
         QComboBox::drop-down {{
@@ -1456,10 +1488,10 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
         self.set_dark(dark)
 
     def sizeHint(self):
-        font = QtGui.QFont(self.font())
-        font.setPixelSize(13)
-        font.setWeight(QtGui.QFont.Medium)
-        metrics = QtGui.QFontMetrics(font)
+        # The active Qt style can resolve a different font for Arabic. Use the
+        # polished button font that label_layout() also gives to the painter.
+        self.ensurePolished()
+        metrics = self.fontMetrics()
         ink_width = max(metrics.horizontalAdvance(self.text()), metrics.boundingRect(self.text()).width())
         return QtCore.QSize(ink_width + 18, 26)
 
@@ -2329,8 +2361,12 @@ def _desktop_release_offer(release, current_version, pick_asset=_desktop_update_
         url = _update_asset_download_url(asset)
         checksum = pick_checksum(uploaded, asset['name'])
         if url and checksum:
-            return {'status': 'ready', 'latest_version': latest, 'asset_name': asset['name'],
-                    'asset_url': url, 'checksum_url': checksum}
+            offer = {'status': 'ready', 'latest_version': latest, 'asset_name': asset['name'],
+                     'asset_url': url, 'checksum_url': checksum}
+            digest = asset.get('digest')
+            if isinstance(digest, str) and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest):
+                offer['sha256'] = digest[7:].lower()
+            return offer
         candidates.remove(asset)
         asset = pick_asset(candidates)
     return {'status': 'no_asset', 'latest_version': latest}
@@ -2389,7 +2425,7 @@ def _check_desktop_update(current_version, *, timeout=15, cancelled=None,
 SETTINGS_TEXT = {
     "en": {
         "autostart": "Start with OS",
-        "update_check_on_launch": "Check for updates when the app starts",
+        "update_check_on_launch": "Automatically check for updates",
         "dim_screen_during_ocr": "Dim the screen while selecting an OCR area",
         "ocr_dim_strength_tooltip": "Choose how dark the area outside the OCR selection becomes.",
         "restore_clipboard_after_selection": "Restore clipboard after selected-text actions",
@@ -2435,6 +2471,7 @@ SETTINGS_TEXT = {
         "save": "Save",
         "back": "Back",
         "remove_hotkey": "Press ESC to remove hotkey",
+        "hotkey_record_prompt": "Press a shortcut",
         "invalid_hotkey_format": "Use a single key combination. Double-tap shortcuts are available on Windows.",
         "history_view": "View translation history",
         "start_minimized": "Start in shadow mode",
@@ -2527,7 +2564,7 @@ SETTINGS_TEXT = {
     },
     "ru": {
         "autostart": "Запускать вместе с ОС",
-        "update_check_on_launch": "Проверять обновления при запуске",
+        "update_check_on_launch": "Автоматически проверять обновления",
         "dim_screen_during_ocr": "Затемнять экран при выборе области OCR",
         "ocr_dim_strength_tooltip": "Настройте силу затемнения за пределами выбранной области OCR.",
         "restore_clipboard_after_selection": "Восстанавливать буфер после работы с выделением",
@@ -2574,6 +2611,7 @@ SETTINGS_TEXT = {
         "save": "Сохранить",
         "back": "Назад",
         "remove_hotkey": "Нажмите ESC для удаления горячей клавиши",
+        "hotkey_record_prompt": "Нажмите сочетание клавиш",
         "invalid_hotkey_format": "Используйте одно сочетание клавиш. Двойное нажатие одной клавиши доступно в Windows.",
         "history_view": "Посмотреть историю переводов",
         "start_minimized": "Запускать в режиме тени",
@@ -2666,7 +2704,7 @@ SETTINGS_TEXT = {
     },
     "es": {
         "autostart": "Iniciar con el sistema",
-        "update_check_on_launch": "Buscar actualizaciones al iniciar",
+        "update_check_on_launch": "Buscar actualizaciones automáticamente",
         "dim_screen_during_ocr": "Oscurecer la pantalla al seleccionar un área OCR",
         "ocr_dim_strength_tooltip": "Elige cuánto se oscurece el área fuera de la selección OCR.",
         "restore_clipboard_after_selection": "Restaurar el portapapeles tras usar texto seleccionado",
@@ -2711,6 +2749,7 @@ SETTINGS_TEXT = {
         "save": "Guardar",
         "back": "Volver",
         "remove_hotkey": "Pulsa ESC para quitar el atajo",
+        "hotkey_record_prompt": "Pulsa una combinación de teclas",
         "invalid_hotkey_format": "Usa una sola combinación de teclas. Los atajos de doble pulsación están disponibles en Windows.",
         "history_view": "Ver historial de traducciones",
         "start_minimized": "Iniciar en modo sombra",
@@ -2803,7 +2842,7 @@ SETTINGS_TEXT = {
     },
     "de": {
         "autostart": "Mit dem System starten",
-        "update_check_on_launch": "Beim Start nach Updates suchen",
+        "update_check_on_launch": "Automatisch nach Updates suchen",
         "dim_screen_during_ocr": "Bildschirm bei der OCR-Auswahl abdunkeln",
         "ocr_dim_strength_tooltip": "Legt fest, wie stark der Bereich außerhalb der OCR-Auswahl abgedunkelt wird.",
         "restore_clipboard_after_selection": "Zwischenablage nach Textauswahl wiederherstellen",
@@ -2848,6 +2887,7 @@ SETTINGS_TEXT = {
         "save": "Speichern",
         "back": "Zurück",
         "remove_hotkey": "ESC drücken, um das Tastenkürzel zu entfernen",
+        "hotkey_record_prompt": "Tastenkürzel drücken",
         "invalid_hotkey_format": "Verwenden Sie eine einzelne Tastenkombination. Doppeltipp-Tastenkürzel sind unter Windows verfügbar.",
         "history_view": "Übersetzungsverlauf anzeigen",
         "start_minimized": "Im Schattenmodus starten",
@@ -2940,7 +2980,7 @@ SETTINGS_TEXT = {
     },
     "fr": {
         "autostart": "Démarrer avec le système",
-        "update_check_on_launch": "Rechercher les mises à jour au démarrage",
+        "update_check_on_launch": "Rechercher automatiquement les mises à jour",
         "dim_screen_during_ocr": "Assombrir l’écran pendant la sélection OCR",
         "ocr_dim_strength_tooltip": "Choisissez l’intensité de l’assombrissement hors de la sélection OCR.",
         "restore_clipboard_after_selection": "Restaurer le presse-papiers après une sélection",
@@ -2985,6 +3025,7 @@ SETTINGS_TEXT = {
         "save": "Enregistrer",
         "back": "Retour",
         "remove_hotkey": "Appuyez sur ESC pour supprimer le raccourci",
+        "hotkey_record_prompt": "Appuyez sur un raccourci",
         "invalid_hotkey_format": "Utilisez une seule combinaison de touches. Les raccourcis par double appui sont disponibles sous Windows.",
         "history_view": "Voir l'historique des traductions",
         "start_minimized": "Démarrer en mode ombre",
@@ -3077,7 +3118,7 @@ SETTINGS_TEXT = {
     },
     "zh": {
         "autostart": "随系统启动",
-        "update_check_on_launch": "启动时检查更新",
+        "update_check_on_launch": "自动检查更新",
         "dim_screen_during_ocr": "选择 OCR 区域时调暗屏幕",
         "ocr_dim_strength_tooltip": "设置 OCR 选择区域外的变暗程度。",
         "restore_clipboard_after_selection": "处理所选文本后恢复剪贴板",
@@ -3122,6 +3163,7 @@ SETTINGS_TEXT = {
         "save": "保存",
         "back": "返回",
         "remove_hotkey": "按 ESC 删除快捷键",
+        "hotkey_record_prompt": "按下快捷键",
         "invalid_hotkey_format": "请使用单个组合键。Windows 支持连续按两次同一按键的快捷方式。",
         "history_view": "查看翻译历史",
         "start_minimized": "以阴影模式启动",
@@ -3213,7 +3255,7 @@ SETTINGS_TEXT = {
         "settings_reset_done": "设置已重置"
     },
     'pt': {'autostart': 'Iniciar com o sistema',
-     'update_check_on_launch': 'Buscar atualizações ao iniciar',
+     'update_check_on_launch': 'Verificar atualizações automaticamente',
      'dim_screen_during_ocr': 'Escureça a tela ao selecionar uma área de OCR',
      'ocr_dim_strength_tooltip': 'Escolha o quão escura ficará a área fora da seleção de OCR.',
      'restore_clipboard_after_selection': 'Restaurar a área de transferência após ações de texto '
@@ -3272,6 +3314,7 @@ SETTINGS_TEXT = {
      'save': 'Salvar',
      'back': 'Voltar',
      'remove_hotkey': 'Pressione ESC para remover o atalho',
+     'hotkey_record_prompt': 'Pressione um atalho',
      'invalid_hotkey_format': 'Use uma única combinação de teclas. Atalhos de toque duplo estão '
                               'disponíveis em Windows.',
      'history_view': 'Ver histórico de tradução',
@@ -3374,7 +3417,7 @@ SETTINGS_TEXT = {
      'clear_histories_question': 'Limpar histórico de tradução e histórico de cópias?',
      'settings_reset_done': 'As configurações foram redefinidas'},
     'it': {'autostart': 'Avvia con il sistema',
-     'update_check_on_launch': "Controlla aggiornamenti all'avvio",
+     'update_check_on_launch': "Controlla automaticamente gli aggiornamenti",
      'dim_screen_during_ocr': "Oscura lo schermo mentre selezioni un'area OCR",
      'ocr_dim_strength_tooltip': "Scegli quanto scura diventa l'area al di fuori della selezione OCR.",
      'restore_clipboard_after_selection': 'Ripristina gli appunti dopo le azioni del testo selezionato',
@@ -3432,6 +3475,7 @@ SETTINGS_TEXT = {
      'save': 'Salva',
      'back': 'Indietro',
      'remove_hotkey': 'Premere ESC per rimuovere la scorciatoia',
+     'hotkey_record_prompt': 'Premi una combinazione di tasti',
      'invalid_hotkey_format': "Utilizza un'unica combinazione di tasti. Le scorciatoie con doppio "
                               'tocco sono disponibili su Windows.',
      'history_view': 'Visualizza la cronologia delle traduzioni',
@@ -3538,7 +3582,7 @@ SETTINGS_TEXT = {
      'settings_reset_done': 'Le impostazioni sono state ripristinate'},
 
     'ar': {'autostart': 'التشغيل مع النظام',
-     'update_check_on_launch': 'التحقق من التحديثات عند بدء التطبيق',
+     'update_check_on_launch': 'التحقق تلقائيًا من التحديثات',
      'dim_screen_during_ocr': 'تعتيم الشاشة أثناء تحديد منطقة OCR',
      'ocr_dim_strength_tooltip': 'اختر شدة تعتيم المنطقة خارج تحديد OCR.',
      'restore_clipboard_after_selection': 'استعادة الحافظة بعد إجراءات النص المحدد',
@@ -3590,6 +3634,7 @@ SETTINGS_TEXT = {
      'save': 'حفظ',
      'back': 'رجوع',
      'remove_hotkey': 'اضغط ESC لإزالة الاختصار',
+     'hotkey_record_prompt': 'اضغط اختصار لوحة المفاتيح',
      'invalid_hotkey_format': 'استخدم مجموعة مفاتيح واحدة. تتوفر اختصارات الضغط المزدوج في Windows.',
      'history_view': 'عرض سجل الترجمات',
      'start_minimized': 'البدء بالوضع المصغر',
@@ -3688,7 +3733,7 @@ SETTINGS_TEXT = {
      'settings_reset_done': 'تمت إعادة ضبط الإعدادات'},
 
     'tr': {'autostart': 'İşletim sistemiyle başlat',
-     'update_check_on_launch': 'Başlangıçta güncellemeleri denetle',
+     'update_check_on_launch': 'Güncellemeleri otomatik denetle',
      'dim_screen_during_ocr': 'OCR alanı seçerken ekranı karart',
      'ocr_dim_strength_tooltip': 'OCR seçiminin dışının ne kadar kararacağını seçin.',
      'restore_clipboard_after_selection': 'Seçili metin işlemlerinden sonra panoyu geri yükle',
@@ -3740,6 +3785,7 @@ SETTINGS_TEXT = {
      'save': 'Kaydet',
      'back': 'Geri',
      'remove_hotkey': "Kısayolu silmek için ESC'ye basın",
+     'hotkey_record_prompt': 'Kısayol tuşlarına basın',
      'invalid_hotkey_format': "Tek bir tuş birleşimi kullanın. Çift basış kısayolları Windows'ta "
                               'kullanılabilir.',
      'history_view': 'Çeviri geçmişini görüntüle',
@@ -3840,7 +3886,7 @@ SETTINGS_TEXT = {
      'clear_histories_question': 'Çeviri ve kopyalama geçmişi temizlensin mi?',
      'settings_reset_done': 'Ayarlar sıfırlandı'},
     'hi': {'autostart': 'सिस्टम के साथ शुरू करें',
-     'update_check_on_launch': 'शुरू होते समय अपडेट जाँचें',
+     'update_check_on_launch': 'अपडेट अपने आप जाँचें',
      'dim_screen_during_ocr': 'OCR क्षेत्र चुनते समय स्क्रीन मंद करें',
      'ocr_dim_strength_tooltip': 'OCR चयन के बाहर का अँधेरा स्तर चुनें।',
      'restore_clipboard_after_selection': 'चुने टेक्स्ट की क्रिया के बाद क्लिपबोर्ड बहाल करें',
@@ -3892,6 +3938,7 @@ SETTINGS_TEXT = {
      'save': 'सहेजें',
      'back': 'वापस',
      'remove_hotkey': 'शॉर्टकट हटाने के लिए ESC दबाएँ',
+     'hotkey_record_prompt': 'शॉर्टकट कुंजियाँ दबाएँ',
      'invalid_hotkey_format': 'एक कुंजी जोड़ी इस्तेमाल करें। दो बार दबाने वाले शॉर्टकट Windows पर हैं।',
      'history_view': 'अनुवाद इतिहास देखें',
      'start_minimized': 'छाया मोड में शुरू करें',
@@ -3988,7 +4035,7 @@ SETTINGS_TEXT = {
      'clear_histories_question': 'अनुवाद और कॉपी इतिहास साफ़ करें?',
      'settings_reset_done': 'सेटिंग्स रीसेट हुईं'},
     'id': {'autostart': 'Mulai bersama OS',
-     'update_check_on_launch': 'Periksa pembaruan saat mulai',
+     'update_check_on_launch': 'Periksa pembaruan secara otomatis',
      'dim_screen_during_ocr': 'Redupkan layar saat memilih area OCR',
      'ocr_dim_strength_tooltip': 'Pilih tingkat keredupan di luar area OCR.',
      'restore_clipboard_after_selection': 'Pulihkan papan klip setelah tindakan teks pilihan',
@@ -4042,6 +4089,7 @@ SETTINGS_TEXT = {
      'save': 'Simpan',
      'back': 'Kembali',
      'remove_hotkey': 'Tekan ESC untuk menghapus pintasan',
+     'hotkey_record_prompt': 'Tekan kombinasi tombol',
      'invalid_hotkey_format': 'Gunakan satu kombinasi tombol. Pintasan ketuk dua kali tersedia di '
                               'Windows.',
      'history_view': 'Lihat riwayat terjemahan',
@@ -5253,6 +5301,20 @@ ENGINE_TEXT = {
 }
 
 
+UPDATE_TEXT['en'].update(open_github='Open GitHub', choose_package='Choose downloaded file…', copy_package='Copying the selected package…')
+UPDATE_TEXT['ru'].update(open_github='Открыть GitHub', choose_package='Выбрать скачанный файл…', copy_package='Копируем выбранный пакет…')
+UPDATE_TEXT['de'].update(open_github='GitHub öffnen', choose_package='Datei auswählen…', copy_package='Paket wird kopiert…')
+UPDATE_TEXT['es'].update(open_github='Abrir GitHub', choose_package='Elegir archivo descargado…', copy_package='Copiando el paquete…')
+UPDATE_TEXT['fr'].update(open_github='Ouvrir GitHub', choose_package='Choisir le fichier téléchargé…', copy_package='Copie du paquet…')
+UPDATE_TEXT['it'].update(open_github='Apri GitHub', choose_package='Scegli il file scaricato…', copy_package='Copia del pacchetto…')
+UPDATE_TEXT['pt'].update(open_github='Abrir GitHub', choose_package='Escolher arquivo baixado…', copy_package='Copiando o pacote…')
+UPDATE_TEXT['zh'].update(open_github='打开 GitHub', choose_package='选择已下载的文件…', copy_package='正在复制所选安装包…')
+UPDATE_TEXT['ar'].update(open_github='فتح GitHub', choose_package='اختيار ملف تم تنزيله…', copy_package='جارٍ نسخ الحزمة…')
+UPDATE_TEXT['tr'].update(open_github='GitHub’ı aç', choose_package='İndirilen dosyayı seç…', copy_package='Paket kopyalanıyor…')
+UPDATE_TEXT['hi'].update(open_github='GitHub खोलें', choose_package='डाउनलोड की गई फ़ाइल चुनें…', copy_package='पैकेज कॉपी हो रहा है…')
+UPDATE_TEXT['id'].update(open_github='Buka GitHub', choose_package='Pilih berkas unduhan…', copy_package='Menyalin paket…')
+
+
 def update_text(lang, key, **values):
     texts = UPDATE_TEXT.get(lang, UPDATE_TEXT["en"])
     template = texts.get(key, UPDATE_TEXT["en"].get(key, key))
@@ -5277,10 +5339,23 @@ class ClearableKeySequenceEdit(QKeySequenceEdit):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setLayoutDirection(Qt.LeftToRight)
+        # Qt records keys on this widget. Its child line edit only displays
+        # the result; accepting pasted or composed text there fakes a shortcut.
+        self._editor = self.findChild(QLineEdit)
+        self._editor.setReadOnly(True)
+        self._record_prompt = self._editor.placeholderText()
         self._double_text = ''
         self._tap_down = set()
         self._tap_candidate = None
         self._tap_previous = None
+        self.editingFinished.connect(self._refresh_display)
+
+    def set_recording_labels(self, action, hint, prompt):
+        for widget in (self, self._editor):
+            widget.setAccessibleName(action)
+            widget.setAccessibleDescription(hint)
+        self._record_prompt = prompt
+        self._refresh_display()
 
     def hotkeyText(self):
         return self._double_text or self._normalize_hotkey(
@@ -5290,25 +5365,27 @@ class ClearableKeySequenceEdit(QKeySequenceEdit):
         from double_tap_hotkeys import canonical_double_tap
         self._double_text = canonical_double_tap(text) or ''
         super().setKeySequence(QKeySequence() if self._double_text else QKeySequence(text))
-        self._show_double_tap()
+        self._refresh_display()
 
-    def _show_double_tap(self):
+    def _refresh_display(self):
+        # QKeySequenceEdit restores Qt's default English prompt after clearing
+        # or finishing a sequence, including its deferred recording timeout.
+        self._editor.setPlaceholderText(self._record_prompt)
         if self._double_text:
-            editor = self.findChild(QLineEdit)
-            if editor is not None:
-                editor.setText(self._double_text.replace(', ', ' → '))
+            self._editor.setText(self._double_text.replace(', ', ' → '))
 
     def clear(self):
         self._double_text = ''
         self._tap_candidate = self._tap_previous = None
         self._tap_down.clear()
         super().clear()
+        self._refresh_display()
 
     def focusOutEvent(self, event):
         self._tap_candidate = self._tap_previous = None
         self._tap_down.clear()
         super().focusOutEvent(event)
-        self._show_double_tap()
+        self._refresh_display()
 
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
@@ -5383,18 +5460,9 @@ class ClearableKeySequenceEdit(QKeySequenceEdit):
 # Класс HistoryDialog удалён, т.к. история теперь отображается внутри настроек
 
 def get_data_file(filename):
-    import os
-    def get_portable_dir():
-        return _portable_base_dir()
-    data_dir = os.path.join(get_portable_dir(), "data")
-    if not os.path.exists(data_dir):
-        os.makedirs(data_dir)
+    data_dir = os.path.join(_portable_base_dir(), "data")
+    os.makedirs(data_dir, exist_ok=True)
     return os.path.join(data_dir, filename)
-
-def ensure_json_file(filepath, default_content):
-    if not os.path.exists(filepath):
-        with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(default_content, f, ensure_ascii=False, indent=4)
 
 
 from easyocr_models import (LANGUAGE_GROUPS as EASYOCR_MODEL_GROUP_BY_LANGUAGE,
@@ -6539,8 +6607,9 @@ def _package_mutation_busy(owner):
 class OcrLanguageManagerDialog(QDialog):
     _runtime_probe_ready = QtCore.pyqtSignal(object)
     _package_sizes_ready = QtCore.pyqtSignal(object)
-    _update_plan_ready = QtCore.pyqtSignal(str, object)
+    _update_plan_ready = QtCore.pyqtSignal(str, object, int)
     _engine_states_ready = QtCore.pyqtSignal(object)
+    _argos_result_ready = QtCore.pyqtSignal(str, object)
 
     def __init__(self, owner):
         super().__init__(native_window_parent(owner))
@@ -6568,14 +6637,20 @@ class OcrLanguageManagerDialog(QDialog):
         self._argos_catalog_error = ""
         self._argos_catalog_loading = True
         self._argos_catalog_request_active = False
+        self._argos_refresh_pending = None
         self._windows_tags_cache = None
         self._windows_capabilities_cache = None
         self._windows_ready_codes_cache = None
         self._easyocr_status_cache = None
         self._rapidocr_status_cache = None
         self._runtime_probe_active = False
+        self._runtime_probe_pending = False
+        self._runtime_probe_start_error = ''
         self._package_sizes = None
         self._package_sizes_error = ''
+        self._catalog_read_lock = threading.Lock()
+        self._verified_catalog = None
+        self._update_check_generation = 0
         self._engine_states = {}
         self._download_access_page = None
         self._title_drag_offset = None
@@ -6722,6 +6797,8 @@ class OcrLanguageManagerDialog(QDialog):
             form.setSpacing(10)
             label = QLabel(package_text(self.lang, 'engine') + ':', row)
             picker = DropDownCombo(row)
+            label.setBuddy(picker)
+            picker.setAccessibleName(package_text(self.lang, 'engine'))
             picker.setFixedHeight(30)
             for index in range(inner.count()):
                 picker.addItem(inner.tabText(index), index)
@@ -6830,6 +6907,7 @@ class OcrLanguageManagerDialog(QDialog):
         self.ocr_tabs.tabBar().setElideMode(Qt.ElideRight)
         self.translation_tabs.tabBar().setUsesScrollButtons(False)
         self._runtime_probe_ready.connect(self._on_runtime_probe_ready)
+        self._argos_result_ready.connect(self._on_argos_catalog_ready)
         self._package_sizes_ready.connect(self._on_package_sizes_ready)
         self._update_plan_ready.connect(self._on_update_plan_ready)
         self._engine_states_ready.connect(self._on_engine_states_ready)
@@ -6949,12 +7027,15 @@ class OcrLanguageManagerDialog(QDialog):
         if self.api_page is not None:
             self.api_page.apply_theme()
 
-    def show_api(self, provider=None):
-        self.body_stack.setCurrentWidget(self.tabs)
+    def _ensure_api_page(self, edit_state=None):
         if self.api_page is None:
             from provider_settings import ProviderSettingsPage
-            self.api_page = ProviderSettingsPage(self.owner, self.api_section_page)
+            self.api_page = ProviderSettingsPage(self.owner, self.api_section_page, edit_state=edit_state)
             self.api_section_layout.addWidget(self.api_page)
+
+    def show_api(self, provider=None):
+        self.body_stack.setCurrentWidget(self.tabs)
+        self._ensure_api_page()
         self.tabs.setCurrentWidget(self.api_section_page)
         from engine_center import text as center_text
         self.intro_label.setText(center_text(self.lang, 'api_intro'))
@@ -7528,6 +7609,7 @@ class OcrLanguageManagerDialog(QDialog):
         table._package_missing_frame = missing_frame
         table._package_missing_title = missing_title
         table._package_missing_body = missing_body
+        table._package_default_missing_body = missing_body.text()
         table._package_missing_install_button = missing_install_button
         table._package_missing_engine = str(missing_engine or "")
         table._package_target_tabs = target_tabs
@@ -7553,9 +7635,14 @@ class OcrLanguageManagerDialog(QDialog):
                       and bool(table.item(row, 0).flags() & Qt.ItemIsEnabled)
                       for row in range(table.rowCount()))
         removable = bool(self._highlighted_installed_codes(table))
+        busy = self._packages_busy() or getattr(self, '_package_actions_busy', False)
+        available = not getattr(table, '_package_download_unavailable', False)
+        missing_install = getattr(table, '_package_missing_install_button', None)
+        if missing_install is not None:
+            missing_install.setEnabled(available and not busy)
         for button in getattr(table, '_package_action_buttons', ()):
             install = button.property('packageAction') == 'install'
-            button.setEnabled(not self._packages_busy() and (pending if install else removable))
+            button.setEnabled(not busy and (pending and available if install else removable))
             button.setToolTip(tooltip_text(center_text(self.lang, 'install_hint' if install else 'remove_hint')))
 
     def _set_engine_missing_state(self, table, missing, engine_name=""):
@@ -7617,6 +7704,7 @@ class OcrLanguageManagerDialog(QDialog):
         for row in range(table.rowCount()):
             item = table.item(row, 0)
             if item is not None and item.data(Qt.UserRole) == direct:
+                self._requested_argos_pair = None
                 table.selectRow(row)
                 table.scrollToItem(item, QAbstractItemView.PositionAtCenter)
                 return
@@ -7627,6 +7715,7 @@ class OcrLanguageManagerDialog(QDialog):
             self._refresh_engine_table(getattr(self, name, None))
 
     def refresh_catalog(self):
+        self._invalidate_update_checks()
         self._windows_tags_cache = None
         self._windows_capabilities_cache = None
         self._windows_ready_codes_cache = None
@@ -7639,17 +7728,34 @@ class OcrLanguageManagerDialog(QDialog):
     def _start_runtime_probe(self):
         """Refresh slow OCR capabilities without delaying the dialog itself."""
         if self._runtime_probe_active:
+            self._runtime_probe_pending = True
             return
+        self._initial_probe_timer.stop()
+        if self._runtime_probe_start_error and self.task_status_label.text() == self._runtime_probe_start_error:
+            self.task_status_label.clear()
+            self.task_status_label.hide()
+        self._runtime_probe_start_error = ''
         self._runtime_probe_active = True
-        threading.Thread(target=self._runtime_probe_worker, daemon=True).start()
+        try:
+            threading.Thread(target=self._runtime_probe_worker, daemon=True).start()
+        except Exception as error:
+            self._runtime_probe_active = False
+            self._runtime_probe_start_error = language_manager_text(self.lang, 'load_error') + str(error)
+            self._show_task_status(self._runtime_probe_start_error, kind='failed')
+            self.refresh_all()
 
     def _runtime_probe_worker(self):
         # A local receipt lookup must also work when metadata is unreachable.
         from engine_center import installed_states
         try:
-            self._engine_states_ready.emit(installed_states())
-        except RuntimeError:
-            return
+            states = installed_states()
+        except Exception:
+            logging.debug('Could not inspect component receipts', exc_info=True)
+        else:
+            try:
+                self._engine_states_ready.emit(states)
+            except RuntimeError:
+                return
         windows_payload = {
             "windows_tags": [],
             "windows_capabilities": None,
@@ -7683,8 +7789,9 @@ class OcrLanguageManagerDialog(QDialog):
 
         easyocr_status = (False, "EasyOCR check failed")
         try:
-            status = getattr(self.owner, '_easyocr_runtime_status', None) or self.owner._easyocr_importable_status
-            easyocr_status = status()
+            # The package list needs the installed runtime even when no language
+            # models are present. Importing EasyOCR here also loads PyTorch.
+            easyocr_status = (self.owner._easyocr_runtime_installed(), "")
         except Exception as exc:
             easyocr_status = (False, str(exc))
         self._emit_runtime_probe_payload({"easyocr": easyocr_status})
@@ -7711,6 +7818,11 @@ class OcrLanguageManagerDialog(QDialog):
             return
         if payload.get("complete"):
             self._runtime_probe_active = False
+        if self._runtime_probe_pending:
+            if not self._runtime_probe_active:
+                self._runtime_probe_pending = False
+                self._start_runtime_probe()
+            return
         if "windows_tags" in payload:
             self._windows_tags_cache = list(payload.get("windows_tags") or [])
             capabilities = payload.get("windows_capabilities")
@@ -7740,7 +7852,7 @@ class OcrLanguageManagerDialog(QDialog):
         if item is None or item.column() != 0:
             return
         code = item.data(Qt.UserRole)
-        if not code or not (item.flags() & Qt.ItemIsEnabled):
+        if not code or item.data(Qt.UserRole + 1) or not (item.flags() & Qt.ItemIsEnabled):
             return
         pending = table._pending_package_codes
         if item.checkState() == Qt.Checked:
@@ -7769,11 +7881,31 @@ class OcrLanguageManagerDialog(QDialog):
         # explicitly disabled child even when its parent is also paint-frozen.
         sorting = table.isSortingEnabled()
         updates = not table.testAttribute(Qt.WA_ForceUpdatesDisabled)
+        highlighted = set(self._highlighted_codes(table))
+        current = table.item(table.currentRow(), 0)
+        current_code = current.data(Qt.UserRole) if current is not None else None
+        current_column = table.currentColumn()
         blocker = QtCore.QSignalBlocker(table)
         table.setUpdatesEnabled(False)
         table.setSortingEnabled(False)
         try:
             self._populate_language_rows(table, rows)
+            if highlighted or current_column >= 0:
+                # A search or refresh can put a different package at the same
+                # row number. Keep keyboard focus and removal tied to the ID.
+                selection = QtCore.QItemSelection()
+                new_current = QtCore.QModelIndex()
+                model = table.model()
+                for row in range(table.rowCount()):
+                    first = model.index(row, 0)
+                    code = first.data(Qt.UserRole)
+                    if code in highlighted:
+                        selection.select(first, first)
+                    if code and code == current_code:
+                        new_current = model.index(row, current_column)
+                selector = table.selectionModel()
+                selector.select(selection, selector.ClearAndSelect | selector.Rows)
+                selector.setCurrentIndex(new_current, selector.NoUpdate)
         finally:
             table.setSortingEnabled(sorting)
             table.setUpdatesEnabled(updates)
@@ -7821,7 +7953,11 @@ class OcrLanguageManagerDialog(QDialog):
                     else Qt.Unchecked
                 )
             flags = Qt.ItemIsUserCheckable if show_checkbox else Qt.NoItemFlags
-            if show_checkbox and selectable:
+            if show_checkbox and data.get('checked'):
+                # Qt starts a full-row selection at column zero on some platforms.
+                # An installed checkmark can select its row, but cannot be toggled.
+                flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+            elif show_checkbox and selectable:
                 flags |= Qt.ItemIsEnabled | Qt.ItemIsSelectable
             check_item.setFlags(flags)
             check_item.setData(Qt.UserRole + 2, int(flags))
@@ -7867,6 +8003,13 @@ class OcrLanguageManagerDialog(QDialog):
     def _on_package_sizes_ready(self, catalog):
         from package_presentation import PackageSizes
         if isinstance(catalog, dict):
+            previous = self._package_sizes.catalog.get('revision') if self._package_sizes else None
+            revision = catalog.get('revision')
+            if previous is not None and revision is not None:
+                if revision < previous:
+                    return
+                if revision > previous:
+                    self._invalidate_update_checks(completed_only=True)
             self._package_sizes = PackageSizes(catalog, channel=os.environ.get('CLICKNTRANSLATE_COMPONENT_CHANNEL', 'stable'))
             self._package_sizes_error = ''
             if self._download_access_page is not None:
@@ -7893,6 +8036,16 @@ class OcrLanguageManagerDialog(QDialog):
             return
         engine = table._package_engine
         sizes = self._package_sizes
+        unavailable = (sizes is not None and engine not in ('windows', 'apple vision')
+                       and engine not in sizes.bundles and managed_install_supported())
+        table._package_download_unavailable = unavailable
+        managed_table = engine not in ('windows', 'apple vision')
+        catalog_error = self._package_sizes_error if managed_table else ''
+        catalog_notice = (package_text(self.lang, 'cached_sizes' if sizes is not None else 'catalog_failed')
+                          if catalog_error else '')
+        body = package_text(self.lang, 'unavailable') if unavailable else table._package_default_missing_body
+        table._package_missing_body.setText(catalog_notice if catalog_notice and not unavailable else body)
+        table._package_missing_body.setToolTip(tooltip_text(catalog_error or table._package_default_note))
         pending_codes = set()
         selected = set()
         label.setVisible(not getattr(table, '_package_is_missing', False))
@@ -7901,7 +8054,30 @@ class OcrLanguageManagerDialog(QDialog):
         elif sizes is None:
             summary = package_text(self.lang, 'unknown')
         elif engine not in sizes.bundles:
-            summary = package_text(self.lang, 'unavailable')
+            summary = package_text(self.lang, 'unavailable' if unavailable else 'unknown')
+            if unavailable:
+                table._pending_package_codes.clear()
+                blocker = QtCore.QSignalBlocker(table)
+                for row in range(table.rowCount()):
+                    check = table.item(row, 0)
+                    size_item = table.item(row, 4)
+                    if check is None or size_item is None:
+                        continue
+                    size_item.setText('—')
+                    size_item.setToolTip(tooltip_text(summary))
+                    if check.data(Qt.UserRole) and not check.data(Qt.UserRole + 1):
+                        if check.data(Qt.CheckStateRole) is not None:
+                            check.setCheckState(Qt.Unchecked)
+                        check.setFlags(check.flags() & ~Qt.ItemIsEnabled)
+                        table.item(row, 3).setText(summary)
+                del blocker
+                missing_install = table._package_missing_install_button
+                missing_install.setText(language_manager_text(self.lang, 'install_engine'))
+                missing_install.setToolTip(tooltip_text(summary))
+                for button in table._package_action_buttons:
+                    if button.property('packageAction') == 'install':
+                        button.setText(str(button.property('packageBaseText')))
+                        button.setAccessibleName(button.text())
         else:
             runtime, base_models = sizes.split_base(engine)
             blocker = QtCore.QSignalBlocker(table)
@@ -7947,6 +8123,15 @@ class OcrLanguageManagerDialog(QDialog):
                         else package_text(self.lang, 'size_help'))
                 size_item.setToolTip(tooltip_text(hint if supported else package_text(self.lang, 'unsupported')))
             del blocker
+            # The Argos search only populates matching rows. Checked packages
+            # which are now off screen still belong to the requested download.
+            for code in tuple(table._pending_package_codes):
+                codes = self._package_model_codes(engine, code)
+                if all(c in sizes.bundles[engine].get('language_files', {}) for c in codes):
+                    pending_codes.update(codes)
+                else:
+                    table._pending_package_codes.discard(code)
+            selected.update(pending_codes)
             runtime, models = sizes.breakdown(engine, selected)
             summary = (f"{package_text(self.lang, 'engine')}: {format_size(runtime)}"
                        f"   ·   {package_text(self.lang, 'models')}: {format_size(models)}")
@@ -7970,10 +8155,14 @@ class OcrLanguageManagerDialog(QDialog):
                     button.setText(base_text)
                 if action != 'update' and isinstance(button, QWidget):
                     button.setAccessibleName(button.text())
+        if catalog_notice:
+            summary = (summary + '\n' + catalog_notice) if sizes is not None else catalog_notice
         table._package_summary = summary
+        table._package_summary_hint = catalog_error or package_text(self.lang, 'size_help')
         status = getattr(table, '_package_update_status', '')
         label.setText(summary + ('\n' + status if status else ''))
-        label.setToolTip(tooltip_text(package_text(self.lang, 'size_help')))
+        label.setToolTip(tooltip_text(table._package_summary_hint))
+        label.setAccessibleDescription(table._package_summary_hint)
         table._schedule_fit()
 
     def _set_update_button_caption(self, button):
@@ -7997,6 +8186,33 @@ class OcrLanguageManagerDialog(QDialog):
                      else center_text(self.lang, 'check_help'))
         button.setToolTip(tooltip_text(help_text))
 
+    def _clear_update_offer(self, table, button):
+        from package_presentation import text as package_text
+        if getattr(table, '_package_update_status', ''):
+            table._package_update_status = ''
+            label = table._package_size_label
+            label.setText(getattr(table, '_package_summary', ''))
+            label.setToolTip(tooltip_text(getattr(table, '_package_summary_hint', package_text(self.lang, 'size_help'))))
+        button.setProperty('packageUpdatePlan', None)
+        button.setProperty('packageUpdateChecking', False)
+        button.setEnabled(not self._packages_busy())
+        self._set_update_button_caption(button)
+
+    def _invalidate_update_checks(self, *, completed_only=False):
+        # An offer includes the installed revision and the size of the package.
+        # A refresh or a local installation invalidates those values.
+        if not completed_only:
+            self._update_check_generation += 1
+        for table in (self.tesseract_table, self.easyocr_table, self.rapidocr_table,
+                      self.hymt_table, self.argos_table):
+            if table is None:
+                continue
+            for button in table._package_engine_actions:
+                if button.property('packageAction') != 'update':
+                    continue
+                if not completed_only or not button.property('packageUpdateChecking'):
+                    self._clear_update_offer(table, button)
+
     def _request_update_check(self, table, button, install):
         if self._packages_busy():
             self._restore_task_progress()
@@ -8013,33 +8229,47 @@ class OcrLanguageManagerDialog(QDialog):
         button.setEnabled(False)
         self._set_update_button_caption(button)
         try:
-            threading.Thread(target=self._check_update_worker, args=(table._package_engine,),
+            threading.Thread(target=self._check_update_worker, args=(table._package_engine, self._update_check_generation),
                              name='ComponentUpdateCheck', daemon=True).start()
         except Exception as error:
             from component_texts import error_text
             self._on_update_plan_ready(table._package_engine, {'error': error_text(self.lang, error)})
 
-    def _check_update_worker(self, engine):
-        from component_catalog import trusted_catalog, component_store_path
+    def _refresh_catalog(self, store, previous):
+        # Both locks are held. A concurrent request can reuse the catalog
+        # refreshed since it started; a later independent check fetches again.
+        from component_catalog import trusted_catalog
+        if self._verified_catalog is previous:
+            self._verified_catalog = trusted_catalog(store.root)
+        return self._verified_catalog
+
+    def _check_update_worker(self, engine, generation):
+        from component_catalog import component_store_path
         from component_store import ComponentStore
         from engine_center import compare_update
         try:
             store = ComponentStore(component_store_path())
-            with store.lock():
-                catalog = trusted_catalog(store.root)
+            previous = self._verified_catalog
+            with self._catalog_read_lock, store.lock():
+                catalog = self._refresh_catalog(store, previous)
                 result = compare_update(catalog, engine, store=store,
                     channel=os.environ.get('CLICKNTRANSLATE_COMPONENT_CHANNEL', 'stable'))
+                result['catalog_revision'] = catalog.get('revision')
             self._package_sizes_ready.emit(catalog)
         except Exception as error:
             from component_texts import error_text
-            result = {'error': error_text(self.lang, error)}
+            message = (language_manager_text(self.lang, 'task_busy_help')
+                       if getattr(error, 'code', '') == 'operation_busy' else error_text(self.lang, error))
+            result = {'error': message}
         try:
-            self._update_plan_ready.emit(engine, result)
+            self._update_plan_ready.emit(engine, result, generation)
         except RuntimeError:
             pass
 
-    @QtCore.pyqtSlot(str, object)
-    def _on_update_plan_ready(self, engine, plan):
+    @QtCore.pyqtSlot(str, object, int)
+    def _on_update_plan_ready(self, engine, plan, generation=None):
+        if generation is not None and generation != self._update_check_generation:
+            return
         from engine_center import text as center_text
         table = next((item for item in (self.tesseract_table, self.easyocr_table, self.rapidocr_table,
                      self.hymt_table, self.argos_table) if item is not None and item._package_engine == engine), None)
@@ -8048,6 +8278,11 @@ class OcrLanguageManagerDialog(QDialog):
         for button in _package_controls(table):
             if button.property('packageAction') != 'update':
                 continue
+            revision = plan.get('catalog_revision')
+            current = self._package_sizes.catalog.get('revision') if self._package_sizes else None
+            if revision is not None and current is not None and revision < current:
+                self._clear_update_offer(table, button)
+                return
             button.setProperty('packageUpdateChecking', False)
             button.setEnabled(not self._packages_busy())
             if self._packages_busy() and button.property('packageBusyWasEnabled') is not None:
@@ -8098,6 +8333,9 @@ class OcrLanguageManagerDialog(QDialog):
         return language_manager_text(self.lang, "engine_missing", engine=engine_name)
 
     def _status_checking(self):
+        if getattr(self, '_runtime_probe_start_error', ''):
+            from engine_center import text as center_text
+            return center_text(self.lang, 'unchecked')
         return language_manager_text(self.lang, "checking")
 
     def _available_windows_tags(self):
@@ -8337,11 +8575,15 @@ class OcrLanguageManagerDialog(QDialog):
         self._set_language_rows(table, rows)
 
     def _populate_apple_vision_table(self, table):
-        from macos_ocr import supported_languages
-        rows = [{"code": tag, "name": tag, "package": "macOS / Apple Vision",
-                 "status": self._status_installed(), "checked": True,
-                 "selectable": False, "show_checkbox": False}
-                for tag in supported_languages()]
+        from macos_ocr import localized_languages
+        rows = []
+        for tag, name in localized_languages(self.lang):
+            rows.append({
+                "code": tag, "name": name, "package": f"Apple Vision · {tag}",
+                "icon": locale_icon_path(tag),
+                "status": self._status_installed(), "checked": True,
+                "selectable": False, "show_checkbox": False,
+            })
         self._set_language_rows(table, rows)
 
     def _populate_rapidocr_table(self, table):
@@ -8549,63 +8791,69 @@ class OcrLanguageManagerDialog(QDialog):
 
     def _start_argos_catalog_refresh(self, refresh):
         if self._argos_catalog_request_active:
+            self._argos_refresh_pending = bool(self._argos_refresh_pending or refresh)
             return
+        self._initial_catalog_timer.stop()
         self._argos_catalog_request_active = True
         self._argos_catalog_loading = True
         self._argos_catalog_error = ""
         if self.argos_table is not None:
             self._refresh_engine_table(self.argos_table)
-        threading.Thread(
-            target=self._load_argos_catalog_worker,
-            args=(bool(refresh),),
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(target=self._load_argos_catalog_worker, args=(bool(refresh),), daemon=True).start()
+        except Exception as error:
+            self._on_argos_catalog_ready(str(error))
 
     def _load_argos_catalog_worker(self, refresh):
         error = ""
-        packages = []
+        packages = None
+        catalog = None
+        load_sizes = refresh and managed_install_supported()
         try:
             import translater
-            if refresh and managed_install_supported():
-                from component_catalog import trusted_catalog, component_store_path
+            if load_sizes:
+                from component_catalog import component_store_path
                 from component_store import ComponentStore
                 from component_argos import catalog_rows
                 store = ComponentStore(component_store_path())
-                with store.lock():
-                    catalog = trusted_catalog(store.root)
-                self._package_sizes_ready.emit(catalog)
-                # Reuse the authenticated bytes for Argos: opening one dialog
-                # must not make two separate metadata-refresh requests.
-                packages = catalog_rows(refresh=True, catalog_loader=lambda _root: catalog)
+                previous = self._verified_catalog
+                with self._catalog_read_lock:
+                    with store.lock():
+                        catalog = self._refresh_catalog(store, previous)
+                    self._package_sizes_ready.emit(catalog)
+                    # catalog_rows acquires its own store lock for installed models.
+                    packages = catalog_rows(refresh=True, catalog_loader=lambda _root: catalog)
             else:
                 packages = translater.argos_package_catalog(refresh=refresh)
         except Exception as exc:
             from component_catalog import ComponentError
             from component_texts import error_text
             error = error_text(self.lang, exc) if isinstance(exc, ComponentError) else str(exc)
-            try:
-                self._package_sizes_ready.emit(error)
-            except RuntimeError:
-                pass
+            if load_sizes and catalog is None:
+                try:
+                    self._package_sizes_ready.emit(error)
+                except RuntimeError:
+                    pass
             if refresh:
                 try:
                     packages = translater.argos_package_catalog(refresh=False)
                 except Exception:
                     pass
-        self._argos_catalog = list(packages or [])
         try:
-            QMetaObject.invokeMethod(
-                self,
-                "_on_argos_catalog_ready",
-                Qt.QueuedConnection,
-                QtCore.Q_ARG(str, str(error)),
-            )
+            self._argos_result_ready.emit(str(error), packages)
         except RuntimeError:
             pass
 
-    @QtCore.pyqtSlot(str)
-    def _on_argos_catalog_ready(self, error):
+    @QtCore.pyqtSlot(str, object)
+    def _on_argos_catalog_ready(self, error, packages=None):
         self._argos_catalog_request_active = False
+        pending = self._argos_refresh_pending
+        self._argos_refresh_pending = None
+        if pending is not None:
+            self._start_argos_catalog_refresh(pending)
+            return
+        if packages is not None:
+            self._argos_catalog = list(packages)
         self._argos_catalog_loading = False
         self._argos_catalog_error = str(error or "")
         if self.argos_table is not None:
@@ -8616,7 +8864,7 @@ class OcrLanguageManagerDialog(QDialog):
         codes = []
         for row in range(table.rowCount()):
             item = table.item(row, 0)
-            if item is None:
+            if item is None or item.data(Qt.UserRole + 1):
                 continue
             if not (item.flags() & Qt.ItemIsEnabled):
                 continue
@@ -8664,6 +8912,7 @@ class OcrLanguageManagerDialog(QDialog):
         if bool(getattr(self.owner, in_progress_attr, False)):
             self._schedule_owner_refresh(in_progress_attr)
             return
+        self._invalidate_update_checks()
         self._windows_tags_cache = None
         self._windows_capabilities_cache = None
         self._windows_ready_codes_cache = None
@@ -9450,6 +9699,7 @@ class OcrLanguageManagerDialog(QDialog):
             refresh()
         self._install_in_progress = False
         self._set_package_actions_busy(False)
+        self._invalidate_update_checks()
         self._active_language_task_title = ""
         # Whoever sent the work to the background asked not to be interrupted by
         # it, and that has to hold for the result too — it is reported on the
@@ -11897,9 +12147,9 @@ class SettingsWindow(QWidget):
         self.translation_font_label.setBuddy(self.translation_font_control)
         self.translation_font_preview = QLabel(settings_text(lang, "translation_result_font_sample"))
         self.translation_font_preview.setObjectName("translationResultFontPreview")
-        # Use the spare right-column rows without increasing the fixed form's
-        # height. A 24px font needs more than a 28px input row for descenders.
-        self.translation_font_preview.setFixedSize(engine_combo_width, 40)
+        # The two reserved rows also fit scripts with taller fallback glyphs.
+        self.translation_font_preview.setFixedWidth(engine_combo_width)
+        self.translation_font_preview.setMinimumHeight(40)
         self.translation_font_preview.setAlignment(Qt.AlignCenter)
         self.translation_font_preview.setToolTip(font_tooltip)
         self._refresh_translation_font_preview()
@@ -13277,8 +13527,8 @@ class SettingsWindow(QWidget):
             label.setToolTip(tooltip_text(help_text))
             if not key_input.toolTip():
                 key_input.setToolTip(tooltip_text(help_text))
-            key_input.setAccessibleName(label_text.rstrip(':'))
-            key_input.setAccessibleDescription(self._hotkey_edit_hint())
+            key_input.set_recording_labels(label_text.rstrip(':'), self._hotkey_edit_hint(),
+                                          settings_text(lang, 'hotkey_record_prompt'))
             key_input.setObjectName("secondaryHotkeyInput")
             key_input.setFixedHeight(27)
             key_input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -13326,8 +13576,7 @@ class SettingsWindow(QWidget):
             self.parent._complete_guide_step("hotkeys")
 
     def _show_selection_mode_options(self):
-        self.parent.config['hotkey_language_editor_mode'] = 'selection'
-        self.parent.show_hotkey_language_dialog()
+        self.parent.show_hotkey_language_dialog(anchor=self.selection_mode_button, mode='selection')
 
     def focus_hotkey_setting(self, config_key):
         """Open the hotkey page and focus the field named by its config key."""
@@ -13879,7 +14128,7 @@ class SettingsWindow(QWidget):
     def _history_batch_added(self, pager, copy_mode):
         if not pager.current():
             return
-        controls = [button for card in pager.cards for button in card.findChildren(QtWidgets.QAbstractButton)]
+        controls = [pager._last_button] if pager._last_button is not None else []
         shell = getattr(self, 'secondary_view_shell', None)
         prefix = 'copy_history' if copy_mode else 'history'
         for suffix in ('clear_button', 'back_button'):
@@ -13893,7 +14142,7 @@ class SettingsWindow(QWidget):
     @staticmethod
     def _write_history_records(history_file, records):
         from history_storage import update_records
-        update_records(history_file, lambda _current: records)
+        update_records(history_file, lambda _current: records, discard_older=True)
 
     def _delete_history_record(self, copy_mode, record_index, record_snapshot):
         try:
@@ -14274,16 +14523,28 @@ class SettingsWindow(QWidget):
         elif status == "up_to_date":
             result(self, update_text(lang, "up_to_date", version=APP_VERSION), back, self._leave_update_page)
         elif status == "ready" and payload.get("asset_url") and platform_support.supports_in_app_update():
-            def install():
-                self._set_parent_update_flow_active(True)
-                self._start_update_download(payload['asset_url'], payload['asset_name'], latest, payload.get('checksum_url', ''))
-            result(self, update_text(lang, "available_prompt", latest=latest, current=APP_VERSION),
+            def install(local_file=None):
+                self._start_update_download(payload['asset_url'], payload['asset_name'], latest,
+                                            payload.get('checksum_url', ''), local_file, payload.get('sha256', ''))
+            prompt = update_text(lang, "available_prompt", latest=latest, current=APP_VERSION)
+            result(self, f"{prompt}\n{payload['asset_name']}",
                    settings_text(lang, "install"), install, settings_text(lang, "later"), self._leave_update_page)
+            from inline_update import page
+            panel = page(self)
+            def choose_file():
+                suffix = '.tar.gz' if payload['asset_name'].lower().endswith('.tar.gz') else os.path.splitext(payload['asset_name'])[1]
+                source, _ = QtWidgets.QFileDialog.getOpenFileName(
+                    self, update_text(lang, 'choose_package'), QtCore.QStandardPaths.writableLocation(
+                        QtCore.QStandardPaths.DownloadLocation), f"{payload['asset_name']} (*{suffix})")
+                if source:
+                    install(source)
+            panel.manual_actions(lang, lambda: QDesktopServices.openUrl(QUrl(
+                GITHUB_RELEASES_PAGE + "tag/v" + latest)), choose_file)
         else:
             result(self, update_text(lang, "no_asset"), settings_text(lang, "update"),
                    self._start_update_check, back, self._leave_update_page)
 
-    def _start_update_download(self, asset_url, asset_name, latest_version, checksum_url=""):
+    def _start_update_download(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         if self._update_in_progress:
             return
         lang = self.parent.current_interface_language
@@ -14297,7 +14558,7 @@ class SettingsWindow(QWidget):
         try:
             worker = threading.Thread(
                 target=self._download_and_prepare_update,
-                args=(asset_url, asset_name, latest_version, checksum_url),
+                args=(asset_url, asset_name, latest_version, checksum_url, local_file, expected_hash),
                 daemon=True
             )
             worker.start()
@@ -14494,7 +14755,7 @@ class SettingsWindow(QWidget):
 
         raise RuntimeError("The update download was interrupted repeatedly.") from last_error
 
-    def _download_and_prepare_update(self, asset_url, asset_name, latest_version, checksum_url=""):
+    def _download_and_prepare_update(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         temp_dir = None
         try:
             lang = getattr(getattr(self, "parent", None), "current_interface_language", "en")
@@ -14511,7 +14772,14 @@ class SettingsWindow(QWidget):
                     QtCore.Q_ARG(str, stage_text)
                 )
 
+            last_progress_at = 0.0
+
             def _emit_download_progress(stage_text, downloaded, total):
+                nonlocal last_progress_at
+                now = time.monotonic()
+                if downloaded and downloaded != total and now - last_progress_at < 0.15:
+                    return
+                last_progress_at = now
                 QMetaObject.invokeMethod(
                     self,
                     "_on_update_download_progress",
@@ -14536,38 +14804,52 @@ class SettingsWindow(QWidget):
                 raise RuntimeError("The release is missing its SHA256 checksum. Your current version has not been changed.")
 
             self._check_update_cancel_requested()
-            self._update_phase = "downloading"
-            _emit_stage_text(stage_download)
-            self._download_file(
-                asset_url,
-                package_path,
-                timeout=120,
-                progress_callback=lambda done, total: _emit_download_progress(stage_download, done, total),
-                cancel_callback=lambda: self._update_cancel_requested.is_set()
-            )
+            transfer_start = time.monotonic()
+            if local_file:
+                self._update_phase = "copying"
+                stage = update_text(lang, 'copy_package')
+                _emit_stage_text(stage)
+                # Take a private snapshot. Only the verified snapshot is handed to the updater.
+                with open(local_file, 'rb') as source, open(package_path, 'xb') as dest:
+                    total = os.fstat(source.fileno()).st_size
+                    copied = 0
+                    for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                        self._check_update_cancel_requested()
+                        dest.write(chunk)
+                        copied += len(chunk)
+                        _emit_download_progress(stage, copied, total)
+            else:
+                self._update_phase = "downloading"
+                _emit_stage_text(stage_download)
+                self._download_file(
+                    asset_url, package_path, timeout=120,
+                    progress_callback=lambda done, total: _emit_download_progress(stage_download, done, total),
+                    cancel_callback=self._update_cancel_requested.is_set,
+                )
             self._check_update_cancel_requested()
-            if checksum_url:
+            logger.info("Update %s: %d bytes in %.2f s", self._update_phase,
+                        os.path.getsize(package_path), time.monotonic() - transfer_start)
+            expected = expected_hash
+            if not re.fullmatch(r'[0-9a-f]{64}', expected):
                 checksum_path = os.path.join(temp_dir, f"{safe_name}.sha256")
                 self._update_phase = "checksum"
                 _emit_stage_text(stage_checksum)
                 self._download_file(
-                    checksum_url,
-                    checksum_path,
-                    timeout=120,
+                    checksum_url, checksum_path, timeout=120,
                     progress_callback=lambda done, total: _emit_download_progress(stage_checksum, done, total),
-                    cancel_callback=lambda: self._update_cancel_requested.is_set()
+                    cancel_callback=self._update_cancel_requested.is_set,
                 )
-                self._check_update_cancel_requested()
-                self._update_phase = "verifying"
-                _emit_stage_text(stage_verify)
                 expected = self._read_checksum(checksum_path, safe_name)
-                if not expected:
-                    raise RuntimeError("The release checksum is invalid or does not identify this update package.")
-                actual = self._compute_sha256(package_path)
-                if not actual:
-                    raise RuntimeError("Не удалось вычислить SHA256 для загруженного архива.")
-                if actual != expected:
-                    raise RuntimeError("Контрольная сумма обновления не совпала (checksum mismatch).")
+            if not expected:
+                raise RuntimeError("The release checksum is invalid or does not identify this update package.")
+            self._update_phase = "verifying"
+            _emit_stage_text(stage_verify)
+            verify_start = time.monotonic()
+            actual = self._compute_sha256(package_path)
+            logger.info("Update SHA-256 verification took %.2f s", time.monotonic() - verify_start)
+            if not actual or actual != expected:
+                raise RuntimeError("Контрольная сумма обновления не совпала (checksum mismatch).")
+            self._check_update_cancel_requested()
             if package_kind == ".zip" and not zipfile.is_zipfile(package_path):
                 raise RuntimeError("Скачанный файл не является zip архивом.")
 
@@ -15738,6 +16020,7 @@ finally {
             if _package_mutation_busy(self):
                 return
             was_visible = dialog.isVisible()
+            api_edits = dialog.api_page.edit_state() if was_visible and dialog.api_page is not None else None
             sections = (
                 dialog.tabs.currentIndex(),
                 dialog.ocr_tabs.currentIndex(),
@@ -15755,6 +16038,8 @@ finally {
 
         fresh = OcrLanguageManagerDialog(self)
         self._language_manager_dialog = fresh
+        if api_edits is not None:
+            fresh._ensure_api_page(api_edits)
         # Put the user back on the tab they were reading, where they left it.
         fresh.tabs.setCurrentIndex(sections[0])
         fresh.ocr_tabs.setCurrentIndex(sections[1])
@@ -15998,7 +16283,7 @@ finally {
             if hasattr(ocr, "ScreenCaptureOverlay"):
                 ocr.ScreenCaptureOverlay._tesseract_cmd_cache = None
             ocr._ocr_config_cache = None
-            ocr._ocr_config_mtime = 0
+            ocr._ocr_config_revision = None
         except Exception:
             pass
 
@@ -16008,7 +16293,7 @@ finally {
             if hasattr(ocr, "reset_rapidocr_runtime_cache"):
                 ocr.reset_rapidocr_runtime_cache(clear_modules=clear_modules)
             ocr._ocr_config_cache = None
-            ocr._ocr_config_mtime = 0
+            ocr._ocr_config_revision = None
         except Exception:
             pass
 
@@ -16018,7 +16303,7 @@ finally {
             if hasattr(ocr, "reset_easyocr_runtime_cache"):
                 ocr.reset_easyocr_runtime_cache(clear_modules=clear_modules)
             ocr._ocr_config_cache = None
-            ocr._ocr_config_mtime = 0
+            ocr._ocr_config_revision = None
         except Exception:
             pass
 
@@ -16299,7 +16584,7 @@ finally {
             if hasattr(translater, "_hymt_runtime_cache"):
                 translater._hymt_runtime_cache = None
             translater._translator_config_cache = None
-            translater._translator_config_mtime = 0
+            translater._translator_config_revision = None
         except Exception:
             pass
 
@@ -18161,14 +18446,14 @@ finally {
         try:
             import ocr
             ocr._ocr_config_cache = None
-            ocr._ocr_config_mtime = 0
+            ocr._ocr_config_revision = None
         except Exception:
             pass
 
         try:
             import translater
             translater._translator_config_cache = None
-            translater._translator_config_mtime = 0
+            translater._translator_config_revision = None
             translater._argos_languages_cache = None
             translater._argos_translations_cache.clear()
             if hasattr(translater, "_hymt_runtime_cache"):
@@ -18315,14 +18600,15 @@ finally {
         msg_clear.setIcon(QMessageBox.Question)
         msg_clear.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
         msg_clear.exec_()
+        history_errors = []
         if msg_clear.clickedButton() == yes_btn:
             from history_storage import update_records
-            for fname in ("translation_history.json", "copy_history.json"):
+            for kind in ("translation", "copy"):
                 try:
-                    path = get_data_file(fname)
-                    update_records(path, lambda _current: [])
+                    path = get_data_file(f"{kind}_history.json")
+                    update_records(path, lambda _current: [], discard_older=True)
                 except Exception:
-                    pass
+                    history_errors.append(settings_text(lang, f"clear_{kind}_history_error"))
 
         done_text = settings_text(lang, "settings_reset_done")
         if autostart_warning:
@@ -18341,9 +18627,11 @@ finally {
                 'id': 'Mulai otomatis tidak dapat diselaraskan atau disimpan sepenuhnya. Periksa di aplikasi dan pengaturan sistem.',
             }
             done_text += '\n\n' + messages.get(lang, messages['en'])
+        if history_errors:
+            done_text += '\n\n' + '\n'.join(history_errors)
         info = QMessageBox(self)
         info.setWindowTitle(title)
         info.setText(done_text)
-        info.setIcon(QMessageBox.Warning if autostart_warning else QMessageBox.Information)
+        info.setIcon(QMessageBox.Warning if autostart_warning or history_errors else QMessageBox.Information)
         info.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
         info.exec_()

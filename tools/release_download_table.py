@@ -1,25 +1,24 @@
 """Render the GitHub release download table from uploaded asset metadata."""
 import argparse
-from datetime import datetime, timezone
-from functools import cache
-from http.client import HTTPException
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.error import HTTPError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from app_version import APP_VERSION
 from release_assets import release_distribution
 
 BEGIN = '<!-- clickntranslate-downloads:start -->'
 END = '<!-- clickntranslate-downloads:end -->'
 PLATFORMS = ('Windows', 'macOS', 'Linux', 'Android')
-FORMATS = ('Setup', 'MSIX', 'Portable ZIP', 'DMG', 'App ZIP', 'AppImage', 'tar.gz', 'APK')
+FORMATS = ('Setup', 'Portable ZIP', 'MSIX', 'DMG', 'App ZIP', 'AppImage', 'tar.gz', 'APK')
+
+SYSTEM_LABELS = {'Windows': 'Windows 10/11', 'macOS': 'macOS 13.4+', 'Android': 'Android 8+'}
+FORMAT_LABELS = {'Setup': 'Installer', 'App ZIP': 'ZIP'}
+
 
 def package(name, tag=None):
     variant = release_distribution(name, tag)
@@ -29,74 +28,55 @@ def package(name, tag=None):
     return variant
 
 
-def virus_total_reports(api_key):
-    @cache
-    def lookup(digest):
-        nonlocal api_key
-        if not api_key:
-            return None
-        request = Request(f'https://www.virustotal.com/api/v3/files/{digest}',
-                          headers={'User-Agent': 'ClicknTranslate-release-notes'})
-        request.add_unredirected_header('x-apikey', api_key)
-        try:
-            with urlopen(request, timeout=5) as response:
-                data = json.load(response)['data']
-            if data['id'] != digest:
-                return None
-            attrs = data['attributes']
-            stats = attrs['last_analysis_stats']
-            counts = [stats[key] for key in ('malicious', 'suspicious', 'harmless', 'undetected')]
-            if any(type(count) is not int or count < 0 for count in counts) or not sum(counts):
-                return None
-            day = datetime.fromtimestamp(attrs['last_analysis_date'], timezone.utc).date()
-            return f'{counts[0] + counts[1]}/{sum(counts)} flagged', day.isoformat()
-        except HTTPError as error:
-            if error.code in (401, 403, 429):
-                api_key = None
-        except (OSError, HTTPException, KeyError, ValueError, TypeError, OverflowError):
-            pass
-        return None
-    return lookup
-
-
-def render_table(repository, tag, assets, lookup=None):
+def render_table(repository, tag, assets):
     if not re.fullmatch(r'[\w.-]+/[\w.-]+', repository, flags=re.ASCII):
         raise ValueError('Expected a GitHub repository in owner/name form')
+    base_url = f'https://github.com/{repository}/releases/download/{quote(tag, safe="")}/'
     rows = []
+    has_manifest = False
     for asset in assets:
-        variant = package(asset['name'], tag)
-        if variant and asset.get('state') == 'uploaded' and asset['size'] > 0:
+        if asset.get('state') != 'uploaded' or asset['size'] <= 0:
+            continue
+        name = asset['name']
+        if name == 'SHA256SUMS.txt':
+            has_manifest = True
+        variant = package(name, tag)
+        if variant:
             rows.append((*variant, asset))
-    rows.sort(key=lambda row: (PLATFORMS.index(row[0]), FORMATS.index(row[1]),
-                               row[2] != 'Universal', row[2], row[3]['name']))
-    # Some older tags also attached the network setup used by their legacy updater.
-    installers = {arch for platform, kind, arch, asset in rows if platform == 'Windows' and kind == 'Setup'
-                  and '-windows-' in asset['name'].lower()}
+
     if not rows:
         return 'No application packages are attached to this release.'
-    lines = ['| OS | Download | Downloads | VirusTotal |', '| --- | --- | ---: | --- |']
+    rows.sort(key=lambda row: (PLATFORMS.index(row[0]), row[2] != 'Universal', row[2],
+                               FORMATS.index(row[1]), row[3]['name']))
+    # Some older releases also contained a secondary network installer for the updater.
+    installers = {arch for platform, kind, arch, asset in rows if platform == 'Windows' and kind == 'Setup'
+                  and '-windows-' in asset['name'].lower()}
+    groups = {}
+    checksums = []
     for platform, kind, arch, asset in rows:
-        if arch in installers and asset['name'].lower().startswith('clickntranslate-setup-'):
+        name = asset['name']
+        if arch in installers and name.lower().startswith('clickntranslate-setup-'):
             continue
-        name = quote(asset['name'], safe='')
-        path = f'{quote(tag, safe="")}/{name}'
-        url = f'https://github.com/{repository}/releases/download/{path}'
-        label = f'{kind} · {arch}' if arch else kind
         size = asset['size']
-        amount = f'{size / (1024 * 1024):.1f} MiB' if size >= 1024 * 1024 else f'{(size + 1023) // 1024} KiB'
-        download = f'[`{label}`]({url}) · {amount}'
-        badge = (f'https://img.shields.io/github/downloads/{repository}/{path}'
-                 '?displayAssetName=false&label=&color=39744c')
-        counter = f'![Download count]({badge})'
-        digest = re.fullmatch(r'sha256:([0-9a-fA-F]{64})', asset.get('digest') or '')
-        verification = 'SHA-256 unavailable'
-        if digest:
-            sha = digest.group(1).lower()
-            report_url = f'https://www.virustotal.com/gui/file/{sha}/detection'
-            report = lookup(sha) if lookup else None
-            verification = (f'[{report[0]}]({report_url} "VirusTotal analysis on {report[1]} UTC")'
-                            if report else f'[Look up hash]({report_url})')
-        lines.append(f'| {platform} | {download} | {counter} | {verification} |')
+        amount = f'{size / 1_000_000:.0f} MB' if size >= 1_000_000 else f'{(size + 999) // 1000} kB'
+        label = FORMAT_LABELS.get(kind, kind)
+        link = f'[{label} · {amount}]({base_url}{quote(name, safe="")})'
+        groups.setdefault((platform, arch), []).append(link)
+        if not has_manifest and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', asset.get('digest') or ''):
+            checksums.append(f"- `{name}` · `{asset['digest'][7:]}`")
+
+    lines = ['| System | Download | Other format |', '| --- | --- | --- |']
+    for (platform, arch), links in groups.items():
+        system = SYSTEM_LABELS.get(platform, platform) if tag.removeprefix('v') == APP_VERSION else platform
+        if arch:
+            system += f' · {arch}'
+        alternatives = ' · '.join(links[1:]) or '—'
+        lines.append(f'| {system} | {links[0]} | {alternatives} |')
+
+    if has_manifest:
+        lines.extend(['', f'[SHA-256 checksums]({base_url}SHA256SUMS.txt)'])
+    elif checksums:
+        lines.extend(['', '<details>', '<summary>SHA-256 checksums</summary>', '', *checksums, '', '</details>'])
     return '\n'.join(lines)
 
 
@@ -116,7 +96,7 @@ def github_api(*args, payload=None):
     return json.loads(output)
 
 
-def refresh_release(repository, release_id, draft, api=github_api, lookup=None):
+def refresh_release(repository, release_id, draft, api=github_api):
     if release_id < 1:
         raise ValueError('Invalid GitHub release ID')
     endpoint = f'repos/{repository}/releases/{release_id}'
@@ -124,14 +104,18 @@ def refresh_release(repository, release_id, draft, api=github_api, lookup=None):
     if release['draft'] is not draft:
         raise ValueError('Release state changed. Refresh the intended release.')
     pages = api('--paginate', '--slurp', endpoint + '/assets?per_page=100')
-    table = render_table(repository, release['tag_name'], (asset for page in pages for asset in page), lookup)
-    # Read the current notes once more after any optional VirusTotal queries.
+    table = render_table(repository, release['tag_name'], (asset for page in pages for asset in page))
+    # Preserve edits made while listing the assets.
     current = api(endpoint)
     if current['draft'] is not draft or current['tag_name'] != release['tag_name']:
         raise ValueError('Release state or tag changed while preparing the notes')
     body = with_table(current.get('body') or '', table)
     if body != current.get('body'):
-        api('--method', 'PATCH', endpoint, '--input', '-', payload={'body': body})
+        payload = {'body': body}
+        if draft:
+            # GitHub can reset a draft's pending tag to an untagged-* name on edit.
+            payload['tag_name'] = current['tag_name']
+        api('--method', 'PATCH', endpoint, '--input', '-', payload=payload)
 
 
 def main():
@@ -147,9 +131,8 @@ def main():
         table = render_table(args.repository, release['tag_name'], release['assets'])
         print(with_table(release.get('body') or '', table))
         return
-    lookup = virus_total_reports(os.environ.get('VIRUSTOTAL_API_KEY'))
     refresh_release(args.repository, args.refresh_draft if args.refresh_draft is not None else args.refresh_published,
-                    draft=args.refresh_draft is not None, lookup=lookup)
+                    draft=args.refresh_draft is not None)
 
 
 if __name__ == '__main__':

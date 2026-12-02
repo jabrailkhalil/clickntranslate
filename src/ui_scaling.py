@@ -34,14 +34,19 @@ def configure_interface_style():
     """Keep the custom canvas geometry independent of native Aqua insets."""
     app = QApplication.instance()
     if app is not None and not getattr(app, '_cnt_script_fonts_ready', False):
-        # A minimal Linux installation may have only Latin fonts. Ship a small
-        # Hindi fallback so selecting the new locale never requires a download.
-        if not QFontDatabase().families(QFontDatabase.Devanagari):
-            from project_paths import resource_root
-            for name in ('NotoSansDevanagari-Regular.ttf', 'NotoSansDevanagari-Bold.ttf'):
-                path = resource_root() / 'icons' / 'fonts' / name
-                if path.is_file():
-                    QFontDatabase.addApplicationFont(str(path))
+        from project_paths import resource_root
+        font_dir = resource_root() / 'icons' / 'fonts'
+        database = QFontDatabase()
+        fallbacks = (
+            (QFontDatabase.Devanagari, 'NotoSansDevanagari', 'ttf'),
+            (QFontDatabase.SimplifiedChinese, 'ClicknTranslateHan', 'otf'),
+        )
+        for script, family, extension in fallbacks:
+            if not database.families(script):
+                for weight in ('Regular', 'Bold'):
+                    path = font_dir / f'{family}-{weight}.{extension}'
+                    if path.is_file():
+                        QFontDatabase.addApplicationFont(str(path))
         app._cnt_script_fonts_ready = True
     if sys.platform.startswith('linux') and app is not None and not getattr(app, '_cnt_font_alias_ready', False):
         # QSS names Segoe UI throughout the fixed canvas. Its generic Linux
@@ -755,18 +760,19 @@ class MainWindowScaleController(QObject):
         return self.view.mapFromScene(self.proxy.mapToScene(QPointF(local)))
 
 
-def combo_popup_geometry(anchor, desired, bounds, gap, margin=0, *, prefer_below=False):
+def combo_popup_geometry(anchor, desired, bounds, gap, margin=0, *, prefer_below=False, minimum_height=1,
+                        align_right=False):
     """Fit a list beside its field, in one coordinate system and on one screen."""
     bounds = bounds.adjusted(margin, margin, -margin, -margin)
     below = anchor.y() + anchor.height() + gap
     below_space = max(0, bounds.y() + bounds.height() - below)
     above_space = max(0, anchor.y() - gap - bounds.y())
-    open_below = (below_space >= min(desired.height(), 100) if prefer_below else
-                  desired.height() <= below_space or below_space >= above_space)
-    room = below_space if open_below else above_space
-    height = max(1, min(desired.height(), room or bounds.height()))
+    open_below = prefer_below or desired.height() <= below_space or below_space >= above_space
+    room = max(below_space, minimum_height) if open_below else above_space
+    height = max(1, min(desired.height(), bounds.height(), room))
     width = max(1, min(desired.width(), bounds.width()))
-    x = max(bounds.left(), min(anchor.x(), bounds.x() + bounds.width() - width))
+    start = anchor.right() + 1 - width if align_right else anchor.left()
+    x = max(bounds.left(), min(start, bounds.x() + bounds.width() - width))
     y = below if open_below else anchor.y() - gap - height
     y = max(bounds.top(), min(y, bounds.y() + bounds.height() - height))
     return QRect(x, y, width, height)
@@ -784,7 +790,7 @@ def is_embedded_combo_popup(combo, popup):
     return True
 
 
-def position_embedded_combo_popup(combo, popup, gap, desired_size=None):
+def position_embedded_combo_popup(combo, popup, gap, desired_size=None, *, minimum_height=1, align_right=False):
     """Fit scene-rendered lists to the canvas; native popups use screen bounds.
 
     Qt can retain a popup proxy on Windows after BypassGraphicsProxyWidget.
@@ -796,7 +802,8 @@ def position_embedded_combo_popup(combo, popup, gap, desired_size=None):
     root = combo.window()
     proxy = popup.graphicsProxyWidget()
     anchor = QRect(combo.mapTo(root, QPoint()), combo.size())
-    geometry = combo_popup_geometry(anchor, desired_size or popup.size(), root.rect(), gap, margin=4)
+    geometry = combo_popup_geometry(anchor, desired_size or popup.size(), root.rect(), gap, margin=4,
+                                   prefer_below=True, minimum_height=minimum_height, align_right=align_right)
     popup.resize(geometry.size())
     if popup.layout() is not None:
         popup.layout().activate()

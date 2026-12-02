@@ -1,11 +1,9 @@
 """Exercise release preparation with GitHub's real release/asset response shape."""
 import hashlib
-import io
 import json
 from pathlib import Path
 import subprocess
 import sys
-from urllib.error import HTTPError
 
 import pytest
 
@@ -55,36 +53,50 @@ def test_download_variants(name, variant):
     assert table.package(name) == variant
 
 
-def test_table_only_links_uploaded_packages_and_exact_assets():
+def test_table_groups_available_formats_by_system_and_architecture():
     apk = asset('ClicknTranslate-1.8.3-arm64.apk')
     universal = asset('ClicknTranslate-1.8.3-universal.apk', digest=None)
-    windows = asset('Click-n-Translate-1.8.3-windows-portable-x64.zip')
-    uploaded = [apk, windows, universal]
+    installer = asset('Click-n-Translate-1.8.3-windows-x64-installer.exe', size=219_695_480)
+    portable = asset('Click-n-Translate-1.8.3-windows-portable-x64.zip', size=307_001_116)
+    msix = asset('ClicknTranslate-1.8.3-store-x64.msix')
+    manifest = asset('SHA256SUMS.txt')
+    uploaded = [apk, msix, portable, universal, installer, manifest]
     ignored = [asset('ClicknTranslate-1.8.3-armv7.apk', state='starter'),
-               asset('ClicknTranslate-1.8.3-x86.apk', size=0), asset('SHA256SUMS')]
+               asset('ClicknTranslate-1.8.3-x86.apk', size=0), asset('unrelated.txt')]
     output = table.render_table(REPO, 'v1.8.3', ignored + uploaded)
     assert output == table.render_table(REPO, 'v1.8.3', reversed(uploaded))
-    assert output.count('| Android |') == 2
-    assert output.index('Portable ZIP') < output.index('Universal') < output.index('ARM64')
-    assert '57.7 MiB' in output
-    assert 'SHA-256 unavailable' in output
+    rows = output.splitlines()
+    assert rows[0] == '| System | Download | Other format |'
+    assert len([line for line in rows if line.startswith('| Android')]) == 2
+    assert rows[2].startswith('| Windows') and ' · x64 |' in rows[2]
+    first, other = rows[2].split('|')[2:4]
+    assert '[Installer · 220 MB]' in first and installer['name'] in first
+    assert '[Portable ZIP · 307 MB]' in other and msix['name'] in other
+    assert 'Universal' in rows[3] and 'ARM64' in rows[4] and rows[4].endswith(' | — |')
+    assert '[SHA-256 checksums]' in rows[-1] and manifest['name'] in rows[-1]
     for item in uploaded:
-        path = f'{REPO}/releases/download/v1.8.3/{item["name"]}'
-        assert f'https://github.com/{path}' in output
-        assert f'https://img.shields.io/github/downloads/{REPO}/v1.8.3/{item["name"]}?' in output
-    for item in (apk, windows):
-        assert f'https://www.virustotal.com/gui/file/{item["digest"][7:]}/detection' in output
+        path = f'https://github.com/{REPO}/releases/download/v1.8.3/{item["name"]}'
+        assert output.count(path) == 1
     for item in ignored:
         assert item['name'] not in output
-    assert 'Safe' not in output
-    assert 'MSIX' not in output
+    assert 'shields.io' not in output and 'VirusTotal' not in output and 'Look up hash' not in output
 
 
 def test_encode_asset_name_and_tag_for_markdown_and_skip_invalid_digest():
     result = table.render_table(REPO, 'v2.0+1', [asset('ClicknTranslate-2.0+1-arm64.apk', digest='sha256:bad')])
-    assert result.count('v2.0%2B1/ClicknTranslate-2.0%2B1-arm64.apk') == 2
-    assert 'virustotal.com' not in result
+    assert result.count('v2.0%2B1/ClicknTranslate-2.0%2B1-arm64.apk') == 1
+    assert 'SHA-256' not in result
     assert table.render_table(REPO, 'v1', [asset('README.md')]) == 'No application packages are attached to this release.'
+
+
+def test_no_combined_manifest_uses_available_sha256_below_the_table():
+    apk = asset('ClicknTranslate-1.8.3-arm64.apk')
+    unavailable = asset('SHA256SUMS.txt', state='starter')
+    result = table.render_table(REPO, 'v1.8.3', [apk, unavailable])
+    rows, checksums = result.split('<details>')
+    assert '[APK · 60 MB]' in rows and 'SHA256SUMS.txt' not in result
+    assert apk['digest'][7:] in checksums and apk['name'] in checksums
+    assert apk['digest'][7:] not in rows
 
 
 def test_legacy_installers_and_offline_candidates_do_not_duplicate_rows():
@@ -97,38 +109,6 @@ def test_legacy_installers_and_offline_candidates_do_not_duplicate_rows():
     early = asset('ClicknTranslate.zip')
     assert early['name'] in table.render_table(REPO, 'v1.2', [early])
     assert early['name'] not in table.render_table(REPO, 'v1.8.3', [early])
-
-
-def test_vt_uses_actual_analysis_for_this_hash_and_handles_quota(monkeypatch):
-    sha = 'b' * 64
-    calls = []
-    def get_report(request, timeout):
-        calls.append(request.full_url)
-        assert request.full_url.startswith('https://www.virustotal.com/api/v3/files/')
-        assert request.get_method() == 'GET' and request.data is None
-        if request.full_url.endswith(sha):
-            stats = dict(malicious=1, suspicious=1, harmless=2, undetected=59, timeout=5)
-            return io.BytesIO(json.dumps(dict(data=dict(
-                id=sha, attributes=dict(last_analysis_date=1_700_000_000, last_analysis_stats=stats),
-            ))).encode())
-        raise HTTPError(request.full_url, 429, 'quota', {}, None)
-    monkeypatch.setattr(table, 'urlopen', get_report)
-    lookup = table.virus_total_reports('local-fixture')
-    assets = [asset('ClicknTranslate-1.8.3-arm64.apk', digest='sha256:' + sha)]
-    output = table.render_table(REPO, 'v1.8.3', assets, lookup)
-    assert '[2/63 flagged]' in output and '2023-11-14 UTC' in output
-    assert lookup(sha) == ('2/63 flagged', '2023-11-14')
-    assert lookup('a' * 64) is None and lookup('c' * 64) is None
-    assert len(calls) == 2
-
-
-@pytest.mark.parametrize('document', [
-    {'error': {'code': 'NotFoundError'}}, {'data': {'id': 'different hash'}},
-    {'data': {'id': 'abc', 'attributes': {'last_analysis_stats': {}, 'last_analysis_date': 1}}},
-])
-def test_missing_virus_report_keeps_neutral_lookup(monkeypatch, document):
-    monkeypatch.setattr(table, 'urlopen', lambda *args, **kwargs: io.BytesIO(json.dumps(document).encode()))
-    assert table.virus_total_reports('local-fixture')('abc') is None
 
 
 def test_repeated_refresh_preserves_release_notes_and_requires_whole_marker_pair():
@@ -152,17 +132,19 @@ def test_refresh_reads_all_asset_pages_and_patches_only_current_notes():
         if args == (endpoint,):
             return dict(release)
         if args == ('--paginate', '--slurp', endpoint + '/assets?per_page=100'):
+            release['body'] = release['body'].replace('Initial notes.', 'The author finished editing.')
             return pages
         assert args == ('--method', 'PATCH', endpoint, '--input', '-')
-        assert set(payload) == {'body'}
+        if release['draft']:
+            assert set(payload) == {'body', 'tag_name'} and payload['tag_name'] == release['tag_name']
+        else:
+            assert set(payload) == {'body'}
         patches.append(payload)
         release.update(payload)
-    def concurrent_edit(digest):
-        release['body'] = 'The author finished editing.'
-    table.refresh_release(REPO, 42, draft=True, api=gh, lookup=concurrent_edit)
+    table.refresh_release(REPO, 42, draft=True, api=gh)
     assert len(patches) == 1 and release['draft']
     assert release['body'].endswith('The author finished editing.')
-    assert 'AppImage' in release['body'] and 'APK · ARM64' in release['body']
+    assert 'AppImage' in release['body'] and '[APK · 60 MB]' in release['body']
     table.refresh_release(REPO, 42, draft=True, api=gh)
     assert len(patches) == 1
     release['draft'] = False
@@ -170,7 +152,7 @@ def test_refresh_reads_all_asset_pages_and_patches_only_current_notes():
         table.refresh_release(REPO, 42, draft=True, api=gh)
     pages.append([asset('Click-n-Translate-1.8.3-windows-x64-installer.exe')])
     table.refresh_release(REPO, 42, draft=False, api=gh)
-    assert len(patches) == 2 and 'Setup · x64' in release['body']
+    assert len(patches) == 2 and '[Installer · 60 MB]' in release['body']
 
 
 def test_preparation_preview_is_read_only_and_workflow_uses_the_uploaded_release_id(tmp_path):
@@ -181,7 +163,7 @@ def test_preparation_preview_is_read_only_and_workflow_uses_the_uploaded_release
     result = subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / 'tools/release_download_table.py'),
                              '--repository', REPO, '--preview-json', str(fixture)],
                             check=True, capture_output=True, encoding='utf-8')
-    assert '## What\'s new' in result.stdout and result.stdout.count('| OS | Download |') == 1
+    assert '## What\'s new' in result.stdout and result.stdout.count('| System | Download |') == 1
     assert json.loads(fixture.read_text(encoding='utf-8-sig')) == release
     draft = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
     assert 'release_id: ${{ steps.draft.outputs.id }}' in draft

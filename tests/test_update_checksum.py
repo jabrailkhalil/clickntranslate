@@ -1,5 +1,7 @@
 """A broken or unrelated checksum must never allow launching an updater."""
+import hashlib
 import os
+from pathlib import Path
 import threading
 import types
 from unittest import mock
@@ -69,3 +71,31 @@ def test_windows_never_uses_another_platform_or_service_archive(name):
         assert sw.SettingsWindow._pick_update_asset(None, [
             {'name': name, 'browser_download_url': 'https://example.invalid/file'},
         ]) is None
+
+@pytest.mark.parametrize('matches_release', [True, False])
+def test_browser_download_is_copied_and_verified_before_apply(tmp_path, matches_release):
+    source = tmp_path / 'browser archive (1).zip'
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('example.txt', 'test data')
+    original = source.read_bytes()
+    expected = hashlib.sha256(original).hexdigest() if matches_release else '0' * 64
+    staging = tmp_path / 'stage'
+    staging.mkdir()
+    dummy = types.SimpleNamespace(parent=None, _update_cancel_requested=threading.Event(),
+        _check_update_cancel_requested=mock.Mock(), _cleanup_update_temp_dir=mock.Mock(),
+        _download_file=mock.Mock(), _launch_apply_updater=mock.Mock(return_value=(True, None)))
+    dummy._compute_sha256 = types.MethodType(sw.SettingsWindow._compute_sha256, dummy)
+    with mock.patch.object(sw.tempfile, 'mkdtemp', return_value=str(staging)), \
+         mock.patch.object(sw.QMetaObject, 'invokeMethod') as posted:
+        sw.SettingsWindow._download_and_prepare_update(dummy, 'https://example.invalid/app.zip',
+            'app.zip', '2.0', 'https://example.invalid/hash', str(source), expected)
+    dummy._download_file.assert_not_called()
+    assert source.read_bytes() == original
+    if matches_release:
+        package, kind, version = dummy._launch_apply_updater.call_args.args
+        assert Path(package) == staging / 'app.zip'
+        assert (kind, version) == ('.zip', '2.0')
+        assert Path(package).read_bytes() == original
+    else:
+        dummy._launch_apply_updater.assert_not_called()
+        assert '_on_update_failed' in [call.args[1] for call in posted.call_args_list]

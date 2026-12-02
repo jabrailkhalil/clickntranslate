@@ -176,6 +176,7 @@ def _read_html_file(path):
     charset.feed(raw[:8192].decode('ascii', errors='ignore'))
     parser = _HTMLTextExtractor()
     parser.feed(_decode_text(raw, charset.encoding))
+    parser.close()
     return parser.text()
 
 
@@ -210,8 +211,9 @@ def _read_rtf_file(path):
     skip_fallback = 0
     ignored = in_font_table = False
     font = default_font = None
-    optional_font_table = False
+    optional_destination = False
     font_encodings = {}
+    alternate_starts = {}
 
     def flush_bytes():
         if pending_bytes:
@@ -245,10 +247,11 @@ def _read_rtf_file(path):
         flush_bytes()
         if brace:
             skip_fallback = 0
-            optional_font_table = False
+            optional_destination = False
             if brace == "{":
                 stack.append((encoding, unicode_fallback, ignored, in_font_table, font, default_font))
             elif stack:
+                alternate_starts.pop(len(stack), None)
                 was_font_table = in_font_table
                 encoding, unicode_fallback, ignored, in_font_table, font, default_font = stack.pop()
                 if was_font_table and not in_font_table:
@@ -259,18 +262,24 @@ def _read_rtf_file(path):
             continue
         if symbol:
             if symbol == "*":
-                optional_font_table = not ignored
+                optional_destination = not ignored
                 ignored = True
                 in_font_table = False
             elif not ignored:
                 output.append({"~": "\u00a0", "_": "‑", "-": "\u00ad"}.get(symbol, symbol))
             continue
         number = int(parameter) if parameter is not None else None
-        allow_font_table = optional_font_table
-        optional_font_table = False
+        visible_optional = optional_destination
+        optional_destination = False
         if word == "bin" and number is not None:
             position += max(0, number)  # Binary objects can contain braces/backslashes.
-        elif word == "fonttbl" and (not ignored or allow_font_table):
+        elif word == "upr" and not ignored:
+            # Keep the ANSI version until this group's Unicode copy appears.
+            alternate_starts[len(stack)] = len(output)
+        elif word == "ud" and visible_optional and len(stack) - 1 in alternate_starts:
+            del output[alternate_starts.pop(len(stack) - 1):]
+            ignored = False
+        elif word == "fonttbl" and (not ignored or visible_optional):
             ignored = in_font_table = True
         elif ignored and not in_font_table:
             continue
@@ -320,7 +329,21 @@ def _read_docx_file(path):
         raise DocumentParseError("Invalid DOCX file.") from exc
 
     root = ElementTree.fromstring(xml_data)
-    namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    strict = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"
+    namespace = strict if root.tag == strict + "document" else "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    compatibility = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+    # Word can embed both a modern shape and a VML copy of the same textbox.
+    # Resolve nested alternatives first so a pruned branch cannot count as text.
+    for alternative in reversed(list(root.iter(compatibility + "AlternateContent"))):
+        choices = alternative.findall(compatibility + "Choice")
+        selected = next((choice for choice in choices if
+                         any(node.text and node.text.strip() for node in choice.iter(namespace + "t"))), None)
+        if selected is None:
+            selected = alternative.find(compatibility + "Fallback")
+        if selected is None and choices:
+            selected = choices[0]
+        if selected is not None:
+            alternative[:] = [selected]
     paragraphs = []
     for paragraph in root.iter(namespace + "p"):
         parts = []

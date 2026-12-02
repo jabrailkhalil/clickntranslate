@@ -1,8 +1,9 @@
 """Paired capture/output selection and compact controls for live text windows."""
 
+import html
 import logging
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtTest import QTest
 
 import game_mode
@@ -87,13 +88,19 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         self.cancel_button.clicked.connect(self.close)
         heading.addWidget(self.cancel_button)
         layout.addLayout(heading)
-        self.selection_controls = QtWidgets.QGridLayout()
+        self.selection_controls = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.LeftToRight)
         self.selection_controls.setSpacing(round(6*factor))
-        self._controls_wrapped = None
-        for widget in (self.source_combo, self.swap_button, self.target_combo,
-                       self.undo_button, self.start_button):
-            widget.setParent(self.toolbar)
-            widget.show()
+        for controls in ((self.source_combo, self.swap_button, self.target_combo),
+                         (self.undo_button, self.start_button)):
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(self.selection_controls.spacing())
+            row.setAlignment(QtCore.Qt.AlignLeading)
+            for widget in controls:
+                widget.setParent(self.toolbar)
+                row.addWidget(widget)
+                widget.show()
+            self.selection_controls.addLayout(row)
+        self.selection_controls.setAlignment(QtCore.Qt.AlignLeading)
         layout.addLayout(self.selection_controls)
         self._manual_output = bool(self._config.get('game_manual_output', False))
         self.template_combo = DropDownCombo()
@@ -156,17 +163,11 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         if hasattr(self, 'selection_controls'):
             controls = (self.source_combo, self.swap_button, self.target_combo,
                         self.undo_button, self.start_button)
-            wrapped = sum(widget.width() for widget in controls)+round(48*factor) > self.toolbar.width()
-            if wrapped != self._controls_wrapped:
-                self._controls_wrapped = wrapped
-                for widget in controls:
-                    self.selection_controls.removeWidget(widget)
-                for column in range(6):
-                    self.selection_controls.setColumnStretch(column, 0)
-                for index, widget in enumerate(controls):
-                    row, column = ((1, index-3) if wrapped and index >= 3 else (0, index))
-                    self.selection_controls.addWidget(widget, row, column)
-                self.selection_controls.setColumnStretch(3 if wrapped else 5, 1)
+            width = sum(widget.width() for widget in controls) + (len(controls)-1)*self.selection_controls.spacing()
+            margins = self.toolbar.layout().contentsMargins()
+            available = self.toolbar.contentsRect().width() - margins.left() - margins.right()
+            self.selection_controls.setDirection(QtWidgets.QBoxLayout.LeftToRight if width <= available
+                                                else QtWidgets.QBoxLayout.TopToBottom)
         self.toolbar.adjustSize()
         self.toolbar.move(monitor.center().x()-self.toolbar.width()//2, monitor.top()+round(16*factor))
         self._caption_top = self.toolbar.geometry().bottom()+8
@@ -457,8 +458,9 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             duplicate = next((item for item in values if item['name'].casefold() == name.casefold()), None)
             if duplicate:
                 from styled_dialogs import StyledMessageBox
+                question = text(self._language, 'replace_question').format(name=duplicate['name'])
                 answer = StyledMessageBox.question(self, text(self._language, 'replace_title'),
-                    text(self._language, 'replace_question').format(name=duplicate['name']),
+                    '<p>' + html.escape(question) + '</p>',
                     StyledMessageBox.Yes | StyledMessageBox.No, StyledMessageBox.No)
                 if answer != StyledMessageBox.Yes:
                     return
@@ -521,7 +523,6 @@ def open_template_builder(owner, on_saved=None):
     shortcuts can cancel it normally. Returning from a superseded selection
     must not raise the main window above the replacement capture mode.
     """
-    from PyQt5 import sip
     from mode_coordinator import active_mode, request_mode, release_mode
     current = getattr(owner, '_dynamic_template_builder', None)
     if current is not None and not sip.isdeleted(current):
@@ -655,10 +656,13 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         # that overlaps the captured region is therefore hidden for the grab
         # and restored afterwards, while windows outside the region stay
         # untouched and keep the output visible without any flicker.
-        region = self.region
+        region = QtCore.QRect(self.region)
+        generation = self._ocr_generation
         hidden = [widget for widget in windows
                   if widget.isVisible() and widget.geometry().intersects(region)]
         for widget in hidden:
+            if isinstance(widget, OutputControls):
+                widget._unmapped_for_capture = True
             widget.hide()
         if hidden:
             # Let the window manager actually unmap the windows and repaint the
@@ -667,6 +671,8 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
             QTest.qWait(60)
         try:
+            if not game_mode._current_game_capture(self, generation):
+                return None
             # Same capture as the base class, but without its windowOpacity
             # dance: visibility here is managed by hide()/show() above.
             from ocr import grab_screen_pixmap
@@ -676,16 +682,27 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             return grab_screen_pixmap(screen, local.x(), local.y(), local.width(), local.height())
         finally:
             for widget in hidden:
+                if sip.isdeleted(widget):
+                    continue
+                if isinstance(widget, OutputControls):
+                    widget._unmapped_for_capture = False
+                    if not widget._toolbar_requested or widget._closing:
+                        continue
+                elif widget._closed:
+                    continue
                 if widget.isHidden():
                     widget.show()
                     widget.raise_()
 
     def _process_frame(self, image):
         if platform_support.IS_WINDOWS:
-            from ocr import grab_screen_pixmap
-            screen = QtWidgets.QApplication.screenAt(self.output_rect.center()) or QtWidgets.QApplication.primaryScreen()
-            local = self.output_rect.translated(-screen.geometry().topLeft())
-            self._output_frame = grab_screen_pixmap(screen, *local.getRect()).toImage()
+            if self.output_rect == self.region:
+                self._output_frame = image
+            else:
+                from ocr import grab_screen_pixmap
+                screen = QtWidgets.QApplication.screenAt(self.output_rect.center()) or QtWidgets.QApplication.primaryScreen()
+                local = self.output_rect.translated(-screen.geometry().topLeft())
+                self._output_frame = grab_screen_pixmap(screen, *local.getRect()).toImage()
         super()._process_frame(image)
 
     def paintEvent(self, event):
@@ -745,6 +762,7 @@ class OutputControls(QtWidgets.QFrame):
         self._gesture = None
         self._drag_offset = None
         self._closing = False
+        self._unmapped_for_capture = False
         self._errors = {}
         self._placed = False
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
@@ -900,8 +918,11 @@ class OutputControls(QtWidgets.QFrame):
         self.set_toolbar_visible(self.overlay.config.get('game_show_toolbar', True))
 
     def set_toolbar_visible(self, visible):
-        self.setVisible(bool(visible))
-        if visible:
+        self._toolbar_requested = bool(visible)
+        if self._unmapped_for_capture:
+            return
+        self.setVisible(self._toolbar_requested)
+        if self._toolbar_requested:
             self._capture_excluded = game_mode._exclude_from_windows_capture(self)
 
     def paintEvent(self, event):
@@ -1096,19 +1117,25 @@ class OutputControls(QtWidgets.QFrame):
         name = self.template_name.currentText().strip()
         if name not in self._template_names:
             return
+        from ocr import get_cached_ocr_config, _write_ocr_config_updates
+        cleared = False
         try:
-            TemplateStore().delete(name)
-            self._refresh_templates()
-            self.notice.hide()
-            from ocr import get_cached_ocr_config, _write_ocr_config_updates
             if get_cached_ocr_config().get('game_last_template') == name:
                 if not _write_ocr_config_updates({'game_last_template': ''}):
-                    from capture_regions import text as region_text
-                    self.notice.setText(region_text(self.language, 'save_error'))
-                    self.notice.show()
+                    raise OSError('Could not clear the selected template preference')
+                cleared = True
+            TemplateStore().delete(name)
         except Exception:
-            self.notice.setText(text(self.language, 'save_error'))
+            logger = logging.getLogger('clickntranslate.game')
+            logger.exception('Unable to delete output layout')
+            if cleared and not get_cached_ocr_config().get('game_last_template'):
+                if not _write_ocr_config_updates({'game_last_template': name}):
+                    logger.error('Unable to restore the selected template preference')
+            self.notice.setText(text(self.language, 'delete_template_error'))
             self.notice.show()
+        else:
+            self._refresh_templates()
+            self.notice.hide()
         self._resize_panel()
 
     def detach(self, overlay):

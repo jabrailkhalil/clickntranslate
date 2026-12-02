@@ -117,5 +117,3 @@ jobs:
     uses: ./.github/workflows/release-download-table.yml
     with:
       release_id: ${{ needs.draft.outputs.release_id }}
-    secrets:
-      VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}

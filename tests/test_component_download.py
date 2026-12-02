@@ -7,6 +7,7 @@ import threading
 
 import pytest
 
+import component_store
 from component_catalog import ComponentError
 from component_download import ComponentDownloader
 from component_store import ComponentStore
@@ -64,6 +65,56 @@ def specification(data, *urls):
     return hashlib.sha256(data).hexdigest(), {'size':len(data), 'urls':list(urls)}
 
 
+@pytest.mark.parametrize('location', ['verified-object', 'complete-partial', 'fresh-download'])
+def test_cancellation_while_hashing_stops_reading_and_reuses_complete_bytes(tmp_path, monkeypatch, location):
+    from pathlib import Path
+
+    store = ComponentStore(tmp_path)
+    chunk = 1024 * 1024
+    data = b'01234567' * (3 * chunk // 8)
+    digest, item = specification(data, 'https://example.org/one', 'https://example.org/two')
+    cached = store.object_path(digest)
+    partial = store.root / 'downloads' / digest
+    target = cached if location == 'verified-object' else partial
+    if location != 'fresh-download':
+        target.parent.mkdir(parents=True)
+        target.write_bytes(data)
+    reads, downloads = [], []
+
+    @contextmanager
+    def observe_open(path, mode):
+        with open(path, mode) as stream:
+            if Path(path) != target or mode != 'rb':
+                yield stream
+                return
+            class Reader:
+                def read(self, count):
+                    block = stream.read(count)
+                    if block:
+                        reads.append(len(block))
+                    return block
+            yield Reader()
+
+    def download(url, destination):
+        downloads.append(url)
+        Path(destination).write_bytes(data)
+
+    def check_cancel():
+        if reads:
+            raise InterruptedError('stop verifying this model')
+
+    with store.lock():
+        monkeypatch.setattr(component_store, 'open', observe_open, raising=False)
+        with pytest.raises(InterruptedError, match='stop verifying'):
+            store.obtain(digest, item, download, check_cancel)
+        assert sum(reads) <= chunk and reads
+        assert target.is_file()
+        assert cached.exists() == (location == 'verified-object')
+        result = store.obtain(digest, item, download, lambda: None)
+    assert result.read_bytes() == data
+    assert downloads == (item['urls'][:1] if location == 'fresh-download' else [])
+
+
 def test_canceled_download_resumes_exact_prefix_and_checks_full_digest(tmp_path):
     data = bytes(range(256)) * 1024
     canceled = []
@@ -89,6 +140,21 @@ def test_canceled_download_resumes_exact_prefix_and_checks_full_digest(tmp_path)
         assert calls[1] == (f'bytes={prefix}-', '"component-v1"')
         assert not partial.exists()
         assert not ComponentDownloader.metadata_path(partial).exists()
+
+
+def test_repair_reclaims_a_damaged_cache_object_before_downloading_another_copy(tmp_path):
+    store = ComponentStore(tmp_path)
+    data = b'approved runtime' * 128
+    digest, artifact = specification(data, 'https://example.org/runtime')
+    cached = store.object_path(digest)
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b'x' * len(data))
+    def replace(_url, destination):
+        assert not cached.exists()
+        from pathlib import Path
+        Path(destination).write_bytes(data)
+    with store.lock():
+        assert store.obtain(digest, artifact, replace, lambda: None).read_bytes() == data
 
 
 @pytest.mark.parametrize('mode', ['normal', 'ignore-range', 'bad-range', 'reject-range'])

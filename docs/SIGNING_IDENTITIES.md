@@ -21,5 +21,5 @@ not re-sign or modify this APK.
 
 Windows and Mac use the same existing self-signed identities as previous
 releases. These signatures do not imply a publicly trusted CA, Apple Developer
-ID, notarization or SmartScreen reputation. Verification files accompanying
-each release contain the public identities and signed package checksums.
+ID, notarization or SmartScreen reputation. The 1.8.3 release includes SHA-256 checksums for all nine downloads.
+The Android 1.8.3 APK (versionCode 46) uses the same certificate as 1.8.2.

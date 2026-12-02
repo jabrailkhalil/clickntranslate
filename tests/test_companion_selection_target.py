@@ -8,6 +8,8 @@ import pytest
 import assistant_text
 import clipboard_preservation
 import main
+from main import simulate_copy as native_copy_action
+import macos_desktop
 import platform_support
 import translater
 from test_selection_clipboard_preservation import FakeClipboard
@@ -77,11 +79,11 @@ def test_existing_wrong_target_is_rejected_before_any_clipboard_change(capture):
 def test_focus_is_rechecked_after_releasing_modifiers(capture, monkeypatch):
     owner = SelectionRequest()
 
-    def sleep(seconds):
-        if seconds == .35:
-            capture.foreground = 99
+    def release():
+        capture.foreground = 99
+        return True
 
-    monkeypatch.setattr(main.time, 'sleep', sleep)
+    monkeypatch.setattr('windows_selection.wait_for_modifier_release', release)
     owner.launch_translate_selection(expected_target=42)
     assert_focus_rejected(owner, capture)
     capture.copy.assert_not_called()
@@ -133,6 +135,13 @@ def test_lost_focus_after_copy_never_translates_another_window(capture, monkeypa
 def test_retry_checks_the_target_before_reading_again(capture, monkeypatch):
     owner = SelectionRequest()
     capture.copy_shortcut.side_effect = lambda: capture.clipboard.copy('')
+    read_foregrounds = []
+
+    def read():
+        read_foregrounds.append(capture.foreground)
+        return capture.clipboard.paste()
+
+    capture.read.side_effect = read
 
     def sleep(seconds):
         if seconds == .3:
@@ -141,8 +150,7 @@ def test_retry_checks_the_target_before_reading_again(capture, monkeypatch):
     monkeypatch.setattr(main.time, 'sleep', sleep)
     owner.launch_translate_selection(expected_target=42)
     assert_focus_rejected(owner, capture)
-    # The initial snapshot and first empty copy are the only reads.
-    assert capture.read.call_count == 2
+    assert read_foregrounds and set(read_foregrounds) == {42}
     assert capture.clipboard.text == 'Clipboard before selection'
 
 
@@ -250,12 +258,19 @@ def test_select_all_revalidates_focus_before_copying(capture, monkeypatch):
 
 
 def setup_fake_mac(capture, monkeypatch, *, permission=True):
-    target = (1234, 'Fake accessibility window')
+    target = macos_desktop.ForegroundTarget(1234, 'Fake accessibility window', 'Source field')
     capture.foreground = target
     native = SimpleNamespace(
         ensure_permission=mock.Mock(return_value=permission),
-        same_foreground_target=mock.Mock(side_effect=lambda expected: capture.foreground == expected),
+        same_foreground_target=mock.Mock(side_effect=lambda expected, **_: capture.foreground == expected),
         foreground_target=mock.Mock(side_effect=lambda: capture.foreground))
+    def send_shortcut(key, validate_target=None):
+        if validate_target is not None and not validate_target():
+            return False
+        assert key == 'c'
+        capture.copy_shortcut()
+        return True
+    native.send_edit_shortcut = mock.Mock(side_effect=send_shortcut)
     monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
     monkeypatch.setattr(platform_support, 'IS_MAC', True)
     monkeypatch.setitem(sys.modules, 'macos_desktop', native)
@@ -279,6 +294,113 @@ def test_mac_focus_change_does_not_copy(capture, monkeypatch):
     owner.launch_translate_selection(expected_target=target)
     assert_focus_rejected(owner, capture)
     capture.copy_shortcut.assert_not_called()
+
+
+@pytest.mark.parametrize('replace', [False, True])
+def test_mac_hotkey_does_not_copy_from_the_window_activated_during_worker_start(capture, monkeypatch, replace):
+    owner = SelectionRequest()
+    _target, native = setup_fake_mac(capture, monkeypatch)
+    def change_window(seconds):
+        if seconds == .35:
+            capture.foreground = (9999, 'Other window')
+    monkeypatch.setattr(main.time, 'sleep', change_window)
+    action = owner.launch_translate_replace_selection if replace else owner.launch_translate_selection
+    assert action() is True
+    native.foreground_target.assert_called_once_with()
+    capture.copy_shortcut.assert_not_called()
+    capture.copy.assert_not_called()
+    capture.provider.assert_not_called()
+    assert owner.finished == []  # A hotkey is independent of the companion panel.
+
+
+@pytest.mark.parametrize('verification', [False, True])
+def test_mac_copy_rechecks_the_source_after_waiting_for_held_modifiers(capture, monkeypatch, verification):
+    owner = SelectionRequest()
+    target, native = setup_fake_mac(capture, monkeypatch)
+    monkeypatch.setattr(main, 'simulate_copy', native_copy_action)
+    delivered = []
+    def send_after_modifiers(key, validate_target=None):
+        capture.foreground = (9999, 'Other window')
+        if validate_target is not None and not validate_target():
+            return False
+        delivered.append((key, capture.foreground))
+        return True
+    native.send_edit_shortcut.side_effect = send_after_modifiers
+    if verification:
+        replaced, _reason = main.replace_selected_text_in_foreground('Source selection', 'Result', target)
+        assert not replaced
+    else:
+        owner.launch_translate_selection(expected_target=target)
+        assert capture.clipboard.text == 'Clipboard before selection'
+    native.send_edit_shortcut.assert_called_once()
+    assert delivered == []
+    capture.provider.assert_not_called()
+
+
+@pytest.fixture
+def ax_fields(capture, monkeypatch):
+    monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
+    monkeypatch.setattr(platform_support, 'IS_MAC', True)
+    state = SimpleNamespace(focused='Field A', delivered=[])
+    front = SimpleNamespace(processIdentifier=lambda: 1234)
+    workspace = SimpleNamespace(frontmostApplication=lambda: front)
+    appkit = SimpleNamespace(NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: workspace))
+    def attribute(_application, name, _out):
+        if name == 'window':
+            return 0, 'Source window'
+        assert name == 'focused element'
+        return (0, state.focused) if state.focused is not None else (-25205, None)
+    accessibility = SimpleNamespace(AXUIElementCreateApplication=lambda pid: pid,
+                                    AXUIElementCopyAttributeValue=attribute,
+                                    kAXFocusedWindowAttribute='window', kAXFocusedUIElementAttribute='focused element')
+    monkeypatch.setitem(sys.modules, 'AppKit', appkit)
+    monkeypatch.setitem(sys.modules, 'ApplicationServices', accessibility)
+    monkeypatch.setitem(sys.modules, 'CoreFoundation', SimpleNamespace(CFEqual=lambda a, b: a == b))
+    monkeypatch.setattr(macos_desktop, 'ensure_permission', lambda *_: True)
+    def send(key, validate_target=None):
+        if validate_target is not None and not validate_target():
+            return False
+        state.delivered.append((key, state.focused))
+        if key == 'c':
+            # Both editors contain the same highlighted string.
+            capture.copy_shortcut()
+        return True
+    monkeypatch.setattr(macos_desktop, 'send_edit_shortcut', send)
+    return state
+
+
+@pytest.mark.parametrize('new_focus', ['Field B', None])
+@pytest.mark.parametrize('operation', ['select_all', 'replace'])
+def test_mac_replacement_never_targets_a_different_control_with_identical_text(capture, ax_fields, new_focus, operation):
+    original = macos_desktop.foreground_target()
+    ax_fields.focused = new_focus
+    if operation == 'select_all':
+        assert not main.select_all_text_in_foreground(original)
+    else:
+        replaced, _ = main.replace_selected_text_in_foreground('Source selection', 'Translation', original)
+        assert not replaced
+    assert ax_fields.delivered == []
+    capture.copy.assert_not_called()
+
+
+def test_mac_window_only_accessibility_preserves_reading_but_refuses_replacement(capture, ax_fields):
+    ax_fields.focused = None
+    owner = SelectionRequest()
+    owner.launch_translate_selection()
+    assert ax_fields.delivered == [('c', None)]
+    assert len(owner.shown_dialogs) == 1
+    ax_fields.delivered.clear()
+    capture.provider.reset_mock()
+    owner.launch_translate_replace_selection()
+    assert ax_fields.delivered == []
+    capture.provider.assert_not_called()
+
+
+def test_mac_replacement_still_verifies_selection_and_pastes_in_the_original_control(capture, ax_fields):
+    original = macos_desktop.foreground_target()
+    assert main.select_all_text_in_foreground(original)
+    assert main.replace_selected_text_in_foreground('Source selection', 'Translation', original) == (True, 'replaced')
+    assert ax_fields.delivered == [('a', 'Field A'), ('c', 'Field A'), ('v', 'Field A')]
 
 
 def test_mac_permission_denial_returns_false_without_starting_a_worker(capture, monkeypatch):
@@ -322,3 +444,129 @@ def test_already_captured_text_needs_no_foreground_or_clipboard_access(capture):
     capture.copy_shortcut.assert_not_called()
     capture.provider.assert_called_once_with('Captured text', 'es', 'en')
     assert owner.finished == [True]
+
+
+@pytest.mark.parametrize('system', ['windows', 'macos'])
+@pytest.mark.parametrize('new_value', ['New external copy', 'Source selection'])
+@pytest.mark.parametrize('when', ['after_publication', 'during_read'])
+def test_external_copy_wins_over_a_later_cancelled_capture(capture, monkeypatch, system, new_value, when):
+    import threading
+    owner = SelectionRequest()
+    token = threading.Event()
+    for name in ('_companion_selection_status_signal', '_companion_selection_hide_status_signal',
+                 '_companion_selection_result_signal', '_companion_selection_finished_signal'):
+        setattr(owner, name, SimpleNamespace(emit=mock.Mock()))
+    target = setup_fake_mac(capture, monkeypatch)[0] if system == 'macos' else 42
+    clipboard = capture.clipboard
+    generations = []
+
+    def external_copy():
+        if not generations:
+            clipboard.copy(new_value)
+            generations.append(clipboard.sequence)
+
+    def read():
+        text = clipboard.paste()
+        if when == 'during_read' and text == 'Source selection':
+            external_copy()
+        return text
+
+    def sleep(seconds):
+        if when == 'after_publication' and seconds == .25:
+            external_copy()
+
+    def cancel_provider(*_args, **_kwargs):
+        token.set()
+        return 'Late translation'
+
+    capture.read.side_effect = read
+    capture.provider.side_effect = cancel_provider
+    monkeypatch.setattr(main.time, 'sleep', sleep)
+    owner.launch_translate_selection(expected_target=target, _request_token=token)
+    assert generations == [clipboard.sequence] and clipboard.text == new_value
+    capture.provider.assert_not_called()
+    assert owner.finished == [False]
+
+
+@pytest.mark.parametrize('system', ['windows', 'macos'])
+@pytest.mark.parametrize('when', ['snapshot', 'clear'])
+def test_a_copy_made_while_preparing_capture_is_never_replaced_by_the_source(capture, monkeypatch, system, when):
+    owner = SelectionRequest()
+    target = setup_fake_mac(capture, monkeypatch)[0] if system == 'macos' else 42
+    clipboard = capture.clipboard
+    external = 'A different application copied this'
+    generations = []
+
+    def read():
+        value = clipboard.paste()
+        if when == 'snapshot' and not generations:
+            clipboard.copy(external)
+            generations.append(clipboard.sequence)
+        return value
+
+    def copy(text):
+        clipboard.copy(text)
+        if when == 'clear' and text == '' and not generations:
+            clipboard.copy(external)
+            generations.append(clipboard.sequence)
+        return True
+
+    capture.read.side_effect = read
+    capture.copy.side_effect = copy
+    owner.launch_translate_selection(expected_target=target)
+    assert generations == [clipboard.sequence] and clipboard.text == external
+    capture.copy_shortcut.assert_not_called()
+    capture.provider.assert_not_called()
+
+
+@pytest.mark.parametrize('system', ['windows', 'macos'])
+@pytest.mark.parametrize('when', ['writing_marker', 'reading_verification'])
+@pytest.mark.parametrize('new_value', ['Another document', 'Source selection'])
+def test_external_copy_during_replacement_verification_keeps_its_generation(
+        capture, monkeypatch, system, when, new_value):
+    owner = SelectionRequest()
+    paste = mock.Mock()
+    monkeypatch.setattr(main, 'simulate_paste', paste)
+    target = 42
+    if system == 'macos':
+        target, native = setup_fake_mac(capture, monkeypatch)
+        original_send = native.send_edit_shortcut.side_effect
+
+        def send(key, validate_target=None):
+            if key == 'v':
+                if not validate_target():
+                    return False
+                paste()
+                return True
+            return original_send(key, validate_target)
+        native.send_edit_shortcut.side_effect = send
+
+    clipboard = capture.clipboard
+    verifying = []
+    foreign = []
+
+    def publish():
+        clipboard.copy(new_value)
+        foreign.append(clipboard.sequence)
+
+    def write(value):
+        clipboard.copy(value)
+        if str(value).startswith('__CLICKNTRANSLATE_SELECTION_'):
+            verifying.append(True)
+            if when == 'writing_marker':
+                publish()
+        return True
+
+    def read():
+        value = clipboard.paste()
+        if verifying and not foreign and when == 'reading_verification' and value == 'Source selection':
+            publish()
+        return value
+
+    capture.copy.side_effect = write
+    capture.read.side_effect = read
+    owner.launch_translate_replace_selection(expected_target=target)
+    assert foreign == [clipboard.sequence] and clipboard.text == new_value
+    paste.assert_not_called()
+    capture.provider.assert_called_once_with('Source selection', 'es', 'en')
+    assert len(owner.shown_dialogs) == 1 and owner.shown_dialogs[0][0] == 'Translated selection'

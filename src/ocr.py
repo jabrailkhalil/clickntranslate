@@ -734,8 +734,8 @@ def get_portable_dir():
 
 def get_data_file(filename):
     data_dir = os.path.join(get_portable_dir(), "data")
-    if not os.path.exists(data_dir):
-        os.makedirs(data_dir)
+    if not os.path.isdir(data_dir):
+        os.makedirs(data_dir, exist_ok=True)
     return os.path.join(data_dir, filename)
 
 def _new_ocr_session_id(mode):
@@ -2437,11 +2437,10 @@ def _find_translate_pair_index(combo, source_code, target_code=None):
     return -1
 
 def _write_ocr_config_updates(updates):
-    global _ocr_config_cache, _ocr_config_mtime
     config_path = get_data_file("config.json")
     try:
         try:
-            with open(config_path, 'r', encoding='utf-8') as f:
+            with open(config_path, 'r', encoding='utf-8-sig') as f:
                 config = json.load(f)
         except FileNotFoundError:
             config = {}
@@ -2453,11 +2452,7 @@ def _write_ocr_config_updates(updates):
         config.update(updates)
         from atomic_storage import write_json
         write_json(config_path, config, indent=4)
-        _ocr_config_cache = config
-        try:
-            _ocr_config_mtime = os.path.getmtime(config_path)
-        except Exception:
-            _ocr_config_mtime = 0
+        invalidate_ocr_config_cache()
         # Keep the live main window in sync. Otherwise a later save from the
         # settings screen can overwrite a language pair that the OCR/fullscreen
         # overlay has already persisted to disk.
@@ -2497,36 +2492,31 @@ def _remove_auto_mode_from_config(config):
 
 # --- Кэширование конфигурации ---
 _ocr_config_cache = None
-_ocr_config_mtime = 0
+_ocr_config_revision = None
 
 
 def invalidate_ocr_config_cache():
     """Force the next OCR action to read settings freshly from disk."""
-    global _ocr_config_cache, _ocr_config_mtime
+    global _ocr_config_cache, _ocr_config_revision
     _ocr_config_cache = None
-    _ocr_config_mtime = 0
+    _ocr_config_revision = None
 
 def get_cached_ocr_config():
     """Возвращает закэшированную конфигурацию OCR."""
-    global _ocr_config_cache, _ocr_config_mtime
+    global _ocr_config_cache, _ocr_config_revision
     config_path = get_data_file("config.json")
-    try:
-        mtime = os.path.getmtime(config_path)
-        if _ocr_config_cache is None or mtime > _ocr_config_mtime:
-            with open(config_path, "r", encoding="utf-8") as f:
-                _ocr_config_cache = json.load(f)
-            auto_updates = _remove_auto_mode_from_config(_ocr_config_cache)
-            if auto_updates:
-                try:
-                    with open(config_path, "w", encoding="utf-8") as f:
-                        json.dump(_ocr_config_cache, f, ensure_ascii=False, indent=4)
-                    mtime = os.path.getmtime(config_path)
-                except Exception as e:
-                    logging.warning(f"Failed to remove AUTO OCR config values: {e}")
-            _ocr_config_mtime = mtime
-    except Exception:
-        if _ocr_config_cache is None:
-            _ocr_config_cache = {}
+    from atomic_storage import read_cached_settings, write_json
+
+    def prepare(values):
+        if _remove_auto_mode_from_config(values):
+            try:
+                write_json(config_path, values, indent=4)
+            except OSError as error:
+                logging.warning("Failed to remove AUTO OCR config values: %s", error)
+        return values
+
+    _ocr_config_cache, _ocr_config_revision = read_cached_settings(
+        config_path, _ocr_config_cache, _ocr_config_revision, default=dict, prepare=prepare)
     return _ocr_config_cache
 
 def load_ocr_config():
@@ -2542,7 +2532,7 @@ def ocr_dim_strength(config=None):
         value = 60
     return max(0, min(80, value))
 
-def _save_translation_history_sync(original_text, translated_text, language):
+def _save_translation_history_sync(original_text, translated_text, language, *, submitted=None):
     """Синхронная запись в историю переводов (выполняется в отдельном потоке)."""
     try:
         config = get_cached_ocr_config()
@@ -2558,14 +2548,15 @@ def _save_translation_history_sync(original_text, translated_text, language):
             "language": language,
             "original": original_text,
             "translated": translated_text
-        })
+        }, submitted=submitted)
     except Exception as error:
         logging.error("Translation history save refused; existing data preserved (%s)", type(error).__name__)
 
 def save_translation_history(original_text, translated_text, language):
     """Асинхронно сохранить перевод в историю (не блокирует UI)."""
-    import threading
-    threading.Thread(target=_save_translation_history_sync, args=(original_text, translated_text, language), daemon=True).start()
+    if get_cached_ocr_config().get('history', True):
+        from history_storage import queue_write
+        queue_write(_save_translation_history_sync, original_text, translated_text, language)
 
 async def run_ocr_with_engine(bitmap, engine):
     debug_log("run_ocr_with_engine called")
@@ -2624,7 +2615,11 @@ def usable_ocr_engine(engine):
     return default
 
 
-def grab_screen_pixmap(screen, x=0, y=0, width=-1, height=-1):
+class _CaptureRequestDeclined(Exception):
+    """The current capture must close after a desktop permission decision."""
+
+
+def grab_screen_pixmap(screen, x=0, y=0, width=-1, height=-1, *, capture_mode=None):
     """Grab (part of) `screen`.
 
     Windows and X11 read the root window through Qt. Wayland refuses that, so
@@ -2636,28 +2631,23 @@ def grab_screen_pixmap(screen, x=0, y=0, width=-1, height=-1):
     if platform_support.IS_MAC:
         from macos_desktop import permission_granted
         if not permission_granted("screen"):
+            if capture_mode is not None:
+                raise _CaptureRequestDeclined("macOS Screen Recording permission is unavailable")
             return QtGui.QPixmap()
     wants_region = width > 0 and height > 0
     if platform_support.IS_LINUX and platform_support.is_wayland():
         import linux_capture
 
         try:
-            pixmap = linux_capture.grab_screen(screen)
+            pixmap = linux_capture.grab_screen(screen, capture_mode=capture_mode)
         except linux_capture.CaptureError as exc:
-            # Never raise into a Qt callback: an escaping exception is what left
-            # the 1.5.4 full-screen overlay spinning forever. Callers already
-            # handle a null pixmap and report it.
+            if capture_mode is not None and isinstance(exc, linux_capture.CaptureDeclined):
+                raise _CaptureRequestDeclined(str(exc)) from exc
             logging.error(f"Screen capture is unavailable: {exc}")
             return QtGui.QPixmap()
         if pixmap.isNull() or not wants_region:
             return pixmap
-        ratio = pixmap.width() / max(1, screen.geometry().width())
-        return pixmap.copy(
-            int(round(x * ratio)),
-            int(round(y * ratio)),
-            int(round(width * ratio)),
-            int(round(height * ratio)),
-        )
+        return crop_frozen_pixmap(pixmap, QtCore.QRect(x, y, width, height))
     if wants_region:
         return screen.grabWindow(0, x, y, width, height)
     return screen.grabWindow(0)
@@ -2665,13 +2655,14 @@ def grab_screen_pixmap(screen, x=0, y=0, width=-1, height=-1):
 
 def crop_frozen_pixmap(pixmap, logical_rect):
     """Convert overlay coordinates to device pixels without losing Retina detail."""
+    from capture_regions import scaled_pixel_rect
     ratio = float(pixmap.devicePixelRatioF() or 1.0)
     logical_bounds = QtCore.QRect(0, 0, round(pixmap.width() / ratio), round(pixmap.height() / ratio))
     clipped = logical_rect.intersected(logical_bounds)
     if clipped.isEmpty():
         return QtGui.QPixmap()
-    return pixmap.copy(QtCore.QRect(round(clipped.x() * ratio), round(clipped.y() * ratio),
-                                    round(clipped.width() * ratio), round(clipped.height() * ratio)))
+    pixels = scaled_pixel_rect(clipped, ratio).intersected(pixmap.rect())
+    return pixmap.copy(pixels) if not pixels.isEmpty() else QtGui.QPixmap()
 
 
 def load_image_from_pil(pil_image):
@@ -4570,7 +4561,8 @@ class ScreenCaptureOverlay(QWidget):
             drawn_any = False
             target_screen = self._active_screen or self._get_active_screen()
             if target_screen is not None:
-                shot = grab_screen_pixmap(target_screen)
+                capture_mode = f"capture:{self.mode}"
+                shot = grab_screen_pixmap(target_screen, capture_mode=capture_mode)
                 logging.debug(
                     f"[OCR:{session_id}] Frozen grab attempt full screen; screen={_screen_to_text(target_screen)}, "
                     f"shot_null={shot.isNull()}, shot_size={shot.width()}x{shot.height()}, dpr={shot.devicePixelRatio():.3f}"
@@ -4579,7 +4571,8 @@ class ScreenCaptureOverlay(QWidget):
                 # Retrying it would reopen a permission dialog just cancelled
                 # by the user, without changing the capture strategy.
                 if shot.isNull() and not (platform_support.IS_LINUX and platform_support.is_wayland()):
-                    shot = grab_screen_pixmap(target_screen, 0, 0, screen_rect.width(), screen_rect.height())
+                    shot = grab_screen_pixmap(target_screen, 0, 0, screen_rect.width(), screen_rect.height(),
+                                              capture_mode=capture_mode)
                     logging.debug(
                         f"[OCR:{session_id}] Frozen grab retry; shot_null={shot.isNull()}, "
                         f"shot_size={shot.width()}x{shot.height()}, dpr={shot.devicePixelRatio():.3f}"
@@ -4599,6 +4592,10 @@ class ScreenCaptureOverlay(QWidget):
                 self._frozen_background = None
                 self._frozen_background_rect = QtCore.QRect()
                 logging.warning(f"[OCR:{session_id}] Frozen background not captured; drawn_any=False")
+        except _CaptureRequestDeclined:
+            self._frozen_background = None
+            self._frozen_background_rect = QtCore.QRect()
+            raise
         except Exception as e:
             logging.exception(f"[OCR:{session_id}] Failed to capture frozen OCR background: {e}")
             self._frozen_background = None
@@ -4648,7 +4645,7 @@ class ScreenCaptureOverlay(QWidget):
             self._restore_area(config)
             logging.info(
                 f"[OCR:{self._session_id}] Active screen: {_screen_to_text(self._active_screen)}; "
-                f"overlay_rect=({_rect_to_text(overlay_rect)}); freeze={self._freeze_screen_on_ocr}; "
+                f"overlay_rect=({_rect_to_text(overlay_rect)}); freeze={self._freeze_required()}; "
                 f"all_screens={[ _screen_to_text(scr) for scr in QApplication.screens() ]}"
             )
             self._capture_frozen_background(overlay_rect)
@@ -4686,6 +4683,8 @@ class ScreenCaptureOverlay(QWidget):
 
             self.update()
             logging.info(f"[OCR:{self._session_id}] Overlay show command executed.")
+        except _CaptureRequestDeclined:
+            raise
         except Exception as e:
             logging.exception(f"[OCR:{getattr(self, '_session_id', 'unknown')}] Error showing overlay: {e}")
 
@@ -4807,7 +4806,7 @@ class ScreenCaptureOverlay(QWidget):
             QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
             # On Windows the compositor can lag one frame behind the widget state.
             # A tiny wait prevents capturing our own selection rectangle on small snippets.
-            if not self._freeze_screen_on_ocr:
+            if self._frozen_background is None:
                 QtCore.QThread.msleep(16)
                 QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
             elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -4875,10 +4874,9 @@ class ScreenCaptureOverlay(QWidget):
         # чтобы сохранить привычное поведение существующих установок.
         no_dimming = not self._dim_screen_during_ocr
 
-        # Если включена заморозка экрана — рисуем заготовленный кадр
-        if self._freeze_screen_on_ocr and (self._frozen_background is None or self._frozen_background.isNull()):
-            self._capture_frozen_background(self.geometry())
-        if self._freeze_screen_on_ocr and self._frozen_background is not None and not self._frozen_background.isNull():
+        # Only the explicit capture action can acquire a frame or open a portal.
+        has_frozen_frame = self._frozen_background is not None and not self._frozen_background.isNull()
+        if has_frozen_frame:
             painter.drawPixmap(0, 0, self._frozen_background)
 
         # Если не требуется затемнение, рисуем минимальный невидимый фон для перехвата мыши
@@ -4898,9 +4896,9 @@ class ScreenCaptureOverlay(QWidget):
             if not no_dimming:
                 painter.setCompositionMode(QtGui.QPainter.CompositionMode_Clear)
                 painter.fillRect(rect, QtGui.QColor(0, 0, 0, 0))
-                if self._freeze_screen_on_ocr and self._frozen_background is not None and not self._frozen_background.isNull():
-                    painter.drawPixmap(rect, crop_frozen_pixmap(self._frozen_background, rect))
                 painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+                if has_frozen_frame:
+                    painter.drawPixmap(rect, crop_frozen_pixmap(self._frozen_background, rect))
             else:
                 # В режиме без затемнения добавляем легкий полупрозрачный белый фон
                 # чтобы область выделения была видна
@@ -5337,10 +5335,9 @@ class ScreenCaptureOverlay(QWidget):
 
         local_rect = QtCore.QRect(clipped_global_rect)
         local_rect.translate(-screen_geo.x(), -screen_geo.y())
-        attempts = [
-            ("screen-local", local_rect),
-            ("global-fallback", clipped_global_rect),
-        ]
+        attempts = [("screen-local", local_rect)]
+        if not (platform_support.IS_LINUX and platform_support.is_wayland()):
+            attempts.append(("global-fallback", clipped_global_rect))
 
         for attempt_name, attempt_rect in attempts:
             if attempt_rect.width() <= 0 or attempt_rect.height() <= 0:
@@ -5489,11 +5486,7 @@ class ScreenCaptureOverlay(QWidget):
         screenshot = QtGui.QPixmap()
         grab_attempt = ""
         captured_global_rect = global_rect
-        if (
-            self._freeze_screen_on_ocr
-            and self._frozen_background is not None
-            and not self._frozen_background.isNull()
-        ):
+        if self._frozen_background is not None and not self._frozen_background.isNull():
             ratio = float(self._frozen_background.devicePixelRatioF() or 1.0)
             bounds = QtCore.QRect(0, 0, round(self._frozen_background.width() / ratio),
                                  round(self._frozen_background.height() / ratio))
@@ -5545,7 +5538,7 @@ class ScreenCaptureOverlay(QWidget):
             "global_rect": _rect_to_text(global_rect),
             "grab_attempt": grab_attempt,
             "target_screen": _screen_to_text(target_screen),
-            "frozen": bool(self._freeze_screen_on_ocr),
+            "frozen": grab_attempt == "frozen-background",
         }
         _save_pixmap_debug(screenshot, session_id, "raw_capture")
 
@@ -6174,6 +6167,38 @@ def _is_gui_thread():
     return app is not None and QtCore.QThread.currentThread() == app.thread()
 
 
+class _CaptureDispatcher(QtCore.QObject):
+    @QtCore.pyqtSlot(object)
+    def dispatch(self, callback):
+        try:
+            callback()
+        except Exception:
+            logging.exception("Could not start the queued screen capture")
+
+
+_capture_dispatch_lock = threading.Lock()
+
+
+def _queue_capture_outside_gui(callback):
+    app = QApplication.instance()
+    if app is None:
+        if threading.current_thread() is threading.main_thread():
+            return False  # The standalone entry point creates its own QApplication.
+        logging.warning("A worker cannot start screen capture before the GUI is available")
+        return True
+    if QtCore.QThread.currentThread() == app.thread():
+        return False
+    with _capture_dispatch_lock:
+        dispatcher = getattr(app, '_ocr_capture_dispatcher', None)
+        if dispatcher is None:
+            dispatcher = _CaptureDispatcher()
+            dispatcher.moveToThread(app.thread())
+            app._ocr_capture_dispatcher = dispatcher
+    QtCore.QMetaObject.invokeMethod(dispatcher, 'dispatch', QtCore.Qt.QueuedConnection,
+                                     QtCore.Q_ARG(object, callback))
+    return True
+
+
 def prepare_overlay(mode="ocr"):
     """Cache an overlay without ever constructing QWidget objects off-thread."""
     if not _is_gui_thread():
@@ -6242,7 +6267,7 @@ def get_or_show_overlay(mode="ocr"):
             pass
 
     # Создаем или показываем оверлей
-    ov = _OVERLAY_POOL.get(mode)
+    ov = _OVERLAY_POOL.pop(mode, None)
     app = QApplication.instance()
     if ov is not None and app is not None and ov.thread() != app.thread():
         logging.warning(f"Ignoring cached {mode} OCR overlay created outside the GUI thread")
@@ -6255,13 +6280,20 @@ def get_or_show_overlay(mode="ocr"):
 
     # Keep reference to prevent garbage collection
     _ACTIVE_OVERLAYS[mode] = ov
-    _OVERLAY_POOL[mode] = None
 
 def run_screen_capture(mode="ocr"):
+    if _queue_capture_outside_gui(functools.partial(run_screen_capture, mode)):
+        return
     from mode_coordinator import release_mode, request_mode
 
     mode_name = f"capture:{mode}"
-    if not request_mode(mode_name, stop_screen_capture_modes):
+    stopped = False
+    def stop_area():
+        nonlocal stopped
+        stopped = True
+        stop_screen_capture_modes()
+
+    if not request_mode(mode_name, stop_area):
         return
     app = QApplication.instance()
     try:
@@ -6281,8 +6313,13 @@ def run_screen_capture(mode="ocr"):
             app.exec_()
         else:
             get_or_show_overlay(mode)
+    except _CaptureRequestDeclined as exc:
+        if not stopped:
+            release_mode(mode_name)
+        logging.info("Area capture stopped: %s", exc)
     except Exception:
-        release_mode(mode_name)
+        if not stopped:
+            release_mode(mode_name)
         raise
 
 def warm_up():
@@ -6297,6 +6334,26 @@ def warm_up():
 # ============================================================
 # Fullscreen Translate — OCR all text on screen and overlay translations
 # ============================================================
+
+def _bridged_screen_group(groups, candidates, closest, x, y, right_edge, bottom_edge):
+    # A slightly lower middle word can arrive after both ends of a line.
+    # Join its neighbors only for ordinary word spacing and aligned glyphs.
+    left_neighbor = right_neighbor = None
+    for index in candidates:
+        _, left, right, top, bottom = groups[index]
+        height = min(bottom - top, bottom_edge - y)
+        if max(abs(y - top), abs(bottom_edge - bottom)) > height / 8:
+            continue
+        if 0 <= x - right <= height / 2 and (left_neighbor is None or right > groups[left_neighbor][2]):
+            left_neighbor = index
+        elif 0 <= left - right_edge <= height / 2 and (right_neighbor is None or left < groups[right_neighbor][1]):
+            right_neighbor = index
+    if closest == left_neighbor:
+        return right_neighbor
+    if closest == right_neighbor:
+        return left_neighbor
+    return None
+
 
 def _group_screen_ocr_lines(lines_data, *, join_paragraphs=False):
     """Return stable visual lines, merging only fragments on the same baseline.
@@ -6317,7 +6374,7 @@ def _group_screen_ocr_lines(lines_data, *, join_paragraphs=False):
             continue
         try:
             x, y, width, height = (float(item[0]), float(item[1]), float(item[2]), float(item[3]))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         text = str(item[4] or "").strip()
         if not text or not all(math.isfinite(value) for value in (x, y, width, height)) or width <= 0 or height <= 0:
@@ -6329,37 +6386,54 @@ def _group_screen_ocr_lines(lines_data, *, join_paragraphs=False):
     active = []
     for line in lines:
         x, y, width, height, _text = line
+        right_edge, bottom_edge = x + width, y + height
         best_group = None
         best_gap = None
+        competing_groups = None
         # Finished baselines cannot match this or any following box. Cache
         # bounds instead of repeatedly scanning all members of every group.
         active = [index for index in active if groups[index][4] > y]
         for group_index in active:
             _members, left, right, top, bottom = groups[group_index]
-            vertical_overlap = max(0.0, min(y + height, bottom) - max(y, top))
+            vertical_overlap = max(0.0, min(bottom_edge, bottom) - max(y, top))
             vertical_ratio = vertical_overlap / max(1.0, min(height, bottom - top))
-            horizontal_gap = max(0.0, max(left, x) - min(right, x + width))
+            horizontal_gap = max(0.0, max(left, x) - min(right, right_edge))
             same_baseline = vertical_ratio >= 0.58
             close_fragment = horizontal_gap <= max(18.0, 1.25 * max(height, bottom - top))
             if not (same_baseline and close_fragment):
                 continue
+            if best_group is not None:
+                if competing_groups is None:
+                    competing_groups = [best_group]
+                competing_groups.append(group_index)
             if best_gap is None or horizontal_gap < best_gap:
                 best_group = group_index
                 best_gap = horizontal_gap
         if best_group is None:
             active.append(len(groups))
-            groups.append([[line], x, x + width, y, y + height])
+            groups.append([[line], x, right_edge, y, bottom_edge])
         else:
             group = groups[best_group]
             group[0].append(line)
+            if competing_groups:
+                other_index = _bridged_screen_group(groups, competing_groups, best_group, x, y, right_edge, bottom_edge)
+                if other_index is not None:
+                    members, left, right, top, bottom = groups[other_index]
+                    group[0].extend(members)
+                    members.clear()
+                    active.remove(other_index)
+                    x, right_edge = min(x, left), max(right_edge, right)
+                    y, bottom_edge = min(y, top), max(bottom_edge, bottom)
             group[1] = min(group[1], x)
-            group[2] = max(group[2], x + width)
+            group[2] = max(group[2], right_edge)
             group[3] = min(group[3], y)
-            group[4] = max(group[4], y + height)
+            group[4] = max(group[4], bottom_edge)
 
     blocks = []
     from ocr_text_layout import inline_reading_order
     for group, min_x, max_x, min_y, max_y in groups:
+        if not group:
+            continue
         ordered = inline_reading_order(group, position=lambda item: item[0],
                                        text=lambda item: item[4])
         text = " ".join(item[4] for item in ordered)
@@ -6546,7 +6620,12 @@ class FullScreenOCRWorker(QtCore.QThread):
                 return
             if isinstance(self.bitmap, QtGui.QImage):
                 self.bitmap = _position_ocr_bitmap(self.bitmap, self.engine)
-                if self.bitmap is None or self._is_cancelled():
+                if self._is_cancelled():
+                    return
+                if self.bitmap is None:
+                    language = get_cached_ocr_config().get('interface_language', 'en')
+                    self.error_message = ocr_ui_text(language, 'ocr_init_failed')
+                    self.result_ready.emit([])
                     return
             if self.engine != "windows":
                 from api_providers import VISION_ENGINES, recognize_regions
@@ -6618,6 +6697,46 @@ def create_position_ocr_worker(qimage, language_code, engine, *, cancel_check=No
     return FullScreenOCRWorker(QtGui.QImage(qimage), language_code, engine=engine, cancel_check=cancel_check)
 
 
+_SCREEN_TEXT_PADDING = 2.0
+
+
+def _layout_screen_translation_blocks(blocks, viewport_height, layout_block):
+    """Check only nearby rows when expanding a translated label horizontally."""
+    band_height = 32
+    rows = {}
+    rectangles = []
+
+    def row_numbers(rect, padding=0.0):
+        top, bottom = rect.top() - padding, rect.bottom() + padding
+        if rect.isEmpty() or not math.isfinite(top) or not math.isfinite(bottom):
+            return ()
+        top = max(0.0, top)
+        bottom = min(float(viewport_height), bottom)
+        if top > bottom:
+            return ()
+        return range(int(top) // band_height, int(bottom) // band_height + 1)
+
+    def add(rect):
+        index = len(rectangles)
+        rect = QtCore.QRectF(rect).normalized()
+        rectangles.append(rect)
+        for row in row_numbers(rect):
+            rows.setdefault(row, []).append(index)
+
+    for rect, _source, _translated in blocks:
+        add(rect)
+    painted = []
+    for index, (rect, source, translated) in enumerate(blocks):
+        neighbours = set()
+        for row in row_numbers(rect, _SCREEN_TEXT_PADDING):
+            neighbours.update(rows.get(row, ()))
+        neighbours.discard(index)
+        layout = layout_block(rect, source, translated, obstacles=[rectangles[i] for i in neighbours])
+        add(layout[0])
+        painted.append((rect, source, translated, layout))
+    return painted
+
+
 class FullScreenTranslateOverlay(QWidget):
     """Overlay that translates all visible text on screen and shows translations at original positions."""
 
@@ -6630,6 +6749,7 @@ class FullScreenTranslateOverlay(QWidget):
         self.setCursor(QtCore.Qt.ArrowCursor)
 
         self.translated_blocks = []  # list of (QRectF, original, translated)
+        self._layout_cache = None
         self.loading = False
         self.error_message = None
         self._lines_data = []
@@ -6643,7 +6763,7 @@ class FullScreenTranslateOverlay(QWidget):
         self._rerun_timer = QtCore.QTimer(self)
         self._rerun_timer.setSingleShot(True)
         self._rerun_timer.setInterval(180)
-        self._rerun_timer.timeout.connect(self._restart_translation_from_controls)
+        self._rerun_timer.timeout.connect(self._start_pending_fullscreen_ocr)
 
         # Read config
         config = get_cached_ocr_config()
@@ -6661,7 +6781,7 @@ class FullScreenTranslateOverlay(QWidget):
         target_screen = QApplication.screenAt(cursor_pos) or QApplication.primaryScreen()
         geo = target_screen.geometry()
 
-        self.screenshot = grab_screen_pixmap(target_screen, 0, 0, geo.width(), geo.height())
+        self.screenshot = grab_screen_pixmap(target_screen, 0, 0, geo.width(), geo.height(), capture_mode="fullscreen")
         self._ocr_scale_x = (self.screenshot.width() / geo.width()) if geo.width() and not self.screenshot.isNull() else 1.0
         self._ocr_scale_y = (self.screenshot.height() / geo.height()) if geo.height() and not self.screenshot.isNull() else 1.0
         self.setGeometry(geo)
@@ -6778,8 +6898,7 @@ class FullScreenTranslateOverlay(QWidget):
 
     def _on_fullscreen_target_changed(self):
         self._update_fullscreen_swap_enabled()
-        if self._persist_fullscreen_pair():
-            self._rerun_timer.start()
+        self._restart_translation_from_controls(debounce=True)
 
     def _update_fullscreen_swap_enabled(self):
         source = self.lang_combo.currentData()
@@ -6828,21 +6947,30 @@ class FullScreenTranslateOverlay(QWidget):
             })
         return bool(valid)
 
-    def _restart_translation_from_controls(self):
-        """Immediately rerun OCR and translation for the selected direction."""
+    def _restart_translation_from_controls(self, *, debounce=False):
+        # Detach the old result immediately. Only starting the new OCR is
+        # debounced while the user moves through several language choices.
+        self._translation_run_id += 1
+        self._pending_translation_pair = None
+        self.translated_blocks.clear()
+        self._layout_cache = None
+        for worker in list(self._ocr_workers):
+            try:
+                worker.requestInterruption()
+            except RuntimeError:
+                pass
         if not self._persist_fullscreen_pair():
+            self._rerun_timer.stop()
+            key = 'no_installed_languages' if self.lang_combo.currentData() is None else 'no_installed_translation_pairs'
+            self._fail_translation(self._translation_run_id, key)
             return
         self.src_lang = _combo_data_to_ocr_language(self.lang_combo.currentData(), "en")
         self.tgt_lang = _normalize_app_language_code(
             self.target_lang_combo.currentData(),
             default_target_for_source(self.src_lang),
         )
-        if self.src_lang == self.tgt_lang:
-            return
         self.ocr_language = self.src_lang
-        self._translation_run_id += 1
         self.loading = True
-        self.translated_blocks.clear()
         self.error_message = None
         self.update()
 
@@ -6851,21 +6979,13 @@ class FullScreenTranslateOverlay(QWidget):
         # and let the currently running native call finish; its result is already
         # invalidated by translation_run_id and will be ignored.
         self._pending_translation_pair = (self.src_lang, self.tgt_lang)
-        if self._ocr_workers:
-            logging.info(
-                f"FullScreenOverlay: queued latest OCR pair "
-                f"({self.src_lang}->{self.tgt_lang}); waiting for the active worker"
-            )
-            for worker in list(self._ocr_workers):
-                try:
-                    worker.requestInterruption()
-                except RuntimeError:
-                    pass
-            return
-        self._start_pending_fullscreen_ocr()
+        if debounce:
+            self._rerun_timer.start()
+        else:
+            self._start_pending_fullscreen_ocr()
 
     def _start_pending_fullscreen_ocr(self):
-        if self._ocr_workers or not self._pending_translation_pair:
+        if self._ocr_workers or not self._pending_translation_pair or self._rerun_timer.isActive():
             return
         source_code, target_code = self._pending_translation_pair
         self._pending_translation_pair = None
@@ -6903,10 +7023,16 @@ class FullScreenTranslateOverlay(QWidget):
         worker.translation_target_code = target_code
         self.ocr_worker = worker
         self._ocr_workers.add(worker)
-        worker.result_ready.connect(self._on_fullscreen_ocr_result)
-        worker.finished.connect(self._release_finished_ocr_worker)
-        worker.finished.connect(worker.deleteLater)
-        worker.start()
+        try:
+            worker.result_ready.connect(self._on_fullscreen_ocr_result)
+            worker.finished.connect(self._release_finished_ocr_worker)
+            worker.finished.connect(worker.deleteLater)
+            worker.start()
+        except Exception:
+            self._ocr_workers.discard(worker)
+            self.ocr_worker = None
+            worker.deleteLater()
+            raise
 
     @QtCore.pyqtSlot(object)
     def _on_fullscreen_ocr_result(self, lines):
@@ -6940,8 +7066,11 @@ class FullScreenTranslateOverlay(QWidget):
             return
 
         try:
-            from api_providers import VisionLayout
-            self._lines_data = lines_data if isinstance(lines_data, VisionLayout) else _group_screen_ocr_lines(lines_data, join_paragraphs=get_cached_ocr_config().get('ocr_join_paragraphs', True) is True)
+            if getattr(lines_data, 'translations', None) is not None:
+                self._lines_data = lines_data
+            else:
+                self._lines_data = _group_screen_ocr_lines(
+                    lines_data, join_paragraphs=get_cached_ocr_config().get('ocr_join_paragraphs', True) is True)
             if not self._lines_data:
                 self._fail_translation(run_id, "screen_no_text")
                 return
@@ -6957,6 +7086,8 @@ class FullScreenTranslateOverlay(QWidget):
             self._fail_translation(run_id, "translation_failed")
 
     def _translate_all(self, run_id, lines_data, source_code, target_code):
+        if run_id != self._translation_run_id:
+            return
         blocks = []
         error_message = ""
         try:
@@ -6999,13 +7130,19 @@ class FullScreenTranslateOverlay(QWidget):
         except Exception as e:
             error_message = str(e)
 
-        self._translation_result_ready.emit(run_id, blocks, error_message)
+        if run_id == self._translation_run_id:
+            try:
+                self._translation_result_ready.emit(run_id, blocks, error_message)
+            except RuntimeError:
+                # Closing the overlay can delete the Qt receiver between the check and emit.
+                pass
 
     @QtCore.pyqtSlot(int, object, str)
     def _apply_translation_result(self, run_id, blocks, error_message):
         if run_id != self._translation_run_id:
             return
         self.translated_blocks = list(blocks or [])
+        self._layout_cache = None
         self.error_message = str(error_message or "") or None
         self.loading = False
         notify_current_activity('error' if self.error_message or not self.translated_blocks else 'success',
@@ -7036,26 +7173,12 @@ class FullScreenTranslateOverlay(QWidget):
         elif self.error_message:
             self._paint_center_msg(painter, self.error_message, QtGui.QColor(80, 20, 20, 230))
         elif self.translated_blocks:
-            source_rects = [
-                QtCore.QRectF(block[0]).normalized()
-                for block in self.translated_blocks
-            ]
-            occupied = []
-            painted_blocks = []
-            for block_index, (rect_f, original, translated) in enumerate(self.translated_blocks):
-                layout = self._translation_block_layout(
-                    rect_f,
-                    original,
-                    translated,
-                    occupied=occupied,
-                    obstacles=[
-                        source_rect
-                        for source_index, source_rect in enumerate(source_rects)
-                        if source_index != block_index
-                    ],
-                )
-                occupied.append(layout[0])
-                painted_blocks.append((rect_f, original, translated, layout))
+            metrics = (self.width(), self.height(), self.logicalDpiX(), self.logicalDpiY(),
+                       self.devicePixelRatioF(), self.font().key())
+            if self._layout_cache is None or self._layout_cache[0] != metrics:
+                self._layout_cache = metrics, _layout_screen_translation_blocks(
+                    self.translated_blocks, self.height(), self._translation_block_layout)
+            painted_blocks = self._layout_cache[1]
 
             # Paint every replacement background first.  Text is painted in a
             # second pass so an adjacent background can never erase glyphs that
@@ -7117,7 +7240,7 @@ class FullScreenTranslateOverlay(QWidget):
         # or translated block exists.
         from text_direction import directional_text_flags, single_line_text
         text = single_line_text(text)
-        pad = 2.0
+        pad = _SCREEN_TEXT_PADDING
         screen_margin = 8.0
         bounds = QtCore.QRectF(
             screen_margin,
@@ -7376,18 +7499,20 @@ class FullScreenTranslateOverlay(QWidget):
 
 
 _fullscreen_overlay_ref = None
-_fullscreen_translate_busy = False
 
 
 def run_fullscreen_translate():
     """Launch (or toggle) the fullscreen translate overlay."""
-    global _fullscreen_overlay_ref, _fullscreen_translate_busy
-    if _fullscreen_translate_busy:
+    global _fullscreen_overlay_ref
+    if _queue_capture_outside_gui(run_fullscreen_translate):
         return
     from mode_coordinator import release_mode, request_mode
 
+    stopped = False
     def stop_fullscreen():
         global _fullscreen_overlay_ref
+        nonlocal stopped
+        stopped = True
         overlay = _fullscreen_overlay_ref
         _fullscreen_overlay_ref = None
         if overlay is not None:
@@ -7402,14 +7527,16 @@ def run_fullscreen_translate():
     if app is None:
         release_mode("fullscreen")
         return
-    _fullscreen_translate_busy = True
     try:
         _fullscreen_overlay_ref = FullScreenTranslateOverlay()
+    except _CaptureRequestDeclined as exc:
+        if not stopped:
+            release_mode("fullscreen")
+        logging.info("Fullscreen capture stopped: %s", exc)
     except Exception:
-        release_mode("fullscreen")
+        if not stopped:
+            release_mode("fullscreen")
         raise
-    finally:
-        _fullscreen_translate_busy = False
 
 
 if __name__ == "__main__":

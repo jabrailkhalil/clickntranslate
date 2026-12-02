@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt5 import QtCore, QtWidgets
-from PyQt5.QtTest import QTest
+from PyQt5.QtTest import QSignalSpy
 
 import main
 import ocr
@@ -167,6 +167,28 @@ def test_notification_fits_cursor_monitor_and_localized_text(monkeypatch, langua
         app.setProperty("ui_theme", previous_theme)
 
 
+def test_narrow_cursor_monitor_wraps_the_notice_and_a_later_short_copy_shrinks(monkeypatch):
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    monitor = QtCore.QRect(-440, 0, 440, 400)
+    screen = SimpleNamespace(availableGeometry=lambda: monitor, logicalDotsPerInch=lambda: 192)
+    monkeypatch.setattr(QtWidgets.QApplication, "screenAt", staticmethod(lambda _pos: screen))
+    popup = CopyNotificationPopup()
+    try:
+        popup.show_message(main.TRANSLATION_RESULT_DIALOG_TEXT["pt"]["copied"])
+        app.processEvents()
+        wrapped = popup.size()
+        assert popup.wordWrap()
+        assert monitor.adjusted(18, 18, -18, -18).contains(popup.geometry())
+        assert wrapped.height() >= popup.heightForWidth(wrapped.width())
+        popup.show_message("OK")
+        app.processEvents()
+        assert not popup.wordWrap()
+        assert popup.width() < wrapped.width() and popup.height() < wrapped.height()
+    finally:
+        popup.close()
+        popup.deleteLater()
+
+
 def test_no_monitor_safely_skips_feedback(monkeypatch):
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     popup = CopyNotificationPopup()
@@ -184,13 +206,15 @@ def test_manual_close_then_new_copy_reopens_notice():
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     popup = CopyNotificationPopup()
     try:
-        popup.show_message("First", duration_ms=60)
+        popup.show_message("First", duration_ms=3000)
         popup.close()
         assert not popup.isVisible()
-        popup.show_message("Second", duration_ms=160)
-        QTest.qWait(80)
+        timeout = QSignalSpy(popup._dismiss.timeout)
+        popup.show_message("Second", duration_ms=80)
         assert popup.isVisible() and "Second" in popup.text()
-        QTest.qWait(100)
+        assert popup._dismiss.isActive() and popup._dismiss.interval() == 80
+        assert timeout.wait(3000)
+        assert len(timeout) == 1
         assert not popup.isVisible()
     finally:
         popup.close()

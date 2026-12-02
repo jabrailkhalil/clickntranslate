@@ -10,8 +10,8 @@ authors:
     orcid: "https://orcid.org/0009-0002-2391-692X"
 repository-code: "https://github.com/jabrailkhalil/clickntranslate"
 url: "https://translate.clickn.dev/"
-version: 1.8.2
-date-released: 2026-10-22
+version: 1.8.3
+date-released: 2026-12-01
 license: GPL-3.0-only
 abstract: >-
   Click'n'Translate is a screen translation application for Windows, macOS,

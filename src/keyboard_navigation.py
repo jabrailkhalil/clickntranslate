@@ -85,6 +85,10 @@ def tab_stops(root):
         if (not isinstance(widget, _CONTROLS) or not widget.focusPolicy() & QtCore.Qt.TabFocus
                 or not widget.isVisibleTo(root) or not widget.isEnabled() or widget.window() is not root):
             continue
+        if (isinstance(widget, QtWidgets.QScrollArea)
+                and all(bar.minimum() == bar.maximum() for bar in
+                        (widget.horizontalScrollBar(), widget.verticalScrollBar()))):
+            continue
         if isinstance(widget, QtWidgets.QAbstractButton) and _inside(widget, 'keyboardTabs') is not None and not widget.isChecked():
             continue
         if isinstance(widget, QtWidgets.QRadioButton):
@@ -150,6 +154,37 @@ def _scroll_area(widget):
             return parent
         parent = parent.parentWidget()
     return None
+
+
+class ActionScrollArea(QtWidgets.QScrollArea):
+    """Page through a grid of actions while keeping the active button in view."""
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        bar = self.verticalScrollBar()
+        button = self.focusWidget()
+        if (key not in (QtCore.Qt.Key_PageUp, QtCore.Qt.Key_PageDown)
+                or event.modifiers() or not bar.maximum() or not isinstance(button, QtWidgets.QAbstractButton)):
+            return super().keyPressEvent(event)
+        viewport = self.viewport()
+        anchor = button.mapTo(viewport, button.rect().center())
+        previous = bar.value()
+        super().keyPressEvent(event)
+        if bar.value() == previous:
+            anchor.setY(0 if key == QtCore.Qt.Key_PageUp else viewport.height() - 1)
+        choices = []
+        for candidate in self.widget().findChildren(QtWidgets.QAbstractButton):
+            if not candidate.isEnabled() or not candidate.isVisibleTo(viewport):
+                continue
+            rect = QtCore.QRect(candidate.mapTo(viewport, QtCore.QPoint()), candidate.size())
+            if rect.intersects(viewport.rect()):
+                column_distance = max(0, rect.left() - anchor.x(), anchor.x() - rect.right())
+                rank = (not viewport.rect().contains(rect), column_distance, abs(rect.center().y() - anchor.y()))
+                choices.append((rank, candidate))
+        # A sparse list may have an empty page. Enter should never activate a
+        # button left offscreen by a keyboard command.
+        focus_control(min(choices, key=lambda item: item[0])[1] if choices else self)
+        event.accept()
 
 
 def spatial_target(root, current, key):
@@ -242,6 +277,7 @@ class KeyboardNavigation(QtCore.QObject):
         self.keyboard = False
         self._focused = lambda: None
         self._ring = lambda: None
+        self._watched_tab_bars = weakref.WeakSet()
         self._help_dialog = None
         self._help_pending = False
         self._popup_closing_key = None
@@ -269,16 +305,34 @@ class KeyboardNavigation(QtCore.QObject):
             return
         self._focus_style(widget, True)
         ring = getattr(root, '_keyboard_focus_ring', None)
+        # Let the viewport clip the cue as its content scrolls. An overlay on
+        # the outer window would stay on top of unrelated rows and the footer.
+        overlay_parent = widget if _scroll_area(widget) is not None else root
         if ring is None or sip.isdeleted(ring):
-            ring = root._keyboard_focus_ring = _FocusRing(root)
-        geometry = QtCore.QRect(widget.mapTo(root, QtCore.QPoint()), widget.size())
+            ring = root._keyboard_focus_ring = _FocusRing(overlay_parent)
+        elif ring.parentWidget() is not overlay_parent:
+            ring.setParent(overlay_parent)
+        geometry = widget.rect()
+        if isinstance(widget, QtWidgets.QTabBar):
+            if widget not in self._watched_tab_bars:
+                self._watched_tab_bars.add(widget)
+                widget.currentChanged.connect(self._tab_focus_changed)
+            geometry = widget.tabRect(widget.currentIndex()).intersected(geometry)
+            if geometry.isEmpty():
+                return
+        geometry.moveTopLeft(widget.mapTo(overlay_parent, geometry.topLeft()))
         # One inset cue fits square tabs, rounded controls and joined buttons
         # without drawing over their outer frame or neighbouring controls.
         geometry.adjust(3, 3, -3, -3)
-        ring.setGeometry(geometry.intersected(root.rect()))
+        ring.setGeometry(geometry.intersected(overlay_parent.rect()))
         ring.show()
         ring.raise_()
         self._focused, self._ring = weakref.ref(widget), weakref.ref(ring)
+
+    def _tab_focus_changed(self, _index):
+        bar = self.sender()
+        if self.keyboard and self._focused() is bar and bar.hasFocus():
+            self._show_ring(bar)
 
     def note_key_input(self, widget, event):
         """Only focus-navigation keys enable the keyboard focus decoration."""
@@ -423,7 +477,8 @@ class KeyboardNavigation(QtCore.QObject):
             elif not combo.view().window().isVisible() and _root(widget) is combo.window():
                 return True
         if kind == QtCore.QEvent.Polish:
-            if isinstance(widget, QtWidgets.QAbstractButton) and widget.focusPolicy() == QtCore.Qt.NoFocus:
+            if (isinstance(widget, QtWidgets.QAbstractButton) and widget.focusPolicy() == QtCore.Qt.NoFocus
+                    and not isinstance(widget.parentWidget(), QtWidgets.QLineEdit)):
                 widget.setFocusPolicy(QtCore.Qt.TabFocus)
             elif isinstance(widget, (QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
                 widget.setTabChangesFocus(True)
@@ -575,7 +630,9 @@ class KeyboardNavigation(QtCore.QObject):
                         checkbox.click()
                         return True
         if self.keyboard:
-            self._show_ring(focus)
+            # An unhandled key can bubble from a button to its scroll area.
+            # Scrolling does not transfer input focus to the enclosing area.
+            self._show_ring(root.focusWidget() or focus)
         return False
 
 

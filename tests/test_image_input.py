@@ -20,6 +20,36 @@ def photo():
     return image
 
 
+def test_enter_during_image_ocr_only_submits_the_recognized_text(window, monkeypatch):
+    window.text_input.setPlainText('Draft from before the attachment')
+    submit = mock.Mock()
+    monkeypatch.setattr(window, '_start_main_translation', submit)
+    with mock.patch.object(image_input.threading, 'Thread'):
+        window._import_main_image(photo())
+    assert window._image_importer.busy and window.text_input.isReadOnly()
+    assert not window.translate_button.isEnabled()
+
+    QTest.keyClick(window.text_input, QtCore.Qt.Key_Return)
+    submit.assert_not_called()
+
+    window._image_importer._completed.emit(window._image_importer._revision, ('Text from the attachment', None, ''))
+    submit.assert_called_once()
+    assert submit.call_args.args[0] == window.text_input.toPlainText() == 'Text from the attachment'
+
+
+def test_cancelling_image_ocr_preserves_an_unavailable_reverse_direction(window, monkeypatch):
+    monkeypatch.setattr(window, '_available_main_translation_pairs', lambda: set())
+    window._update_main_language_swap()
+    assert not window.main_language_swap.isEnabled()
+    with mock.patch.object(image_input.threading, 'Thread'):
+        window._import_main_image(photo())
+    assert window._image_importer.busy
+    window.main_image_button.click()
+    assert not window._image_importer.busy
+    assert window.source_lang.isEnabled() and window.target_lang.isEnabled()
+    assert not window.main_language_swap.isEnabled()
+
+
 def finish(app, predicate):
     deadline = time.monotonic() + 3
     while not predicate() and time.monotonic() < deadline:
@@ -275,7 +305,15 @@ def test_local_ocr_uses_selected_engine_language_and_paragraph_option(app, join,
     assert text == expected and translated is None
 
 
-def test_windows_photo_with_auto_source_uses_installed_ocr_languages(app):
+@pytest.fixture
+def windows_photo_platform(monkeypatch):
+    import platform_support
+    monkeypatch.setattr(platform_support, 'IS_WINDOWS', True)
+    monkeypatch.setattr(platform_support, 'IS_MAC', False)
+    monkeypatch.setattr(platform_support, 'IS_LINUX', False)
+
+
+def test_windows_photo_with_auto_source_uses_installed_ocr_languages(app, windows_photo_platform):
     worker=SimpleNamespace(engine='windows',bitmap=object())
     with (mock.patch('ocr.create_position_ocr_worker',return_value=worker),
           mock.patch('ocr._recognize_with_windows_auto',return_value='detected text') as recognize):
@@ -284,7 +322,7 @@ def test_windows_photo_with_auto_source_uses_installed_ocr_languages(app):
     assert recognize.call_args.kwargs['join_paragraphs'] is True
 
 
-def test_windows_auto_photo_converts_the_actual_position_workers_qimage(app, monkeypatch):
+def test_windows_auto_photo_converts_the_actual_position_workers_qimage(app, monkeypatch, windows_photo_platform):
     import ocr
     bitmap = object()
     converted, recognized = [], []

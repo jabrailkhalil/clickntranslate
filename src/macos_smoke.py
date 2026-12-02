@@ -9,6 +9,17 @@ import sys
 from unittest import mock
 
 
+def _wait_for(condition, context):
+    from PyQt5.QtCore import QElapsedTimer
+    from PyQt5.QtTest import QTest
+
+    timer = QElapsedTimer()
+    timer.start()
+    while not condition() and timer.elapsed() < 5000:
+        QTest.qWait(10)
+    assert condition(), context
+
+
 def package_preview(owner):
     """Render installed-package controls without starting catalogs or probes."""
     from settings_window import OcrLanguageManagerDialog
@@ -299,27 +310,43 @@ def dropdown_screenshots(main, app, window, report_path, screenshots):
     """Check first/repeated list geometry in the frozen Cocoa application."""
     from PyQt5 import QtCore, QtWidgets
     from PyQt5.QtTest import QTest
+    from settings_sections import PAGE_DYNAMIC, PAGE_OCR, PAGE_TRANSLATION
+    from ui_scaling import is_embedded_combo_popup, widget_global_rect
 
     checked = []
     def inspect(combo, name, requested, effective):
+        _wait_for(combo.isVisible, name)
         previous = None
         for attempt in (1, 2):
-            combo.showPopup()
+            if attempt == 2 and '-main-hotkey_' in name:
+                viewport = window._ui_scale_controller.view.viewport()
+                QTest.mouseClick(viewport, QtCore.Qt.LeftButton,
+                                 pos=viewport.mapFromGlobal(widget_global_rect(combo).center()))
+            elif '-welcome-' in name:
+                QTest.mouseClick(combo, QtCore.Qt.LeftButton)
+            else:
+                combo.showPopup()
             QTest.qWait(100)
             popup, view = combo.view().window(), combo.view()
             assert popup.isVisible(), name
-            proxy = popup.graphicsProxyWidget()
+            proxy = popup.graphicsProxyWidget() if is_embedded_combo_popup(combo, popup) else None
             if proxy is not None:
                 root = combo.window()
                 geometry = proxy.mapRectToItem(root.graphicsProxyWidget(), proxy.boundingRect())
-                bounds = QtCore.QRectF(root.rect())
+                bounds = QtCore.QRectF(root.rect().adjusted(4, 4, -4, -4))
                 anchor = QtCore.QRectF(QtCore.QRect(combo.mapTo(root, QtCore.QPoint()), combo.size()))
             else:
                 geometry = QtCore.QRectF(popup.geometry())
                 bounds = QtCore.QRectF(combo._available_screen_rect())
-                anchor = QtCore.QRectF(QtCore.QRect(combo.mapToGlobal(QtCore.QPoint()), combo.size()))
+                anchor = QtCore.QRectF(widget_global_rect(combo))
             assert bounds.contains(geometry), (name, geometry, bounds)
-            assert not anchor.intersects(geometry), (name, anchor, geometry)
+            below = anchor.bottom() + combo.POPUP_GAP
+            if bounds.bottom() - below >= combo._popup_minimum_height:
+                # Mapping a fractional scene transform can put 111 at
+                # 111.00000000000001 in the sheet's logical coordinates.
+                assert abs(geometry.top() - below) < 0.01, (name, anchor, geometry)
+            else:
+                assert geometry.height() <= combo._popup_minimum_height, (name, anchor, geometry)
             if previous is not None:
                 assert geometry == previous, (name, previous, geometry)
             previous = geometry
@@ -329,7 +356,10 @@ def dropdown_screenshots(main, app, window, report_path, screenshots):
                 assert picture.save(str(report_path.with_name(filename)))
                 screenshots.append({'file': filename, 'requested_percent': requested,
                                     'effective_percent': effective, 'width': picture.width(),
-                                    'height': picture.height(), 'dpr': picture.devicePixelRatioF()})
+                                    'height': picture.height(), 'dpr': picture.devicePixelRatioF(),
+                                    'anchor': anchor.getRect(), 'popup': geometry.getRect(),
+                                    'gap_below_field': geometry.top() - anchor.bottom(),
+                                    'host': 'scene' if proxy is not None else 'native'})
             view.scrollToBottom()
             app.processEvents()
             last = combo.model().index(combo.count() - 1, combo.modelColumn(), combo.rootModelIndex())
@@ -354,32 +384,38 @@ def dropdown_screenshots(main, app, window, report_path, screenshots):
                 inspect(getattr(window, key), prefix + '-main-' + key, percent, actual)
             window.show_settings()
             settings = window.settings_window
-            settings._set_settings_page(0)
-            inspect(settings.result_window_control, prefix + '-settings-result_window_control', percent, actual)
-            settings._set_settings_page(1)
-            for key in ('ocr_engine_combo', 'translator_combo'):
-                inspect(getattr(settings, key), prefix + '-settings-' + key, percent, actual)
-            settings._set_settings_page(2)
-            for key in ('game_source_combo', 'game_target_combo'):
-                inspect(getattr(settings, key), prefix + '-settings-' + key, percent, actual)
+            for page, controls in (
+                (PAGE_TRANSLATION, ('result_window_control', 'translator_combo')),
+                (PAGE_OCR, ('ocr_engine_combo',)),
+                (PAGE_DYNAMIC, ('game_source_combo', 'game_target_combo')),
+            ):
+                settings._set_settings_page(page)
+                for key in controls:
+                    inspect(getattr(settings, key), prefix + '-settings-' + key, percent, actual)
             window.show_main_screen()
             result = main.TranslationResultDialog(window, 'Привет!', auto_copy=False,
                          lang='ru', theme=window.current_theme, source_text='Hello!',
                          source_lang='en', target_lang='ru')
             document = main.DocumentTranslationDialog(window)
+            welcome = main.WelcomeDialog(window)
             for name, dialog, keys in (
                 ('result', result, ('source_combo', 'target_combo')),
                 ('document', document, ('source_combo', 'target_combo', 'provider_combo')),
+                ('welcome', welcome, ('flag_button',)),
             ):
                 dialog.show()
                 app.processEvents()
+                if name == 'welcome':
+                    bounds = dialog.screen().availableGeometry()
+                    dialog.move(bounds.center().x() - dialog.width() // 2, bounds.bottom() - dialog.height() + 1)
+                    app.processEvents()
                 for key in keys:
                     inspect(getattr(dialog, key), prefix + '-' + name + '-' + key, percent, actual)
                 dialog.close()
                 dialog.deleteLater()
                 app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
     return {'cases': len(checked), 'openings': len(checked) * 2,
-            'checks': 'stable anchor, available bounds, last row reachable', 'names': checked}
+            'checks': 'below field, stable on reopen, available bounds, last row reachable', 'names': checked}
 
 
 def extended_screenshots(main, app, window, report_path, screenshots):
@@ -547,6 +583,7 @@ def main_direction_and_theme_check(main, app, window):
             for _ in range(4):
                 previous_theme = window.current_theme
                 click(window.theme_button)
+                _wait_for(lambda: not window._ui_operation.active, (page, previous_theme))
                 expected_theme = 'Светлая' if previous_theme == 'Темная' else 'Темная'
                 assert window.current_theme == expected_theme, (page, previous_theme, window.current_theme)
                 assert window.config['theme'] == expected_theme
@@ -715,7 +752,6 @@ def run(main, report_path):
 
     with tempfile.TemporaryDirectory(prefix="cnt-macos-smoke-") as temporary:
         with (mock.patch.object(macos_desktop, "user_data_dir", return_value=temporary),
-              mock.patch.object(main, "WelcomeDialog"),
               mock.patch.object(main, "HotkeyListenerThread"),
               mock.patch.object(main.DarkThemeApp, "_maybe_check_updates_on_launch"),
               mock.patch.object(main.DarkThemeApp, "_maybe_show_startup_news"),
@@ -723,7 +759,8 @@ def run(main, report_path):
             main.invalidate_config_cache()
             app = main._ensure_startup_application()
             app._mac_reopen_handler = macos_desktop.install_dock_reopen_handler(app, lambda: None)
-            window = main.DarkThemeApp()
+            with mock.patch.object(main, "WelcomeDialog"):
+                window = main.DarkThemeApp()
             shadow_results = shadow_mode_check(main, app, window)
             window.show()
             for _ in range(5):

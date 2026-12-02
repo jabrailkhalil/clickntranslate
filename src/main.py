@@ -145,8 +145,8 @@ from project_paths import resource_root
 from document_parser import DocumentParseError, parse_document
 from document_parser import SUPPORTED_EXTENSIONS
 from document_storage import default_output_paths, load_session, save_session, save_text, translations_dir
-from atomic_storage import write_json
-from document_translation import translate_document_text
+from atomic_storage import ensure_json_file, read_cached_settings, write_json
+from document_translation import TranslationChunkResult, translate_document_text
 from languages import (
     LANGUAGES as APP_LANGUAGES,
     default_target_for_source,
@@ -403,6 +403,10 @@ def merge_config_defaults(config):
     if source and 'translation_defaults_language' not in source:
         merged['translation_defaults_language'] = ''
     merged.update(source)
+    theme = merged["theme"]
+    if not isinstance(theme, str) or theme not in THEMES:
+        merged["theme"] = DEFAULT_CONFIG["theme"]
+        missing_keys += ("theme",)
     if platform_support.IS_MAC and str(merged.get("ocr_engine", "")).lower() not in platform_support.available_ocr_engines():
         # Importing Windows settings cannot retain a WinRT selection on a Mac.
         # Persist the visible native default before constructing any UI/workers.
@@ -867,29 +871,21 @@ def _read_autostart_command():
 
 # --- Глобальный кэш конфигурации ---
 _config_cache = None
-_config_mtime = 0
+_config_revision = None
 
 def get_cached_config():
     """Возвращает закэшированную конфигурацию, перечитывая только при изменении файла."""
-    global _config_cache, _config_mtime
-    config_path = get_data_file("config.json")
-    try:
-        mtime = os.path.getmtime(config_path)
-        if _config_cache is None or mtime > _config_mtime:
-            with open(config_path, "r", encoding="utf-8-sig") as f:
-                loaded_config = json.load(f)
-            _config_cache, _missing_keys = merge_config_defaults(loaded_config)
-            _config_mtime = mtime
-    except Exception:
-        if _config_cache is None:
-            _config_cache = DEFAULT_CONFIG.copy()
+    global _config_cache, _config_revision
+    _config_cache, _config_revision = read_cached_settings(
+        get_data_file("config.json"), _config_cache, _config_revision, default=DEFAULT_CONFIG.copy,
+        prepare=lambda values: merge_config_defaults(values)[0])
     return _config_cache
 
 def invalidate_config_cache():
     """Сбрасывает кэш конфигурации после записи."""
-    global _config_cache, _config_mtime
+    global _config_cache, _config_revision
     _config_cache = None
-    _config_mtime = 0
+    _config_revision = None
 
 # --- Константы для RegisterHotKey ---
 WM_HOTKEY = 0x0312
@@ -1017,6 +1013,9 @@ def _show_instance_replacement_error():
 def _replace_existing_instance():
     global _show_after_instance_replacement
     instances = _running_clickntranslate_instances()
+    if not platform_support.IS_WINDOWS and any(item.get('same_path') for item in instances):
+        # The POSIX launch already sent "show" to the owner of the command socket.
+        return False
     if not _confirm_close_other_install(instances):
         return False
     if not instances:
@@ -1114,6 +1113,21 @@ def simulate_copy():
     ctypes.windll.user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
 
 
+def _copy_from_focused_target(validate_target):
+    if platform_support.IS_MAC:
+        # Quartz waits for the user's modifiers to lift before it can send Cmd+C.
+        from macos_desktop import send_edit_shortcut
+        return send_edit_shortcut("c", validate_target=validate_target)
+    if platform_support.IS_WINDOWS:
+        from windows_selection import wait_for_modifier_release
+        if not wait_for_modifier_release():
+            return False
+    if not validate_target():
+        return False
+    simulate_copy()
+    return True
+
+
 def simulate_paste():
     """Send Ctrl+V after the caller has verified the target selection."""
     if platform_support.IS_MAC:
@@ -1138,10 +1152,12 @@ def select_all_text_in_foreground(expected_target, *, expected_edit_target=None)
     """Select the whole input only while the requested replacement target owns focus."""
     if platform_support.IS_MAC:
         from macos_desktop import same_foreground_target, send_edit_shortcut
-        return send_edit_shortcut("a", validate_target=lambda: same_foreground_target(expected_target))
+        return send_edit_shortcut("a", validate_target=lambda: same_foreground_target(
+            expected_target, require_focused_element=True))
     if not platform_support.IS_WINDOWS or not expected_target:
         return False
-    if _windows_foreground_window() != expected_target:
+    from windows_selection import wait_for_modifier_release
+    if not wait_for_modifier_release() or _windows_foreground_window() != expected_target:
         return False
     editor = _windows_edit_target(expected_target)
     if editor is None or (expected_edit_target is not None and editor != expected_edit_target):
@@ -1193,21 +1209,20 @@ def _wait_for_clipboard_change(previous, timeout=0.8):
 
 def replace_selected_text_in_foreground(original_text, translated_text,
                                         expected_window_handle, *, clipboard_preservation=None,
-                                        expected_edit_target=None):
+                                        expected_edit_target=None, cancel_callback=None):
     """Safely replace a still-active Windows text selection.
 
     Translation can take seconds. During that time the user may switch windows
     or select different text, so blindly pressing Ctrl+V can overwrite the
-    wrong content. Re-copying the selection immediately before the paste proves
-    both conditions still hold. The caller falls back to a normal clipboard
-    copy for every non-success result.
+    wrong content. Verify the selection, focused control, clipboard payload
+    and request lifetime before delivery.
     """
     if not (platform_support.IS_WINDOWS or platform_support.IS_MAC):
         return False, "unsupported"
     expected = expected_window_handle
     if platform_support.IS_MAC:
         from macos_desktop import same_foreground_target
-        still_focused = lambda: same_foreground_target(expected)
+        still_focused = lambda: same_foreground_target(expected, require_focused_element=True)
     else:
         still_focused = lambda: bool(expected) and _windows_foreground_window() == expected
     if not still_focused():
@@ -1222,44 +1237,93 @@ def replace_selected_text_in_foreground(original_text, translated_text,
         editor = None
 
     def same_editor():
-        return still_focused() and (not platform_support.IS_WINDOWS
-                                   or _windows_edit_target(expected) == editor)
+        return (still_focused()
+                and (not platform_support.IS_WINDOWS or _windows_edit_target(expected) == editor)
+                and (cancel_callback is None or not cancel_callback()))
 
-    if clipboard_preservation is not None:
-        clipboard_preservation.preserve_current_if_changed()
+    if cancel_callback is not None and cancel_callback():
+        return False, "cancelled"
+    snapshot_sequence = _clipboard_sequence_number()
+    if clipboard_preservation is None:
+        from clipboard_formats import application_clipboard_formats
+        from clipboard_preservation import ClipboardPreservation
+        clipboard_preservation = ClipboardPreservation(
+            pyperclip.paste, platform_support.copy_text, _clipboard_sequence_number,
+            formats=application_clipboard_formats())
+    elif not clipboard_preservation.preserve_current_if_changed():
+        return False, "clipboard_changed"
+    if not clipboard_preservation.has_snapshot():
+        return False, "clipboard_changed"
+    if snapshot_sequence is not None and _clipboard_sequence_number() != snapshot_sequence:
+        return False, "clipboard_changed"
     marker = f"__CLICKNTRANSLATE_SELECTION_{time.time_ns()}__"
     if not platform_support.copy_text(marker):
         return False, "clipboard_unavailable"
-    if clipboard_preservation is not None:
-        clipboard_preservation.claim(marker)
+    if not clipboard_preservation.claim(marker):
+        return False, "clipboard_changed"
     previous = _clipboard_sequence_number()
-    if not same_editor():
-        return False, "editor_changed"
-    simulate_copy()
-    changed = _wait_for_clipboard_change(previous)
+
+    def ready_to_verify():
+        return (clipboard_preservation.owns_text(marker) and same_editor()
+                and clipboard_preservation.owns_clipboard())
+
+    if not _copy_from_focused_target(ready_to_verify):
+        return False, "editor_changed" if clipboard_preservation.owns_text(marker) else "clipboard_changed"
+    published = _clipboard_sequence_number()
+    if published is None or published == previous:
+        if not _wait_for_clipboard_change(previous):
+            return False, "selection_lost"
+        published = _clipboard_sequence_number()
+
+    def refusal_after_copy():
+        if published is not None and _clipboard_sequence_number() != published:
+            return False, "clipboard_changed"
+        return False, "focus_changed"
 
     if not same_editor():
-        return False, "focus_changed"
+        return refusal_after_copy()
     try:
-        selected_now = str(pyperclip.paste() or "")
+        selected_now = clipboard_preservation.read_and_claim(same_editor, published)
     except Exception:
         return False, "clipboard_unavailable"
-    if not changed or selected_now == marker:
+    if selected_now is None:
+        return refusal_after_copy()
+    if selected_now == marker:
         return False, "selection_lost"
-    if selected_now.strip() != str(original_text or "").strip():
+    if selected_now != str(original_text or ""):
         return False, "selection_changed"
 
+    if not clipboard_preservation.owns_clipboard():
+        return False, "clipboard_changed"
     if not platform_support.copy_text(translated_text):
         return False, "clipboard_unavailable"
-    if clipboard_preservation is not None:
-        clipboard_preservation.claim(translated_text)
-    if not same_editor():
-        return False, "focus_changed"
+    if not clipboard_preservation.claim(translated_text):
+        return False, "clipboard_changed"
+    if platform_support.IS_WINDOWS:
+        from windows_selection import wait_for_modifier_release
+        if not wait_for_modifier_release():
+            return False, "modifiers_held"
+
+    paste_refusal = "focus_changed"
+
+    def can_paste():
+        nonlocal paste_refusal
+        # A delayed clipboard read can move focus; a delayed UIA/AX query can
+        # outlast a newer clipboard write. Check the generation across both.
+        if clipboard_preservation.owns_text(translated_text):
+            focused = same_editor()
+            if clipboard_preservation.owns_clipboard():
+                return focused
+        paste_refusal = "clipboard_changed"
+        return False
+
     if platform_support.IS_MAC:
         from macos_desktop import send_edit_shortcut
-        if not send_edit_shortcut("v", validate_target=still_focused):
-            return False, "focus_changed"
+        if not send_edit_shortcut("v", validate_target=can_paste):
+            return False, paste_refusal
     else:
+        if not can_paste():
+            return False, paste_refusal
         simulate_paste()
     return True, "replaced"
 
@@ -1274,15 +1338,9 @@ def get_portable_dir():
     Settings survive program updates — user just replaces exe/program files."""
     return _portable_base_dir()
 
-def ensure_json_file(filepath, default_content):
-    if not os.path.exists(filepath):
-        with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(default_content, f, ensure_ascii=False, indent=4)
-
 def ensure_data_dir_and_files():
     data_dir = os.path.join(get_portable_dir(), "data")
-    if not os.path.exists(data_dir):
-        os.makedirs(data_dir)
+    os.makedirs(data_dir, exist_ok=True)
     config_path = os.path.join(data_dir, "config.json")
     ensure_json_file(config_path, DEFAULT_CONFIG)
     # copy_history.json
@@ -1308,7 +1366,7 @@ def get_data_file(filename):
         ensure_json_file(file_path, {})
     return file_path
 
-def _save_copy_history_sync(text):
+def _save_copy_history_sync(text, *, submitted=None):
     """Синхронная запись в историю копирований (выполняется в отдельном потоке)."""
     try:
         config = get_cached_config()
@@ -1321,7 +1379,7 @@ def _save_copy_history_sync(text):
     try:
         history_file = get_data_file("copy_history.json")
         from history_storage import append_record
-        append_record(history_file, record, deduplicate_field="text")
+        append_record(history_file, record, deduplicate_field="text", submitted=submitted)
     except Exception as error:
         # Refuse to replace an unreadable history; it may still be recoverable.
         logging.error("Copy history save refused; existing data preserved (%s)", type(error).__name__)
@@ -1338,8 +1396,11 @@ def notify_copy_completed(config=None):
 
 def save_copy_history(text):
     """Асинхронно сохранить текст в историю копирований (не блокирует UI)."""
-    notify_copy_completed()
-    threading.Thread(target=_save_copy_history_sync, args=(text,), daemon=True).start()
+    config = get_cached_config()
+    notify_copy_completed(config)
+    if config.get('copy_history', True):
+        from history_storage import queue_write
+        queue_write(_save_copy_history_sync, text)
 
 
 def notify_copy_failed(config=None):
@@ -1384,6 +1445,13 @@ class _HotkeyErrorDispatcher(QtCore.QObject):
 
 hotkey_error_dispatcher = _HotkeyErrorDispatcher()
 
+
+def _selection_hotkey(callback):
+    """Capture the source HWND when Windows delivers this action's shortcut."""
+    callback._capture_hotkey_window = True
+    return callback
+
+
 class HotkeyListenerThread(threading.Thread):
     def __init__(self, hotkey_str, callback, hotkey_id=1):
         super().__init__()
@@ -1406,7 +1474,7 @@ class HotkeyListenerThread(threading.Thread):
             try:
                 from double_tap_hotkeys import registry
                 self._double_registration = registry().register(
-                    self.hotkey_str, lambda: hotkey_dispatcher.triggered.emit(self._invoke))
+                    self.hotkey_str, self._queue_invoke)
             except Exception:
                 logging.exception('Could not register double-tap shortcut')
                 hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
@@ -1447,7 +1515,16 @@ class HotkeyListenerThread(threading.Thread):
         # not by the GUI thread calling stop(). The short wait in run() wakes
         # within 50 ms and releases it in finally before join() returns.
 
-    def _invoke(self):
+    def _queue_invoke(self):
+        if platform_support.IS_WINDOWS and getattr(self.callback, '_capture_hotkey_window', False) is True:
+            # The GUI may consume this event after another application takes focus.
+            # A zero HWND must also travel with the event, so it cannot adopt a new window.
+            window = _windows_foreground_window()
+            hotkey_dispatcher.triggered.emit(lambda: self._invoke(_hotkey_window=window))
+        else:
+            hotkey_dispatcher.triggered.emit(self._invoke)
+
+    def _invoke(self, **selection_options):
         if self._stop_event.is_set():
             return
         focus = QApplication.focusWidget()
@@ -1455,7 +1532,7 @@ class HotkeyListenerThread(threading.Thread):
             if isinstance(focus, QtWidgets.QKeySequenceEdit):
                 return  # Recording a shortcut must not launch its old action.
             focus = focus.parentWidget()
-        self.callback()
+        self.callback(**selection_options)
 
     def parse_hotkey(self, hotkey_str):
         if not isinstance(hotkey_str, str) or not hotkey_str.strip():
@@ -1588,7 +1665,7 @@ class HotkeyListenerThread(threading.Thread):
                 while not self._stop_event.is_set() and ctypes.windll.user32.PeekMessageW(
                         ctypes.byref(msg), None, 0, 0, 0x0001):  # PM_REMOVE
                     if msg.message == WM_HOTKEY and msg.wParam == self.hotkey_id:
-                        hotkey_dispatcher.triggered.emit(self._invoke)
+                        self._queue_invoke()
                     ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
                     ctypes.windll.user32.DispatchMessageW(ctypes.byref(msg))
         except Exception:
@@ -7423,7 +7500,7 @@ class TranslationResultDialog(QDialog):
         self._engine_override = True
         self._invalidate_request()
         self.set_window_engine(key)
-        self._start_retranslate()
+        self._start_retranslate(validate_selected_engine=True)
 
     def _reflow_engine_header(self, available_width=None):
         factor = float(self.property('ui_effective_scale') or 1)
@@ -7828,7 +7905,7 @@ class TranslationResultDialog(QDialog):
         self._update_actions()
         self._start_retranslate()
 
-    def _start_retranslate(self):
+    def _start_retranslate(self, *, validate_selected_engine=False):
         if self._closed or self._retranslating or self.image_importer.busy:
             return
         # Finish an input-method composition before taking the editable draft.
@@ -7846,7 +7923,9 @@ class TranslationResultDialog(QDialog):
         self._update_actions()
         from translation_availability import missing_provider
         engine = self.engine_combo.currentData() or self.window_engine
-        issue = missing_provider(engine, self.source_code, self.target_code)
+        has_source = bool(self.source_text.strip())
+        issue = (missing_provider(engine, self.source_code, self.target_code)
+                 if has_source or validate_selected_engine else None)
         if issue is not None:
             self._set_status(issue.message(self.lang), provider_issue=issue)
             chosen = _resolve_translation_provider(self, engine, self.source_code, self.target_code, self.lang)
@@ -7854,7 +7933,7 @@ class TranslationResultDialog(QDialog):
                 return
             self._engine_override = True
             self.set_window_engine(provider_display_name(chosen, self.lang))
-        if not self.source_text.strip():
+        if not has_source:
             self._set_status(self.text["source_placeholder"])
             return
         self._request_id += 1
@@ -8203,6 +8282,19 @@ class TranslationResultDialog(QDialog):
         self._drag_position = None
         super().mouseReleaseEvent(event)
 
+class WelcomeLanguageCombo(DropDownCombo):
+    ALIGN_POPUP_TO_TRAILING_EDGE = True
+
+    def _paint_combo(self, painter, option):
+        from icon_rendering import paint_icon
+        option.subControls = QtWidgets.QStyle.SC_ComboBoxFrame
+        painter.drawComplexControl(QtWidgets.QStyle.CC_ComboBox, option)
+        scale = float(self.window().property('ui_effective_scale') or 1)
+        icon_rect = QtWidgets.QStyle.alignedRect(self.layoutDirection(), Qt.AlignCenter,
+                                                 option.iconSize * scale, self.rect())
+        paint_icon(painter, option.currentIcon, icon_rect)
+
+
 class WelcomeDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -8344,14 +8436,18 @@ class WelcomeDialog(QDialog):
         top_row.addWidget(app_name)
         top_row.addStretch()
 
-        self.flag_button = QPushButton()
+        self.flag_button = WelcomeLanguageCombo()
         self.flag_button.setObjectName("welcomeLang")
-        self.flag_button.setIcon(load_icon(resource_path(get_interface_language_option(self.lang)["icon"])))
+        for option in INTERFACE_LANGUAGE_OPTIONS:
+            self.flag_button.addItem(load_icon(resource_path(option["icon"])), option["name"], option["code"])
+        self.flag_button.setCurrentIndex(self.flag_button.findData(self.lang))
         self.flag_button.setIconSize(QSize(20, 20))
         self.flag_button.setFixedSize(36, 32)
+        self.flag_button.setStyleSheet("QComboBox#welcomeLang { font-size:14px; }")
+        self.flag_button.set_popup_background(colors['field'])
         self.flag_button.setAccessibleName(ui_text(self.lang, "choose_interface_language"))
         self.flag_button.setToolTip(tooltip_text(ui_text(self.lang, "choose_interface_language")))
-        self.flag_button.clicked.connect(self.show_language_menu)
+        self.flag_button.currentIndexChanged.connect(lambda index: self.set_language(self.flag_button.itemData(index)))
         top_row.addWidget(self.flag_button)
 
         close_x = QPushButton("×")
@@ -8527,54 +8623,6 @@ class WelcomeDialog(QDialog):
         index = codes.index(self.lang) if self.lang in codes else 0
         self.set_language(codes[(index + 1) % len(codes)])
 
-    def show_language_menu(self):
-        menu = QMenu(self)
-        self._language_menu = menu
-        menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-        from rounded_windows import clip_rounded_window
-        clip_rounded_window(menu, menu, 8)
-        from classic_style import classic_palette
-        colors = classic_palette(getattr(self.parent, 'current_theme', DEFAULT_CONFIG['theme']) != 'Светлая')
-        menu.setStyleSheet(f"""
-            QMenu {{
-                background-color: {colors['field']};
-                color: {colors['text']};
-                border: 1px solid {colors['border']};
-                border-radius: 7px;
-                padding: 5px;
-            }}
-            QMenu::item {{
-                padding: 7px 18px 7px 10px;
-                border-radius: 4px;
-                font-size: 14px;
-                font-weight: 400;
-            }}
-            QMenu::item:selected {{
-                background-color: {colors['selected']};
-            }}
-            QMenu::indicator {{
-                width: 0px;
-            }}
-        """)
-        for option in INTERFACE_LANGUAGE_OPTIONS:
-            selected = option["code"] == self.lang
-            action = menu.addAction(load_icon(resource_path(option["icon"])), ("• " if selected else "  ") + option["name"])
-            action.triggered.connect(lambda _checked=False, code=option["code"]: self.set_language(code))
-        menu.ensurePolished()
-        size = menu.sizeHint()
-        anchor = widget_global_point(self.flag_button, self.flag_button.rect().bottomRight())
-        screen = QApplication.screenAt(anchor) or QApplication.primaryScreen()
-        bounds = screen.availableGeometry()
-        x = max(bounds.left(), min(anchor.x()-size.width()+1, bounds.right()-size.width()+1))
-        y = anchor.y()+6
-        if y+size.height() > bounds.bottom()+1:
-            y = widget_global_point(self.flag_button).y()-size.height()-6
-        y = max(bounds.top(), min(y, bounds.bottom()-size.height()+1))
-        menu.aboutToHide.connect(menu.deleteLater)
-        position = QtCore.QPoint(x, y)
-        prepare_native_popup(menu, position)
-        menu.popup(position)
-
     def set_language(self, language_code):
         self.lang = normalize_interface_language(language_code)
         if self.parent is not None:
@@ -8637,7 +8685,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self._translation_cancel_event = None
         self._document_translation_generation = 0
         self._active_translation_source_text = ""
-        self._active_translation_target_code = ""
+        self._document_result_settings = {}
 
         self._document_loaded_signal.connect(self._on_document_loaded)
         self._document_load_error_signal.connect(self._on_document_load_error)
@@ -9129,8 +9177,6 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
 
     def refresh_language(self, language_code):
         old_lang = self.lang
-        source_code = self._source_code()
-        target_code = language_code_from_name(self.target_combo.currentText(), old_lang)
         self.lang = normalize_interface_language(language_code)
 
         self.setWindowTitle(doc_text(self.lang, "title"))
@@ -9153,48 +9199,27 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.translated_label.setText(doc_text(self.lang, "translated"))
         self.original_view.setPlaceholderText(doc_text(self.lang, "drop_hint"))
 
-        self.source_combo.blockSignals(True)
-        self.source_combo.clear()
-        self.source_combo.addItems(LANGUAGES[self.lang])
-        self.source_combo.setCurrentIndex(0)
-        if source_code == 'auto' and supports_auto_source(self._provider_engine()):
-            self.source_combo.insertItem(0, language_display_name('auto', self.lang), 'auto')
-        self._set_combo_to_language_code(self.source_combo, source_code)
-        _apply_language_flags(self.source_combo, self.lang)
-        self.source_combo.blockSignals(False)
-
-        self.target_combo.blockSignals(True)
-        self.target_combo.clear()
-        self.target_combo.addItems(LANGUAGES[self.lang])
-        self._set_combo_to_language_code(self.target_combo, target_code)
-        _apply_language_flags(self.target_combo, self.lang)
-        self.target_combo.blockSignals(False)
-
         self.provider_field_label.setText(doc_text(self.lang, "provider"))
         provider_engine = self._provider_engine()
         self._populate_provider_combo(provider_engine)
+        self._refresh_document_provider_languages()
         if self.translation_running:
             canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
             self.current_status = doc_text(self.lang, "canceling_translation" if canceling else "translating")
         elif self._document_loading:
             self.current_status = doc_text(self.lang, 'loading')
-        elif self.current_document:
-            self.current_status = doc_text(self.lang, "loaded")
-        elif self.session_payload:
-            self.current_status = doc_text(self.lang, "session_loaded")
         else:
-            self.current_status = doc_text(self.lang, "no_file")
+            for key in ('no_file', 'loaded', 'session_loaded', 'done', 'translation_canceled',
+                        'provider_unavailable_title', 'translate_failed', 'saved'):
+                previous = doc_text(old_lang, key)
+                if self.current_status == previous or self.current_status.startswith(previous + ': '):
+                    self.current_status = doc_text(self.lang, key) + self.current_status[len(previous):]
+                    break
         self._set_status(self.current_status)
         # Relanguaging changes several complex controls in place. Re-polish the
         # complete dialog afterwards so their pane/window borders cannot keep
         # a partially invalidated stylesheet state.
         self.refresh_theme(self.theme_name)
-
-    def _set_combo_to_language_code(self, combo, language_code):
-        for index in range(combo.count()):
-            if language_code_from_name(combo.itemText(index), self.lang) == language_code:
-                combo.setCurrentIndex(index)
-                return
 
     def _on_original_text_changed(self):
         if self._document_loading or (self._initial_load_timer is not None and self._initial_load_timer.isActive()):
@@ -9308,8 +9333,9 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         from document_messages import localized_document_error
         message = localized_document_error(message, self.lang)
         if self.translation_running:
-            canceled = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
-            notify_activity(self.parent_app, 'idle' if canceled else 'error', f'document:{id(self)}')
+            # The provider may fail after delivering several completed chunks.
+            self.translated_text = self.translated_view.toPlainText()
+            notify_activity(self.parent_app, 'error', f'document:{id(self)}')
         self.translation_running = False
         self._translation_cancel_event = None
         self.progress_bar.setRange(0, 100)
@@ -9384,11 +9410,9 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self._set_busy(True)
         self._set_status('')
 
-        source_code = self._source_code()
-        target_code = language_code_from_name(self.target_combo.currentText(), self.lang)
-        provider_engine = self._provider_engine()
+        settings = self._document_translation_settings()
+        self._document_result_settings = settings
         self._active_translation_source_text = text
-        self._active_translation_target_code = target_code
         interface_language = self.lang
 
         def emit(kind, *values):
@@ -9404,9 +9428,9 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             try:
                 translated, results = translate_document_text(
                     text,
-                    source_code,
-                    target_code,
-                    provider_engine=provider_engine,
+                    settings['source_language'],
+                    settings['target_language'],
+                    provider_engine=settings['provider_engine'],
                     progress_callback=progress,
                     cancel_event=cancel_event,
                     delta_callback=lambda *values: emit('delta', *values),
@@ -9493,7 +9517,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
                 save_translation_history(
                     self._active_translation_source_text,
                     self.translated_text,
-                    self._active_translation_target_code,
+                    self._document_result_settings.get('target_language', ''),
                 )
 
     def _friendly_provider_failure_text(self, results):
@@ -9531,15 +9555,18 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         if not self.translated_text.strip():
             QMessageBox.information(self, doc_text(self.lang, "title"), doc_text(self.lang, "no_translation"))
             return
+        session_error = None
         try:
             paths = default_output_paths(self._data_dir(), self._source_file_name())
+            suggested = paths["txt"]
         except OSError as exc:
-            QMessageBox.warning(self, doc_text(self.lang, "error"), str(exc))
-            return
+            paths = None
+            session_error = exc
+            suggested = os.path.splitext(os.path.basename(self._source_file_name()))[0] + '.txt'
         path, selected_filter = QFileDialog.getSaveFileName(
             self,
             doc_text(self.lang, "save_translation"),
-            paths["txt"],
+            suggested,
             translation_save_filter(self.lang),
         )
         if not path:
@@ -9554,19 +9581,33 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         elif not ext:
             path = root + ".txt"
 
+        session_file = path.lower().endswith('.json')
         try:
-            if path.lower().endswith(".json"):
+            if session_file:
                 save_session(path, self._session_payload())
             else:
                 save_text(path, self.translated_text)
-                save_session(paths["session"], self._session_payload())
         except (OSError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, doc_text(self.lang, "error"), str(exc))
             return
-        self._set_status(f"{doc_text(self.lang, 'saved')}: {path}")
+        saved = f"{doc_text(self.lang, 'saved')}: {path}"
+        self._set_status(saved)
+        if session_file:
+            return
+        if paths is not None:
+            try:
+                save_session(paths["session"], self._session_payload(), unique=True)
+            except (OSError, ValueError, TypeError) as exc:
+                session_error = exc
+        if session_error is not None:
+            QMessageBox.warning(self, doc_text(self.lang, "error"),
+                                f"{saved}\n\n{doc_text(self.lang, 'session_file_filter')}: {session_error}")
 
     def open_session(self):
-        root = translations_dir(self._data_dir())
+        try:
+            root = translations_dir(self._data_dir())
+        except OSError:
+            root = ''
         path, _ = QFileDialog.getOpenFileName(
             self,
             doc_text(self.lang, "open_session"),
@@ -9584,7 +9625,10 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.current_document = None
         self.session_payload = payload
         self.translated_text = payload.get("translated_text", "")
-        self.translation_results = []
+        self.translation_results = [
+            TranslationChunkResult(chunk['index'], chunk['source_text'], chunk['translated_text'], chunk.get('error', ''))
+            for chunk in payload.get('chunks', [])
+        ]
         self.translation_error_message_visible = False
         self.original_view.blockSignals(True)
         self.original_view.setPlainText(payload.get("original_text", ""))
@@ -9599,6 +9643,9 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         target_index = self.target_combo.findData(payload.get('target_language'))
         if target_index >= 0:
             self.target_combo.setCurrentIndex(target_index)
+        self._document_result_settings = {
+            field: payload.get(field) or value for field, value in self._document_translation_settings().items()
+        }
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100 if self.translated_text else 0)
         self._set_status(doc_text(self.lang, "session_loaded"))
@@ -9702,7 +9749,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         if previous_source == "auto" and not supports_auto_source(self._provider_engine()):
             previous_source = configured_source
         previous_target = (
-            language_code_from_name(self.target_combo.currentText(), self.lang)
+            self.target_combo.currentData() or language_code_from_name(self.target_combo.currentText(), self.lang)
             if self.target_combo.count() else
             str(get_cached_config().get("main_translation_target_language", "ru") or "ru")
         )
@@ -9830,19 +9877,22 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             return self.session_payload.get("source_file_name") or "translation"
         return "translation"
 
+    def _document_translation_settings(self):
+        return {'source_language': self._source_code(), 'target_language': self.target_combo.currentData() or '',
+                'provider_engine': self._provider_engine()}
+
     def _session_payload(self):
-        source_code = self._source_code()
-        target_code = language_code_from_name(self.target_combo.currentText(), self.lang)
+        # The controls may already describe the next translation.
+        settings = self._document_result_settings if self.translated_text or self.translation_running else {}
+        settings = settings or self._document_translation_settings()
         document = self.current_document
         return {
             "source_file_name": self._source_file_name(),
             "source_path": document.path if document else self.session_payload.get("source_path", "") if self.session_payload else "",
             "source_size": document.size_bytes if document else self.session_payload.get("source_size", 0) if self.session_payload else 0,
             "detected_language": document.detected_language if document else self.session_payload.get("detected_language", "") if self.session_payload else "",
-            "source_language": source_code,
-            "target_language": target_code,
-            "provider": self._provider_name(),
-            "provider_engine": self._provider_engine(),
+            **settings,
+            "provider": provider_display_name(settings['provider_engine'], self.lang),
             "original_text": self.original_view.toPlainText(),
             "translated_text": (self.translated_view.toPlainText()
                                 if self.translation_running else self.translated_text),
@@ -10651,12 +10701,20 @@ class HotkeyReferenceRow(QPushButton):
         super().keyPressEvent(event)
 
 
-class HotkeyLanguageDialog(QDialog):
-    """Compact, non-resizing editor opened from the main language-pair hint."""
+def _hotkey_source_codes(pairs):
+    available = {source for source, _ in pairs}
+    return (["auto"] if "auto" in available else []) + [
+        language.code for language in APP_LANGUAGES if language.code in available
+    ]
 
-    def __init__(self, owner):
+
+class HotkeyLanguageDialog(QDialog):
+    """Language and activation choices for a translation shortcut."""
+
+    def __init__(self, owner, anchor=None, mode=None):
         super().__init__(owner, Qt.Popup | Qt.FramelessWindowHint)
         self.owner = owner
+        self._anchor = anchor or getattr(owner, "hotkey_language_bar", None) or owner
         self.lang = owner.current_interface_language
         self._loading = False
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -10665,6 +10723,7 @@ class HotkeyLanguageDialog(QDialog):
 
         root = QFrame(self)
         root.setObjectName("hotkeyLanguageCard")
+        self._card = root
         from rounded_windows import clip_rounded_window
         clip_rounded_window(self, root, 7)
         root.setGeometry(self.rect())
@@ -10689,16 +10748,18 @@ class HotkeyLanguageDialog(QDialog):
 
         body = QLabel(hotkey_language_text(self.lang, "body"))
         body.setObjectName("hotkeyLanguageBody")
+        body.setWordWrap(True)
         layout.addWidget(body)
 
         self.mode_combo = DropDownCombo()
         self.mode_combo.setObjectName("hotkeyLanguageCombo")
-        for mode in HOTKEY_LANGUAGE_MODES:
-            hotkey = owner._hotkey_for_translation_mode(mode)
+        self.mode_combo.setAccessibleName(hotkey_language_text(self.lang, "mode"))
+        for action in HOTKEY_LANGUAGE_MODES:
+            hotkey = owner._hotkey_for_translation_mode(action)
             self.mode_combo.addItem(
-                f"{hotkey_language_text(self.lang, mode)}  ·  {hotkey}", mode
+                f"{hotkey_language_text(self.lang, action)}  ·  {hotkey}", action
             )
-        preferred_mode = owner._hotkey_language_editor_mode()
+        preferred_mode = mode or owner._hotkey_language_editor_mode()
         self.mode_combo.setCurrentIndex(
             max(0, self.mode_combo.findData(preferred_mode))
         )
@@ -10766,19 +10827,37 @@ class HotkeyLanguageDialog(QDialog):
     def current_mode(self):
         return str(self.mode_combo.currentData() or "selection")
 
-    def _load_mode(self):
+    def _position_at_anchor(self):
+        from ui_scaling import combo_popup_geometry
+        anchor = widget_global_rect(self._anchor)
+        screen = QApplication.screenAt(anchor.center()) or self.owner.screen()
+        bounds = screen.availableGeometry().adjusted(6, 6, -6, -6)
+        self.setFixedSize(min(520, max(1, bounds.width())),
+                          min(self._preferred_height, max(1, bounds.height())))
+        prepare_native_popup(self, anchor.center())
+        anchor.moveLeft(anchor.center().x() - self.width() // 2)
+        geometry = combo_popup_geometry(anchor, self.size(), bounds, 3)
+        y = max(bounds.top(), min(geometry.top(), bounds.bottom() - self.height() + 1))
+        self.move(geometry.left(), y)
+        self._card.setGeometry(self.rect())
+
+    def showEvent(self, event):
+        self._position_at_anchor()
+        super().showEvent(event)
+
+    def _load_mode(self, pairs=None):
         mode = self.current_mode()
         self.selection_trigger.setVisible(mode == 'selection')
-        self.setFixedHeight(302 if mode == 'selection' else 258)
-        self.findChild(QFrame, 'hotkeyLanguageCard').setGeometry(self.rect())
-        pairs = self.owner._available_hotkey_translation_pairs(mode)
-        source, target = self.owner._configured_hotkey_translation_pair(mode)
-        source_codes = [
-            language.code for language in APP_LANGUAGES
-            if any(pair_source == language.code for pair_source, _ in pairs)
-        ]
-        if any(source == 'auto' for source, _ in pairs):
-            source_codes.insert(0, 'auto')
+        self._preferred_height = 302 if mode == 'selection' else 258
+        if self.isVisible():
+            self._position_at_anchor()
+        else:
+            self.setFixedHeight(self._preferred_height)
+            self._card.setGeometry(self.rect())
+        if pairs is None:
+            pairs = self.owner._available_hotkey_translation_pairs(mode)
+        source, target = self.owner._configured_hotkey_translation_pair(mode, pairs)
+        source_codes = _hotkey_source_codes(pairs)
         self._loading = True
         try:
             self.source_combo.clear()
@@ -10797,20 +10876,19 @@ class HotkeyLanguageDialog(QDialog):
         ready = self.source_combo.count() > 0 and self.target_combo.count() > 0
         self.source_combo.setEnabled(ready)
         self.target_combo.setEnabled(ready)
-        self.swap_button.setEnabled(ready)
+        self.swap_button.setEnabled((self.target_combo.currentData(), self.source_combo.currentData()) in pairs)
+        self.mode_combo.setToolTip(tooltip_text(main_hotkey_tooltip(self.lang, mode)))
         self.status_label.setText(
             "" if ready else hotkey_language_text(self.lang, "no_pairs")
         )
-        self.owner.config["hotkey_language_editor_mode"] = mode
         # Loading a mode has the same read-only pair semantics as the inline
         # selector. Only edits to source/target may save a replacement pair.
-        self.owner.save_config()
-        self.owner._refresh_selection_pair_hint()
+        if mode != self.owner._hotkey_language_editor_mode():
+            self.owner.config["hotkey_language_editor_mode"] = mode
+            self.owner.save_config()
+            self.owner._refresh_selection_pair_hint(pairs)
 
-    def _fill_targets(self, preferred, pairs=None):
-        pairs = pairs or self.owner._available_hotkey_translation_pairs(
-            self.current_mode()
-        )
+    def _fill_targets(self, preferred, pairs):
         source = self.source_combo.currentData()
         targets = [
             language.code for language in APP_LANGUAGES
@@ -10834,28 +10912,34 @@ class HotkeyLanguageDialog(QDialog):
         if self._loading:
             return
         preferred = self.target_combo.currentData()
+        pairs = self.owner._available_hotkey_translation_pairs(self.current_mode())
         self._loading = True
         try:
-            self._fill_targets(preferred)
+            self._fill_targets(preferred, pairs)
         finally:
             self._loading = False
-        self._persist_pair()
+        self._persist_pair(pairs=pairs)
 
-    def _persist_pair(self, *_args):
+    def _persist_pair(self, *_args, pairs=None):
         if self._loading:
             return
+        mode = self.current_mode()
+        if pairs is None:
+            pairs = self.owner._available_hotkey_translation_pairs(mode)
         source = self.source_combo.currentData()
         target = self.target_combo.currentData()
-        if source and target:
-            self.owner._set_hotkey_translation_pair(
-                self.current_mode(), str(source), str(target)
-            )
+        if (source, target) not in pairs:
+            self._load_mode(pairs)
+            return
+        self.swap_button.setEnabled((target, source) in pairs)
+        self.owner._set_hotkey_translation_pair(mode, source, target, pairs)
 
     def _swap_languages(self):
         source = self.source_combo.currentData()
         target = self.target_combo.currentData()
         pairs = self.owner._available_hotkey_translation_pairs(self.current_mode())
         if not source or not target or (target, source) not in pairs:
+            self._load_mode(pairs)
             return
         self._loading = True
         try:
@@ -10863,7 +10947,7 @@ class HotkeyLanguageDialog(QDialog):
             self._fill_targets(source, pairs)
         finally:
             self._loading = False
-        self._persist_pair()
+        self._persist_pair(pairs=pairs)
 
     def closeEvent(self, event):
         if getattr(self.owner, "_hotkey_language_dialog", None) is self:
@@ -11049,6 +11133,11 @@ class DarkThemeApp(QMainWindow):
         # the user's attention, and after the first-run guide has had its turn.
         if services:
             QTimer.singleShot(9000, self._maybe_check_updates_on_launch)
+            if getattr(sys, 'frozen', False) and not portable_paths.is_windows_packaged():
+                self._update_recheck_timer = QTimer(self)
+                self._update_recheck_timer.setInterval(6 * 60 * 60 * 1000)
+                self._update_recheck_timer.timeout.connect(self._periodic_update_check)
+                self._update_recheck_timer.start()
 
         # Подписка на события хоткеев из потоков
         try:
@@ -11636,7 +11725,7 @@ class DarkThemeApp(QMainWindow):
             logging.exception("Could not inspect hotkey language availability")
             return set()
 
-    def _configured_hotkey_translation_pair(self, mode):
+    def _configured_hotkey_translation_pair(self, mode, pairs=None):
         source_key, target_key = HOTKEY_LANGUAGE_CONFIG_KEYS.get(
             mode, HOTKEY_LANGUAGE_CONFIG_KEYS["selection"]
         )
@@ -11645,26 +11734,30 @@ class DarkThemeApp(QMainWindow):
             self.config.get(target_key, default_target_for_source(source))
             or default_target_for_source(source)
         ).lower()
-        pairs = self._available_hotkey_translation_pairs(mode)
+        if pairs is None:
+            pairs = self._available_hotkey_translation_pairs(mode)
         if (source, target) in pairs:
             return source, target
-        for source_language in APP_LANGUAGES:
-            for target_language in APP_LANGUAGES:
-                candidate = (source_language.code, target_language.code)
-                if candidate in pairs:
-                    return candidate
+        if pairs:
+            for source_language in APP_LANGUAGES:
+                for target_language in APP_LANGUAGES:
+                    candidate = (source_language.code, target_language.code)
+                    if candidate in pairs:
+                        return candidate
         if get_language(source) is None:
             source = "en"
         if get_language(target) is None or target == source:
             target = default_target_for_source(source)
         return source, target
 
-    def _set_hotkey_translation_pair(self, mode, source, target):
+    def _set_hotkey_translation_pair(self, mode, source, target, pairs=None):
         if mode not in HOTKEY_LANGUAGE_CONFIG_KEYS:
             return False
         source = str(source or "").lower()
         target = str(target or "").lower()
-        if (source, target) not in self._available_hotkey_translation_pairs(mode):
+        if pairs is None:
+            pairs = self._available_hotkey_translation_pairs(mode)
+        if (source, target) not in pairs:
             return False
         source_key, target_key = HOTKEY_LANGUAGE_CONFIG_KEYS[mode]
         source_changed = self.config.get(source_key) != source
@@ -11675,7 +11768,7 @@ class DarkThemeApp(QMainWindow):
         if source_changed and mode in {'ocr', 'fullscreen', 'game'}:
             from ocr_readiness import selected
             selected(self.config, language=source)
-        self._refresh_selection_pair_hint()
+        self._refresh_selection_pair_hint(pairs)
         return True
 
     def _fill_hotkey_target_control(self, preferred_target=None, pairs=None):
@@ -11683,8 +11776,8 @@ class DarkThemeApp(QMainWindow):
         target_combo = getattr(self, "hotkey_target_combo", None)
         if source_combo is None or target_combo is None:
             return
-        mode = self._hotkey_language_editor_mode()
-        pairs = pairs or self._available_hotkey_translation_pairs(mode)
+        if pairs is None:
+            pairs = self._available_hotkey_translation_pairs(self._hotkey_language_editor_mode())
         source = source_combo.currentData()
         targets = [
             language.code
@@ -11703,7 +11796,7 @@ class DarkThemeApp(QMainWindow):
             target_combo.findData(preferred_target) if preferred_target in targets else -1
         )
 
-    def _refresh_hotkey_language_controls(self):
+    def _refresh_hotkey_language_controls(self, pairs=None):
         mode_combo = getattr(self, "hotkey_mode_combo", None)
         source_combo = getattr(self, "hotkey_source_combo", None)
         target_combo = getattr(self, "hotkey_target_combo", None)
@@ -11711,8 +11804,9 @@ class DarkThemeApp(QMainWindow):
             return False
         try:
             mode = self._hotkey_language_editor_mode()
-            pairs = self._available_hotkey_translation_pairs(mode)
-            source, target = self._configured_hotkey_translation_pair(mode)
+            if pairs is None:
+                pairs = self._available_hotkey_translation_pairs(mode)
+            source, target = self._configured_hotkey_translation_pair(mode, pairs)
             self._hotkey_language_controls_loading = True
             mode_index = mode_combo.findData(mode)
             if mode_index >= 0 and mode_combo.currentIndex() != mode_index:
@@ -11720,13 +11814,7 @@ class DarkThemeApp(QMainWindow):
             mode_combo.setToolTip(
                 tooltip_text(main_hotkey_tooltip(self.current_interface_language, mode))
             )
-            source_codes = [
-                language.code
-                for language in APP_LANGUAGES
-                if any(pair_source == language.code for pair_source, _ in pairs)
-            ]
-            if any(source == 'auto' for source, _ in pairs):
-                source_codes.insert(0, 'auto')
+            source_codes = _hotkey_source_codes(pairs)
             source_combo.clear()
             for code in source_codes:
                 source_combo.addItem(
@@ -11779,14 +11867,15 @@ class DarkThemeApp(QMainWindow):
             return
         target_combo = getattr(self, "hotkey_target_combo", None)
         preferred = target_combo.currentData() if target_combo is not None else None
+        pairs = self._available_hotkey_translation_pairs(self._hotkey_language_editor_mode())
         self._hotkey_language_controls_loading = True
         try:
-            self._fill_hotkey_target_control(preferred)
+            self._fill_hotkey_target_control(preferred, pairs)
         finally:
             self._hotkey_language_controls_loading = False
-        self._persist_hotkey_language_controls()
+        self._persist_hotkey_language_controls(pairs=pairs)
 
-    def _persist_hotkey_language_controls(self, *_args):
+    def _persist_hotkey_language_controls(self, *_args, pairs=None):
         if getattr(self, "_hotkey_language_controls_loading", False):
             return
         source_combo = getattr(self, "hotkey_source_combo", None)
@@ -11795,22 +11884,11 @@ class DarkThemeApp(QMainWindow):
             return
         source = source_combo.currentData()
         target = target_combo.currentData()
-        if source and target:
-            self._set_hotkey_translation_pair(
-                self._hotkey_language_editor_mode(), str(source), str(target)
-            )
-        self._update_hotkey_language_swap()
-
-    def _update_hotkey_language_swap(self):
-        button = getattr(self, "hotkey_language_swap", None)
-        source_combo = getattr(self, "hotkey_source_combo", None)
-        target_combo = getattr(self, "hotkey_target_combo", None)
-        if not isinstance(button, QToolButton) or source_combo is None or target_combo is None:
-            return
-        source = source_combo.currentData()
-        target = target_combo.currentData()
-        pairs = self._available_hotkey_translation_pairs(self._hotkey_language_editor_mode())
-        button.setEnabled(bool(source and target and (str(target), str(source)) in pairs))
+        mode = self._hotkey_language_editor_mode()
+        if pairs is None:
+            pairs = self._available_hotkey_translation_pairs(mode)
+        if not self._set_hotkey_translation_pair(mode, source, target, pairs):
+            self._refresh_hotkey_language_controls(pairs)
 
     def _swap_hotkey_language_controls(self):
         source_combo = getattr(self, "hotkey_source_combo", None)
@@ -11823,34 +11901,16 @@ class DarkThemeApp(QMainWindow):
         if not source or not target:
             return
         pairs = self._available_hotkey_translation_pairs(mode)
-        if (str(target), str(source)) not in pairs:
-            self._update_hotkey_language_swap()
-            return
-        self._set_hotkey_translation_pair(mode, str(target), str(source))
-        self._refresh_hotkey_language_controls()
+        if not self._set_hotkey_translation_pair(mode, target, source, pairs):
+            self._refresh_hotkey_language_controls(pairs)
 
-    def show_hotkey_language_dialog(self):
+    def show_hotkey_language_dialog(self, anchor=None, mode=None):
         existing = getattr(self, "_hotkey_language_dialog", None)
         if existing is not None and existing.isVisible():
             existing.close()
             return
-        dialog = HotkeyLanguageDialog(self)
+        dialog = HotkeyLanguageDialog(self, anchor, mode)
         self._hotkey_language_dialog = dialog
-        anchor = getattr(self, "label", None)
-        if anchor is not None:
-            point = widget_global_point(anchor,
-                QtCore.QPoint((anchor.width() - dialog.width()) // 2, anchor.height() + 3)
-            )
-        else:
-            point = self.mapToGlobal(
-                QtCore.QPoint((self.width() - dialog.width()) // 2, 60)
-            )
-        screen = QApplication.screenAt(point) or QApplication.primaryScreen()
-        if screen is not None:
-            area = screen.availableGeometry()
-            point.setX(max(area.left() + 8, min(point.x(), area.right() - dialog.width() - 8)))
-            point.setY(max(area.top() + 8, min(point.y(), area.bottom() - dialog.height() - 8)))
-        dialog.move(point)
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
@@ -11947,16 +12007,16 @@ class DarkThemeApp(QMainWindow):
         except RuntimeError:
             return
 
-    def _refresh_selection_pair_hint(self):
+    def _refresh_selection_pair_hint(self, pairs=None):
         self._refresh_direction_summary()
-        if self._refresh_hotkey_language_controls():
+        if self._refresh_hotkey_language_controls(pairs):
             return
         label = getattr(self, "label", None)
         if label is None:
             return
         try:
             mode = self._hotkey_language_editor_mode()
-            source_code, target_code = self._configured_hotkey_translation_pair(mode)
+            source_code, target_code = self._configured_hotkey_translation_pair(mode, pairs)
             label.setText(
                 hotkey_language_text(self.current_interface_language, "hint").format(
                     mode=hotkey_language_text(self.current_interface_language, mode),
@@ -11997,7 +12057,8 @@ class DarkThemeApp(QMainWindow):
             target = language_code_from_name(
                 target_combo.currentText(), self.current_interface_language
             )
-            button.setEnabled((target, source) in self._available_main_translation_pairs())
+            image_busy = getattr(getattr(self, '_image_importer', None), 'busy', False)
+            button.setEnabled(not image_busy and (target, source) in self._available_main_translation_pairs())
         except RuntimeError:
             return
 
@@ -12321,6 +12382,11 @@ class DarkThemeApp(QMainWindow):
             return
         self.minimize_to_taskbar()
 
+    def _periodic_update_check(self):
+        if not getattr(self, '_update_flow_active', False):
+            self._launch_update_checked = False
+            self._maybe_check_updates_on_launch()
+
     def _maybe_check_updates_on_launch(self):
         """Ask the releases feed once per start, and stay quiet unless there is
         something to say.
@@ -12389,6 +12455,7 @@ class DarkThemeApp(QMainWindow):
             # A start-up check is a courtesy; a failed one says nothing.
             return
         if offer['status'] == 'ready':
+            self._launch_update_offer = offer
             self._launch_update_signal.emit(offer['latest_version'])
 
     @QtCore.pyqtSlot(str)
@@ -12408,28 +12475,40 @@ class DarkThemeApp(QMainWindow):
                 pass
         if latest_version == str(self.config.get("skipped_update_version", "")):
             return
-        # A manual check owns the update UI.  In particular, do not let the
-        # delayed launch check open its Update/Skip dialog while Settings is
-        # already on screen: two top-level windows competing for activation is
-        # what produced the visible flashing reported by users.
-        settings = getattr(self, "settings_window", None)
-        if getattr(self, "_update_flow_active", False) or settings is not None:
+        if getattr(self, "_update_flow_active", False) or latest_version == getattr(self, "_last_offered_update", ""):
             return
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(1500, lambda: self._on_launch_update_found(latest_version))
+            return
+        self._last_offered_update = latest_version
+        if self.isVisible() and not self.isMinimized():
+            self.raise_()
+            self.activateWindow()
+        else:
+            self.show_window_from_tray(force_show=True)
+        settings = getattr(self, "settings_window", None)
+        if settings is None or getattr(settings, '_secondary_view_kind', None):
+            self.show_settings()
+            settings = self.settings_window
         lang = self.current_interface_language
-
-        # Keep the offer and subsequent download in the app's own viewport.
-        self.show_settings()
         from inline_update import result, page
-        settings = self.settings_window
-        result(settings, update_text(lang, "launch_prompt", latest=latest_version, current=APP_VERSION),
-               update_text(lang, "launch_update"), settings.check_for_updates,
-               update_text(lang, "launch_later"), settings._leave_update_page)
+        offer = getattr(self, '_launch_update_offer', {})
+        if offer.get('latest_version') == latest_version:
+            settings._on_update_check_result(json.dumps(offer))
+        else:
+            result(settings, update_text(lang, "launch_prompt", latest=latest_version, current=APP_VERSION),
+                   update_text(lang, "launch_update"), settings.check_for_updates,
+                   update_text(lang, "launch_later"), settings._leave_update_page)
         panel = page(settings)
         def skip():
             self.config["skipped_update_version"] = latest_version
             self.save_config()
             settings._leave_update_page()
         panel.extra.setText(update_text(lang, "launch_skip"))
+        try:
+            panel.extra.clicked.disconnect()
+        except TypeError:
+            pass
         panel.extra.clicked.connect(skip)
         panel.extra.show()
 
@@ -12804,12 +12883,14 @@ class DarkThemeApp(QMainWindow):
                            self.hotkey_target_combo, self.hotkey_language_swap):
                 rect = rect.united(QtCore.QRect(widget.mapTo(root, QtCore.QPoint()), widget.size()))
             return rect
-        size = target.size()
+        rect = target.rect()
         if isinstance(target, QCheckBox):
             # A grid cell may span the whole window. Highlight the actual
             # checkbox and caption, leaving unused cell space for the card.
-            size.setWidth(min(size.width(), target.sizeHint().width()))
-        return QtCore.QRect(target.mapTo(getattr(self, 'ui_root', self), QtCore.QPoint(0, 0)), size)
+            rect.setWidth(min(rect.width(), target.sizeHint().width()))
+            if target.isRightToLeft():
+                rect.moveRight(target.rect().right())
+        return rect.translated(target.mapTo(getattr(self, 'ui_root', self), QtCore.QPoint()))
 
     def _highlight_guide_target(self, target, action):
         if self._guide_target_animation is not None:
@@ -12942,7 +13023,10 @@ class DarkThemeApp(QMainWindow):
     def eventFilter(self, watched, event):
         picker = getattr(self, '_interface_language_picker', None)
         if picker is not None:
-            if event.type() == QtCore.QEvent.WindowDeactivate and watched is self:
+            if (watched is getattr(self, 'main_text_section', None)
+                    and event.type() in (QtCore.QEvent.Move, QtCore.QEvent.Resize)):
+                QTimer.singleShot(0, self._position_interface_language_picker)
+            elif event.type() == QtCore.QEvent.WindowDeactivate and watched is self:
                 self._close_interface_language_picker(restore_focus=False)
             elif event.type() == QtCore.QEvent.MouseButtonPress and isinstance(watched, QWidget):
                 if watched.window() is self.ui_root:
@@ -13212,20 +13296,23 @@ class DarkThemeApp(QMainWindow):
                 continue
         return ""
 
-    def launch_translate_selection(self, expected_target=None, *, _request_token=None):
+    @_selection_hotkey
+    def launch_translate_selection(self, expected_target=None, **request_options):
         """Translate selected text without ever modifying the source application."""
         return self._launch_translate_selection(replace_selection=False, expected_target=expected_target,
-                                               **({'_request_token': _request_token} if _request_token is not None else {}))
+                                               **request_options)
 
-    def launch_translate_replace_selection(self, expected_target=None, *, _request_token=None):
+    @_selection_hotkey
+    def launch_translate_replace_selection(self, expected_target=None, **request_options):
         """Translate selected text and safely replace that exact selection on Windows."""
         return self._launch_translate_selection(replace_selection=True, expected_target=expected_target,
-                                               **({'_request_token': _request_token} if _request_token is not None else {}))
+                                               **request_options)
 
     def _launch_translate_selection(self, replace_selection=False, preloaded_text=None, expected_target=None,
-                                    *, _request_token=None):
+                                    *, _request_token=None, _hotkey_window=None):
         """Shared selected-text workflow used by the safe and replacement hotkeys."""
-        if platform_support.IS_MAC and not (preloaded_text and str(preloaded_text).strip()):
+        preloaded = str(preloaded_text or "").strip()
+        if platform_support.IS_MAC and not preloaded:
             from macos_desktop import ensure_permission
             if not ensure_permission("accessibility", self, self.current_interface_language):
                 return False
@@ -13238,25 +13325,35 @@ class DarkThemeApp(QMainWindow):
             else self._selected_text_translation_pair()
         )
         replace_selection = bool(replace_selection and (platform_support.IS_WINDOWS or platform_support.IS_MAC))
-        if platform_support.IS_WINDOWS and replace_selection:
+        if platform_support.IS_WINDOWS and (replace_selection or not preloaded):
             # Lazy preparation on the GUI thread; no model or automation
             # object is started at application launch or in a pool worker.
             from windows_selection import prepare_windows_selection
             prepare_windows_selection()
-        # Every explicit Windows capture stays bound to its original window,
-        # including a normal hotkey whose caller has no companion target.
-        selection_window = (expected_target if expected_target is not None
-                            else _windows_foreground_window()) if platform_support.IS_WINDOWS else 0
-        if platform_support.IS_MAC and replace_selection:
-            from macos_desktop import foreground_target
-            selection_window = expected_target if expected_target is not None else foreground_target()
+        # Pin the source of a hotkey before its worker starts waiting for modifiers.
+        selection_window = expected_target if expected_target is not None else _hotkey_window
+        clipboard_formats = None
+        if (platform_support.IS_WINDOWS or platform_support.IS_MAC) and (replace_selection or not preloaded):
+            from clipboard_formats import application_clipboard_formats
+            clipboard_formats = application_clipboard_formats()
+        if selection_window is None and (replace_selection or not preloaded):
+            if platform_support.IS_WINDOWS:
+                selection_window = _windows_foreground_window()
+            elif platform_support.IS_MAC:
+                from macos_desktop import foreground_target
+                try:
+                    selection_window = foreground_target()
+                except Exception:
+                    logging.debug("Could not identify the macOS selection window", exc_info=True)
 
         def _do_copy_and_translate():
             from PyQt5 import sip
             lang = self.config.get("interface_language", "ru")
             clipboard_preservation = None
+            published_sequence = None
             translation_received = False
             edit_target = None
+            keep_newer_clipboard = False
 
             def owner_deleted():
                 return isinstance(self, QtCore.QObject) and sip.isdeleted(self)
@@ -13298,73 +13395,128 @@ class DarkThemeApp(QMainWindow):
                 ):
                     clipboard_preservation.restore()
 
+            def stop_capture(message):
+                restore_captured_clipboard(force=True)
+                show_status(message)
+                time.sleep(1.5)
+                hide_status()
+                return False
+
+            def reject_focus_change():
+                from assistant_text import assistant_text
+                return stop_capture(assistant_text(lang, 'selection_focus_lost'))
+
             def expected_target_is_active():
                 if request_cancelled():
                     restore_captured_clipboard(force=True)
                     return False
-                if expected_target is None and not platform_support.IS_WINDOWS:
-                    return True
                 try:
                     if platform_support.IS_WINDOWS:
                         matches = bool(selection_window) and _windows_foreground_window() == selection_window
                     elif platform_support.IS_MAC:
                         from macos_desktop import same_foreground_target
-                        matches = same_foreground_target(expected_target)
+                        matches = selection_window is not None and same_foreground_target(selection_window)
                     else:
                         return True  # Linux reads PRIMARY without simulating Ctrl+C.
                 except Exception:
                     matches = False
                 if matches:
                     return True
-                restore_captured_clipboard(force=True)
-                from assistant_text import assistant_text
-                show_status(assistant_text(lang, 'selection_focus_lost'))
-                time.sleep(1.5)
-                hide_status()
-                return False
+                return reject_focus_change()
 
             def reject_editor_target():
-                restore_captured_clipboard(force=True)
                 from selection_safety_text import edit_target_unavailable
-                show_status(edit_target_unavailable(lang))
-                time.sleep(1.5)
-                hide_status()
-                return False
+                return stop_capture(edit_target_unavailable(lang))
 
             def editor_is_active():
-                if not (platform_support.IS_WINDOWS and replace_selection):
+                if edit_target is None or _windows_edit_target(selection_window) == edit_target:
                     return True
-                if edit_target is not None and _windows_edit_target(selection_window) == edit_target:
-                    return True
-                return reject_editor_target()
+                return reject_editor_target() if replace_selection else reject_focus_change()
+
+            def capture_target_is_active():
+                return expected_target_is_active() and editor_is_active()
+
+            def read_direct_selection():
+                from selection_platform import read_selected_text
+                try:
+                    return read_selected_text(allow_copy_fallback=False, validate_target=capture_target_is_active)
+                except Exception:
+                    return ""
+
+            def read_copied_selection():
+                nonlocal keep_newer_clipboard
+                selected = clipboard_preservation.read_and_claim(capture_target_is_active, published_sequence)
+                if selected is not None:
+                    return selected
+                if (not platform_support.IS_WINDOWS or replace_selection or edit_target is None
+                        or published_sequence is None or _clipboard_sequence_number() == published_sequence
+                        or not capture_target_is_active()):
+                    return None
+                # WPF publishes a copy in two steps. A second user copy from
+                # the same editor can look identical. Only trust the UIA range.
+                selected = read_direct_selection()
+                if selected and capture_target_is_active():
+                    keep_newer_clipboard = True
+                    return selected
+                return None
 
             try:
                 if request_cancelled():
                     return
-                if platform_support.IS_WINDOWS and replace_selection:
+                if (platform_support.IS_MAC and replace_selection and selection_window is not None
+                        and selection_window.focused_element is None):
+                    return reject_editor_target()
+                if platform_support.IS_WINDOWS and (replace_selection or not preloaded):
                     if not expected_target_is_active():
                         return
                     edit_target = _windows_edit_target(selection_window)
-                    if edit_target is None:
+                    # Read-only documents keep their normal explicit copy action.
+                    # When a writable field is identifiable, pin it for reading too.
+                    if replace_selection and edit_target is None:
                         reject_editor_target()
                         return
-                preloaded = str(preloaded_text or "").strip()
-                if preloaded:
-                    text = preloaded
+                direct_text = preloaded
+                if (not direct_text and not replace_selection and
+                        (platform_support.IS_WINDOWS or (platform_support.IS_MAC and
+                         not self.config.get("restore_clipboard_after_selection", False)))):
+                    # This path can complete without changing, rendering or backing up
+                    # an unrelated clipboard item, including an Office file promise.
+                    if not capture_target_is_active():
+                        return
+                    direct_text = read_direct_selection()
+                    if not capture_target_is_active():
+                        return
+                if direct_text:
+                    text = direct_text
                 elif platform_support.IS_LINUX:
                     # X11 and Wayland keep the highlighted text in the PRIMARY
                     # selection, so it can be read directly — no key simulation,
                     # and nothing is written to the user's clipboard.
                     text = self._read_primary_selection()
                 else:
-                    # Release all modifier keys first
                     if not expected_target_is_active():
                         return
-                    KEYEVENTF_KEYUP = 0x0002
-                    for vk in ((0x11, 0x12, 0x10, 0x5B, 0x5C) if platform_support.IS_WINDOWS else ()):
-                        ctypes.windll.user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
-                    time.sleep(0.35)
+                    if platform_support.IS_WINDOWS:
+                        from windows_selection import wait_for_modifier_release
+                        if not wait_for_modifier_release():
+                            from selection_safety_text import RELEASE_SHORTCUT_KEYS
+                            show_status(RELEASE_SHORTCUT_KEYS.get(lang, RELEASE_SHORTCUT_KEYS['en']))
+                            time.sleep(1.5)
+                            hide_status()
+                            return
+                    else:
+                        time.sleep(0.35)
                     if not expected_target_is_active():
+                        return
+                    from clipboard_preservation import ClipboardPreservation
+                    snapshot_sequence = _clipboard_sequence_number()
+                    clipboard_preservation = ClipboardPreservation(
+                        pyperclip.paste, platform_support.copy_text, _clipboard_sequence_number,
+                        formats=clipboard_formats)
+                    if not clipboard_preservation.has_snapshot():
+                        notify_copy_failed(self.config)
+                        return
+                    if not capture_target_is_active():
                         return
                     if (replace_selection and self.config.get("replace_selection_select_all") is True):
                         if not select_all_text_in_foreground(
@@ -13376,46 +13528,57 @@ class DarkThemeApp(QMainWindow):
                         time.sleep(0.08)
                         if not expected_target_is_active():
                             return
-                    from clipboard_preservation import ClipboardPreservation
-                    clipboard_preservation = ClipboardPreservation(
-                        pyperclip.paste, platform_support.copy_text, _clipboard_sequence_number)
                     # Clear clipboard, then Ctrl+C to capture selection
-                    if not expected_target_is_active() or not editor_is_active():
+                    if not capture_target_is_active():
+                        return
+                    if snapshot_sequence is not None and _clipboard_sequence_number() != snapshot_sequence:
                         return
                     if platform_support.copy_text("") is False:
                         # A busy clipboard must never make an unrelated old
                         # value look like newly captured selected text.
                         notify_copy_failed(self.config)
                         return
-                    clipboard_preservation.claim("")
-                    if not expected_target_is_active() or not editor_is_active():
+                    if not clipboard_preservation.claim(""):
                         return
-                    simulate_copy()
-                    if not expected_target_is_active():
+                    cleared_sequence = _clipboard_sequence_number()
+                    if cleared_sequence is not None and not clipboard_preservation.owns_text(""):
+                        return
+
+                    def ready_to_copy():
+                        return (capture_target_is_active() and (cleared_sequence is None
+                                or _clipboard_sequence_number() == cleared_sequence))
+
+                    if not _copy_from_focused_target(ready_to_copy):
+                        restore_captured_clipboard(force=True)
+                        return
+                    # Many editors have already published by key-up. Pin that
+                    # generation before a slow focus query or clipboard read.
+                    after_copy = _clipboard_sequence_number()
+                    if after_copy != cleared_sequence:
+                        published_sequence = after_copy
+                    if not capture_target_is_active():
                         return
                     time.sleep(0.25)
-                    if not expected_target_is_active():
+                    if not capture_target_is_active():
                         return
-                    text = pyperclip.paste()
-                    if not expected_target_is_active():
+                    text = read_copied_selection()
+                    if text is None:
                         return
-                    clipboard_preservation.claim(str(text or ""))
                 if not text or not text.strip():
                     time.sleep(0.3)
                     if preloaded:
                         text = preloaded
                     else:
-                        if not expected_target_is_active():
+                        if not capture_target_is_active():
                             return
-                        text = (
-                            self._read_primary_selection()
-                            if platform_support.IS_LINUX
-                            else pyperclip.paste()
-                        )
-                        if not expected_target_is_active():
-                            return
-                        if clipboard_preservation is not None:
-                            clipboard_preservation.claim(str(text or ""))
+                        if platform_support.IS_LINUX:
+                            text = self._read_primary_selection()
+                            if not capture_target_is_active():
+                                return
+                        else:
+                            text = read_copied_selection()
+                            if text is None:
+                                return
                 if not text or not text.strip():
                     restore_captured_clipboard(force=True)
                     lang = self.config.get("interface_language", "ru")
@@ -13428,6 +13591,7 @@ class DarkThemeApp(QMainWindow):
                     time.sleep(1.5)
                     hide_status()
                     return
+                original_selection = text
                 text = text.strip()
                 if request_cancelled():
                     restore_captured_clipboard(force=True)
@@ -13452,15 +13616,30 @@ class DarkThemeApp(QMainWindow):
 
                 save_translation_history(text, translated, target_code)
 
+                if keep_newer_clipboard:
+                    show_result(translated, False, lang, self.config.get('theme', 'Темная'),
+                                text, source_code, target_code)
+                    return
+
                 replacement_attempted = replace_selection
                 replacement_succeeded = False
                 fallback_copied = False
                 if replacement_attempted:
-                    replacement_succeeded, _reason = replace_selected_text_in_foreground(
-                        text, translated, selection_window,
+                    replacement_succeeded, reason = replace_selected_text_in_foreground(
+                        original_selection, translated, selection_window,
                         clipboard_preservation=clipboard_preservation,
                         **({'expected_edit_target': edit_target} if platform_support.IS_WINDOWS else {}),
+                        **({'cancel_callback': request_cancelled} if _request_token is not None else {}),
                     )
+                    if request_cancelled():
+                        restore_captured_clipboard(force=True)
+                        return
+                    if reason == "clipboard_changed":
+                        # Another copy took ownership during the final focus check.
+                        # Keep it and give the user the finished translation.
+                        show_result(translated, False, lang, self.config.get('theme', 'Темная'),
+                                    text, source_code, target_code)
+                        return
                     # Ctrl+V needs the translation in the clipboard. On a safe
                     # fallback we put it there explicitly, so the user never
                     # loses a finished translation even if focus moved.
@@ -13844,8 +14023,7 @@ class DarkThemeApp(QMainWindow):
                         QComboBox {{ background:{field}; border:1px solid {field_border};
                             margin:0; min-height:22px; max-height:22px; }}
                         QComboBox:hover, QComboBox:on {{ background:{hover}; border-color:{focus}; }}
-                        QComboBox:focus {{ border-color:{field_border}; }}
-                        QComboBox[keyboardFocus="true"]:focus {{ background:{hover}; border-color:{focus}; }}
+                        QComboBox[keyboardFocus="true"]:focus {{ background:{hover}; }}
                     """
                     combo.setStyleSheet(combo_style)
                     combo.setFixedHeight(30)
@@ -13882,17 +14060,19 @@ class DarkThemeApp(QMainWindow):
                     "QFrame#mainTextSection {"
                     f" background:{background}; border:1px solid {border}; border-radius:10px; }}"
                     "QFrame#mainTextToolbar { background:transparent; border:0; }"
-                    "QLabel#mainTextSectionTitle {"
-                    f" color:{input_text}; background:transparent; border:none; font-size:12px; font-weight:600; }}"
                 )
             shortcuts = getattr(self, "main_shortcut_section", None)
             if isinstance(shortcuts, QFrame):
                 shortcuts.setStyleSheet(
                     "QFrame#mainShortcutSection {"
                     f" background:{background}; border:1px solid {border}; border-radius:10px; }}"
-                    "QLabel#mainShortcutSectionTitle {"
-                    f" color:{input_text}; background:transparent; border:none; font-size:12px; font-weight:600; }}"
                 )
+            from styled_dialogs import set_widget_stylesheet
+            title_style = f"color:{input_text}; background:transparent; border:none; font-size:12px; font-weight:600;"
+            for title in (getattr(self, 'main_text_section_title', None),
+                          getattr(self, 'main_shortcut_section_title', None)):
+                if isinstance(title, QLabel):
+                    set_widget_stylesheet(title, title_style)
             if isinstance(composer, QFrame):
                 composer.setStyleSheet(
                     "QFrame#mainComposer {"
@@ -14258,7 +14438,7 @@ class DarkThemeApp(QMainWindow):
         picker = getattr(self, '_interface_language_picker', None)
         if picker is not None:
             picker.set_language(language_code)
-            self._position_interface_language_picker()
+            QTimer.singleShot(0, self._position_interface_language_picker)
         if self.document_dialog is not None and self.document_dialog.isVisible():
             self.document_dialog.refresh_language(language_code)
         for dialog in _live_translation_result_dialogs():
@@ -15546,7 +15726,7 @@ class DarkThemeApp(QMainWindow):
             progress = getattr(self, '_main_result_progress', None)
             error = getattr(self, '_main_result_error', '')
             if isinstance(status, QLabel):
-                if self._main_translation_running:
+                if self._main_translation_running and not self._argos_cancel_requested.is_set():
                     status.setText(_translation_progress_message(labels['live_translation'], *(progress or (0, 0))))
                 else:
                     status.clear()
@@ -15623,7 +15803,8 @@ class DarkThemeApp(QMainWindow):
 
     def _open_main_result_window(self):
         snapshot = getattr(self, '_main_result_snapshot', None)
-        if self._main_translation_running:
+        follow_request = self._main_translation_running and not self._argos_cancel_requested.is_set()
+        if follow_request:
             source_text, source_lang, target_lang = self._main_active_request
             text = getattr(self, '_main_streamed_text', '')
             snapshot = dict(translated_text=text, source_text=source_text,
@@ -15637,7 +15818,7 @@ class DarkThemeApp(QMainWindow):
         dialog = show_translation_dialog(self, auto_copy=False, lang=self.current_interface_language,
                                          theme=self.current_theme, result_mode='main', **snapshot)
         dialog.auto_copy = bool(get_cached_config().get('copy_translated_text', False))
-        if self._main_translation_running:
+        if follow_request:
             dialog.set_window_engine(self._main_active_engine)
             dialog._follow_main_translation(self._main_active_request, self._main_result_progress)
             self._main_preview_dialogs.append(dialog)
@@ -15811,8 +15992,9 @@ class DarkThemeApp(QMainWindow):
     def _main_image_busy_changed(self, busy):
         try:
             self.text_input.setReadOnly(busy)
-            for control in (self.source_lang, self.target_lang, self.main_language_swap):
+            for control in (self.source_lang, self.target_lang):
                 control.setEnabled(not busy)
+            self._update_main_language_swap()
             self.main_image_button.setToolTip(tooltip_text(image_text(self.current_interface_language, 'cancel') if busy
                                                          else attachment_text(self.current_interface_language, 'hint')))
             self.main_image_button.setAccessibleName(image_text(self.current_interface_language, 'cancel') if busy
@@ -16482,7 +16664,7 @@ class DarkThemeApp(QMainWindow):
         )
 
     def translate_input_text(self):
-        if self._main_translation_running:
+        if self._main_translation_running or getattr(getattr(self, '_image_importer', None), 'busy', False):
             return
         text = self.text_input.toPlainText()
         if text.strip():

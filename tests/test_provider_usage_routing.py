@@ -7,15 +7,19 @@ from PyQt5 import QtCore, QtWidgets
 
 import api_providers
 import main
+import platform_support
 import provider_secrets
 import settings_window
 from provider_settings import show_provider_settings, routing_text
 from test_desktop_ux import app, window
+from test_window_appearance import appearance
 
 
 @pytest.fixture
-def page(window, app):
-    window.config.update(translator_engine='Google', ocr_engine='Windows', api_providers={})
+def page(window, app, monkeypatch):
+    monkeypatch.setattr(settings_window.SettingsWindow, '_find_available_tesseract_exe',
+                        lambda _settings: 'qa-tesseract')
+    window.config.update(translator_engine='Google', ocr_engine=platform_support.default_ocr_engine(), api_providers={})
     window.show_settings()
     with (mock.patch.object(provider_secrets, 'get_key', return_value='qa-only-key'),
           mock.patch.object(provider_secrets, 'set_key', return_value=True) as store,
@@ -28,7 +32,7 @@ def page(window, app):
         app.processEvents()
 
 
-@pytest.mark.parametrize('usage,translator,ocr', [('text', 'gemini', 'Windows'),
+@pytest.mark.parametrize('usage,translator,ocr', [('text', 'gemini', platform_support.default_ocr_engine()),
                                                ('ocr', 'Google', 'Gemini API'),
                                                ('direct', 'gemini', 'Gemini API')])
 def test_save_and_select_changes_only_the_requested_engines(page, usage, translator, ocr):
@@ -81,7 +85,42 @@ def test_invalid_connection_does_not_change_the_active_engines(page):
     with mock.patch.object(api_providers, 'validate', side_effect=api_providers.ProviderError('Add an API key')):
         editor.use.click()
     assert owner.config['translator_engine'] == 'Google'
-    assert owner.config['ocr_engine'] == 'Windows'
+    assert owner.config['ocr_engine'] == platform_support.default_ocr_engine()
+
+
+@pytest.mark.parametrize('locale', tuple(main.INTERFACE_LANGUAGE_BY_CODE))
+def test_connection_errors_name_the_current_engine_center_and_api_tab(locale):
+    from engine_center import text as center_text
+
+    direction = '←' if locale == 'ar' else '→'
+    destination = f"{center_text(locale, 'title')} {direction} API"
+    for error in ('unavailable service', 'Add an API key', 'Set the model', 'Enable image input'):
+        assert destination in api_providers.display_error(api_providers.ProviderError(error), locale)
+
+
+@pytest.mark.parametrize('theme', ('Темная', 'Светлая'))
+def test_key_placeholder_keeps_its_readable_colour_when_the_dialog_rescales(appearance, page, app, theme):
+    from PyQt5.QtGui import QColor, QPalette
+    from classic_style import classic_palette
+
+    editor, owner, _ = page
+    owner.current_theme = theme
+    editor.apply_theme()
+    appearance.refresh(160, theme)
+    appearance.apply(owner.settings_window._language_manager_dialog)
+    app.processEvents()
+
+    def luminance(colour):
+        rgb = colour.getRgbF()[:3]
+        channels = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb]
+        return sum(v * weight for v, weight in zip(channels, (.2126, .7152, .0722)))
+
+    background = QColor(classic_palette(theme != 'Светлая')['field'])
+    for field in (editor.address, editor.key, editor.model):
+        foreground = field.palette().color(QPalette.PlaceholderText)
+        assert foreground.alpha() == 255
+        lo, hi = sorted((luminance(background), luminance(foreground)))
+        assert (hi + .05) / (lo + .05) >= 4.5
 
 
 def test_preview_updates_from_model_and_usage_without_saving_or_using_the_key(page):

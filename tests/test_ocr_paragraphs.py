@@ -72,6 +72,19 @@ def test_tilted_word_boxes_are_joined_before_the_column_reader_runs():
     assert ocr_text_from_items(items(rectangles), join_paragraphs=True) == 'A B C D E F'
 
 
+@pytest.mark.parametrize(('words', 'expected'), [
+    (['open', 'the', 'door'], 'open the door'),
+    (['الآن', 'الباب', 'افتح'], 'افتح الباب الآن'),
+])
+def test_screen_line_mode_keeps_a_slightly_lower_middle_word_with_its_neighbors(words, expected):
+    import ocr
+    line = [(0, 0, 14, 20, words[0]), (20, 2, 14, 20, words[1]), (41, 0, 14, 20, words[2])]
+    distant_column = (120, 0, 40, 20, 'Other')
+    next_baseline = (0, 30, 55, 20, 'Next')
+    assert ocr._group_screen_ocr_lines(line + [distant_column, next_baseline]) == [
+        (0, 0, 55, 22, expected), distant_column, next_baseline]
+
+
 def test_list_items_and_blank_lines_are_not_flattened():
     assert merge_text_lines('A wrapped\nparagraph.\n\n1. First item\ncontinues\n2. Second item')==(
         'A wrapped paragraph.\n\n1. First item continues\n\n2. Second item')
@@ -196,6 +209,34 @@ def test_fullscreen_paragraphs_reach_the_actual_translation_call(enabled):
         assert payload == '\n'.join(f'[[[CXT{i:04d}]]]\n{text}' for i, text in enumerate(REPORTED_LINES))
     _run, blocks, error = owner._translation_result_ready.emit.call_args.args
     assert not error and len(blocks) == (1 if enabled else 12)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize(('source', 'left', 'right', 'joined'), [
+    ('ar', ('مَلِكٌ', 'فِي الْقَصْرِ'), ('مَلَكٌ', 'فِي السَّمَاءِ'),
+     ('مَلِكٌ فِي الْقَصْرِ', 'مَلَكٌ فِي السَّمَاءِ')),
+    ('ja', ('庭の', '花です'), ('本を', '読みます'), ('庭の花です', '本を読みます')),
+    ('ru', ('Проверка API', 'версии 2'), ('Русский', 'и English'), ('Проверка API версии 2', 'Русский и English')),
+])
+def test_fullscreen_vision_without_direct_translation_groups_each_column_at_its_own_bounds(
+        enabled, source, left, right, joined):
+    from api_providers import VisionLayout
+    owner = SimpleNamespace(_translation_run_id=7, _ocr_scale_x=1, _ocr_scale_y=1,
+                            _translation_result_ready=mock.Mock())
+    owner._translate_all = lambda *args: ocr.FullScreenTranslateOverlay._translate_all(owner, *args)
+    layout = VisionLayout([(24, 12, 172, 18, left[0]), (232, 12, 146, 18, right[0]),
+                           (24, 37, 172, 18, left[1]), (232, 37, 146, 18, right[1])])
+    with (mock.patch.object(ocr, 'get_cached_ocr_config', return_value={'ocr_join_paragraphs': enabled}),
+          mock.patch('threading.Thread', side_effect=inline_thread),
+          mock.patch('translater.translate_text', side_effect=lambda value, *args, **kwargs: value) as translate):
+        ocr.FullScreenTranslateOverlay._on_ocr_complete(owner, layout, 7, source, 'en')
+    translate.assert_called_once()
+    _run, blocks, error = owner._translation_result_ready.emit.call_args.args
+    assert not error
+    actual = {rect.getRect(): (original, translated) for rect, original, translated in blocks}
+    expected = ([(24, 12, 172, 43, joined[0]), (232, 12, 146, 43, joined[1])]
+                if enabled else layout)
+    assert actual == {tuple(row[:4]): (row[4], row[4]) for row in expected}
 
 
 @pytest.mark.parametrize('enabled', [False, True])

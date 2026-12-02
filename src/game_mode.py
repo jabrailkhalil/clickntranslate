@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import difflib
+from functools import partial
 import logging
 import os
 import re
@@ -572,6 +573,25 @@ def _cancel_game_session(overlay):
                 pass
 
 
+def _current_game_capture(overlay, generation):
+    return not overlay._closed and not overlay.paused and overlay._ocr_generation == generation
+
+
+def _grab_game_frame(overlay, grab):
+    """A synchronous window-system grab may dispatch another timer or a stop."""
+    generation = overlay._ocr_generation
+    overlay._capture_busy = True
+    try:
+        frame = grab()
+    except Exception:
+        if _current_game_capture(overlay, generation):
+            raise
+        return None
+    finally:
+        overlay._capture_busy = False
+    return frame if _current_game_capture(overlay, generation) else None
+
+
 def _start_macos_capture(overlay, screen, region):
     from macos_capture import OverlayCapture
 
@@ -632,6 +652,14 @@ def _prepare_game_ocr_variants(qimage):
 
 class GameRegionSelector(QtWidgets.QWidget):
     """One-time region and language selector for the continuous session."""
+
+    @property
+    def current_interface_language(self):
+        return self._language
+
+    @property
+    def current_theme(self):
+        return self._config.get('theme', 'Темная')
 
     def __init__(self, target_window=0):
         super().__init__()
@@ -1381,7 +1409,9 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                           or QtWidgets.QApplication.primaryScreen())
                 _start_macos_capture(self, screen, self.region)
                 return
-            pixmap = self._grab_region()
+            pixmap = _grab_game_frame(self, self._grab_region)
+            if pixmap is None:
+                return
             if pixmap.isNull():
                 self._set_status("capture_error", active=False)
                 return
@@ -2064,9 +2094,12 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         # of them made the empty full-screen overlay flash. Once translations
         # exist, keep them stable and repaint only for results or real states.
         if key in {"scanning", "translating", "waiting", "no_text"}:
-            if not self._blocks and not self._status:
+            was_error = self._status_is_error
+            if was_error or (not self._blocks and not self._status):
                 self._status = game_text(self.language, "waiting")
             self._status_is_error = False
+            if was_error:
+                self.update()
             return
         self._status = game_text(self.language, key)
         self._status_is_error = bool(error)
@@ -2115,7 +2148,9 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                 self._set_status('capture_error', error=True)
             return
         try:
-            pixmap = self._grab_screen()
+            pixmap = _grab_game_frame(self, self._grab_screen)
+            if pixmap is None:
+                return
             if pixmap.isNull():
                 self._set_status("capture_error", error=True)
                 return
@@ -2219,7 +2254,10 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                 self._blocks = []
                 self._last_layout_signature = ()
                 self.update()
-            self._set_status("no_text")
+            if getattr(self._active_ocr_worker, 'error_message', ''):
+                self._set_status('ocr_error', error=True)
+            else:
+                self._set_status("no_text")
             if self._empty_ocr_frames == 1:
                 self._settle_timer.start()
             return
@@ -2398,14 +2436,13 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
             self._scan_once()
 
     def _layout_translation_blocks(self):
-        from ocr import FullScreenTranslateOverlay
+        from ocr import FullScreenTranslateOverlay, _layout_screen_translation_blocks
         signature = (tuple(self._blocks), self.width(), self.height(), self._ocr_scale_x,
                      self._ocr_scale_y, self.logicalDpiX(), self.logicalDpiY(),
                      self.devicePixelRatioF(), self.config.get('game_show_original_text', False))
         if getattr(self, '_render_plan_signature', None) == signature:
             return self._render_plan
         rendered_blocks = []
-        source_rects = []
         for x, y, width, height, source, translated in self._blocks:
             source_rect = QtCore.QRectF(
                 x / self._ocr_scale_x,
@@ -2413,27 +2450,11 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                 width / self._ocr_scale_x,
                 height / self._ocr_scale_y,
             )
-            source_rects.append(source_rect)
             display = f'{source}  →  {translated}' if self.config.get('game_show_original_text', False) else translated
             rendered_blocks.append((source_rect, source, display))
 
-        occupied = []
-        painted_blocks = []
-        for block_index, (source_rect, source, translated) in enumerate(rendered_blocks):
-            layout = FullScreenTranslateOverlay._translation_block_layout(
-                self,
-                source_rect,
-                source,
-                translated,
-                occupied=occupied,
-                obstacles=[
-                    obstacle
-                    for obstacle_index, obstacle in enumerate(source_rects)
-                    if obstacle_index != block_index
-                ],
-            )
-            occupied.append(layout[0])
-            painted_blocks.append((source_rect, source, translated, layout))
+        painted_blocks = _layout_screen_translation_blocks(
+            rendered_blocks, self.height(), partial(FullScreenTranslateOverlay._translation_block_layout, self))
         self._render_plan_signature, self._render_plan = signature, painted_blocks
         return painted_blocks
 
