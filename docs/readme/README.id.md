@@ -5,20 +5,8 @@
 <p align="center"><strong><a href="#download">Unduh</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cara menerjemahkan dialog gim (EN)</a> · <a href="#android">Android</a></p>
 
 <a name="readme-languages"></a>
-<p align="center"><sub>
-<a href="../../README.md">English</a> ·
-  <a href="README.ru.md">Русский</a> ·
-  <a href="README.es.md">Español</a> ·
-  <a href="README.de.md">Deutsch</a> ·
-  <a href="README.fr.md">Français</a> ·
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="README.pt.md">Português</a> ·
-  <a href="README.it.md">Italiano</a> ·
-  <a href="README.ar.md">العربية</a> ·
-  <a href="README.tr.md">Türkçe</a> ·
-  <a href="README.hi.md">हिन्दी</a> ·
-  <strong>Bahasa Indonesia</strong>
-</sub></p>
+
+[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · **Bahasa Indonesia**
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Cara menerjemahkan dialog gim" width="600"></p>
 

@@ -5,20 +5,8 @@
 <p align="center"><strong><a href="#download">Baixar</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Como traduzir um jogo (EN)</a> · <a href="#android">Android</a></p>
 
 <a name="readme-languages"></a>
-<p align="center"><sub>
-<a href="../../README.md">English</a> ·
-  <a href="README.ru.md">Русский</a> ·
-  <a href="README.es.md">Español</a> ·
-  <a href="README.de.md">Deutsch</a> ·
-  <a href="README.fr.md">Français</a> ·
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <strong>Português</strong> ·
-  <a href="README.it.md">Italiano</a> ·
-  <a href="README.ar.md">العربية</a> ·
-  <a href="README.tr.md">Türkçe</a> ·
-  <a href="README.hi.md">हिन्दी</a> ·
-  <a href="README.id.md">Bahasa Indonesia</a>
-</sub></p>
+
+[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · **Português** · [Italiano](README.it.md) · [العربية](README.ar.md) · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Como traduzir um jogo" width="600"></p>
 
