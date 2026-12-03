@@ -342,4 +342,3 @@ def test_companion_custom_image_gallery_fits_without_scroll(window, app, locale)
             assert page.rect().contains(original)
             assert not scroll.isAncestorOf(footer)
             assert rect_in(footer, page) == original
-
