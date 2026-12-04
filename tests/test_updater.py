@@ -149,10 +149,10 @@ class TestUpdateProgressDialog(unittest.TestCase):
 
         dialog = sw.UpdateProgressDialog(dummy)
         dialog.setWindowTitle("Update")
-        dialog.setCancelButtonText("Cancel")
+        dialog.secondary.setText("Cancel")
         dialog.setLabelText("Checking updates...")
-        dialog.setRange(0, 100)
-        dialog.setValue(42)
+        dialog.progress_bar.setRange(0, 100)
+        dialog.progress_bar.setValue(42)
         dialog.show()
         app.processEvents()
 
@@ -839,7 +839,7 @@ class TestMalformedReleaseResponses(unittest.TestCase):
                     _update_cancel_requested=threading.Event(),
                     _set_update_controls_enabled=mock.Mock(),
                     _set_parent_update_flow_active=mock.Mock(),
-                    _start_update_check=mock.Mock(), _leave_update_page=mock.Mock())
+                    _start_update_check=mock.Mock())
                 completed = []
                 def deliver(payload):
                     completed.append(payload)
@@ -850,7 +850,7 @@ class TestMalformedReleaseResponses(unittest.TestCase):
                 response = mock.Mock()
                 response.json.return_value = release
                 with mock.patch.object(sw.requests, "get", return_value=response), \
-                     mock.patch("inline_update.result") as shown:
+                     mock.patch("update_dialog.result") as shown:
                     sw.SettingsWindow._check_latest_release_worker(owner)
                 self.assertEqual(len(completed), 1)
                 self.assertEqual(completed[0]["status"], "error")
@@ -927,7 +927,7 @@ class TestUpdateCancellation(unittest.TestCase):
             parent=types.SimpleNamespace(current_interface_language="ru"),
             _update_in_progress=True,
             _update_phase="downloading",
-            _update_cancel_requested=threading.Event(),
+            _update_handoff_lock=threading.Lock(), _update_cancel_requested=threading.Event(),
         )
         dummy._show_update_progress = mock.Mock()
         dummy._set_update_controls_enabled = mock.Mock()
@@ -944,7 +944,7 @@ class TestUpdateCancellation(unittest.TestCase):
             parent=types.SimpleNamespace(current_interface_language="en"),
             _update_in_progress=True,
             _update_phase="applying",
-            _update_cancel_requested=threading.Event(),
+            _update_handoff_lock=threading.Lock(), _update_cancel_requested=threading.Event(),
         )
         dummy._show_update_progress = mock.Mock()
         dummy._set_update_controls_enabled = mock.Mock()

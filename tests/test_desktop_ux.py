@@ -82,8 +82,8 @@ def test_version_is_in_faq_content_and_window_titles_are_plain(window, app, monk
     assert body.splitlines().count(f'V{main.APP_VERSION}') == 1
     assert not release_number.search('\n'.join([system_title, *labels]))
     settings._on_update_check_result('{"status": "up_to_date", "latest_version": "1.8.2"}')
-    assert settings._update_progress.label.isVisible()
-    assert main.APP_VERSION in settings._update_progress.label.text()
+    assert settings._update_progress.message_label.isVisible()
+    assert main.APP_VERSION in settings._update_progress.message_label.text()
     window.settings_button.click()
     assert heading.text() == title
 

@@ -49,6 +49,8 @@ class _App:
         self.show_window_from_tray = mock.Mock()
         self.isVisible = mock.Mock(return_value=False)
         self.settings_window = None
+        self._cached_settings_window = None
+        self._settings_for_update = lambda: self.settings_window or self._cached_settings_window
         self._launch_update_signal = mock.Mock()
         self._launch_update_signal.emit = self.emitted.append
 
@@ -205,14 +207,13 @@ class LaunchPromptTest(unittest.TestCase):
 
     def test_a_newer_version_is_still_offered_after_a_skip(self):
         app = _App({"skipped_update_version": "9.9.9"})
-        app.show_settings = mock.Mock(side_effect=lambda: setattr(app, "settings_window", mock.Mock()))
+        app._cached_settings_window = mock.Mock()
         with mock.patch.object(main, "QMessageBox") as box, \
-             mock.patch("inline_update.result") as inline, mock.patch("inline_update.page") as page:
+             mock.patch("update_dialog.result") as result, mock.patch("update_dialog.dialog_for") as page:
             main.DarkThemeApp._on_launch_update_found(app, "10.0.0")
         box.assert_not_called()
-        inline.assert_called_once()
-        self.assertIn("10.0.0", inline.call_args.args[1])
-        skip = page.return_value.extra.clicked.connect.call_args.args[0]
+        result.assert_called_once_with(app._cached_settings_window, "launch_prompt", latest="10.0.0", current=APP_VERSION)
+        skip = page.return_value.set_skip.call_args.args[0]
         skip()
         self.assertEqual(app.config["skipped_update_version"], "10.0.0")
 
@@ -222,7 +223,7 @@ class LaunchPromptTest(unittest.TestCase):
         app.settings_window._secondary_view_kind = None
         offer = {"status": "ready", "latest_version": "10.0.0"}
         app._launch_update_offer = offer
-        with mock.patch("inline_update.page"):
+        with mock.patch("update_dialog.dialog_for"):
             for _ in range(2):
                 main.DarkThemeApp._on_launch_update_found(app, "10.0.0")
         app.show_window_from_tray.assert_called_once_with(force_show=True)

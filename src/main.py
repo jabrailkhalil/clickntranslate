@@ -136,7 +136,6 @@ from settings_window import (
     modern_combo_style,
     settings_text,
     window_header_color,
-    update_text,
 )
 from app_version import APP_VERSION
 import platform_support
@@ -12458,6 +12457,14 @@ class DarkThemeApp(QMainWindow):
             self._launch_update_offer = offer
             self._launch_update_signal.emit(offer['latest_version'])
 
+    def _settings_for_update(self):
+        settings = self.settings_window or self._cached_settings_window
+        if settings is None:
+            from settings_window import SettingsWindow
+            settings = self._cached_settings_window = SettingsWindow(self)
+            settings.hide()
+        return settings
+
     @QtCore.pyqtSlot(str)
     def _on_launch_update_found(self, latest_version):
         if not latest_version:
@@ -12477,6 +12484,10 @@ class DarkThemeApp(QMainWindow):
             return
         if getattr(self, "_update_flow_active", False) or latest_version == getattr(self, "_last_offered_update", ""):
             return
+        settings = self.settings_window or getattr(self, '_cached_settings_window', None)
+        dialog = getattr(settings, '_update_progress', None)
+        if isinstance(dialog, QDialog) and dialog.isVisible():
+            return
         if QApplication.activeModalWidget() is not None:
             QTimer.singleShot(1500, lambda: self._on_launch_update_found(latest_version))
             return
@@ -12486,31 +12497,22 @@ class DarkThemeApp(QMainWindow):
             self.activateWindow()
         else:
             self.show_window_from_tray(force_show=True)
-        settings = getattr(self, "settings_window", None)
-        if settings is None or getattr(settings, '_secondary_view_kind', None):
-            self.show_settings()
-            settings = self.settings_window
-        lang = self.current_interface_language
-        from inline_update import result, page
+        settings = self._settings_for_update()
+        import update_dialog
         offer = getattr(self, '_launch_update_offer', {})
         if offer.get('latest_version') == latest_version:
             settings._on_update_check_result(json.dumps(offer))
         else:
-            result(settings, update_text(lang, "launch_prompt", latest=latest_version, current=APP_VERSION),
-                   update_text(lang, "launch_update"), settings.check_for_updates,
-                   update_text(lang, "launch_later"), settings._leave_update_page)
-        panel = page(settings)
+            settings._update_offer = None
+            update_dialog.result(settings, 'launch_prompt', latest=latest_version, current=APP_VERSION)
+        dialog = update_dialog.dialog_for(settings)
+
         def skip():
             self.config["skipped_update_version"] = latest_version
             self.save_config()
-            settings._leave_update_page()
-        panel.extra.setText(update_text(lang, "launch_skip"))
-        try:
-            panel.extra.clicked.disconnect()
-        except TypeError:
-            pass
-        panel.extra.clicked.connect(skip)
-        panel.extra.show()
+            dialog.reject()
+
+        dialog.set_skip(skip)
 
     def _show_pending_update_failure(self):
         from pathlib import Path
@@ -12522,18 +12524,7 @@ class DarkThemeApp(QMainWindow):
             path.unlink()
         except OSError:
             return
-        self.show_settings()
-        self.settings_window._on_update_failed(error)
-
-    def _start_update_from_launch_prompt(self):
-        if getattr(self, "settings_window", None) is None:
-            self.show_settings()
-        settings = getattr(self, "settings_window", None)
-        if settings is None:
-            return
-        # The same download the Update button runs, so there is one code path
-        # that fetches, verifies and applies a release.
-        QTimer.singleShot(150, settings.check_for_updates)
+        self._settings_for_update()._on_update_failed(error)
 
     def _maybe_start_first_run_guide(self):
         news = getattr(self, "_startup_news_dialog", None)

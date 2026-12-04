@@ -140,9 +140,9 @@ def update_owner():
         _update_cancel_requested=threading.Event(), _update_in_progress=False, _update_phase='idle',
         _update_temp_dir='', _set_update_controls_enabled=mock.Mock(), _show_update_progress=mock.Mock(),
         _check_latest_release_worker=mock.Mock(), _download_and_prepare_update=mock.Mock(),
-        _cleanup_update_temp_dir=mock.Mock(), _hide_update_progress=mock.Mock(), _leave_update_page=mock.Mock())
+        _cleanup_update_temp_dir=mock.Mock())
     for name in ('_set_parent_update_flow_active', '_start_update_check', '_start_update_download',
-                 '_on_update_check_result', '_on_update_failed', '_on_update_cancelled', '_friendly_update_error'):
+                 '_on_update_check_result', '_finish_update_transfer', '_on_update_failed', '_on_update_cancelled', '_friendly_update_error'):
         setattr(owner, name, MethodType(getattr(settings.SettingsWindow, name), owner))
     return owner
 
@@ -157,7 +157,7 @@ def test_application_update_launch_failure_releases_busy_state_and_allows_retry(
         else:
             owner._start_update_download('https://example.invalid/app.zip', 'app.zip', '9.9.9',
                                          'https://example.invalid/app.zip.sha256')
-    with mock.patch('inline_update.result') as shown, \
+    with mock.patch('update_dialog.result') as shown, \
          mock.patch.object(settings.threading, 'Thread', unavailable_thread(point)):
         start()
     assert owner._update_in_progress is False and owner._update_phase == 'idle'
@@ -171,5 +171,5 @@ def test_application_update_launch_failure_releases_busy_state_and_allows_retry(
     retry.return_value.start.assert_called_once_with()
     assert owner._update_in_progress and owner.parent._update_flow_active
     assert owner._update_phase == ('checking' if operation == 'check' else 'preparing_download')
-    with mock.patch('inline_update.result'):
+    with mock.patch('update_dialog.result'):
         owner._on_update_cancelled()

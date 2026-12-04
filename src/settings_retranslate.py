@@ -85,6 +85,9 @@ def retranslate(settings):
     from provider_catalog import provider_id
     lang = settings.parent.current_interface_language
     old_lang = settings._ui_language
+    update_window = getattr(settings, '_update_progress', None)
+    if update_window is not None:
+        update_window.retranslate()
     automatic = [control for control in settings.findChildren(QtWidgets.QWidget)
                  if control.property('automaticHoverHint')
                  and control.toolTip() == control.property('automaticHoverHint')]

@@ -35,7 +35,9 @@ from package_installation import install_directory
 from rapidocr_models import RAPIDOCR_VERSION
 from component_runtime import managed_install_supported
 from component_texts import update_label as component_update_label
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
+import update_dialog
+from update_dialog import UpdateProgressDialog
 try:
     import winreg
 except ImportError:  # pragma: no cover - non-Windows development hosts
@@ -1890,150 +1892,6 @@ def _center_progress_dialog(dialog, owner):
     center_window(dialog, owner=owner)
 
 
-class UpdateProgressDialog(QDialog):
-    def __init__(self, owner):
-        super().__init__(None)
-        self._owner = owner
-        self._drag_position = None
-        self._user_minimized = False
-        owner_parent = getattr(owner, "parent", None)
-        self._lang = getattr(owner_parent, "current_interface_language", "en")
-        self.setWindowTitle(settings_text(self._lang, "update"))
-        _configure_progress_dialog_window(self)
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        self.frame = QWidget(self)
-        self.frame.setObjectName("progressDialogFrame")
-        self.frame.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        outer.addWidget(self.frame)
-
-        frame_layout = QVBoxLayout(self.frame)
-        frame_layout.setContentsMargins(1, 1, 1, 1)
-        frame_layout.setSpacing(0)
-
-        title_row = QHBoxLayout()
-        title_row.setContentsMargins(12, 8, 8, 5)
-        title_row.setSpacing(6)
-        self._title_label = QLabel(settings_text(self._lang, "update"), self)
-        self._title_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #c5b3e9;")
-        title_row.addWidget(self._title_label)
-        title_row.addStretch()
-        self._minimize_button = QToolButton(self)
-        self._minimize_button.setText("-")
-        self._minimize_button.setToolTip(tooltip_text(settings_text(self._lang, "minimize")))
-        self._minimize_button.setFixedSize(28, 24)
-        self._minimize_button.clicked.connect(self._minimize_to_taskbar)
-        title_row.addWidget(self._minimize_button)
-        self._close_button = QToolButton(self)
-        self._close_button.setObjectName("progressClose")
-        self._close_button.setText("x")
-        self._close_button.setToolTip(tooltip_text(settings_text(self._lang, "cancel")))
-        self._close_button.setFixedSize(28, 24)
-        self._close_button.clicked.connect(self.reject)
-        title_row.addWidget(self._close_button)
-        frame_layout.addLayout(title_row)
-
-        body = QVBoxLayout()
-        body.setContentsMargins(16, 8, 16, 16)
-        body.setSpacing(10)
-        self.message_label = QLabel("")
-        self.message_label.setAlignment(Qt.AlignCenter)
-        self.message_label.setWordWrap(True)
-        body.addWidget(self.message_label)
-        self.progress_bar = QProgressBar(self)
-        self.progress_bar.setRange(0, 100)
-        body.addWidget(self.progress_bar)
-        self.cancel_button = QPushButton(settings_text(self._lang, "cancel"))
-        self.cancel_button.clicked.connect(self.reject)
-        body.addWidget(self.cancel_button, alignment=Qt.AlignRight)
-        frame_layout.addLayout(body)
-
-    def _minimize_to_taskbar(self):
-        self._user_minimized = True
-        self.showMinimized()
-
-    def bring_to_front(self):
-        _bring_progress_dialog_to_front(self)
-
-    def center_on_owner(self):
-        _center_progress_dialog(self, self._owner)
-
-    def showEvent(self, event):
-        self.center_on_owner()
-        super().showEvent(event)
-        QtCore.QTimer.singleShot(0, self.center_on_owner)
-
-    def setWindowTitle(self, title):
-        super().setWindowTitle(title)
-        if hasattr(self, "_title_label"):
-            self._title_label.setText(title)
-
-    def setCancelButtonText(self, text):
-        self.cancel_button.setText(text)
-        if hasattr(self, "_close_button"):
-            self._close_button.setToolTip(tooltip_text(text))
-
-    def setLabelText(self, text):
-        self.message_label.setText(text)
-
-    def setRange(self, minimum, maximum):
-        self.progress_bar.setRange(minimum, maximum)
-
-    def setValue(self, value):
-        self.progress_bar.setValue(value)
-
-    def setAutoClose(self, _value):
-        pass
-
-    def setAutoReset(self, _value):
-        pass
-
-    def setMinimumDuration(self, _value):
-        pass
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and event.pos().y() <= 38:
-            self._drag_position = event.globalPos() - self.frameGeometry().topLeft()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        if self._drag_position is not None and event.buttons() & Qt.LeftButton:
-            self.move(event.globalPos() - self._drag_position)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        self._drag_position = None
-        super().mouseReleaseEvent(event)
-
-    def changeEvent(self, event):
-        if event.type() == QtCore.QEvent.WindowStateChange:
-            self._user_minimized = self.isMinimized()
-        super().changeEvent(event)
-
-    def closeEvent(self, event):
-        if self._owner and getattr(self._owner, "_update_in_progress", False):
-            self._owner._handle_update_progress_close_attempt()
-            event.ignore()
-            return
-        super().closeEvent(event)
-
-    def reject(self):
-        if self._owner and getattr(self._owner, "_update_in_progress", False):
-            self._owner._handle_update_progress_close_attempt()
-            return
-        super().reject()
-
-    def _request_cancel(self):
-        if self._owner and getattr(self._owner, "_update_in_progress", False):
-            self._owner._handle_update_progress_close_attempt()
-
-
 class TesseractInstallProgressDialog(QDialog):
     canceled = QtCore.pyqtSignal()
     backgrounded = QtCore.pyqtSignal(str)
@@ -2363,6 +2221,12 @@ def _desktop_release_offer(release, current_version, pick_asset=_desktop_update_
         if url and checksum:
             offer = {'status': 'ready', 'latest_version': latest, 'asset_name': asset['name'],
                      'asset_url': url, 'checksum_url': checksum}
+            release_tag = tag.strip()
+            if release_tag != 'v' + latest:
+                offer['tag'] = release_tag
+            public_url = GITHUB_RELEASES_PAGE + 'download/' + quote(release_tag, safe='') + '/' + quote(asset['name'], safe='')
+            if asset.get('browser_download_url') == public_url:
+                offer['browser_url'] = public_url
             digest = asset.get('digest')
             if isinstance(digest, str) and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest):
                 offer['sha256'] = digest[7:].lower()
@@ -5313,6 +5177,23 @@ UPDATE_TEXT['ar'].update(open_github='فتح GitHub', choose_package='اختيا
 UPDATE_TEXT['tr'].update(open_github='GitHub’ı aç', choose_package='İndirilen dosyayı seç…', copy_package='Paket kopyalanıyor…')
 UPDATE_TEXT['hi'].update(open_github='GitHub खोलें', choose_package='डाउनलोड की गई फ़ाइल चुनें…', copy_package='पैकेज कॉपी हो रहा है…')
 UPDATE_TEXT['id'].update(open_github='Buka GitHub', choose_package='Pilih berkas unduhan…', copy_package='Menyalin paket…')
+
+
+for _lang, _captions in {
+    'en': ('Update in app', 'Download from GitHub', 'Version {latest} is available.', 'Choose the downloaded file to install it.', 'Couldn’t open the browser. Release page', 'Choose file…'),
+    'ru': ('Обновить в приложении', 'Скачать с GitHub', 'Доступна версия {latest}.', 'После загрузки выберите файл для установки.', 'Браузер не открылся. Страница релиза', 'Выбрать файл…'),
+    'es': ('Actualizar en la aplicación', 'Descargar de GitHub', 'La versión {latest} está disponible.', 'Elige el archivo descargado para instalarlo.', 'No se pudo abrir el navegador. Página de la versión', 'Elegir archivo…'),
+    'de': ('In der App aktualisieren', 'Von GitHub laden', 'Version {latest} ist verfügbar.', 'Wähle die heruntergeladene Datei zur Installation aus.', 'Der Browser konnte nicht geöffnet werden. Seite zur Version', 'Datei wählen…'),
+    'fr': ('Mettre à jour ici', 'Télécharger sur GitHub', 'La version {latest} est disponible.', 'Sélectionnez le fichier téléchargé pour l’installer.', 'Impossible d’ouvrir le navigateur. Page de la version', 'Choisir un fichier…'),
+    'zh': ('在应用内更新', '从 GitHub 下载', '新版本 {latest} 可用。', '下载完成后，选择文件进行安装。', '无法打开浏览器。发布页面', '选择文件…'),
+    'pt': ('Atualizar no aplicativo', 'Baixar do GitHub', 'A versão {latest} está disponível.', 'Selecione o arquivo baixado para instalá-lo.', 'Não foi possível abrir o navegador. Página da versão', 'Escolher arquivo…'),
+    'it': ('Aggiorna nell’app', 'Scarica da GitHub', 'È disponibile la versione {latest}.', 'Seleziona il file scaricato per installarlo.', 'Impossibile aprire il browser. Pagina della versione', 'Scegli file…'),
+    'ar': ('تحديث من داخل التطبيق', 'تنزيل من GitHub', 'الإصدار {latest} متاح.', 'بعد التنزيل، اختر الملف لتثبيته.', 'تعذّر فتح المتصفح. صفحة الإصدار', 'اختيار ملف…'),
+    'tr': ('Uygulamada güncelle', 'GitHub’dan indir', '{latest} sürümü hazır.', 'Yüklemek için indirdiğiniz dosyayı seçin.', 'Tarayıcı açılamadı. Sürüm sayfası', 'Dosya seç…'),
+    'hi': ('ऐप में अपडेट करें', 'GitHub से डाउनलोड करें', 'संस्करण {latest} उपलब्ध है।', 'इंस्टॉल करने के लिए डाउनलोड की गई फ़ाइल चुनें।', 'ब्राउज़र नहीं खुला। रिलीज़ पेज', 'फ़ाइल चुनें…'),
+    'id': ('Perbarui di aplikasi', 'Unduh dari GitHub', 'Versi {latest} tersedia.', 'Pilih berkas yang sudah diunduh untuk memasangnya.', 'Peramban tidak dapat dibuka. Halaman rilis', 'Pilih berkas…'),
+}.items():
+    UPDATE_TEXT[_lang].update(zip(('in_app', 'github_download', 'source_prompt', 'manual_hint', 'browser_failed', 'choose_file'), _captions))
 
 
 def update_text(lang, key, **values):
@@ -11645,6 +11526,10 @@ class SettingsWindow(QWidget):
         self._update_phase = "idle"
         self._update_temp_dir = ""
         self._update_cancel_requested = threading.Event()
+        self._update_handoff_lock = threading.Lock()
+        self._update_progress = None
+        self._update_offer = None
+        self._pending_update_source = None
         self._tesseract_install_in_progress = False
         self._tesseract_install_phase = "idle"
         self._tesseract_temp_dir = ""
@@ -11724,7 +11609,6 @@ class SettingsWindow(QWidget):
         self.ui_scale_control = None
         self.ui_scale_value = None
         self.translation_font_control = None
-        self._update_progress = None
         self.selection_quick_translate_mode_combo = None
         self.clear_main_layout()
         # Clear page references as well as the layout during a rebuild.
@@ -13018,9 +12902,6 @@ class SettingsWindow(QWidget):
         self.game_remember_template_checkbox.setToolTip(tooltip_text(hint))
 
     def _set_settings_page(self, index):
-        progress = getattr(self, '_update_progress', None)
-        if self._update_in_progress and progress is not None:
-            index = self.settings_pages.indexOf(progress)
         updates_page = getattr(self, "settings_updates_page", None)
         game_page = getattr(self, "settings_game_page", None)
         if updates_page is None or game_page is None:
@@ -14327,15 +14208,13 @@ class SettingsWindow(QWidget):
                 )
             return
 
+        dialog = self._update_progress
+        if dialog is not None and not sip.isdeleted(dialog) and (dialog.isVisible() or self._update_in_progress):
+            dialog.present(activate=True)
+            return
         if not getattr(sys, "frozen", False):
-            from inline_update import result
-            result(self, update_text(lang, "dev_build"),
-                   settings_text(lang, "back"), self._leave_update_page)
+            update_dialog.result(self, 'dev_build')
             return
-
-        if self._update_in_progress:
-            return
-
         self._start_update_check()
 
     def _start_update_check(self):
@@ -14346,16 +14225,18 @@ class SettingsWindow(QWidget):
         self._update_cancel_requested.clear()
         self._update_phase = "checking"
         self._update_temp_dir = ""
-        self._set_update_controls_enabled(False, update_text(lang, "checking_button"))
-        self._show_update_progress(update_text(lang, "checking"))
+        self._update_offer = None
+        self._pending_update_source = None
         self._update_in_progress = True
+        self._set_update_controls_enabled(False, update_text(lang, "checking_button"))
+        self._show_update_progress('checking')
 
         try:
             worker = threading.Thread(target=self._check_latest_release_worker, daemon=True)
             worker.start()
         except Exception as error:
             self._on_update_check_result(json.dumps({
-                'status': 'error', 'error': update_text(lang, 'check_failed', error=str(error)),
+                'status': 'error', 'error': str(error),
             }, ensure_ascii=False))
 
     def _set_parent_update_flow_active(self, active):
@@ -14368,58 +14249,36 @@ class SettingsWindow(QWidget):
             return
         if text is None:
             text = settings_text(self.parent.current_interface_language, "update")
-        self.update_btn.setEnabled(enabled)
+        # Clicking the progress caption restores the same window, including from the taskbar.
+        self.update_btn.setEnabled(True)
         self.update_btn.setText(text)
         for tab in getattr(self, 'settings_page_tabs', ()):
             tab.setEnabled(enabled)
 
-    def _leave_update_page(self):
-        if self._update_in_progress:
-            self._handle_update_progress_close_attempt()
-            return
-        self._set_parent_update_flow_active(False)
-        self._set_settings_page(PAGE_APPLICATION)
-
-    def _show_update_progress(self, text, determinate=False, value=0):
-        from inline_update import page
-        current = page(self)
-        current.setLabelText(text)
-        current.setRange(0, 100 if determinate else 0)
-        if determinate:
-            current.setValue(max(0, min(100, int(value))))
-        cancelable = self._is_update_cancelable()
-        current.actions(secondary=settings_text(self.parent.current_interface_language, "cancel") if cancelable else "",
-                        secondary_callback=self._handle_update_progress_close_attempt)
+    def _show_update_progress(self, message, value=None, detail='', **values):
+        update_dialog.dialog_for(self).show_progress(message, value, detail, **values)
 
     @QtCore.pyqtSlot(str)
-    def _on_update_progress_text(self, text):
-        self._show_update_progress(text, determinate=False)
+    def _on_update_progress_text(self, message):
+        if self._update_in_progress and not self._update_cancel_requested.is_set():
+            self._show_update_progress(message)
 
-    @QtCore.pyqtSlot(str, int, int)
-    def _on_update_download_progress(self, stage_text, downloaded_bytes, total_bytes):
-        lang = self.parent.current_interface_language
-        downloaded_bytes = max(0, int(downloaded_bytes))
-        total_bytes = max(0, int(total_bytes))
-        downloaded_mb = downloaded_bytes / (1024 * 1024)
-
-        if total_bytes > 0:
-            percent = int((downloaded_bytes * 100) / total_bytes)
-            total_mb = total_bytes / (1024 * 1024)
-            label = f"{stage_text}\n{downloaded_mb:.1f}/{total_mb:.1f} MB ({percent}%)"
-            self._show_update_progress(label, determinate=True, value=percent)
-            prefix = update_text(lang, "downloading_word")
-            self._set_update_controls_enabled(False, f"{prefix} {percent}%")
+    @QtCore.pyqtSlot(str, 'qint64', 'qint64')
+    def _on_update_download_progress(self, stage, downloaded_bytes, total_bytes):
+        if not self._update_in_progress or self._update_cancel_requested.is_set():
             return
-
-        label = f"{stage_text}\n{downloaded_mb:.1f} MB"
-        self._show_update_progress(label, determinate=False)
-        self._set_update_controls_enabled(False, update_text(lang, "downloading_button"))
-
-    def _hide_update_progress(self):
-        # Terminal states stay on the same embedded page until Back is pressed.
-        current = getattr(self, "_update_progress", None)
-        if current is not None:
-            current.progress.hide()
+        lang = self.parent.current_interface_language
+        done, total = max(0, downloaded_bytes), max(0, total_bytes)
+        amount = done / (1024 * 1024)
+        percent = min(100, done * 100 // total) if total else None
+        if total:
+            detail = f"\n{amount:.1f}/{total / (1024 * 1024):.1f} MiB ({percent}%)"
+            caption = f"{update_text(lang, 'downloading_word')} {percent}%"
+        else:
+            detail = f"\n{amount:.1f} MiB"
+            caption = update_text(lang, 'downloading_button')
+        self._show_update_progress(stage, percent, detail)
+        self._set_update_controls_enabled(False, caption)
 
     def _cleanup_update_temp_dir(self):
         temp_dir = getattr(self, "_update_temp_dir", "") or ""
@@ -14435,35 +14294,24 @@ class SettingsWindow(QWidget):
     def _is_update_apply_stage(self):
         return getattr(self, "_update_phase", "") in ("applying", "restarting")
 
-    def _is_update_cancelable(self):
-        return self._update_in_progress and not self._is_update_apply_stage()
-
     def _handle_update_progress_close_attempt(self):
         if not self._update_in_progress:
             return
 
-        lang = self.parent.current_interface_language
-        if self._is_update_apply_stage():
-            self._show_update_progress(
-                update_text(lang, "apply_wait"),
-                determinate=False
-            )
-            return
-
-        if not self._update_cancel_requested.is_set():
-            self._update_cancel_requested.set()
-            self._update_phase = "canceling"
-            self._set_update_controls_enabled(False, update_text(lang, "canceling_button"))
-            self._show_update_progress(
-                update_text(lang, "canceling_clean"),
-                determinate=False
-            )
-            return
-
-        self._show_update_progress(
-            update_text(lang, "canceling_wait"),
-            determinate=False
-        )
+        # Serialize accepting a cancel/switch with the worker's final installer handoff.
+        with self._update_handoff_lock:
+            applying = self._is_update_apply_stage()
+            if not applying:
+                self._update_cancel_requested.set()
+                self._update_phase = 'canceling'
+        if applying:
+            self._pending_update_source = None
+            self._show_update_progress('apply_wait')
+        else:
+            lang = self.parent.current_interface_language
+            self._set_update_controls_enabled(False, update_text(lang, 'canceling_button'))
+            self._show_update_progress('canceling_clean')
+        return not applying
 
     def _check_update_cancel_requested(self):
         if self._update_cancel_requested.is_set():
@@ -14485,14 +14333,13 @@ class SettingsWindow(QWidget):
         )
 
     def _check_latest_release_worker(self):
-        lang = self.parent.current_interface_language
         try:
             payload = _check_desktop_update(APP_VERSION, timeout=20, cancelled=self._update_cancel_requested.is_set,
                                             pick_asset=self._pick_update_asset, pick_checksum=self._pick_checksum_url)
         except UpdateCancelledError:
             payload = {"status": "cancelled"}
         except Exception as e:
-            payload = {"status": "error", "error": update_text(lang, "check_failed", error=str(e))}
+            payload = {"status": "error", "error": str(e)}
         if self._update_cancel_requested.is_set():
             payload = {"status": "cancelled"}
         # Every response, including malformed JSON values, releases the UI's
@@ -14501,48 +14348,33 @@ class SettingsWindow(QWidget):
 
     @QtCore.pyqtSlot(str)
     def _on_update_check_result(self, payload_text):
-        from inline_update import result
-        lang = self.parent.current_interface_language
         self._update_in_progress = False
         self._update_phase = "idle"
         self._set_update_controls_enabled(True)
         self._set_parent_update_flow_active(False)
         try:
             payload = json.loads(payload_text)
-        except Exception:
-            payload = {"status": "error", "error": update_text(lang, "parse_failed")}
-        status = payload.get("status")
-        latest = payload.get("latest_version") or APP_VERSION
-        back = settings_text(lang, "back")
-        if status == "cancelled" or self._update_cancel_requested.is_set():
+        except (ValueError, TypeError):
+            payload = None
+        if not isinstance(payload, dict):
+            payload = {'status': 'parse_failed'}
+        status = payload.get('status')
+        self._update_offer = None
+        if status == 'cancelled' or self._update_cancel_requested.is_set():
             self._update_cancel_requested.clear()
-            result(self, update_text(lang, "check_cancelled"), back, self._leave_update_page)
-        elif status == "error":
-            result(self, payload.get("error", update_text(lang, "unknown_error")),
-                   settings_text(lang, "update"), self._start_update_check, back, self._leave_update_page)
-        elif status == "up_to_date":
-            result(self, update_text(lang, "up_to_date", version=APP_VERSION), back, self._leave_update_page)
-        elif status == "ready" and payload.get("asset_url") and platform_support.supports_in_app_update():
-            def install(local_file=None):
-                self._start_update_download(payload['asset_url'], payload['asset_name'], latest,
-                                            payload.get('checksum_url', ''), local_file, payload.get('sha256', ''))
-            prompt = update_text(lang, "available_prompt", latest=latest, current=APP_VERSION)
-            result(self, f"{prompt}\n{payload['asset_name']}",
-                   settings_text(lang, "install"), install, settings_text(lang, "later"), self._leave_update_page)
-            from inline_update import page
-            panel = page(self)
-            def choose_file():
-                suffix = '.tar.gz' if payload['asset_name'].lower().endswith('.tar.gz') else os.path.splitext(payload['asset_name'])[1]
-                source, _ = QtWidgets.QFileDialog.getOpenFileName(
-                    self, update_text(lang, 'choose_package'), QtCore.QStandardPaths.writableLocation(
-                        QtCore.QStandardPaths.DownloadLocation), f"{payload['asset_name']} (*{suffix})")
-                if source:
-                    install(source)
-            panel.manual_actions(lang, lambda: QDesktopServices.openUrl(QUrl(
-                GITHUB_RELEASES_PAGE + "tag/v" + latest)), choose_file)
+            update_dialog.result(self, 'check_cancelled')
+        elif status == 'error':
+            update_dialog.result(self, 'check_failed', error=payload.get('error', ''))
+        elif status == 'parse_failed':
+            update_dialog.result(self, 'parse_failed')
+        elif status == 'up_to_date':
+            update_dialog.result(self, 'up_to_date', version=APP_VERSION)
+        elif (status == 'ready' and all(payload.get(k) for k in ('asset_url', 'asset_name', 'latest_version', 'checksum_url'))
+              and platform_support.supports_in_app_update()):
+            self._update_offer = payload
+            update_dialog.result(self, 'offer')
         else:
-            result(self, update_text(lang, "no_asset"), settings_text(lang, "update"),
-                   self._start_update_check, back, self._leave_update_page)
+            update_dialog.result(self, 'no_asset')
 
     def _start_update_download(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         if self._update_in_progress:
@@ -14554,7 +14386,7 @@ class SettingsWindow(QWidget):
         self._update_temp_dir = ""
         self._update_cancel_requested.clear()
         self._set_update_controls_enabled(False, update_text(lang, "downloading_button"))
-        self._show_update_progress(update_text(lang, "preparing_download"), determinate=False)
+        self._show_update_progress('preparing_download')
         try:
             worker = threading.Thread(
                 target=self._download_and_prepare_update,
@@ -14758,12 +14590,6 @@ class SettingsWindow(QWidget):
     def _download_and_prepare_update(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         temp_dir = None
         try:
-            lang = getattr(getattr(self, "parent", None), "current_interface_language", "en")
-            stage_download = update_text(lang, "stage_download")
-            stage_checksum = update_text(lang, "stage_checksum")
-            stage_verify = update_text(lang, "stage_verify")
-            stage_prepare = update_text(lang, "stage_prepare")
-
             def _emit_stage_text(stage_text):
                 QMetaObject.invokeMethod(
                     self,
@@ -14785,8 +14611,8 @@ class SettingsWindow(QWidget):
                     "_on_update_download_progress",
                     Qt.QueuedConnection,
                     QtCore.Q_ARG(str, stage_text),
-                    QtCore.Q_ARG(int, int(downloaded)),
-                    QtCore.Q_ARG(int, int(total))
+                    QtCore.Q_ARG('qint64', int(downloaded)),
+                    QtCore.Q_ARG('qint64', int(total))
                 )
 
             temp_dir = tempfile.mkdtemp(prefix="clickntranslate_update_")
@@ -14807,7 +14633,7 @@ class SettingsWindow(QWidget):
             transfer_start = time.monotonic()
             if local_file:
                 self._update_phase = "copying"
-                stage = update_text(lang, 'copy_package')
+                stage = 'copy_package'
                 _emit_stage_text(stage)
                 # Take a private snapshot. Only the verified snapshot is handed to the updater.
                 with open(local_file, 'rb') as source, open(package_path, 'xb') as dest:
@@ -14820,10 +14646,10 @@ class SettingsWindow(QWidget):
                         _emit_download_progress(stage, copied, total)
             else:
                 self._update_phase = "downloading"
-                _emit_stage_text(stage_download)
+                _emit_stage_text('stage_download')
                 self._download_file(
                     asset_url, package_path, timeout=120,
-                    progress_callback=lambda done, total: _emit_download_progress(stage_download, done, total),
+                    progress_callback=lambda done, total: _emit_download_progress('stage_download', done, total),
                     cancel_callback=self._update_cancel_requested.is_set,
                 )
             self._check_update_cancel_requested()
@@ -14833,17 +14659,17 @@ class SettingsWindow(QWidget):
             if not re.fullmatch(r'[0-9a-f]{64}', expected):
                 checksum_path = os.path.join(temp_dir, f"{safe_name}.sha256")
                 self._update_phase = "checksum"
-                _emit_stage_text(stage_checksum)
+                _emit_stage_text('stage_checksum')
                 self._download_file(
                     checksum_url, checksum_path, timeout=120,
-                    progress_callback=lambda done, total: _emit_download_progress(stage_checksum, done, total),
+                    progress_callback=lambda done, total: _emit_download_progress('stage_checksum', done, total),
                     cancel_callback=self._update_cancel_requested.is_set,
                 )
                 expected = self._read_checksum(checksum_path, safe_name)
             if not expected:
                 raise RuntimeError("The release checksum is invalid or does not identify this update package.")
             self._update_phase = "verifying"
-            _emit_stage_text(stage_verify)
+            _emit_stage_text('stage_verify')
             verify_start = time.monotonic()
             actual = self._compute_sha256(package_path)
             logger.info("Update SHA-256 verification took %.2f s", time.monotonic() - verify_start)
@@ -14863,7 +14689,7 @@ class SettingsWindow(QWidget):
 
             self._check_update_cancel_requested()
             self._update_phase = "preparing"
-            _emit_stage_text(stage_prepare)
+            _emit_stage_text('stage_prepare')
             ok, err = self._launch_apply_updater(
                 package_path,
                 package_kind,
@@ -14897,13 +14723,19 @@ class SettingsWindow(QWidget):
                 QtCore.Q_ARG(str, str(e))
             )
 
+    def _begin_update_handoff(self):
+        with self._update_handoff_lock:
+            self._check_update_cancel_requested()
+            self._update_phase = 'applying'
+        QMetaObject.invokeMethod(self, '_on_update_progress_text', Qt.QueuedConnection,
+                                 QtCore.Q_ARG(str, 'apply_wait'))
+
     def _launch_apply_updater(self, package_path, package_kind, latest_version):
         if not platform_support.IS_WINDOWS:
             try:
                 from posix_update import prepare, launch
                 plan = prepare(package_path, latest_version)
-                self._check_update_cancel_requested()
-                self._update_phase = "applying"
+                self._begin_update_handoff()
                 launch(plan, get_data_file("update-failure.txt"))
                 # The POSIX runner owns a fully extracted same-volume stage;
                 # it never reads the original download again after handoff.
@@ -14915,7 +14747,7 @@ class SettingsWindow(QWidget):
                 if self._update_cancel_requested.is_set():
                     raise UpdateCancelledError("Update cancelled") from error
                 return False, str(error)
-        self._update_phase = "applying"
+        self._begin_update_handoff()
         if portable_paths.is_windows_packaged():
             return False, "Microsoft Store manages updates for this package"
         if not getattr(sys, "frozen", False):
@@ -15577,41 +15409,21 @@ finally {
             return False, f"Failed to launch updater: {e}"
 
     @QtCore.pyqtSlot()
-    def _restore_update_button_after_download(self):
-        self._update_in_progress = False
-        self._set_parent_update_flow_active(False)
-        self._update_phase = "idle"
-        self._update_cancel_requested.clear()
-        self._cleanup_update_temp_dir()
-        self._set_update_controls_enabled(True)
-        self._hide_update_progress()
-
-    @QtCore.pyqtSlot()
     def _on_update_cancelled(self):
-        self._update_in_progress = False
-        self._set_parent_update_flow_active(False)
-        self._update_phase = "idle"
-        self._cleanup_update_temp_dir()
-        self._update_cancel_requested.clear()
-        self._set_update_controls_enabled(True)
-        self._hide_update_progress()
-
-        lang = self.parent.current_interface_language
-        from inline_update import result
-        result(self, update_text(lang, "cancelled"), settings_text(lang, "back"), self._leave_update_page)
+        self._finish_update_transfer('cancelled')
 
     @pyqtSlot(str)
     def _on_update_failed(self, error_text):
+        self._finish_update_transfer('failed', error=error_text)
+
+    def _finish_update_transfer(self, state, **values):
         self._update_in_progress = False
         self._set_parent_update_flow_active(False)
-        self._update_phase = "idle"
+        self._update_phase = 'idle'
         self._cleanup_update_temp_dir()
         self._update_cancel_requested.clear()
         self._set_update_controls_enabled(True)
-        lang = self.parent.current_interface_language
-        from inline_update import result
-        result(self, self._friendly_update_error(error_text, lang), settings_text(lang, "update"),
-               self._start_update_check, settings_text(lang, "back"), self._leave_update_page)
+        update_dialog.transfer_result(self, state, **values)
 
     def _friendly_update_error(self, error_text, lang=None):
         raw = str(error_text or "").strip()
@@ -15753,9 +15565,9 @@ finally {
         self._update_cancel_requested.clear()
 
         lang = self.parent.current_interface_language
-        restart_text = update_text(lang, "restart_ready", version=latest_version)
+        self._pending_update_source = None
         self._set_update_controls_enabled(False, update_text(lang, "restarting"))
-        self._show_update_progress(restart_text, determinate=False)
+        self._show_update_progress('restart_ready', version=latest_version)
         QtCore.QTimer.singleShot(800, self._exit_application_for_update_restart)
 
     @QtCore.pyqtSlot()

@@ -1,0 +1,235 @@
+"""The same desktop dialog offers a safe exit to the browser or a verified local package."""
+import json
+import threading
+import time
+from unittest import mock
+
+import pytest
+from PyQt5 import QtCore, QtWidgets
+from PyQt5.QtTest import QTest
+
+import main
+import settings_window as settings_module
+from test_desktop_ux import app, window
+from update_dialog import UpdateProgressDialog
+from window_appearance import install_window_appearance
+
+
+@pytest.fixture
+def offer(monkeypatch):
+    s = settings_module
+    name = 'Click-n-Translate-1.8.3-windows-portable-x64.zip'
+    public = s.GITHUB_RELEASES_PAGE + 'download/v1.8.3/' + name
+    asset = dict(name=name, browser_download_url=public, digest='sha256:' + 'a' * 64)
+    checksum = dict(name=name + '.sha256', browser_download_url=public + '.sha256')
+    monkeypatch.setattr(s.platform_support, 'supports_in_app_update', lambda: True)
+    return s._desktop_release_offer(dict(tag_name='v1.8.3', assets=[asset, checksum]), '1.8.2',
+                                    pick_asset=lambda items: items[0] if items else None)
+
+
+@pytest.fixture
+def appearance(app, theme):
+    previous = getattr(app, '_dialog_appearance', None)
+    if previous is not None:
+        original = (previous.percent, previous.theme)
+    manager = install_window_appearance(app, 100, theme)
+    yield manager
+    if previous is None:
+        app.removeEventFilter(manager)
+        del app._dialog_appearance
+        manager.deleteLater()
+    else:
+        manager.refresh(*original)
+
+
+def wait_until(predicate):
+    deadline = time.monotonic() + 5
+    while not predicate() and time.monotonic() < deadline:
+        QTest.qWait(10)
+    assert predicate()
+
+
+@pytest.mark.parametrize('route', ['browser', 'file'])
+def test_change_method_during_blocked_download(window, app, offer, monkeypatch, route):
+    window.show_settings()
+    host = window.settings_window
+    host._on_update_check_result(json.dumps(offer))
+    panel = host._update_progress
+    assert isinstance(panel, UpdateProgressDialog) and panel.isWindow()
+    opened = mock.Mock(return_value=True)
+    monkeypatch.setattr('update_dialog.QtGui.QDesktopServices.openUrl', opened)
+    choose = mock.Mock(return_value=('', ''))
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', choose)
+    apply = mock.Mock(side_effect=AssertionError('unexpected installer'))
+    monkeypatch.setattr(host, '_launch_apply_updater', apply)
+    started, release = threading.Event(), threading.Event()
+
+    def stalled_download(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        host._check_update_cancel_requested()
+
+    monkeypatch.setattr(host, '_download_file', stalled_download)
+    panel.primary.click()
+    try:
+        wait_until(started.is_set)
+        assert host._update_in_progress
+        (panel.browser_button if route == 'browser' else panel.file_button).click()
+        assert host._update_cancel_requested.is_set()
+        assert not panel.browser_button.isEnabled() and not panel.file_button.isEnabled()
+        choose.assert_not_called()
+        if route == 'browser':
+            assert opened.call_args.args[0].toString() == offer['browser_url']
+        else:
+            opened.assert_not_called()
+        host._on_update_download_progress('stage_download', 5, 10)
+        assert panel.message_label.text() == settings_module.update_text(host.parent.current_interface_language, 'canceling_clean')
+    finally:
+        release.set()
+        wait_until(lambda: not host._update_in_progress)
+    assert panel is host._update_progress and panel.file_button.isEnabled() and panel.primary.isEnabled()
+    apply.assert_not_called()
+    if route == 'browser':
+        assert opened.call_count == 1
+        assert offer['asset_name'] in panel.message_label.text()
+    else:
+        assert choose.call_count == 1 and choose.call_args.args[0] is panel
+    assert not host._update_temp_dir
+    start = mock.Mock()
+    monkeypatch.setattr(host, '_start_update_download', start)
+    choose.return_value = ('/chosen/updated.zip', '')
+    panel.file_button.click()
+    start.assert_called_once_with(offer['asset_url'], offer['asset_name'], offer['latest_version'],
+                                 offer['checksum_url'], '/chosen/updated.zip', offer['sha256'])
+
+
+def test_full_dialog_keeps_fallback_on_error_and_does_not_repeat_checks(window, offer, monkeypatch):
+    window.show_settings()
+    host = window.settings_window
+    monkeypatch.setattr(host, '_check_latest_release_worker', lambda: None)
+    with mock.patch.object(settings_module.sys, 'frozen', True, create=True):
+        host.update_btn.click()
+    panel = host._update_progress
+    assert panel.isVisible() and panel.secondary.isVisible() and panel.secondary.isEnabled()
+    check = mock.Mock()
+    monkeypatch.setattr(host, '_start_update_check', check)
+    panel.showMinimized()
+    host._on_update_progress_text('checking')
+    assert panel.isMinimized()
+    host.update_btn.click()
+    assert not panel.isMinimized() and host._update_progress is panel
+    check.assert_not_called()
+    with mock.patch('update_dialog.QtGui.QDesktopServices.openUrl', return_value=False) as browser:
+        panel.browser_button.click()
+        assert browser.call_args.args[0].toString().endswith('/releases/latest')
+        assert '/releases/latest' in panel.message_label.text()
+    host._on_update_check_result(json.dumps(offer))
+    host._on_update_failed('checksum mismatch')
+    assert panel.browser_button.isEnabled() and panel.file_button.isEnabled()
+    with mock.patch.object(host, '_start_update_download') as download:
+        panel.primary.click()
+        assert download.call_args.args[-1] == offer['sha256']
+    host._update_in_progress = True
+    host._update_phase = 'restarting'
+    host._show_update_progress('apply_wait')
+    assert not panel.browser_button.isEnabled() and not panel.file_button.isEnabled()
+    panel.reject()
+    assert panel.isVisible() and not host._update_cancel_requested.is_set()
+    host._update_in_progress = False
+    panel.close()
+
+
+def test_automatic_offer_keeps_home_open_and_can_be_skipped(window, app, offer):
+    window.show_main_screen()
+    window._launch_update_offer = offer
+    version = offer['latest_version']
+    window._on_launch_update_found(version)
+    app.processEvents()
+    assert window.settings_window is None
+    controller = window._cached_settings_window
+    panel = controller._update_progress
+    assert panel.isVisible() and panel.extra.isVisible()
+    assert window._settings_for_update() is controller
+    panel.extra.click()
+    assert window.config['skipped_update_version'] == version
+    window._on_launch_update_found(version)
+    assert not panel.isVisible() and window.settings_window is None
+
+
+def test_keyboard_browser_choice_opens_public_tag_for_a_custom_feed(window, offer, monkeypatch):
+    name = offer['asset_name']
+    asset = dict(name=name, browser_download_url='https://packages.example.invalid/' + name)
+    checksum = dict(name=name + '.sha256', browser_download_url=asset['browser_download_url'] + '.sha256')
+    offer = settings_module._desktop_release_offer(dict(tag_name='1.8.3', assets=[asset, checksum]),
+        '1.8.2', pick_asset=lambda items: items[0] if items else None)
+    window.show_settings()
+    host = window.settings_window
+    host._on_update_check_result(json.dumps(offer))
+    panel = host._update_progress
+    opened = mock.Mock(return_value=True)
+    monkeypatch.setattr('update_dialog.QtGui.QDesktopServices.openUrl', opened)
+    panel.browser_button.setFocus(QtCore.Qt.TabFocusReason)
+    QTest.keyClick(panel.browser_button, QtCore.Qt.Key_Space)
+    assert opened.call_args.args[0].toString() == settings_module.GITHUB_RELEASES_PAGE + 'tag/1.8.3'
+    assert panel.file_button.isVisible() and not host._update_in_progress
+    QTest.keyClick(panel, QtCore.Qt.Key_Escape)
+    assert not panel.isVisible()
+
+
+def test_large_download_progress_uses_64_bit_signals_without_repositioning(window, app, offer):
+    window.show_settings()
+    host = window.settings_window
+    host._on_update_check_result(json.dumps(offer))
+    panel = host._update_progress
+    panel.move(panel.pos() + QtCore.QPoint(25, 16))
+    QTest.qWait(20)
+    position = panel.pos()
+    host._update_in_progress = True
+    host._update_phase = 'downloading'
+    QtCore.QMetaObject.invokeMethod(host, '_on_update_download_progress', QtCore.Qt.QueuedConnection,
+        QtCore.Q_ARG(str, 'stage_download'), QtCore.Q_ARG('qint64', 3 << 30), QtCore.Q_ARG('qint64', 5 << 30))
+    app.processEvents()
+    assert panel.progress_bar.isVisible() and panel.progress_bar.value() == 60
+    assert '3072.0/5120.0 MiB (60%)' in panel.message_label.text()
+    assert panel.pos() == position
+    host._on_update_download_progress('stage_download', 1024, 0)
+    assert panel.progress_bar.maximum() == 0 and '%' not in panel.message_label.text()
+    host._update_in_progress = False
+
+
+@pytest.mark.parametrize('theme', ['Темная', 'Светлая'])
+def test_dialog_content_fits_in_both_themes_at_different_scales(window, app, offer, theme, appearance, tmp_path):
+    if window.current_theme != theme:
+        window.toggle_theme()
+    window.show_settings()
+    host = window.settings_window
+    host._on_update_check_result(json.dumps(offer))
+    panel = host._update_progress
+    panel.set_skip(lambda: None)
+    for lang in main.INTERFACE_LANGUAGE_BY_CODE:
+        window.set_interface_language(lang)
+        for percent in (80, 125, 200):
+            appearance.set_window_percent(panel, percent)
+            app.processEvents()
+            assert panel.layoutDirection() == (QtCore.Qt.RightToLeft if lang == 'ar' else QtCore.Qt.LeftToRight)
+            assert panel.primary.text() == settings_module.update_text(lang, 'in_app')
+            controls = (panel.primary, panel.browser_button, panel.file_button, panel.extra, panel.secondary)
+            visible = []
+            for button in controls:
+                assert button.isVisible() and button.isEnabled()
+                rect = QtCore.QRect(button.mapTo(panel, QtCore.QPoint()), button.size())
+                assert panel.rect().contains(rect), (lang, percent, rect, panel.size())
+                assert button.fontMetrics().horizontalAdvance(button.text()) <= button.contentsRect().width(), (lang, percent, button.text())
+                assert all(not rect.intersects(other) for other in visible), (lang, percent)
+                visible.append(rect)
+            assert panel.message_label.heightForWidth(panel.message_label.width()) <= panel.message_label.height() + 1
+            if lang in ('ru', 'ar') and percent == 125:
+                assert panel.grab().save(str(tmp_path / f'{lang}-offer.png'))
+    host._update_in_progress = True
+    host._update_phase = 'downloading'
+    window.set_interface_language('ru')
+    appearance.set_window_percent(panel, 100)
+    host._on_update_download_progress('stage_download', 15 << 20, (209 << 20) + (1 << 19))
+    app.processEvents()
+    assert panel.grab().save(str(tmp_path / 'progress.png'))
+    host._update_in_progress = False

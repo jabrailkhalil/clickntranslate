@@ -293,7 +293,7 @@ def test_general_tool_buttons_keep_their_existing_connected_actions(window, app)
 
 
 @pytest.mark.parametrize('locale', ['en', 'ar'])
-def test_inline_updater_returns_directly_to_general_without_an_extra_tools_page(window, app, locale):
+def test_update_dialog_closes_over_general_without_replacing_the_page(window, app, locale):
     window.set_interface_language(locale)
     window.show_settings()
     settings = window.settings_window
@@ -308,7 +308,8 @@ def test_inline_updater_returns_directly_to_general_without_an_extra_tools_page(
         settle(app)
         panel.secondary.click()
         settle(app)
-        assert set(app.topLevelWidgets()) == top_levels
+        assert panel.isWindow() and not panel.isVisible()
+        assert set(w for w in app.topLevelWidgets() if w.isVisible()) <= top_levels
         assert settings._secondary_view_kind is None
         assert settings.settings_pages.currentWidget() is settings.settings_general_page
         assert settings.update_btn.isVisible() and settings.hotkeys_button.isVisible()
