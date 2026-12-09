@@ -16,6 +16,10 @@ on:
         description: Test and prepare signed files for a coordinated release, without publication
         type: boolean
         default: false
+      qa_revision:
+        description: Test this exact commit on macOS, without building or signing packages
+        type: string
+        required: false
   workflow_call:
     inputs:
       architecture:
@@ -60,12 +64,21 @@ jobs:
     steps:
       - name: Select isolated signing directory
         run: echo "CLICKNTRANSLATE_SIGNING_DIR=$RUNNER_TEMP/clickntranslate-signing" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
       - name: Validate preparation mode
-        if: inputs.prepare_release && inputs.signing_only
+        if: (inputs.prepare_release && inputs.signing_only) || (inputs.qa_revision && (inputs.prepare_release || inputs.signing_only || startsWith(github.ref, 'refs/tags/')))
         run: |
-          echo 'Choose either signing_only or prepare_release, not both.' >&2
+          echo 'Choose one of QA, signing verification, or release preparation. Run QA from a branch.' >&2
           exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.qa_revision || github.sha }}
+      - name: Verify the tested commit
+        if: inputs.qa_revision
+        env:
+          REVISION: ${{ inputs.qa_revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          printf 'Tested revision: `%s`\n' "$REVISION" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -99,7 +112,8 @@ jobs:
         run: |
           .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
             tests/test_macos_dynamic_spaces.py::test_native_output_and_shortcut_above_another_apps_fullscreen_space \
-            tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering
+            tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
+            tests/test_hotkey_language_picker.py tests/test_macos_popup_rendering.py
       - name: Keep platform test results
         if: always() && !inputs.signing_only
         uses: actions/upload-artifact@v4
@@ -113,7 +127,7 @@ jobs:
             build/macos/fullscreen-tests/radial/*.png
           if-no-files-found: ignore
       - name: Build and exercise native bundle
-        if: '!inputs.signing_only'
+        if: '!inputs.signing_only && !inputs.qa_revision'
         env:
           # Only tags and explicit signed preparation use the permanent key.
           CLICKNTRANSLATE_ALLOW_ADHOC: ${{ (startsWith(github.ref, 'refs/tags/') || inputs.prepare_release) && '0' || '1' }}
@@ -151,7 +165,7 @@ jobs:
               output.write('Permanent self-signed certificate; not notarized. Native GUI, OCR and worker checks passed. No GitHub Release or tag was created.\n')
           PY
       - uses: actions/upload-artifact@v4
-        if: '!inputs.signing_only && !inputs.prepare_release'
+        if: '!inputs.signing_only && !inputs.prepare_release && !inputs.qa_revision'
         with:
           name: macos-${{ matrix.arch }}-release
           path: |
@@ -172,7 +186,7 @@ jobs:
         if: always() && github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/') || inputs.signing_only || inputs.prepare_release)
         run: python tools/macos_ci_signing.py cleanup
       - name: Keep build diagnostics on failure
-        if: failure()
+        if: failure() && !inputs.qa_revision
         run: |
           "$VENV/bin/python" - <<'PY'
           from pathlib import Path
@@ -202,7 +216,7 @@ jobs:
                               str(output / 'unpublished-app.zip')], check=True)
           PY
       - name: Upload failure diagnostics
-        if: failure()
+        if: failure() && !inputs.qa_revision
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}-diagnostics
