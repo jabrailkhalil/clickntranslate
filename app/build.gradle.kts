@@ -54,8 +54,8 @@ android {
         manifestPlaceholders["launcherLabel"] = "Clickn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "1.8.3"
+        versionCode = 47
+        versionName = "1.8.4"
         buildConfigField("String", "MOBILE_RELEASE_API_URL", "\"$mobileReleaseApiUrl\"")
 
         // Controlled local-LLM A/B switch. PP remains device-policy selected (6 on the

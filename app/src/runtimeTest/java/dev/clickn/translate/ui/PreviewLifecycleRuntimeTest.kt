@@ -69,19 +69,35 @@ class PreviewLifecycleRuntimeTest {
         } finally { card.dismiss() }
     }
 
-    @Test fun buttonCanHideAndPersistentChoiceKeepsItVisible() {
+    @Test fun buttonStaysVisibleByDefaultAndHonorsTheSavedAutoHideChoice() {
+        val prefs = app.getSharedPreferences("clickn_floating_picture", Context.MODE_PRIVATE)
+        prefs.edit().remove("keep_visible").commit()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val manager = FloatingButtonManager(app, {}, {}, {}, app.settingsRepository, scope)
+        val main = shadowOf(Looper.getMainLooper())
         try {
-            CompanionPrefs.setKeepVisible(app, false)
             manager.show()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(46))
-            assertFalse(manager.isShown())
-            CompanionPrefs.setKeepVisible(app, true)
-            manager.show()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(90))
+            main.idleFor(Duration.ofSeconds(90))
             assertTrue(manager.isShown())
-        } finally { manager.hide(); scope.cancel() }
+            assertFalse(prefs.contains("keep_visible"))
+
+            CompanionPrefs.setKeepVisible(app, false)
+            main.idleFor(Duration.ofSeconds(44))
+            assertTrue(manager.isShown())
+            main.idleFor(Duration.ofSeconds(2))
+            assertFalse(manager.isShown())
+
+            // Reopening with the same stored key also covers the 1.8.3 preference.
+            manager.show()
+            main.idleFor(Duration.ofSeconds(40))
+            CompanionPrefs.setKeepVisible(app, true)
+            main.idleFor(Duration.ofSeconds(90))
+            assertTrue(manager.isShown())
+        } finally {
+            manager.hide()
+            scope.cancel()
+            prefs.edit().remove("keep_visible").commit()
+        }
     }
 
     @Test fun migrationPreservesEditedRowsAndLaterUserWords() = runBlocking {
