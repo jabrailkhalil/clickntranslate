@@ -1,5 +1,6 @@
 """Cocoa Spaces and focus contracts, including repeat presentation after hiding."""
 import os
+import json
 import subprocess
 import sys
 import time
@@ -30,6 +31,8 @@ def cocoa(monkeypatch):
         NSApplication=mock.Mock(),
     )
     application = framework.NSApplication.sharedApplication.return_value
+    framework.NSWorkspace = mock.Mock()
+    framework.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value = None
     application.isActive.return_value = False
     application.currentSystemPresentationOptions.return_value = framework.NSApplicationPresentationFullScreen
     monkeypatch.setitem(sys.modules, 'AppKit', framework)
@@ -118,6 +121,28 @@ def test_normal_desktop_restore_keeps_main_window_level(monkeypatch, cocoa):
     native.setCollectionBehavior_.assert_not_called()
 
 
+def test_borderless_front_application_with_no_presentation_flag(monkeypatch, cocoa):
+    cocoa.NSApplication.sharedApplication.return_value.currentSystemPresentationOptions.return_value = 0
+    front = mock.Mock()
+    front.processIdentifier.return_value = 57
+    cocoa.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value = front
+    screen = mock.Mock()
+    screen.deviceDescription.return_value = {'NSScreenNumber': 2}
+    cocoa.NSScreen = mock.Mock()
+    cocoa.NSScreen.screens.return_value = [screen]
+    quartz = mock.Mock(kCGWindowListOptionOnScreenOnly=1, kCGWindowListExcludeDesktopElements=16)
+    quartz.CGDisplayBounds.return_value = SimpleNamespace(
+        origin=SimpleNamespace(x=-1920, y=12), size=SimpleNamespace(width=1920, height=1080))
+    bounds = {'X': -1920, 'Y': 12, 'Width': 1920, 'Height': 1080}
+    quartz.CGWindowListCopyWindowInfo.return_value = [
+        {'kCGWindowOwnerPID': 42, 'kCGWindowLayer': 0, 'kCGWindowBounds': bounds.copy()},
+        {'kCGWindowOwnerPID': 57, 'kCGWindowLayer': 0, 'kCGWindowBounds': bounds}]
+    monkeypatch.setitem(sys.modules, 'Quartz', quartz)
+    assert desktop._other_application_is_fullscreen()
+    bounds['Height'] -= 48
+    assert not desktop._other_application_is_fullscreen()
+
+
 @pytest.mark.skipif(sys.platform != 'darwin' or os.environ.get('CNT_QA_MAC_FULLSCREEN') != '1',
                     reason='requires a dedicated macOS desktop for switching Spaces')
 def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path, monkeypatch):
@@ -146,6 +171,7 @@ def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path
     # A separate process is essential: fullScreenAuxiliary alone can work in
     # an application's own full-screen Space and still fail in another app's.
     helper = """
+import json
 import sys
 from pathlib import Path
 import AppKit as A
@@ -156,28 +182,46 @@ style = A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskResizable | A.NSWindowSty
 window = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
     A.NSMakeRect(100, 100, 640, 480), style, A.NSBackingStoreBuffered, False)
 window.setCollectionBehavior_(A.NSWindowCollectionBehaviorFullScreenPrimary)
+def report(phase):
+    frame = window.frame()
+    info = dict(phase=phase, native_fullscreen=bool(window.styleMask() & A.NSWindowStyleMaskFullScreen),
+                front=bool(app.isActive()), frame=[frame.origin.x, frame.origin.y, frame.size.width, frame.size.height],
+                presentation=int(app.currentSystemPresentationOptions()))
+    dest=Path(sys.argv[3])
+    tmp=dest.with_suffix('.tmp')
+    tmp.write_text(json.dumps(info))
+    tmp.replace(dest)
+center = A.NSNotificationCenter.defaultCenter()
+observer = center.addObserverForName_object_queue_usingBlock_(
+    A.NSWindowDidEnterFullScreenNotification, window, None, lambda note: report('entered'))
 def enter_when_requested():
     if not Path(sys.argv[2]).exists():
         AppHelper.callLater(0.1, enter_when_requested)
         return
+    report('requested')
     window.toggleFullScreen_(None)
 def open_window():
     app.activateIgnoringOtherApps_(True)
     window.makeKeyAndOrderFront_(None)
     Path(sys.argv[1]).write_text(str(window.windowNumber()))
+    report('windowed')
     enter_when_requested()
 AppHelper.callAfter(open_window)
 app.run()
 """
     overlay = None
     enter_fullscreen = tmp_path / 'enter-fullscreen'
-    fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file), str(enter_fullscreen)])
+    state_file = tmp_path / 'source-state.json'
+    fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file),
+                                  str(enter_fullscreen), str(state_file)])
     try:
         def eventually(predicate):
             deadline = time.monotonic() + 10
             while not predicate():
                 assert fullscreen.poll() is None, 'the fullscreen test application exited'
-                assert time.monotonic() < deadline, 'timed out waiting for the active Space'
+                if time.monotonic() >= deadline:
+                    state = state_file.read_text() if state_file.exists() else 'not started'
+                    pytest.fail(f'WindowServer timed out; source app: {state}')
                 QTest.qWait(50)
 
         def source_is_active():
@@ -203,7 +247,8 @@ app.run()
         eventually(lambda: above_fullscreen(overlay) and above_fullscreen(controls))
         assert source_is_active()
         enter_fullscreen.touch()
-        eventually(desktop._other_application_is_fullscreen)
+        eventually(lambda: json.loads(state_file.read_text())['phase'] == 'entered')
+        assert desktop._other_application_is_fullscreen(), state_file.read_text()
         for _ in range(2):
             eventually(lambda: above_fullscreen(overlay) and above_fullscreen(controls))
             assert source_is_active()

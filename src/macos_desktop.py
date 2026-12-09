@@ -425,8 +425,29 @@ def prepare_dynamic_window(widget):
 def _other_application_is_fullscreen():
     import AppKit
     application = AppKit.NSApplication.sharedApplication()
-    return not application.isActive() and bool(application.currentSystemPresentationOptions()
-                                              & AppKit.NSApplicationPresentationFullScreen)
+    if application.isActive():
+        return False
+    if application.currentSystemPresentationOptions() & AppKit.NSApplicationPresentationFullScreen:
+        return True
+    # A background app may see no presentation flag even after the front app
+    # enters its own Space. Inspect visible window frames, without reading
+    # titles, pixels or accessibility data. Both APIs use Quartz coordinates.
+    front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    if front is None:
+        return False
+    import Quartz
+    displays = [Quartz.CGDisplayBounds(int(screen.deviceDescription()['NSScreenNumber']))
+                for screen in AppKit.NSScreen.screens()]
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0)
+    for window in windows or ():
+        if window.get('kCGWindowOwnerPID') != front.processIdentifier() or window.get('kCGWindowLayer') != 0:
+            continue
+        bounds = window.get('kCGWindowBounds') or {}
+        if any((bounds.get('X'), bounds.get('Y'), bounds.get('Width'), bounds.get('Height'))
+               == (d.origin.x, d.origin.y, d.size.width, d.size.height) for d in displays):
+            return True
+    return False
 
 
 def main_window_needs_summon(widget):
