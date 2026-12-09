@@ -2784,13 +2784,13 @@ def _get_available_windows_ocr_language_tags():
             available_langs = getter() if callable(getter) else None
         if available_langs is None:
             return []
+        get_at = getattr(available_langs, "get_at", None)
+        if not callable(get_at):
+            return [language.language_tag for language in available_langs]
         count = getattr(available_langs, "size", None)
         if count is None:
             count = len(available_langs)
-        return [
-            available_langs.get_at(i).language_tag
-            for i in range(count)
-        ]
+        return [get_at(i).language_tag for i in range(count)]
     except Exception as e:
         logging.warning(f"Failed to list available Windows OCR languages: {e}")
         return []

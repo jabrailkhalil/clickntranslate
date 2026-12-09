@@ -90,7 +90,16 @@ jobs:
         run: |
           .venv-macos/bin/python tools/run_regression_tests.py --output build/macos/portable-tests \
             tests/test_macos_*.py tests/test_translation_chunks.py tests/test_ocr_text_layout.py \
-            tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py
+            tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py tests/test_radial_posix.py
+      - name: Test fullscreen overlays and render the radial menu on Cocoa
+        if: '!inputs.signing_only'
+        env:
+          CNT_QA_MAC_FULLSCREEN: '1'
+          CNT_RADIAL_QA_IMAGES: build/macos/fullscreen-tests/radial
+        run: |
+          .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
+            tests/test_macos_dynamic_spaces.py::test_native_output_and_shortcut_above_another_apps_fullscreen_space \
+            tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering
       - name: Keep platform test results
         if: always() && !inputs.signing_only
         uses: actions/upload-artifact@v4
@@ -99,6 +108,9 @@ jobs:
           path: |
             build/macos/portable-tests/results.xml
             build/macos/portable-tests/run.json
+            build/macos/fullscreen-tests/results.xml
+            build/macos/fullscreen-tests/run.json
+            build/macos/fullscreen-tests/radial/*.png
           if-no-files-found: ignore
       - name: Build and exercise native bundle
         if: '!inputs.signing_only'

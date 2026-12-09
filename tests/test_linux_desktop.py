@@ -37,6 +37,8 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertIn("Exec=/opt/clickntranslate --ocr", text)
         self.assertIn("Exec=/opt/clickntranslate --fullscreen", text)
         self.assertIn("Exec=/opt/clickntranslate --game", text)
+        self.assertIn("[Desktop Action RadialMenu]", text)
+        self.assertIn("Exec=/opt/clickntranslate --radial-menu", text)
 
     def test_every_action_maps_to_a_real_shortcut_action(self):
         for _name, _label, action in linux_desktop.DESKTOP_ACTIONS:

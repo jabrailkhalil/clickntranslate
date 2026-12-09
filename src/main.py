@@ -129,6 +129,7 @@ from styled_dialogs import (
 QMessageBox = StyledMessageBox
 from settings_window import (
     DropDownCombo,
+    OcrSourceCombo,
     GITHUB_RELEASES_PAGE,
     LanguageSwapButton,
     SettingsWindow,
@@ -294,6 +295,9 @@ DEFAULT_CONFIG = {
     "replace_selection_select_all": False,
     "selection_quick_translate_enabled": False,
     "selection_quick_translate_mode": "button",
+    "radial_menu_enabled": False,
+    "radial_menu_actions": ("area", "selection", "copy", "screen"),
+    "radial_menu_seconds": 5,
     "close_result_window_on_outside_click": True,
     "ocr_join_paragraphs": True,
     "translation_result_font_size": "medium",
@@ -10766,7 +10770,8 @@ class HotkeyLanguageDialog(QDialog):
 
         pair_row = QHBoxLayout()
         pair_row.setSpacing(8)
-        self.source_combo = DropDownCombo()
+        self.source_combo = OcrSourceCombo()
+        self.source_combo.packagesRequested.connect(owner._open_hotkey_ocr_packages)
         self.source_combo.setObjectName("hotkeyLanguageCombo")
         self.source_combo.setAccessibleName(hotkey_language_text(self.lang, "from"))
         self.swap_button = LanguageSwapButton()
@@ -10875,6 +10880,12 @@ class HotkeyLanguageDialog(QDialog):
         ready = self.source_combo.count() > 0 and self.target_combo.count() > 0
         self.source_combo.setEnabled(ready)
         self.target_combo.setEnabled(ready)
+        engine = self.owner.config.get('ocr_engine', platform_support.default_ocr_engine())
+        self.source_combo.configure_packages(engine if mode in {'ocr', 'fullscreen', 'game'} else None,
+                                             self.lang, control_hint(self.lang, 'source_language'))
+        hint = control_hint(self.lang, 'target_language')
+        self.target_combo.setToolTip(tooltip_text(hint))
+        self.target_combo.setAccessibleDescription(hint)
         self.swap_button.setEnabled((self.target_combo.currentData(), self.source_combo.currentData()) in pairs)
         self.mode_combo.setToolTip(tooltip_text(main_hotkey_tooltip(self.lang, mode)))
         self.status_label.setText(
@@ -10911,7 +10922,10 @@ class HotkeyLanguageDialog(QDialog):
         if self._loading:
             return
         preferred = self.target_combo.currentData()
-        pairs = self.owner._available_hotkey_translation_pairs(self.current_mode())
+        mode = self.current_mode()
+        pairs = self.owner._available_hotkey_translation_pairs(mode)
+        if preferred == self.source_combo.currentData():
+            preferred, _ = self.owner._configured_hotkey_translation_pair(mode, pairs)
         self._loading = True
         try:
             self._fill_targets(preferred, pairs)
@@ -11088,6 +11102,9 @@ class DarkThemeApp(QMainWindow):
         # from.  The title-bar button uses the taskbar; shadow mode and Close
         # use the tray when one is available.
         self._window_hide_destination = "taskbar"
+        self._mac_summoned_window = None
+        if platform_support.IS_MAC and QApplication.platformName() == 'cocoa':
+            QApplication.instance().applicationStateChanged.connect(self._restore_mac_space_if_inactive)
         self._update_flow_active = False
         self._guide_active = False
         self._guide_step_index = 0
@@ -11114,6 +11131,7 @@ class DarkThemeApp(QMainWindow):
             self.create_tray_icon()
             self._sync_desktop_assistant()
             self._sync_selection_quick_translate()
+            self._sync_radial_menu()
         if os.environ.get("CLICKNTRANSLATE_PREVIEW_NOTIFICATION") == "1":
             # Developer/UI preview only: show the real notification without
             # changing the user's opt-in setting in config.json.
@@ -11454,6 +11472,22 @@ class DarkThemeApp(QMainWindow):
         elif controller is not None:
             controller.configure(False, mode)
 
+    def _ensure_radial_menu(self):
+        controller = getattr(self, '_radial_menu', None)
+        if controller is None:
+            from radial_menu import RadialMenuController
+            self._radial_menu = controller = RadialMenuController(self)
+        return controller
+
+    def _sync_radial_menu(self):
+        enabled = (self.config.get('radial_menu_enabled') is True
+                   and self._background_services and not LAYOUT_EDITOR_MODE)
+        if enabled or getattr(self, '_radial_menu', None) is not None:
+            self._ensure_radial_menu().configure(enabled)
+
+    def show_radial_menu(self):
+        self._ensure_radial_menu().open_at_cursor()
+
     def _apply_translation_result_font_size(self):
         controller = getattr(self, "_selection_quick_translate", None)
         clear = getattr(controller, "clear_auto_dedupe", None)
@@ -11516,6 +11550,7 @@ class DarkThemeApp(QMainWindow):
         if controller is not None:
             controller.canvas.hide()
         super().hideEvent(event)
+        self._restore_mac_space_if_inactive()
         ocr_module = sys.modules.get("ocr")
         invalidate_ocr = getattr(ocr_module, "invalidate_ocr_config_cache", None)
         if callable(invalidate_ocr):
@@ -11693,33 +11728,25 @@ class DarkThemeApp(QMainWindow):
 
     def _available_hotkey_translation_pairs(self, mode):
         """Pairs usable by both the translator and the OCR action, if any."""
-        pairs = set(self._available_main_translation_pairs())
         if mode not in {"ocr", "fullscreen", "game"}:
-            return pairs
+            return self._available_main_translation_pairs()
         try:
-            from ocr import installed_ocr_language_codes, direct_vision_provider
-
-            if direct_vision_provider(self.config):
-                pairs = {(source.code, target.code) for source in APP_LANGUAGES
-                         for target in APP_LANGUAGES if source.code != target.code}
-            else:
-                pairs = {(source, target) for source, target in pairs if source != 'auto'}
-
+            from ocr import installed_ocr_language_codes, direct_vision_provider, _installed_argos_translation_pairs
             engine = self.config.get(
                 "ocr_engine", platform_support.default_ocr_engine()
             )
-            installed_sources = set(
-                installed_ocr_language_codes(engine=engine, config=self.config)
-            )
-            filtered_pairs = {
-                (source, target)
-                for source, target in pairs
-                if source in installed_sources
-            }
-            # Local OCR never downloads language models from this selector.
-            # An empty inventory must stay empty instead of advertising the
-            # entire translator catalog as usable recognition languages.
-            return filtered_pairs
+            installed_sources = {code for code in installed_ocr_language_codes(engine=engine, config=self.config)
+                                 if get_language(code) is not None}
+            if not installed_sources:
+                return set()
+            # Match the capture and Dynamic pickers: Argos needs a local direction,
+            # unless the vision provider translates the image itself.
+            use_argos = str(self.config.get('translator_engine', '')).lower() == 'argos'
+            if use_argos and not direct_vision_provider(self.config):
+                return {(source, target) for source, target in _installed_argos_translation_pairs()
+                        if source in installed_sources and source != target}
+            return {(source, target.code) for source in installed_sources for target in APP_LANGUAGES
+                    if source != target.code}
         except Exception:
             logging.exception("Could not inspect hotkey language availability")
             return set()
@@ -11738,11 +11765,15 @@ class DarkThemeApp(QMainWindow):
         if (source, target) in pairs:
             return source, target
         if pairs:
-            for source_language in APP_LANGUAGES:
-                for target_language in APP_LANGUAGES:
-                    candidate = (source_language.code, target_language.code)
-                    if candidate in pairs:
-                        return candidate
+            sources = _hotkey_source_codes(pairs)
+            # A missing recognition pack can change the displayed source.
+            # Keep translating into the user's chosen language when possible.
+            for candidate in sources:
+                if (candidate, target) in pairs:
+                    return candidate, target
+            fallback_source = source if source in sources else sources[0]
+            return next((fallback_source, item.code) for item in APP_LANGUAGES
+                        if (fallback_source, item.code) in pairs)
         if get_language(source) is None:
             source = "en"
         if get_language(target) is None or target == source:
@@ -11831,10 +11862,15 @@ class DarkThemeApp(QMainWindow):
             target_combo.setEnabled(ready)
             from ocr import ocr_ui_text
             for combo, hint_key in ((source_combo, 'source_language'), (target_combo, 'target_language')):
-                hint = ocr_ui_text(self.current_interface_language,
-                                  hint_key if ready else 'install_languages_first')
-                combo.setToolTip(tooltip_text(hint))
-                combo.setAccessibleDescription(hint)
+                hint = (control_hint(self.current_interface_language, hint_key) if ready
+                        else ocr_ui_text(self.current_interface_language, 'install_languages_first'))
+                if combo is source_combo and isinstance(combo, OcrSourceCombo):
+                    engine = self.config.get('ocr_engine', platform_support.default_ocr_engine())
+                    combo.configure_packages(engine if mode in {'ocr', 'fullscreen', 'game'} else None,
+                                             self.current_interface_language, hint)
+                else:
+                    combo.setToolTip(tooltip_text(hint))
+                    combo.setAccessibleDescription(hint)
             swap_button = getattr(self, "hotkey_language_swap", None)
             if isinstance(swap_button, QToolButton):
                 swap_button.setEnabled(
@@ -11866,7 +11902,10 @@ class DarkThemeApp(QMainWindow):
             return
         target_combo = getattr(self, "hotkey_target_combo", None)
         preferred = target_combo.currentData() if target_combo is not None else None
-        pairs = self._available_hotkey_translation_pairs(self._hotkey_language_editor_mode())
+        mode = self._hotkey_language_editor_mode()
+        pairs = self._available_hotkey_translation_pairs(mode)
+        if preferred == self.hotkey_source_combo.currentData():
+            preferred, _ = self._configured_hotkey_translation_pair(mode, pairs)
         self._hotkey_language_controls_loading = True
         try:
             self._fill_hotkey_target_control(preferred, pairs)
@@ -11913,6 +11952,14 @@ class DarkThemeApp(QMainWindow):
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
+
+    def _open_hotkey_ocr_packages(self):
+        editor = getattr(self, '_hotkey_language_dialog', None)
+        if editor is not None:
+            editor.close()
+        if self.settings_window is None or getattr(self.settings_window, '_secondary_view_kind', None):
+            self.show_settings()
+        self.settings_window.show_ocr_packages()
 
     #: The short chip caption each hotkey mode is known by on this screen.
     HOTKEY_MODE_CAPTION_KEYS = {
@@ -12330,8 +12377,12 @@ class DarkThemeApp(QMainWindow):
         position = getattr(self, "_window_restore_position", None)
         if position is None:
             position = self.pos()
-        self._set_macos_dock_visible(True)
         native_mac = platform_support.IS_MAC and QApplication.instance().platformName() == "cocoa"
+        if native_mac and self._mac_summoned_window is None:
+            from macos_desktop import prepare_summoned_window
+            # Inspect the front app's Space before changing our Dock/activation policy.
+            self._mac_summoned_window = prepare_summoned_window(self)
+        self._set_macos_dock_visible(True)
         if native_mac:
             from macos_desktop import restore_minimized_window
             restore_minimized_window(self)
@@ -12366,6 +12417,14 @@ class DarkThemeApp(QMainWindow):
         self._set_macos_dock_visible(True)
         self.showMinimized()
 
+    def _restore_mac_space_if_inactive(self, state=Qt.ApplicationInactive):
+        original = getattr(self, '_mac_summoned_window', None)
+        if original is not None and state != Qt.ApplicationActive:
+            self._mac_summoned_window = None
+            window, behavior, level = original
+            window.setLevel_(level)
+            window.setCollectionBehavior_(behavior)
+
     def toggle_window_visibility(self):
         """Restore the app, or hide it back to its last destination.
 
@@ -12376,6 +12435,11 @@ class DarkThemeApp(QMainWindow):
         if not self.isVisible() or bool(self.windowState() & Qt.WindowMinimized):
             self.show_window_from_tray(force_show=True)
             return
+        if platform_support.IS_MAC and QApplication.platformName() == 'cocoa':
+            from macos_desktop import main_window_needs_summon
+            if main_window_needs_summon(self):
+                self.show_window_from_tray(force_show=True)
+                return
         if self._window_hide_destination == "tray" and self.has_tray():
             self.minimize_to_tray()
             return
@@ -13072,6 +13136,7 @@ class DarkThemeApp(QMainWindow):
             "fullscreen": self.launch_fullscreen_translate,
             "selection": self.launch_translate_selection,
             "game": self.launch_game_translate,
+            "radial-menu": self.show_radial_menu,
         }
         callback = actions.get(str(command or "").strip())
         if callback is None:
@@ -15036,7 +15101,8 @@ class DarkThemeApp(QMainWindow):
         self.hotkey_mode_combo.setFixedWidth(160)
         shortcut_header.setContentsMargins(8, 0, 8, 0)
         shortcut_section_layout.addLayout(shortcut_header)
-        self.hotkey_source_combo = DropDownCombo()
+        self.hotkey_source_combo = OcrSourceCombo()
+        self.hotkey_source_combo.packagesRequested.connect(self._open_hotkey_ocr_packages)
         self.hotkey_source_combo.setMaxVisibleItems(9)
         self.hotkey_target_combo = DropDownCombo()
         self.hotkey_target_combo.setMaxVisibleItems(9)
@@ -15918,6 +15984,10 @@ class DarkThemeApp(QMainWindow):
         menu = QMenu(self)
         self._apply_main_context_menu_style(menu)
         self._add_document_context_actions(menu)
+        from radial_text import radial_text
+        menu.addSeparator()
+        menu.addAction(radial_text(self.current_interface_language, 'title')).triggered.connect(
+            lambda: QTimer.singleShot(0, self.show_radial_menu))
         prepare_native_popup(menu, global_pos)
         menu.exec_(global_pos)
         menu.deleteLater()
@@ -16206,6 +16276,9 @@ class DarkThemeApp(QMainWindow):
             self.minimize_to_tray()
             # Опционально: показать уведомление при первом сворачивании (можно добавить позже)
             return
+        radial = getattr(self, '_radial_menu', None)
+        if radial is not None:
+            radial.dispose()
         importer = getattr(self, '_image_importer', None)
         if importer is not None:
             importer.cancel()
@@ -16958,7 +17031,9 @@ if __name__ == "__main__":
         window.show()
         from layout_editor import start_layout_editor
         _layout_editor_panel = start_layout_editor(window)
-    elif _should_start_in_shadow_mode(window.start_minimized, show_after_update):
+    elif (_should_start_in_shadow_mode(window.start_minimized, show_after_update)
+          or (_requested_shortcut_action == "radial-menu" and not show_after_update)):
+        # A desktop shortcut can open the wheel over the user's selection on a cold start.
         window.minimize_to_tray()
     else:
         window.show()

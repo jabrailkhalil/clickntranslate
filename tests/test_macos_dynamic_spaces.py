@@ -1,0 +1,224 @@
+"""Cocoa Spaces and focus contracts, including repeat presentation after hiding."""
+import os
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from PyQt5 import QtCore, QtGui
+
+import game_mode
+import macos_desktop as desktop
+import main
+
+
+@pytest.fixture
+def cocoa(monkeypatch):
+    framework = SimpleNamespace(
+        NSWindowCollectionBehaviorCanJoinAllSpaces=1,
+        NSWindowCollectionBehaviorMoveToActiveSpace=2,
+        NSWindowCollectionBehaviorFullScreenPrimary=1 << 7,
+        NSWindowCollectionBehaviorFullScreenAuxiliary=1 << 8,
+        NSWindowCollectionBehaviorFullScreenNone=1 << 9,
+        NSWindowCollectionBehaviorPrimary=1 << 16,
+        NSWindowCollectionBehaviorAuxiliary=1 << 17,
+        NSWindowCollectionBehaviorCanJoinAllApplications=1 << 18,
+        NSModalPanelWindowLevel=8,
+        NSApplicationPresentationFullScreen=1 << 10,
+        NSApplication=mock.Mock(),
+    )
+    application = framework.NSApplication.sharedApplication.return_value
+    application.isActive.return_value = False
+    application.currentSystemPresentationOptions.return_value = framework.NSApplicationPresentationFullScreen
+    monkeypatch.setitem(sys.modules, 'AppKit', framework)
+    return framework
+
+
+@pytest.mark.parametrize('stage_manager', [False, True])
+def test_dynamic_panels_join_fullscreen_without_discarding_unrelated_flags(monkeypatch, cocoa, stage_manager):
+    native = mock.Mock()
+    native.level.return_value = 40
+    unrelated = 1 << 4
+    native.collectionBehavior.return_value = (
+        unrelated | cocoa.NSWindowCollectionBehaviorMoveToActiveSpace |
+        cocoa.NSWindowCollectionBehaviorFullScreenPrimary | cocoa.NSWindowCollectionBehaviorFullScreenNone |
+        (cocoa.NSWindowCollectionBehaviorPrimary if stage_manager else 0))
+    if not stage_manager:
+        monkeypatch.delattr(cocoa, 'NSWindowCollectionBehaviorCanJoinAllApplications')
+    monkeypatch.setattr(desktop, '_native_window', lambda widget: native)
+    assert desktop.prepare_dynamic_window(object()) is native
+    expected = unrelated | cocoa.NSWindowCollectionBehaviorCanJoinAllSpaces | cocoa.NSWindowCollectionBehaviorFullScreenAuxiliary
+    if stage_manager:
+        expected |= cocoa.NSWindowCollectionBehaviorCanJoinAllApplications
+    native.setCollectionBehavior_.assert_called_once_with(expected)
+    native.setLevel_.assert_not_called()
+
+
+def test_repeated_output_presentation_preserves_focus_but_selector_accepts_input(monkeypatch):
+    monkeypatch.setattr(game_mode.platform_support, 'IS_MAC', True)
+    monkeypatch.setattr(QtGui.QGuiApplication, 'platformName', lambda: 'cocoa')
+    native = mock.Mock()
+    actions = mock.Mock()
+    actions.attach_mock(native, 'native')
+    widget = actions.widget
+    setup = mock.Mock(return_value=native)
+    actions.attach_mock(setup, 'prepare')
+    monkeypatch.setattr(desktop, 'prepare_dynamic_window', setup)
+    for _ in range(2):
+        game_mode._show_dynamic_window(widget)
+        assert actions.mock_calls == [mock.call.prepare(widget), mock.call.widget.show(),
+                                      mock.call.native.orderFrontRegardless()]
+        actions.reset_mock()
+    game_mode._show_dynamic_window(widget, activate=True)
+    assert actions.mock_calls == [mock.call.prepare(widget), mock.call.widget.show(),
+                                  mock.call.widget.raise_(), mock.call.widget.activateWindow()]
+
+
+def test_shortcut_summons_visible_main_window_into_foreign_fullscreen_and_restores_policy(monkeypatch, cocoa):
+    monkeypatch.setattr(game_mode.platform_support, 'IS_MAC', True)
+    monkeypatch.setattr(main.QApplication, 'platformName', lambda: 'cocoa')
+    native = mock.Mock()
+    native.isVisible.return_value = True
+    native.isOnActiveSpace.return_value = False
+    native.collectionBehavior.return_value = cocoa.NSWindowCollectionBehaviorFullScreenPrimary
+    native.level.return_value = 0
+    monkeypatch.setattr(desktop, '_native_window', lambda widget: native)
+    owner = mock.Mock(_window_hide_destination='tray')
+    owner.isVisible.return_value = True
+    owner.windowState.return_value = QtCore.Qt.WindowNoState
+    main.DarkThemeApp.toggle_window_visibility(owner)
+    owner.show_window_from_tray.assert_called_once_with(force_show=True)
+    owner.minimize_to_tray.assert_not_called()
+    owner._mac_summoned_window = desktop.prepare_summoned_window(owner)
+    expected = (cocoa.NSWindowCollectionBehaviorMoveToActiveSpace | cocoa.NSWindowCollectionBehaviorFullScreenAuxiliary |
+                cocoa.NSWindowCollectionBehaviorCanJoinAllApplications)
+    native.setCollectionBehavior_.assert_called_once_with(expected)
+    native.setLevel_.assert_called_once_with(cocoa.NSModalPanelWindowLevel)
+    main.DarkThemeApp._restore_mac_space_if_inactive(owner, QtCore.Qt.ApplicationActive)
+    assert owner._mac_summoned_window is not None
+    main.DarkThemeApp._restore_mac_space_if_inactive(owner, QtCore.Qt.ApplicationInactive)
+    assert owner._mac_summoned_window is None
+    assert native.setLevel_.call_args == mock.call(0)
+    assert native.setCollectionBehavior_.call_args == mock.call(cocoa.NSWindowCollectionBehaviorFullScreenPrimary)
+    native.isOnActiveSpace.return_value = True
+    cocoa.NSApplication.sharedApplication.return_value.isActive.return_value = True
+    main.DarkThemeApp.toggle_window_visibility(owner)
+    owner.minimize_to_tray.assert_called_once()
+
+
+def test_normal_desktop_restore_keeps_main_window_level(monkeypatch, cocoa):
+    native = mock.Mock()
+    native.isOnActiveSpace.return_value = True
+    monkeypatch.setattr(desktop, '_native_window', lambda widget: native)
+    cocoa.NSApplication.sharedApplication.return_value.currentSystemPresentationOptions.return_value = 0
+    assert desktop.prepare_summoned_window(object()) is None
+    native.setLevel_.assert_not_called()
+    native.setCollectionBehavior_.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != 'darwin' or os.environ.get('CNT_QA_MAC_FULLSCREEN') != '1',
+                    reason='requires a dedicated macOS desktop for switching Spaces')
+def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path, monkeypatch):
+    import AppKit
+    import Quartz
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QApplication
+    import dynamic_workspace
+    import ocr
+
+    app = QApplication.instance()
+    assert app.platformName() == 'cocoa'
+    config = dict(main.DEFAULT_CONFIG, game_show_toolbar=True, game_pause_when_inactive=False)
+    monkeypatch.setattr(main, 'LAYOUT_EDITOR_MODE', True)
+    monkeypatch.setattr(main, 'get_cached_config', lambda: config.copy())
+    monkeypatch.setattr(main.DarkThemeApp, 'save_config', lambda self: None)
+    monkeypatch.setattr(main.DarkThemeApp, 'sync_autostart_state', lambda self, **kwargs: False)
+    monkeypatch.setattr(main.DarkThemeApp, '_maybe_start_first_run_guide', lambda self: None)
+    monkeypatch.setattr(ocr, 'get_cached_ocr_config', lambda: config.copy())
+    monkeypatch.setattr(ocr, 'save_translation_history', lambda *args: None)
+    monkeypatch.setattr(game_mode.GameTranslationOverlay, '_start_scanning', lambda self: None)
+    owner = main.DarkThemeApp()
+    owner.show()
+    owner.activateWindow()
+    window_id_file = tmp_path / 'fullscreen-window'
+    # A separate process is essential: fullScreenAuxiliary alone can work in
+    # an application's own full-screen Space and still fail in another app's.
+    helper = """
+import sys
+from pathlib import Path
+import AppKit as A
+from PyObjCTools import AppHelper
+app = A.NSApplication.sharedApplication()
+app.setActivationPolicy_(A.NSApplicationActivationPolicyRegular)
+style = A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskResizable | A.NSWindowStyleMaskClosable
+window = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+    A.NSMakeRect(100, 100, 640, 480), style, A.NSBackingStoreBuffered, False)
+window.setCollectionBehavior_(A.NSWindowCollectionBehaviorFullScreenPrimary)
+def enter_when_requested():
+    if not Path(sys.argv[2]).exists():
+        AppHelper.callLater(0.1, enter_when_requested)
+        return
+    window.toggleFullScreen_(None)
+def open_window():
+    app.activateIgnoringOtherApps_(True)
+    window.makeKeyAndOrderFront_(None)
+    Path(sys.argv[1]).write_text(str(window.windowNumber()))
+    enter_when_requested()
+AppHelper.callAfter(open_window)
+app.run()
+"""
+    overlay = None
+    enter_fullscreen = tmp_path / 'enter-fullscreen'
+    fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file), str(enter_fullscreen)])
+    try:
+        def eventually(predicate):
+            deadline = time.monotonic() + 10
+            while not predicate():
+                assert fullscreen.poll() is None, 'the fullscreen test application exited'
+                assert time.monotonic() < deadline, 'timed out waiting for the active Space'
+                QTest.qWait(50)
+
+        def source_is_active():
+            return AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier() == fullscreen.pid
+
+        eventually(lambda: window_id_file.is_file() and source_is_active())
+        source_id = int(window_id_file.read_text())
+
+        def above_fullscreen(widget):
+            windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
+            numbers = [int(entry['kCGWindowNumber']) for entry in windows]
+            native = desktop._native_window(widget)
+            number = int(native.windowNumber())
+            return (native.isOnActiveSpace() and number in numbers and source_id in numbers
+                    and numbers.index(number) < numbers.index(source_id))
+
+        rect = QtCore.QRect(app.primaryScreen().geometry().center(), QtCore.QSize(220, 90))
+        overlay = dynamic_workspace.PairedTranslationOverlay(rect, 'en', 'ru', source_id,
+                                                             output_region=rect.translated(0, 100))
+        overlay._apply_translation(overlay._revision, 'Hello', 'Привет', '')
+        assert overlay.card.isVisible() and overlay.translation_label.text() == 'Привет'
+        controls = dynamic_workspace.OutputControls([overlay])
+        eventually(lambda: above_fullscreen(overlay) and above_fullscreen(controls))
+        assert source_is_active()
+        enter_fullscreen.touch()
+        eventually(desktop._other_application_is_fullscreen)
+        for _ in range(2):
+            eventually(lambda: above_fullscreen(overlay) and above_fullscreen(controls))
+            assert source_is_active()
+            controls.set_toolbar_visible(False)
+            controls.set_toolbar_visible(True)
+        owner.toggle_window_visibility()
+        eventually(lambda: owner.isActiveWindow() and above_fullscreen(owner))
+    finally:
+        if overlay is not None:
+            overlay.close()
+        owner.force_quit = True
+        owner.close()
+        fullscreen.terminate()
+        try:
+            fullscreen.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            fullscreen.kill()
+            fullscreen.wait(timeout=5)

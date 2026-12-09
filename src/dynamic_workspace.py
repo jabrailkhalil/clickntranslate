@@ -691,8 +691,7 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
                 elif widget._closed:
                     continue
                 if widget.isHidden():
-                    widget.show()
-                    widget.raise_()
+                    game_mode._show_dynamic_window(widget)
 
     def _process_frame(self, image):
         if platform_support.IS_WINDOWS:
@@ -921,9 +920,11 @@ class OutputControls(QtWidgets.QFrame):
         self._toolbar_requested = bool(visible)
         if self._unmapped_for_capture:
             return
-        self.setVisible(self._toolbar_requested)
         if self._toolbar_requested:
+            game_mode._show_dynamic_window(self, raise_window=False)
             self._capture_excluded = game_mode._exclude_from_windows_capture(self)
+        else:
+            self.hide()
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)

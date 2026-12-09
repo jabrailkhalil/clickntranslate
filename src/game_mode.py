@@ -618,6 +618,25 @@ def _keep_overlay_visible_without_focus(widget):
         widget.setWindowFlag(QtCore.Qt.WindowDoesNotAcceptFocus, True)
 
 
+def _show_dynamic_window(widget, *, activate=False, raise_window=True):
+    cocoa = platform_support.IS_MAC and QtGui.QGuiApplication.platformName() == 'cocoa'
+    if cocoa:
+        from macos_desktop import prepare_dynamic_window
+        native = prepare_dynamic_window(widget)
+    widget.show()
+    if cocoa and native is None:
+        native = prepare_dynamic_window(widget)
+    if cocoa and not activate:
+        # QWidget.raise_() on Qt 5 Cocoa also activates our process. Restoring
+        # an output after a screen grab must leave keyboard input with the game.
+        if native is not None:
+            native.orderFrontRegardless()
+    elif raise_window:
+        widget.raise_()
+    if activate:
+        widget.activateWindow()
+
+
 def _prepare_game_ocr_variants(qimage):
     """Prepare one low-latency, game-font-friendly OCR image."""
     from PIL import Image, ImageEnhance, ImageOps, ImageStat
@@ -786,9 +805,7 @@ class GameRegionSelector(QtWidgets.QWidget):
         self.start_button.clicked.connect(self._start_selected_regions)
         self._update_selection_controls()
 
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        _show_dynamic_window(self, activate=True)
 
     def _layout_controls(self):
         if not hasattr(self, 'start_button'):
@@ -1235,8 +1252,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self.card.hide()
         self._source_frame = QtGui.QImage()
         self._update_capture_shape()
-        self.show()
-        self.raise_()
+        _show_dynamic_window(self)
         self._capture_excluded = _exclude_from_windows_capture(self)
         logging.getLogger('clickntranslate.game').info(
             'Region session started; window=%s, region=%s, OCR=%s, translator=%s',
@@ -1939,7 +1955,7 @@ class GameSessionControls(QtWidgets.QFrame):
         set_surface_region(self, rounded_region(self.rect(), 9), windows=platform_support.IS_WINDOWS)
         available = overlay._screen.availableGeometry()
         self.move(available.center().x() - self.width() // 2, available.top() + 12)
-        self.show()
+        _show_dynamic_window(self, raise_window=False)
         self._capture_excluded = _exclude_from_windows_capture(self)
 
     def paintEvent(self, event):
@@ -2054,8 +2070,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self.translation_ready.connect(self._apply_translation)
 
         self._update_capture_shape()
-        self.show()
-        self.raise_()
+        _show_dynamic_window(self)
         self._capture_excluded = _exclude_from_windows_capture(self)
         self.controls = GameSessionControls(self)
         self._settle_timer = QtCore.QTimer(self)

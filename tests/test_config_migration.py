@@ -199,7 +199,8 @@ def test_revision_four_receives_defaults_for_every_visible_action():
     assert migrated["toggle_window_hotkey"] == main.DEFAULT_TOGGLE_WINDOW_HOTKEY
 
 
-def test_window_toggle_preserves_tray_or_taskbar_destination():
+def test_window_toggle_preserves_tray_or_taskbar_destination(monkeypatch):
+    monkeypatch.setattr(main.platform_support, "IS_MAC", False)
     tray_window = SimpleNamespace(
         isVisible=lambda: True,
         windowState=lambda: main.Qt.WindowNoState,

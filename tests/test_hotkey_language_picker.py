@@ -1,17 +1,26 @@
 """Language choices in the shortcut editor should reflect the effective engine inventory."""
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtTest import QTest
 
 import main
+import ocr
+from engine_center import OCR_LANGUAGE_ACTION, text as engine_text
+from settings_window import OcrLanguageManagerDialog
 from test_desktop_ux import app, window
 from ui_scaling import widget_global_rect
+
+
+save_config_to_disk = main.DarkThemeApp.save_config
 
 
 @pytest.mark.parametrize('pairs', [set(), {('en', 'fr')}])
 def test_open_and_mode_change_query_the_language_inventory_once(window, app, monkeypatch, pairs):
     window.config['hotkey_language_editor_mode'] = 'ocr'
+    window.config['ocr_engine'] = 'Tesseract'
     available = mock.Mock(return_value=pairs)
     monkeypatch.setattr(window, '_available_hotkey_translation_pairs', available)
     window.save_config.reset_mock()
@@ -25,7 +34,8 @@ def test_open_and_mode_change_query_the_language_inventory_once(window, app, mon
         assert available.call_args_list == [mock.call('game')]
         window.save_config.assert_called_once()
         assert window.hotkey_mode_combo.currentData() == 'game'
-        assert dialog.source_combo.isEnabled() == bool(pairs)
+        assert dialog.source_combo.isEnabled()  # An empty source selector opens the package center.
+        assert dialog.target_combo.isEnabled() == bool(pairs)
     finally:
         dialog.close()
 
@@ -143,3 +153,210 @@ def test_dense_desktop_fits_the_dialog_with_wrapped_instructions(window, app, mo
         assert text.height() <= body.contentsRect().height()
     finally:
         dialog.close()
+
+
+@pytest.fixture
+def japanese_windows_ocr(window, monkeypatch):
+    recognizers = [SimpleNamespace(language_tag='ja-JP')]
+    api = SimpleNamespace(OcrEngine=SimpleNamespace(available_recognizer_languages=recognizers))
+    monkeypatch.setattr(ocr, 'winrt_ocr', api, raising=False)
+    monkeypatch.setattr(ocr, '_WINRT_AVAILABLE', True)
+    monkeypatch.setattr(ocr, 'usable_ocr_engine', lambda value: value)
+    monkeypatch.setattr('ocr_readiness.selected', lambda *_args, **_kwargs: None)
+    window.config.update(ocr_engine='Windows', translator_engine='google', hotkey_language_editor_mode='ocr',
+                         ocr_translate_source_language='ja', ocr_translate_target_language='en',
+                         game_translate_source_language='ja', game_translate_target_language='en')
+    window._refresh_hotkey_language_controls()
+    return recognizers
+
+
+@pytest.mark.parametrize(('entry', 'locale'), [('home', 'en'), ('editor', 'de'), ('dynamic', 'ar')])
+def test_missing_windows_language_opens_active_engine_and_returns_updated_choices(
+        window, app, monkeypatch, tmp_path, japanese_windows_ocr, entry, locale):
+    if not main.platform_support.supports_windows_ocr():
+        pytest.skip('Native Windows engine manager')
+    monkeypatch.setattr(OcrLanguageManagerDialog, '_start_runtime_probe', lambda *_args: None)
+    monkeypatch.setattr(OcrLanguageManagerDialog, '_start_argos_catalog_refresh', lambda *_args: None)
+    window.set_interface_language(locale)
+    if entry != 'home' and window.current_theme == 'Светлая':
+        window.toggle_theme()
+    if entry == 'dynamic':
+        window.set_ui_scale_percent(160)
+    if entry == 'home':
+        source = window.hotkey_source_combo
+    elif entry == 'dynamic':
+        window.show_settings()
+        settings = window.settings_window
+        settings._set_settings_page(main.PAGE_DYNAMIC)
+        settings._verify_game_language_controls()
+        source = settings.game_source_combo
+    else:
+        window.show_hotkey_language_dialog(mode='ocr')
+        source = window._hotkey_language_dialog.source_combo
+    app.processEvents()
+    assert [source.itemData(i) for i in range(source.count())] == ['ja']
+    assert 'Windows' in source.accessibleDescription()
+    source.showPopup()
+    app.processEvents()
+    popup = source.view().window()
+    manage = popup.findChild(QtWidgets.QPushButton, 'addOcrLanguages')
+    assert manage.isVisible() and manage.text() == engine_text(locale, 'add_ocr_languages')
+    rect = QtCore.QRect(manage.mapTo(popup, QtCore.QPoint()), manage.size())
+    assert popup.rect().contains(rect)
+    assert manage.fontMetrics().horizontalAdvance(manage.text()) + 12 <= manage.width()
+    assert popup.grab().save(str(tmp_path / f'{entry}-{locale}-ocr-source.png'))
+    if entry == 'editor':
+        QTest.keyClick(source.view(), QtCore.Qt.Key_Tab)
+        assert manage.hasFocus()
+        QTest.keyClick(manage, QtCore.Qt.Key_Return)
+    else:
+        QTest.mouseClick(manage, QtCore.Qt.LeftButton)
+    app.processEvents()
+    settings = window.settings_window
+    center = settings._language_manager_dialog
+    try:
+        assert center.isVisible() and center.tabs.currentWidget() == center.ocr_section_page
+        assert center.ocr_tabs.currentWidget() == center.windows_table.parentWidget()
+        assert window.config['ocr_translate_source_language'] == window.config['game_translate_source_language'] == 'ja'
+        # The package worker calls this refresh after WinRT confirms registration.
+        japanese_windows_ocr.append(SimpleNamespace(language_tag='en-GB'))
+        settings._refresh_ready_engine_choices()
+    finally:
+        center.close()
+    window.raise_()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window, 3000)
+    if entry == 'dynamic':
+        settings._set_settings_page(main.PAGE_DYNAMIC)
+        QTest.qWait(120)
+        settings._verify_game_language_controls()
+        source = settings.game_source_combo
+        target = settings.game_target_combo
+        key = 'game_translate_source_language'
+    else:
+        window.show_main_screen()
+        QTest.qWait(50)
+        if entry == 'editor':
+            window.show_hotkey_language_dialog(mode='ocr')
+            source = window._hotkey_language_dialog.source_combo
+            target = window._hotkey_language_dialog.target_combo
+        else:
+            source, target = window.hotkey_source_combo, window.hotkey_target_combo
+        key = 'ocr_translate_source_language'
+    assert [source.itemData(i) for i in range(source.count())] == ['en', 'ja']
+    source.showPopup()
+    row = source.model().index(source.findData('en'), source.modelColumn())
+    source.view().scrollTo(row)
+    QTest.qWait(app.doubleClickInterval() + 50)
+    assert source.view().window().isVisible()
+    assert source.view().viewport().rect().contains(source.view().visualRect(row).center())
+    assert source.view().window().grab().save(str(tmp_path / f'{entry}-{locale}-after-install.png'))
+    view = source.view()
+    point = view.visualRect(row).center()
+    move = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(point),
+                             QtCore.QPointF(view.viewport().mapToGlobal(point)), QtCore.Qt.NoButton,
+                             QtCore.Qt.NoButton, QtCore.Qt.NoModifier)
+    QtWidgets.QApplication.sendEvent(view.viewport(), move)
+    QTest.mouseClick(view.viewport(), QtCore.Qt.LeftButton, pos=point)
+    app.processEvents()
+    assert source.currentData() == window.config[key] == 'en'
+    assert target.currentData() == 'ja'
+    if entry == 'editor':
+        window._hotkey_language_dialog.close()
+
+
+def test_hotkey_pairs_survive_restart_and_text_modes_ignore_japanese_ocr_inventory(
+        window, app, monkeypatch, tmp_path, japanese_windows_ocr):
+    monkeypatch.setattr(window, 'save_config', save_config_to_disk.__get__(window))
+    window.config.update(ocr_translate_source_language='fr', ocr_translate_target_language='de',
+                         selection_translate_source_language='ru', selection_translate_target_language='ja',
+                         replace_selection_source_language='de', replace_selection_target_language='it')
+    window._refresh_hotkey_language_controls()
+    assert (window.hotkey_source_combo.currentData(), window.hotkey_target_combo.currentData()) == ('ja', 'de')
+    assert window.config['ocr_translate_source_language'] == 'fr'
+    for mode in ('ocr', 'fullscreen', 'game'):
+        assert {source for source, _ in window._available_hotkey_translation_pairs(mode)} == {'ja'}
+    for mode in ('selection', 'replace'):
+        assert ('en', 'ja') in window._available_hotkey_translation_pairs(mode)
+    window.hotkey_mode_combo.setCurrentIndex(window.hotkey_mode_combo.findData('selection'))
+    window.hotkey_source_combo.setCurrentIndex(window.hotkey_source_combo.findData('en'))
+    assert window._selected_text_translation_pair() == ('en', 'ja')
+    window.set_interface_language('fr')
+    restarted = main.DarkThemeApp(background_services=False)
+    try:
+        assert restarted.current_interface_language == 'fr'
+        assert restarted._selected_text_translation_pair() == ('en', 'ja')
+        assert restarted._replace_selected_text_translation_pair() == ('de', 'it')
+        assert restarted.hotkey_target_combo.currentData() == 'ja'
+        assert ocr._configured_ocr_translate_pair(restarted.config) == ('fr', 'de')
+        # Send a captured selection through the real request path without issuing
+        # keystrokes, touching a clipboard or contacting the external provider.
+        completed = mock.Mock()
+        harness = SimpleNamespace(config=restarted.config, current_interface_language='fr',
+                                  _selected_text_translation_pair=restarted._selected_text_translation_pair,
+                                  _show_status_signal=mock.Mock(), _hide_status_signal=mock.Mock(),
+                                  _show_selection_signal=completed)
+        with (mock.patch.object(main.threading, 'Thread', lambda *, target, **_: SimpleNamespace(start=target)),
+              mock.patch.object(main, 'save_translation_history'),
+              mock.patch.object(main.translater, 'translate_text', return_value='おはよう') as translate):
+            main.DarkThemeApp._launch_translate_selection(harness, preloaded_text='Good morning')
+        assert translate.call_args.args[:3] == ('Good morning', 'en', 'ja')
+        assert completed.emit.call_args.args[-2:] == ('en', 'ja')
+    finally:
+        restarted.force_quit = True
+        restarted.close()
+        restarted.deleteLater()
+
+
+def test_text_and_fixed_model_sources_do_not_keep_an_ocr_install_action(window, app, japanese_windows_ocr):
+    source = window.hotkey_source_combo
+    source.showPopup()
+    app.processEvents()
+    manage = source.view().window().findChild(QtWidgets.QPushButton, 'addOcrLanguages')
+    assert manage.isVisible()
+    source.hidePopup()
+    window.hotkey_mode_combo.setCurrentIndex(window.hotkey_mode_combo.findData('selection'))
+    assert 'Windows' not in source.accessibleDescription()
+    assert manage.isHidden()
+    assert source.placeholderText() == ''
+    window.config['ocr_engine'] = 'RapidOCR'
+    with mock.patch.object(ocr, 'installed_ocr_language_codes', return_value=['en', 'zh']):
+        window.hotkey_mode_combo.setCurrentIndex(window.hotkey_mode_combo.findData('ocr'))
+        assert source.findData('ja') == -1
+        assert manage.isHidden()
+        assert 'Windows' not in source.accessibleDescription()
+
+
+def test_source_with_no_packs_opens_installer_without_saving_a_language(window, app, japanese_windows_ocr):
+    japanese_windows_ocr.clear()
+    window._refresh_hotkey_language_controls()
+    source = window.hotkey_source_combo
+    requested = mock.Mock()
+    source.packagesRequested.disconnect()
+    source.packagesRequested.connect(requested)
+    window.save_config.reset_mock()
+    QTest.mouseClick(source, QtCore.Qt.LeftButton)
+    app.processEvents()
+    requested.assert_called_once_with()
+    assert source.currentData() is None
+    window.save_config.assert_not_called()
+
+
+def test_screenshot_shortcuts_match_installed_argos_directions(window, monkeypatch, japanese_windows_ocr):
+    window.config['translator_engine'] = 'argos'
+    monkeypatch.setattr(ocr, '_installed_argos_translation_pairs', lambda: {('ja', 'en'), ('en', 'fr')})
+    for mode in ('ocr', 'fullscreen', 'game'):
+        assert window._available_hotkey_translation_pairs(mode) == {('ja', 'en')}
+
+
+def test_language_action_relabels_an_existing_control_for_every_interface(window, app, japanese_windows_ocr):
+    source = window.hotkey_source_combo
+    source.showPopup()
+    app.processEvents()
+    button = source.view().window().findChild(QtWidgets.QPushButton, 'addOcrLanguages')
+    source.hidePopup()
+    for locale in main.INTERFACE_LANGUAGE_BY_CODE:
+        assert locale in OCR_LANGUAGE_ACTION
+        source.configure_packages('Windows', locale, '')
+        assert button.text() == engine_text(locale, 'add_ocr_languages')
+        assert source.accessibleDescription() == engine_text(locale, 'installed_ocr_languages').format(engine='Windows')

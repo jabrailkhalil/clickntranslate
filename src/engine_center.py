@@ -35,6 +35,9 @@ KEYS = ('title', 'intro', 'check_updates', 'checking', 'current', 'update', 'ins
 
 
 def text(lang, key):
+    if key in ('add_ocr_languages', 'installed_ocr_languages'):
+        labels = OCR_LANGUAGE_ACTION.get(lang, OCR_LANGUAGE_ACTION['en'])
+        return labels[0 if key == 'add_ocr_languages' else 1]
     if key in MAINTENANCE_KEYS:
         return MAINTENANCE.get(lang, MAINTENANCE['en'])[MAINTENANCE_KEYS.index(key)]
     if key == 'no_download':
@@ -44,6 +47,22 @@ def text(lang, key):
     if key == 'check_help':
         return CHECK_HELP.get(lang, CHECK_HELP['en'])
     return TEXT.get(lang, TEXT['en'])[KEYS.index(key)]
+
+
+OCR_LANGUAGE_ACTION = {
+    'en': ('Add OCR languages…', 'This list shows the recognition languages installed for {engine}.'),
+    'ru': ('Добавить языки OCR…', 'В списке показаны языки распознавания, установленные для {engine}.'),
+    'es': ('Añadir idiomas de OCR…', 'La lista muestra los idiomas de reconocimiento instalados para {engine}.'),
+    'de': ('OCR-Sprachen hinzufügen…', 'Die Liste zeigt die für {engine} installierten Erkennungssprachen.'),
+    'fr': ('Ajouter des langues OCR…', 'La liste affiche les langues de reconnaissance installées pour {engine}.'),
+    'zh': ('添加 OCR 语言…', '此列表显示已为 {engine} 安装的识别语言。'),
+    'pt': ('Adicionar idiomas de OCR…', 'A lista mostra os idiomas de reconhecimento instalados para {engine}.'),
+    'it': ('Aggiungi lingue OCR…', 'L’elenco mostra le lingue di riconoscimento installate per {engine}.'),
+    'ar': ('إضافة لغات التعرّف على النص…', 'تعرض القائمة لغات التعرّف على النص المثبّتة للمحرّك {engine}.'),
+    'tr': ('OCR dilleri ekle…', 'Bu listede {engine} için yüklü metin tanıma dilleri gösterilir.'),
+    'hi': ('OCR भाषाएँ जोड़ें…', 'इस सूची में {engine} के लिए इंस्टॉल की गई पाठ पहचान की भाषाएँ दिखाई जाती हैं।'),
+    'id': ('Tambahkan bahasa OCR…', 'Daftar ini menampilkan bahasa pengenalan teks yang terpasang untuk {engine}.'),
+}
 
 
 ACTION_KEYS = ('activate', 'active', 'setup_first', 'ready_help', 'select')

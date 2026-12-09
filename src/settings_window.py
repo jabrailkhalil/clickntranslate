@@ -1049,7 +1049,86 @@ class _ResultModeDelegate(PopupRowDelegate):
         super().paint(painter, option, index)
 
 
-class CompactDynamicLanguageCombo(DropDownCombo):
+class OcrSourceCombo(DropDownCombo):
+    """Keep package management out of the selected language and search results."""
+
+    packagesRequested = QtCore.pyqtSignal()
+    _package_label = ''
+    _package_button = None
+
+    def configure_packages(self, engine, lang, fallback_hint):
+        from engine_center import text
+        from ocr import usable_ocr_engine
+        # These engines support adding individual language packs in the center.
+        engine = usable_ocr_engine(engine) if engine else ''
+        has_packages = engine.lower() in {'windows', 'tesseract', 'easyocr'}
+        self._package_label = text(lang, 'add_ocr_languages') if has_packages else ''
+        if self._package_button is not None:
+            self._package_button.setText(self._package_label)
+            self._package_button.setVisible(has_packages)
+        if has_packages:
+            self.setEnabled(True)
+        self.setPlaceholderText(self._package_label)
+        hint = text(lang, 'installed_ocr_languages').format(engine=engine) if has_packages else fallback_hint
+        self.setToolTip(tooltip_text(hint))
+        self.setAccessibleDescription(hint)
+
+    def _open_packages(self):
+        self.hidePopup()
+        self.packagesRequested.emit()
+
+    def showPopup(self):
+        if self._package_label and (self.count() == 0 or self.count() == 1 and self.itemData(0) is None):
+            self.packagesRequested.emit()
+            return
+        super().showPopup()
+
+    def eventFilter(self, watched, event):
+        button = self._package_button
+        if button is not None and self._package_label and self._popup_filter_installed and event.type() == QtCore.QEvent.KeyPress:
+            if watched in (self.view(), getattr(self, '_language_search', None)) and event.key() == Qt.Key_Tab:
+                button.setFocus(Qt.TabFocusReason)
+                return True
+            if watched is button:
+                if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+                    self._open_packages()
+                    return True
+                if event.key() in (Qt.Key_Backtab, Qt.Key_Up):
+                    self.view().setFocus(Qt.BacktabFocusReason)
+                    return True
+        return super().eventFilter(watched, event)
+
+    def _prepare_popup(self):
+        popup = super()._prepare_popup()
+        if self._package_label:
+            if self._package_button is None:
+                button = QPushButton(popup)
+                button.setObjectName('addOcrLanguages')
+                button.setFocusPolicy(Qt.StrongFocus)
+                button.clicked.connect(self._open_packages)
+                popup.layout().addWidget(button)
+                self._package_button = button
+            from combo_popup import popup_font, popup_scale
+            button = self._package_button
+            button.setText(self._package_label)
+            font = popup_font(self)
+            font_px = font.pixelSize() if font.pixelSize() > 0 else QtGui.QFontInfo(font).pixelSize()
+            button.setFont(font)
+            scale = popup_scale(self)
+            colors = self.popup_colors()
+            set_widget_stylesheet(button, f'''
+                QPushButton {{ color: {colors['accent']}; background: {colors['surface']};
+                    border: 0; border-top: 1px solid {colors['border']}; border-radius: 0; padding: 0 6px;
+                    font-size: {font_px}px; font-weight: normal; }}
+                QPushButton:hover, QPushButton:focus {{ background: {colors['hover']}; }}
+            ''')
+            button.ensurePolished()
+            button.setFixedHeight(max(round(30 * scale), button.fontMetrics().height() + round(8 * scale)))
+            button.show()
+        return popup
+
+
+class CompactDynamicLanguageCombo(OcrSourceCombo):
     """Flag and code in the field; full localized names in the shared popup."""
 
     def initStyleOption(self, option):
@@ -1059,7 +1138,7 @@ class CompactDynamicLanguageCombo(DropDownCombo):
             option.currentText = language_short_label(self.currentData())
             option.direction = Qt.LeftToRight
         else:
-            option.currentText = '—'  # The localized unavailability reason remains in the tooltip.
+            option.currentText = self._package_label or '—'
 
     def elided_value_tooltip(self):
         hint = self.toolTip()
@@ -11049,6 +11128,8 @@ class SettingsWindow(QWidget):
         if source_combo is None or target_combo is None:
             return
         selected_target = target_combo.currentData()
+        if source_combo.currentData() == selected_target:
+            selected_target = target_combo.property('previousSource')
         self._populate_game_targets(selected_target)
         self._save_game_language_pair()
 
@@ -11059,6 +11140,7 @@ class SettingsWindow(QWidget):
             return
         source = source_combo.currentData()
         source = str(source) if source else None
+        target_combo.setProperty('previousSource', source)
         preferred = str(
             selected_target
             or self.parent.config.get("game_translate_target_language")
@@ -11159,7 +11241,11 @@ class SettingsWindow(QWidget):
             hint = ocr_ui_text(self.parent.current_interface_language, "source_language")
             if source_combo.currentData() is None:
                 hint += "\n" + ocr_ui_text(self.parent.current_interface_language, "install_languages_first")
-            source_combo.setToolTip(tooltip_text(hint))
+            if isinstance(source_combo, OcrSourceCombo):
+                source_combo.configure_packages(config.get('ocr_engine', platform_support.default_ocr_engine()),
+                                                self.parent.current_interface_language, hint)
+            else:
+                source_combo.setToolTip(tooltip_text(hint))
         finally:
             source_combo.blockSignals(False)
         self._populate_game_targets(
@@ -11452,6 +11538,7 @@ class SettingsWindow(QWidget):
                     ('hotkeys', getattr(self.parent, 'restart_all_hotkey_listeners', None)),
                     ('application theme', self.parent.apply_theme),
                     ('selection', getattr(self.parent, '_sync_selection_quick_translate', None)),
+                    ('radial menu', getattr(self.parent, '_sync_radial_menu', None)),
                     ('interface language', self.parent.refresh_interface_language_ui),
                     ('settings controls', self.init_ui),
                     ('settings theme', self.apply_theme),
@@ -11668,6 +11755,11 @@ class SettingsWindow(QWidget):
             for combo in (self.ocr_engine_combo, self.translator_combo):
                 combo.setPlaceholderText(center_text(lang, 'select'))
                 combo.setToolTip(tooltip_text(center_text(lang, 'ready_help')))
+        self._game_language_controls_verified = False
+        self._verify_game_language_controls()
+        refresh_hotkeys = getattr(self.parent, '_refresh_hotkey_language_controls', None)
+        if callable(refresh_hotkeys):
+            refresh_hotkeys()
 
     def init_ui(self):
         if self._update_in_progress and getattr(self, 'settings_pages', None) is not None:
@@ -12402,6 +12494,7 @@ class SettingsWindow(QWidget):
         language_row.setContentsMargins(0, 0, 0, 0)
         language_row.setSpacing(6)
         self.game_source_combo = CompactDynamicLanguageCombo(self.settings_game_page)
+        self.game_source_combo.packagesRequested.connect(self.show_ocr_packages)
         self.game_target_combo = CompactDynamicLanguageCombo(self.settings_game_page)
         for combo in (self.game_source_combo, self.game_target_combo):
             # A click can beat the deferred installed-language probe. Finish
@@ -13048,6 +13141,13 @@ class SettingsWindow(QWidget):
         self.show_ocr_language_manager()
         dialog = self._language_manager_dialog
         dialog.tabs.setCurrentWidget(dialog.ocr_section_page)
+        from ocr import usable_ocr_engine
+        engine = usable_ocr_engine(self.parent.config.get('ocr_engine')).lower()
+        for index in range(dialog.ocr_tabs.count()):
+            table = dialog.ocr_tabs.widget(index).findChild(PackageTable)
+            if table is not None and table._package_engine == engine:
+                dialog.ocr_tabs.setCurrentIndex(index)
+                break
 
     def show_ocr_language_manager(self, engine=None, source='', target=''):
         # Completion is an unread badge until the user follows it. Opening the
@@ -13432,7 +13532,9 @@ class SettingsWindow(QWidget):
 
         remove_label = QLabel(self._hotkey_edit_hint())
         remove_label.setObjectName("secondaryHint")
-        remove_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        remove_label.setAlignment(Qt.AlignLeading | Qt.AlignVCenter)
+        remove_label.setWordWrap(True)
+        remove_label.setMinimumWidth(0)
         self.hotkey_hint_label = remove_label
 
         back_button = QPushButton(settings_text(lang, "back"))
@@ -13443,6 +13545,11 @@ class SettingsWindow(QWidget):
         footer = QHBoxLayout()
         footer.setContentsMargins(2, 0, 2, 0)
         footer.addWidget(remove_label, 1)
+        from radial_text import radial_text
+        self.radial_settings_button = QPushButton(radial_text(lang, 'title'))
+        self._configure_secondary_button(self.radial_settings_button, 'secondaryBackButton')
+        self.radial_settings_button.clicked.connect(self._show_radial_options)
+        footer.addWidget(self.radial_settings_button)
         from selection_options import TEXT as SELECTION_TEXT
         self.selection_mode_button = QPushButton(SELECTION_TEXT.get(lang, SELECTION_TEXT['en'])[4])
         self._configure_secondary_button(self.selection_mode_button, 'secondaryBackButton')
@@ -13455,6 +13562,14 @@ class SettingsWindow(QWidget):
         install_accent_controls(self, dark=self.parent.current_theme != "Светлая")
         if hasattr(self.parent, "_complete_guide_step"):
             self.parent._complete_guide_step("hotkeys")
+
+    def _show_radial_options(self):
+        from radial_settings import RadialSettingsDialog
+        dialog = RadialSettingsDialog(self.parent)
+        try:
+            dialog.exec_()
+        finally:
+            dialog.deleteLater()
 
     def _show_selection_mode_options(self):
         self.parent.show_hotkey_language_dialog(anchor=self.selection_mode_button, mode='selection')
@@ -18396,6 +18511,9 @@ finally {
         sync_selection = getattr(self.parent, "_sync_selection_quick_translate", None)
         if callable(sync_selection):
             sync_selection()
+        sync_radial = getattr(self.parent, "_sync_radial_menu", None)
+        if callable(sync_radial):
+            sync_radial()
 
         # Перестроить интерфейс под новую тему и сброшенные настройки до показа диалогов
         self.init_ui()

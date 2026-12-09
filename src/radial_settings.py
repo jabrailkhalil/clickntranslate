@@ -1,0 +1,141 @@
+"""Preferences for the desktop action wheel."""
+from PyQt5 import QtWidgets
+from PyQt5.QtCore import Qt
+
+from assistant_text import assistant_action_text
+from button_styles import button_palette, button_qss
+from dialog_text import dialog_action_text
+from numeric_stepper import NumericStepper
+from radial_menu import available_actions, preferences
+from radial_text import radial_text
+from rounded_windows import clip_rounded_window
+from styled_dialogs import CenteredFramelessDialog, install_accent_controls, tooltip_text
+
+
+class RadialSettingsDialog(CenteredFramelessDialog):
+    def __init__(self, owner):
+        super().__init__(owner, drag_height=38)
+        self.owner = owner
+        self.controller = owner._ensure_radial_menu()
+        self.language = owner.current_interface_language
+        dark = owner.current_theme != 'Светлая'
+        colors = button_palette(dark)
+        actions, seconds = preferences(owner.config)
+        self.setWindowTitle(radial_text(self.language, 'title'))
+        self.setWindowFlag(Qt.BypassGraphicsProxyWidget, True)
+        self.setLayoutDirection(Qt.RightToLeft if self.language == 'ar' else Qt.LeftToRight)
+        shell = QtWidgets.QVBoxLayout(self)
+        shell.setContentsMargins(0, 0, 0, 0)
+        card = QtWidgets.QFrame()
+        card.setObjectName('radialSettingsCard')
+        shell.addWidget(card)
+        clip_rounded_window(self, card, 8)
+        box = QtWidgets.QVBoxLayout(card)
+        box.setContentsMargins(16, 12, 16, 14)
+        box.setSpacing(8)
+        title = QtWidgets.QLabel(self.windowTitle())
+        title_font = title.font()
+        title_font.setBold(True)
+        title.setFont(title_font)
+        box.addWidget(title)
+        self.enabled = QtWidgets.QCheckBox(radial_text(self.language, 'enabled'))
+        self.enabled.setChecked(owner.config.get('radial_menu_enabled') is True)
+        box.addWidget(self.enabled)
+        help_label = QtWidgets.QLabel(radial_text(self.language, 'help'))
+        help_label.setWordWrap(True)
+        box.addWidget(help_label)
+        self.status = QtWidgets.QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.addWidget(self.status)
+        self.enabled.toggled.connect(self._availability)
+        self.controller.availability_changed.connect(self._availability)
+        self._availability()
+
+        row = QtWidgets.QHBoxLayout()
+        duration = QtWidgets.QLabel(radial_text(self.language, 'time'))
+        self.time = NumericStepper(dark=dark)
+        self.time.setRange(1, 30)
+        self.time.setValue(seconds)
+        self.time.setFixedWidth(105)
+        self.time.setAccessibleName(duration.text())
+        row.addWidget(duration)
+        row.addStretch()
+        row.addWidget(self.time)
+        box.addLayout(row)
+        box.addWidget(QtWidgets.QLabel(radial_text(self.language, 'actions')))
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(14)
+        self.checks = {}
+        for index, action in enumerate(available_actions()):
+            label, hint = assistant_action_text(self.language, action)
+            option = QtWidgets.QCheckBox(label)
+            option.setToolTip(tooltip_text(hint))
+            option.setChecked(action in actions)
+            option.toggled.connect(self._selection_changed)
+            grid.addWidget(option, index // 2, index % 2)
+            self.checks[action] = option
+        box.addLayout(grid)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addStretch()
+        cancel = QtWidgets.QPushButton(dialog_action_text(owner, 'Cancel'))
+        cancel.setStyleSheet(button_qss(dark))
+        cancel.clicked.connect(self.reject)
+        self.save = QtWidgets.QPushButton(dialog_action_text(owner, 'Save'))
+        self.save.setStyleSheet(button_qss(dark, 'primary'))
+        self.save.setDefault(True)
+        self.save.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self.save)
+        box.addLayout(buttons)
+        background = '#17171b' if dark else '#f7f4f9'
+        card.setStyleSheet(f"QFrame#radialSettingsCard {{ background:{background}; "
+                           f"border:1px solid {colors['border']}; border-radius:8px; }}"
+                           f"QLabel, QCheckBox {{ color:{colors['text']}; background:transparent; }}")
+        install_accent_controls(card, dark=dark)
+        self.resize(max(440, grid.minimumSize().width() + 40), self.sizeHint().height())
+
+    def _selection_changed(self):
+        self.save.setEnabled(any(box.isChecked() for box in self.checks.values()))
+
+    def _availability(self, *_):
+        reason = self.controller.reason
+        # Explain Linux and macOS requirements before enabling the gesture.
+        import sys
+        if not reason and sys.platform.startswith('linux'):
+            reason = 'app-only'
+        if not reason and sys.platform == 'darwin' and self.controller.monitor is None:
+            from macos_desktop import permission_granted
+            if not permission_granted('accessibility'):
+                reason = 'mac-accessibility'
+        if reason not in ('app-only', 'mac-accessibility', 'unavailable'):
+            reason = ''
+        message = radial_text(self.language, reason) if reason else ''
+        if reason == 'app-only':
+            from platform_support import shortcut_command
+            message = message.replace('--radial-menu', shortcut_command('radial-menu'))
+        self.status.setText(message)
+        self.status.setVisible(self.enabled.isChecked() and bool(reason))
+
+    def accept(self):
+        chosen = [key for key, check in self.checks.items() if check.isChecked()]
+        if not chosen:
+            return
+        changes = dict(radial_menu_enabled=self.enabled.isChecked(),
+                       radial_menu_seconds=int(self.time.value()), radial_menu_actions=chosen)
+        old = {key: self.owner.config[key] for key in changes if key in self.owner.config}
+        self.owner.config.update(changes)
+        try:
+            self.owner.save_config(capture_languages=False)
+        except OSError as error:
+            for key in changes:
+                self.owner.config.pop(key, None)
+            self.owner.config.update(old)
+            from settings_window import settings_text
+            from styled_dialogs import StyledMessageBox
+            StyledMessageBox.warning(self, self.windowTitle(),
+                                     settings_text(self.language, 'settings_transfer_failed').format(error=error))
+            return
+        self.owner._sync_radial_menu()
+        super().accept()

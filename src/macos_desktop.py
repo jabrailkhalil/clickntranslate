@@ -383,13 +383,74 @@ def set_dock_visible(visible):
         raise RuntimeError("macOS could not change the application's Dock visibility.")
 
 
-def restore_minimized_window(window):
-    """Let AppKit restore its frame without Qt forcing a subsequent zoom."""
+def _native_window(widget):
     import ctypes
     import objc
+    view = objc.objc_object(c_void_p=ctypes.c_void_p(int(widget.winId())))
+    return view.window()
+
+
+def _place_in_space(window, *, all_spaces, floating):
+    import AppKit
+    previous = int(window.collectionBehavior())
+    conflicting = (AppKit.NSWindowCollectionBehaviorMoveToActiveSpace |
+                   AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces |
+                   AppKit.NSWindowCollectionBehaviorFullScreenPrimary |
+                   AppKit.NSWindowCollectionBehaviorFullScreenNone)
+    desired = (AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces if all_spaces
+               else AppKit.NSWindowCollectionBehaviorMoveToActiveSpace)
+    # Stage Manager has a separate, mutually exclusive set of collection flags.
+    join_apps = getattr(AppKit, 'NSWindowCollectionBehaviorCanJoinAllApplications', 0)
+    if join_apps:
+        conflicting |= (AppKit.NSWindowCollectionBehaviorPrimary |
+                        AppKit.NSWindowCollectionBehaviorAuxiliary)
+        desired |= join_apps
+    behavior = (previous & ~conflicting) | desired | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
+    if behavior != previous:
+        window.setCollectionBehavior_(behavior)
+    # Qt 5's Cocoa activation handler resets normal/floating levels when the
+    # front app changes. Match the panel level it uses for WindowStaysOnTopHint.
+    if floating and window.level() < AppKit.NSModalPanelWindowLevel:
+        window.setLevel_(AppKit.NSModalPanelWindowLevel)
+
+
+def prepare_dynamic_window(widget):
+    """Configure Qt's real NSWindow before Cocoa first orders it on screen."""
+    window = _native_window(widget)
+    if window is not None:
+        _place_in_space(window, all_spaces=True, floating=True)
+    return window
+
+
+def _other_application_is_fullscreen():
+    import AppKit
+    application = AppKit.NSApplication.sharedApplication()
+    return not application.isActive() and bool(application.currentSystemPresentationOptions()
+                                              & AppKit.NSApplicationPresentationFullScreen)
+
+
+def main_window_needs_summon(widget):
+    """A window in another Space is still visible according to QWidget."""
+    window = _native_window(widget)
+    return window is not None and (not window.isOnActiveSpace() or _other_application_is_fullscreen())
+
+
+def prepare_summoned_window(widget):
+    window = _native_window(widget)
+    if window is None:
+        return None
+    fullscreen = _other_application_is_fullscreen()
+    if not fullscreen and (not window.isVisible() or window.isOnActiveSpace()):
+        return None
+    original = (window, window.collectionBehavior(), window.level())
+    _place_in_space(window, all_spaces=False, floating=fullscreen)
+    return original
+
+
+def restore_minimized_window(window):
+    """Let AppKit restore its frame without Qt forcing a subsequent zoom."""
     if window.isMinimized():
-        view = objc.objc_object(c_void_p=ctypes.c_void_p(int(window.winId())))
-        view.window().deminiaturize_(None)
+        _native_window(window).deminiaturize_(None)
 
 
 def install_status_item_click_handler(tray_icon):

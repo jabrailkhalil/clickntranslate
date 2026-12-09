@@ -120,9 +120,15 @@ class HotkeyRegistry:
         return 0
 
     def register(self, text, callback):
+        return self._register(text, *parse_hotkey(text), callback)
+
+    def register_menu_escape(self, callback):
+        """A transient Escape shortcut while a non-activating menu is visible."""
+        return self._register("Escape", 0, KEY_CODES["escape"], callback)
+
+    def _register(self, text, modifiers, key, callback):
         if threading.current_thread() is not threading.main_thread():
             raise RuntimeError("macOS hotkeys must be registered on the GUI thread.")
-        modifiers, key = parse_hotkey(text)
         self._next_id += 1
         identifier = self._next_id
         reference = C.c_void_p()
