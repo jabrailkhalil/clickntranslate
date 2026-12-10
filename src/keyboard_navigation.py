@@ -377,9 +377,7 @@ class KeyboardNavigation(QtCore.QObject):
         from settings_sections import VISUAL_PAGE_ORDER
         order = VISUAL_PAGE_ORDER
         current = getattr(settings, '_settings_page_index', 0)
-        # The inline updater adds a status page outside the settings tabs.
-        # Its progress/result must not be interpreted as an index in this order.
-        if current not in order or getattr(settings, '_update_in_progress', False):
+        if current not in order:
             return False
         index = order[(order.index(current)+direction) % len(order)]
         settings._set_settings_page(index)
