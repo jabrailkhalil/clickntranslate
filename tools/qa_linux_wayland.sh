@@ -71,4 +71,5 @@ pids+=("$!")
 python "$ROOT/tools/qa_linux_wayland.py" --output "$OUTPUT" --check-markers
 if [[ "$SCALE" == 1 ]]; then
     python "$ROOT/tools/qa_linux_portal_denial.py" --output "$OUTPUT/denial"
+    python "$ROOT/tools/qa_linux_radial_input.py" "$OUTPUT/radial"
 fi

@@ -219,7 +219,7 @@ jobs:
       - name: Install the system Qt Wayland plugin and screenshot portal
         run: |
           sudo apt-get update
-          sudo apt-get install -y sway swaybg grim wl-clipboard pipewire dbus-x11 xvfb xauth \
+          sudo apt-get install -y sway swaybg grim wl-clipboard wtype pipewire dbus-x11 xvfb xauth xdotool \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
             qtwayland5 python3-pyqt5 python3-venv python3-requests python3-pil
           sudo apt-get install -y --no-install-recommends xdg-desktop-portal-gnome
@@ -228,6 +228,8 @@ jobs:
         run: |
           export PATH="$RUNNER_TEMP/wayland-python/bin:$PATH"
           result=0
+          CNT_QA_PRIVATE_X11=1 QT_QPA_PLATFORM=xcb xvfb-run -a \
+            python tools/qa_linux_radial_input.py build/ui-wayland/x11-radial || result=1
           for scale in 1 1.5 2; do
             CNT_QA_WAYLAND_SCALE="$scale" dbus-run-session -- \
               bash tools/qa_linux_wayland.sh "build/ui-wayland/scale-$scale" || result=1
