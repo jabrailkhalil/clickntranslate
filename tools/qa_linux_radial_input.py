@@ -4,8 +4,10 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from PyQt5 import QtGui, QtTest, QtWidgets
@@ -105,8 +107,8 @@ def exercise(folder):
     controller = RadialMenuController(owner)
     report = {'backend': backend, 'steps': [], 'passed': False}
 
-    def expect(name, condition):
-        until = time.monotonic() + 4
+    def expect(name, condition, timeout=4):
+        until = time.monotonic() + timeout
         while time.monotonic() < until:
             QtTest.QTest.qWait(20)
             if condition():
@@ -171,6 +173,11 @@ def exercise(folder):
         button(3, False)
         expect('drag_release_dispatches_once', lambda: owner.actions == 1 and not opened())
         assert owner.contexts == 1
+        if pointer is not None:
+            controller.configure(False)
+            owner.showNormal()  # This process is the other application's ordinary window.
+            QtTest.QTest.qWait(120)
+            wayland_shortcut(folder, runtime, socket, pointer, expect, report)
         report['passed'] = True
     except Exception as exc:
         report['error'] = str(exc)
@@ -194,6 +201,81 @@ def exercise(folder):
             api.shutdown()
         controller.dispose()
         owner.close()
+
+
+def wayland_shortcut(folder, runtime, socket, pointer, expect, report):
+    from PIL import Image
+    from qa_linux_shadow_launch import socket_owner, stop_helper
+    import single_instance
+
+    def sway(*command):
+        result = subprocess.run(['swaymsg', '-s', str(socket), '-r', *command], capture_output=True,
+                                text=True, check=True, timeout=5)
+        return json.loads(result.stdout)
+
+    def windows():
+        remaining = [sway('-t', 'get_tree')]
+        result = []
+        while remaining:
+            node = remaining.pop()
+            if node.get('pid'):
+                result.append({k: node.get(k) for k in ('pid', 'name', 'focused', 'rect')})
+            remaining.extend(node.get('nodes', []) + node.get('floating_nodes', []))
+        return result
+
+    def wheel_frame():
+        for output in ('HEADLESS-1', 'HEADLESS-2'):
+            path = folder / f'shortcut-{output}.png'
+            subprocess.run(['grim', '-o', output, str(path)], check=True, timeout=5)
+            with Image.open(path) as frame:
+                colors = {color: n for n, color in frame.convert('RGB').getcolors(frame.width * frame.height)}
+            # The wheel has both a dark disk and a lighter circular core; the
+            # controlled second application and the two wallpapers have neither.
+            if colors.get((33, 29, 40), 0) > 2500 and colors.get((48, 39, 55), 0) > 900:
+                return path
+        return None
+
+    with tempfile.TemporaryDirectory(prefix='shortcut-', dir=runtime) as temp:
+        installation = Path(temp)
+        shutil.copytree(Path(__file__).resolve().parents[1] / 'src', installation / 'src',
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        data = installation / 'data'
+        data.mkdir()
+        (data / 'config.json').write_text(json.dumps({
+            'interface_language': 'en', 'ui_scale_percent': 100, 'start_minimized': True,
+            'radial_menu_enabled': False, 'radial_menu_seconds': 30, 'radial_menu_actions': ['text'],
+            'show_update_info': False, 'update_check_on_launch': False, 'first_run_guide_completed': True,
+            'first_run_guide_pending': False, 'last_seen_startup_news_id': 'version-1.8.3-engines',
+            'desktop_assistant_enabled': False,
+        }), encoding='utf-8')
+        command = [sys.executable, str(installation / 'src' / 'main.py'), '--radial-menu']
+        sway(f'[pid={os.getpid()}] focus')
+        expect('external_application_focused', lambda: any(w['focused'] and w['pid'] == os.getpid() for w in windows()))
+        assert not wheel_frame()
+        with (folder / 'shortcut-app.log').open('w', encoding='utf-8') as log:
+            app = subprocess.Popen(command, cwd=installation, stdout=log, stderr=log)
+            try:
+                channel = single_instance.socket_path()
+                def listening():
+                    assert app.poll() is None, f'Application exited with {app.returncode}, see shortcut-app.log'
+                    return socket_owner(channel) == app.pid
+                expect('cold_shortcut_started_application', listening, 15)
+                expect('cold_shortcut_visible', wheel_frame, 10)
+                shutil.copyfile(wheel_frame(), folder / 'shortcut-cold.png')
+                pointer.keyPress('esc')
+                expect('cold_shortcut_dismisses', lambda: not wheel_frame())
+                sway(f'[pid={os.getpid()}] focus')
+                expect('other_window_focused_before_reopen', lambda: any(w['focused'] and w['pid'] == os.getpid() for w in windows()))
+                subprocess.run(command, cwd=installation, stdout=log, stderr=log, check=True, timeout=12)
+                assert socket_owner(channel) == app.pid, 'Shortcut replaced the running application'
+                expect('running_shortcut_visible', wheel_frame)
+                pointer.keyPress('right')
+                pointer.keyPress('enter')
+                expect('keyboard_selection_opens_translator', lambda: any(w['pid'] == app.pid and w['focused']
+                       and w['name'] and w['name'] != 'Radial menu' for w in windows()) and not wheel_frame())
+            finally:
+                report['shortcut_windows'] = windows()
+                stop_helper(app)
 
 
 if __name__ == '__main__':
