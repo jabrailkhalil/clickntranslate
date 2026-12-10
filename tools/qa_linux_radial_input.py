@@ -143,7 +143,7 @@ def exercise(folder):
         assert owner.contexts == 1, 'One right click delivered multiple context menus'
 
         chord()
-        assert QtTest.QTest.qWaitForWindowExposed(controller.wheel)
+        assert QtTest.QTest.qWaitForWindowExposed(controller.wheel.window())
         def wheel_painted():
             path = folder / 'gesture.png'
             screenshot(path)
@@ -176,6 +176,7 @@ def exercise(folder):
         report['error'] = str(exc)
         if controller.wheel is not None:
             report['wheel'] = {'visible': opened(), 'geometry': controller.wheel.geometry().getRect()}
+        report['held_buttons'] = sorted(controller.monitor.held) if controller.monitor is not None else []
         screenshot(folder / 'failure.png')
         raise
     finally:

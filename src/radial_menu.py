@@ -95,11 +95,14 @@ class ActionWheel(QtWidgets.QWidget):
     clicked = QtCore.pyqtSignal(QtCore.QPoint)
     dismissed = QtCore.pyqtSignal()
 
-    def __init__(self, *, local_popup=False, owner=None):
-        flags = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
-        flags |= Qt.Popup if local_popup else Qt.Tool | Qt.WindowDoesNotAcceptFocus
-        super().__init__(native_window_parent(owner) if local_popup else None, flags)
+    def __init__(self, *, local_popup=False, on_surface=False, owner=None):
+        flags = Qt.Widget
+        if not on_surface:
+            flags = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
+            flags |= Qt.Popup if local_popup else Qt.Tool | Qt.WindowDoesNotAcceptFocus
+        super().__init__(owner, flags)
         self.local_popup = local_popup
+        self.on_surface = on_surface
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating, not local_popup)
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
@@ -113,6 +116,11 @@ class ActionWheel(QtWidgets.QWidget):
         if screen is None:
             return False
         bounds = screen.availableGeometry()
+        if self.on_surface:
+            parent = self.parentWidget()
+            bounds = bounds.intersected(QtCore.QRect(parent.mapToGlobal(QtCore.QPoint()), parent.size()))
+            if bounds.isEmpty():
+                return False
         # Desktop chrome follows this monitor. Only the user's zoom percentage
         # applies on top; the fixed main canvas has a separate baseline.
         zoom = normalize_ui_scale(config.get('ui_scale_percent', DEFAULT_SCALE)) / 100
@@ -123,7 +131,8 @@ class ActionWheel(QtWidgets.QWidget):
         self.anchor = QtCore.QPoint(anchor)
         left = max(bounds.left(), min(anchor.x() - side // 2, bounds.right() - side + 1))
         top = max(bounds.top(), min(anchor.y() - side // 2, bounds.bottom() - side + 1))
-        self.move(left, top)
+        position = QtCore.QPoint(left, top)
+        self.move(parent.mapFromGlobal(position) if self.on_surface else position)
         self.actions, _ = preferences(config)
         self.language, self.colors, self.hover = language, button_palette(dark), -1
         self.setLayoutDirection(Qt.RightToLeft if language == 'ar' else Qt.LeftToRight)
@@ -135,6 +144,8 @@ class ActionWheel(QtWidgets.QWidget):
             present_dynamic_panel(self)
         else:
             self.show()
+            if self.on_surface:
+                self.raise_()
         self.update()
         return True
 
@@ -364,24 +375,30 @@ class RadialMenuController(QtCore.QObject):
             from selection_platform import foreground_token
             self.target = foreground_token() if source is None else source
         parent = self.owner
+        on_surface = False
         if app.platformName().startswith('wayland'):
-            # Wayland places top-level tools itself. A popup needs the mapped
-            # surface that received the buttons, including in fullscreen.
-            local_popup = True
+            # Wayland owns top-level placement and popup grabs. Keep a held
+            # button gesture on the surface that will receive its releases.
+            on_surface = not local_popup
             active = app.activeWindow()
             if active is not None and active is not self.wheel:
                 parent = active
-        parent = native_window_parent(parent) if local_popup else None
-        if self.wheel is not None and (self.wheel.local_popup != local_popup
-                or (local_popup and self.wheel.parentWidget() is not parent)):
+        parent = native_window_parent(parent) if local_popup or on_surface else None
+        if on_surface and (parent is None or not parent.isVisible()):
+            self.close()
+            return
+        if self.wheel is not None and (self.wheel.local_popup != local_popup or self.wheel.on_surface != on_surface
+                or self.wheel.parentWidget() is not parent):
             self.wheel.dismissed.disconnect(self._dismissed)
+            self.wheel.destroyed.disconnect(self._wheel_destroyed)
             self.wheel.hide()
             self.wheel.deleteLater()
             self.wheel = None
         if self.wheel is None:
-            self.wheel = ActionWheel(local_popup=local_popup, owner=parent)
+            self.wheel = ActionWheel(local_popup=local_popup, on_surface=on_surface, owner=parent)
             self.wheel.clicked.connect(self._choose)
             self.wheel.dismissed.connect(self._dismissed)
+            self.wheel.destroyed.connect(self._wheel_destroyed)
         if not self.wheel.present(point, self.owner.config, self.owner.current_interface_language,
                                   self.owner.current_theme != 'Светлая'):
             self.close()
@@ -393,6 +410,11 @@ class RadialMenuController(QtCore.QObject):
 
     def _dismissed(self):
         if self.gesture.showing:
+            self.close()
+
+    def _wheel_destroyed(self):
+        self.wheel = None
+        if not self._closed:
             self.close()
 
     def eventFilter(self, watched, event):
@@ -410,7 +432,7 @@ class RadialMenuController(QtCore.QObject):
                     self._finish(self.wheel.actions[self.wheel.hover])
                     return True
             elif event.type() == QtCore.QEvent.MouseButtonPress and isinstance(watched, QtWidgets.QWidget):
-                if watched.window() is not self.wheel or not self.wheel.rect().contains(
+                if (watched is not self.wheel and not self.wheel.isAncestorOf(watched)) or not self.wheel.rect().contains(
                         self.wheel.mapFromGlobal(event.globalPos())):
                     self.close()
         return False
