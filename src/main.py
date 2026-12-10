@@ -11103,6 +11103,7 @@ class DarkThemeApp(QMainWindow):
         # use the tray when one is available.
         self._window_hide_destination = "taskbar"
         self._mac_summoned_window = None
+        self._mac_fullscreen_panel = None
         if platform_support.IS_MAC and QApplication.platformName() == 'cocoa':
             QApplication.instance().applicationStateChanged.connect(self._restore_mac_space_if_inactive)
         self._update_flow_active = False
@@ -11551,6 +11552,8 @@ class DarkThemeApp(QMainWindow):
             controller.canvas.hide()
         super().hideEvent(event)
         self._restore_mac_space_if_inactive()
+        if getattr(self, '_mac_fullscreen_panel', None) is not None:
+            QTimer.singleShot(0, self._restore_hidden_mac_panel)
         ocr_module = sys.modules.get("ocr")
         invalidate_ocr = getattr(ocr_module, "invalidate_ocr_config_cache", None)
         if callable(invalidate_ocr):
@@ -12319,6 +12322,8 @@ class DarkThemeApp(QMainWindow):
     def _set_macos_dock_visible(self, visible):
         app = QApplication.instance()
         if platform_support.IS_MAC and app is not None and app.platformName() == "cocoa":
+            if visible and getattr(self, '_mac_fullscreen_panel', None) is not None:
+                return
             try:
                 from macos_desktop import set_dock_visible
                 set_dock_visible(visible)
@@ -12378,6 +12383,16 @@ class DarkThemeApp(QMainWindow):
         if position is None:
             position = self.pos()
         native_mac = platform_support.IS_MAC and QApplication.instance().platformName() == "cocoa"
+        if native_mac:
+            from macos_desktop import (
+                _other_application_is_fullscreen, restore_main_window_flags, show_main_panel_over_fullscreen,
+            )
+            if _other_application_is_fullscreen():
+                show_main_panel_over_fullscreen(self, position)
+                self._window_restore_position = None
+                return
+            if self._mac_fullscreen_panel is not None:
+                restore_main_window_flags(self)
         if native_mac and self._mac_summoned_window is None:
             from macos_desktop import prepare_summoned_window
             # Inspect the front app's Space before changing our Dock/activation policy.
@@ -12411,11 +12426,19 @@ class DarkThemeApp(QMainWindow):
 
     def minimize_to_taskbar(self):
         """Minimize normally and remember where the toggle key should return."""
+        if getattr(self, '_mac_fullscreen_panel', None) is not None:
+            from macos_desktop import restore_main_window_flags
+            restore_main_window_flags(self)
         self._window_hide_destination = "taskbar"
         if platform_support.IS_MAC and not self.isMinimized():
             self._window_restore_position = self.pos()
         self._set_macos_dock_visible(True)
         self.showMinimized()
+
+    def _restore_hidden_mac_panel(self):
+        if self.isHidden() and self._mac_fullscreen_panel is not None:
+            from macos_desktop import restore_main_window_flags
+            restore_main_window_flags(self)
 
     def _restore_mac_space_if_inactive(self, state=Qt.ApplicationInactive):
         original = getattr(self, '_mac_summoned_window', None)
@@ -12435,7 +12458,8 @@ class DarkThemeApp(QMainWindow):
         if not self.isVisible() or bool(self.windowState() & Qt.WindowMinimized):
             self.show_window_from_tray(force_show=True)
             return
-        if platform_support.IS_MAC and QApplication.platformName() == 'cocoa':
+        if (platform_support.IS_MAC and QApplication.platformName() == 'cocoa'
+                and self._mac_fullscreen_panel is None):
             from macos_desktop import main_window_needs_summon
             if main_window_needs_summon(self):
                 self.show_window_from_tray(force_show=True)

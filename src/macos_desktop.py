@@ -466,14 +466,44 @@ def main_window_needs_summon(widget):
 
 def prepare_summoned_window(widget):
     window = _native_window(widget)
-    if window is None:
-        return None
-    fullscreen = _other_application_is_fullscreen()
-    if not fullscreen and (not window.isVisible() or window.isOnActiveSpace()):
+    if window is None or not window.isVisible() or window.isOnActiveSpace():
         return None
     original = (window, window.collectionBehavior(), window.level())
-    _place_in_space(window, all_spaces=False, floating=fullscreen)
+    _place_in_space(window, all_spaces=False, floating=False)
     return original
+
+
+def show_main_panel_over_fullscreen(widget, position):
+    """Keep the original main UI editable in the foreground game's own Space."""
+    from PyQt5.QtCore import Qt
+    flags = widget.windowFlags()
+    if widget._mac_fullscreen_panel is None:
+        original = (flags, widget.testAttribute(Qt.WA_ShowWithoutActivating),
+                    widget.testAttribute(Qt.WA_MacAlwaysShowToolWindow))
+        # Cocoa orders a regular, activated NSWindow back into its own desktop.
+        # A temporary Qt::Tool gives this same widget a real NSPanel surface.
+        widget.setWindowFlags((flags & ~Qt.WindowType_Mask) | Qt.Tool | Qt.WindowStaysOnTopHint)
+        widget._mac_fullscreen_panel = original
+        widget.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
+    if widget.isMinimized():
+        widget.setWindowState(widget.windowState() & ~Qt.WindowMinimized)
+    widget.move(position)
+    window = prepare_dynamic_window(widget)
+    widget.show()
+    if window is None:
+        window = prepare_dynamic_window(widget)
+    if window is not None:
+        window.orderFrontRegardless()
+
+
+def restore_main_window_flags(widget):
+    from PyQt5.QtCore import Qt
+    flags, without_activation, always_show_tool = widget._mac_fullscreen_panel
+    widget._mac_fullscreen_panel = None
+    widget.setAttribute(Qt.WA_ShowWithoutActivating, without_activation)
+    widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, always_show_tool)
+    widget.setWindowFlags(flags)
 
 
 def restore_minimized_window(window):

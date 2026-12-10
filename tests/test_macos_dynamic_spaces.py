@@ -97,6 +97,7 @@ def test_shortcut_summons_visible_main_window_into_foreign_fullscreen_and_restor
     native.level.return_value = 0
     monkeypatch.setattr(desktop, '_native_window', lambda widget: native)
     owner = mock.Mock(_window_hide_destination='tray')
+    owner._mac_fullscreen_panel = None
     owner.isVisible.return_value = True
     owner.windowState.return_value = QtCore.Qt.WindowNoState
     main.DarkThemeApp.toggle_window_visibility(owner)
@@ -106,7 +107,7 @@ def test_shortcut_summons_visible_main_window_into_foreign_fullscreen_and_restor
     expected = (cocoa.NSWindowCollectionBehaviorMoveToActiveSpace | cocoa.NSWindowCollectionBehaviorFullScreenAuxiliary |
                 cocoa.NSWindowCollectionBehaviorCanJoinAllApplications)
     native.setCollectionBehavior_.assert_called_once_with(expected)
-    native.setLevel_.assert_called_once_with(cocoa.NSModalPanelWindowLevel)
+    native.setLevel_.assert_not_called()
     main.DarkThemeApp._restore_mac_space_if_inactive(owner, QtCore.Qt.ApplicationActive)
     assert owner._mac_summoned_window is not None
     main.DarkThemeApp._restore_mac_space_if_inactive(owner, QtCore.Qt.ApplicationInactive)
@@ -127,6 +128,31 @@ def test_normal_desktop_restore_keeps_main_window_level(monkeypatch, cocoa):
     assert desktop.prepare_summoned_window(object()) is None
     native.setLevel_.assert_not_called()
     native.setCollectionBehavior_.assert_not_called()
+
+
+def test_fullscreen_main_panel_preserves_widget_and_original_window_options(monkeypatch):
+    from PyQt5.QtWidgets import QLineEdit, QMainWindow
+    window = QMainWindow()
+    editor = QLineEdit('A draft', window)
+    window.setCentralWidget(editor)
+    window._mac_fullscreen_panel = None
+    original = window.windowFlags()
+    panel = mock.Mock()
+    monkeypatch.setattr(desktop, 'prepare_dynamic_window', lambda widget: panel)
+    try:
+        for _ in range(2):
+            desktop.show_main_panel_over_fullscreen(window, QtCore.QPoint(20, 40))
+            assert window.windowType() == QtCore.Qt.Tool
+            assert window.testAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+            assert window.centralWidget() is editor
+        assert panel.orderFrontRegardless.call_count == 2
+        desktop.restore_main_window_flags(window)
+        assert window.windowFlags() == original
+        assert not window.testAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+        assert not window.testAttribute(QtCore.Qt.WA_MacAlwaysShowToolWindow)
+        assert window._mac_fullscreen_panel is None and editor.text() == 'A draft'
+    finally:
+        window.close()
 
 
 def test_borderless_front_application_with_no_presentation_flag(monkeypatch, cocoa):
@@ -274,7 +300,15 @@ app.run()
             controls.set_toolbar_visible(False)
             controls.set_toolbar_visible(True)
         owner.toggle_window_visibility()
-        eventually(lambda: owner.isActiveWindow() and above_fullscreen(owner))
+        eventually(lambda: above_fullscreen(owner))
+        assert source_is_active(), 'showing the translator interrupted the game'
+        native_main = desktop._native_window(owner)
+        assert native_main.isKindOfClass_(AppKit.NSPanel) and native_main.canBecomeKeyWindow()
+        native_main.makeKeyWindow()
+        eventually(lambda: native_main.isKeyWindow() and above_fullscreen(owner))
+        owner.toggle_window_visibility()
+        eventually(lambda: not owner.isVisible() or owner.isMinimized())
+        assert owner._mac_fullscreen_panel is None
     finally:
         if overlay is not None:
             overlay.close()
