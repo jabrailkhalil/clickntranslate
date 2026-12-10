@@ -114,12 +114,14 @@ jobs:
             tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py tests/test_radial_posix.py
       - name: Test fullscreen overlays and render the radial menu on Cocoa
         if: '!inputs.signing_only'
+        timeout-minutes: 10
         env:
           CNT_QA_MAC_FULLSCREEN: '1'
           CNT_RADIAL_QA_IMAGES: build/macos/fullscreen-tests/radial
+          PYTHONUNBUFFERED: '1'
         run: |
           .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
-            --basetemp=build/macos/fullscreen-tests/cases \
+            --basetemp=build/macos/fullscreen-tests/cases -vv --capture=tee-sys \
             tests/test_macos_dynamic_spaces.py::test_native_output_and_shortcut_above_another_apps_fullscreen_space \
             tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
             tests/test_hotkey_language_picker.py tests/test_macos_popup_rendering.py \
