@@ -11,7 +11,7 @@ import time
 import xml.etree.ElementTree as ET
 
 
-STEPS = ("Interface language", "Choose a theme", "Choose your companion", "Languages and translation")
+STEPS = ("Interface language", "Choose a theme", "Choose your companion", "Languages and engines")
 HOME_TITLE = "Understand anything."
 PERMISSION_PACKAGES = {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
 

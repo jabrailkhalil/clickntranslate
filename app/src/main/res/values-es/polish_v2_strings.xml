@@ -12,7 +12,7 @@
     <string name="library_manga_pack_body">Paquete opcional integrado. Los sonidos japoneses coincidentes se mantienen; la lista completa no llena tu glosario.</string>
     <string name="setup_simple_appearance">Elige un tema cómodo. Puedes cambiarlo más adelante.</string>
     <string name="floating_auto_hide">Ocultar el botón automáticamente</string>
-    <string name="floating_auto_hide_body">Oculta el botón tras 45 segundos de inactividad o al cerrar una tarjeta de traducción. Para recuperarlo, pulsa «Mostrar botón» en la notificación de captura.</string>
+    <string name="floating_auto_hide_body">Oculta el botón tras 45 segundos de inactividad o al cerrar una tarjeta de traducción. Para recuperarlo, pulsa «Mostrar botón» en la aplicación o en la notificación de captura.</string>
     <string name="floating_show_button">Mostrar botón</string>
     <string name="overlay_pin">Fijar</string>
     <string name="overlay_unpin">Desfijar</string>

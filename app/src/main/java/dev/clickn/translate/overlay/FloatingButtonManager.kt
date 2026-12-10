@@ -235,6 +235,8 @@ class FloatingButtonManager(
         }
     }
     private var view: View? = null
+    // addView can return before the first traversal. Only an observed detach invalidates the window.
+    private var buttonDetached = false
     private var layoutParams: WindowManager.LayoutParams? = null
     private var progressView: LoopProgressView? = null
     private var longPressGuideView: LongPressGuideView? = null
@@ -281,7 +283,9 @@ class FloatingButtonManager(
     }
     private fun scheduleIdleHide() {
         idleHideHandler.removeCallbacks(idleHide)
-        if (!CompanionPrefs.keepVisible(context) && view != null) idleHideHandler.postDelayed(idleHide, 45_000L)
+        if (isShown() && !sourceTouchActive && !CompanionPrefs.keepVisible(context)) {
+            idleHideHandler.postDelayed(idleHide, 45_000L)
+        }
     }
 
     private val autoDockHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -316,7 +320,7 @@ class FloatingButtonManager(
         WindowManager.LayoutParams.TYPE_PHONE
     }
 
-    fun isShown(): Boolean = view != null
+    fun isShown(): Boolean = view != null && !buttonDetached
 
     fun requestFirstUseTour() {
         if (tourStage != TourStage.NONE) cancelFirstUseTour(markCompleted = false)
@@ -339,6 +343,7 @@ class FloatingButtonManager(
         listOfNotNull(view?.observationBounds(), arcMenuView?.observationBounds())
 
     fun show() {
+        if (buttonDetached) hide()
         if (isShown()) { scheduleIdleHide(); return }
         val density = context.resources.displayMetrics.density
         val metrics = ballMetrics()
@@ -491,6 +496,7 @@ class FloatingButtonManager(
 
     fun hide() {
         hiddenForCapture = false
+        buttonDetached = false
         val button = view ?: return
         val p = layoutParams
         val rest = positionBeforeMenu ?: p?.let { it.x to it.y }
@@ -880,16 +886,27 @@ class FloatingButtonManager(
             if (isCurrentButton(target, params) && tourStage == TourStage.WAITING_FOR_LONG_PRESS) showMainBallTourStep()
         }
         fun finish(): BallPointer.State {
+            val wasTouching = sourceTouchActive
             sourceTouchActive = false
             target.removeCallbacks(hold)
             target.removeCallbacks(resumeGuide)
+            if (wasTouching && view === target) scheduleIdleHide()
             return tracker.take()
         }
         val detached = object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewAttachedToWindow(v: View) {
+                if (view === target && buttonDetached) {
+                    buttonDetached = false
+                    scheduleIdleHide()
+                }
+            }
             override fun onViewDetachedFromWindow(v: View) {
+                if (view === target) {
+                    buttonDetached = true
+                    idleHideHandler.removeCallbacks(idleHide)
+                    cancelPendingInputTap()
+                }
                 finish()
-                if (view === target) cancelPendingInputTap()
             }
         }
         target.addOnAttachStateChangeListener(detached)
@@ -912,10 +929,10 @@ class FloatingButtonManager(
                     snapAnimY?.cancel()
                     target.animate().cancel()
                     target.alpha = 1f
-                    scheduleIdleHide()
                     cancelAutoDock()
                     tracker.press(event.rawX, event.rawY, params.x, params.y)
                     sourceTouchActive = true
+                    idleHideHandler.removeCallbacks(idleHide)
                     if (guide) longPressGuideView?.beginPress(delay)
                     target.postDelayed(hold, delay)
                 }

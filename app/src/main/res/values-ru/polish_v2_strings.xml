@@ -12,7 +12,7 @@
     <string name="library_manga_pack_body">Необязательный встроенный набор звуков. Подходящие японские надписи остаются без перевода; весь список слов не засоряет ваш глоссарий.</string>
     <string name="setup_simple_appearance">Выберите удобное оформление. Его можно поменять в настройках.</string>
     <string name="floating_auto_hide">Автоматически скрывать кнопку</string>
-    <string name="floating_auto_hide_body">Скрывать кнопку через 45 секунд бездействия или при закрытии карточки перевода. Чтобы вернуть её, нажмите «Показать кнопку» в уведомлении захвата.</string>
+    <string name="floating_auto_hide_body">Скрывать кнопку через 45 секунд бездействия или при закрытии карточки перевода. Чтобы вернуть её, нажмите «Показать кнопку» в приложении или в уведомлении захвата.</string>
     <string name="floating_show_button">Показать кнопку</string>
     <string name="overlay_pin">Закрепить</string>
     <string name="overlay_unpin">Открепить</string>

@@ -12,7 +12,7 @@
     <string name="library_manga_pack_body">可选的内置音效包。匹配的日语音效保留原文；完整词表不会挤满你的术语表。</string>
     <string name="setup_simple_appearance">选择舒适的外观，之后可在设置中更改。</string>
     <string name="floating_auto_hide">自动隐藏悬浮按钮</string>
-    <string name="floating_auto_hide_body">无操作 45 秒或关闭翻译卡片时隐藏按钮。要再次显示，请点按截屏通知中的“显示按钮”。</string>
+    <string name="floating_auto_hide_body">无操作 45 秒或关闭翻译卡片时隐藏按钮。要再次显示，请点按应用或截屏通知中的“显示按钮”。</string>
     <string name="floating_show_button">显示按钮</string>
     <string name="overlay_pin">固定</string>
     <string name="overlay_unpin">取消固定</string>

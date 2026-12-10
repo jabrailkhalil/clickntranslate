@@ -12,7 +12,7 @@
     <string name="library_manga_pack_body">Optionales Paket mit japanischen Lautwörtern. Passende Texte bleiben unverändert; die vollständige Liste erscheint nicht im Glossar.</string>
     <string name="setup_simple_appearance">Wähle ein angenehmes Design. Du kannst es später ändern.</string>
     <string name="floating_auto_hide">Schaltfläche automatisch ausblenden</string>
-    <string name="floating_auto_hide_body">Blendet die Schaltfläche nach 45 Sekunden Inaktivität oder beim Schließen einer Übersetzungskarte aus. Über die Aufnahmebenachrichtigung lässt sie sich wieder einblenden.</string>
+    <string name="floating_auto_hide_body">Blendet die Schaltfläche nach 45 Sekunden Inaktivität oder beim Schließen einer Übersetzungskarte aus. Tippe in der App oder in der Aufnahmebenachrichtigung auf „Taste anzeigen“, um sie wieder einzublenden.</string>
     <string name="floating_show_button">Taste anzeigen</string>
     <string name="overlay_pin">Anheften</string>
     <string name="overlay_unpin">Lösen</string>

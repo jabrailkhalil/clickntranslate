@@ -3,6 +3,8 @@ package dev.clickn.translate.capture
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -33,9 +35,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import dev.clickn.translate.ClickTranslateApp
+import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.data.CompanionPrefs
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.RenderMode
 import dev.clickn.translate.data.TranslatorEngine
+import dev.clickn.translate.overlay.FloatingMenuTourPrefs
 import dev.clickn.translate.service.CaptureService
 import dev.clickn.translate.service.CaptureServiceState
 import dev.clickn.translate.trigger.AccessibilityServiceStatus
@@ -253,6 +259,109 @@ class MediaProjectionConsentIntegrationTest {
         }
     }
 
+    /** Run both phases on the same fresh installation, with a real process stop between them. */
+    @Test fun floatingButtonStaysUntilTheUserOptsInAndReturnsFromItsNotification() {
+        val phase = InstrumentationRegistry.getArguments().getString("floatingVisibility")
+        assumeTrue(phase == "default" || phase == "restart")
+        assertEquals(35, Build.VERSION.SDK_INT)
+        assertTrue("Use the disposable Android 35 AVD", Build.HARDWARE in setOf("ranchu", "goldfish"))
+        assertTrue("Overlay permission is required for this scenario", Settings.canDrawOverlays(context))
+        val notifications = requireNotNull(context.getSystemService(NotificationManager::class.java))
+        assertTrue("Grant POST_NOTIFICATIONS on this AVD", notifications.areNotificationsEnabled())
+        val prefs = context.getSharedPreferences("clickn_floating_picture", Context.MODE_PRIVATE)
+        assertEquals("Only the second phase should have a saved user choice", phase == "restart", prefs.contains("keep_visible"))
+        assertEquals("Visibility preference after launching this process", phase == "default", CompanionPrefs.keepVisible(context))
+        runBlocking { CaptureStartPreference.initialize(context) }
+        val previousBackend = requireNotNull(CaptureStartPreference.mode.value)
+        val hadTour = FloatingMenuTourPrefs.isCompleted(context)
+        val oldFlags = ui.serviceInfo.flags
+        try {
+            ui.serviceInfo = ui.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
+            FloatingMenuTourPrefs.markCompleted(context)
+            CaptureStartPreference.select(CaptureStartMode.SYSTEM)
+            assertTrue(runBlocking { CaptureStartPreference.awaitPersistence() })
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                grantCapture(home, "floating button $phase")
+                home.onActivity {
+                    it.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                waitFor("floating button visible above the launcher") {
+                    !MainCaptureUiVisibility.snapshot().visible && floatingButtonVisible()
+                }
+                if (phase == "default") {
+                    SystemClock.sleep(47_000)
+                    assertTrue("A fresh installation hid its button after 45 seconds", floatingButtonVisible())
+                    saveScreenshot("qa-floating-default.png")
+                    CompanionPrefs.setKeepVisible(context, false)
+                } else {
+                    waitFor("opt-in hides the real overlay after idle", 62_000) { !floatingButtonVisible() }
+                    assertTrue("Hiding the button stopped capture", CaptureServiceState.running.value && ownsProjection())
+                    saveScreenshot("qa-floating-hidden.png")
+                    val title = AppLocalePrefs.live(context).getString(R.string.floating_show_button)
+                    val showButton = notifications.activeNotifications.flatMap { it.notification.actions.orEmpty().asList() }
+                        .single { it.title.toString() == title }
+                    showButton.actionIntent.send()
+                    waitFor("notification restores the real overlay") { floatingButtonVisible() }
+                    saveScreenshot("qa-floating-restored.png")
+                    shell("am start -W -a ${Intent.ACTION_MAIN} -c ${Intent.CATEGORY_LAUNCHER} " +
+                        "--activity-reorder-to-front -n ${context.packageName}/${MainActivity::class.java.name}")
+                    waitFor("Home is foreground and its own UI is clear of overlays") {
+                        appInFront() && !floatingButtonVisible()
+                    }
+                    waitFor("Home's Show button control is actionable") {
+                        ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(title).orEmpty().any { match ->
+                            generateSequence(match) { it.parent }.firstOrNull { it.isClickable && it.isVisibleToUser }
+                                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                        }
+                    }
+                    waitFor("Show button returns to the previous app and restores its overlay") {
+                        !MainCaptureUiVisibility.snapshot().visible && floatingButtonVisible()
+                    }
+                }
+                context.stopService(Intent(context, CaptureService::class.java))
+                waitFor("stopping capture removes the button and releases the grant") { appCaptureReleased() && !ownsProjection() }
+            }
+        } catch (failure: Throwable) {
+            runCatching { saveFailureDiagnostics(failure) }.onFailure { failure.addSuppressed(it) }
+            throw failure
+        } finally {
+            context.stopService(Intent(context, CaptureService::class.java))
+            if (phase == "restart") prefs.edit().remove("keep_visible").apply()
+            if (!hadTour) FloatingMenuTourPrefs.reset(context)
+            CaptureStartPreference.select(previousBackend)
+            runBlocking { CaptureStartPreference.awaitPersistence() }
+            ui.serviceInfo = ui.serviceInfo.apply { flags = oldFlags }
+        }
+    }
+
+    private fun floatingButtonVisible(): Boolean {
+        val label = AppLocalePrefs.live(context).getString(R.string.a11y_floating_ball)
+        fun hasButton(view: View): Boolean {
+            if (!view.isShown) return false
+            if (view.contentDescription?.startsWith(label) == true) return true
+            return view is ViewGroup && (0 until view.childCount).any { hasButton(view.getChildAt(it)) }
+        }
+        var shown = false
+        instrumentation.runOnMainSync {
+            shown = WindowInspector.getGlobalWindowViews().any {
+                (it.layoutParams as? WindowManager.LayoutParams)?.type == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY &&
+                    it.isAttachedToWindow && hasButton(it)
+            }
+        }
+        return shown
+    }
+
+    private fun saveScreenshot(name: String) {
+        val bitmap = requireNotNull(ui.takeScreenshot()) { "Could not capture $name" }
+        try {
+            File(context.filesDir, name).outputStream().use {
+                assertTrue("Could not encode $name", bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private fun grantCapture(home: ActivityScenario<MainActivity>, stage: String): Int {
         home.onActivity { it.startActivity(CaptureStartRequestActivity.newIntent(it)) }
         chooseConsent(grant = true, stage = stage)
@@ -345,14 +454,7 @@ class MediaProjectionConsentIntegrationTest {
             result.postOnAnimation { result.postOnAnimation { drawn.countDown() } }
         }
         assertTrue("Result window did not draw", drawn.await(5, TimeUnit.SECONDS))
-        val bitmap = requireNotNull(ui.takeScreenshot()) { "Could not capture the synthetic translation result" }
-        try {
-            File(context.filesDir, "qa-projection-restart.png").outputStream().use {
-                assertTrue("Could not encode the result PNG", bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-            }
-        } finally {
-            bitmap.recycle()
-        }
+        saveScreenshot("qa-projection-restart.png")
     }
 
     private fun chooseConsent(grant: Boolean, stage: String) {

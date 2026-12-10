@@ -326,7 +326,12 @@ class HomeInteractionsDeviceTest {
                     lateinit var vm: MobileViewModel
                     scenario.onActivity { activity ->
                         vm = ViewModelProvider(activity)[MobileViewModel::class.java]
-                        activity.setContent { ClickTranslateTheme { MobileShell({}, {}, {}, {}, {}, {}, {}, viewModel = vm) } }
+                        activity.setContent {
+                            ClickTranslateTheme {
+                                MobileShell({}, {}, {}, {}, {}, {}, {},
+                                    onShowFloatingButton = { activity.moveTaskToBack(true) }, viewModel = vm)
+                            }
+                        }
                     }
                     fun action(text: Int) = hasText(strings.getString(text)) and hasClickAction()
                     val list = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))

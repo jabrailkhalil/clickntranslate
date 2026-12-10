@@ -100,6 +100,7 @@ fun MobileShell(
     onHelp: () -> Unit,
     onImages: (List<String>) -> Unit,
     onImageHistory: () -> Unit,
+    onShowFloatingButton: () -> Unit,
     onAdvancedSection: (String) -> Unit = { onAdvanced() },
     onEngines: () -> Unit = { onAdvancedSection("translate") },
     viewModel: MobileViewModel = hiltViewModel(),
@@ -250,7 +251,10 @@ fun MobileShell(
                         onPhoto = { gallery.launch("image/*") }, onText = { tabName = MobileTab.TEXT.name },
                         checking = modelState.checking,
                         ready = mobileScreenReady(current, modelState, overlayAllowed, captureMode, shizukuReady),
-                        onShowButton = { context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_SHOW_BUTTON)) },
+                        onShowButton = {
+                            if (AndroidSettings.canDrawOverlays(context)) onShowFloatingButton()
+                            else explanation = SetupExplanation.OVERLAY
+                        },
                         readiness = {
                             MobileReadinessPanel(readinessItems) { sheet = "readiness" }
                         },
