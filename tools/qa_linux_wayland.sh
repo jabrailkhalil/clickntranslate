@@ -71,5 +71,11 @@ pids+=("$!")
 python "$ROOT/tools/qa_linux_wayland.py" --output "$OUTPUT" --check-markers
 if [[ "$SCALE" == 1 ]]; then
     python "$ROOT/tools/qa_linux_portal_denial.py" --output "$OUTPUT/denial"
+    wayvnc -u -o HEADLESS-1 "$RUNTIME/radial-input.sock" > "$OUTPUT/radial-input.log" 2>&1 &
+    pids+=("$!")
+    for attempt in $(seq 1 50); do
+        if [[ -S "$RUNTIME/radial-input.sock" ]]; then break; fi
+        sleep .1
+    done
     python "$ROOT/tools/qa_linux_radial_input.py" "$OUTPUT/radial"
 fi

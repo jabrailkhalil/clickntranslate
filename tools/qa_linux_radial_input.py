@@ -38,6 +38,7 @@ class Source(QtWidgets.QWidget):
 def exercise(folder):
     app = QtWidgets.QApplication([])
     backend = app.platformName()
+    pointer = None
     if backend == 'xcb' and os.environ.get('CNT_QA_PRIVATE_X11') == '1':
         def x(*parts):
             subprocess.run(['xdotool', *map(str, parts)], check=True, timeout=5)
@@ -55,31 +56,30 @@ def exercise(folder):
             assert app.primaryScreen().grabWindow(0).save(str(path))
 
     elif backend.startswith('wayland') and os.environ.get('WLR_BACKENDS') == 'headless':
+        from vncdotool import api
+
         runtime = Path(os.environ['XDG_RUNTIME_DIR'])
         if runtime.parent != Path('/tmp') or not runtime.name.startswith('cnt-wayland-qa.'):
             raise RuntimeError('Expected the private test compositor')
         socket, = runtime.glob('sway-ipc*.sock')
-
-        def sway(*command):
-            result = subprocess.run(['swaymsg', '-s', str(socket), '-r', *command],
-                                    check=True, capture_output=True, text=True, timeout=5)
-            return json.loads(result.stdout)
-
-        assert sway('focus output HEADLESS-1')[0]['success']
-        outputs = sway('-t', 'get_outputs')
-        left = min(o['rect']['x'] for o in outputs if o['active'])
-        top = min(o['rect']['y'] for o in outputs if o['active'])
+        subprocess.run(['swaymsg', '-s', str(socket), 'focus output HEADLESS-1'], check=True, timeout=5)
+        input_socket = runtime / 'radial-input.sock'
+        if not input_socket.is_socket():
+            raise RuntimeError('Expected the private virtual pointer socket')
+        # A headless seat has no pointer or keyboard until this client connects.
+        pointer = api.connect(str(input_socket), timeout=5)
 
         def move(xpos, ypos):
-            # Sway 1.9 accepts offsets from the top left of *all* outputs.
-            assert sway(f'seat seat0 cursor set {xpos - left} {ypos - top}')[0]['success']
+            pointer.mouseMove(xpos, ypos)
 
         def button(number, down):
-            action = 'press' if down else 'release'
-            assert sway(f'seat seat0 cursor {action} button{number}')[0]['success']
+            if down:
+                pointer.mouseDown(number)
+            else:
+                pointer.mouseUp(number)
 
         def escape():
-            subprocess.run(['wtype', '-k', 'Escape'], check=True, timeout=5)
+            pointer.keyPress('esc')
 
         def screenshot(path):
             subprocess.run(['grim', '-o', 'HEADLESS-1', str(path)], check=True, timeout=5)
@@ -91,9 +91,6 @@ def exercise(folder):
     owner = Source()
     controller = RadialMenuController(owner)
     report = {'backend': backend, 'steps': [], 'passed': False}
-    if backend.startswith('wayland'):
-        report['seats'] = sway('-t', 'get_seats')
-        report['outputs'] = [(o['name'], o['rect']) for o in outputs if o['active']]
 
     def expect(name, condition):
         until = time.monotonic() + 4
@@ -158,6 +155,9 @@ def exercise(folder):
         button(3, False)
         report.update(context_clicks=owner.contexts, context_events=owner.context_events, actions=owner.actions)
         (folder / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+        if pointer is not None:
+            pointer.disconnect()
+            api.shutdown()
         controller.dispose()
         owner.close()
 

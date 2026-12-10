@@ -219,11 +219,12 @@ jobs:
       - name: Install the system Qt Wayland plugin and screenshot portal
         run: |
           sudo apt-get update
-          sudo apt-get install -y sway swaybg grim wl-clipboard wtype pipewire dbus-x11 xvfb xauth xdotool \
+          sudo apt-get install -y sway swaybg grim wl-clipboard wayvnc pipewire dbus-x11 xvfb xauth xdotool \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
             qtwayland5 python3-pyqt5 python3-venv python3-requests python3-pil
           sudo apt-get install -y --no-install-recommends xdg-desktop-portal-gnome
-          /usr/bin/python3 -m venv --system-site-packages --without-pip "$RUNNER_TEMP/wayland-python"
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/wayland-python"
+          "$RUNNER_TEMP/wayland-python/bin/python" -m pip install 'vncdotool==1.3.0'
       - name: Check equal and mixed monitor scales on fresh Wayland sessions
         run: |
           export PATH="$RUNNER_TEMP/wayland-python/bin:$PATH"
