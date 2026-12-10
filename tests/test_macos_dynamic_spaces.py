@@ -219,6 +219,7 @@ def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path
     owner = main.DarkThemeApp()
     owner.show()
     owner.activateWindow()
+    assert QTest.qWaitForWindowExposed(owner, 10000), 'the translator did not reach the desktop'
     window_id_file = tmp_path / 'fullscreen-window'
     # A separate process is essential: fullScreenAuxiliary alone can work in
     # an application's own full-screen Space and still fail in another app's.
@@ -267,7 +268,7 @@ app.run()
     fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file),
                                   str(enter_fullscreen), str(state_file)])
     try:
-        def eventually(predicate, timeout=10):
+        def eventually(predicate, timeout=10, *, dispatch_qt_events=True):
             deadline = time.monotonic() + timeout
             while not predicate():
                 assert fullscreen.poll() is None, 'the fullscreen test application exited'
@@ -287,12 +288,17 @@ app.run()
                              for e in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
                              if e['kCGWindowOwnerPID'] in (fullscreen.pid, os.getpid())]
                     pytest.fail(f'WindowServer timed out; source {state}, our windows {ours}, visible front-to-back {stack}')
-                QTest.qWait(50)
+                if dispatch_qt_events:
+                    QTest.qWait(50)
+                else:
+                    time.sleep(.05)
 
         def source_is_active():
             return AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier() == fullscreen.pid
 
-        eventually(lambda: window_id_file.is_file() and source_is_active())
+        # The independent test source activates itself. Do not start a second
+        # nested Qt event pump during the two applications' initial handoff.
+        eventually(lambda: window_id_file.is_file() and source_is_active(), dispatch_qt_events=False)
         source_id = int(window_id_file.read_text())
 
         def above_fullscreen(widget):

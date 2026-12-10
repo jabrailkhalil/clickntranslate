@@ -126,7 +126,15 @@ jobs:
             tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
             tests/test_hotkey_language_picker.py tests/test_macos_popup_rendering.py \
             tests/test_language_popup_stability.py::test_main_and_hotkey_language_search_shrinks_without_moving_input \
-            tests/test_language_popup_stability.py::test_standalone_search_near_bottom_preserves_downward_anchor_and_keyboard_selection
+            tests/test_language_popup_stability.py::test_standalone_search_near_bottom_preserves_downward_anchor_and_keyboard_selection &
+          test_pid=$!
+          # An AppKit event can block inside native code. A Python traceback
+          # alone only shows processEvents, so sample just this test process.
+          "$VENV/bin/python" -c 'import os, sys, time; time.sleep(120); os.execl("/usr/bin/sample", "sample", sys.argv[1], "2", "-file", sys.argv[2])' \
+            "$test_pid" build/macos/fullscreen-tests/native-stall.txt &
+          sample_pid=$!
+          trap 'kill "$sample_pid" 2>/dev/null || true' EXIT
+          wait "$test_pid"
       - name: Keep platform test results
         if: always() && !inputs.signing_only
         uses: actions/upload-artifact@v4
@@ -137,6 +145,7 @@ jobs:
             build/macos/portable-tests/run.json
             build/macos/fullscreen-tests/results.xml
             build/macos/fullscreen-tests/run.json
+            build/macos/fullscreen-tests/native-stall.txt
             build/macos/fullscreen-tests/radial/*.png
             build/macos/fullscreen-tests/cases/test_main_and_hotkey_language*/*.png
             build/macos/fullscreen-tests/cases/test_native_output*/*.png
