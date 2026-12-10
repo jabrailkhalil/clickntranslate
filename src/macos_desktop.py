@@ -418,10 +418,15 @@ def prepare_dynamic_window(widget):
     """Configure Qt's real NSWindow before Cocoa first orders it on screen."""
     import AppKit
     from PyQt5.QtCore import Qt
+    # Cocoa hides ordinary Qt::Tool windows while the game stays active.
+    # The region selector and the passive output need the same visibility.
+    widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
     window = _native_window(widget)
     if window is not None:
         if window.isKindOfClass_(AppKit.NSPanel):
             window.setFloatingPanel_(True)
+            if window.hidesOnDeactivate():
+                window.setHidesOnDeactivate_(False)
             if widget.testAttribute(Qt.WA_ShowWithoutActivating):
                 mask = window.styleMask() | AppKit.NSWindowStyleMaskNonactivatingPanel
                 if mask != window.styleMask():

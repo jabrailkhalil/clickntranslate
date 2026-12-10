@@ -58,7 +58,9 @@ def test_dynamic_panels_join_fullscreen_without_discarding_unrelated_flags(monke
     widget = mock.Mock()
     widget.testAttribute.return_value = True
     assert desktop.prepare_dynamic_window(widget) is native
+    widget.setAttribute.assert_called_once_with(QtCore.Qt.WA_MacAlwaysShowToolWindow, True)
     native.setFloatingPanel_.assert_called_once_with(True)
+    native.setHidesOnDeactivate_.assert_called_once_with(False)
     native.setStyleMask_.assert_called_once_with(cocoa.NSWindowStyleMaskNonactivatingPanel)
     expected = unrelated | cocoa.NSWindowCollectionBehaviorCanJoinAllSpaces | cocoa.NSWindowCollectionBehaviorFullScreenAuxiliary
     if stage_manager:
@@ -132,7 +134,10 @@ def test_normal_desktop_restore_keeps_main_window_level(monkeypatch, cocoa):
 
 
 def test_fullscreen_main_panel_preserves_widget_and_original_window_options(monkeypatch):
-    from PyQt5.QtWidgets import QLineEdit, QMainWindow
+    from PyQt5.QtWidgets import QApplication, QLineEdit, QMainWindow
+    if QApplication.instance() is None and not os.environ.get('QT_QPA_PLATFORM'):
+        monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    application = QApplication.instance() or QApplication([])
     window = QMainWindow()
     editor = QLineEdit('A draft', window)
     window.setCentralWidget(editor)
@@ -154,6 +159,7 @@ def test_fullscreen_main_panel_preserves_widget_and_original_window_options(monk
         assert window._mac_fullscreen_panel is None and editor.text() == 'A draft'
     finally:
         window.close()
+        application.processEvents()
 
 
 def test_borderless_front_application_with_no_presentation_flag(monkeypatch, cocoa):
@@ -246,7 +252,7 @@ def open_window():
 AppHelper.callAfter(open_window)
 app.run()
 """
-    overlay = controls = None
+    overlay = controls = wheel = selector = None
     enter_fullscreen = tmp_path / 'enter-fullscreen'
     state_file = tmp_path / 'source-state.json'
     fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file),
@@ -259,12 +265,15 @@ app.run()
                 if time.monotonic() >= deadline:
                     state = state_file.read_text() if state_file.exists() else 'not started'
                     ours = {}
-                    for label, widget in (('main', owner), ('output', overlay), ('controls', controls)):
+                    for label, widget in (('main', owner), ('output', overlay), ('controls', controls),
+                                          ('wheel', wheel), ('selector', selector)):
                         if widget is not None:
                             native = desktop._native_window(widget)
                             ours[label] = dict(number=int(native.windowNumber()), level=int(native.level()),
                                                collection=int(native.collectionBehavior()), style=int(native.styleMask()),
-                                               visible=bool(native.isVisible()), active_space=bool(native.isOnActiveSpace()))
+                                               visible=bool(native.isVisible()), active_space=bool(native.isOnActiveSpace()),
+                                               key=bool(native.isKeyWindow()), can_key=bool(native.canBecomeKeyWindow()),
+                                               hides_in_background=bool(native.hidesOnDeactivate()))
                     stack = [(int(e['kCGWindowOwnerPID']), int(e['kCGWindowNumber']), int(e['kCGWindowLayer']))
                              for e in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
                              if e['kCGWindowOwnerPID'] in (fullscreen.pid, os.getpid())]
@@ -313,6 +322,8 @@ app.run()
         try:
             eventually(lambda: above_fullscreen(selector) and desktop._native_window(selector).isKeyWindow())
             assert source_is_active()
+            QTest.keyClick(selector, QtCore.Qt.Key_Escape)
+            eventually(lambda: not selector.isVisible() and source_is_active())
         finally:
             selector.close()
         owner.toggle_window_visibility()
