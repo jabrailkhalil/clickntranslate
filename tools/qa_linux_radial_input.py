@@ -23,8 +23,21 @@ class Source(QtWidgets.QWidget):
         super().__init__()
         self.setWindowTitle('ClicknTranslate radial gesture fixture')
         self.setStyleSheet('background: #38536a')
+        self.setMouseTracking(True)
         self.contexts = self.actions = 0
         self.context_events = []
+        self.pointer_events = []
+
+    def mouseMoveEvent(self, event):
+        self.pointer_events.append(('move', event.x(), event.y()))
+
+    def mousePressEvent(self, event):
+        self.pointer_events.append(('down', int(event.button())))
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.pointer_events.append(('up', int(event.button())))
+        event.accept()
 
     def contextMenuEvent(self, event):
         self.contexts += 1
@@ -115,10 +128,15 @@ def exercise(folder):
         assert QtTest.QTest.qWaitForWindowExposed(owner)
         if backend == 'xcb':
             x('windowfocus', int(owner.winId()))
+        # Binding a newly announced Wayland seat requires a client round trip.
+        move(300, 205)
+        QtTest.QTest.qWait(350)
+        move(320, 220)
+        expect('native_pointer_received', lambda: any(e[0] == 'move' for e in owner.pointer_events))
         controller.configure(True)
         expect('local_gesture_available', lambda: controller.reason == 'app-only')
-        move(320, 220)
         button(3, True)
+        QtTest.QTest.qWait(100)
         button(3, False)
         expect('ordinary_context_click_delivered_once', lambda: owner.contexts == 1 and not opened())
         QtTest.QTest.qWait(app.doubleClickInterval() + 30)
@@ -130,6 +148,10 @@ def exercise(folder):
         frame = QtGui.QImage(str(folder / 'gesture.png'))
         assert not frame.isNull()
         assert frame.pixelColor(320, 220).name() != '#38536a', 'Wheel is not painted at the gesture'
+        corner = controller.wheel.width() // 2 - 8
+        for dx in (-corner, corner):
+            for dy in (-corner, corner):
+                assert frame.pixelColor(320 + dx, 220 + dy).name() == '#38536a', 'Opaque square around the wheel'
         button(1, False)
         button(3, False)
         QtTest.QTest.qWait(120)
@@ -153,7 +175,12 @@ def exercise(folder):
     finally:
         button(1, False)
         button(3, False)
-        report.update(context_clicks=owner.contexts, context_events=owner.context_events, actions=owner.actions)
+        report.update(context_clicks=owner.contexts, context_events=owner.context_events,
+                      pointer_events=owner.pointer_events, actions=owner.actions)
+        if pointer is not None:
+            response = subprocess.run(['swaymsg', '-s', str(socket), '-r', '-t', 'get_seats'],
+                                      capture_output=True, text=True, timeout=5)
+            report['seats'] = json.loads(response.stdout)
         (folder / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
         if pointer is not None:
             pointer.disconnect()

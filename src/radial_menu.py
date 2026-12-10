@@ -16,6 +16,8 @@ from ui_scaling import DEFAULT_SCALE, desktop_control_scale, native_window_paren
 
 DEFAULT_ACTIONS = ('area', 'selection', 'copy', 'screen')
 ALL_ACTIONS = DEFAULT_ACTIONS + ('dynamic', 'replace', 'text', 'documents')
+WHEEL_CANVAS = 246
+RIM_RADIUS = 120
 
 
 def available_actions():
@@ -116,6 +118,8 @@ class ActionWheel(QtWidgets.QWidget):
         zoom = normalize_ui_scale(config.get('ui_scale_percent', DEFAULT_SCALE)) / 100
         side = min(bounds.width(), bounds.height(), max(96, round(216 * desktop_control_scale(screen) * zoom)))
         self.setFixedSize(side, side)
+        if QtGui.QGuiApplication.platformName() == 'xcb':
+            self._update_x11_shape(side)
         self.anchor = QtCore.QPoint(anchor)
         left = max(bounds.left(), min(anchor.x() - side // 2, bounds.right() - side + 1))
         top = max(bounds.top(), min(anchor.y() - side // 2, bounds.bottom() - side + 1))
@@ -155,6 +159,21 @@ class ActionWheel(QtWidgets.QWidget):
         super().hideEvent(event)
         self.dismissed.emit()
 
+    def _update_x11_shape(self, side):
+        try:
+            from PyQt5.QtX11Extras import QX11Info
+            composited = QX11Info.isCompositingManagerRunning()
+        except ImportError:
+            composited = False
+        if composited:
+            if not self.mask().isEmpty():
+                self.clearMask()
+            return
+        from rounded_windows import rounded_clip_region
+        scale = side / WHEEL_CANVAS
+        inset = side / 2 - RIM_RADIUS * scale
+        self.setMask(rounded_clip_region(self.rect(), RIM_RADIUS * scale, inset=inset, stroke_width=scale))
+
     def paintEvent(self, _event):
         if not self.actions:
             return
@@ -162,9 +181,9 @@ class ActionWheel(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         # A single coordinate space for every path, stroke, icon and label.
         p.translate(self.width()/2, self.height()/2)
-        p.scale(self.width()/246, self.height()/246)
+        p.scale(self.width()/WHEEL_CANVAS, self.height()/WHEEL_CANVAS)
         colors = {k: QtGui.QColor(v) for k, v in self.colors.items()}
-        rim = QtCore.QRectF(-120, -120, 240, 240)
+        rim = QtCore.QRectF(-RIM_RADIUS, -RIM_RADIUS, 2 * RIM_RADIUS, 2 * RIM_RADIUS)
         core = QtCore.QRectF(-53, -53, 106, 106)
         count = len(self.actions)
         angle = 360 / count
