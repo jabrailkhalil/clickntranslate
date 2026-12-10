@@ -10,7 +10,7 @@ from PyQt5.QtTest import QTest
 
 from radial_gesture import RadialGesture
 from radial_menu import ActionWheel, DEFAULT_ACTIONS, RadialMenuController, available_actions, preferences
-from radial_text import _COPY, _KEYS, radial_text
+from radial_text import _COPY, _KEYS, _WAYLAND_SHORTCUT_HINT, radial_text, wayland_shortcut_hint
 from test_desktop_ux import app, window
 
 
@@ -112,9 +112,10 @@ def test_saved_settings_language_coverage_and_no_action_is_not_saved():
     from assistant_text import assistant_action_text
     from dialog_text import LANGUAGES
     from radial_settings import RadialSettingsDialog
-    assert set(_COPY) == set(LANGUAGES)
+    assert set(_COPY) == set(_WAYLAND_SHORTCUT_HINT) == set(LANGUAGES)
     for lang in LANGUAGES:
         assert all(radial_text(lang, key).strip() for key in _KEYS)
+        assert 'Wayland' in wayland_shortcut_hint(lang)
         assert all(assistant_action_text(lang, action)[0] != action for action in available_actions())
     assert preferences({'radial_menu_actions': ['unknown'], 'radial_menu_seconds': 'bad'}) == (DEFAULT_ACTIONS, 5)
     owner = Owner('ar', False)

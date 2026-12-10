@@ -7,7 +7,7 @@ from button_styles import button_palette, button_qss
 from dialog_text import dialog_action_text
 from numeric_stepper import NumericStepper
 from radial_menu import available_actions, preferences
-from radial_text import radial_text
+from radial_text import radial_text, wayland_shortcut_hint
 from rounded_windows import clip_rounded_window
 from styled_dialogs import CenteredFramelessDialog, install_accent_controls, tooltip_text
 
@@ -115,6 +115,8 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         if reason == 'app-only':
             from platform_support import shortcut_command
             message = message.replace('--radial-menu', shortcut_command('radial-menu'))
+            if QtWidgets.QApplication.platformName().startswith('wayland'):
+                message += ' ' + wayland_shortcut_hint(self.language)
         self.status.setText(message)
         self.status.setVisible(self.enabled.isChecked() and bool(reason))
 

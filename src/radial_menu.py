@@ -95,18 +95,22 @@ class ActionWheel(QtWidgets.QWidget):
     clicked = QtCore.pyqtSignal(QtCore.QPoint)
     dismissed = QtCore.pyqtSignal()
 
-    def __init__(self, *, local_popup=False, on_surface=False, owner=None):
+    def __init__(self, *, presentation='tool', owner=None):
+        on_surface = presentation == 'child'
+        local_popup = presentation == 'popup'
         flags = Qt.Widget
         if not on_surface:
             flags = Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
-            flags |= Qt.Popup if local_popup else Qt.Tool | Qt.WindowDoesNotAcceptFocus
+            flags |= {'popup': Qt.Popup, 'dialog': Qt.Dialog, 'tool': Qt.Tool | Qt.WindowDoesNotAcceptFocus}[presentation]
         super().__init__(owner, flags)
+        self.presentation = presentation
         self.local_popup = local_popup
         self.on_surface = on_surface
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, not local_popup)
+        accepts_keyboard = presentation in ('popup', 'dialog')
+        self.setAttribute(Qt.WA_ShowWithoutActivating, not accepts_keyboard)
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
-        self.setFocusPolicy(Qt.StrongFocus if local_popup else Qt.NoFocus)
+        self.setFocusPolicy(Qt.StrongFocus if accepts_keyboard else Qt.NoFocus)
         self.setMouseTracking(True)
         self.hover = -1
         self.actions = ()
@@ -132,7 +136,8 @@ class ActionWheel(QtWidgets.QWidget):
         left = max(bounds.left(), min(anchor.x() - side // 2, bounds.right() - side + 1))
         top = max(bounds.top(), min(anchor.y() - side // 2, bounds.bottom() - side + 1))
         position = QtCore.QPoint(left, top)
-        self.move(parent.mapFromGlobal(position) if self.on_surface else position)
+        if self.presentation != 'dialog':
+            self.move(parent.mapFromGlobal(position) if self.on_surface else position)
         self.actions, _ = preferences(config)
         self.language, self.colors, self.hover = language, button_palette(dark), -1
         self.setLayoutDirection(Qt.RightToLeft if language == 'ar' else Qt.LeftToRight)
@@ -146,6 +151,8 @@ class ActionWheel(QtWidgets.QWidget):
             self.show()
             if self.on_surface:
                 self.raise_()
+            elif self.presentation == 'dialog':
+                self.setFocus(Qt.ShortcutFocusReason)
         self.update()
         return True
 
@@ -374,20 +381,26 @@ class RadialMenuController(QtCore.QObject):
         elif sys.platform == 'win32':
             from selection_platform import foreground_token
             self.target = foreground_token() if source is None else source
+        presentation = 'popup' if local_popup else 'tool'
         parent = self.owner
-        on_surface = False
         if app.platformName().startswith('wayland'):
             # Wayland owns top-level placement and popup grabs. Keep a held
             # button gesture on the surface that will receive its releases.
-            on_surface = not local_popup
             active = app.activeWindow()
-            if active is not None and active is not self.wheel:
+            if active is not None and active is not self.wheel and active.isVisible() and not active.isMinimized():
                 parent = active
-        parent = native_window_parent(parent) if local_popup or on_surface else None
-        if on_surface and (parent is None or not parent.isVisible()):
+            if not local_popup:
+                presentation = 'child'
+            elif (app.applicationState() != Qt.ApplicationActive or active is None or active.isMinimized()
+                  or not active.isVisible()):
+                # With another client focused there is no popup parent or input
+                # serial. Give the compositor an ordinary keyboard-usable dialog.
+                presentation = 'dialog'
+        parent = native_window_parent(parent) if presentation in ('popup', 'child') else None
+        if presentation == 'child' and (parent is None or not parent.isVisible()):
             self.close()
             return
-        if self.wheel is not None and (self.wheel.local_popup != local_popup or self.wheel.on_surface != on_surface
+        if self.wheel is not None and (self.wheel.presentation != presentation
                 or self.wheel.parentWidget() is not parent):
             self.wheel.dismissed.disconnect(self._dismissed)
             self.wheel.destroyed.disconnect(self._wheel_destroyed)
@@ -395,7 +408,7 @@ class RadialMenuController(QtCore.QObject):
             self.wheel.deleteLater()
             self.wheel = None
         if self.wheel is None:
-            self.wheel = ActionWheel(local_popup=local_popup, on_surface=on_surface, owner=parent)
+            self.wheel = ActionWheel(presentation=presentation, owner=parent)
             self.wheel.clicked.connect(self._choose)
             self.wheel.dismissed.connect(self._dismissed)
             self.wheel.destroyed.connect(self._wheel_destroyed)

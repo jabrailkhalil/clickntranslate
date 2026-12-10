@@ -17058,7 +17058,12 @@ if __name__ == "__main__":
     elif (_should_start_in_shadow_mode(window.start_minimized, show_after_update)
           or (_requested_shortcut_action == "radial-menu" and not show_after_update)):
         # A desktop shortcut can open the wheel over the user's selection on a cold start.
-        window.minimize_to_tray()
+        if _requested_shortcut_action == 'radial-menu' and app.platformName().startswith('wayland') and not window.has_tray():
+            # Compositors with no system tray can ignore showMinimized() and
+            # cover the source application. The launcher can always reopen us.
+            window.hide()
+        else:
+            window.minimize_to_tray()
     else:
         window.show()
         if show_after_update:

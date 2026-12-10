@@ -228,11 +228,17 @@ def wayland_shortcut(folder, runtime, socket, pointer, expect, report):
             path = folder / f'shortcut-{output}.png'
             subprocess.run(['grim', '-o', output, str(path)], check=True, timeout=5)
             with Image.open(path) as frame:
-                colors = {color: n for n, color in frame.convert('RGB').getcolors(frame.width * frame.height)}
-            # The wheel has both a dark disk and a lighter circular core; the
-            # controlled second application and the two wallpapers have neither.
-            if colors.get((33, 29, 40), 0) > 2500 and colors.get((48, 39, 55), 0) > 900:
-                return path
+                image = frame.convert('RGB')
+            pixels = image.load()
+            # Match the centre and ring in all four directions. The normal
+            # main window and translator use the same palette as the menu.
+            for y in range(72, image.height - 72, 8):
+                for x in range(72, image.width - 72, 8):
+                    if all(pixels[x + dx, y + dy] == (48, 39, 55)
+                           for dx, dy in ((-16, -16), (16, -16), (-16, 16), (16, 16))) and all(
+                            pixels[x + dx, y + dy] == (33, 29, 40)
+                            for dx, dy in ((-68, -14), (68, 14), (14, -68), (-14, 68))):
+                        return path
         return None
 
     with tempfile.TemporaryDirectory(prefix='shortcut-', dir=runtime) as temp:
@@ -242,7 +248,7 @@ def wayland_shortcut(folder, runtime, socket, pointer, expect, report):
         data = installation / 'data'
         data.mkdir()
         (data / 'config.json').write_text(json.dumps({
-            'interface_language': 'en', 'ui_scale_percent': 100, 'start_minimized': True,
+            'interface_language': 'en', 'theme': 'Темная', 'ui_scale_percent': 100, 'start_minimized': True,
             'radial_menu_enabled': False, 'radial_menu_seconds': 30, 'radial_menu_actions': ['text'],
             'show_update_info': False, 'update_check_on_launch': False, 'first_run_guide_completed': True,
             'first_run_guide_pending': False, 'last_seen_startup_news_id': 'version-1.8.3-engines',
@@ -261,6 +267,8 @@ def wayland_shortcut(folder, runtime, socket, pointer, expect, report):
                     return socket_owner(channel) == app.pid
                 expect('cold_shortcut_started_application', listening, 15)
                 expect('cold_shortcut_visible', wheel_frame, 10)
+                assert not any(w['pid'] == app.pid and w['name'] == "Click'n'Translate" for w in windows()), \
+                    'Opening a shortcut covered the source application with the main window'
                 shutil.copyfile(wheel_frame(), folder / 'shortcut-cold.png')
                 pointer.keyPress('esc')
                 expect('cold_shortcut_dismisses', lambda: not wheel_frame())
@@ -272,7 +280,7 @@ def wayland_shortcut(folder, runtime, socket, pointer, expect, report):
                 pointer.keyPress('right')
                 pointer.keyPress('enter')
                 expect('keyboard_selection_opens_translator', lambda: any(w['pid'] == app.pid and w['focused']
-                       and w['name'] and w['name'] != 'Radial menu' for w in windows()) and not wheel_frame())
+                       and w['name'] == 'Translator' for w in windows()))
             finally:
                 report['shortcut_windows'] = windows()
                 stop_helper(app)

@@ -16,5 +16,25 @@ _COPY = {
 _KEYS = ('title', 'enabled', 'help', 'time', 'actions', 'app-only', 'mac-accessibility', 'unavailable')
 
 
+_WAYLAND_SHORTCUT_HINT = {
+    'en': 'When you use the shortcut from another app, Wayland chooses where the menu opens. Use the arrow keys to select an action and Enter to run it.',
+    'ru': 'При вызове из другого приложения место для меню выбирает Wayland. Стрелками выберите действие и нажмите Enter.',
+    'es': 'Si usas el atajo desde otra aplicación, Wayland decide dónde aparece el menú. Elige una acción con las flechas y pulsa Intro.',
+    'de': 'Beim Aufruf aus einer anderen App bestimmt Wayland die Position des Menüs. Wähle eine Aktion mit den Pfeiltasten und bestätige mit der Eingabetaste.',
+    'fr': 'Depuis une autre application, Wayland choisit où ouvrir le menu. Sélectionnez une action avec les flèches et appuyez sur Entrée.',
+    'zh': '从其他应用使用快捷键时，菜单的位置由 Wayland 决定。使用方向键选择操作，然后按 Enter 键执行。',
+    'pt': 'Ao usar o atalho em outro aplicativo, o Wayland decide onde abrir o menu. Selecione uma ação com as setas e pressione Enter.',
+    'it': 'Quando usi la scorciatoia da un’altra app, Wayland decide dove aprire il menu. Scegli un’azione con le frecce e premi Invio.',
+    'ar': 'عند استخدام الاختصار من تطبيق آخر، يحدد Wayland موضع القائمة. اختر الإجراء بمفاتيح الأسهم ثم اضغط على Enter.',
+    'tr': 'Kısayolu başka bir uygulamadan kullandığınızda menünün yerini Wayland belirler. Ok tuşlarıyla bir eylem seçip Enter tuşuna basın.',
+    'hi': 'किसी दूसरे ऐप से शॉर्टकट चलाने पर Wayland तय करता है कि मेन्यू कहाँ खुलेगा। तीर वाली कुंजियों से कोई कार्रवाई चुनें और Enter दबाएँ।',
+    'id': 'Saat pintasan dipakai dari aplikasi lain, Wayland menentukan posisi menu. Pilih tindakan dengan tombol panah lalu tekan Enter.',
+}
+
+
+def wayland_shortcut_hint(language):
+    return _WAYLAND_SHORTCUT_HINT.get(language, _WAYLAND_SHORTCUT_HINT['en'])
+
+
 def radial_text(language, key):
     return _COPY.get(language, _COPY['en'])[_KEYS.index(key)]
