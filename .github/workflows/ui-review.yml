@@ -50,6 +50,8 @@ jobs:
           cache-dependency-path: tools/requirements/${{ matrix.requirements }}.txt
       - run: python -m pip install -r tools/requirements/${{ matrix.requirements }}.txt
       - run: python -X faulthandler tools/qa_${{ matrix.driver }}_selection_target.py --output build/selection/report.json
+      - if: runner.os == 'Windows'
+        run: python -X faulthandler tools/qa_windows_radial_input.py --output-dir build/selection/radial
       - uses: actions/upload-artifact@v4
         if: always()
         with:
