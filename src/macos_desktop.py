@@ -489,10 +489,11 @@ def show_main_panel_over_fullscreen(widget, position):
     if widget.isMinimized():
         widget.setWindowState(widget.windowState() & ~Qt.WindowMinimized)
     widget.move(position)
-    window = prepare_dynamic_window(widget)
+    prepare_dynamic_window(widget)
     widget.show()
-    if window is None:
-        window = prepare_dynamic_window(widget)
+    # QCocoaWindow can replace its NSWindow with a new NSPanel while mapping
+    # the changed Qt window type. Configure and order the actual mapped panel.
+    window = prepare_dynamic_window(widget)
     if window is not None:
         window.orderFrontRegardless()
 
@@ -500,10 +501,12 @@ def show_main_panel_over_fullscreen(widget, position):
 def restore_main_window_flags(widget):
     from PyQt5.QtCore import Qt
     flags, without_activation, always_show_tool = widget._mac_fullscreen_panel
+    position = widget.pos()
     widget._mac_fullscreen_panel = None
     widget.setAttribute(Qt.WA_ShowWithoutActivating, without_activation)
     widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, always_show_tool)
     widget.setWindowFlags(flags)
+    widget.move(position)
 
 
 def restore_minimized_window(window):
