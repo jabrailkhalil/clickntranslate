@@ -70,6 +70,7 @@ def test_dynamic_panels_join_fullscreen_without_discarding_unrelated_flags(monke
 def test_repeated_output_presentation_preserves_focus_but_selector_accepts_input(monkeypatch):
     monkeypatch.setattr(game_mode.platform_support, 'IS_MAC', True)
     monkeypatch.setattr(QtGui.QGuiApplication, 'platformName', lambda: 'cocoa')
+    monkeypatch.setattr(desktop, '_other_application_is_fullscreen', lambda: False)
     native = mock.Mock()
     actions = mock.Mock()
     actions.attach_mock(native, 'native')
@@ -79,7 +80,7 @@ def test_repeated_output_presentation_preserves_focus_but_selector_accepts_input
     monkeypatch.setattr(desktop, 'prepare_dynamic_window', setup)
     for _ in range(2):
         game_mode._show_dynamic_window(widget)
-        assert actions.mock_calls == [mock.call.prepare(widget), mock.call.widget.show(),
+        assert actions.mock_calls == [mock.call.prepare(widget), mock.call.widget.show(), mock.call.prepare(widget),
                                       mock.call.native.orderFrontRegardless()]
         actions.reset_mock()
     game_mode._show_dynamic_window(widget, activate=True)
@@ -186,6 +187,7 @@ def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path
     from PyQt5.QtWidgets import QApplication
     import dynamic_workspace
     import ocr
+    from radial_menu import ActionWheel
 
     app = QApplication.instance()
     assert app.platformName() == 'cocoa'
@@ -196,6 +198,7 @@ def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path
     monkeypatch.setattr(main.DarkThemeApp, 'sync_autostart_state', lambda self, **kwargs: False)
     monkeypatch.setattr(main.DarkThemeApp, '_maybe_start_first_run_guide', lambda self: None)
     monkeypatch.setattr(ocr, 'get_cached_ocr_config', lambda: config.copy())
+    monkeypatch.setattr(ocr, 'installed_ocr_language_codes', lambda **kwargs: ['en', 'ru'])
     monkeypatch.setattr(ocr, 'save_translation_history', lambda *args: None)
     monkeypatch.setattr(game_mode.GameTranslationOverlay, '_start_scanning', lambda self: None)
     owner = main.DarkThemeApp()
@@ -299,6 +302,19 @@ app.run()
             assert source_is_active()
             controls.set_toolbar_visible(False)
             controls.set_toolbar_visible(True)
+        wheel = ActionWheel()
+        try:
+            assert wheel.present(rect.center(), config, 'en', True)
+            eventually(lambda: above_fullscreen(wheel))
+            assert source_is_active()
+        finally:
+            wheel.close()
+        selector = dynamic_workspace.PairedRegionSelector(source_id)
+        try:
+            eventually(lambda: above_fullscreen(selector) and desktop._native_window(selector).isKeyWindow())
+            assert source_is_active()
+        finally:
+            selector.close()
         owner.toggle_window_visibility()
         eventually(lambda: above_fullscreen(owner))
         assert source_is_active(), 'showing the translator interrupted the game'

@@ -430,6 +430,18 @@ def prepare_dynamic_window(widget):
     return window
 
 
+def present_dynamic_panel(widget, *, take_keyboard=False):
+    prepare_dynamic_window(widget)
+    widget.show()
+    # Cocoa may replace the native surface when Qt first maps a panel or
+    # changes a window's type. Apply the policy to that actual surface.
+    window = prepare_dynamic_window(widget)
+    if window is not None:
+        window.orderFrontRegardless()
+        if take_keyboard:
+            window.makeKeyWindow()
+
+
 def _other_application_is_fullscreen():
     import AppKit
     application = AppKit.NSApplication.sharedApplication()
@@ -489,13 +501,7 @@ def show_main_panel_over_fullscreen(widget, position):
     if widget.isMinimized():
         widget.setWindowState(widget.windowState() & ~Qt.WindowMinimized)
     widget.move(position)
-    prepare_dynamic_window(widget)
-    widget.show()
-    # QCocoaWindow can replace its NSWindow with a new NSPanel while mapping
-    # the changed Qt window type. Configure and order the actual mapped panel.
-    window = prepare_dynamic_window(widget)
-    if window is not None:
-        window.orderFrontRegardless()
+    present_dynamic_panel(widget)
 
 
 def restore_main_window_flags(widget):

@@ -621,17 +621,17 @@ def _keep_overlay_visible_without_focus(widget):
 def _show_dynamic_window(widget, *, activate=False, raise_window=True):
     cocoa = platform_support.IS_MAC and QtGui.QGuiApplication.platformName() == 'cocoa'
     if cocoa:
-        from macos_desktop import prepare_dynamic_window
-        native = prepare_dynamic_window(widget)
+        from macos_desktop import _other_application_is_fullscreen, prepare_dynamic_window, present_dynamic_panel
+        if not activate or _other_application_is_fullscreen():
+            # Qt 5 raises the entire process on Cocoa. A nonactivating panel
+            # may take keyboard input during region selection in the game's Space.
+            if activate:
+                widget.setAttribute(QtCore.Qt.WA_ShowWithoutActivating, True)
+            present_dynamic_panel(widget, take_keyboard=activate)
+            return
+        prepare_dynamic_window(widget)
     widget.show()
-    if cocoa and native is None:
-        native = prepare_dynamic_window(widget)
-    if cocoa and not activate:
-        # QWidget.raise_() on Qt 5 Cocoa also activates our process. Restoring
-        # an output after a screen grab must leave keyboard input with the game.
-        if native is not None:
-            native.orderFrontRegardless()
-    elif raise_window:
+    if raise_window:
         widget.raise_()
     if activate:
         widget.activateWindow()

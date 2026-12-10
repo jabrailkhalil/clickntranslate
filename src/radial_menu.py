@@ -126,10 +126,11 @@ class ActionWheel(QtWidgets.QWidget):
         self.setAccessibleName(radial_text(language, 'title'))
         self.setAccessibleDescription(radial_text(language, 'help'))
         self.setWindowTitle(radial_text(language, 'title'))
-        if sys.platform == 'darwin' and QtGui.QGuiApplication.platformName() == 'cocoa':
-            from macos_desktop import prepare_dynamic_window
-            prepare_dynamic_window(self)
-        self.show()
+        if sys.platform == 'darwin' and QtGui.QGuiApplication.platformName() == 'cocoa' and not self.local_popup:
+            from macos_desktop import present_dynamic_panel
+            present_dynamic_panel(self)
+        else:
+            self.show()
         self.update()
         return True
 
