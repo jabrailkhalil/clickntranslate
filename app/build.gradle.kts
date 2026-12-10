@@ -245,16 +245,23 @@ dependencies {
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:${libs.versions.okhttp.get()}")
 }
 
+abstract class ScreenshotJavaAgent : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val agentClasspath: ConfigurableFileCollection
+
+    override fun asArguments() = listOf("-javaagent:${agentClasspath.singleFile.absolutePath}")
+}
+
 // Optional native Compose rendering; no screenshot tooling ships inside the APK.
 if (providers.gradleProperty("uiSnapshots").isPresent) {
     apply(plugin = "app.cash.paparazzi")
     android.sourceSets.getByName("test").java.srcDir("src/uiSnapshot/java")
     val snapshotAgent = configurations.create("snapshotAgent") { isTransitive = false }
     dependencies.add(snapshotAgent.name, "net.bytebuddy:byte-buddy-agent:1.15.10")
+    val agentArguments = objects.newInstance<ScreenshotJavaAgent>()
+    agentArguments.agentClasspath.from(snapshotAgent)
     tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-        doFirst {
-            jvmArgs("-javaagent:${snapshotAgent.singleFile.absolutePath}")
-        }
+        jvmArgumentProviders.add(agentArguments)
     }
 }
 
