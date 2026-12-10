@@ -20,6 +20,11 @@ on:
         description: Test this exact commit on macOS, without building or signing packages
         type: string
         required: false
+      qa_system:
+        description: macOS for an exact-commit QA run
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
   workflow_call:
     inputs:
       architecture:
@@ -54,8 +59,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.architecture == 'arm64' && '[{"runner":"macos-15","arch":"arm64"}]' || inputs.architecture == 'x86_64' && '[{"runner":"macos-15-intel","arch":"x86_64"}]' || '[{"runner":"macos-15","arch":"arm64"},{"runner":"macos-15-intel","arch":"x86_64"}]') }}
-    runs-on: ${{ matrix.runner }}
+        system:
+          - ${{ inputs.qa_revision && inputs.qa_system == 'macos-26' && 'macos-26' || 'macos-15' }}
+        arch: ${{ fromJSON(inputs.architecture == 'arm64' && '["arm64"]' || inputs.architecture == 'x86_64' && '["x86_64"]' || '["arm64","x86_64"]') }}
+    name: build (${{ matrix.system }}${{ matrix.arch == 'x86_64' && '-intel' || '' }}, ${{ matrix.arch }})
+    runs-on: ${{ format('{0}{1}', matrix.system, matrix.arch == 'x86_64' && '-intel' || '') }}
     timeout-minutes: 45
     env:
       VENV: .venv-macos
