@@ -333,6 +333,8 @@ app.run()
         params = http.get.call_args.kwargs['params']
         assert (params['sl'], params['tl'], params['q']) == ('en', 'ru', 'The garden gate is open.')
         assert above_fullscreen(overlay) and source_is_active()
+        assert overlay.grab().save(str(tmp_path / 'translated-region.png'))
+        assert controls.grab().save(str(tmp_path / 'session-controls.png'))
         wheel = ActionWheel()
         try:
             assert wheel.present(rect.center(), config, 'en', True)
@@ -344,6 +346,7 @@ app.run()
         try:
             eventually(lambda: above_fullscreen(selector) and desktop._native_window(selector).isKeyWindow())
             assert source_is_active()
+            assert selector.toolbar.grab().save(str(tmp_path / 'region-selector-tools.png'))
             QTest.keyClick(selector, QtCore.Qt.Key_Escape)
             eventually(lambda: not selector.isVisible() and source_is_active())
         finally:

@@ -137,6 +137,7 @@ jobs:
             build/macos/fullscreen-tests/run.json
             build/macos/fullscreen-tests/radial/*.png
             build/macos/fullscreen-tests/cases/test_main_and_hotkey_language*/*.png
+            build/macos/fullscreen-tests/cases/test_native_output*/*.png
           if-no-files-found: ignore
       - name: Build and exercise native bundle
         if: '!inputs.signing_only && !inputs.qa_revision'
