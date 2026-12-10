@@ -152,8 +152,14 @@ def test_linux_local_chord_preserves_context_click_and_uninstalls_cleanly(monkey
         QtTest.QTest.mousePress(widget, QtCore.Qt.LeftButton)
         QtTest.QTest.mouseRelease(widget, QtCore.Qt.LeftButton)
         QtTest.QTest.mouseRelease(widget, QtCore.Qt.RightButton)
+        context_request()  # Some backends deliver this after the chord's release.
         app.processEvents()
         assert actions == ["open", "release"] and len(menus) == 1
+        QtTest.QTest.mousePress(widget, QtCore.Qt.RightButton)
+        context_request()
+        QtTest.QTest.mouseRelease(widget, QtCore.Qt.RightButton)
+        app.processEvents()
+        assert len(menus) == 2
     finally:
         monitor.stop()
         widget.deleteLater()

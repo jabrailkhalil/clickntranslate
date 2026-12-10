@@ -17,6 +17,7 @@ class _QtMouseMonitor(QtCore.QObject):
         self.held = set()
         self.chord = False
         self.context = None
+        self.ignore_release_context = False
         self.app = QtWidgets.QApplication.instance()
         self.app.installEventFilter(self)
 
@@ -29,9 +30,14 @@ class _QtMouseMonitor(QtCore.QObject):
             self.held.clear()
             self.chord = False
             self.context = None
+            self.ignore_release_context = False
         if not isinstance(receiver, QtWidgets.QWidget):
             return False
         if kind == QtCore.QEvent.ContextMenu and event.reason() == QtGui.QContextMenuEvent.Mouse:
+            if self.ignore_release_context:
+                # X11 can deliver the native context request after the chord's right-up.
+                self.ignore_release_context = False
+                return True
             if "r" in self.held:
                 if not self.chord:
                     self.context = (weakref.ref(receiver), QtGui.QContextMenuEvent(
@@ -54,6 +60,8 @@ class _QtMouseMonitor(QtCore.QObject):
             return False
         if down:
             self.held.add(button)
+            if button == "r":
+                self.ignore_release_context = False
         else:
             self.held.remove(button)
         point = event.globalPos()
@@ -62,6 +70,7 @@ class _QtMouseMonitor(QtCore.QObject):
             self.chord = True
             self.context = None
         if not down and button == "r":
+            self.ignore_release_context = self.chord
             if self.context is not None and not self.chord:
                 target, menu_event = self.context
                 widget = target()
