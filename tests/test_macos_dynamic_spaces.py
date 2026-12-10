@@ -193,11 +193,13 @@ def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path
     from PyQt5.QtWidgets import QApplication
     import dynamic_workspace
     import ocr
+    import translater
     from radial_menu import ActionWheel
 
     app = QApplication.instance()
     assert app.platformName() == 'cocoa'
-    config = dict(main.DEFAULT_CONFIG, game_show_toolbar=True, game_pause_when_inactive=False)
+    config = dict(main.DEFAULT_CONFIG, game_show_toolbar=True, game_pause_when_inactive=True,
+                  ocr_engine='Apple Vision', translator_engine='Google')
     monkeypatch.setattr(main, 'LAYOUT_EDITOR_MODE', True)
     monkeypatch.setattr(main, 'get_cached_config', lambda: config.copy())
     monkeypatch.setattr(main.DarkThemeApp, 'save_config', lambda self: None)
@@ -206,6 +208,13 @@ def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path
     monkeypatch.setattr(ocr, 'get_cached_ocr_config', lambda: config.copy())
     monkeypatch.setattr(ocr, 'installed_ocr_language_codes', lambda **kwargs: ['en', 'ru'])
     monkeypatch.setattr(ocr, 'save_translation_history', lambda *args: None)
+    monkeypatch.setattr(translater, 'get_cached_translator_config', lambda: config.copy())
+    # Keep the source, native Vision worker, translation queue and provider parser
+    # real. A fixed network response makes the test independent of Google.
+    http = mock.Mock()
+    http.get.return_value.status_code = 200
+    http.get.return_value.json.return_value = [[['Ворота открыты.']]]
+    monkeypatch.setattr(translater, '_get_http_session', lambda: http)
     monkeypatch.setattr(game_mode.GameTranslationOverlay, '_start_scanning', lambda self: None)
     owner = main.DarkThemeApp()
     owner.show()
@@ -258,8 +267,8 @@ app.run()
     fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file),
                                   str(enter_fullscreen), str(state_file)])
     try:
-        def eventually(predicate):
-            deadline = time.monotonic() + 10
+        def eventually(predicate, timeout=10):
+            deadline = time.monotonic() + timeout
             while not predicate():
                 assert fullscreen.poll() is None, 'the fullscreen test application exited'
                 if time.monotonic() >= deadline:
@@ -311,6 +320,19 @@ app.run()
             assert source_is_active()
             controls.set_toolbar_visible(False)
             controls.set_toolbar_visible(True)
+        frame = QtGui.QImage(620, 110, QtGui.QImage.Format_RGB32)
+        frame.fill(QtCore.Qt.white)
+        painter = QtGui.QPainter(frame)
+        font = QtGui.QFont('Helvetica')
+        font.setPixelSize(43)
+        painter.setFont(font)
+        painter.drawText(frame.rect(), QtCore.Qt.AlignCenter, 'The garden gate is open.')
+        painter.end()
+        overlay._start_ocr(frame)
+        eventually(lambda: overlay.translation_label.text() == 'Ворота открыты.', timeout=30)
+        params = http.get.call_args.kwargs['params']
+        assert (params['sl'], params['tl'], params['q']) == ('en', 'ru', 'The garden gate is open.')
+        assert above_fullscreen(overlay) and source_is_active()
         wheel = ActionWheel()
         try:
             assert wheel.present(rect.center(), config, 'en', True)
