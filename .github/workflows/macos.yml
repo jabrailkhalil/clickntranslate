@@ -111,9 +111,12 @@ jobs:
           CNT_RADIAL_QA_IMAGES: build/macos/fullscreen-tests/radial
         run: |
           .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
+            --basetemp=build/macos/fullscreen-tests/cases \
             tests/test_macos_dynamic_spaces.py::test_native_output_and_shortcut_above_another_apps_fullscreen_space \
             tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
-            tests/test_hotkey_language_picker.py tests/test_macos_popup_rendering.py
+            tests/test_hotkey_language_picker.py tests/test_macos_popup_rendering.py \
+            tests/test_language_popup_stability.py::test_main_and_hotkey_language_search_shrinks_without_moving_input \
+            tests/test_language_popup_stability.py::test_standalone_search_near_bottom_preserves_downward_anchor_and_keyboard_selection
       - name: Keep platform test results
         if: always() && !inputs.signing_only
         uses: actions/upload-artifact@v4
@@ -125,6 +128,7 @@ jobs:
             build/macos/fullscreen-tests/results.xml
             build/macos/fullscreen-tests/run.json
             build/macos/fullscreen-tests/radial/*.png
+            build/macos/fullscreen-tests/cases/test_main_and_hotkey_language*/*.png
           if-no-files-found: ignore
       - name: Build and exercise native bundle
         if: '!inputs.signing_only && !inputs.qa_revision'
