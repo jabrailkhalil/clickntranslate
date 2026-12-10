@@ -112,6 +112,41 @@ jobs:
           .venv-macos/bin/python tools/run_regression_tests.py --output build/macos/portable-tests \
             tests/test_macos_*.py tests/test_translation_chunks.py tests/test_ocr_text_layout.py \
             tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py tests/test_radial_posix.py
+      - name: Verify the native icon service on the Tahoe Intel runner
+        if: inputs.qa_revision && runner.environment == 'github-hosted' && matrix.system == 'macos-26' && matrix.arch == 'x86_64'
+        timeout-minutes: 3
+        run: |
+          "$VENV/bin/python" - <<'PY'
+          import os, plistlib, subprocess, sys
+          from pathlib import Path
+
+          probe = [sys.executable, "-c", (
+              "from AppKit import NSWorkspace; "
+              "image=NSWorkspace.sharedWorkspace().iconForFile_('/Applications'); "
+              "assert image.TIFFRepresentation().length() > 0"
+          )]
+          try:
+              subprocess.run(probe, check=True, timeout=12)
+          except subprocess.TimeoutExpired:
+              build = subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()
+              if build != "25G76":
+                  raise
+              # actions/runner-images#14751: the virtual GPU in this image
+              # aborts the per-user icon service during Metal shader loading.
+              label = "com.apple.iconservices.iconservicesagent"
+              session = f"gui/{os.getuid()}"
+              template = Path("/System/Library/LaunchAgents") / f"{label}.plist"
+              settings = plistlib.loads(template.read_bytes())
+              settings.setdefault("EnvironmentVariables", {})["MTL_ERROR_MODE"] = "nslog"
+              override = Path(os.environ["RUNNER_TEMP"]) / template.name
+              override.write_bytes(plistlib.dumps(settings))
+              print("The stock icon lookup stalled. Restarting this VM's icon renderer.", flush=True)
+              subprocess.run(["launchctl", "bootout", f"{session}/{label}"], check=False, timeout=25)
+              subprocess.run(["launchctl", "enable", f"{session}/{label}"], check=True, timeout=15)
+              subprocess.run(["launchctl", "bootstrap", session, str(override)], check=True, timeout=25)
+              subprocess.run(probe, check=True, timeout=30)
+          print("The native system icon returned a rendered bitmap.")
+          PY
       - name: Test fullscreen overlays and render the radial menu on Cocoa
         if: '!inputs.signing_only'
         timeout-minutes: 10
