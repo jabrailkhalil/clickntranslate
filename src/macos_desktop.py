@@ -416,8 +416,16 @@ def _place_in_space(window, *, all_spaces, floating):
 
 def prepare_dynamic_window(widget):
     """Configure Qt's real NSWindow before Cocoa first orders it on screen."""
+    import AppKit
+    from PyQt5.QtCore import Qt
     window = _native_window(widget)
     if window is not None:
+        if window.isKindOfClass_(AppKit.NSPanel):
+            window.setFloatingPanel_(True)
+            if widget.testAttribute(Qt.WA_ShowWithoutActivating):
+                mask = window.styleMask() | AppKit.NSWindowStyleMaskNonactivatingPanel
+                if mask != window.styleMask():
+                    window.setStyleMask_(mask)
         _place_in_space(window, all_spaces=True, floating=True)
     return window
 

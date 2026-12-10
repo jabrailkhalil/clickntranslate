@@ -27,6 +27,8 @@ def cocoa(monkeypatch):
         NSWindowCollectionBehaviorAuxiliary=1 << 17,
         NSWindowCollectionBehaviorCanJoinAllApplications=1 << 18,
         NSModalPanelWindowLevel=8,
+        NSPanel=object(),
+        NSWindowStyleMaskNonactivatingPanel=1 << 7,
         NSApplicationPresentationFullScreen=1 << 10,
         NSApplication=mock.Mock(),
     )
@@ -42,6 +44,8 @@ def cocoa(monkeypatch):
 @pytest.mark.parametrize('stage_manager', [False, True])
 def test_dynamic_panels_join_fullscreen_without_discarding_unrelated_flags(monkeypatch, cocoa, stage_manager):
     native = mock.Mock()
+    native.isKindOfClass_.return_value = True
+    native.styleMask.return_value = 0
     native.level.return_value = 40
     unrelated = 1 << 4
     native.collectionBehavior.return_value = (
@@ -51,7 +55,11 @@ def test_dynamic_panels_join_fullscreen_without_discarding_unrelated_flags(monke
     if not stage_manager:
         monkeypatch.delattr(cocoa, 'NSWindowCollectionBehaviorCanJoinAllApplications')
     monkeypatch.setattr(desktop, '_native_window', lambda widget: native)
-    assert desktop.prepare_dynamic_window(object()) is native
+    widget = mock.Mock()
+    widget.testAttribute.return_value = True
+    assert desktop.prepare_dynamic_window(widget) is native
+    native.setFloatingPanel_.assert_called_once_with(True)
+    native.setStyleMask_.assert_called_once_with(cocoa.NSWindowStyleMaskNonactivatingPanel)
     expected = unrelated | cocoa.NSWindowCollectionBehaviorCanJoinAllSpaces | cocoa.NSWindowCollectionBehaviorFullScreenAuxiliary
     if stage_manager:
         expected |= cocoa.NSWindowCollectionBehaviorCanJoinAllApplications
@@ -184,7 +192,7 @@ window = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
 window.setCollectionBehavior_(A.NSWindowCollectionBehaviorFullScreenPrimary)
 def report(phase):
     frame = window.frame()
-    info = dict(phase=phase, native_fullscreen=bool(window.styleMask() & A.NSWindowStyleMaskFullScreen),
+    info = dict(phase=phase, number=int(window.windowNumber()), native_fullscreen=bool(window.styleMask() & A.NSWindowStyleMaskFullScreen),
                 front=bool(app.isActive()), frame=[frame.origin.x, frame.origin.y, frame.size.width, frame.size.height],
                 presentation=int(app.currentSystemPresentationOptions()))
     dest=Path(sys.argv[3])
@@ -209,7 +217,7 @@ def open_window():
 AppHelper.callAfter(open_window)
 app.run()
 """
-    overlay = None
+    overlay = controls = None
     enter_fullscreen = tmp_path / 'enter-fullscreen'
     state_file = tmp_path / 'source-state.json'
     fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file),
@@ -221,7 +229,17 @@ app.run()
                 assert fullscreen.poll() is None, 'the fullscreen test application exited'
                 if time.monotonic() >= deadline:
                     state = state_file.read_text() if state_file.exists() else 'not started'
-                    pytest.fail(f'WindowServer timed out; source app: {state}')
+                    ours = {}
+                    for label, widget in (('main', owner), ('output', overlay), ('controls', controls)):
+                        if widget is not None:
+                            native = desktop._native_window(widget)
+                            ours[label] = dict(number=int(native.windowNumber()), level=int(native.level()),
+                                               collection=int(native.collectionBehavior()), style=int(native.styleMask()),
+                                               visible=bool(native.isVisible()), active_space=bool(native.isOnActiveSpace()))
+                    stack = [(int(e['kCGWindowOwnerPID']), int(e['kCGWindowNumber']), int(e['kCGWindowLayer']))
+                             for e in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
+                             if e['kCGWindowOwnerPID'] in (fullscreen.pid, os.getpid())]
+                    pytest.fail(f'WindowServer timed out; source {state}, our windows {ours}, visible front-to-back {stack}')
                 QTest.qWait(50)
 
         def source_is_active():
@@ -248,6 +266,7 @@ app.run()
         assert source_is_active()
         enter_fullscreen.touch()
         eventually(lambda: json.loads(state_file.read_text())['phase'] == 'entered')
+        source_id = json.loads(state_file.read_text())['number']
         assert desktop._other_application_is_fullscreen(), state_file.read_text()
         for _ in range(2):
             eventually(lambda: above_fullscreen(overlay) and above_fullscreen(controls))
