@@ -4701,8 +4701,8 @@ HELP_CONTENT = {
     "en": [
         ("Quick Start", [
             "<b>1.</b> Press the copy or translate hotkey.",
-            "<b>2.</b> Select the screen area that contains text.",
-            "<b>3.</b> Choose the OCR/source language from the flag selector when needed.",
+            "<b>2.</b> If needed, choose the language of the text on the capture toolbar.",
+            "<b>3.</b> Drag over the text you want to recognize.",
             "<b>4.</b> The app copies recognized text or shows the translation.",
         ]),
         ("Interface Language", [
@@ -4764,8 +4764,8 @@ HELP_CONTENT = {
     "ru": [
         ("Быстрый старт", [
             "<b>1.</b> Нажмите горячую клавишу копирования или перевода.",
-            "<b>2.</b> Выделите область экрана с текстом.",
-            "<b>3.</b> При необходимости выберите язык OCR/исходного текста через флаг.",
+            "<b>2.</b> Если нужно, выберите язык текста на панели захвата.",
+            "<b>3.</b> Выделите мышью область экрана с нужным текстом.",
             "<b>4.</b> Программа скопирует распознанный текст или покажет перевод.",
         ]),
         ("Язык интерфейса", [
@@ -4827,8 +4827,8 @@ HELP_CONTENT = {
     "es": [
         ("Inicio rapido", [
             "<b>1.</b> Pulsa el atajo de copiar o traducir.",
-            "<b>2.</b> Selecciona el area de la pantalla con texto.",
-            "<b>3.</b> Elige el idioma OCR/origen con la bandera cuando haga falta.",
+            "<b>2.</b> Si hace falta, elige el idioma del texto en la barra de captura.",
+            "<b>3.</b> Arrastra el puntero sobre el texto que quieres reconocer.",
             "<b>4.</b> La app copia el texto reconocido o muestra la traduccion.",
         ]),
         ("Idioma de la interfaz", [
@@ -4890,8 +4890,8 @@ HELP_CONTENT = {
     "de": [
         ("Schnellstart", [
             "<b>1.</b> Drucken Sie das Kopieren- oder Ubersetzen-Tastenkurzel.",
-            "<b>2.</b> Markieren Sie den Bildschirmbereich mit Text.",
-            "<b>3.</b> Wahlen Sie bei Bedarf die OCR-/Quellsprache uber die Flagge.",
+            "<b>2.</b> Wählen Sie bei Bedarf die Sprache des Textes in der Aufnahmeleiste.",
+            "<b>3.</b> Ziehen Sie mit der Maus einen Rahmen um den gewünschten Text.",
             "<b>4.</b> Die App kopiert erkannten Text oder zeigt die Ubersetzung.",
         ]),
         ("Sprache der Oberflache", [
@@ -4953,8 +4953,8 @@ HELP_CONTENT = {
     "fr": [
         ("Demarrage rapide", [
             "<b>1.</b> Appuyez sur le raccourci de copie ou de traduction.",
-            "<b>2.</b> Selectionnez la zone de l'ecran contenant du texte.",
-            "<b>3.</b> Choisissez la langue OCR/source avec le drapeau si besoin.",
+            "<b>2.</b> Si nécessaire, choisissez la langue du texte dans la barre de capture.",
+            "<b>3.</b> Faites glisser le pointeur pour encadrer le texte à reconnaître.",
             "<b>4.</b> L'app copie le texte reconnu ou affiche la traduction.",
         ]),
         ("Langue de l'interface", [
@@ -5016,8 +5016,8 @@ HELP_CONTENT = {
     "zh": [
         ("快速开始", [
             "<b>1.</b> 按复制或翻译快捷键。",
-            "<b>2.</b> 选择屏幕上包含文字的区域。",
-            "<b>3.</b> 需要时通过旗帜选择 OCR/源语言。",
+            "<b>2.</b> 如有需要，在截图工具栏选择文字的语言。",
+            "<b>3.</b> 拖动鼠标，选中要识别的文字区域。",
             "<b>4.</b> 应用会复制识别文本或显示翻译。",
         ]),
         ("界面语言", [
@@ -5079,8 +5079,8 @@ HELP_CONTENT = {
 
     'pt': [('Início rápido',
       ['<b>1.</b> Pressione o atalho copiar ou traduzir.',
-       '<b>2.</b> Selecione a área da tela que contém texto.',
-       '<b>3.</b> Escolha o OCR/idioma de origem no seletor de sinalizadores quando necessário.',
+       '<b>2.</b> Se necessário, escolha o idioma do texto na barra de captura.',
+       '<b>3.</b> Arraste o cursor sobre o texto que deseja reconhecer.',
        '<b>4.</b> O aplicativo copia o texto reconhecido ou mostra a tradução.']),
      ('Idioma da interface',
       ['Use o botão de bandeira na barra de título para mudar o idioma da interface.',
@@ -5171,8 +5171,8 @@ HELP_CONTENT = {
        'atalhos.'])],
     'it': [('Avvio rapido',
       ['<b>1.</b> Premere la scorciatoia copia o traduci.',
-       "<b>2.</b> Selezionare l'area dello schermo che contiene testo.",
-       '<b>3.</b> Scegliere la lingua OCR/origine dal selettore flag quando necessario.',
+       '<b>2.</b> Se necessario, scegli la lingua del testo nella barra di acquisizione.',
+       '<b>3.</b> Trascina il puntatore per selezionare il testo da riconoscere.',
        "<b>4.</b> L'app copia il testo riconosciuto o mostra la traduzione."]),
      ('Lingua dell’interfaccia',
       ['Utilizzare il pulsante bandiera nella barra del titolo per cambiare la lingua '
@@ -5269,8 +5269,8 @@ HELP_CONTENT = {
 
     'ar': [('البدء السريع',
       ['<b>1.</b> اضغط اختصار النسخ أو الترجمة.',
-       '<b>2.</b> حدد المنطقة التي تحتوي على النص على الشاشة.',
-       '<b>3.</b> اختر لغة التعرف على النص أو لغة المصدر من قائمة العلم عند الحاجة.',
+       '<b>2.</b> عند الحاجة، اختر لغة النص من شريط أدوات الالتقاط.',
+       '<b>3.</b> اسحب المؤشر لتحديد النص الذي تريد التعرف عليه.',
        '<b>4.</b> ينسخ التطبيق النص الذي تعرف عليه أو يعرض ترجمته.']),
      ('لغة الواجهة',
       ['استخدم زر العلم في شريط العنوان لتغيير لغة الواجهة.',
@@ -5352,8 +5352,8 @@ HELP_CONTENT = {
 
     'tr': [('Hızlı başlangıç',
       ['<b>1.</b> Kopyalama veya çeviri kısayoluna basın.',
-       '<b>2.</b> Metin içeren ekran alanını seçin.',
-       '<b>3.</b> Gerektiğinde bayrak seçicisinden OCR/kaynak dilini seçin.',
+       '<b>2.</b> Gerekirse yakalama araç çubuğundan metnin dilini seçin.',
+       '<b>3.</b> Tanınacak metni seçmek için fareyi sürükleyin.',
        '<b>4.</b> Uygulama tanınan metni kopyalar veya çeviriyi gösterir.']),
      ('Arayüz dili',
       ['Arayüz dilini değiştirmek için başlık çubuğundaki bayrak düğmesini kullanın.',
@@ -5431,8 +5431,8 @@ HELP_CONTENT = {
        'Otomatik başlatmayı veya kısayolları etkinleştirmeden önce klasörü kalıcı konumuna taşıyın.'])],
     'hi': [('जल्दी शुरू करें',
       ['<b>1.</b> कॉपी या अनुवाद शॉर्टकट दबाएँ।',
-       '<b>2.</b> टेक्स्ट वाला स्क्रीन क्षेत्र चुनें।',
-       '<b>3.</b> ज़रूरत हो तो झंडे वाले चयन से OCR/स्रोत भाषा चुनें।',
+       '<b>2.</b> ज़रूरत हो तो कैप्चर टूलबार में टेक्स्ट की भाषा चुनें।',
+       '<b>3.</b> जिस टेक्स्ट को पहचानना है, उस पर माउस खींचकर उसे चुनें।',
        '<b>4.</b> ऐप पहचाना टेक्स्ट कॉपी करता है या अनुवाद दिखाता है।']),
      ('इंटरफ़ेस की भाषा',
       ['इंटरफ़ेस की भाषा बदलने के लिए शीर्षक पट्टी के झंडे का बटन दबाएँ।',
@@ -5508,8 +5508,8 @@ HELP_CONTENT = {
        'अपने आप शुरू करना या शॉर्टकट बनाने से पहले फ़ोल्डर को अंतिम स्थान पर रखें।'])],
     'id': [('Mulai cepat',
       ['<b>1.</b> Tekan pintasan salin atau terjemahkan.',
-       '<b>2.</b> Pilih area layar yang berisi teks.',
-       '<b>3.</b> Pilih bahasa OCR/sumber dari pemilih bendera jika diperlukan.',
+       '<b>2.</b> Jika perlu, pilih bahasa teks di bilah alat tangkapan layar.',
+       '<b>3.</b> Seret penunjuk untuk memilih teks yang ingin dikenali.',
        '<b>4.</b> Aplikasi menyalin teks yang dikenali atau menampilkan terjemahan.']),
      ('Bahasa antarmuka',
       ['Gunakan tombol bendera di bilah judul untuk mengganti bahasa antarmuka.',
