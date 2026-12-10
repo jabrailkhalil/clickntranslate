@@ -144,10 +144,16 @@ def exercise(folder):
 
         chord()
         assert QtTest.QTest.qWaitForWindowExposed(controller.wheel)
-        screenshot(folder / 'gesture.png')
+        def wheel_painted():
+            path = folder / 'gesture.png'
+            screenshot(path)
+            frame = QtGui.QImage(str(path))
+            # A software cursor is also visible in a compositor screenshot.
+            # Sample the interior on all sides of it.
+            return (not frame.isNull() and all(frame.pixelColor(320 + dx, 220 + dy).name() != '#38536a'
+                    for dx in (-20, 20) for dy in (-20, 20)))
+        expect('wheel_painted_at_pointer', wheel_painted)
         frame = QtGui.QImage(str(folder / 'gesture.png'))
-        assert not frame.isNull()
-        assert frame.pixelColor(320, 220).name() != '#38536a', 'Wheel is not painted at the gesture'
         corner = controller.wheel.width() // 2 - 8
         for dx in (-corner, corner):
             for dy in (-corner, corner):

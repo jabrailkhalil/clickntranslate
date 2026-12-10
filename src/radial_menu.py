@@ -363,13 +363,23 @@ class RadialMenuController(QtCore.QObject):
         elif sys.platform == 'win32':
             from selection_platform import foreground_token
             self.target = foreground_token() if source is None else source
-        if self.wheel is not None and self.wheel.local_popup != local_popup:
+        parent = self.owner
+        if app.platformName().startswith('wayland'):
+            # Wayland places top-level tools itself. A popup needs the mapped
+            # surface that received the buttons, including in fullscreen.
+            local_popup = True
+            active = app.activeWindow()
+            if active is not None and active is not self.wheel:
+                parent = active
+        parent = native_window_parent(parent) if local_popup else None
+        if self.wheel is not None and (self.wheel.local_popup != local_popup
+                or (local_popup and self.wheel.parentWidget() is not parent)):
             self.wheel.dismissed.disconnect(self._dismissed)
             self.wheel.hide()
             self.wheel.deleteLater()
             self.wheel = None
         if self.wheel is None:
-            self.wheel = ActionWheel(local_popup=local_popup, owner=self.owner)
+            self.wheel = ActionWheel(local_popup=local_popup, owner=parent)
             self.wheel.clicked.connect(self._choose)
             self.wheel.dismissed.connect(self._dismissed)
         if not self.wheel.present(point, self.owner.config, self.owner.current_interface_language,
