@@ -138,7 +138,39 @@ def _install_sentence_splitter(loaded_tr):
             setattr(loaded_tr, attribute, _SentenceSplitter)
 
 
-def _ensure_argos_available():
+def _legacy_argos_package_reader(sdk):
+    """Keep unpacked legacy models independent if an adjacent package is damaged."""
+    from pathlib import Path
+
+    def get_installed_packages(path=None):
+        packages = []
+        with sdk.package_lock:
+            for root in sdk.settings.package_dirs if path is None else path:
+                try:
+                    candidates = list(Path(root).iterdir())
+                except OSError:
+                    continue
+                for candidate in candidates:
+                    try:
+                        if not candidate.is_dir():
+                            continue
+                        model = sdk.Package(candidate)
+                        if model.type == 'translate' and not (
+                            isinstance(model.from_code, str) and model.from_code.strip()
+                            and isinstance(model.to_code, str) and model.to_code.strip()
+                        ):
+                            continue
+                        packages.append(model)
+                    except (AttributeError, OSError, TypeError, ValueError):
+                        # An incomplete extraction or unreadable metadata file
+                        # must not suppress all other directories in this profile.
+                        continue
+        return packages
+
+    return get_installed_packages
+
+
+def _ensure_argos_available(*, strict_installed_packages=False):
     global HAS_ARGOS, arg_pkg, arg_tr, _argos_import_error
     if not HAS_ARGOS:
         return False
@@ -180,6 +212,8 @@ def _ensure_argos_available():
         if previous_spacy is _MODULE_NOT_LOADED:
             sys.modules.pop("spacy", None)
     _install_sentence_splitter(loaded_tr)
+    if not strict_installed_packages:
+        loaded_pkg.get_installed_packages = _legacy_argos_package_reader(loaded_pkg)
     arg_pkg = loaded_pkg
     arg_tr = loaded_tr
     return True

@@ -220,7 +220,12 @@ def _fit_dynamic_flag(control, width):
         lines.append(line)
     control.setText('\n'.join(lines))
     control.setAccessibleName(original)
-    control.setFixedHeight(max(SETTINGS_ROW_HEIGHT, control.sizeHint().height()+2))
+    # Single-line fallback glyphs may fit the common row even when Qt's
+    # fallback font line box has a much taller sizeHint. Keep the two columns
+    # aligned in that case, while leaving genuinely wrapped captions room.
+    text_height = (control.sizeHint().height() if len(lines) > 1
+                   else metrics.tightBoundingRect(control.text()).height())
+    control.setFixedHeight(max(SETTINGS_ROW_HEIGHT, text_height + 2))
 
 
 def fit_dynamic_flags(settings):
@@ -478,6 +483,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         grid.addWidget(_flag(control), row, 0, 1, 1 if row < 3 else 3, Qt.AlignLeft)
     from capture_memory_settings import make_control, text as memory_text
     settings.capture_memory_label = QLabel(memory_text(lang, 'label'), content)
+    settings.capture_memory_label.setFixedHeight(SETTINGS_ROW_HEIGHT)
     settings.capture_memory_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     settings.capture_memory_label.setStyleSheet('font-size:14px; margin:0; padding:0;')
     settings.capture_memory_modes = make_control(settings, content)

@@ -484,3 +484,33 @@ def test_worker_protocol_rejects_multiple_responses(tmp_path):
     worker.write_text('print(\'{"result":"one","error":""}\')\nprint(\'{"result":"two","error":""}\')\n', encoding='utf-8')
     with unittest.TestCase().assertRaisesRegex(RuntimeError, 'invalid output'):
         translater._run_argos_worker_request_inner({'action': 'probe'}, timeout=10, _worker_path=str(worker))
+
+
+def test_legacy_worker_probes_a_valid_direction_beside_damaged_package_metadata(tmp_path, monkeypatch):
+    from importlib.util import find_spec
+    import pytest
+
+    if find_spec('argostranslate') is None:
+        pytest.skip('Argos runtime is not installed')
+    root = tmp_path / 'packages'
+    for name, metadata in (
+        ('broken', []),
+        ('invalid-language', {'from_code': ['en'], 'to_code': 'de'}),
+        ('unfinished', None),
+        ('en_es', {'from_code': 'en', 'to_code': 'es', 'from_name': 'English', 'to_name': 'Spanish'}),
+    ):
+        folder = root / name
+        folder.mkdir(parents=True)
+        if metadata is not None:
+            (folder / 'metadata.json').write_text(json.dumps(metadata), encoding='utf-8')
+    monkeypatch.delenv('CLICKNTRANSLATE_ARGOS_WORKER', raising=False)
+    monkeypatch.delenv('ARGOS_TRANSLATE_PACKAGE_DIR', raising=False)
+    monkeypatch.setenv('ARGOS_PACKAGES_DIR', str(root))
+    for variable in ('XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'):
+        monkeypatch.setenv(variable, str(tmp_path / variable))
+    reply = translater._run_argos_worker_request_inner(
+        {'action': 'probe', 'source_code': 'en', 'target_code': 'es'},
+        timeout=30, _worker_path=str(ROOT / 'src' / 'argos_worker.py'),
+    )
+    assert reply['error'] == '' and reply['pair_installed'] is True
+    assert (root / 'broken' / 'metadata.json').read_text(encoding='utf-8') == '[]'

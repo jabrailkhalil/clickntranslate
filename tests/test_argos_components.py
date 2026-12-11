@@ -158,7 +158,8 @@ def test_managed_adapter_ignores_inherited_remote_provider_setting(tmp_path, mon
     # main() normally owns a child process; restore its path override here.
     monkeypatch.setattr(portable_paths, 'portable_base_dir', portable_paths.portable_base_dir)
     checked = []
-    def load():
+    def load(*, strict_installed_packages):
+        assert strict_installed_packages
         checked.append(os.environ['ARGOS_MODEL_PROVIDER'])
         return True
     fake = SimpleNamespace(_ensure_argos_available=load,
