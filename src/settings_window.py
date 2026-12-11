@@ -8794,17 +8794,19 @@ class OcrLanguageManagerDialog(QDialog):
                     self._package_sizes_ready.emit(error)
                 except RuntimeError:
                     pass
-            if (load_sizes and catalog is not None and isinstance(exc, ComponentError)
-                    and exc.code == 'no_compatible_update'):
-                # No signed bundle for this platform. Preserve previously installed
-                # local packages without asking a legacy worker to fetch an index.
+            if load_sizes and (catalog is None or
+                    (isinstance(exc, ComponentError) and exc.code == 'no_compatible_update')):
+                # An unreachable signed catalog or missing platform bundle says
+                # nothing about models already on disk. The legacy SDK's index
+                # getter may attempt a download even when refresh=False.
                 try:
-                    pairs = sorted(translater.argos_installed_direct_pairs_fast())
+                    from translater import argos_installed_direct_pairs_fast
+                    pairs = sorted(argos_installed_direct_pairs_fast())
                     packages = [dict(source_code=source, target_code=target, version='',
                                      installed=True, available=False,
                                      package_name=f'translate-{source}_{target}') for source, target in pairs]
-                except OSError:
-                    pass  # Still notify the UI if a local mount vanished during the scan.
+                except (ImportError, OSError):
+                    pass  # Still report the catalog error if local metadata is unreadable.
             elif refresh:
                 try:
                     packages = translater.argos_package_catalog(refresh=False)
