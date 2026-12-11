@@ -514,3 +514,54 @@ def test_legacy_worker_probes_a_valid_direction_beside_damaged_package_metadata(
     )
     assert reply['error'] == '' and reply['pair_installed'] is True
     assert (root / 'broken' / 'metadata.json').read_text(encoding='utf-8') == '[]'
+
+
+def _linux_legacy_argos_profile(tmp_path, monkeypatch):
+    import pytest
+
+    if not platform_support.IS_LINUX or importlib.util.find_spec('argostranslate') is None:
+        pytest.skip('Linux Argos runtime is required')
+    home = tmp_path / 'home'
+    legacy = home / '.local' / 'share' / 'argos-translate' / 'packages'
+    model = legacy / 'en_es'
+    model.mkdir(parents=True)
+    (model / 'metadata.json').write_text(json.dumps({
+        'from_code': 'en', 'to_code': 'es', 'from_name': 'English', 'to_name': 'Spanish',
+    }), encoding='utf-8')
+    monkeypatch.setenv('HOME', str(home))
+    for variable in ('XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'):
+        monkeypatch.setenv(variable, str(tmp_path / variable))
+    for variable in ('CLICKNTRANSLATE_ARGOS_WORKER', 'ARGOS_PACKAGES_DIR', 'ARGOS_TRANSLATE_PACKAGE_DIR'):
+        monkeypatch.delenv(variable, raising=False)
+    return legacy
+
+
+def test_linux_worker_finds_legacy_argos_package_after_xdg_data_home_changes(tmp_path, monkeypatch):
+    legacy = _linux_legacy_argos_profile(tmp_path, monkeypatch)
+    assert translater.argos_installed_direct_pairs_fast([legacy]) == {('en', 'es')}
+    reply = translater._run_argos_worker_request_inner(
+        {'action': 'probe', 'source_code': 'en', 'target_code': 'es'},
+        timeout=25, _worker_path=str(ROOT / 'src' / 'argos_worker.py'),
+    )
+    assert reply['error'] == '' and reply['pair_installed'] is True
+
+
+def test_linux_strict_argos_runtime_keeps_its_package_directory_isolated(tmp_path, monkeypatch):
+    legacy = _linux_legacy_argos_profile(tmp_path, monkeypatch)
+    packages = tmp_path / 'managed-packages'
+    packages.mkdir()
+    monkeypatch.setenv('ARGOS_PACKAGES_DIR', str(packages))
+    script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import translater
+assert translater._ensure_argos_available(strict_installed_packages=True)
+assert Path(sys.argv[2]) not in translater.arg_pkg.settings.package_dirs
+assert Path(sys.argv[3]) in translater.arg_pkg.settings.package_dirs
+"""
+    result = subprocess.run(
+        [sys.executable, '-c', script, str(ROOT / 'src'), str(legacy), str(packages)],
+        timeout=25, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr

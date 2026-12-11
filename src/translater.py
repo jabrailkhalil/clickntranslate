@@ -194,9 +194,11 @@ def _ensure_argos_available(*, strict_installed_packages=False):
     try:
         import argostranslate.package as loaded_pkg
         import argostranslate.translate as loaded_tr
-        if platform_support.IS_MAC:
-            # Source versions before 1.7.1 used the upstream ~/.local path.
-            # Continue to read those models without moving or deleting them.
+        if platform_support.IS_MAC or (platform_support.IS_LINUX and not strict_installed_packages):
+            # Older macOS builds and Linux sessions before an XDG data-directory
+            # change can leave models at the upstream default. Keep the current
+            # SDK paths first and include the old path in the ordinary worker.
+            # Managed Linux workers must remain in their isolated package root.
             from pathlib import Path
             legacy = Path.home() / '.local/share/argos-translate/packages'
             if legacy.is_dir() and legacy not in loaded_pkg.settings.package_dirs:

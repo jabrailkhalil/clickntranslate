@@ -615,3 +615,37 @@ def test_argos_missing_platform_bundle_keeps_existing_directions_without_queryin
     assert table.item(0, 0).data(QtCore.Qt.UserRole) == 'en->de'
     assert table.item(0, 0).checkState() == QtCore.Qt.Checked
     assert table._package_download_unavailable
+
+
+@pytest.mark.parametrize("has_legacy_model", [False, True])
+def test_argos_unreachable_signed_catalog_shows_only_installed_directions(
+        center, monkeypatch, tmp_path, has_legacy_model):
+    from component_catalog import ComponentError
+
+    dialog, _, _ = center
+    packages_root = tmp_path / "packages"
+    if has_legacy_model:
+        existing = packages_root / "translate-en_es"
+        existing.mkdir(parents=True)
+        (existing / "metadata.json").write_text(
+            '{"from_code":"en","to_code":"es"}', encoding="utf-8")
+    monkeypatch.setenv("CLICKNTRANSLATE_COMPONENTS_DIR", str(tmp_path / "components"))
+    monkeypatch.setattr("translater._argos_package_data_dirs", lambda: [packages_root])
+    monkeypatch.setattr("settings_window.managed_install_supported", lambda: True)
+    with (mock.patch.object(dialog, "_refresh_catalog", side_effect=ComponentError("catalog_unavailable")),
+          mock.patch("translater.argos_package_catalog", side_effect=RuntimeError("legacy index unavailable")) as legacy):
+        dialog._load_argos_catalog_worker(refresh=True)
+
+    assert "catalog_unavailable" in dialog._argos_catalog_error
+    expected = [("en", "es", True, False)] if has_legacy_model else []
+    assert [(pkg["source_code"], pkg["target_code"], pkg["installed"], pkg["available"])
+            for pkg in dialog._argos_catalog] == expected
+    legacy.assert_not_called()
+    table = dialog.argos_table
+    dialog._populate_argos_table(table)
+    install = next(button for button in table._package_action_buttons
+                   if button.property("packageAction") == "install")
+    assert not install.isEnabled()
+    if has_legacy_model:
+        assert table.item(0, 0).data(QtCore.Qt.UserRole) == "en->es"
+        assert table.item(0, 0).checkState() == QtCore.Qt.Checked
