@@ -744,6 +744,10 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             return True
         return super()._target_is_active()
 
+    def _clear_inactive_scene(self):
+        self._output_frame = QtGui.QImage()
+        super()._clear_inactive_scene()
+
     def change_style(self, **values):
         self.output_style = output_style({**self.output_style, **values})
         self._apply_style()

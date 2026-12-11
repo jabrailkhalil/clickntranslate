@@ -615,6 +615,27 @@ def _current_game_capture(overlay, generation):
     return not overlay._closed and not overlay.paused and overlay._ocr_generation == generation
 
 
+def _game_target_available(overlay):
+    """Discard the old scene once per focus loss, even during slow OCR."""
+    try:
+        if overlay._target_is_active():
+            overlay._target_suspended = False
+            return True
+    except Exception:
+        # A window can disappear during a native foreground query. Wait for
+        # the next tick instead of capturing whatever is underneath it.
+        if not overlay._target_suspended:
+            logging.getLogger('clickntranslate.game').debug('Cannot inspect live target', exc_info=True)
+    if not overlay._target_suspended:
+        overlay._target_suspended = True
+        _cancel_game_session(overlay)
+        overlay._last_frame = ()
+        overlay._empty_ocr_frames = 0
+        overlay._clear_inactive_scene()
+        notify_current_activity('idle', f'live:{id(overlay)}', only_if_busy=True)
+    return False
+
+
 def _grab_game_frame(overlay, grab):
     """A synchronous window-system grab may dispatch another timer or a stop."""
     generation = overlay._ocr_generation
@@ -1260,7 +1281,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._has_ocr_source = False
         self._has_shown_translation = False
         self._startup_frame_visible = True
-        self._created_at = time.monotonic()
+        self._target_suspended = False
         self._bound_window_rect = _window_rect(self.target_window)
         self._bound_offset = (
             self.region.topLeft() - self._bound_window_rect.topLeft()
@@ -1494,13 +1515,18 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         if platform_support.IS_MAC:
             from macos_desktop import window_application_is_active
             return window_application_is_active(self.target_window)
-        # Give Windows a moment to return focus after the selector closes.
-        if time.monotonic() - self._created_at < 1.0:
-            return True
         if _window_is_minimized(self.target_window):
             return False
         foreground = _foreground_window()
         return foreground in {self.target_window, int(self.winId())}
+
+    def _clear_inactive_scene(self):
+        self.card.hide()
+        self._source_frame = QtGui.QImage()
+        self._last_source_text = ''
+        self._similar_source_text = ''
+        self._pending_source_text = ''
+        self._set_status("paused", active=False)
 
     def _grab_region(self):
         screen = QtWidgets.QApplication.screenAt(self.region.center())
@@ -1510,7 +1536,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         return _grab_game_pixels(self, (self,), screen, local)
 
     def _scan_once(self):
-        if self._closed or self.paused or self._capture_busy or self._ocr_busy:
+        if (self._closed or self.paused or not _game_target_available(self)
+                or self._capture_busy or self._ocr_busy):
             return
         try:
             self._update_bound_region()
@@ -1521,7 +1548,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             # A bound window may be in transit between two displays.
             invalid_region = self._source_screen is None or (
                 platform_support.IS_MAC and not self._source_screen.geometry().contains(self.region))
-            if invalid_region or not self._target_is_active():
+            if invalid_region:
                 self.card.hide()
                 self._last_frame = ()
                 self._last_source_text = ''
@@ -1529,7 +1556,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                 self._pending_source_text = ''
                 if self._translation_cancel is not None:
                     self._translation_cancel.set()
-                self._set_status("capture_error" if invalid_region else "paused", active=False)
+                self._set_status("capture_error", active=False)
                 return
             if platform_support.IS_MAC:
                 _start_macos_capture(self, self._source_screen, self.region)
@@ -1548,12 +1575,13 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object, str)
     def _on_macos_capture(self, image, error):
-        if self._closed or self.paused or _stop_on_lost_screen_access(self):
+        if (self._closed or self.paused or _stop_on_lost_screen_access(self)
+                or not _game_target_available(self)):
             return
         try:
             self._update_bound_region()
             screen = QtWidgets.QApplication.screenAt(self.region.center())
-            if not _mac_capture_matches_display(self, screen, self.region) or not self._target_is_active():
+            if not _mac_capture_matches_display(self, screen, self.region):
                 return
             if error:
                 self._set_status('capture_error', active=False)
@@ -1676,13 +1704,13 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str)
     def _on_api_ocr_error(self, error):
-        if self._closed or self.paused:
+        if self._closed or self.paused or not _game_target_available(self):
             return
         self._set_status("ocr_error", active=False)
         self.status_label.setToolTip(str(error))
 
     def _consume_ocr_result(self, text, translated=None):
-        if self._closed or self.paused or not self._target_is_active():
+        if self._closed or self.paused or not _game_target_available(self):
             return
         self._has_ocr_source = True
         normalized = normalize_game_ocr_text(text, join_paragraphs=self.config.get('ocr_join_paragraphs', True) is True)
@@ -1772,7 +1800,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(int, str, str, str)
     def _apply_translation(self, revision, source_text, translated, error):
-        if self._closed or revision != self._revision:
+        if self._closed or revision != self._revision or self.paused or not _game_target_available(self):
             return
         if self._ocr_busy:
             # The newest capture may already contain another paragraph. Let
@@ -1784,12 +1812,6 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._pending_source_text = ''
         was_cancelled = self._translation_cancel is not None and self._translation_cancel.is_set()
         self._translation_cancel = None
-        if self.paused or not self._target_is_active():
-            self._last_source_text = ''
-            self._similar_source_text = ''
-            self._last_frame = ()
-            notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
-            return
         if pending:
             self._start_translation(pending)
             return
@@ -2101,6 +2123,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self.config = get_cached_ocr_config()
         self.engine = self.config.get('translator_engine', 'Google')
         self.paused = False
+        self._target_suspended = False
         self._live = LiveTextState()
         self._requested_texts = set()
         self.language = str(self.config.get("interface_language", "en"))
@@ -2260,22 +2283,22 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self.update()
         notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
 
+    def _clear_inactive_scene(self):
+        self._settle_timer.stop()
+        self._blocks = []
+        self._last_layout_signature = ()
+        self._pending_lines = None
+        self._live.reset_visible()
+        self.screenshot = QtGui.QPixmap()
+        self._set_status("paused")
+
     def _grab_screen(self):
         local = QtCore.QRect(QtCore.QPoint(), self._screen.geometry().size())
         return _grab_game_pixels(self, (self, self.controls), self._screen, local)
 
     def _scan_once(self):
-        if self._closed or self.paused or self._capture_busy or self._ocr_busy:
-            return
-        if not self._target_is_active():
-            self._blocks = []
-            self._last_frame = ()
-            self._last_layout_signature = ()
-            self._pending_lines = None
-            self._live.reset_visible()
-            if self._translation_cancel is not None:
-                self._translation_cancel.set()
-            self._set_status("paused")
+        if (self._closed or self.paused or not _game_target_available(self)
+                or self._capture_busy or self._ocr_busy):
             return
         if platform_support.IS_MAC:
             try:
@@ -2298,13 +2321,13 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object, str)
     def _on_macos_capture(self, image, error):
-        if self._closed or self.paused or _stop_on_lost_screen_access(self):
+        if (self._closed or self.paused or _stop_on_lost_screen_access(self)
+                or not _game_target_available(self)):
             return
         generation = self._ocr_generation
         self._display_changed()
         if (not _current_game_capture(self, generation)
-                or not _mac_capture_matches_display(self, self._screen, self._display_geometry)
-                or not self._target_is_active()):
+                or not _mac_capture_matches_display(self, self._screen, self._display_geometry)):
             return
         if error:
             self._set_status('capture_error', error=True)
@@ -2365,7 +2388,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
     def _on_position_ocr_result(self, lines):
         from ocr import _group_screen_ocr_lines
 
-        if self._closed or self.paused or not self._target_is_active():
+        if self._closed or self.paused or not _game_target_available(self):
             return
         direct_values = getattr(lines, 'translations', None)
         # Vision providers already return paragraph bounds and matching
@@ -2511,7 +2534,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(int, object, str, bool)
     def _apply_translation(self, revision, blocks, error, final=True):
-        if self._closed or revision != self._revision:
+        if self._closed or revision != self._revision or self.paused or not _game_target_available(self):
             return
         if self._ocr_busy:
             self._deferred_translation = (revision, blocks, error, final)
@@ -2520,13 +2543,6 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         was_cancelled = self._translation_cancel is not None and self._translation_cancel.is_set()
         if final:
             self._translation_cancel = None
-        if self.paused or not self._target_is_active():
-            self._last_frame = ()
-            self._last_layout_signature = ()
-            self._pending_lines = None
-            self._live.reset_visible()
-            notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
-            return
         self._pending_lines = None
         if error and not was_cancelled:
             notify_current_activity('error', f'live:{id(self)}')
