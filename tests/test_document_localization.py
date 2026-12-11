@@ -101,11 +101,18 @@ def test_document_gui_passes_ui_language_separately_from_translation_languages(d
     document.lang = locale
     document.load_plain_text('Source text')
     monkeypatch.setattr(main, '_resolve_translation_provider', lambda _owner, engine, *args: engine)
-    monkeypatch.setattr(main.threading, 'Thread', lambda target, **kwargs: SimpleNamespace(start=lambda: jobs.append(target)))
+    # Keep the document worker deterministic without replacing Thread inside
+    # the process-wide history writer or leaving it with a fake worker.
+    def deferred(target, **kwargs):
+        return SimpleNamespace(start=lambda: jobs.append(target))
+
+    monkeypatch.setattr(main, 'threading', mock.Mock(wraps=main.threading, Thread=deferred))
+    monkeypatch.setattr(main, 'save_translation_history', mock.Mock())
     with mock.patch.object(main, 'translate_document_text', return_value=('Translated', [])) as translate:
         document._start_translation('Source text')
         jobs.pop()()
     assert translate.call_args.kwargs['interface_language'] == locale
+    assert not jobs
 
 
 @pytest.mark.parametrize('locale,enabled_word,optional_word', [
