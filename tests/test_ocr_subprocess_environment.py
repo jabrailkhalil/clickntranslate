@@ -155,3 +155,113 @@ def test_real_pytesseract_version_failure_can_be_retried(frozen_tesseract, monke
     assert str(module.get_tesseract_version(cached=False)) == "5.3.4"
     assert len(calls) == 3
     assert all(env["LD_LIBRARY_PATH"] == user_libraries for env in calls)
+
+
+@pytest.mark.parametrize("mac", [False, True])
+def test_stale_empty_tesseract_data_cannot_hide_working_system_model_or_offer_phantom_language(
+    tmp_path, monkeypatch, mac,
+):
+    from settings_window import OcrLanguageManagerDialog
+
+    monkeypatch.setattr(platform_support, "IS_LINUX", not mac)
+    monkeypatch.setattr(platform_support, "IS_MAC", mac)
+    monkeypatch.setattr(platform_support, "IS_WINDOWS", False)
+    monkeypatch.setattr(ocr, "get_portable_dir", lambda: str(tmp_path / 'app'))
+    command = tmp_path / 'opt' / 'bin' / 'tesseract'
+    command.parent.mkdir(parents=True)
+    command.touch()
+    monkeypatch.setattr(ocr.ScreenCaptureOverlay, "get_tesseract_cmd", lambda: str(command))
+    stale = tmp_path / 'old data'
+    stale.mkdir()
+    for code in ('eng', 'fra'):
+        (stale / f'{code}.traineddata').touch()
+    (stale / 'rus.traineddata').write_bytes(b'custom model')
+    monkeypatch.setenv("TESSDATA_PREFIX", str(stale))
+    system = tmp_path / 'system'
+    system.mkdir()
+    (system / 'eng.traineddata').write_bytes(b'working model')
+    monkeypatch.setattr(ocr, '_system_tessdata_dirs', lambda: [str(system)])
+    # --list-langs enumerates filenames and even includes empty models.
+    output = f'List of available languages in "{stale}" (3):\neng\nfra\nrus\n'
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 0, output))
+    assert set(ocr._tesseract_installed_language_codes()) == {'en', 'ru'}
+    data_dirs = ocr._tesseract_data_directories(str(command))
+    assert OcrLanguageManagerDialog._tesseract_language_installed(None, 'rus', data_dirs)
+    assert not OcrLanguageManagerDialog._tesseract_language_installed(None, 'fra', data_dirs)
+    assert ocr._configure_installed_tesseract_data(str(command), 'fra') == ''
+    assert ocr._configure_installed_tesseract_data(str(command), 'eng') == str(system)
+    assert ocr._configure_installed_tesseract_data(str(command), 'rus') == str(stale)
+    assert os.environ["TESSDATA_PREFIX"] == str(stale)
+
+
+def test_overlapping_tesseract_jobs_keep_their_own_model_directory(
+    tmp_path, frozen_tesseract, monkeypatch,
+):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    pytesseract, _libs, _inherited = frozen_tesseract
+    data_dirs = {}
+    for code in ('eng', 'rus'):
+        directory = tmp_path / code
+        directory.mkdir()
+        (directory / (code + '.traineddata')).write_bytes(b'model')
+        data_dirs[code] = str(directory)
+    monkeypatch.setattr(ocr, '_tesseract_data_directories', lambda _cmd: list(data_dirs.values()))
+    monkeypatch.setenv('TESSDATA_PREFIX', str(tmp_path / 'original'))
+    ocr._configure_pytesseract_system_environment(pytesseract)
+    barrier = threading.Barrier(2, timeout=5)
+    observed = {}
+
+    def recognize(_image, lang, **_kwargs):
+        barrier.wait()
+        observed[lang] = pytesseract.pytesseract.subprocess_args()['env']['TESSDATA_PREFIX']
+        return 'hello'
+
+    monkeypatch.setattr(pytesseract, 'image_to_string', recognize)
+    image = Image.new("RGB", (400, 200), "white")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(ocr._recognize_tesseract_variants_with_cmd, [('raw', image)],
+                            '/usr/bin/tesseract', code, 'test', 'test') for code in data_dirs]
+        assert all(job.result(timeout=10) == 'hello' for job in jobs)
+    assert observed == data_dirs
+    assert os.environ['TESSDATA_PREFIX'] == str(tmp_path / 'original')
+
+
+@pytest.mark.parametrize("mac", [False, True])
+def test_system_tesseract_sibling_language_data_is_never_owned_by_app(tmp_path, monkeypatch, mac):
+    from settings_window import OcrLanguageManagerDialog
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(platform_support, 'IS_LINUX', not mac)
+    monkeypatch.setattr(platform_support, 'IS_MAC', mac)
+    monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
+    monkeypatch.setattr(ocr, 'get_portable_dir', lambda: str(tmp_path / 'app'))
+    command = tmp_path / 'system' / 'bin' / 'tesseract'
+    command.parent.mkdir(parents=True)
+    command.touch()
+    monkeypatch.setattr(platform_support, 'system_tesseract_command', lambda: str(command))
+    monkeypatch.setattr(ocr, '_system_tessdata_dirs', lambda: [])
+    model = command.parent / 'tessdata' / 'eng.traineddata'
+    model.parent.mkdir()
+    model.write_bytes(b'custom system model')
+    dialog = SimpleNamespace(
+        _tesseract_data_dirs=lambda: (str(command), ocr._tesseract_data_directories(str(command))),
+        _tesseract_language_installed=Mock(return_value=False), _emit_language_progress=Mock(),
+        _cancel_requested=SimpleNamespace(is_set=lambda: False), _finish_language_task=Mock(),
+    )
+    OcrLanguageManagerDialog._remove_tesseract_worker(dialog, ['en'])
+    assert model.is_file()
+    assert 'system Tesseract' in dialog._finish_language_task.call_args.args[1]
+
+
+def test_disappeared_local_tesseract_command_allows_system_fallback(tmp_path, monkeypatch):
+    fallback = tmp_path / 'system' / 'tesseract'
+    fallback.parent.mkdir()
+    fallback.touch()
+    monkeypatch.setattr(platform_support, 'IS_LINUX', True)
+    monkeypatch.setattr(platform_support, 'IS_MAC', False)
+    monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
+    monkeypatch.setattr(platform_support, 'system_tesseract_command', lambda: str(fallback))
+    monkeypatch.setattr(ocr.ScreenCaptureOverlay, '_tesseract_cmd_cache', str(tmp_path / 'removed'))
+    assert ocr.ScreenCaptureOverlay.get_tesseract_cmd() == str(fallback)

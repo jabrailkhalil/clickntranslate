@@ -20,6 +20,12 @@ import platform_support  # noqa: E402
 import translater  # noqa: E402
 
 
+def _model_files(package, tokenizer='sentencepiece.model'):
+    (package / 'model').mkdir()
+    (package / 'model' / 'model.bin').write_bytes(b'model')
+    (package / tokenizer).write_bytes(b'tokenizer')
+
+
 @contextlib.contextmanager
 def no_translation_cache():
     """Keeps these tests away from the on-disk translation cache."""
@@ -409,6 +415,7 @@ class ArgosLanguagePairPlanTest(unittest.TestCase):
             ):
                 path = Path(package_root, folder)
                 path.mkdir()
+                _model_files(path)
                 path.joinpath("metadata.json").write_text(
                     json.dumps({"from_code": source, "to_code": target}),
                     encoding="utf-8",
@@ -467,6 +474,7 @@ def test_invalid_metadata_does_not_hide_other_installed_directions(tmp_path):
                            ('valid', {'from_code': ' EN ', 'to_code': 'de'})]:
         package = tmp_path / name
         package.mkdir()
+        _model_files(package)
         (package / 'metadata.json').write_text(json.dumps(metadata), encoding='utf-8')
     assert translater.argos_installed_direct_pairs_fast([tmp_path]) == {('en', 'de')}
 
@@ -477,6 +485,100 @@ def test_worker_protocol_survives_native_diagnostic(tmp_path):
                       'print(\'{"result":null,"pair_installed":false,"statuses":[],"error":""}\')\n', encoding='utf-8')
     result = translater._run_argos_worker_request_inner({'action': 'probe'}, timeout=10, _worker_path=str(worker))
     assert result['error'] == '' and result['pair_installed'] is False
+
+
+def test_worker_events_may_be_split_inside_utf8(tmp_path):
+    worker = tmp_path / 'fixture.py'
+    worker.write_text(r'''
+import json, sys, time
+with open(sys.argv[1], encoding='utf-8') as stream:
+    event_path = json.load(stream)['event_path']
+with open(event_path, 'ab', buffering=0) as output:
+    output.write(b'{"type":"status","message":"\xd0')
+    time.sleep(.35)
+    output.write(b'\x94\xd0\xb0"}\r\nnull\n')
+print('{"result":"ok","error":""}')
+''', encoding='utf-8')
+    statuses = []
+    result = translater._run_argos_worker_request_inner(
+        {'action': 'probe'}, status_callback=statuses.append, timeout=10, _worker_path=str(worker))
+    assert statuses == ['Да']
+    assert result['result'] == 'ok'
+
+
+def test_argos_discovery_follows_sdk_profile_without_loading_native_code(tmp_path, monkeypatch):
+    from translation_availability import missing_provider
+
+    monkeypatch.setattr(translater, '_managed_argos_runtime', lambda: None)
+    monkeypatch.setattr(translater, 'arg_pkg', None)
+    monkeypatch.setattr(translater, 'get_portable_dir', lambda: str(tmp_path / 'portable'))
+    for key in ('HOME', 'USERPROFILE', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME'):
+        monkeypatch.setenv(key, str(tmp_path / key))
+    monkeypatch.delenv('ARGOS_PACKAGES_DIR', raising=False)
+    config = tmp_path / 'XDG_CONFIG_HOME' / 'argos-translate' / 'settings.json'
+    config.parent.mkdir(parents=True)
+    for name, lang in [('profile', 'es'), ('custom', 'de')]:
+        package = tmp_path / name / (lang + '_en')
+        package.mkdir(parents=True)
+        _model_files(package, 'bpe.model')
+        (package / 'metadata.json').write_text(json.dumps({'from_code': lang, 'to_code': 'en'}))
+    config.write_text(json.dumps({'ARGOS_PACKAGES_DIR': str(tmp_path / 'profile')}))
+    assert missing_provider('argos', 'es', 'en') is None
+    assert missing_provider('argos', 'auto', 'en') is None
+    monkeypatch.setenv('ARGOS_PACKAGES_DIR', str(tmp_path / 'custom'))
+    assert translater.argos_installed_direct_pairs_fast() == {('de', 'en')}
+    monkeypatch.delenv('ARGOS_PACKAGES_DIR')
+    config.write_text('[]')
+    assert translater.argos_installed_direct_pairs_fast() == set()
+    assert translater.arg_pkg is None
+
+
+def test_incomplete_models_and_non_translation_packages_do_not_offer_routes(tmp_path):
+    for lang in ('de', 'it', 'es', 'fr', 'ru'):
+        package = tmp_path / ('en_' + lang)
+        package.mkdir()
+        metadata = {'from_code': 'en', 'to_code': lang}
+        if lang == 'ru':
+            metadata['type'] = 'sbd'
+        (package / 'metadata.json').write_text(json.dumps(metadata))
+        if lang != 'de':
+            _model_files(package)
+        if lang == 'it':
+            (package / 'model' / 'model.bin').write_bytes(b'')
+        if lang == 'fr':
+            (package / 'sentencepiece.model').unlink()
+    assert translater.argos_installed_direct_pairs_fast([tmp_path]) == {('en', 'es')}
+
+
+def test_legacy_offline_worker_cannot_inherit_an_online_argos_provider(tmp_path, monkeypatch):
+    import pytest
+
+    if importlib.util.find_spec('argostranslate') is None:
+        pytest.skip('Argos runtime is not installed')
+    for key in ('HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'ARGOS_PACKAGES_DIR'):
+        monkeypatch.setenv(key, str(tmp_path / key))
+    monkeypatch.setenv('ARGOS_MODEL_PROVIDER', 'LIBRETRANSLATE')
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import translater
+assert translater._ensure_argos_available()
+assert translater.arg_pkg.settings.model_provider.name == 'OPENNMT'
+"""
+    proc = subprocess.run([sys.executable, '-c', script, str(ROOT / 'src')],
+                          capture_output=True, timeout=25, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_argos_model_change_releases_the_sdk_cache_too(monkeypatch):
+    sdk = SimpleNamespace(installed_translates=[object()], get_installed_languages=mock.Mock())
+    monkeypatch.setattr(translater, 'arg_tr', sdk)
+    monkeypatch.setattr(translater, '_argos_languages_cache', {'de': object()})
+    monkeypatch.setattr(translater, '_argos_translations_cache', {('de', 'en'): object()})
+    translater._invalidate_argos_cache()
+    assert sdk.installed_translates == []
+    sdk.get_installed_languages.cache_clear.assert_called_once_with()
+    assert translater._argos_languages_cache is None and not translater._argos_translations_cache
 
 
 def test_worker_protocol_rejects_multiple_responses(tmp_path):
@@ -497,38 +599,51 @@ def test_legacy_worker_probes_a_valid_direction_beside_damaged_package_metadata(
         ('broken', []),
         ('invalid-language', {'from_code': ['en'], 'to_code': 'de'}),
         ('unfinished', None),
+        ('missing-model', {'from_code': 'en', 'to_code': 'de'}),
+        ('bad-display-name', {'from_code': 'it', 'from_name': [], 'to_code': 'ar'}),
         ('en_es', {'from_code': 'en', 'to_code': 'es', 'from_name': 'English', 'to_name': 'Spanish'}),
     ):
         folder = root / name
         folder.mkdir(parents=True)
+        if name not in ('missing-model', 'unfinished'):
+            _model_files(folder)
         if metadata is not None:
             (folder / 'metadata.json').write_text(json.dumps(metadata), encoding='utf-8')
     monkeypatch.delenv('CLICKNTRANSLATE_ARGOS_WORKER', raising=False)
     monkeypatch.delenv('ARGOS_TRANSLATE_PACKAGE_DIR', raising=False)
     monkeypatch.setenv('ARGOS_PACKAGES_DIR', str(root))
-    for variable in ('XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'):
+    monkeypatch.setattr(translater, 'get_portable_dir', lambda: str(tmp_path / 'portable'))
+    for variable in ('HOME', 'USERPROFILE', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'):
         monkeypatch.setenv(variable, str(tmp_path / variable))
     reply = translater._run_argos_worker_request_inner(
         {'action': 'probe', 'source_code': 'en', 'target_code': 'es'},
         timeout=30, _worker_path=str(ROOT / 'src' / 'argos_worker.py'),
     )
     assert reply['error'] == '' and reply['pair_installed'] is True
+    reply = translater._run_argos_worker_request_inner(
+        {'action': 'probe', 'source_code': 'en', 'target_code': 'de'},
+        timeout=30, _worker_path=str(ROOT / 'src' / 'argos_worker.py'),
+    )
+    assert reply['error'] == '' and reply['pair_installed'] is False
     assert (root / 'broken' / 'metadata.json').read_text(encoding='utf-8') == '[]'
 
 
-def _linux_legacy_argos_profile(tmp_path, monkeypatch):
+def _legacy_argos_profile(tmp_path, monkeypatch):
     import pytest
 
-    if not platform_support.IS_LINUX or importlib.util.find_spec('argostranslate') is None:
-        pytest.skip('Linux Argos runtime is required')
+    if importlib.util.find_spec('argostranslate') is None:
+        pytest.skip('Argos runtime is required')
     home = tmp_path / 'home'
     legacy = home / '.local' / 'share' / 'argos-translate' / 'packages'
     model = legacy / 'en_es'
     model.mkdir(parents=True)
+    _model_files(model)
     (model / 'metadata.json').write_text(json.dumps({
         'from_code': 'en', 'to_code': 'es', 'from_name': 'English', 'to_name': 'Spanish',
     }), encoding='utf-8')
     monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.setattr(translater, 'get_portable_dir', lambda: str(tmp_path / 'portable'))
     for variable in ('XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'):
         monkeypatch.setenv(variable, str(tmp_path / variable))
     for variable in ('CLICKNTRANSLATE_ARGOS_WORKER', 'ARGOS_PACKAGES_DIR', 'ARGOS_TRANSLATE_PACKAGE_DIR'):
@@ -536,8 +651,8 @@ def _linux_legacy_argos_profile(tmp_path, monkeypatch):
     return legacy
 
 
-def test_linux_worker_finds_legacy_argos_package_after_xdg_data_home_changes(tmp_path, monkeypatch):
-    legacy = _linux_legacy_argos_profile(tmp_path, monkeypatch)
+def test_worker_finds_legacy_argos_package_after_xdg_data_home_changes(tmp_path, monkeypatch):
+    legacy = _legacy_argos_profile(tmp_path, monkeypatch)
     assert translater.argos_installed_direct_pairs_fast([legacy]) == {('en', 'es')}
     reply = translater._run_argos_worker_request_inner(
         {'action': 'probe', 'source_code': 'en', 'target_code': 'es'},
@@ -546,8 +661,22 @@ def test_linux_worker_finds_legacy_argos_package_after_xdg_data_home_changes(tmp
     assert reply['error'] == '' and reply['pair_installed'] is True
 
 
-def test_linux_strict_argos_runtime_keeps_its_package_directory_isolated(tmp_path, monkeypatch):
-    legacy = _linux_legacy_argos_profile(tmp_path, monkeypatch)
+def test_worker_recognizes_portable_model_outside_sdk_roots(tmp_path, monkeypatch):
+    legacy = _legacy_argos_profile(tmp_path, monkeypatch)
+    portable = tmp_path / 'portable' / 'argos' / 'data' / 'argos-translate' / 'packages'
+    portable.parent.mkdir(parents=True)
+    legacy.rename(portable)
+    monkeypatch.setenv('ARGOS_PACKAGES_DIR', str(tmp_path / 'empty-packages'))
+    assert translater.argos_installed_direct_pairs_fast() == {('en', 'es')}
+    reply = translater._run_argos_worker_request_inner(
+        {'action': 'probe', 'source_code': 'en', 'target_code': 'es'},
+        timeout=25, _worker_path=str(ROOT / 'src' / 'argos_worker.py'),
+    )
+    assert reply['error'] == '' and reply['pair_installed'] is True
+
+
+def test_strict_argos_runtime_keeps_its_package_directory_isolated(tmp_path, monkeypatch):
+    legacy = _legacy_argos_profile(tmp_path, monkeypatch)
     packages = tmp_path / 'managed-packages'
     packages.mkdir()
     monkeypatch.setenv('ARGOS_PACKAGES_DIR', str(packages))

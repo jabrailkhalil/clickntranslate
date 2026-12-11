@@ -8418,7 +8418,8 @@ class OcrLanguageManagerDialog(QDialog):
         return tess_cmd, ocr._tesseract_data_directories(tess_cmd)
 
     def _tesseract_language_installed(self, tess_code, data_dirs):
-        return any(os.path.isfile(os.path.join(path, f"{tess_code}.traineddata")) for path in data_dirs)
+        import ocr
+        return any(ocr._tesseract_model_present(path, tess_code) for path in data_dirs)
 
     def _populate_tesseract_table(self, table):
         tess_cmd, data_dirs = self._tesseract_data_dirs()
@@ -8768,21 +8769,27 @@ class OcrLanguageManagerDialog(QDialog):
         error = ""
         packages = None
         catalog = None
-        load_sizes = refresh and managed_install_supported()
+        managed = managed_install_supported()
+        load_sizes = refresh and managed
         try:
             import translater
-            if load_sizes:
+            if managed:
                 from component_catalog import component_store_path
                 from component_store import ComponentStore
                 from component_argos import catalog_rows
                 store = ComponentStore(component_store_path())
                 previous = self._verified_catalog
                 with self._catalog_read_lock:
-                    with store.lock():
-                        catalog = self._refresh_catalog(store, previous)
-                    self._package_sizes_ready.emit(catalog)
+                    if refresh:
+                        with store.lock():
+                            catalog = self._refresh_catalog(store, previous)
+                        self._package_sizes_ready.emit(catalog)
+                    else:
+                        # Reopening the dialog and completing a language task
+                        # are local actions. Never fetch the SDK index here.
+                        catalog = self._verified_catalog
                     # catalog_rows acquires its own store lock for installed models.
-                    packages = catalog_rows(refresh=True, catalog_loader=lambda _root: catalog)
+                    packages = catalog_rows(refresh=catalog is not None, catalog_loader=lambda _root: catalog)
             else:
                 packages = translater.argos_package_catalog(refresh=refresh)
         except Exception as exc:
@@ -8794,24 +8801,20 @@ class OcrLanguageManagerDialog(QDialog):
                     self._package_sizes_ready.emit(error)
                 except RuntimeError:
                     pass
-            if load_sizes and (catalog is None or
-                    (isinstance(exc, ComponentError) and exc.code == 'no_compatible_update')):
-                # An unreachable signed catalog or missing platform bundle says
-                # nothing about models already on disk. The legacy SDK's index
-                # getter may attempt a download even when refresh=False.
-                try:
-                    from translater import argos_installed_direct_pairs_fast
-                    pairs = sorted(argos_installed_direct_pairs_fast())
-                    packages = [dict(source_code=source, target_code=target, version='',
-                                     installed=True, available=False,
-                                     package_name=f'translate-{source}_{target}') for source, target in pairs]
-                except (ImportError, OSError):
-                    pass  # Still report the catalog error if local metadata is unreadable.
+            if managed:
+                packages = []  # No verified download choices, but keep local models below.
             elif refresh:
                 try:
                     packages = translater.argos_package_catalog(refresh=False)
                 except Exception:
                     pass
+        if managed:
+            try:
+                from component_argos import with_local_directions
+                from translater import argos_installed_direct_pairs_fast
+                packages = with_local_directions(packages, argos_installed_direct_pairs_fast())
+            except (ImportError, OSError, ValueError) as exc:
+                error = error or str(exc)
         try:
             self._argos_result_ready.emit(str(error), packages)
         except RuntimeError:
@@ -16805,10 +16808,6 @@ finally {
         self._hide_tesseract_progress()
         if not backgrounded:
             self._restore_settings_view()
-        tessdata_dir = os.path.join(os.path.dirname(tesseract_path), "tessdata")
-        from component_runtime import tesseract_generation
-        if os.path.isdir(tessdata_dir) and not tesseract_generation(tesseract_path):
-            os.environ["TESSDATA_PREFIX"] = tessdata_dir
         self._reset_tesseract_runtime_cache()
         if getattr(self,'_component_tesseract_select_on_success',True):
             self._set_ocr_combo_silently("Tesseract")

@@ -598,7 +598,9 @@ def test_argos_missing_platform_bundle_keeps_existing_directions_without_queryin
     """The signed catalog can list zero Linux bundles after upgrading an AppImage."""
     dialog, _, _ = center
     existing = tmp_path / 'old-package' / 'translate-en_de'
-    existing.mkdir(parents=True)
+    (existing / 'model').mkdir(parents=True)
+    (existing / 'model' / 'model.bin').write_bytes(b'model')
+    (existing / 'bpe.model').write_bytes(b'tokenizer')
     (existing / 'metadata.json').write_text('{"from_code":"en","to_code":"de"}', encoding='utf-8')
     monkeypatch.setenv('CLICKNTRANSLATE_COMPONENTS_DIR', str(tmp_path / 'components'))
     monkeypatch.setattr('translater._argos_package_data_dirs', lambda: [existing.parent])
@@ -626,7 +628,9 @@ def test_argos_unreachable_signed_catalog_shows_only_installed_directions(
     packages_root = tmp_path / "packages"
     if has_legacy_model:
         existing = packages_root / "translate-en_es"
-        existing.mkdir(parents=True)
+        (existing / 'model').mkdir(parents=True)
+        (existing / 'model' / 'model.bin').write_bytes(b'model')
+        (existing / 'bpe.model').write_bytes(b'tokenizer')
         (existing / "metadata.json").write_text(
             '{"from_code":"en","to_code":"es"}', encoding="utf-8")
     monkeypatch.setenv("CLICKNTRANSLATE_COMPONENTS_DIR", str(tmp_path / "components"))
@@ -649,3 +653,33 @@ def test_argos_unreachable_signed_catalog_shows_only_installed_directions(
     if has_legacy_model:
         assert table.item(0, 0).data(QtCore.Qt.UserRole) == "en->es"
         assert table.item(0, 0).checkState() == QtCore.Qt.Checked
+
+
+@pytest.mark.parametrize("mode", ["no-catalog", "cached", "refresh"])
+def test_argos_local_inventory_and_verified_catalog_survive_reopening(
+        center, monkeypatch, tmp_path, mode):
+    from test_package_presentation import platform_size_catalog
+
+    dialog, _, _ = center
+    monkeypatch.setenv('CLICKNTRANSLATE_COMPONENTS_DIR', str(tmp_path / 'components'))
+    monkeypatch.setattr('settings_window.managed_install_supported', lambda: True)
+    monkeypatch.setattr('translater.argos_installed_direct_pairs_fast', lambda: {('es', 'en'), ('en', 'de')})
+    catalog = dict(platform_size_catalog(), revision=1)
+    catalog['bundles'][0].update(
+        component='translation.argos', languages=['es__en', 'de__fr'],
+        model_versions={'es__en': '2.0'}, language_files={'es__en': [], 'de__fr': []})
+    if mode == 'cached':
+        dialog._verified_catalog = catalog
+    with (mock.patch.object(dialog, '_refresh_catalog', return_value=catalog) as fetch,
+          mock.patch('translater.argos_package_catalog', side_effect=RuntimeError('offline index')) as sdk):
+        dialog._load_argos_catalog_worker(refresh=mode == 'refresh')
+    assert fetch.call_count == int(mode == 'refresh')
+    sdk.assert_not_called()
+    rows = {(p['source_code'], p['target_code']): p for p in dialog._argos_catalog}
+    assert len(rows) == len(dialog._argos_catalog)
+    assert rows['en', 'de']['installed'] and not rows['en', 'de']['available']
+    assert rows['es', 'en']['installed'] and not rows['es', 'en']['version']
+    if mode != 'no-catalog':
+        assert rows['de', 'fr']['available'] and not rows['de', 'fr']['installed']
+    else:
+        assert all(not row['available'] for row in rows.values())

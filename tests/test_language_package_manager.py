@@ -746,10 +746,10 @@ class LanguagePackageDialogTest(unittest.TestCase):
         finish.assert_called_once_with("Windows OCR")
 
     def test_tesseract_language_package_can_be_removed(self):
-        with tempfile.TemporaryDirectory() as root:
-            root_path = Path(root)
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(ocr, 'get_portable_dir', return_value=root):
+            root_path = Path(root) / 'ocr'
             tessdata = root_path / "tessdata"
-            tessdata.mkdir()
+            tessdata.mkdir(parents=True)
             traineddata = tessdata / "deu.traineddata"
             traineddata.write_bytes(b"model")
             self.owner.tesseract_path = str(root_path / "tesseract.exe")
@@ -1018,10 +1018,10 @@ class TesseractLanguageDownloadTest(unittest.TestCase):
             yield b"data"
 
     def test_strict_download_returns_verified_file(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            tessdata = Path(temp_dir) / "tessdata"
-            tessdata.mkdir()
-            executable = Path(temp_dir) / "tesseract.exe"
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(ocr, 'get_portable_dir', return_value=temp_dir):
+            tessdata = Path(temp_dir) / "ocr" / "tessdata"
+            tessdata.mkdir(parents=True)
+            executable = tessdata.parent / "tesseract.exe"
             executable.touch()
             with mock.patch("requests.get", return_value=self._Response()):
                 prepared = ocr._prepare_tesseract_data(
@@ -1038,10 +1038,10 @@ class TesseractLanguageDownloadTest(unittest.TestCase):
                 yield b"partial"
                 raise RuntimeError("connection lost")
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            tessdata = Path(temp_dir) / "tessdata"
-            tessdata.mkdir()
-            executable = Path(temp_dir) / "tesseract.exe"
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(ocr, 'get_portable_dir', return_value=temp_dir):
+            tessdata = Path(temp_dir) / "ocr" / "tessdata"
+            tessdata.mkdir(parents=True)
+            executable = tessdata.parent / "tesseract.exe"
             executable.touch()
             with mock.patch("requests.get", return_value=BrokenResponse()):
                 with self.assertRaisesRegex(RuntimeError, "connection lost"):
@@ -1056,10 +1056,10 @@ class TesseractLanguageDownloadTest(unittest.TestCase):
         class IncompleteResponse(self._Response):
             headers = {"Content-Length": "8"}
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            tessdata = Path(temp_dir) / "tessdata"
-            tessdata.mkdir()
-            executable = Path(temp_dir) / "tesseract.exe"
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(ocr, 'get_portable_dir', return_value=temp_dir):
+            tessdata = Path(temp_dir) / "ocr" / "tessdata"
+            tessdata.mkdir(parents=True)
+            executable = tessdata.parent / "tesseract.exe"
             executable.touch()
             with mock.patch("requests.get", return_value=IncompleteResponse()):
                 with self.assertRaisesRegex(RuntimeError, "received 4 of 8"):

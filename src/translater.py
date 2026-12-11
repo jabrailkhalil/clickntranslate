@@ -138,6 +138,25 @@ def _install_sentence_splitter(loaded_tr):
             setattr(loaded_tr, attribute, _SentenceSplitter)
 
 
+def _argos_model_files_present(folder):
+    """Cheap structural check for interrupted legacy or manual extractions."""
+    import stat
+
+    def has_data(path):
+        info = os.stat(path)
+        return stat.S_ISREG(info.st_mode) and info.st_size > 0
+
+    try:
+        # Match Argos' tokenizer preference, including a broken SentencePiece
+        # file next to a valid BPE model, which the SDK would never select.
+        tokenizer = os.path.join(folder, 'sentencepiece.model')
+        if not os.path.exists(tokenizer):
+            tokenizer = os.path.join(folder, 'bpe.model')
+        return has_data(os.path.join(folder, 'model', 'model.bin')) and has_data(tokenizer)
+    except OSError:
+        return False
+
+
 def _legacy_argos_package_reader(sdk):
     """Keep unpacked legacy models independent if an adjacent package is damaged."""
     from pathlib import Path
@@ -155,11 +174,20 @@ def _legacy_argos_package_reader(sdk):
                         if not candidate.is_dir():
                             continue
                         model = sdk.Package(candidate)
-                        if model.type == 'translate' and not (
-                            isinstance(model.from_code, str) and model.from_code.strip()
-                            and isinstance(model.to_code, str) and model.to_code.strip()
-                        ):
-                            continue
+                        if model.type == 'translate':
+                            if not (isinstance(model.from_code, str) and isinstance(model.to_code, str)
+                                    and _argos_model_files_present(candidate)):
+                                continue
+                            model.from_code = model.from_code.strip().lower()
+                            model.to_code = model.to_code.strip().lower()
+                            if not model.from_code or not model.to_code or model.from_code == model.to_code:
+                                continue
+                            # The SDK sorts all languages by name. One malformed
+                            # display name must not suppress unrelated languages.
+                            if not isinstance(model.from_name, str):
+                                model.from_name = model.from_code
+                            if not isinstance(model.to_name, str):
+                                model.to_name = model.to_code
                         packages.append(model)
                     except (AttributeError, OSError, TypeError, ValueError):
                         # An incomplete extraction or unreadable metadata file
@@ -177,6 +205,10 @@ def _ensure_argos_available(*, strict_installed_packages=False):
     if arg_pkg is not None and arg_tr is not None:
         return True
     _prepare_argos_environment()
+    # Argos is explicitly offline in this app. A user-wide SDK configuration
+    # can otherwise route local text to LibreTranslate or OpenAI.
+    previous_provider = os.environ.get('ARGOS_MODEL_PROVIDER')
+    os.environ['ARGOS_MODEL_PROVIDER'] = 'OPENNMT'
     # CTranslate2 imports torch only for model conversion helpers. Translation
     # does not need it, and loading torch after Qt on Windows can crash the
     # process. Make that optional import behave exactly like the frozen build,
@@ -194,21 +226,22 @@ def _ensure_argos_available(*, strict_installed_packages=False):
     try:
         import argostranslate.package as loaded_pkg
         import argostranslate.translate as loaded_tr
-        if platform_support.IS_MAC or (platform_support.IS_LINUX and not strict_installed_packages):
-            # Older macOS builds and Linux sessions before an XDG data-directory
-            # change can leave models at the upstream default. Keep the current
-            # SDK paths first and include the old path in the ordinary worker.
-            # Managed Linux workers must remain in their isolated package root.
+        loaded_pkg.settings.model_provider = loaded_pkg.settings.ModelProvider.OPENNMT
+        if not strict_installed_packages:
             from pathlib import Path
-            legacy = Path.home() / '.local/share/argos-translate/packages'
-            if legacy.is_dir() and legacy not in loaded_pkg.settings.package_dirs:
-                loaded_pkg.settings.package_dirs.append(legacy)
+            loaded_pkg.settings.package_dirs = [
+                Path(root) for root in _legacy_argos_package_dirs(loaded_pkg)
+            ]
     except Exception as exc:
         HAS_ARGOS = False
         _argos_import_error = exc
         print(f"Argos Translate недоступен: {exc}")
         return False
     finally:
+        if previous_provider is None:
+            os.environ.pop('ARGOS_MODEL_PROVIDER', None)
+        else:
+            os.environ['ARGOS_MODEL_PROVIDER'] = previous_provider
         if previous_torch is _MODULE_NOT_LOADED:
             sys.modules.pop("torch", None)
         if previous_spacy is _MODULE_NOT_LOADED:
@@ -340,6 +373,14 @@ def _invalidate_argos_cache():
     global _argos_languages_cache, _argos_translations_cache
     _argos_languages_cache = None
     _argos_translations_cache = {}
+    # Argos 1.11 holds native models both in the memoized language graph and
+    # in a process-global list keyed only by direction. Drop both on changes.
+    clear_languages = getattr(getattr(arg_tr, 'get_installed_languages', None), 'cache_clear', None)
+    if callable(clear_languages):
+        clear_languages()
+    cached = getattr(arg_tr, 'installed_translates', None)
+    if isinstance(cached, list):
+        cached.clear()
 
 def _get_translation_object(source_code, target_code):
     """Возвращает закэшированный объект перевода."""
@@ -792,23 +833,40 @@ def _argos_package_data_dirs():
     if runtime:
         return [str(path) for path in (runtime['folder'] / 'models').glob('*') if path.is_dir()]
     _prepare_argos_environment()
-    candidates = []
-    if arg_pkg is not None:
+    return _legacy_argos_package_dirs(arg_pkg)
+
+
+def _legacy_argos_package_dirs(sdk):
+    """Match the worker's package roots without importing Argos on the UI thread."""
+    home = os.path.expanduser('~')
+    if sdk is not None:
+        candidates = list(sdk.settings.package_dirs)
+    else:
+        # Argos' get_setting gives environment variables precedence over JSON.
+        configured = os.environ.get('ARGOS_PACKAGES_DIR')
+        config_dir = os.environ.get('XDG_CONFIG_HOME') or os.path.join(home, '.config')
         try:
-            candidates.append(os.fspath(arg_pkg.settings.package_data_dir))
-        except Exception:
+            if configured is None:
+                with open(os.path.join(config_dir, 'argos-translate', 'settings.json'),
+                          encoding='utf-8') as stream:
+                    settings = json.load(stream)
+                if isinstance(settings, dict):
+                    configured = settings.get('ARGOS_PACKAGES_DIR')
+        except (OSError, ValueError):
             pass
-    xdg_data = os.environ.get("XDG_DATA_HOME")
-    if xdg_data:
-        candidates.append(os.path.join(xdg_data, "argos-translate", "packages"))
+        data_dir = os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')
+        candidates = [configured if isinstance(configured, str) and configured and '\0' not in configured
+                      else os.path.join(data_dir, 'argos-translate', 'packages')]
+    # Upgrades may change XDG_DATA_HOME or move the portable app. Keep the
+    # current SDK roots first. Managed workers never call this helper.
     candidates.extend([
-        os.path.join(os.path.expanduser("~"), ".local", "share", "argos-translate", "packages"),
+        os.path.join(home, ".local", "share", "argos-translate", "packages"),
         os.path.join(get_portable_dir(), "argos", "data", "argos-translate", "packages"),
     ])
     result = []
     seen = set()
     for path in candidates:
-        normalized = os.path.normcase(os.path.abspath(path))
+        normalized = os.path.normcase(os.path.realpath(path))
         if normalized in seen:
             continue
         seen.add(normalized)
@@ -834,13 +892,13 @@ def argos_installed_direct_pairs_fast(package_dirs=None):
             try:
                 with open(metadata_path, "r", encoding="utf-8") as metadata_file:
                     metadata = json.load(metadata_file)
-                if not isinstance(metadata, dict):
+                if not isinstance(metadata, dict) or metadata.get('type', 'translate') != 'translate':
                     continue
                 source, target = metadata.get("from_code"), metadata.get("to_code")
                 if not isinstance(source, str) or not isinstance(target, str):
                     continue
                 source, target = source.strip().lower(), target.strip().lower()
-                if source and target and source != target:
+                if source and target and source != target and _argos_model_files_present(os.path.dirname(metadata_path)):
                     pairs.add((source, target))
             except (OSError, ValueError, TypeError):
                 continue
@@ -1176,7 +1234,7 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
     process = None
     status_events_seen = 0
     event_offset = 0
-    event_buffer = ""
+    event_buffer = b""
     cancel_sent_at = None
 
     def drain_events():
@@ -1184,20 +1242,24 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
         if not os.path.isfile(event_path):
             return
         try:
-            with open(event_path, "r", encoding="utf-8") as event_file:
+            # A poll may land in the middle of a multibyte character. Keep the
+            # unfinished record as bytes until its newline has been written.
+            with open(event_path, "rb") as event_file:
                 event_file.seek(event_offset)
                 event_buffer += event_file.read()
                 event_offset = event_file.tell()
         except OSError:
             return
-        lines = event_buffer.split("\n")
+        lines = event_buffer.split(b"\n")
         event_buffer = lines.pop()
         for line in lines:
             if not line.strip():
                 continue
             try:
                 event = json.loads(line)
-            except Exception:
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
                 continue
             if event.get("type") == "status":
                 status_events_seen += 1
