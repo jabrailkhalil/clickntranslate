@@ -657,9 +657,15 @@ def _grab_game_pixels(overlay, widgets, screen, local):
 def _start_macos_capture(overlay, screen, region):
     from macos_capture import OverlayCapture
 
-    if getattr(overlay, '_native_capture', None) is None:
-        overlay._native_capture = OverlayCapture()
     geometry, density = screen.geometry().getRect(), screen.devicePixelRatio()
+    previous = getattr(overlay, '_capture_display', None)
+    if previous is None or previous[0] is not screen:
+        # Two different screens can occupy the same desktop coordinates.
+        overlay._native_capture = OverlayCapture()
+    elif overlay._native_capture.waiting_for_wake(geometry, density):
+        # Do not start a QThread or enumerate shareable applications while
+        # this screen sleeps. Its first awake tick rebuilds the native filter.
+        return
     overlay._capture_display = (screen, geometry, density)
     overlay._capture_region = QtCore.QRect(region)
     worker = _MacOverlayCaptureWorker(

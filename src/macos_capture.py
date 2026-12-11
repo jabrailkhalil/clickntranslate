@@ -92,6 +92,17 @@ class OverlayCapture:
         self._display_id = None
         self._filter = None
 
+    def waiting_for_wake(self, screen_rect, density):
+        """Only probe sleep after the last known display lost its filter."""
+        if self._filter is not None or self._display_id is None or self._screen_key != (screen_rect, density):
+            return False
+        import Quartz
+        online = getattr(Quartz, 'CGDisplayIsOnline', None)
+        asleep = getattr(Quartz, 'CGDisplayIsAsleep', None)
+        # A stale display ID must not keep a replacement monitor suspended.
+        return ((online is None or online(self._display_id) == 1)
+                and asleep is not None and asleep(self._display_id) == 1)
+
     def capture(self, screen_rect, region_rect, density, cancelled=lambda: False):
         import objc
         from PyQt5.QtGui import QImage
@@ -108,6 +119,8 @@ class OverlayCapture:
                     image = self._capture_sck(screen_rect, region_rect, density, cancelled)
                 except Exception:
                     self._filter = None
+                    if cancelled() or self.waiting_for_wake(screen_rect, density):
+                        raise CaptureCancelled() from None
                     raise
             else:
                 image = self._capture_window_list(region_rect, cancelled)
