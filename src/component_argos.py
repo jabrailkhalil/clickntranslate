@@ -55,14 +55,17 @@ def validate(folder, receipt, check_cancel=lambda: None):
                     process.kill()
                 process.wait(timeout=10)
         try:
-            output = (work / 'stdout.json').read_text(encoding='utf-8')
+            with (work / 'stdout.json').open(encoding='utf-8') as stream:
+                output = stream.read(1024 * 1024 + 1)
             if len(output) > 1024 * 1024:
                 raise ValueError('response too large')
             result = decode_worker_reply(output)
         except (ValueError, OSError) as error:
             raise ComponentError('validation_failed', 'Argos response') from error
-        if (process.returncode or result.get('error')
-                or set(result.get('validated', ())) != set(receipt['languages'])):
+        verified = result.get('validated')
+        if (process.returncode or result.get('error') != ''
+                or not isinstance(verified, list) or not all(isinstance(code, str) for code in verified)
+                or sorted(verified) != sorted(receipt['languages'])):
             raise ComponentError('validation_failed', str(result.get('error') or 'Argos models')[:300])
         return result
 
@@ -118,3 +121,22 @@ def catalog_rows(*, root=None, channel=None, refresh=True, catalog_loader=truste
                 'installed':code in installed, 'available':code in available,
                 'package_name':'translate-' + source + '_' + target})
         return rows
+
+
+def with_local_directions(rows, direct_pairs):
+    """Reconcile verified download choices with models the current worker can open."""
+    local = set(direct_pairs)
+    result = []
+    for row in rows:
+        pair = row['source_code'], row['target_code']
+        present = pair in local
+        # A legacy model may have a different version to the one on offer.
+        if present != row['installed']:
+            row = dict(row, installed=present, version='')
+        if present or row['available']:
+            result.append(row)
+        local.discard(pair)
+    for source, target in sorted(local):
+        result.append(dict(source_code=source, target_code=target, version='',
+                           installed=True, available=False, package_name=f'translate-{source}_{target}'))
+    return result

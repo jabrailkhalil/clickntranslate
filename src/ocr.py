@@ -17,6 +17,8 @@ import math
 import stat
 import weakref
 from itertools import count
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from button_styles import button_qss
 from settings_window import LanguageSwapButton
@@ -844,22 +846,29 @@ _TESSDATA_RETRY_DELAY_SECONDS = 2
 def _tesseract_managed_data_dir(tess_cmd):
     """Writable model storage for portable engines and Linux system binaries."""
     tess_dir = os.path.dirname(tess_cmd)
-    if platform_support.IS_MAC:
+    if platform_support.IS_MAC or platform_support.IS_LINUX:
         from pathlib import Path
-        app_engines = Path(get_portable_dir()) / 'ocr/tesseract'
-        packaged_data = Path(tess_dir).parent / 'share/tessdata'
-        if packaged_data.is_dir() and packaged_data.resolve().is_relative_to(app_engines.resolve()):
-            return str(packaged_data)
+        # A system binary can sit next to its own tessdata, including in
+        # user-writable Homebrew/Conda prefixes. Those files are read-only to
+        # us, just like /usr/share. Do not follow an app symlink outside OCR.
+        storage = Path(get_portable_dir()).resolve() / 'ocr'
+        binary_dir = Path(tess_dir)
+        candidates = [binary_dir / 'tessdata', binary_dir.parent / 'tessdata']
+        if platform_support.IS_MAC:
+            candidates.insert(0, binary_dir.parent / 'share/tessdata')
+        for data in candidates:
+            if data.is_dir() and data.resolve().is_relative_to(storage):
+                return str(data)
+        data = storage / 'tessdata'
+        return str(data) if data.resolve().is_relative_to(storage) else ''
     for path in (os.path.join(tess_dir, 'tessdata'), os.path.join(os.path.dirname(tess_dir), 'tessdata')):
         if os.path.isdir(path) and path not in _system_tessdata_dirs():
             return path
-    if platform_support.IS_LINUX or platform_support.IS_MAC:
-        return os.path.join(get_portable_dir(), 'ocr', 'tessdata')
     return ''
 
 
 def _tesseract_model_present(directory, code):
-    """Do not advertise or prefer empty files left by incomplete installs."""
+    """--list-langs enumerates filenames, even empty or interrupted downloads."""
     try:
         info = os.stat(os.path.join(directory, code + '.traineddata'))
         return stat.S_ISREG(info.st_mode) and info.st_size > 0
@@ -874,6 +883,7 @@ def _tesseract_data_directories(tess_cmd):
         return [str(generation[1] / 'runtime/tessdata')]
     tess_dir = os.path.dirname(tess_cmd)
     candidates = [
+        os.environ.get('TESSDATA_PREFIX') if platform_support.IS_LINUX or platform_support.IS_MAC else None,
         _tesseract_managed_data_dir(tess_cmd),
         os.path.join(tess_dir, 'tessdata'),
         os.path.join(os.path.dirname(tess_dir), 'tessdata'),
@@ -902,9 +912,7 @@ def _prepare_tesseract_data(
     tessdata_dir = _tesseract_managed_data_dir(tess_cmd)
     if tessdata_dir:
         os.makedirs(tessdata_dir, exist_ok=True)
-        os.environ['TESSDATA_PREFIX'] = tessdata_dir
     if not tessdata_dir:
-        os.environ.pop("TESSDATA_PREFIX", None)
         error = RuntimeError("Tesseract tessdata directory was not found.")
         if raise_on_error:
             raise error
@@ -1055,28 +1063,29 @@ def _system_tessdata_dirs():
 
 
 def _configure_installed_tesseract_data(tess_cmd, tess_lang):
-    codes = {code for code in str(tess_lang or "").split("+") if code}
-    tess_dir = os.path.dirname(tess_cmd or "")
+    """Resolve the request's data directory, True for binary defaults, or '' if missing."""
+    codes = {code for code in str(tess_lang or '').split('+') if code}
+    if not codes:
+        return ''
     from component_runtime import tesseract_generation
     generation = tesseract_generation(tess_cmd) if tess_cmd else None
     if generation:
         data = generation[1] / 'runtime/tessdata'
-        return str(data) if codes and all(_tesseract_model_present(data, code) for code in codes) else ''
+        if not codes.issubset(generation[2]['languages']):
+            return ''
+        return str(data) if all(_tesseract_model_present(data, code) for code in codes) else ''
     candidate_dirs = [
         os.environ.get("TESSDATA_PREFIX", ""),
         *_tesseract_data_directories(tess_cmd),
     ]
-    for data_dir in candidate_dirs:
-        if data_dir and codes and all(_tesseract_model_present(data_dir, code) for code in codes):
-            os.environ["TESSDATA_PREFIX"] = data_dir
+    for data_dir in dict.fromkeys(candidate_dirs):
+        if data_dir and all(_tesseract_model_present(data_dir, code) for code in codes):
             return data_dir
 
     # A packaged Tesseract may keep its data somewhere none of those patterns
     # cover. If the binary itself reports the languages it can already find
     # them, and forcing TESSDATA_PREFIX would only break that.
-    if codes and codes <= _tesseract_reported_languages(tess_cmd):
-        return os.environ.get("TESSDATA_PREFIX", "") or str(tess_dir or "tesseract")
-    return ""
+    return True if codes <= _tesseract_reported_languages(tess_cmd) else ''
 
 def _tesseract_psm_order(width, height):
     psm_order = [6]
@@ -1085,6 +1094,28 @@ def _tesseract_psm_order(width, height):
     elif width < 260 or height < 180:
         psm_order = [6, 7, 8, 13, 11]
     return psm_order
+
+
+_TESSERACT_REQUEST_DATA = ContextVar('tesseract_request_data', default=None)
+
+
+@contextmanager
+def _tesseract_model_scope(directory):
+    # Fullscreen and area jobs may use different directories concurrently.
+    # Never overwrite the user's TESSDATA_PREFIX or another job's selection.
+    token = _TESSERACT_REQUEST_DATA.set(directory if isinstance(directory, str) else None)
+    try:
+        yield
+    finally:
+        _TESSERACT_REQUEST_DATA.reset(token)
+
+
+def _tesseract_subprocess_env():
+    env = platform_support.system_subprocess_env()
+    directory = _TESSERACT_REQUEST_DATA.get()
+    if directory:
+        env["TESSDATA_PREFIX"] = directory
+    return env
 
 
 class _TesseractSystemSubprocess:
@@ -1103,16 +1134,14 @@ class _TesseractSystemSubprocess:
 
         @functools.wraps(original)
         def system_process(*args, **kwargs):
-            kwargs["env"] = platform_support.system_subprocess_env()
+            kwargs["env"] = _tesseract_subprocess_env()
             return original(*args, **kwargs)
 
         return system_process
 
 
 def _configure_pytesseract_system_environment(pytesseract):
-    """Make pytesseract launch the distro binary outside the AppImage runtime."""
-    if not (platform_support.IS_LINUX or platform_support.IS_MAC):
-        return
+    """Isolate system libraries and each job's language data for pytesseract."""
     module = pytesseract.pytesseract
     # get_tesseract_version() and get_languages() bypass subprocess_args in
     # pytesseract 0.3.13. Adapt only this library's subprocess reference so those
@@ -1127,7 +1156,7 @@ def _configure_pytesseract_system_environment(pytesseract):
 
     def subprocess_args(*args, **kwargs):
         result = original(*args, **kwargs)
-        result["env"] = platform_support.system_subprocess_env()
+        result["env"] = _tesseract_subprocess_env()
         return result
 
     subprocess_args._clickntranslate_system_env = True
@@ -1212,7 +1241,8 @@ def _recognize_tesseract_variants_with_cmd(
         return None
 
     logging.info(f"[OCR:{session_id}] Using Tesseract at: {tess_cmd}; context={context}, lang={tess_lang}")
-    if not _configure_installed_tesseract_data(tess_cmd, tess_lang):
+    data_dir = _configure_installed_tesseract_data(tess_cmd, tess_lang)
+    if not data_dir:
         logging.error(
             f"[OCR:{session_id}] Tesseract language data is not installed for {tess_lang}; "
             "use Settings > Language packages."
@@ -1228,15 +1258,16 @@ def _recognize_tesseract_variants_with_cmd(
         if cancel_check and cancel_check():
             logging.info(f"[OCR:{session_id}] Tesseract interrupted before variant={label}; context={context}")
             break
-        text = _run_tesseract_ocr_image_with_cmd(
-            pil_image,
-            tess_cmd,
-            tess_lang,
-            f"{context}-{label}",
-            session_id,
-            cancel_check=cancel_check,
-            join_paragraphs=join_paragraphs,
-        )
+        with _tesseract_model_scope(data_dir):
+            text = _run_tesseract_ocr_image_with_cmd(
+                pil_image,
+                tess_cmd,
+                tess_lang,
+                f"{context}-{label}",
+                session_id,
+                cancel_check=cancel_check,
+                join_paragraphs=join_paragraphs,
+            )
         score = _score_recognized_text(text)
         logging.info(
             f"[OCR:{session_id}] Tesseract variant={label}; context={context}, "
@@ -2274,6 +2305,8 @@ def _tesseract_reported_languages(tess_cmd):
             [tess_cmd, "--list-langs"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
             env=platform_support.system_subprocess_env(),
             **platform_support.no_window_kwargs(),
@@ -2302,9 +2335,11 @@ def _tesseract_installed_language_codes():
         return []
     reported = _tesseract_reported_languages(tess_cmd)
     from component_runtime import tesseract_generation
-    data_dirs = _tesseract_data_directories(tess_cmd)
+    data_dirs = []
     if not tesseract_generation(tess_cmd):
-        data_dirs.insert(0, os.environ.get('TESSDATA_PREFIX', ''))
+        data_dirs = _tesseract_data_directories(tess_cmd)
+        if platform_support.IS_WINDOWS:
+            data_dirs.insert(0, os.environ.get('TESSDATA_PREFIX', ''))
     result = []
     for language in APP_LANGUAGES:
         code = tesseract_language_code(language.code)
@@ -5271,7 +5306,7 @@ class ScreenCaptureOverlay(QWidget):
         runtime = managed_runtime('tesseract')
         if runtime:
             return runtime['command'][0]
-        if cls._tesseract_cmd_cache is not None:
+        if cls._tesseract_cmd_cache and os.path.isfile(cls._tesseract_cmd_cache):
             return cls._tesseract_cmd_cache
 
         tess_cmd = platform_support.system_tesseract_command()
@@ -6633,7 +6668,8 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
         if not command:
             raise RuntimeError("Tesseract is not installed.")
         language = tesseract_language_code(language_code)
-        if not _configure_installed_tesseract_data(command, language):
+        data_dir = _configure_installed_tesseract_data(command, language)
+        if not data_dir:
             raise _MissingTesseractLanguage(language)
         from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract
         generation = tesseract_generation(command)
@@ -6645,7 +6681,8 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
             import pytesseract
             pytesseract.pytesseract.tesseract_cmd = command
             _configure_pytesseract_system_environment(pytesseract)
-            data = pytesseract.image_to_data(image, lang=language, output_type=pytesseract.Output.DICT, timeout=60)
+            with _tesseract_model_scope(data_dir):
+                data = pytesseract.image_to_data(image, lang=language, output_type=pytesseract.Output.DICT, timeout=60)
         groups = {}
         for index, text in enumerate(data["text"]):
             if not str(text).strip():
