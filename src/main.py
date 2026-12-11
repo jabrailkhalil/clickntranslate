@@ -16300,6 +16300,11 @@ class DarkThemeApp(QMainWindow):
             self.minimize_to_tray()
             # Опционально: показать уведомление при первом сворачивании (можно добавить позже)
             return
+        # Terminal close owns cancellation, unlike the tray hide above. A
+        # completion already queued on Qt must not copy, save or reopen UI.
+        if getattr(self, '_main_translation_running', False):
+            self._main_discard_result = True
+            self._argos_cancel_requested.set()
         radial = getattr(self, '_radial_menu', None)
         if radial is not None:
             radial.dispose()
