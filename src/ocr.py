@@ -29,7 +29,7 @@ from ocr_text_layout import (ocr_box_bounds, ocr_text_from_items, windows_line_t
                              parse_ocr_rows as _parse_easyocr_output,
                              parse_rapidocr_output as _parse_rapidocr_output)
 
-from PyQt5 import QtWidgets, QtCore, QtGui
+from PyQt5 import QtWidgets, QtCore, QtGui, sip
 from PyQt5.QtWidgets import QApplication, QWidget, QMessageBox
 from styled_dialogs import NativeDialogFrameFilter, StyledMessageBox, install_qt_exception_guard
 
@@ -2614,7 +2614,29 @@ def usable_ocr_engine(engine):
 
 
 class _CaptureRequestDeclined(Exception):
-    """The current capture must close after a desktop permission decision."""
+    """A permission decision, lost display or newer mode stopped the capture."""
+
+
+def _capture_display_state(screen):
+    """Keep global points and the backing pixel scale consistent across a grab."""
+    if screen is None:
+        return None
+    try:
+        bounds = screen.geometry()
+        return (bounds, screen.devicePixelRatio()) if bounds.isValid() else None
+    except RuntimeError:
+        # A portal may dispatch screenRemoved and destroy the QScreen while
+        # its permission dialog owns a nested event loop.
+        return None
+
+
+def _watch_capture_display(overlay, screen, state):
+    overlay._captured_display = state
+    if isinstance(screen, QtGui.QScreen) and getattr(overlay, '_watched_display', None) is not screen:
+        overlay._watched_display = screen
+        screen.geometryChanged.connect(overlay._display_changed)
+        screen.logicalDotsPerInchChanged.connect(overlay._display_changed)
+        screen.physicalDotsPerInchChanged.connect(overlay._display_changed)
 
 
 def grab_screen_pixmap(screen, x=0, y=0, width=-1, height=-1, *, capture_mode=None):
@@ -2632,6 +2654,11 @@ def grab_screen_pixmap(screen, x=0, y=0, width=-1, height=-1, *, capture_mode=No
             if capture_mode is not None:
                 raise _CaptureRequestDeclined("macOS Screen Recording permission is unavailable")
             return QtGui.QPixmap()
+        from macos_capture import grab_qt_display
+        pixels = grab_qt_display(screen, x, y, width, height)
+        if pixels.isNull() and capture_mode is not None:
+            raise _CaptureRequestDeclined("The selected macOS display is unavailable")
+        return pixels
     wants_region = width > 0 and height > 0
     if platform_support.IS_LINUX and platform_support.is_wayland():
         import linux_capture
@@ -4103,7 +4130,7 @@ class ScreenCaptureOverlay(QWidget):
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground)
         self.setAttribute(QtCore.Qt.WA_NoSystemBackground)
         self.setCursor(QtCore.Qt.CrossCursor)
-        # Используем primaryScreen для grabWindow(0) — WId=0 означает весь виртуальный десктоп
+        # Initial control sizing only. Each capture chooses the cursor's display.
         self.screen = QApplication.primaryScreen()
         self._grab_screen = self.screen  # сохраняем для capture
         self.setMouseTracking(True)
@@ -4627,12 +4654,14 @@ class ScreenCaptureOverlay(QWidget):
                     f"[OCR:{session_id}] Frozen grab attempt full screen; screen={_screen_to_text(target_screen)}, "
                     f"shot_null={shot.isNull()}, shot_size={shot.width()}x{shot.height()}, dpr={shot.devicePixelRatio():.3f}"
                 )
-                # A Wayland region grab requests the same full portal image.
-                # Retrying it would reopen a permission dialog just cancelled
-                # by the user, without changing the capture strategy.
-                if shot.isNull() and not (platform_support.IS_LINUX and platform_support.is_wayland()):
+                # Cocoa already requests exact bounds. A Wayland region grab
+                # reopens the same permission portal the user may have closed.
+                if (shot.isNull() and not platform_support.IS_MAC
+                        and not (platform_support.IS_LINUX and platform_support.is_wayland())):
                     shot = grab_screen_pixmap(target_screen, 0, 0, screen_rect.width(), screen_rect.height(),
                                               capture_mode=capture_mode)
+                    if self._ignore_ocr_results is True or session_id != self._session_id:
+                        return
                     logging.debug(
                         f"[OCR:{session_id}] Frozen grab retry; shot_null={shot.isNull()}, "
                         f"shot_size={shot.width()}x{shot.height()}, dpr={shot.devicePixelRatio():.3f}"
@@ -4661,6 +4690,7 @@ class ScreenCaptureOverlay(QWidget):
             self._frozen_background_rect = QtCore.QRect()
 
     def show_overlay(self):
+        session_id = self._session_id
         try:
             self._cancel_area_translation()
             self._session_id = _new_ocr_session_id(self.mode)
@@ -4693,14 +4723,14 @@ class ScreenCaptureOverlay(QWidget):
             # Активный монитор — тот, где находится курсор в момент запуска OCR.
             # Оверлей и заморозка работают только на нем.
             self._active_screen = self._get_active_screen()
+            display_state = _capture_display_state(self._active_screen)
+            if display_state is None:
+                raise _CaptureRequestDeclined("No active screen is available")
             # Control DPI follows the same monitor as the selection surface.
-            self.screen = self._active_screen or QApplication.primaryScreen()
+            self.screen = self._active_screen
             style_capture_controls(self, config, (self.lang_combo, self.translate_arrow_label, self.target_lang_combo))
             self._refresh_memory_controls(config)
-            if self._active_screen is not None:
-                overlay_rect = self._active_screen.geometry()
-            else:
-                overlay_rect = QtCore.QRect(0, 0, 1, 1)
+            overlay_rect = display_state[0]
 
             self.setGeometry(overlay_rect)
             self._restore_area(config)
@@ -4712,6 +4742,11 @@ class ScreenCaptureOverlay(QWidget):
             self._capture_frozen_background(overlay_rect)
             if self._ignore_ocr_results or self._session_id != session_id:
                 return
+            if _capture_display_state(self._active_screen) != display_state:
+                self._frozen_background = None
+                self._frozen_background_rect = QtCore.QRect()
+                raise _CaptureRequestDeclined("The selected display changed during capture")
+            _watch_capture_display(self, self._active_screen, display_state)
 
             self.show()
             self.raise_()
@@ -4752,6 +4787,10 @@ class ScreenCaptureOverlay(QWidget):
             raise
         except Exception as e:
             logging.exception(f"[OCR:{getattr(self, '_session_id', 'unknown')}] Error showing overlay: {e}")
+            if not sip.isdeleted(self) and self._session_id == session_id:
+                # Opening may fail after registering the new owner, while the
+                # native surface is being replaced. Do not lose the next hotkey.
+                self.close()
 
     def _force_topmost(self):
         """Keep the selection overlay above regular and topmost app windows."""
@@ -4900,6 +4939,10 @@ class ScreenCaptureOverlay(QWidget):
             self._active_screen = None
             self.close()
 
+    def _display_changed(self):
+        if self.isVisible() and _capture_display_state(self._active_screen) != self._captured_display:
+            self.close()
+
     def closeEvent(self, event):
         # Сначала убираем себя из активных оверлеев
         notify_current_activity('idle', f'ocr:{id(self)}', only_if_busy=True)
@@ -4943,9 +4986,12 @@ class ScreenCaptureOverlay(QWidget):
             self._area_save_warning = False
             from capture_regions import show_save_warning
             QtCore.QTimer.singleShot(0, lambda: show_save_warning(self._memory_locale))
-        # Подготавливаем новый оверлей ПОСЛЕ закрытия текущего (отложенно)
-        mode = self.mode
-        QtCore.QTimer.singleShot(100, lambda: _safe_prepare_overlay(mode))
+        # A portal or native permission dialog can still process timers after
+        # a newer hotkey has been pressed twice and the active mode is idle again.
+        from mode_coordinator import idle_generation
+        generation = idle_generation()
+        if generation is not None and not QtCore.QCoreApplication.closingDown():
+            QtCore.QTimer.singleShot(100, functools.partial(_safe_prepare_overlay, self.mode, generation))
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
@@ -5422,32 +5468,19 @@ class ScreenCaptureOverlay(QWidget):
 
         local_rect = QtCore.QRect(clipped_global_rect)
         local_rect.translate(-screen_geo.x(), -screen_geo.y())
-        attempts = [("screen-local", local_rect)]
-        if not (platform_support.IS_LINUX and platform_support.is_wayland()):
-            attempts.append(("global-fallback", clipped_global_rect))
-
-        for attempt_name, attempt_rect in attempts:
-            if attempt_rect.width() <= 0 or attempt_rect.height() <= 0:
-                continue
-            started = time.perf_counter()
-            pixmap = grab_screen_pixmap(
-                target_screen,
-                attempt_rect.x(),
-                attempt_rect.y(),
-                attempt_rect.width(),
-                attempt_rect.height(),
-            )
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
-            logging.info(
-                f"[OCR:{session_id}] grabWindow attempt={attempt_name}; request=({_rect_to_text(attempt_rect)}), "
-                f"screen=({_screen_to_text(target_screen)}), elapsed_ms={elapsed_ms:.1f}, "
-                f"null={pixmap.isNull()}, pixmap={pixmap.width()}x{pixmap.height()}, "
-                f"pixmap_dpr={pixmap.devicePixelRatio():.3f}"
-            )
-            if not pixmap.isNull() and pixmap.width() > 0 and pixmap.height() > 0:
-                return pixmap, attempt_name, clipped_global_rect
-
-        return QtGui.QPixmap(), "", clipped_global_rect
+        # Always pass screen-local coordinates. Windows and X11 add the screen
+        # origin internally, Cocoa does so in grab_qt_display. A second attempt
+        # with desktop coordinates could read pixels from a different monitor.
+        started = time.perf_counter()
+        pixmap = grab_screen_pixmap(target_screen, *local_rect.getRect())
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        logging.info(
+            f"[OCR:{session_id}] grabWindow request=({_rect_to_text(local_rect)}), "
+            f"screen=({_screen_to_text(target_screen)}), elapsed_ms={elapsed_ms:.1f}, "
+            f"null={pixmap.isNull()}, pixmap={pixmap.width()}x{pixmap.height()}, "
+            f"pixmap_dpr={pixmap.devicePixelRatio():.3f}"
+        )
+        return pixmap, "" if pixmap.isNull() else "screen-local", clipped_global_rect
 
     def _run_tesseract_ocr_image(self, pil_image, tess_lang, context):
         tess_cmd = self.get_tesseract_cmd()
@@ -6267,12 +6300,11 @@ def prepare_overlay(mode="ocr"):
         logging.exception(f"Could not prepare {mode} OCR overlay")
         return False
 
-def _safe_prepare_overlay(mode="ocr"):
-    """Безопасная подготовка оверлея — вызывается отложенно после closeEvent."""
-    try:
+def _safe_prepare_overlay(mode, generation):
+    """Keep the widget cache warm only if capture ownership has not changed."""
+    from mode_coordinator import idle_generation
+    if not QtCore.QCoreApplication.closingDown() and generation == idle_generation():
         prepare_overlay(mode)
-    except Exception:
-        pass
 
 _ACTIVE_OVERLAYS = {}
 
@@ -6343,7 +6375,7 @@ def run_screen_capture(mode="ocr"):
         stopped = True
         stop_screen_capture_modes()
 
-    if not request_mode(mode_name, stop_area):
+    if not request_mode(mode_name, stop_area) or stopped:
         return
     app = QApplication.instance()
     try:
@@ -6796,7 +6828,7 @@ class FullScreenTranslateOverlay(QWidget):
 
     _translation_result_ready = QtCore.pyqtSignal(int, object, str)
 
-    def __init__(self):
+    def __init__(self, cancelled=None):
         super().__init__()
         self.setWindowIcon(QtGui.QIcon(resource_path("icons/icon.ico")))
         self.setWindowFlags(QtCore.Qt.FramelessWindowHint | QtCore.Qt.WindowStaysOnTopHint)
@@ -6834,10 +6866,18 @@ class FullScreenTranslateOverlay(QWidget):
         # Capture screenshot from the screen where cursor is
         cursor_pos = QtGui.QCursor.pos()
         target_screen = QApplication.screenAt(cursor_pos) or QApplication.primaryScreen()
-        geo = target_screen.geometry()
+        display_state = _capture_display_state(target_screen)
+        if display_state is None:
+            raise _CaptureRequestDeclined("No active screen is available")
+        geo = display_state[0]
 
         self.screenshot = grab_screen_pixmap(target_screen, 0, 0, geo.width(), geo.height(), capture_mode="fullscreen")
+        if cancelled is not None and cancelled():
+            raise _CaptureRequestDeclined("The fullscreen request was cancelled")
+        if _capture_display_state(target_screen) != display_state:
+            raise _CaptureRequestDeclined("The selected display changed during capture")
         self._target_screen = target_screen
+        _watch_capture_display(self, target_screen, display_state)
         QApplication.instance().screenRemoved.connect(self._screen_removed)
         self._ocr_scale_x = (self.screenshot.width() / geo.width()) if geo.width() and not self.screenshot.isNull() else 1.0
         self._ocr_scale_y = (self.screenshot.height() / geo.height()) if geo.height() and not self.screenshot.isNull() else 1.0
@@ -6910,6 +6950,8 @@ class FullScreenTranslateOverlay(QWidget):
 
         logging.info(f"FullScreenOverlay: screen geo={geo}, screenshot size={self.screenshot.width()}x{self.screenshot.height()}")
 
+        if self._closed or (cancelled is not None and cancelled()):
+            raise _CaptureRequestDeclined("The fullscreen request was cancelled")
         self.show()
         self.raise_()
         self.activateWindow()
@@ -7549,6 +7591,10 @@ class FullScreenTranslateOverlay(QWidget):
         if screen is self._target_screen and not self._closed:
             self.close()
 
+    def _display_changed(self):
+        if not self._closed and _capture_display_state(self._target_screen) != self._captured_display:
+            self.close()
+
     def closeEvent(self, event):
         global _fullscreen_overlay_ref
         self._closed = True
@@ -7591,26 +7637,31 @@ def run_fullscreen_translate():
     from mode_coordinator import release_mode, request_mode
 
     stopped = False
+    overlay = None
     def stop_fullscreen():
         global _fullscreen_overlay_ref
         nonlocal stopped
         stopped = True
-        overlay = _fullscreen_overlay_ref
-        _fullscreen_overlay_ref = None
+        if _fullscreen_overlay_ref is overlay:
+            _fullscreen_overlay_ref = None
         if overlay is not None:
             try:
                 overlay.close()
             except RuntimeError:
                 pass
 
-    if not request_mode("fullscreen", stop_fullscreen):
+    if not request_mode("fullscreen", stop_fullscreen) or stopped:
         return
     app = QApplication.instance()
     if app is None:
         release_mode("fullscreen")
         return
     try:
-        _fullscreen_overlay_ref = FullScreenTranslateOverlay()
+        overlay = FullScreenTranslateOverlay(lambda: stopped)
+        if stopped:
+            overlay.close()
+        elif not overlay._closed:
+            _fullscreen_overlay_ref = overlay
     except _CaptureRequestDeclined as exc:
         if not stopped:
             release_mode("fullscreen")

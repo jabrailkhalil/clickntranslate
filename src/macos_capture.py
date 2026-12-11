@@ -54,11 +54,30 @@ def _await_completion(start, cancelled, timeout=8):
     return value
 
 
+def grab_qt_display(screen, x=0, y=0, width=-1, height=-1):
+    """Translate a screen-local request to Qt 5 Cocoa's global desktop points."""
+    from PyQt5 import QtCore, QtGui
+
+    # QCocoaScreen::grabWindow ignores which screen owns the QScreen. Omitting
+    # width/height can capture other displays and even change the bitmap DPR.
+    area = screen.geometry()
+    if width > 0 and height > 0:
+        local = QtCore.QRect(x, y, width, height)
+        area = area.intersected(local.translated(area.topLeft()))
+    return screen.grabWindow(0, *area.getRect()) if area.isValid() else QtGui.QPixmap()
+
+
 def _display_matches(display_id, screen_rect):
     import Quartz
 
-    active = getattr(Quartz, 'CGDisplayIsActive', None)
-    if active is not None and not active(display_id):
+    # During sleep/hot-unplug the native ID may be invalid before Qt sees
+    # screenRemoved. Quartz can report -1 (unsigned 0xffffffff), also truthy.
+    for name in ('CGDisplayIsOnline', 'CGDisplayIsActive'):
+        probe = getattr(Quartz, name, None)
+        if probe is not None and probe(display_id) != 1:
+            return False
+    sleeping = getattr(Quartz, 'CGDisplayIsAsleep', None)
+    if sleeping is not None and sleeping(display_id):
         return False
     bounds = Quartz.CGDisplayBounds(display_id)
     return tuple(round(value) for value in (

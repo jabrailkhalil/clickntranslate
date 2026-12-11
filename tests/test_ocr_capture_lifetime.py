@@ -23,7 +23,6 @@ def area(application, monkeypatch):
                   ocr_translate_target_language='ru')
     monkeypatch.setattr(ocr, 'get_cached_ocr_config', lambda: config)
     monkeypatch.setattr(ocr, '_write_ocr_config_updates', mock.Mock())
-    monkeypatch.setattr(ocr, '_safe_prepare_overlay', mock.Mock())
     monkeypatch.setattr(ocr, 'notify_current_activity', mock.Mock())
     monkeypatch.setattr(ocr, 'installed_ocr_language_codes', lambda **_kwargs: ['en', 'ru'])
     monkeypatch.setattr(ocr, '_installed_argos_translation_pairs', lambda: {('en', 'ru')})
@@ -126,6 +125,129 @@ def test_area_and_fullscreen_close_when_their_screen_disappears(application, are
     area.show_overlay()
     application.screenRemoved.emit(application.primaryScreen())
     assert not area.isVisible() and not controlled_overlay.isVisible()
+
+
+@pytest.mark.parametrize('change', ['geometry', 'scale'])
+def test_frozen_overlays_discard_old_pixels_only_on_actual_display_changes(
+        application, area, controlled_overlay, monkeypatch, change):
+    area.show_overlay()
+    screen = application.primaryScreen()
+    # AppKit and Windows can send DPI notifications during wake without an
+    # actual change to the geometry or scaling of the captured pixels.
+    screen.logicalDotsPerInchChanged.emit(screen.logicalDotsPerInch())
+    assert area.isVisible() and controlled_overlay.isVisible()
+    if change == 'scale':
+        changed = screen.devicePixelRatio() + 1
+        monkeypatch.setattr(QtGui.QScreen, 'devicePixelRatio', lambda self: changed)
+        screen.physicalDotsPerInchChanged.emit(screen.physicalDotsPerInch())
+    else:
+        moved = screen.geometry().translated(-screen.geometry().width(), 12)
+        monkeypatch.setattr(QtGui.QScreen, 'geometry', lambda self: moved)
+        screen.geometryChanged.emit(moved)
+    assert not area.isVisible() and not controlled_overlay.isVisible()
+    assert controlled_overlay.screenshot.isNull()
+
+
+@pytest.mark.parametrize('change', ['none', 'moved', 'disconnected'])
+def test_area_opening_on_an_unavailable_screen_does_not_leave_an_invisible_mode(
+        application, area, monkeypatch, change):
+    screen = mock.NonCallableMock(wraps=application.primaryScreen())
+    ocr._OVERLAY_POOL['translate'] = area
+    if change == 'none':
+        monkeypatch.setattr(area, '_get_active_screen', lambda: None)
+    else:
+        monkeypatch.setattr(area, '_get_active_screen', lambda: screen)
+        def reconfigure(_rect):
+            if change == 'moved':
+                moved = screen.geometry().translated(20, 0)
+                monkeypatch.setattr(screen, 'geometry', lambda: moved)
+            else:
+                monkeypatch.setattr(screen, 'geometry', mock.Mock(side_effect=RuntimeError('display gone')))
+        monkeypatch.setattr(area, '_capture_frozen_background', reconfigure)
+    ocr.run_screen_capture('translate')
+    assert not area.isVisible()
+    assert not ocr._ACTIVE_OVERLAYS.get('translate')
+    assert mode_coordinator.active_mode() is None
+
+
+@pytest.mark.parametrize('action', ['toggle', 'another_mode', 'moved', 'unplugged'])
+def test_superseded_fullscreen_request_cannot_replace_the_new_owner_or_show_stale_frames(
+        application, area, monkeypatch, action):
+    source = mock.Mock(wraps=application.primaryScreen())
+    monkeypatch.setattr(QtWidgets.QApplication, 'screenAt', lambda _point: source)
+
+    def interrupt(screen, *_args, **_kwargs):
+        if action == 'toggle':
+            ocr.run_fullscreen_translate()
+        elif action == 'another_mode':
+            mode_coordinator.request_mode('game', mock.Mock())
+        elif action == 'moved':
+            moved = screen.geometry().translated(50, 0)
+            monkeypatch.setattr(screen, 'geometry', lambda: moved)
+        else:
+            monkeypatch.setattr(screen, 'geometry', mock.Mock(side_effect=RuntimeError('removed')))
+        return QtGui.QPixmap(80, 60)
+
+    monkeypatch.setattr(ocr, 'grab_screen_pixmap', interrupt)
+    monkeypatch.setattr(ocr, '_fullscreen_overlay_ref', None)
+    monkeypatch.setattr(ocr, 'DropDownCombo', mock.Mock(side_effect=AssertionError('stale controls')))
+    ocr.run_fullscreen_translate()
+    assert ocr._fullscreen_overlay_ref is None
+    ocr.DropDownCombo.assert_not_called()
+    assert mode_coordinator.active_mode() == ('game' if action == 'another_mode' else None)
+
+
+@pytest.mark.parametrize('mode', ['fullscreen', 'translate'])
+def test_mode_switch_before_initial_capture_never_starts_an_obsolete_owner(area, monkeypatch, mode):
+    def on_change():
+        if mode_coordinator.active_mode() in ('fullscreen', 'capture:translate'):
+            mode_coordinator.request_mode('game', mock.Mock())
+
+    unsubscribe = mode_coordinator.subscribe(on_change)
+    monkeypatch.setattr(ocr, 'get_or_show_overlay', mock.Mock())
+    monkeypatch.setattr(ocr, 'FullScreenTranslateOverlay', mock.Mock())
+    monkeypatch.setattr(ocr, '_fullscreen_overlay_ref', None)
+    try:
+        if mode == 'fullscreen':
+            ocr.run_fullscreen_translate()
+        else:
+            ocr.run_screen_capture('translate')
+        ocr.FullScreenTranslateOverlay.assert_not_called()
+        ocr.get_or_show_overlay.assert_not_called()
+        assert mode_coordinator.active_mode() == 'game'
+    finally:
+        unsubscribe()
+
+
+def test_closed_native_surface_during_open_does_not_consume_the_next_hotkey(area, monkeypatch):
+    ocr._OVERLAY_POOL['translate'] = area
+    monkeypatch.setattr(ocr, 'style_capture_controls', mock.Mock(side_effect=RuntimeError('surface was replaced')))
+    ocr.run_screen_capture('translate')
+    assert mode_coordinator.active_mode() is None
+    assert not ocr._ACTIVE_OVERLAYS.get('translate')
+    assert not area.isVisible()
+
+
+@pytest.mark.parametrize('change', ['idle', 'active', 'pending', 'toggled_off'])
+def test_closed_area_can_only_prepare_another_widget_during_the_same_idle_period(
+        area, monkeypatch, change):
+    monkeypatch.setattr(ocr, 'prepare_overlay', mock.Mock())
+    callbacks = []
+    with mock.patch.object(QtCore.QTimer, 'singleShot', lambda ms, cb: callbacks.append(cb) if ms == 100 else None):
+        area.close()
+    assert len(callbacks) == 1
+    if change == 'pending':
+        mode_coordinator.defer_mode_request('fullscreen')
+    if change in ('active', 'toggled_off'):
+        mode_coordinator.request_mode('fullscreen', mock.Mock())
+    if change == 'toggled_off':
+        # A portal may still be unwinding its nested event loop after the second hotkey.
+        assert not mode_coordinator.request_mode('fullscreen', mock.Mock())
+    callbacks[0]()
+    if change == 'idle':
+        ocr.prepare_overlay.assert_called_once_with('translate')
+    else:
+        ocr.prepare_overlay.assert_not_called()
 
 
 def test_delayed_fullscreen_start_is_cancelled_even_before_qt_deletes_the_window(

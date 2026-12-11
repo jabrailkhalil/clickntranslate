@@ -150,6 +150,14 @@ def active_mode() -> str | None:
         return _active_name
 
 
+def idle_generation() -> int | None:
+    """Identify an uninterrupted idle period, including queued mode changes."""
+    with _lock:
+        if _active_name is not None or _deferred_name is not None:
+            return None
+        return _request_generation
+
+
 def _reset_for_tests() -> None:
     """Clear process state without invoking application callbacks."""
 
