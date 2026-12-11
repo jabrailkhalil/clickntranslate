@@ -7212,6 +7212,14 @@ class OcrLanguageManagerDialog(QDialog):
         page = inner.currentWidget() if inner is not None else None
         return page.findChild(PackageTable) if page is not None else None
 
+    def _engine_can_activate(self, table):
+        if table is None or getattr(table, '_package_is_missing', True):
+            return False
+        # The Argos tab remains visible before installation. It is the
+        # installed pairs, not the current search results, that make it usable.
+        return (table._package_engine != 'argos'
+                or any(pair.get('installed') for pair in self._argos_catalog))
+
     def _refresh_activation(self):
         from engine_center import text as center_text
         from provider_catalog import provider_id
@@ -7224,7 +7232,7 @@ class OcrLanguageManagerDialog(QDialog):
             page = inner.currentWidget()
             table = page.findChild(PackageTable) if page is not None else None
             online = page.property('translationEngine') if page is not None else None
-            ready = bool(online) or (table is not None and not getattr(table, '_package_is_missing', True))
+            ready = bool(online) or self._engine_can_activate(table)
             engine = table._package_engine if table is not None else online or ''
             active = ready and provider_id(config.get(key)) == engine
             button.setText(center_text(self.lang, 'active' if active else 'activate'))
@@ -7240,7 +7248,7 @@ class OcrLanguageManagerDialog(QDialog):
             if self.tabs.currentWidget() is not self.translation_section_page or not online:
                 return
             engine = online
-        elif getattr(table, '_package_is_missing', True):
+        elif not self._engine_can_activate(table):
             return
         else:
             engine = table._package_engine
@@ -7987,6 +7995,8 @@ class OcrLanguageManagerDialog(QDialog):
                 self._sync_package_selection(table)
 
     def _package_model_codes(self, engine, code):
+        if not code:
+            return []
         if engine == 'tesseract':
             return [tesseract_language_code(code)]
         if engine == 'easyocr':
@@ -8012,6 +8022,10 @@ class OcrLanguageManagerDialog(QDialog):
         table._package_missing_body.setToolTip(tooltip_text(catalog_error or table._package_default_note))
         pending_codes = set()
         selected = set()
+        installed_pairs = set()
+        if engine == 'argos':
+            installed_pairs = {f"{p.get('source_code')}__{p.get('target_code')}".lower()
+                               for p in self._argos_catalog if p.get('installed')}
         label.setVisible(not getattr(table, '_package_is_missing', False))
         if engine in ('windows', 'apple vision'):
             summary = package_text(self.lang, 'windows' if engine == 'windows' else 'included')
@@ -8020,6 +8034,8 @@ class OcrLanguageManagerDialog(QDialog):
         elif engine not in sizes.bundles:
             summary = package_text(self.lang, 'unavailable' if unavailable else 'unknown')
             if unavailable:
+                if installed_pairs:
+                    summary = package_text(self.lang, 'local_only')
                 table._pending_package_codes.clear()
                 blocker = QtCore.QSignalBlocker(table)
                 for row in range(table.rowCount()):
@@ -8051,6 +8067,8 @@ class OcrLanguageManagerDialog(QDialog):
                 if check is None or size_item is None:
                     continue
                 code = str(check.data(Qt.UserRole) or '')
+                if not code:
+                    continue
                 codes = self._package_model_codes(engine, code)
                 original_flags = check.data(Qt.UserRole + 2)
                 if original_flags is not None:
@@ -8095,7 +8113,7 @@ class OcrLanguageManagerDialog(QDialog):
                     pending_codes.update(codes)
                 else:
                     table._pending_package_codes.discard(code)
-            selected.update(pending_codes)
+            selected.update(pending_codes, installed_pairs)
             runtime, models = sizes.breakdown(engine, selected)
             summary = (f"{package_text(self.lang, 'engine')}: {format_size(runtime)}"
                        f"   ·   {package_text(self.lang, 'models')}: {format_size(models)}")
@@ -8108,10 +8126,23 @@ class OcrLanguageManagerDialog(QDialog):
             for button in _package_controls(table):
                 action = button.property('packageAction')
                 base_text = str(button.property('packageBaseText'))
-                if action == 'install' and pending_codes:
+                if action == 'install' and pending_codes and engine == 'argos':
                     from component_runtime import managed_runtime
-                    include_base = engine == 'argos' and managed_runtime('argos') is None
-                    value = sizes.size(engine, pending_codes, base=include_base)
+                    value = sizes.argos_transfer_size(installed_pairs, pending_codes,
+                                                      first_install=managed_runtime('argos') is None)
+                    if value is None:
+                        table._package_download_unavailable = True
+                        button.setText(base_text)
+                        missing = installed_pairs.difference(sizes.bundles[engine]['languages'])
+                        names = [code.upper().replace('__', '→') for code in sorted(missing)
+                                 if re.fullmatch(r'[a-z0-9_-]{1,32}', code)]
+                        summary = package_text(self.lang, 'preserve_pairs')
+                        if names:
+                            summary += ' · ' + ', '.join(names[:2]) + ('…' if len(names) > 2 else '')
+                    else:
+                        button.setText(base_text + ' · ' + format_size(value))
+                elif action == 'install' and pending_codes:
+                    value = sizes.size(engine, pending_codes, base=False)
                     button.setText(base_text + ' · ' + format_size(value))
                 elif action == 'update':
                     self._set_update_button_caption(button)
@@ -8737,10 +8768,10 @@ class OcrLanguageManagerDialog(QDialog):
         if not rows:
             if self._argos_catalog_loading:
                 message = language_manager_text(self.lang, "loading")
-            elif self._argos_catalog_error:
-                message = language_manager_text(self.lang, "load_error") + self._argos_catalog_error
-            elif query:
+            elif query and self._argos_catalog:
                 message = language_manager_text(self.lang, "no_match")
+            elif self._argos_catalog_error and not getattr(table, '_package_download_unavailable', False):
+                message = language_manager_text(self.lang, "load_error") + self._argos_catalog_error
             else:
                 message = language_manager_text(self.lang, "no_packages")
             rows = [{
@@ -8751,6 +8782,7 @@ class OcrLanguageManagerDialog(QDialog):
                 "status": "",
                 "checked": False,
                 "selectable": False,
+                "show_checkbox": False,
             }]
         self._set_language_rows(table, rows)
 
@@ -9190,6 +9222,8 @@ class OcrLanguageManagerDialog(QDialog):
         self._run_language_task("EasyOCR", codes, self._install_easyocr_worker)
 
     def _install_selected_argos(self):
+        if getattr(self.argos_table, '_package_download_unavailable', False):
+            return
         codes = self._selected_codes(self.argos_table)
         if not codes:
             self._show_no_selection()

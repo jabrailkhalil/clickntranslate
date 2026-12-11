@@ -138,10 +138,16 @@ def compare_update(catalog, engine, *, store, target=None, channel='stable'):
     old = store.describe(component)
     receipt = old['receipt'] if old else {}
     defaults = {'tesseract': ('eng', 'rus'), 'easyocr': ('english_g2',)}
-    installed_languages = receipt.get('languages', ())
+    installed_languages = receipt.get('languages', ()) if receipt else defaults.get(engine, ())
+    if engine == 'argos' and not receipt:
+        # The first managed install also migrates all legacy directions.
+        # Compare exactly that set before offering an update or its size.
+        from component_argos import direction_id
+        from translater import argos_installed_direct_pairs_fast
+        installed_languages = [direction_id(pair) for pair in argos_installed_direct_pairs_fast()]
     candidate = choose_bundle(catalog, component, APP_VERSION, target=target, channel=channel,
-                              languages=installed_languages if receipt else defaults.get(engine, ()))
-    languages = (installed_languages if receipt else defaults.get(engine, ())) if candidate.get('language_files') else candidate.get('languages', ())
+                              languages=installed_languages)
+    languages = installed_languages if candidate.get('language_files') else candidate.get('languages', ())
     candidate = materialize_bundle(candidate, languages)
     current = bool(receipt and receipt.get('bundle') == candidate['id']
                    and receipt.get('files') == candidate['files']

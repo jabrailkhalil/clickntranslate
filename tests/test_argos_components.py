@@ -123,6 +123,22 @@ def test_unsupported_legacy_direction_is_not_silently_dropped(installation):
     assert ComponentStore(root).active(argos.COMPONENT) is None
 
 
+def test_update_check_accounts_for_installed_legacy_models_before_a_migration(installation, monkeypatch):
+    from engine_center import compare_update
+
+    root, catalog, downloads, _ = installation
+    store = ComponentStore(root)
+    monkeypatch.setattr('translater.argos_installed_direct_pairs_fast', lambda: {('ru', 'en')})
+    plan = compare_update(catalog, 'argos', store=store, channel='preview')
+    expected = component_catalog.materialize_bundle(catalog['bundles'][0], ['ru__en'])
+    assert plan['size'] == sum(catalog['artifacts'][f['sha256']]['size'] for f in expected['files'])
+    monkeypatch.setattr('translater.argos_installed_direct_pairs_fast', lambda: {('es', 'en')})
+    with pytest.raises(ComponentError, match='no_compatible_update'):
+        compare_update(catalog, 'argos', store=store, channel='preview')
+    assert not downloads
+    assert not store.active(argos.COMPONENT)
+
+
 def test_invalid_model_keeps_working_direction(installation, monkeypatch):
     root, _, _, install = installation
     old = install(pairs=[('en','ru')])
