@@ -153,6 +153,46 @@ def test_bad_range_or_encoding_restarts_without_corrupting_file(tmp_path, respon
     assert 'Range' not in get.call_args_list[1].kwargs['headers']
 
 
+@pytest.mark.parametrize('unit', ['bytes', 'ByTeS'])
+def test_second_interruption_preserves_the_original_validator(tmp_path, unit):
+    target = tmp_path / 'model'
+    get = download(target, [
+        DownloadResponse(200, {'Content-Length': '9', 'ETag': '"v1"'}, [b'abc', requests.ConnectionError()]),
+        DownloadResponse(206, {'Content-Range': f'{unit} 3-8/9'}, [b'def', requests.ConnectionError()]),
+        DownloadResponse(206, {'Content-Range': 'bytes 6-8/9'}, [b'ghi']),
+    ], max_attempts=3)
+    assert get.call_args_list[2].kwargs['headers']['If-Range'] == '"v1"'
+    assert target.read_bytes() == b'abcdefghi'
+
+
+@pytest.mark.parametrize('content_range, etag, tail', [
+    ('bytes 3-5/6', '"changed"', b'XYZ'),
+    ('bytes 3-6/7', '"v1"', b'XYZ!'),
+])
+def test_changed_partial_response_cannot_mix_model_revisions(tmp_path, content_range, etag, tail):
+    target = tmp_path / 'model'
+    target.write_bytes(b'working')
+    get = download(target, [
+        DownloadResponse(200, {'Content-Length': '6', 'ETag': '"v1"'}, [b'old', requests.ConnectionError()]),
+        DownloadResponse(206, {'Content-Range': content_range, 'ETag': etag}, [tail]),
+        DownloadResponse(200, {'Content-Length': '6', 'ETag': '"changed"'}, [b'newXYZ']),
+    ], max_attempts=3)
+    assert target.read_bytes() == b'newXYZ'
+    assert 'Range' not in get.call_args_list[2].kwargs['headers']
+
+
+def test_cancel_after_final_progress_preserves_existing_file(tmp_path):
+    target = tmp_path / 'model'
+    target.write_bytes(b'working')
+    progress = []
+    with pytest.raises(sw.UpdateCancelledError):
+        download(target, [DownloadResponse(200, {'Content-Length': '3'}, [b'new'])],
+                 progress_callback=lambda done, total: progress.append(done),
+                 cancel_callback=lambda: progress == [0, 3])
+    assert target.read_bytes() == b'working'
+    assert not (tmp_path / 'model.part').exists()
+
+
 def test_server_ignoring_range_replaces_partial_instead_of_appending(tmp_path):
     target = tmp_path / 'model'
     (tmp_path / 'model.part').write_bytes(b'old prefix')

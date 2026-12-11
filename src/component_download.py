@@ -7,6 +7,13 @@ import time
 from component_catalog import ComponentError
 
 
+def strong_etag(value):
+    """Return only entity tags suitable for an HTTP If-Range request."""
+    if isinstance(value, str) and re.fullmatch(r'"[\x21\x23-\x7e\x80-\xff]*"', value):
+        return value
+    return ''
+
+
 class ComponentDownloader:
     def __init__(self, check_cancel=lambda: None, progress=lambda *_: None):
         self.check_cancel = check_cancel
@@ -52,11 +59,8 @@ class ComponentDownloader:
                     offset = 0
                 else:
                     headers['Range'] = f'bytes={offset}-'
-                    etag = state.get('etag', '')
-                    # Only strong HTTP entity tags belong in If-Range. A
-                    # damaged optional cache must not poison every retry with
-                    # an unencodable or otherwise invalid request header.
-                    if isinstance(etag, str) and re.fullmatch(r'"[\x21\x23-\x7e\x80-\xff]*"', etag):
+                    etag = strong_etag(state.get('etag'))
+                    if etag:
                         headers['If-Range'] = etag
             try:
                 with requests.get(url, headers=headers, stream=True, timeout=(15, 15)) as response:
@@ -67,21 +71,25 @@ class ComponentDownloader:
                         metadata.unlink(missing_ok=True)
                         raise requests.RequestException('The saved download range was rejected')
                     response.raise_for_status()
+                    etag = strong_etag(response.headers.get('ETag'))
                     if response.status_code == 206:
+                        previous = headers.get('If-Range')
                         match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',
-                                             response.headers.get('Content-Range', ''), re.ASCII | re.IGNORECASE)
+                                             response.headers.get('Content-Range', '').strip(), re.ASCII | re.IGNORECASE)
                         coding = response.headers.get('Content-Encoding', 'identity').strip().lower()
                         if (not offset or not match or int(match[1]) != offset
                                 or int(match[2]) != expected - 1 or int(match[3]) != expected
+                                or (previous and etag and previous != etag)
                                 or coding != 'identity'):
                             path.unlink(missing_ok=True)
                             metadata.unlink(missing_ok=True)
                             raise requests.RequestException('Invalid resume response')
+                        # A partial response may omit the validator sent in If-Range.
+                        etag = etag or previous or ''
                     elif response.status_code == 200:
                         offset = 0  # A server may ignore Range or reject If-Range.
                     else:
                         raise requests.RequestException('Unexpected download status')
-                    etag = response.headers.get('ETag', '')
                     metadata.write_text(json.dumps({'url':url, 'etag':etag}), encoding='utf-8')
                     done = offset
                     last_progress = 0

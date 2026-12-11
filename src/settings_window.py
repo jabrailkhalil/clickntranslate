@@ -14576,9 +14576,12 @@ class SettingsWindow(QWidget):
         max_attempts=5,
     ):
         """Download atomically with retry and HTTP Range resume support."""
+        from component_download import strong_etag
+
         partial_path = destination_path + ".part"
         last_error = None
         validator = None
+        total_bytes = 0
         max_attempts = max(1, int(max_attempts))
         for attempt in range(1, max_attempts + 1):
             if cancel_callback and cancel_callback():
@@ -14592,6 +14595,9 @@ class SettingsWindow(QWidget):
                 downloaded_bytes = os.path.getsize(partial_path)
             except OSError:
                 downloaded_bytes = 0
+            if not downloaded_bytes:
+                validator = None
+                total_bytes = 0
 
             headers = _update_request_headers(url)
             # iter_content decodes gzip, whereas byte ranges refer to the wire
@@ -14618,18 +14624,25 @@ class SettingsWindow(QWidget):
                         raise IOError("The partial file no longer matches the server file")
                     response.raise_for_status()
                     status = getattr(response, "status_code", 200)
+                    if status not in (200, 206):
+                        raise IOError("Unexpected download status")
                     content_range = response.headers.get("Content-Range") or ""
-                    range_match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range.strip())
+                    range_match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range.strip(), re.ASCII | re.IGNORECASE)
+                    etag = strong_etag(response.headers.get("ETag"))
+                    modified = response.headers.get("Last-Modified")
                     if status == 206:
+                        returned_validator = etag if strong_etag(validator) else modified
                         if not range_match or not (
                             int(range_match[1]) == downloaded_bytes
                             and int(range_match[1]) <= int(range_match[2]) < int(range_match[3])
+                            and (not total_bytes or total_bytes == int(range_match[3]))
+                            and (not validator or not returned_validator or validator == returned_validator)
                         ):
                             if os.path.exists(partial_path):
                                 os.remove(partial_path)
                             validator = None
                             raise IOError("The server returned an invalid download range")
-                    encoding = (response.headers.get("Content-Encoding") or "identity").lower()
+                    encoding = (response.headers.get("Content-Encoding") or "identity").strip().lower()
                     if encoding != "identity":
                         if os.path.exists(partial_path):
                             os.remove(partial_path)
@@ -14642,8 +14655,9 @@ class SettingsWindow(QWidget):
                         except OSError:
                             pass
 
-                    etag = response.headers.get("ETag")
-                    validator = (etag if etag and not etag.startswith('W/') else None) or response.headers.get("Last-Modified")
+                    # Preserve the original validator through repeated partial
+                    # responses. A full restart always takes the new file's value.
+                    validator = etag or (validator if resumed else None) or modified
                     if status == 206:
                         total_bytes = int(range_match[3])
                     else:
@@ -14685,6 +14699,8 @@ class SettingsWindow(QWidget):
                     if downloaded_bytes <= 0:
                         raise IOError("The server returned an empty update file")
 
+                if cancel_callback and cancel_callback():
+                    raise UpdateCancelledError("Update canceled by the user.")
                 os.replace(partial_path, destination_path)
                 return
             except UpdateCancelledError:
