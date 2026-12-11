@@ -129,9 +129,9 @@ jobs:
               subprocess.run(probe, check=True, timeout=12)
           except subprocess.TimeoutExpired:
               build = subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()
-              if build != "25G76":
+              if build not in {"25G76", "25G342"}:
                   raise
-              # actions/runner-images#14751: the virtual GPU in this image
+              # actions/runner-images#14751: the virtual GPU in these Intel images
               # aborts the per-user icon service during Metal shader loading.
               label = "com.apple.iconservices.iconservicesagent"
               session = f"gui/{os.getuid()}"
@@ -158,6 +158,7 @@ jobs:
           .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
             --basetemp=build/macos/fullscreen-tests/cases -vv --capture=tee-sys \
             tests/test_macos_dynamic_spaces.py::test_native_output_and_shortcut_above_another_apps_fullscreen_space \
+            tests/test_macos_capture_origins.py::test_native_cocoa_captures_only_the_generated_color_marker \
             tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
             tests/test_hotkey_language_picker.py tests/test_macos_popup_rendering.py \
             tests/test_language_popup_stability.py::test_main_and_hotkey_language_search_shrinks_without_moving_input \
