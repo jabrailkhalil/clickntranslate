@@ -437,9 +437,13 @@ class RadialMenuController(QtCore.QObject):
                 if key == Qt.Key_Escape:
                     self.close()
                     return True
-                if key in (Qt.Key_Right, Qt.Key_Down, Qt.Key_Left, Qt.Key_Up, Qt.Key_Tab):
-                    delta = -1 if key in (Qt.Key_Up, Qt.Key_Left) else 1
-                    self.wheel.highlight((self.wheel.hover + delta) % len(self.wheel.actions))
+                if key in (Qt.Key_Right, Qt.Key_Down, Qt.Key_Left, Qt.Key_Up, Qt.Key_Tab, Qt.Key_Backtab):
+                    reverse = (key in (Qt.Key_Up, Qt.Key_Left, Qt.Key_Backtab)
+                               or (key == Qt.Key_Tab and event.modifiers() & Qt.ShiftModifier))
+                    current = self.wheel.hover
+                    # The centre has no sector. Enter the ring from either end.
+                    index = max(0, current) - 1 if reverse else current + 1
+                    self.wheel.highlight(index % len(self.wheel.actions))
                     return True
                 if key in (Qt.Key_Enter, Qt.Key_Return, Qt.Key_Space) and self.wheel.hover >= 0:
                     self._finish(self.wheel.actions[self.wheel.hover])

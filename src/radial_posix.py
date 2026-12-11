@@ -66,7 +66,9 @@ class _QtMouseMonitor(QtCore.QObject):
             self.held.remove(button)
         point = event.globalPos()
         consumed = self.feed(button + ("down" if down else "up"), point.x(), point.y())
-        if down and button == "l" and "r" in self.held and consumed:
+        # A right click that cancels an open wheel owns its context request
+        # just like the right + left chord that opened it.
+        if down and "r" in self.held and consumed:
             self.chord = True
             self.context = None
         if not down and button == "r":

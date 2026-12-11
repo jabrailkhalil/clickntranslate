@@ -1,5 +1,7 @@
 """Preferences for the desktop action wheel."""
-from PyQt5 import QtWidgets
+import math
+
+from PyQt5 import QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
 from assistant_text import assistant_action_text
@@ -10,6 +12,7 @@ from radial_menu import available_actions, preferences
 from radial_text import radial_text, wayland_shortcut_hint
 from rounded_windows import clip_rounded_window
 from styled_dialogs import CenteredFramelessDialog, install_accent_controls, tooltip_text
+from ui_scaling import centered_window_geometry, window_position_context
 
 
 class RadialSettingsDialog(CenteredFramelessDialog):
@@ -49,9 +52,19 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         self.status.setTextFormat(Qt.PlainText)
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addWidget(self.status)
+        # Keep the command separately selectable. In a right-to-left paragraph
+        # quotes and options can appear on the wrong side of a wrapped path.
+        self.command = QtWidgets.QTextEdit()
+        self.command.setObjectName('radialShortcutCommand')
+        self.command.setReadOnly(True)
+        self.command.setTabChangesFocus(True)
+        self.command.setLayoutDirection(Qt.LeftToRight)
+        self.command.setWordWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.command.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.command.setAccessibleName(radial_text(self.language, 'app-only'))
+        box.addWidget(self.command)
         self.enabled.toggled.connect(self._availability)
         self.controller.availability_changed.connect(self._availability)
-        self._availability()
 
         row = QtWidgets.QHBoxLayout()
         duration = QtWidgets.QLabel(radial_text(self.language, 'time'))
@@ -92,12 +105,30 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         background = '#17171b' if dark else '#f7f4f9'
         card.setStyleSheet(f"QFrame#radialSettingsCard {{ background:{background}; "
                            f"border:1px solid {colors['border']}; border-radius:8px; }}"
-                           f"QLabel, QCheckBox {{ color:{colors['text']}; background:transparent; }}")
+                           f"QLabel, QCheckBox {{ color:{colors['text']}; background:transparent; }}"
+                           f"QTextEdit#radialShortcutCommand {{ background:{colors['surface']}; "
+                           f"color:{colors['text']}; border:1px solid {colors['border']}; border-radius:5px; }}")
         install_accent_controls(card, dark=dark)
-        self.resize(max(440, grid.minimumSize().width() + 40), self.sizeHint().height())
+        self.ensurePolished()
+        self._content = box
+        self._form_width = max(440, grid.minimumSize().width() + 40)
+        self._availability()
 
     def _selection_changed(self):
         self.save.setEnabled(any(box.isChecked() for box in self.checks.values()))
+
+    def _fit_command(self, width):
+        # Measure a copy. The live document must track its viewport when the
+        # scrollbar appears, including for very long unbroken folder names.
+        doc = self.command.document().clone()
+        margins = self._content.contentsMargins()
+        frames = 2 * (self.command.frameWidth() + self.command.parentWidget().frameWidth())
+        doc.setTextWidth(width - margins.left() - margins.right() - frames)
+        height = doc.size().height()
+        lines = doc.firstBlock().layout()
+        if lines.lineCount() > 3:
+            height = doc.documentMargin() + lines.lineAt(3).y()
+        self.command.setFixedHeight(math.ceil(height) + 2 * self.command.frameWidth())
 
     def _availability(self, *_):
         reason = self.controller.reason
@@ -112,13 +143,36 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         if reason not in ('app-only', 'mac-accessibility', 'unavailable'):
             reason = ''
         message = radial_text(self.language, reason) if reason else ''
+        command = ''
         if reason == 'app-only':
             from platform_support import shortcut_command
-            message = message.replace('--radial-menu', shortcut_command('radial-menu'))
+            command = shortcut_command('radial-menu')
             if QtWidgets.QApplication.platformName().startswith('wayland'):
                 message += ' ' + wayland_shortcut_hint(self.language)
         self.status.setText(message)
         self.status.setVisible(self.enabled.isChecked() and bool(reason))
+        if command != self.command.toPlainText():
+            self.command.setPlainText(command)
+        show_command = self.enabled.isChecked() and bool(command)
+        # A late permission message can add several lines. Measure the card
+        # directly so Qt doesn't compress the action rows to fit the old size.
+        screen = self.screen() if self.isVisible() else None
+        available = screen.availableGeometry() if screen else window_position_context(self)[1]
+        width = self._form_width
+        if show_command:
+            self._fit_command(width)
+        self.command.setVisible(show_command)
+        self._content.invalidate()
+        height = self._content.totalHeightForWidth(width)
+        if height > available.height() and width < available.width():
+            width = min(available.width(), width + 160)
+            height = self._content.totalHeightForWidth(width)
+        self.resize(width, height)
+        if screen is not None:
+            frame = self.frameGeometry()
+            bounded = centered_window_geometry(frame, frame, available)
+            if frame != bounded:
+                self.move(bounded.topLeft())
 
     def accept(self):
         chosen = [key for key, check in self.checks.items() if check.isChecked()]

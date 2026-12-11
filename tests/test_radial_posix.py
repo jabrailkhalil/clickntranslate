@@ -155,6 +155,14 @@ def test_linux_local_chord_preserves_context_click_and_uninstalls_cleanly(monkey
         context_request()  # Some backends deliver this after the chord's release.
         app.processEvents()
         assert actions == ["open", "release"] and len(menus) == 1
+        # A release at the centre leaves the wheel up. Right click dismisses
+        # it and must not replay a context request in the widget below it.
+        QtTest.QTest.mousePress(widget, QtCore.Qt.RightButton)
+        context_request()
+        QtTest.QTest.mouseRelease(widget, QtCore.Qt.RightButton)
+        context_request()
+        app.processEvents()
+        assert actions == ["open", "release", "cancel"] and len(menus) == 1
         QtTest.QTest.mousePress(widget, QtCore.Qt.RightButton)
         context_request()
         QtTest.QTest.mouseRelease(widget, QtCore.Qt.RightButton)

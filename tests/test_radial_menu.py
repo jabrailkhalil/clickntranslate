@@ -146,6 +146,81 @@ def test_saved_settings_language_coverage_and_no_action_is_not_saved():
         owner.deleteLater()
 
 
+@pytest.mark.parametrize('language', ['ru', 'de', 'ar'])
+def test_radial_setup_expands_at_the_screen_edge_when_permission_help_appears(app, monkeypatch, language):
+    from radial_settings import RadialSettingsDialog
+    import platform_support
+
+    owner = Owner(language, dark=language != 'ar')
+    owner.controller.reason = 'app-only'
+    command = '"/home/user/تطبيقات/Programs & Tools/ClicknTranslate-linux-x86_64.AppImage" --radial-menu'
+    monkeypatch.setattr(platform_support, 'shortcut_command', lambda *_: command)
+    form = RadialSettingsDialog(owner)
+    try:
+        form.show()
+        QTest.qWait(20)
+        available = form.screen().availableGeometry()
+        initial = form.height()
+        form.move(available.left(), available.bottom() - initial + 1)
+        form.enabled.click()
+        for reason in ('app-only', 'mac-accessibility', 'unavailable'):
+            owner.controller.reason = reason
+            owner.controller.availability_changed.emit(reason)
+            app.processEvents()
+            assert form.status.isVisible()
+            assert form.status.height() >= form.status.heightForWidth(form.status.width())
+            assert form.command.isVisible() == (reason == 'app-only')
+            if reason == 'app-only':
+                assert command not in form.status.text()
+                assert form.command.layoutDirection() == Qt.LeftToRight
+                assert form.command.isReadOnly()
+                assert form.command.horizontalScrollBar().maximum() == 0
+                form.command.selectAll()
+                assert form.command.textCursor().selectedText() == command
+                cursor = form.command.textCursor()
+                cursor.setPosition(0)
+                form.command.setTextCursor(cursor)
+            assert all(box.height() >= box.minimumSizeHint().height() for box in form.checks.values())
+            assert available.contains(form.frameGeometry())
+            _image(form, f'radial-{language}-{reason}')
+        form.enabled.click()
+        app.processEvents()
+        assert not form.status.isVisible() and form.height() == initial
+    finally:
+        form.close()
+        form.deleteLater()
+        owner.controller.dispose()
+        owner.deleteLater()
+
+
+def test_radial_wayland_long_path_is_selectable_without_widening_the_dialog(app, monkeypatch):
+    from radial_settings import RadialSettingsDialog
+    import platform_support
+
+    owner = Owner('ar')
+    owner.config['radial_menu_enabled'] = True
+    owner.controller.reason = 'app-only'
+    command = '"/home/علي/' + 'W' * 180 + '/ClicknTranslate.AppImage" --radial-menu'
+    monkeypatch.setattr(platform_support, 'shortcut_command', lambda *_: command)
+    monkeypatch.setattr(QtWidgets.QApplication, 'platformName', staticmethod(lambda: 'wayland'))
+    form = RadialSettingsDialog(owner)
+    try:
+        form.show()
+        QTest.qWait(20)
+        assert form.screen().availableGeometry().contains(form.frameGeometry())
+        assert form.command.isVisible() and 'Wayland' in form.status.text()
+        assert form.command.horizontalScrollBar().maximum() == 0
+        assert form.command.verticalScrollBar().maximum() > 0
+        form.command.selectAll()
+        assert form.command.textCursor().selectedText() == command
+        assert all(box.height() >= box.minimumSizeHint().height() for box in form.checks.values())
+    finally:
+        form.close()
+        form.deleteLater()
+        owner.controller.dispose()
+        owner.deleteLater()
+
+
 def test_ui_dispatch_preserves_source_and_cancel_never_runs_action(monkeypatch):
     owner = Owner()
     controller = owner.controller
@@ -277,6 +352,33 @@ def test_explicit_menu_uses_popup_escape_without_monitor_or_selection_loss(monke
         assert not controller.wheel.isVisible()
         assert edit.selectedText() == 'existing selection'
         assert not owner.calls
+    finally:
+        controller.dispose()
+        owner.deleteLater()
+
+
+@pytest.mark.parametrize('key,modifiers', [
+    (Qt.Key_Left, Qt.NoModifier), (Qt.Key_Up, Qt.NoModifier),
+    (Qt.Key_Backtab, Qt.ShiftModifier), (Qt.Key_Tab, Qt.ShiftModifier),
+])
+def test_keyboard_reverse_from_center_starts_at_last_action(monkeypatch, key, modifiers):
+    owner = Owner()
+    controller = owner.controller
+    point = QtWidgets.QApplication.primaryScreen().availableGeometry().center()
+    monkeypatch.setattr(QtGui.QCursor, 'pos', lambda: point)
+    if sys.platform == 'darwin':
+        monkeypatch.setattr('macos_desktop.foreground_target', lambda: None)
+    try:
+        controller.open_at_cursor()
+        wheel = controller.wheel
+        assert wheel.hover == -1
+        QTest.keyClick(wheel, key, modifiers)
+        assert wheel.hover == len(wheel.actions) - 1
+        QTest.keyClick(wheel, Qt.Key_Tab)
+        assert wheel.hover == 0
+        QTest.keyClick(wheel, Qt.Key_Return)
+        QTest.qWait(20)
+        assert not wheel.isVisible() and owner.calls == ['area']
     finally:
         controller.dispose()
         owner.deleteLater()
