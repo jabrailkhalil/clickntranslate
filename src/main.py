@@ -1553,7 +1553,8 @@ class HotkeyListenerThread(threading.Thread):
             focus = focus.parentWidget()
         self.callback(**selection_options)
 
-    def parse_hotkey(self, hotkey_str):
+    @staticmethod
+    def parse_hotkey(hotkey_str):
         if not isinstance(hotkey_str, str) or not hotkey_str.strip():
             return 0, None
         if platform_support.IS_MAC:

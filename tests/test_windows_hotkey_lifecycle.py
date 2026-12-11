@@ -229,6 +229,122 @@ def test_unchanged_shortcut_can_retry_a_failed_registration(window, windows_hotk
         window._hotkey_services_enabled = False
 
 
+@pytest.mark.parametrize('layout,existing,requested,blocked', [
+    ('us', 'Ctrl+Shift+=', 'Ctrl++', True),
+    ('us', 'Ctrl+;', 'Ctrl+Ж', True),
+    ('ru', 'Ctrl+;', 'Ctrl+Ж', False),  # A literal semicolon is Shift+4.
+    ('mac', 'Ctrl+Shift+=', 'Ctrl++', True),
+    ('mac', 'Ctrl+Enter', 'Ctrl+Return', True),
+])
+def test_shortcut_aliases_compare_native_keys_before_replacing_a_listener(
+        window, windows_hotkey_settings, monkeypatch, layout, existing, requested, blocked):
+    settings = windows_hotkey_settings
+    monkeypatch.setattr(main.platform_support, 'IS_WINDOWS', layout != 'mac')
+    monkeypatch.setattr(main.platform_support, 'IS_MAC', layout == 'mac')
+    scans = {ord('='): 0xBB, ord('+'): 0x1BB, ord(';'): 0x134 if layout == 'ru' else 0xBA}
+    api = SimpleNamespace(VkKeyScanW=lambda code: scans.get(code, -1))
+    monkeypatch.setattr(main.ctypes, 'windll', SimpleNamespace(user32=api), raising=False)
+    window.config['translate_hotkey'] = existing
+    previous = window.config['copy_hotkey']
+    old = window.copy_hotkey_thread = mock.Mock()
+    window.HotkeyListenerThread = mock.Mock()
+    monkeypatch.setattr(window, '_hotkey_services_enabled', True)
+    field = settings.copy_hotkey_input
+    field.setHotkeyText(requested)
+    window.save_config.reset_mock()
+    settings.save_copy_hotkey()
+    if blocked:
+        assert window.config['copy_hotkey'] == field.hotkeyText() == previous
+        assert field.toolTip()
+        window.save_config.assert_not_called()
+        old.stop.assert_not_called()
+        window.HotkeyListenerThread.assert_not_called()
+    else:
+        assert window.config['copy_hotkey'] == field.hotkeyText() == requested
+        old.stop.assert_called_once_with()
+        window.HotkeyListenerThread.return_value.start.assert_called_once_with()
+
+
+@pytest.mark.parametrize('mac,requested', [(False, 'Ctrl+F25'), (True, 'Ctrl+F21'), (True, 'A')])
+def test_unregistrable_shortcut_does_not_replace_the_previous_binding(
+        window, windows_hotkey_settings, monkeypatch, mac, requested):
+    settings = windows_hotkey_settings
+    monkeypatch.setattr(main.platform_support, 'IS_WINDOWS', not mac)
+    monkeypatch.setattr(main.platform_support, 'IS_MAC', mac)
+    monkeypatch.setattr(window, '_hotkey_services_enabled', True)
+    old = window.copy_hotkey_thread = mock.Mock()
+    window.HotkeyListenerThread = mock.Mock()
+    previous = window.config['copy_hotkey']
+    field = settings.copy_hotkey_input
+    field.setHotkeyText(requested)
+    window.save_config.reset_mock()
+    settings.save_copy_hotkey()
+    assert previous == field.hotkeyText() == window.config['copy_hotkey']
+    assert field.toolTip()
+    window.save_config.assert_not_called()
+    old.stop.assert_not_called()
+    window.HotkeyListenerThread.assert_not_called()
+
+
+def test_equivalent_edit_uses_live_listener_after_layout_switch(window, windows_hotkey_settings, monkeypatch):
+    settings = windows_hotkey_settings
+    monkeypatch.setattr(window, '_hotkey_services_enabled', True)
+    api = SimpleNamespace(VkKeyScanW=lambda code: 0x134 if code == ord(';') else -1)
+    monkeypatch.setattr(main.ctypes, 'windll', SimpleNamespace(user32=api), raising=False)
+    # Ctrl+; registered under US as Ctrl+VK_OEM_1. Russian Ctrl+Ж has that
+    # same physical key even though a literal semicolon is now Shift+4.
+    window.config['copy_hotkey'] = 'Ctrl+;'
+    old = window.copy_hotkey_thread = mock.Mock(
+        hotkey_str='Ctrl+;', modifiers=main.MOD_CONTROL | 0x4000, vk=0xBA, is_alive=lambda: True)
+    window.HotkeyListenerThread = mock.Mock()
+    field = settings.copy_hotkey_input
+    field.setHotkeyText('Ctrl+Ж')
+    settings.save_copy_hotkey()
+    assert field.hotkeyText() == window.config['copy_hotkey']
+    old.stop.assert_not_called()
+    window.HotkeyListenerThread.assert_not_called()
+
+
+@pytest.mark.parametrize('stage', ['disk', 'constructor', 'start'])
+def test_failed_shortcut_change_keeps_old_binding_and_allows_retry(
+        window, windows_hotkey_settings, monkeypatch, stage):
+    settings = windows_hotkey_settings
+    old = window.copy_hotkey_thread = mock.Mock()
+    factory = window.HotkeyListenerThread = mock.Mock()
+    monkeypatch.setattr(window, '_hotkey_services_enabled', True)
+    previous = window.config['copy_hotkey']
+    saved = []
+
+    def persist(**_kwargs):
+        saved.append(window.config['copy_hotkey'])
+
+    window.save_config.side_effect = persist
+    field = settings.copy_hotkey_input
+    field.setHotkeyText('Ctrl+Alt+F23')
+    failure = {'disk': window.save_config, 'constructor': factory, 'start': factory.return_value.start}[stage]
+    failure.side_effect = PermissionError('failed')
+    try:
+        settings.save_copy_hotkey()
+    finally:
+        failure.side_effect = persist if stage == 'disk' else None
+    assert previous == field.hotkeyText() == window.config['copy_hotkey']
+    assert not saved or saved[-1] == previous
+    assert field.toolTip() and settings.hotkey_hint_label.text()
+    assert window.copy_hotkey_thread is old
+    old.stop.assert_not_called()
+    if stage == 'start':
+        factory.return_value.stop.assert_called_once()
+    if stage == 'disk':
+        factory.assert_not_called()
+    factory.reset_mock()
+    field.setHotkeyText('Ctrl+Alt+F23')
+    settings.save_copy_hotkey()
+    assert window.config['copy_hotkey'] == saved[-1] == 'Ctrl+Alt+F23'
+    assert not field.toolTip()
+    old.stop.assert_called_once_with()
+    factory.return_value.start.assert_called_once_with()
+
+
 def test_linux_saves_changed_shortcut_without_registering_a_windows_listener(window, monkeypatch):
     monkeypatch.setattr(main.platform_support, 'IS_WINDOWS', False)
     monkeypatch.setattr(main.platform_support, 'IS_MAC', False)

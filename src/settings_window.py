@@ -2415,6 +2415,7 @@ SETTINGS_TEXT = {
         "back": "Back",
         "remove_hotkey": "Press ESC to remove hotkey",
         "hotkey_record_prompt": "Press a shortcut",
+        "hotkey_update_failed": "Could not apply this shortcut.",
         "invalid_hotkey_format": "Use a single key combination. Double-tap shortcuts are available on Windows.",
         "history_view": "View translation history",
         "start_minimized": "Start in shadow mode",
@@ -2555,6 +2556,7 @@ SETTINGS_TEXT = {
         "back": "Назад",
         "remove_hotkey": "Нажмите ESC для удаления горячей клавиши",
         "hotkey_record_prompt": "Нажмите сочетание клавиш",
+        "hotkey_update_failed": "Не удалось задать сочетание клавиш.",
         "invalid_hotkey_format": "Используйте одно сочетание клавиш. Двойное нажатие одной клавиши доступно в Windows.",
         "history_view": "Посмотреть историю переводов",
         "start_minimized": "Запускать в режиме тени",
@@ -2693,6 +2695,7 @@ SETTINGS_TEXT = {
         "back": "Volver",
         "remove_hotkey": "Pulsa ESC para quitar el atajo",
         "hotkey_record_prompt": "Pulsa una combinación de teclas",
+        "hotkey_update_failed": "No se pudo asignar el atajo.",
         "invalid_hotkey_format": "Usa una sola combinación de teclas. Los atajos de doble pulsación están disponibles en Windows.",
         "history_view": "Ver historial de traducciones",
         "start_minimized": "Iniciar en modo sombra",
@@ -2831,6 +2834,7 @@ SETTINGS_TEXT = {
         "back": "Zurück",
         "remove_hotkey": "ESC drücken, um das Tastenkürzel zu entfernen",
         "hotkey_record_prompt": "Tastenkürzel drücken",
+        "hotkey_update_failed": "Tastenkürzel nicht übernommen.",
         "invalid_hotkey_format": "Verwenden Sie eine einzelne Tastenkombination. Doppeltipp-Tastenkürzel sind unter Windows verfügbar.",
         "history_view": "Übersetzungsverlauf anzeigen",
         "start_minimized": "Im Schattenmodus starten",
@@ -2969,6 +2973,7 @@ SETTINGS_TEXT = {
         "back": "Retour",
         "remove_hotkey": "Appuyez sur ESC pour supprimer le raccourci",
         "hotkey_record_prompt": "Appuyez sur un raccourci",
+        "hotkey_update_failed": "Impossible d’attribuer ce raccourci.",
         "invalid_hotkey_format": "Utilisez une seule combinaison de touches. Les raccourcis par double appui sont disponibles sous Windows.",
         "history_view": "Voir l'historique des traductions",
         "start_minimized": "Démarrer en mode ombre",
@@ -3107,6 +3112,7 @@ SETTINGS_TEXT = {
         "back": "返回",
         "remove_hotkey": "按 ESC 删除快捷键",
         "hotkey_record_prompt": "按下快捷键",
+        "hotkey_update_failed": "无法设置此快捷键。",
         "invalid_hotkey_format": "请使用单个组合键。Windows 支持连续按两次同一按键的快捷方式。",
         "history_view": "查看翻译历史",
         "start_minimized": "以阴影模式启动",
@@ -3258,6 +3264,7 @@ SETTINGS_TEXT = {
      'back': 'Voltar',
      'remove_hotkey': 'Pressione ESC para remover o atalho',
      'hotkey_record_prompt': 'Pressione um atalho',
+     'hotkey_update_failed': 'Não foi possível aplicar o atalho.',
      'invalid_hotkey_format': 'Use uma única combinação de teclas. Atalhos de toque duplo estão '
                               'disponíveis em Windows.',
      'history_view': 'Ver histórico de tradução',
@@ -3419,6 +3426,7 @@ SETTINGS_TEXT = {
      'back': 'Indietro',
      'remove_hotkey': 'Premere ESC per rimuovere la scorciatoia',
      'hotkey_record_prompt': 'Premi una combinazione di tasti',
+     'hotkey_update_failed': 'Impossibile impostare la scorciatoia.',
      'invalid_hotkey_format': "Utilizza un'unica combinazione di tasti. Le scorciatoie con doppio "
                               'tocco sono disponibili su Windows.',
      'history_view': 'Visualizza la cronologia delle traduzioni',
@@ -3578,6 +3586,7 @@ SETTINGS_TEXT = {
      'back': 'رجوع',
      'remove_hotkey': 'اضغط ESC لإزالة الاختصار',
      'hotkey_record_prompt': 'اضغط اختصار لوحة المفاتيح',
+     'hotkey_update_failed': 'تعذّر تعيين هذا الاختصار.',
      'invalid_hotkey_format': 'استخدم مجموعة مفاتيح واحدة. تتوفر اختصارات الضغط المزدوج في Windows.',
      'history_view': 'عرض سجل الترجمات',
      'start_minimized': 'البدء بالوضع المصغر',
@@ -3729,6 +3738,7 @@ SETTINGS_TEXT = {
      'back': 'Geri',
      'remove_hotkey': "Kısayolu silmek için ESC'ye basın",
      'hotkey_record_prompt': 'Kısayol tuşlarına basın',
+     'hotkey_update_failed': 'Kısayol atanamadı.',
      'invalid_hotkey_format': "Tek bir tuş birleşimi kullanın. Çift basış kısayolları Windows'ta "
                               'kullanılabilir.',
      'history_view': 'Çeviri geçmişini görüntüle',
@@ -3882,6 +3892,7 @@ SETTINGS_TEXT = {
      'back': 'वापस',
      'remove_hotkey': 'शॉर्टकट हटाने के लिए ESC दबाएँ',
      'hotkey_record_prompt': 'शॉर्टकट कुंजियाँ दबाएँ',
+     'hotkey_update_failed': 'यह शॉर्टकट सेट नहीं हो सका।',
      'invalid_hotkey_format': 'एक कुंजी जोड़ी इस्तेमाल करें। दो बार दबाने वाले शॉर्टकट Windows पर हैं।',
      'history_view': 'अनुवाद इतिहास देखें',
      'start_minimized': 'छाया मोड में शुरू करें',
@@ -4033,6 +4044,7 @@ SETTINGS_TEXT = {
      'back': 'Kembali',
      'remove_hotkey': 'Tekan ESC untuk menghapus pintasan',
      'hotkey_record_prompt': 'Tekan kombinasi tombol',
+     'hotkey_update_failed': 'Pintasan tidak dapat ditetapkan.',
      'invalid_hotkey_format': 'Gunakan satu kombinasi tombol. Pintasan ketuk dua kali tersedia di '
                               'Windows.',
      'history_view': 'Lihat riwayat terjemahan',
@@ -13671,6 +13683,32 @@ class SettingsWindow(QWidget):
         }
         return hints.get(lang, hints['en'])
 
+    @staticmethod
+    def _native_hotkey_id(hotkey, listener=None):
+        if not hotkey or platform_support.IS_LINUX:
+            return None
+        from double_tap_hotkeys import canonical_double_tap
+        if canonical_double_tap(hotkey):
+            return None
+        # A keyboard layout change must not change the identity of a shortcut
+        # already registered under the previous layout.
+        if (listener is not None and getattr(listener, 'hotkey_str', None) == hotkey
+                and isinstance(getattr(listener, 'vk', None), int) and listener.is_alive()):
+            return listener.modifiers, listener.vk
+        from main import HotkeyListenerThread
+        modifiers, vk = HotkeyListenerThread.parse_hotkey(hotkey)
+        return (modifiers, vk) if vk is not None else None
+
+    def _reject_hotkey(self, key, message):
+        field = getattr(self, key + "_input")
+        with QtCore.QSignalBlocker(field):
+            field.setHotkeyText(self.parent.config.get(key, "") or "")
+        hint = getattr(self, "hotkey_hint_label", None)
+        if hint is not None:
+            hint.setText(message)
+            hint.setToolTip(tooltip_text(message))
+        field.setToolTip(tooltip_text(message))
+
     def _checked_hotkey(self, key):
         field = getattr(self, key + "_input")
         hotkey = field.hotkeyText()
@@ -13678,10 +13716,12 @@ class SettingsWindow(QWidget):
         double = canonical_double_tap(hotkey)
         if ((double and not platform_support.IS_WINDOWS)
                 or (not double and QKeySequence(hotkey).count() > 1)):
-            with QtCore.QSignalBlocker(field):
-                field.setHotkeyText(self.parent.config.get(key, ''))
-            self.hotkey_hint_label.setText(settings_text(
+            self._reject_hotkey(key, settings_text(
                 self.parent.current_interface_language, 'invalid_hotkey_format'))
+            return None
+        native = self._native_hotkey_id(hotkey)
+        if hotkey and not double and not platform_support.IS_LINUX and native is None:
+            self._reject_hotkey(key, settings_text(self.parent.current_interface_language, 'hotkey_update_failed'))
             return None
         hotkey = double or hotkey
         labels = {
@@ -13696,12 +13736,13 @@ class SettingsWindow(QWidget):
         lang = self.parent.current_interface_language
         hint = getattr(self, "hotkey_hint_label", None)
         for other, label in labels.items():
+            if other == key or not hotkey:
+                continue
             existing = ClearableKeySequenceEdit._normalize_hotkey(str(self.parent.config.get(other, "") or ""))
             existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
-            if other != key and hotkey and existing.casefold() == hotkey.casefold():
-                blocker = QtCore.QSignalBlocker(field)
-                field.setHotkeyText(self.parent.config.get(key, ""))
-                del blocker
+            listener = getattr(self.parent, other + '_thread', None)
+            if (existing.casefold() == hotkey.casefold()
+                    or (native is not None and native == self._native_hotkey_id(existing, listener))):
                 messages = {
                     "ru": "{hotkey} уже занято: {action}",
                     "en": "{hotkey} is already used: {action}",
@@ -13721,10 +13762,7 @@ class SettingsWindow(QWidget):
                 }
                 message = messages.get(lang, messages["en"]).format(
                     hotkey=hotkey, action=settings_text(lang, label).rstrip(":"))
-                if hint is not None:
-                    hint.setText(hint.fontMetrics().elidedText(message, Qt.ElideRight, max(100, hint.width())))
-                    hint.setToolTip(tooltip_text(message))
-                field.setToolTip(tooltip_text(message))
+                self._reject_hotkey(key, message)
                 return None
         if hint is not None:
             hint.setText(self._hotkey_edit_hint())
@@ -13744,158 +13782,84 @@ class SettingsWindow(QWidget):
         listener = getattr(self.parent, key + '_thread', None)
         return listener is not None and listener.is_alive()
 
+    @staticmethod
+    def _retire_hotkey(listener):
+        if listener is None:
+            return
+        try:
+            listener.stop()
+            if listener.is_alive():
+                listener.join(timeout=0.5)
+        except Exception:
+            logging.exception("Could not stop hotkey listener")
+
+    def _save_hotkey(self, key, callback_name, hotkey_id):
+        hotkey = self._checked_hotkey(key)
+        if hotkey is None or self._hotkey_is_unchanged_and_active(key, hotkey):
+            return
+        owner = self.parent
+        previous = owner.config.get(key)
+        attribute = key + '_thread'
+        old = getattr(owner, attribute, None)
+        candidate = None
+        persisted = False
+        try:
+            owner.config[key] = hotkey
+            owner.save_config()
+            persisted = True
+            if self._hotkey_registration_enabled():
+                native = self._native_hotkey_id(hotkey)
+                if (old is not None and old.is_alive() and native is not None
+                        and native == self._native_hotkey_id(previous, old)):
+                    # Preserve the registration when only the label changed.
+                    old.hotkey_str = hotkey
+                else:
+                    # Keep the working shortcut until the new listener starts.
+                    # External registration conflicts are reported separately
+                    # and can be retried by saving the same shortcut again.
+                    if hotkey:
+                        candidate = owner.HotkeyListenerThread(
+                            hotkey, getattr(owner, callback_name), hotkey_id=hotkey_id)
+                        candidate.start()
+                    self._retire_hotkey(old)
+                    setattr(owner, attribute, candidate)
+        except Exception:
+            logging.exception("Could not apply shortcut %s", key)
+            self._retire_hotkey(candidate)
+            if previous is None:
+                owner.config.pop(key, None)
+            else:
+                owner.config[key] = previous
+            if persisted:
+                try:
+                    owner.save_config()
+                except Exception:
+                    logging.exception("Could not restore saved shortcut %s", key)
+            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'))
+            return
+        if key == 'game_translate_hotkey' and hasattr(owner, "refresh_interface_language_ui"):
+            owner.refresh_interface_language_ui()
+
     def save_copy_hotkey(self):
-        hotkey_str = self._checked_hotkey("copy_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('copy_hotkey', hotkey_str):
-            return
-        self.parent.config["copy_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        # Перезапуск слушателя горячих клавиш для копирования
-        if hasattr(self.parent, "copy_hotkey_thread") and self.parent.copy_hotkey_thread is not None:
-            # Правильно останавливаем старый поток
-            try:
-                self.parent.copy_hotkey_thread.stop()
-                # Даём потоку время на завершение
-                self.parent.copy_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping copy hotkey thread: {e}")
-            self.parent.copy_hotkey_thread = None
-        if hotkey_str:
-            self.parent.copy_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_copy, hotkey_id=1)
-            self.parent.copy_hotkey_thread.start()
+        self._save_hotkey('copy_hotkey', 'launch_copy', 1)
 
     def save_translate_hotkey(self):
-        hotkey_str = self._checked_hotkey("translate_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('translate_hotkey', hotkey_str):
-            return
-        self.parent.config["translate_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        if hasattr(self.parent, "translate_hotkey_thread") and self.parent.translate_hotkey_thread is not None:
-            try:
-                self.parent.translate_hotkey_thread.stop()
-                self.parent.translate_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping translate hotkey thread: {e}")
-            self.parent.translate_hotkey_thread = None
-        if hotkey_str:
-            self.parent.translate_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_translate, hotkey_id=2)
-            self.parent.translate_hotkey_thread.start()
+        self._save_hotkey('translate_hotkey', 'launch_translate', 2)
 
     def save_fullscreen_translate_hotkey(self):
-        hotkey_str = self._checked_hotkey("fullscreen_translate_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('fullscreen_translate_hotkey', hotkey_str):
-            return
-        self.parent.config["fullscreen_translate_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        if hasattr(self.parent, "fullscreen_translate_hotkey_thread") and self.parent.fullscreen_translate_hotkey_thread is not None:
-            try:
-                self.parent.fullscreen_translate_hotkey_thread.stop()
-                self.parent.fullscreen_translate_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping fullscreen translate hotkey thread: {e}")
-            self.parent.fullscreen_translate_hotkey_thread = None
-        if hotkey_str:
-            self.parent.fullscreen_translate_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_fullscreen_translate, hotkey_id=3)
-            self.parent.fullscreen_translate_hotkey_thread.start()
+        self._save_hotkey('fullscreen_translate_hotkey', 'launch_fullscreen_translate', 3)
 
     def save_translate_selection_hotkey(self):
-        hotkey_str = self._checked_hotkey("translate_selection_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('translate_selection_hotkey', hotkey_str):
-            return
-        self.parent.config["translate_selection_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        if hasattr(self.parent, "translate_selection_hotkey_thread") and self.parent.translate_selection_hotkey_thread is not None:
-            try:
-                self.parent.translate_selection_hotkey_thread.stop()
-                self.parent.translate_selection_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping translate selection hotkey thread: {e}")
-            self.parent.translate_selection_hotkey_thread = None
-        if hotkey_str:
-            self.parent.translate_selection_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_translate_selection, hotkey_id=4)
-            self.parent.translate_selection_hotkey_thread.start()
+        self._save_hotkey('translate_selection_hotkey', 'launch_translate_selection', 4)
 
     def save_translate_replace_selection_hotkey(self):
-        hotkey_str = self._checked_hotkey("translate_replace_selection_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('translate_replace_selection_hotkey', hotkey_str):
-            return
-        self.parent.config["translate_replace_selection_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        thread = getattr(self.parent, "translate_replace_selection_hotkey_thread", None)
-        if thread is not None:
-            try:
-                thread.stop()
-                thread.join(timeout=0.5)
-            except Exception as exc:
-                print(f"Error stopping replace-selection hotkey thread: {exc}")
-            self.parent.translate_replace_selection_hotkey_thread = None
-        if hotkey_str:
-            self.parent.translate_replace_selection_hotkey_thread = self.parent.HotkeyListenerThread(
-                hotkey_str,
-                self.parent.launch_translate_replace_selection,
-                hotkey_id=6,
-            )
-            self.parent.translate_replace_selection_hotkey_thread.start()
+        self._save_hotkey('translate_replace_selection_hotkey', 'launch_translate_replace_selection', 6)
 
     def save_toggle_window_hotkey(self):
-        hotkey_str = self._checked_hotkey("toggle_window_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('toggle_window_hotkey', hotkey_str):
-            return
-        self.parent.config["toggle_window_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        thread = getattr(self.parent, "toggle_window_hotkey_thread", None)
-        if thread is not None:
-            try:
-                thread.stop()
-                thread.join(timeout=0.5)
-            except Exception as exc:
-                print(f"Error stopping window toggle hotkey thread: {exc}")
-            self.parent.toggle_window_hotkey_thread = None
-        if hotkey_str:
-            self.parent.toggle_window_hotkey_thread = self.parent.HotkeyListenerThread(
-                hotkey_str,
-                self.parent.toggle_window_visibility,
-                hotkey_id=5,
-            )
-            self.parent.toggle_window_hotkey_thread.start()
+        self._save_hotkey('toggle_window_hotkey', 'toggle_window_visibility', 5)
 
     def save_game_translate_hotkey(self):
-        hotkey_str = self._checked_hotkey("game_translate_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('game_translate_hotkey', hotkey_str):
-            return
-        self.parent.config["game_translate_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if hasattr(self.parent, "refresh_interface_language_ui"):
-            self.parent.refresh_interface_language_ui()
-        if not self._hotkey_registration_enabled():
-            return
-        thread = getattr(self.parent, "game_translate_hotkey_thread", None)
-        if thread is not None:
-            try:
-                thread.stop()
-                thread.join(timeout=0.5)
-            except Exception as exc:
-                print(f"Error stopping dynamic translation hotkey thread: {exc}")
-            self.parent.game_translate_hotkey_thread = None
-        if hotkey_str:
-            self.parent.game_translate_hotkey_thread = self.parent.HotkeyListenerThread(
-                hotkey_str,
-                self.parent.launch_game_translate,
-                hotkey_id=7,
-            )
-            self.parent.game_translate_hotkey_thread.start()
+        self._save_hotkey('game_translate_hotkey', 'launch_game_translate', 7)
 
     def back_from_hotkeys(self):
         self._return_from_secondary_view()
