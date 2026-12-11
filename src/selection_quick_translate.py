@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+from dataclasses import dataclass
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -90,6 +91,13 @@ class _SelectionChangePoller(QtCore.QObject):
         self.activity.emit()
 
 
+@dataclass(frozen=True)
+class _SelectionClick:
+    text: str
+    target: int | None
+    revision: int
+
+
 class _ProbeSignals(QtCore.QObject):
     completed = QtCore.pyqtSignal(object)
 
@@ -156,7 +164,7 @@ class SelectionQuickTranslateController(QtCore.QObject):
         self._revision = 0
         self._inflight = None
         self._probe_again = False
-        self._queued_click = ""
+        self._queued_click = None
         self._last_button_selection = None
         self._mode = "button"
         self._button = SelectionQuickButton()
@@ -217,7 +225,7 @@ class SelectionQuickTranslateController(QtCore.QObject):
         self._revision += 1
         self._debounce.stop()
         self._probe_again = False
-        self._queued_click = ""
+        self._queued_click = None
         self._dismiss_selection()
         self._stop_monitor()
         if not enabled:
@@ -289,7 +297,7 @@ class SelectionQuickTranslateController(QtCore.QObject):
         self._revision += 1
         self._debounce.stop()
         self._probe_again = False
-        self._queued_click = ""
+        self._queued_click = None
         self._dismiss_selection()
 
     def eventFilter(self, watched, event):
@@ -334,15 +342,19 @@ class SelectionQuickTranslateController(QtCore.QObject):
         if self._inflight is not None:
             self._inflight.cancelled.set()
 
-    def _complete_probe(self, clicked_text=""):
+    def _complete_probe(self, click=None):
         if not self._should_accept_activity():
             self._dismiss_selection()
             return
+        target = foreground_token()
+        # A recheck may wait for a passive worker. It may never adopt the
+        # next foreground owner or a newer selection in the same window.
+        if click is not None and (click.target != target or click.revision != self._revision):
+            return
         if self._inflight is not None:
             self._probe_again = True
-            self._queued_click = clicked_text or self._queued_click
+            self._queued_click = click or self._queued_click
             return
-        target = foreground_token()
         if self._pending_text and self._pending_target != target:
             self._dismiss_selection()
         # Qt clipboard access stays on its owning thread. CLI fallbacks and
@@ -352,7 +364,7 @@ class SelectionQuickTranslateController(QtCore.QObject):
         if platform_support.IS_LINUX:
             clipboard = QtWidgets.QApplication.clipboard()
             primary_text = clipboard.text(clipboard.Selection) if clipboard.supportsSelection() else ""
-        request = dict(revision=self._revision, target=target, clicked=clicked_text)
+        request = dict(revision=self._revision, target=target, clicked=click.text if click else '')
         task = None
         try:
             task = _SelectionProbe(request, primary_text)
@@ -364,7 +376,7 @@ class SelectionQuickTranslateController(QtCore.QObject):
                 task.cancelled.set()
             self._inflight = None
             self._probe_again = False
-            self._queued_click = ""
+            self._queued_click = None
             self._dismiss_selection()
             self._last_button_selection = None
             self.clear_auto_dedupe()
@@ -416,9 +428,10 @@ class SelectionQuickTranslateController(QtCore.QObject):
 
     def _on_button_clicked(self):
         text = self._pending_text.strip()
-        valid = self._should_accept_activity() and self._pending_target == foreground_token()
+        target = self._pending_target
+        valid = self._should_accept_activity() and target == foreground_token()
         self._revision += 1
         self._cancel_probe()
         self._dismiss_selection()
         if valid and len(text) >= MIN_SELECTION_CHARS:
-            self._complete_probe(clicked_text=text)
+            self._complete_probe(_SelectionClick(text, target, self._revision))

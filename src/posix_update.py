@@ -166,6 +166,13 @@ def _verify_mac_replacement(current, payload, env):
     _command(['/usr/bin/codesign', '--verify', '--strict', '-R', '=' + match[1], str(payload)], env)
 
 
+def _bundle_relative_executable(info):
+    executable = info.get('CFBundleExecutable')
+    if not isinstance(executable, str) or not executable or '/' in executable or executable in ('.', '..'):
+        raise ValueError('Invalid application executable')
+    return 'Contents/MacOS/' + executable
+
+
 def prepare(package, version, target=None):
     """Stage next to the target so replacement is an atomic same-volume rename."""
     import platform_support
@@ -185,6 +192,7 @@ def prepare(package, version, target=None):
     env = platform_support.system_subprocess_env()
     try:
         package = Path(package)
+        recovery_executable = None
         if kind == 'macos':
             _validate_zip(package)
             _command(['/usr/bin/ditto', '-x', '-k', str(package), str(stage)], env)
@@ -199,10 +207,10 @@ def prepare(package, version, target=None):
             if (info.get('CFBundleIdentifier') != old_info.get('CFBundleIdentifier')
                     or info.get('CFBundleShortVersionString') != version):
                 raise ValueError('The update bundle identity or version does not match')
-            executable = info.get('CFBundleExecutable', '')
-            if not executable or '/' in executable or executable in ('.', '..'):
-                raise ValueError('Invalid application executable')
-            relative_executable = 'Contents/MacOS/' + executable
+            relative_executable = _bundle_relative_executable(info)
+            recovery_executable = _bundle_relative_executable(old_info)
+            if not (current / recovery_executable).is_file():
+                raise ValueError('The installed app is missing its recovery executable')
             _verify_mac_replacement(current, payload, env)
         elif kind == 'linux-dir':
             _extract_linux(package, stage)
@@ -232,7 +240,7 @@ def prepare(package, version, target=None):
         if not launch.is_file() or (kind != 'appimage' and not os.access(launch, os.X_OK)):
             raise ValueError('The update is missing its application executable')
         return dict(kind=kind, target=str(current), payload=str(payload), stage=str(stage),
-                    executable=relative_executable, version=version)
+                    executable=relative_executable, recovery_executable=recovery_executable, version=version)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
@@ -250,6 +258,7 @@ version=$5
 parent_pid=$6
 kind=$7
 result=$8
+recovery_relative=${9-$relative}
 ack="$stage/ready"
 backup="$stage/previous"
 new_pid=
@@ -279,7 +288,7 @@ restore() {
         mv "$backup" "$target"
         printf '%s\n' 'Update failed; the previous version was restored.' > "$result"
         launch=$target
-        if [ -n "$relative" ]; then launch="$target/$relative"; fi
+        if [ -n "$recovery_relative" ]; then launch="$target/$recovery_relative"; fi
         "$launch" --show-after-update >> "$stage/recovery.log" 2>&1 &
     else
         printf '%s\n' 'Update preparation failed; the current version was kept.' > "$result"
@@ -351,7 +360,8 @@ def launch(plan, result_path):
     env['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin'
     # A new AppImage must not inherit the old one's mount or runtime flags.
     args = ['/bin/sh', str(runner), plan['target'], plan['payload'], plan['stage'],
-            plan['executable'], plan['version'], str(os.getpid()), plan['kind'], str(result_path)]
+            plan['executable'], plan['version'], str(os.getpid()), plan['kind'], str(result_path),
+            plan.get('recovery_executable') or plan['executable']]
     with (stage / 'updater.log').open('ab') as log:
         subprocess.Popen(args, cwd=stage.parent, env=env, stdin=subprocess.DEVNULL,
                          stdout=log, stderr=log, close_fds=True, start_new_session=True)

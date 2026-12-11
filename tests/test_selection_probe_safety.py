@@ -209,3 +209,43 @@ def test_late_worker_result_cannot_translate_after_context_changes(controller, c
             wait_probe(controller)
     assert results == []
     assert sip.isdeleted(controller._button) or not controller._button.isVisible()
+
+
+@pytest.mark.parametrize('context_changed', ['window', 'new_selection', None])
+def test_queued_button_click_is_bound_to_the_original_selection_context(controller, context_changed):
+    """A slow passive read cannot transfer a click to a different foreground owner."""
+    entered, release = threading.Event(), threading.Event()
+    reads, results = [], []
+    controller.translate_requested.connect(results.append)
+
+    def read(**_kwargs):
+        reads.append(quick.foreground_token())
+        if len(reads) == 2:
+            entered.set()
+            assert release.wait(2)
+        return 'Identical selected text'
+
+    with mock.patch.object(quick, 'read_selected_text', side_effect=read):
+        try:
+            controller._complete_probe()
+            wait_probe(controller)
+            assert controller._button.isVisible()
+            controller._complete_probe()
+            assert entered.wait(1)
+
+            controller._button.click()
+            assert controller._probe_again
+            if context_changed == 'window':
+                quick.foreground_token.return_value = 99
+            elif context_changed == 'new_selection':
+                controller._schedule_probe()
+            release.set()
+            wait_probe(controller)
+        finally:
+            release.set()
+            wait_probe(controller)
+    assert results == ([] if context_changed else ['Identical selected text'])
+    if context_changed:
+        assert reads == [42, 42]
+    else:
+        assert reads == [42, 42, 42]
