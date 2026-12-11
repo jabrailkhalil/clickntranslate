@@ -6,10 +6,11 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 import game_mode
 import dynamic_workspace
+import macos_desktop
 import ocr
 from api_providers import VisionLayout
 from test_desktop_ux import app
-from test_dynamic_session_boundaries import live_overlays, start_ocr
+from test_dynamic_session_boundaries import CaptureWorker, live_overlays, start_ocr
 
 
 @pytest.mark.parametrize('fullscreen', [False, True])
@@ -85,6 +86,96 @@ def test_late_macos_frame_does_not_dereference_destroyed_screen(live_overlays):
     overlay._screen.geometry.side_effect = RuntimeError('wrapped C/C++ object of type QScreen has been deleted')
     overlay._on_macos_capture(QtGui.QImage(20, 20, QtGui.QImage.Format_RGB32), '')
     assert overlay._closed
+
+
+@pytest.mark.parametrize('fullscreen', [False, True])
+def test_macos_result_does_not_admit_a_second_capture_until_its_worker_exits(
+        live_overlays, monkeypatch, fullscreen):
+    overlay = live_overlays(fullscreen)
+    overlay._process_frame = mock.Mock()
+    monkeypatch.setattr(game_mode.platform_support, 'IS_MAC', True)
+    monkeypatch.setattr(game_mode, '_MacOverlayCaptureWorker', CaptureWorker)
+    type(overlay)._scan_once(overlay)
+    worker = overlay._active_capture_worker
+    image = QtGui.QImage(80, 40, QtGui.QImage.Format_RGB32)
+    worker.result_ready.emit(image, '')
+    overlay._process_frame.assert_called_once_with(image)
+    type(overlay)._scan_once(overlay)
+    assert overlay._capture_busy and overlay._active_capture_worker is worker
+    assert len(overlay._workers) == 1
+    worker.finished.emit()
+    assert not overlay._capture_busy
+
+
+@pytest.mark.parametrize('change', ['replaced', 'unplugged', 'density', 'geometry'])
+@pytest.mark.parametrize('error', ['', 'old display failure'])
+def test_mac_region_drops_a_queued_result_when_the_display_changes(
+        app, live_overlays, monkeypatch, change, error):
+    overlay = live_overlays()
+    overlay._process_frame = mock.Mock()
+    monkeypatch.setattr(game_mode, '_MacOverlayCaptureWorker', CaptureWorker)
+    screen = app.primaryScreen()
+    game_mode._start_macos_capture(overlay, screen, overlay.region)
+    worker = overlay._active_capture_worker
+    if change == 'density':
+        new_density = screen.devicePixelRatio() + 1
+        monkeypatch.setattr(screen, 'devicePixelRatio', lambda: new_density)
+    elif change == 'geometry':
+        new_geometry = screen.geometry().translated(1, 0)
+        monkeypatch.setattr(screen, 'geometry', lambda: new_geometry)
+    else:
+        replacement = mock.Mock(wraps=screen) if change == 'replaced' else None
+        monkeypatch.setattr(QtWidgets.QApplication, 'screenAt', lambda _point: replacement)
+    worker.result_ready.emit(QtGui.QImage(80, 40, QtGui.QImage.Format_RGB32), error)
+    worker.finished.emit()
+    assert not overlay._capture_busy
+    overlay._process_frame.assert_not_called()
+    assert overlay.status_label.toolTip() != 'old display failure'
+
+
+def test_mac_never_submits_a_region_crossing_two_displays(live_overlays, monkeypatch):
+    overlay = live_overlays()
+    overlay.region.moveLeft(-10)
+    monkeypatch.setattr(game_mode.platform_support, 'IS_MAC', True)
+    grab = mock.Mock()
+    monkeypatch.setattr(game_mode, '_start_macos_capture', grab)
+    type(overlay)._scan_once(overlay)
+    grab.assert_not_called()
+    overlay.region.moveLeft(0)
+    type(overlay)._scan_once(overlay)
+    grab.assert_called_once()
+
+
+def test_source_switched_before_first_mac_scan_is_respected(live_overlays, monkeypatch):
+    overlay = live_overlays()
+    overlay.target_window = 17
+    overlay.config['game_pause_when_inactive'] = True
+    monkeypatch.setattr(game_mode.platform_support, 'IS_MAC', True)
+    monkeypatch.setattr(macos_desktop, 'window_application_is_active', lambda _number: False)
+    grab = mock.Mock()
+    monkeypatch.setattr(game_mode, '_start_macos_capture', grab)
+    type(overlay)._scan_once(overlay)
+    grab.assert_not_called()
+    monkeypatch.setattr(macos_desktop, 'window_application_is_active', lambda _number: True)
+    type(overlay)._scan_once(overlay)
+    grab.assert_called_once()
+
+
+@pytest.mark.parametrize('fullscreen', [False, True])
+def test_pause_before_delayed_handoff_does_not_pull_focus_back(
+        live_overlays, monkeypatch, fullscreen):
+    overlay = live_overlays(fullscreen)
+    calls = []
+    handoff = mock.Mock()
+    monkeypatch.setattr(game_mode.platform_support, 'IS_MAC', True)
+    monkeypatch.setattr(game_mode, '_game_overlay_refs', [] if fullscreen else [overlay])
+    monkeypatch.setattr(game_mode, '_game_fullscreen_ref', overlay if fullscreen else None)
+    monkeypatch.setattr(QtCore.QTimer, 'singleShot', lambda ms, callback: calls.append(callback))
+    monkeypatch.setattr(macos_desktop, 'return_focus_to_window_application', handoff)
+    game_mode._schedule_game_focus_handoff(17, (overlay,))
+    overlay._toggle_pause()
+    calls.pop(0)()
+    handoff.assert_not_called()
 
 
 @pytest.mark.parametrize('windows', [False, True])

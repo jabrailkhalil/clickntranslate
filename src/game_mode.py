@@ -653,10 +653,11 @@ def _start_macos_capture(overlay, screen, region):
 
     if getattr(overlay, '_native_capture', None) is None:
         overlay._native_capture = OverlayCapture()
+    geometry, density = screen.geometry().getRect(), screen.devicePixelRatio()
+    overlay._capture_display = (screen, geometry, density)
     overlay._capture_region = QtCore.QRect(region)
     worker = _MacOverlayCaptureWorker(
-        overlay._native_capture, screen.geometry().getRect(), region.getRect(),
-        screen.devicePixelRatio())
+        overlay._native_capture, geometry, region.getRect(), density)
     overlay._capture_busy = True
     overlay._active_capture_worker = worker
     overlay._workers.add(worker)
@@ -664,6 +665,14 @@ def _start_macos_capture(overlay, screen, region):
     worker.finished.connect(overlay._capture_finished)
     worker.finished.connect(worker.deleteLater)
     _start_game_worker(overlay, worker, 'capture')
+
+
+def _mac_capture_matches_display(overlay, screen, region):
+    # The same global rectangle may now be on a different physical monitor
+    # or backing scale. Check on the GUI thread after the queued delivery.
+    original, geometry, density = overlay._capture_display
+    return (screen is original and region == overlay._capture_region
+            and screen.geometry().getRect() == geometry and screen.devicePixelRatio() == density)
 
 
 def _keep_overlay_visible_without_focus(widget):
@@ -1452,12 +1461,12 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             return True
         if not self.target_window or not (platform_support.IS_WINDOWS or platform_support.IS_MAC):
             return True
-        # Give focus a moment to return after the region selector closes.
-        if time.monotonic() - self._created_at < 1.0:
-            return True
         if platform_support.IS_MAC:
             from macos_desktop import window_application_is_active
             return window_application_is_active(self.target_window)
+        # Give Windows a moment to return focus after the selector closes.
+        if time.monotonic() - self._created_at < 1.0:
+            return True
         if _window_is_minimized(self.target_window):
             return False
         foreground = _foreground_window()
@@ -1478,7 +1487,11 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             # Monitor layouts with different scales can contain gaps. Never
             # reinterpret an off-screen position relative to the primary.
             self._source_screen = QtWidgets.QApplication.screenAt(self.region.center())
-            if self._source_screen is None or not self._target_is_active():
+            # ScreenCaptureKit takes a source rectangle local to one display.
+            # A bound window may be in transit between two displays.
+            invalid_region = self._source_screen is None or (
+                platform_support.IS_MAC and not self._source_screen.geometry().contains(self.region))
+            if invalid_region or not self._target_is_active():
                 self.card.hide()
                 self._last_frame = ()
                 self._last_source_text = ''
@@ -1486,7 +1499,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                 self._pending_source_text = ''
                 if self._translation_cancel is not None:
                     self._translation_cancel.set()
-                self._set_status("capture_error" if self._source_screen is None else "paused", active=False)
+                self._set_status("capture_error" if invalid_region else "paused", active=False)
                 return
             if platform_support.IS_MAC:
                 _start_macos_capture(self, self._source_screen, self.region)
@@ -1505,16 +1518,16 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object, str)
     def _on_macos_capture(self, image, error):
-        self._capture_busy = False
         if self._closed or self.paused:
-            return
-        if error:
-            self._set_status('capture_error', active=False)
-            self.status_label.setToolTip(error)
             return
         try:
             self._update_bound_region()
-            if self.region != self._capture_region or not self._target_is_active():
+            screen = QtWidgets.QApplication.screenAt(self.region.center())
+            if not _mac_capture_matches_display(self, screen, self.region) or not self._target_is_active():
+                return
+            if error:
+                self._set_status('capture_error', active=False)
+                self.status_label.setToolTip(error)
                 return
             self._process_frame(image)
         except Exception:
@@ -2255,17 +2268,17 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object, str)
     def _on_macos_capture(self, image, error):
-        self._capture_busy = False
         if self._closed or self.paused:
-            return
-        if error:
-            self._set_status('capture_error', error=True)
-            self._status += ': ' + error
             return
         generation = self._ocr_generation
         self._display_changed()
         if (not _current_game_capture(self, generation)
-                or self._display_geometry != self._capture_region or not self._target_is_active()):
+                or not _mac_capture_matches_display(self, self._screen, self._display_geometry)
+                or not self._target_is_active()):
+            return
+        if error:
+            self._set_status('capture_error', error=True)
+            self._status += ': ' + error
             return
         try:
             self._process_frame(image)
@@ -2749,7 +2762,8 @@ def _schedule_game_focus_handoff(target_window, overlays):
         # Cocoa may activate our app while the new panels are being mapped.
         # Return focus after their creation, before the first capture, and
         # only for a session that has not been closed in the meantime.
-        if not any(overlay in _game_overlay_refs or overlay is _game_fullscreen_ref
+        if not any((overlay in _game_overlay_refs or overlay is _game_fullscreen_ref)
+                   and not overlay._closed and not overlay.paused
                    for overlay in overlays):
             return
         try:

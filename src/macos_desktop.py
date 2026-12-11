@@ -386,8 +386,11 @@ def set_dock_visible(visible):
 def _native_window(widget):
     import ctypes
     import objc
-    view = objc.objc_object(c_void_p=ctypes.c_void_p(int(widget.winId())))
-    return view.window()
+    handle = int(widget.winId())
+    if not handle:
+        return None
+    view = objc.objc_object(c_void_p=ctypes.c_void_p(handle))
+    return view.window() if view is not None else None
 
 
 def _place_in_space(window, *, all_spaces, floating):
@@ -447,6 +450,40 @@ def present_dynamic_panel(widget, *, take_keyboard=False):
             window.makeKeyWindow()
 
 
+def _front_fullscreen_frame():
+    """Return the Quartz frame covered by the foreground app, if known."""
+    import AppKit
+    from PyQt5.QtCore import QRect
+
+    front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    if front is None:
+        return None
+    import Quartz
+    displays = []
+    for screen in AppKit.NSScreen.screens():
+        number = screen.deviceDescription().get('NSScreenNumber')
+        if number is None:
+            continue
+        display = Quartz.CGDisplayBounds(int(number))
+        if display.size.width and display.size.height:
+            displays.append((display.origin.x, display.origin.y, display.size.width, display.size.height))
+    pid = front.processIdentifier()
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0)
+    for window in windows or ():
+        if (window.get('kCGWindowOwnerPID') != pid or window.get('kCGWindowLayer') != 0
+                or window.get('kCGWindowAlpha', 1) <= 0):
+            continue
+        bounds = window.get('kCGWindowBounds') or {}
+        frame = tuple(bounds.get(key) for key in ('X', 'Y', 'Width', 'Height'))
+        if None not in frame:
+            for display in displays:
+                # Window and screen frames may differ by one Retina pixel.
+                if all(abs(a - b) <= 0.5 for a, b in zip(display, frame)):
+                    return QRect(*(round(value) for value in display))
+    return None
+
+
 def _other_application_is_fullscreen():
     import AppKit
     application = AppKit.NSApplication.sharedApplication()
@@ -455,30 +492,37 @@ def _other_application_is_fullscreen():
     if application.currentSystemPresentationOptions() & AppKit.NSApplicationPresentationFullScreen:
         return True
     # A background app may see no presentation flag even after the front app
-    # enters its own Space. Inspect visible window frames, without reading
-    # titles, pixels or accessibility data. Both APIs use Quartz coordinates.
-    front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-    if front is None:
-        return False
-    import Quartz
-    displays = [Quartz.CGDisplayBounds(int(screen.deviceDescription()['NSScreenNumber']))
-                for screen in AppKit.NSScreen.screens()]
-    windows = Quartz.CGWindowListCopyWindowInfo(
-        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0)
-    for window in windows or ():
-        if window.get('kCGWindowOwnerPID') != front.processIdentifier() or window.get('kCGWindowLayer') != 0:
-            continue
-        bounds = window.get('kCGWindowBounds') or {}
-        if any((bounds.get('X'), bounds.get('Y'), bounds.get('Width'), bounds.get('Height'))
-               == (d.origin.x, d.origin.y, d.size.width, d.size.height) for d in displays):
-            return True
-    return False
+    # enters its own Space. Inspect only visible frames, without reading titles,
+    # pixels or accessibility data.
+    return _front_fullscreen_frame() is not None
+
+
+def main_window_position(widget, position, *, fullscreen=False):
+    """Keep normal restores in place, but summon over the game on its screen."""
+    from PyQt5.QtCore import QRect
+    from PyQt5.QtGui import QCursor, QGuiApplication
+    from ui_scaling import centered_window_geometry
+
+    frame = QRect(position, widget.size())
+    screen = QGuiApplication.screenAt(frame.center())
+    if fullscreen and len(QGuiApplication.screens()) > 1:
+        game = _front_fullscreen_frame()
+        screen = QGuiApplication.screenAt(game.center() if game is not None else QCursor.pos()) or screen
+    if screen is None:
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+    if screen is None:
+        return position
+    bounds = screen.availableGeometry()
+    if bounds.contains(frame):
+        return position
+    target = frame if bounds.contains(frame.center()) else bounds
+    return centered_window_geometry(frame, target, bounds).topLeft()
 
 
 def main_window_needs_summon(widget):
     """A window in another Space is still visible according to QWidget."""
     window = _native_window(widget)
-    return window is not None and (not window.isOnActiveSpace() or _other_application_is_fullscreen())
+    return window is None or not window.isOnActiveSpace() or _other_application_is_fullscreen()
 
 
 def prepare_summoned_window(widget):
@@ -494,9 +538,10 @@ def show_main_panel_over_fullscreen(widget, position):
     """Keep the original main UI editable in the foreground game's own Space."""
     from PyQt5.QtCore import Qt
     flags = widget.windowFlags()
+    target = main_window_position(widget, position, fullscreen=True)
     if widget._mac_fullscreen_panel is None:
         original = (flags, widget.testAttribute(Qt.WA_ShowWithoutActivating),
-                    widget.testAttribute(Qt.WA_MacAlwaysShowToolWindow))
+                    widget.testAttribute(Qt.WA_MacAlwaysShowToolWindow), position, target)
         # Cocoa orders a regular, activated NSWindow back into its own desktop.
         # A temporary Qt::Tool gives this same widget a real NSPanel surface.
         widget.setWindowFlags((flags & ~Qt.WindowType_Mask) | Qt.Tool | Qt.WindowStaysOnTopHint)
@@ -505,25 +550,34 @@ def show_main_panel_over_fullscreen(widget, position):
         widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
     if widget.isMinimized():
         widget.setWindowState(widget.windowState() & ~Qt.WindowMinimized)
-    widget.move(position)
+    widget.move(target)
     present_dynamic_panel(widget)
 
 
 def restore_main_window_flags(widget):
     from PyQt5.QtCore import Qt
-    flags, without_activation, always_show_tool = widget._mac_fullscreen_panel
+    flags, without_activation, always_show_tool, original, target = widget._mac_fullscreen_panel
     position = widget.pos()
+    # Temporary relocation to another display should not overwrite the user's
+    # normal desktop placement. Keep an intentional drag of the panel.
+    if position == target:
+        position = original
     widget._mac_fullscreen_panel = None
     widget.setAttribute(Qt.WA_ShowWithoutActivating, without_activation)
     widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, always_show_tool)
     widget.setWindowFlags(flags)
-    widget.move(position)
+    widget.move(main_window_position(widget, position))
 
 
 def restore_minimized_window(window):
     """Let AppKit restore its frame without Qt forcing a subsequent zoom."""
     if window.isMinimized():
-        _native_window(window).deminiaturize_(None)
+        native = _native_window(window)
+        if native is not None:
+            native.deminiaturize_(None)
+        else:
+            from PyQt5.QtCore import Qt
+            window.setWindowState(window.windowState() & ~Qt.WindowMinimized)
 
 
 def install_status_item_click_handler(tray_icon):

@@ -219,6 +219,7 @@ def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path
     owner = main.DarkThemeApp()
     owner.show()
     owner.activateWindow()
+    normal_type = owner.windowType()
     window_id_file = tmp_path / 'fullscreen-window'
     # A separate process is essential: fullScreenAuxiliary alone can work in
     # an application's own full-screen Space and still fail in another app's.
@@ -244,8 +245,18 @@ def report(phase):
     tmp.write_text(json.dumps(info))
     tmp.replace(dest)
 center = A.NSNotificationCenter.defaultCenter()
+def exit_when_requested():
+    if not Path(sys.argv[4]).exists():
+        AppHelper.callLater(0.1, exit_when_requested)
+        return
+    window.toggleFullScreen_(None)
+def entered(_note):
+    report('entered')
+    AppHelper.callLater(0.1, exit_when_requested)
 observer = center.addObserverForName_object_queue_usingBlock_(
-    A.NSWindowDidEnterFullScreenNotification, window, None, lambda note: report('entered'))
+    A.NSWindowDidEnterFullScreenNotification, window, None, entered)
+exit_observer = center.addObserverForName_object_queue_usingBlock_(
+    A.NSWindowDidExitFullScreenNotification, window, None, lambda note: report('exited'))
 def enter_when_requested():
     if not Path(sys.argv[2]).exists():
         AppHelper.callLater(0.1, enter_when_requested)
@@ -263,9 +274,10 @@ app.run()
 """
     overlay = controls = wheel = selector = None
     enter_fullscreen = tmp_path / 'enter-fullscreen'
+    exit_fullscreen = tmp_path / 'exit-fullscreen'
     state_file = tmp_path / 'source-state.json'
     fullscreen = subprocess.Popen([sys.executable, '-c', helper, str(window_id_file),
-                                  str(enter_fullscreen), str(state_file)])
+                                  str(enter_fullscreen), str(state_file), str(exit_fullscreen)])
     try:
         def eventually(predicate, timeout=10):
             deadline = time.monotonic() + timeout
@@ -359,8 +371,17 @@ app.run()
         native_main.makeKeyWindow()
         eventually(lambda: native_main.isKeyWindow() and above_fullscreen(owner))
         owner.toggle_window_visibility()
-        eventually(lambda: not owner.isVisible() or owner.isMinimized())
-        assert owner._mac_fullscreen_panel is None
+        eventually(lambda: (not owner.isVisible() or owner.isMinimized()) and owner._mac_fullscreen_panel is None)
+        assert owner.windowType() == normal_type
+        exit_fullscreen.touch()
+        eventually(lambda: json.loads(state_file.read_text())['phase'] == 'exited')
+        source_id = json.loads(state_file.read_text())['number']
+        eventually(lambda: not desktop._other_application_is_fullscreen())
+        owner.toggle_window_visibility()
+        eventually(lambda: owner.isVisible() and not owner.isMinimized()
+                   and desktop._native_window(owner).isOnActiveSpace())
+        assert owner._mac_fullscreen_panel is None and owner.windowType() == normal_type
+        assert owner.grab().save(str(tmp_path / 'restored-after-fullscreen.png'))
     finally:
         if overlay is not None:
             overlay.close()

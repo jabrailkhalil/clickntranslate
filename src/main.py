@@ -12416,18 +12416,29 @@ class DarkThemeApp(QMainWindow):
         native_mac = platform_support.IS_MAC and QApplication.instance().platformName() == "cocoa"
         if native_mac:
             from macos_desktop import (
-                _other_application_is_fullscreen, restore_main_window_flags, show_main_panel_over_fullscreen,
+                _other_application_is_fullscreen, main_window_position, prepare_summoned_window,
+                restore_main_window_flags, show_main_panel_over_fullscreen,
             )
-            if _other_application_is_fullscreen():
-                show_main_panel_over_fullscreen(self, position)
-                self._window_restore_position = None
-                return
+            try:
+                if _other_application_is_fullscreen():
+                    # Do not keep restoration work for a surface Qt is about to replace.
+                    self._restore_mac_space_if_inactive()
+                    show_main_panel_over_fullscreen(self, position)
+                    self._window_restore_position = None
+                    return
+            except Exception:
+                # A Space or display can vanish between querying WindowServer and
+                # mapping the panel. Recover the same editable widget as a window.
+                logging.exception("Could not present the translator in the active macOS Space")
             if self._mac_fullscreen_panel is not None:
                 restore_main_window_flags(self)
-        if native_mac and self._mac_summoned_window is None:
-            from macos_desktop import prepare_summoned_window
-            # Inspect the front app's Space before changing our Dock/activation policy.
-            self._mac_summoned_window = prepare_summoned_window(self)
+                position = self.pos()
+            if self._mac_summoned_window is None:
+                # Inspect the front app's Space before changing our Dock/activation policy.
+                try:
+                    self._mac_summoned_window = prepare_summoned_window(self)
+                except Exception:
+                    logging.exception("Could not move the translator into the active macOS Space")
         self._set_macos_dock_visible(True)
         if native_mac:
             from macos_desktop import restore_minimized_window
@@ -12443,7 +12454,7 @@ class DarkThemeApp(QMainWindow):
         # Changing AppKit's activation policy may relocate a hidden Qt window.
         # Restoring from shadow mode must keep the position chosen by the user.
         if platform_support.IS_MAC:
-            self.move(position)
+            self.move(main_window_position(self, position) if native_mac else position)
         self._window_restore_position = None
         if sys.platform == "win32":
             try:
@@ -12470,14 +12481,18 @@ class DarkThemeApp(QMainWindow):
         if self.isHidden() and self._mac_fullscreen_panel is not None:
             from macos_desktop import restore_main_window_flags
             restore_main_window_flags(self)
+            self._window_restore_position = self.pos()
 
     def _restore_mac_space_if_inactive(self, state=Qt.ApplicationInactive):
         original = getattr(self, '_mac_summoned_window', None)
         if original is not None and state != Qt.ApplicationActive:
             self._mac_summoned_window = None
             window, behavior, level = original
-            window.setLevel_(level)
-            window.setCollectionBehavior_(behavior)
+            try:
+                window.setLevel_(level)
+                window.setCollectionBehavior_(behavior)
+            except Exception:
+                logging.exception("Could not restore a previous macOS window after deactivation")
 
     def toggle_window_visibility(self):
         """Restore the app, or hide it back to its last destination.

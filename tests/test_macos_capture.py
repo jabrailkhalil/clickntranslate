@@ -2,12 +2,15 @@
 
 import os
 import sys
+import weakref
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 import macos_capture as capture
+import macos_desktop
 
 
 @pytest.mark.parametrize('value,error,message', [
@@ -37,6 +40,20 @@ def test_timeout_does_not_block_or_reuse_a_late_result():
         capture._await_completion(callbacks.append, lambda: False, timeout=0)
     callbacks[0]('late image', None)
     assert capture._await_completion(lambda done: done('new image', None), lambda: False) == 'new image'
+
+
+def test_cancelled_callback_never_retains_a_late_native_frame():
+    class Frame:
+        pass
+
+    callbacks = []
+    with pytest.raises(capture.CaptureCancelled):
+        capture._await_completion(callbacks.append, lambda: bool(callbacks))
+    frame = Frame()
+    ref = weakref.ref(frame)
+    callbacks[0](frame, None)
+    del frame
+    assert ref() is None
 
 
 @pytest.fixture
@@ -95,9 +112,45 @@ def test_missing_exclusion_or_display_never_captures(native, missing):
     native.screenshot.assert_not_called()
 
 
+def test_native_filter_initialization_failure_never_launches_an_unfiltered_capture(native):
+    native.factory.return_value = None
+    with pytest.raises(RuntimeError, match='exclude'):
+        capture.OverlayCapture()._capture_sck((0, 0, 1920, 1080), (10, 10, 100, 50), 1, lambda: False)
+    native.screenshot.assert_not_called()
+
+
+@pytest.mark.parametrize('when', ['before', 'during'])
+def test_cached_filter_is_rejected_if_its_display_disappears_or_moves(native, when):
+    session = capture.OverlayCapture()
+    args = ((-1280, -200, 1280, 800), (-1200, -100, 300, 150), 2, lambda: False)
+    assert session._capture_sck(*args) == 'image'
+    quartz = sys.modules['Quartz']
+    if when == 'before':
+        quartz.CGDisplayIsActive = lambda number: number != 2
+    else:
+        def capture_while_repositioning(_filter, _config, done):
+            quartz.CGDisplayBounds = lambda _: SimpleNamespace(
+                origin=SimpleNamespace(x=100, y=0), size=SimpleNamespace(width=1280, height=800))
+            done('stale image', None)
+        native.screenshot.side_effect = capture_while_repositioning
+    with pytest.raises(RuntimeError, match='display'):
+        session._capture_sck(*args)
+    assert native.screenshot.call_count == (1 if when == 'before' else 2)
+    assert session._filter is None
+
+
+def test_same_geometry_with_new_backing_scale_rebuilds_the_native_filter(native):
+    session = capture.OverlayCapture()
+    for scale in (2, 1, 1):
+        session._capture_sck((0, 0, 1920, 1080), (10, 10, 100, 50), scale, lambda: False)
+    assert native.factory.call_count == 2
+    assert native.configuration.setWidth_.call_args == mock.call(100)
+
+
 @pytest.mark.parametrize('foreign_windows', [[], [2, 3]])
 def test_macos13_fallback_excludes_own_windows(monkeypatch, foreign_windows):
     windows = [{'owner': os.getpid(), 'number': 1}]
+    windows.extend([{'number': 10}, {'owner': 500, 'number': 0}])
     windows.extend({'owner': -1, 'number': number} for number in foreign_windows)
     create = mock.Mock(return_value='image')
     quartz = SimpleNamespace(CGWindowListCopyWindowInfo=lambda *_: windows,
@@ -113,3 +166,50 @@ def test_macos13_fallback_excludes_own_windows(monkeypatch, foreign_windows):
         with pytest.raises(RuntimeError, match='No windows'):
             capture.OverlayCapture._capture_window_list((0, 0, 100, 100))
         create.assert_not_called()
+
+
+def test_macos13_cancel_during_enumeration_never_reads_pixels(monkeypatch):
+    windows = mock.Mock(return_value=[{'owner': 99, 'number': 4}])
+    create = mock.Mock()
+    quartz = SimpleNamespace(CGWindowListCopyWindowInfo=windows,
+                             kCGWindowListOptionOnScreenOnly=1, kCGNullWindowID=0,
+                             kCGWindowNumber='number', kCGWindowOwnerPID='owner',
+                             CGRectMake=lambda *args: args, kCGWindowImageBestResolution=8,
+                             CGWindowListCreateImageFromArray=create)
+    monkeypatch.setitem(sys.modules, 'Quartz', quartz)
+    with pytest.raises(capture.CaptureCancelled):
+        capture.OverlayCapture._capture_window_list((0, 0, 100, 100), lambda: windows.called)
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize('version', ['13.6', '14.4', '26.5.1'])
+@pytest.mark.parametrize('cancel_during_encode', [True, False])
+def test_public_capture_delivers_only_a_live_png_at_the_expected_scale(
+        native, monkeypatch, version, cancel_during_encode):
+    from PyQt5 import QtCore, QtGui
+
+    pixels = QtGui.QImage(64, 32, QtGui.QImage.Format_RGB32)
+    pixels.fill(QtGui.QColor('#432157'))
+    buffer = QtCore.QBuffer()
+    assert buffer.open(QtCore.QIODevice.WriteOnly) and pixels.save(buffer, 'PNG')
+    encoded = mock.Mock(return_value=buffer.data())
+    bitmap = SimpleNamespace(representationUsingType_properties_=encoded)
+    cocoa = SimpleNamespace(NSBitmapImageFileTypePNG=1, NSBitmapImageRep=SimpleNamespace(
+        alloc=lambda: SimpleNamespace(initWithCGImage_=lambda _image: bitmap)))
+    monkeypatch.setitem(sys.modules, 'AppKit', cocoa)
+    monkeypatch.setitem(sys.modules, 'objc', SimpleNamespace(autorelease_pool=nullcontext))
+    monkeypatch.setattr(capture.platform, 'mac_ver', lambda: (version,))
+    monkeypatch.setattr(macos_desktop, 'permission_granted', lambda kind: kind == 'screen')
+    session = capture.OverlayCapture()
+    fallback = mock.Mock(return_value='image')
+    monkeypatch.setattr(session, '_capture_window_list', fallback)
+    args = ((0, 0, 1920, 1080), (10, 10, 32, 16), 2)
+    if cancel_during_encode:
+        with pytest.raises(capture.CaptureCancelled):
+            session.capture(*args, cancelled=lambda: encoded.called)
+    else:
+        image = session.capture(*args)
+        assert image.size() == pixels.size() and image.devicePixelRatio() == 2
+        assert image.pixelColor(31, 16) == QtGui.QColor('#432157')
+    assert fallback.called == (version == '13.6')
+    assert native.screenshot.called == (version != '13.6')

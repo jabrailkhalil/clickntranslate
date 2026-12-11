@@ -19,22 +19,34 @@ def _await_completion(start, cancelled, timeout=8):
     if cancelled():
         raise CaptureCancelled()
     completed = threading.Event()
+    lock = threading.Lock()
     result = []
 
     def receive(value, error):
-        result.extend((value, error))
-        completed.set()
+        # A ScreenCaptureKit completion can outlive a closed overlay. Don't
+        # keep a full native frame alive in a cancelled callback's closure.
+        with lock:
+            if not completed.is_set():
+                result.extend((value, error))
+                completed.set()
 
-    start(receive)
-    deadline = time.monotonic() + timeout
-    while not completed.wait(0.1):
+    try:
+        start(receive)
+        deadline = time.monotonic() + timeout
+        while not completed.is_set():
+            if cancelled():
+                raise CaptureCancelled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('macOS screen capture timed out')
+            completed.wait(min(remaining, 0.05))
         if cancelled():
             raise CaptureCancelled()
-        if time.monotonic() >= deadline:
-            raise TimeoutError('macOS screen capture timed out')
-    if cancelled():
-        raise CaptureCancelled()
-    value, error = result
+        value, error = result
+    finally:
+        with lock:
+            completed.set()
+            result.clear()
     if error is not None:
         raise RuntimeError(str(error.localizedDescription()))
     if value is None:
@@ -42,11 +54,23 @@ def _await_completion(start, cancelled, timeout=8):
     return value
 
 
+def _display_matches(display_id, screen_rect):
+    import Quartz
+
+    active = getattr(Quartz, 'CGDisplayIsActive', None)
+    if active is not None and not active(display_id):
+        return False
+    bounds = Quartz.CGDisplayBounds(display_id)
+    return tuple(round(value) for value in (
+        bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height)) == screen_rect
+
+
 class OverlayCapture:
     """One session per overlay; reuse its application exclusion filter."""
 
     def __init__(self):
         self._screen_key = None
+        self._display_id = None
         self._filter = None
 
     def capture(self, screen_rect, region_rect, density, cancelled=lambda: False):
@@ -67,13 +91,17 @@ class OverlayCapture:
                     self._filter = None
                     raise
             else:
-                image = self._capture_window_list(region_rect)
+                image = self._capture_window_list(region_rect, cancelled)
             if cancelled():
                 raise CaptureCancelled()
             if image is None:
                 raise RuntimeError('macOS returned an empty screen capture')
             bitmap = NSBitmapImageRep.alloc().initWithCGImage_(image)
+            if bitmap is None:
+                raise RuntimeError('Unable to read the captured macOS image')
             data = bitmap.representationUsingType_properties_(NSBitmapImageFileTypePNG, {})
+            if cancelled():
+                raise CaptureCancelled()
             if data is None:
                 raise RuntimeError('Unable to read the captured macOS image')
             result = QImage.fromData(bytes(data), 'PNG')
@@ -86,17 +114,17 @@ class OverlayCapture:
         import Quartz
         import ScreenCaptureKit as SCK
 
-        if self._filter is None or self._screen_key != screen_rect:
+        key = (screen_rect, density)
+        if self._filter is not None and self._screen_key == key:
+            if not _display_matches(self._display_id, screen_rect):
+                self._filter = None
+                raise RuntimeError('The selected display is no longer available')
+        else:
+            self._filter = None
             content = _await_completion(
                 SCK.SCShareableContent.getShareableContentWithCompletionHandler_, cancelled)
-            display = None
-            for candidate in content.displays():
-                bounds = Quartz.CGDisplayBounds(candidate.displayID())
-                geometry = tuple(round(value) for value in (
-                    bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height))
-                if geometry == screen_rect:
-                    display = candidate
-                    break
+            display = next((candidate for candidate in content.displays()
+                            if _display_matches(candidate.displayID(), screen_rect)), None)
             if display is None:
                 raise RuntimeError('The selected display is no longer available')
             own_apps = [app for app in content.applications() if app.processID() == os.getpid()]
@@ -106,10 +134,15 @@ class OverlayCapture:
             # areas, so multiple simultaneous overlays never capture each other.
             self._filter = SCK.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
                 display, own_apps, [])
-            self._screen_key = screen_rect
+            if self._filter is None:
+                raise RuntimeError('Unable to exclude ClicknTranslate from screen capture')
+            self._display_id = display.displayID()
+            self._screen_key = key
 
         x, y, width, height = region_rect
         configuration = SCK.SCStreamConfiguration.alloc().init()
+        if configuration is None:
+            raise RuntimeError('Unable to configure macOS screen capture')
         configuration.setSourceRect_(Quartz.CGRectMake(
             x - screen_rect[0], y - screen_rect[1], width, height))
         configuration.setWidth_(max(1, round(width * density)))
@@ -117,18 +150,30 @@ class OverlayCapture:
         configuration.setShowsCursor_(False)
         configuration.setCapturesAudio_(False)
         configuration.setScalesToFit_(True)
-        return _await_completion(
+        image = _await_completion(
             lambda completion: SCK.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_(
                 self._filter, configuration, completion), cancelled)
+        if not _display_matches(self._display_id, screen_rect):
+            self._filter = None
+            raise RuntimeError('The selected display changed during capture')
+        return image
 
     @staticmethod
-    def _capture_window_list(region_rect):
+    def _capture_window_list(region_rect, cancelled=lambda: False):
         import Quartz
 
+        if cancelled():
+            raise CaptureCancelled()
         windows = Quartz.CGWindowListCopyWindowInfo(
             Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []
-        window_ids = [int(window[Quartz.kCGWindowNumber]) for window in windows
-                      if int(window.get(Quartz.kCGWindowOwnerPID, 0)) != os.getpid()]
+        window_ids = []
+        for window in windows:
+            owner = window.get(Quartz.kCGWindowOwnerPID)
+            number = window.get(Quartz.kCGWindowNumber)
+            if owner and int(owner) != os.getpid() and number and int(number) > 0:
+                window_ids.append(int(number))
+        if cancelled():
+            raise CaptureCancelled()
         if not window_ids:
             raise RuntimeError('No windows are available for screen capture')
         return Quartz.CGWindowListCreateImageFromArray(
