@@ -5,7 +5,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from button_styles import paint_down_arrow
 from languages import language_display_name, language_short_label
 from settings_window import DropDownCombo
-from styled_dialogs import install_tooltip_style
+from styled_dialogs import install_tooltip_style, tooltip_text
 from combo_popup import PopupRowDelegate, popup_palette
 
 
@@ -41,6 +41,12 @@ class CaptureLanguageCombo(DropDownCombo):
         code = self.currentData()
         if code:
             option.currentText = language_short_label(code)
+
+    def set_unavailable_reason(self, reason=''):
+        """A missing-language explanation cannot fit in a two-letter field."""
+        self.setEnabled(not reason)
+        self.setAccessibleDescription(reason)
+        self.setToolTip(tooltip_text('\n'.join(filter(None, (self.accessibleName(), reason)))))
 
     def showPopup(self):
         # Native Qt combo animation first snapshots a list aligned over the
@@ -88,12 +94,16 @@ class CaptureLanguageCombo(DropDownCombo):
         s, c = self.ui_factor, self.colors
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        active = self.underMouse() or self.view().isVisible()
+        active = self.isEnabled() and (self.underMouse() or self.view().isVisible())
         painter.setPen(QtGui.QPen(QtGui.QColor(c['accent'] if active else c['border']), 1))
         painter.setBrush(QtGui.QColor(c['hover'] if active else c['surface']))
         painter.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 6*s, 6*s)
         if not self.isEnabled():
             painter.setOpacity(.5)
+            if not self.currentData():
+                painter.setPen(QtGui.QColor(c['text']))
+                painter.drawText(self.rect(), QtCore.Qt.AlignCenter, '—')
+                return
         self.itemIcon(self.currentIndex()).paint(painter, QtCore.QRect(
             round(10*s), round((self.height()-20*s)/2), round(20*s), round(20*s)))
         font = self.font()

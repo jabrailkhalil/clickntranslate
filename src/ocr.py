@@ -15,6 +15,8 @@ import functools
 import threading
 import math
 import stat
+import weakref
+from itertools import count
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -32,6 +34,7 @@ from styled_dialogs import NativeDialogFrameFilter, StyledMessageBox, install_qt
 QMessageBox = StyledMessageBox
 from languages import (
     LANGUAGES as APP_LANGUAGES,
+    available_translation_pair,
     default_target_for_source,
     detect_language_code,
     easyocr_language_codes,
@@ -741,9 +744,12 @@ def get_data_file(filename):
         os.makedirs(data_dir, exist_ok=True)
     return os.path.join(data_dir, filename)
 
+_ocr_session_sequence = count()
+
+
 def _new_ocr_session_id(mode):
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
-    return f"{timestamp}-{mode}-{os.getpid()}"
+    return f"{timestamp}-{mode}-{os.getpid()}-{next(_ocr_session_sequence)}"
 
 def _rect_to_text(rect):
     if rect is None:
@@ -2460,6 +2466,18 @@ def _translation_targets_for_source(source_code, config=None):
     return [language.code for language in APP_LANGUAGES if language.code != source_code]
 
 
+def _capture_translation_choice(config, installed, source, target):
+    """Match the shortcut picker without probing the Argos directory per source."""
+    installed = set(installed)
+    routes = None
+    if (installed and str(config.get("translator_engine", "")).strip().lower() == "argos"
+            and not direct_vision_provider(config)):
+        routes = _installed_argos_translation_pairs()
+        installed.intersection_update(src for src, dst in routes if src != dst)
+    sources = [language.code for language in APP_LANGUAGES if language.code in installed]
+    return sources, available_translation_pair(source, target, sources, routes)
+
+
 def _ocr_translate_options_from_config(config=None):
     config = config or get_cached_ocr_config()
     installed_sources = set(installed_ocr_language_codes(config=config))
@@ -4036,6 +4054,37 @@ class EasyOCRWorker(QtCore.QThread):
 
 
 _AREA_TRANSLATION_PENDING = object()
+_running_capture_workers = set()
+
+
+def _launch_capture_worker(worker):
+    """Keep the native thread alive independently of a dismissed overlay."""
+    if isinstance(worker, QtCore.QThread):
+        ref = weakref.ref(worker)
+        worker.finished.connect(lambda: _running_capture_workers.discard(ref()))
+        _running_capture_workers.add(worker)
+    worker.finished.connect(worker.deleteLater)
+    try:
+        worker.start()
+    except Exception:
+        _running_capture_workers.discard(worker)
+        worker.deleteLater()
+        raise
+
+
+def _launch_area_worker(owner, session_id, *, api=False, status=False):
+    worker = owner.ocr_worker
+    owner._ocr_worker_session_id = session_id
+    if status:
+        worker.status_update.connect(owner._set_ocr_status_text)
+    result = owner._handle_api_ocr_result if api else owner.handle_ocr_result
+    worker.result_ready.connect(functools.partial(result, session_id=session_id))
+    if api:
+        worker.failed.connect(functools.partial(owner._handle_api_ocr_error, session_id=session_id))
+    if isinstance(worker, QtCore.QThread):
+        worker.finished.connect(owner._release_area_worker)
+    worker.join_paragraphs = owner.mode == 'translate' and get_cached_ocr_config().get('ocr_join_paragraphs', True) is True
+    _launch_capture_worker(worker)
 
 
 class _AreaTranslationJob(QtCore.QObject):
@@ -4098,6 +4147,7 @@ class ScreenCaptureOverlay(QWidget):
         self._ocr_in_progress = False
         self._ignore_ocr_results = False
         self._handling_ocr_result = False
+        self.ocr_worker = None
         self._ocr_worker_session_id = None
         self._ocr_status_text = ""
         self._last_ocr_raw_capture = None
@@ -4139,11 +4189,12 @@ class ScreenCaptureOverlay(QWidget):
         self.target_lang_combo = None
         self.translate_arrow_label = None
         available_source_codes = installed_ocr_language_codes(config=config)
-        if self.mode == "translate" and str(config.get("translator_engine", "Google")).lower() == "argos":
-            available_source_codes = [
-                code for code in available_source_codes
-                if _translation_targets_for_source(code, config)
-            ]
+        missing_key = "no_installed_translation_pairs" if available_source_codes else "no_installed_languages"
+        if self.mode == "translate":
+            available_source_codes, pair = _capture_translation_choice(
+                config, available_source_codes, self.current_language, self.current_target_language)
+            self._temporary_pair = pair if pair != (self.current_language, self.current_target_language) else None
+            self.current_language, self.current_target_language = pair
 
         if self.mode == "copy":
             for language in APP_LANGUAGES:
@@ -4188,8 +4239,8 @@ class ScreenCaptureOverlay(QWidget):
         # Устанавливаем индекс на основе self.current_language (сохраненного)
         if self.lang_combo.count() == 0:
             interface_language = config.get("interface_language", "en")
-            self.lang_combo.addItem(ocr_ui_text(interface_language, "no_installed_languages"), None)
-            self.lang_combo.setEnabled(False)
+            self.lang_combo.addItem(ocr_ui_text(interface_language, missing_key), None)
+            self.lang_combo.set_unavailable_reason(self.lang_combo.currentText())
         idx = self.lang_combo.findData(self.current_language)
         default_index = idx if idx >= 0 else 0
         self.lang_combo.setCurrentIndex(default_index)
@@ -4250,6 +4301,7 @@ class ScreenCaptureOverlay(QWidget):
         self.capture_toolbar.hide()
         self.memory_panel.hide()
         self.memory_hint.hide()
+        QApplication.instance().screenRemoved.connect(self._screen_removed)
 
         logging.info(f"[OCR:{self._session_id}] Screen capture overlay initialized; mode={self.mode}, defer_show={defer_show}")
         if not defer_show:
@@ -4410,18 +4462,53 @@ class ScreenCaptureOverlay(QWidget):
         self.capture_toolbar.hide()
         self.memory_hint.hide()
         self.update()
+        session_id = self._session_id
+        self._capture_translator = get_cached_ocr_config().get("translator_engine", "Google")
         self._flush_selection_paint_before_capture()
-        self.capture_and_copy(rect)
+        # Flushing the selection dispatches native events, including stop,
+        # monitor removal or another selection of the same mode.
+        if self._ignore_ocr_results or self._session_id != session_id:
+            return
+        try:
+            self.capture_and_copy(rect)
+        except Exception as exc:
+            _log_ocr_exception(f"[OCR:{session_id}] Could not begin recognition", exc)
+            if not self._ignore_ocr_results and self._session_id == session_id:
+                self._allow_capture_retry(rect)
+
+    def _allow_capture_retry(self, rect):
+        from capture_regions import screen_identity, text as capture_text
+        self.ocr_worker = None
+        self._ocr_in_progress = False
+        self._ocr_worker_session_id = None
+        self._ocr_status_text = ""
+        self._last_ocr_raw_capture = None
+        self._last_ocr_pil_variants = []
+        self._capture_retry_pending = True
+        notify_current_activity('error', f'ocr:{id(self)}')
+        if self._active_screen is not None:
+            self._preview_rect = QtCore.QRect(rect)
+            self._preview_screen_identity = screen_identity(self._active_screen)
+        self.memory_hint.setText(capture_text(
+            get_cached_ocr_config().get("interface_language", "en"), "capture_error"))
+        self.capture_toolbar.show()
+        self.memory_panel.show()
+        for control in (self.lang_combo, self.translate_arrow_label, self.target_lang_combo):
+            if control is not None:
+                control.show()
+        self._update_memory_actions()
+        self.update_combo_position()
+        self.update()
 
     def _populate_translate_target_combo(self, selected_target=None):
         if self.target_lang_combo is None:
             return
-        source_code = _combo_data_to_ocr_language(self.lang_combo.currentData(), "en")
+        source_code = self.lang_combo.currentData()
         target_code = default_target_for_source(source_code, selected_target or self.current_target_language)
         self.target_lang_combo.blockSignals(True)
         try:
             self.target_lang_combo.clear()
-            target_codes = _translation_targets_for_source(source_code, get_cached_ocr_config())
+            target_codes = _translation_targets_for_source(source_code, get_cached_ocr_config()) if source_code else []
             for language in APP_LANGUAGES:
                 if language.code not in target_codes:
                     continue
@@ -4436,9 +4523,9 @@ class ScreenCaptureOverlay(QWidget):
                     ocr_ui_text(interface_language, "no_installed_translation_pairs"),
                     None,
                 )
-                self.target_lang_combo.setEnabled(False)
+                self.target_lang_combo.set_unavailable_reason(self.target_lang_combo.currentText())
             else:
-                self.target_lang_combo.setEnabled(True)
+                self.target_lang_combo.set_unavailable_reason()
                 idx = self.target_lang_combo.findData(target_code)
                 self.target_lang_combo.setCurrentIndex(idx if idx >= 0 else 0)
         finally:
@@ -4448,14 +4535,15 @@ class ScreenCaptureOverlay(QWidget):
 
     def _refresh_available_language_choices(self, config):
         available_codes = installed_ocr_language_codes(config=config)
-        if self.mode == "translate" and str(config.get("translator_engine", "Google")).lower() == "argos":
-            available_codes = [
-                code for code in available_codes
-                if _translation_targets_for_source(code, config)
-            ]
+        missing_key = "no_installed_translation_pairs" if available_codes else "no_installed_languages"
+        pair = None
+        if self.mode == "translate":
+            saved = _configured_ocr_translate_pair(config)
+            available_codes, pair = _capture_translation_choice(config, available_codes, *saved)
+            self._temporary_pair = pair if pair != saved else None
         current_codes = [self.lang_combo.itemData(index) for index in range(self.lang_combo.count())]
         if current_codes == available_codes:
-            return
+            return pair
         self.lang_combo.blockSignals(True)
         try:
             self.lang_combo.clear()
@@ -4470,14 +4558,15 @@ class ScreenCaptureOverlay(QWidget):
             if self.lang_combo.count() == 0:
                 interface_language = config.get("interface_language", "en")
                 self.lang_combo.addItem(
-                    ocr_ui_text(interface_language, "no_installed_languages"),
+                    ocr_ui_text(interface_language, missing_key),
                     None,
                 )
-                self.lang_combo.setEnabled(False)
+                self.lang_combo.set_unavailable_reason(self.lang_combo.currentText())
             else:
-                self.lang_combo.setEnabled(True)
+                self.lang_combo.set_unavailable_reason()
         finally:
             self.lang_combo.blockSignals(False)
+        return pair
 
     def _current_translate_pair(self):
         source_code = _combo_data_to_ocr_language(self.lang_combo.currentData(), "en")
@@ -4530,6 +4619,7 @@ class ScreenCaptureOverlay(QWidget):
         source_code, target_code = self._current_translate_pair()
         self.current_language = source_code
         self.current_target_language = target_code
+        self._temporary_pair = None
         _write_ocr_config_updates({
             "last_ocr_language": source_code,
             "ocr_translate_source_language": source_code,
@@ -4540,16 +4630,10 @@ class ScreenCaptureOverlay(QWidget):
     def _refresh_language_controls_from_config(self, config):
         self._updating_language_controls = True
         try:
-            self._refresh_available_language_choices(config)
+            pair = self._refresh_available_language_choices(config)
             if self.mode == "translate":
-                source_code, target_code = _configured_ocr_translate_pair(config)
+                source_code, target_code = pair
                 source_idx = self.lang_combo.findData(source_code)
-                if source_idx < 0 and self.lang_combo.count():
-                    # The saved language is not installed for this engine (a
-                    # config carried over from another machine, or a language
-                    # pack that was removed). Fall back to the first installed
-                    # one instead of leaving the control unselected.
-                    source_idx = 0
                 if source_idx >= 0:
                     self.lang_combo.setCurrentIndex(source_idx)
                 self.current_language = self.lang_combo.currentData() or source_code
@@ -4600,17 +4684,13 @@ class ScreenCaptureOverlay(QWidget):
             return
 
         try:
-            frozen_bg = QtGui.QPixmap(screen_rect.size())
-            if frozen_bg.isNull():
-                self._frozen_background = None
-                self._frozen_background_rect = QtCore.QRect()
-                return
-            frozen_bg.fill(QtCore.Qt.transparent)
-            drawn_any = False
+            frozen_bg = None
             target_screen = self._active_screen or self._get_active_screen()
             if target_screen is not None:
                 capture_mode = f"capture:{self.mode}"
                 shot = grab_screen_pixmap(target_screen, capture_mode=capture_mode)
+                if self._ignore_ocr_results is True or session_id != self._session_id:
+                    return
                 logging.debug(
                     f"[OCR:{session_id}] Frozen grab attempt full screen; screen={_screen_to_text(target_screen)}, "
                     f"shot_null={shot.isNull()}, shot_size={shot.width()}x{shot.height()}, dpr={shot.devicePixelRatio():.3f}"
@@ -4626,10 +4706,9 @@ class ScreenCaptureOverlay(QWidget):
                         f"shot_size={shot.width()}x{shot.height()}, dpr={shot.devicePixelRatio():.3f}"
                     )
                 if not shot.isNull():
-                    frozen_bg = shot.copy()
-                    drawn_any = True
+                    frozen_bg = shot
 
-            if drawn_any:
+            if frozen_bg is not None:
                 self._frozen_background = frozen_bg
                 self._frozen_background_rect = screen_rect
                 logging.info(
@@ -4653,6 +4732,8 @@ class ScreenCaptureOverlay(QWidget):
         try:
             self._cancel_area_translation()
             self._session_id = _new_ocr_session_id(self.mode)
+            session_id = self._session_id
+            self._capture_translator = None
             self.start_point = None
             self.end_point = None
             self.last_rect = None
@@ -4697,6 +4778,8 @@ class ScreenCaptureOverlay(QWidget):
                 f"all_screens={[ _screen_to_text(scr) for scr in QApplication.screens() ]}"
             )
             self._capture_frozen_background(overlay_rect)
+            if self._ignore_ocr_results or self._session_id != session_id:
+                return
 
             self.show()
             self.raise_()
@@ -4716,6 +4799,8 @@ class ScreenCaptureOverlay(QWidget):
                 self.target_lang_combo.setVisible(True)
                 self.target_lang_combo.raise_()
             QApplication.processEvents()
+            if self._ignore_ocr_results or self._session_id != session_id:
+                return
             self.memory_panel.setVisible(self._area_memory_available)
             self.capture_toolbar.show()
             self.update_combo_position()
@@ -4868,8 +4953,20 @@ class ScreenCaptureOverlay(QWidget):
 
     @QtCore.pyqtSlot(str)
     def _set_ocr_status_text(self, text):
+        if self._ignore_ocr_results or self.sender() is not self.ocr_worker:
+            return
         self._ocr_status_text = str(text or "")
         self.update()
+
+    @QtCore.pyqtSlot()
+    def _release_area_worker(self):
+        if self.sender() is self.ocr_worker:
+            self.ocr_worker = None
+
+    def _screen_removed(self, screen):
+        if screen is self._active_screen:
+            self._active_screen = None
+            self.close()
 
     def closeEvent(self, event):
         # Сначала убираем себя из активных оверлеев
@@ -4898,11 +4995,15 @@ class ScreenCaptureOverlay(QWidget):
                     worker.result_ready.disconnect()
                 except Exception:
                     pass
+        self.ocr_worker = None
+        self._last_ocr_raw_capture = None
+        self._last_ocr_pil_variants = []
         self._frozen_background = None
         self._frozen_background_rect = QtCore.QRect()
         try:
             from mode_coordinator import release_mode
-            release_mode(f"capture:{self.mode}")
+            if _ACTIVE_OVERLAYS.get(self.mode) is None:
+                release_mode(f"capture:{self.mode}")
         except Exception:
             pass
         super().closeEvent(event)
@@ -5126,16 +5227,22 @@ class ScreenCaptureOverlay(QWidget):
         if getattr(self, "_updating_language_controls", False):
             return
         combo_data = self.lang_combo.currentData()
+        if combo_data is None:
+            return
         language_code = _combo_data_to_ocr_language(combo_data, "ru")
         if language_code:
+            previous_source = self.current_language
             self.current_language = language_code
             updates = {"last_ocr_language": language_code}
             if self.mode == "translate":
+                self._temporary_pair = None
                 source_code = _combo_data_to_ocr_language(combo_data, "en")
                 if self.sender() is self.lang_combo:
                     self._updating_language_controls = True
                     try:
-                        self._populate_translate_target_combo(self.current_target_language)
+                        preferred = (previous_source if source_code == self.current_target_language
+                                     else self.current_target_language)
+                        self._populate_translate_target_combo(preferred)
                     finally:
                         self._updating_language_controls = False
                 source_code, target_code = self._current_translate_pair()
@@ -5455,11 +5562,7 @@ class ScreenCaptureOverlay(QWidget):
             context,
             session_id,
         )
-        self._ocr_worker_session_id = session_id
-        self.ocr_worker.result_ready.connect(lambda text, sid=session_id: self.handle_ocr_result(text, sid))
-        self.ocr_worker.finished.connect(self.ocr_worker.deleteLater)
-        self.ocr_worker.join_paragraphs = self.mode == 'translate' and get_cached_ocr_config().get('ocr_join_paragraphs', True) is True
-        self.ocr_worker.start()
+        _launch_area_worker(self, session_id)
 
     def _start_rapidocr_worker(self, pil_variants, context, session_id, language_code='en'):
         self.ocr_worker = RapidOCRWorker(
@@ -5468,12 +5571,7 @@ class ScreenCaptureOverlay(QWidget):
             session_id,
         )
         self.ocr_worker.language_code = language_code
-        self._ocr_worker_session_id = session_id
-        self.ocr_worker.status_update.connect(self._set_ocr_status_text)
-        self.ocr_worker.result_ready.connect(lambda text, sid=session_id: self.handle_ocr_result(text, sid))
-        self.ocr_worker.finished.connect(self.ocr_worker.deleteLater)
-        self.ocr_worker.join_paragraphs = self.mode == 'translate' and get_cached_ocr_config().get('ocr_join_paragraphs', True) is True
-        self.ocr_worker.start()
+        _launch_area_worker(self, session_id, status=True)
 
     def _start_easyocr_worker(self, pil_variants, language_code, context, session_id):
         worker_class = AppleVisionOCRWorker if self.get_ocr_engine().lower() == "apple vision" else EasyOCRWorker
@@ -5483,12 +5581,7 @@ class ScreenCaptureOverlay(QWidget):
             context,
             session_id,
         )
-        self._ocr_worker_session_id = session_id
-        self.ocr_worker.status_update.connect(self._set_ocr_status_text)
-        self.ocr_worker.result_ready.connect(lambda text, sid=session_id: self.handle_ocr_result(text, sid))
-        self.ocr_worker.finished.connect(self.ocr_worker.deleteLater)
-        self.ocr_worker.join_paragraphs = self.mode == 'translate' and get_cached_ocr_config().get('ocr_join_paragraphs', True) is True
-        self.ocr_worker.start()
+        _launch_area_worker(self, session_id, status=True)
 
     def _persist_failed_ocr_artifacts(self, reason):
         if not _ocr_debug_artifacts_enabled():
@@ -5556,30 +5649,17 @@ class ScreenCaptureOverlay(QWidget):
         if screenshot.isNull():
             screenshot, grab_attempt, captured_global_rect = self._grab_screenshot_region(target_screen, global_rect)
 
+        if self._ignore_ocr_results is True or session_id != self._session_id:
+            return
         if screenshot.isNull():
             logging.error(f"[OCR:{session_id}] Failed to grab screenshot (result is null)")
-            self._ocr_in_progress = False
-            self._ocr_worker_session_id = None
-            self._ocr_status_text = ""
-            self._capture_retry_pending = True
-            notify_current_activity('error', f'ocr:{id(self)}')
-            from capture_regions import screen_identity, text as capture_text
-            if self._active_screen is not None:
-                self._preview_rect = QtCore.QRect(rect)
-                self._preview_screen_identity = screen_identity(self._active_screen)
-            self.memory_hint.setText(capture_text(
-                get_cached_ocr_config().get("interface_language", "en"), "capture_error"))
-            self.capture_toolbar.show()
-            self.memory_panel.show()
-            for control in (self.lang_combo, self.translate_arrow_label, self.target_lang_combo):
-                if control is not None:
-                    control.show()
-            self._update_memory_actions()
-            self.update_combo_position()
-            self.update()
+            self._allow_capture_retry(rect)
             return
 
-        self._last_ocr_raw_capture = screenshot.copy()
+        # Debug snapshots can otherwise keep the full colour capture and all
+        # preprocessing variants alive for the lifetime of a network request.
+        keep_diagnostics = _ocr_debug_artifacts_enabled()
+        self._last_ocr_raw_capture = screenshot if keep_diagnostics else None
         notify_current_activity('busy', f'ocr:{id(self)}')
         self._last_ocr_capture_meta = {
             "local_rect": _rect_to_text(rect),
@@ -5588,32 +5668,33 @@ class ScreenCaptureOverlay(QWidget):
             "target_screen": _screen_to_text(target_screen),
             "frozen": grab_attempt == "frozen-background",
         }
-        _save_pixmap_debug(screenshot, session_id, "raw_capture")
+        if keep_diagnostics:
+            _save_pixmap_debug(screenshot, session_id, "raw_capture")
 
-        qimage = screenshot.toImage()
-        raw_qimage = qimage.copy()
-        orig_w, orig_h = qimage.width(), qimage.height()
+        raw_qimage = screenshot.toImage()
+        orig_w, orig_h = raw_qimage.width(), raw_qimage.height()
         logging.info(
             f"[OCR:{session_id}] Captured qimage={orig_w}x{orig_h}; screen_dpr={dpr:.3f}; "
             f"pixmap_dpr={screenshot.devicePixelRatio():.3f}; attempt={grab_attempt}; "
-            f"captured_global=({_rect_to_text(captured_global_rect)}), qimage_format={qimage.format()}"
+            f"captured_global=({_rect_to_text(captured_global_rect)}), qimage_format={raw_qimage.format()}"
         )
 
         # ===== PIL-обработка для улучшения качества OCR =====
         from PIL import Image, ImageEnhance, ImageOps, ImageStat
 
         # QImage → PIL (через копирование данных для безопасности)
-        qimg_rgba = qimage.convertToFormat(QtGui.QImage.Format_RGBA8888)
+        qimg_rgba = raw_qimage.convertToFormat(QtGui.QImage.Format_RGBA8888)
         ptr = qimg_rgba.constBits()
         ptr.setsize(qimg_rgba.byteCount())
         pil_image = Image.frombuffer(
             "RGBA", (qimg_rgba.width(), qimg_rgba.height()),
             bytes(ptr), "raw", "RGBA", 0, 1
         )
-        raw_pil_for_ocr = pil_image.convert('L')
+        del ptr, qimg_rgba
 
         from api_providers import VISION_ENGINES
-        api_engine = {name.lower(): key for name, key in VISION_ENGINES.items()}.get(self.get_ocr_engine().lower())
+        ocr_engine_type = self.get_ocr_engine().lower()
+        api_engine = {name.lower(): key for name, key in VISION_ENGINES.items()}.get(ocr_engine_type)
         if api_engine:
             from api_ocr import ApiOCRWorker
             source, target = self._current_translate_pair() if self.mode == 'translate' else (
@@ -5624,18 +5705,13 @@ class ScreenCaptureOverlay(QWidget):
             self._api_translation_engine = (api_engine if target and profile(api_engine, api_config)['direct']
                                             else api_config.get('translator_engine', 'google'))
             self._api_language_pair = (source, target)
-            self.ocr_worker = ApiOCRWorker(api_engine, pil_image, source, target, get_cached_ocr_config())
-            self._ocr_worker_session_id = session_id
-            self.ocr_worker.result_ready.connect(lambda result, sid=session_id: self._handle_api_ocr_result(result, sid))
-            self.ocr_worker.failed.connect(lambda error, sid=session_id: self._handle_api_ocr_error(error, sid))
-            self.ocr_worker.finished.connect(self.ocr_worker.deleteLater)
-            self.ocr_worker.join_paragraphs = self.mode == 'translate' and get_cached_ocr_config().get('ocr_join_paragraphs', True) is True
-            self.ocr_worker.start()
+            self.ocr_worker = ApiOCRWorker(api_engine, pil_image, source, target, api_config)
+            _launch_area_worker(self, session_id, api=True)
             return
 
         # --- 1. Определяем тёмный/светлый фон ---
-        gray = pil_image.convert('L')
-        stat = ImageStat.Stat(gray)
+        raw_pil_for_ocr = pil_image.convert('L')
+        stat = ImageStat.Stat(raw_pil_for_ocr)
         mean_brightness = stat.mean[0]
         is_dark_bg = mean_brightness < 128
         logging.info(
@@ -5645,11 +5721,11 @@ class ScreenCaptureOverlay(QWidget):
 
         # --- 2. Если тёмный фон — инвертируем для OCR (чёрный текст на белом) ---
         if is_dark_bg:
-            pil_image = ImageOps.invert(pil_image.convert('RGB')).convert('RGBA')
+            pil_image = ImageOps.invert(pil_image.convert('RGB')).convert('L')
             logging.info(f"[OCR:{session_id}] Dark background detected (mean={mean_brightness:.0f}), inverted")
+        else:
+            pil_image = raw_pil_for_ocr
 
-        # --- 3. Конвертация в grayscale ---
-        pil_image = pil_image.convert('L')
         pil_image = ImageOps.autocontrast(pil_image, cutoff=1)
 
         # --- 4. Умное масштабирование на основе высоты изображения ---
@@ -5700,7 +5776,7 @@ class ScreenCaptureOverlay(QWidget):
         pil_image = enhancer.enhance(1.5)
 
         def edge_mean_luminance(image):
-            probe = image.convert('L')
+            probe = image if image.mode == 'L' else image.convert('L')
             w, h = probe.size
             band = max(1, min(w, h, max(2, min(w, h) // 18)))
             crops = [
@@ -5714,7 +5790,7 @@ class ScreenCaptureOverlay(QWidget):
 
         def add_ocr_border_and_normalize(image, label):
             # OCR стабильнее, когда фон по краям светлый, а текст темный.
-            normalized = image.convert('L')
+            normalized = image if image.mode == 'L' else image.convert('L')
             edge_mean = edge_mean_luminance(normalized)
             overall_mean = ImageStat.Stat(normalized).mean[0]
             if edge_mean < 128:
@@ -5737,7 +5813,8 @@ class ScreenCaptureOverlay(QWidget):
                 f"border_fill={border_fill}, border_size={border_size}, "
                 f"extrema={ImageStat.Stat(normalized).extrema[0]}"
             )
-            _save_pil_debug(normalized, session_id, f"preprocessed_{label}")
+            if keep_diagnostics:
+                _save_pil_debug(normalized, session_id, f"preprocessed_{label}")
             return normalized
 
         def pil_l_to_qimage(image):
@@ -5748,7 +5825,7 @@ class ScreenCaptureOverlay(QWidget):
 
         # --- 7. Создаем несколько OCR-вариантов вместо одной рискованной обработки ---
         raw_soft_pil = add_ocr_border_and_normalize(raw_pil_for_ocr, "raw")
-        enhanced_pil = add_ocr_border_and_normalize(pil_image.copy(), "enhanced")
+        enhanced_pil = add_ocr_border_and_normalize(pil_image, "enhanced")
         ocr_pil_variants = [("raw", raw_soft_pil), ("enhanced", enhanced_pil)]
 
         if height < 120:
@@ -5781,15 +5858,7 @@ class ScreenCaptureOverlay(QWidget):
                 logging.info(f"[OCR:{session_id}] Numpy unavailable; binary variant threshold=128")
             binary_pil = add_ocr_border_and_normalize(binary_pil, "binary")
             ocr_pil_variants.append(("binary", binary_pil))
-        self._last_ocr_pil_variants = list(ocr_pil_variants)
-
-        # Основной вариант для Tesseract fallback: бинарный для мелкого текста, мягкий для крупного.
-        primary_label, pil_image = ocr_pil_variants[-1] if height < 120 else ocr_pil_variants[0]
-        qimage = pil_l_to_qimage(pil_image)
-        logging.info(
-            f"[OCR:{session_id}] Primary preprocessed variant={primary_label}; "
-            f"final={pil_image.width}x{pil_image.height}"
-        )
+        self._last_ocr_pil_variants = list(ocr_pil_variants) if keep_diagnostics else []
 
         combo_data = self.lang_combo.currentData()
         language_code = _combo_data_to_ocr_language(combo_data, "ru")
@@ -5805,14 +5874,16 @@ class ScreenCaptureOverlay(QWidget):
             self.current_language = source_code
             self.current_target_language = target_code
             language_code = source_code
-            updates["last_ocr_language"] = language_code
-            updates["ocr_translate_source_language"] = source_code
-            updates["ocr_translate_target_language"] = target_code
+            if self._temporary_pair == (source_code, target_code):
+                updates.clear()
+            else:
+                updates["last_ocr_language"] = language_code
+                updates["ocr_translate_source_language"] = source_code
+                updates["ocr_translate_target_language"] = target_code
         if updates:
             _write_ocr_config_updates(updates)
 
         # Determine which OCR engine to use
-        ocr_engine_type = self.get_ocr_engine().lower()
         logging.info(
             f"[OCR:{session_id}] Using OCR engine: {ocr_engine_type.upper()}; "
             f"mode={self.mode}, ocr_language={language_code}, "
@@ -5879,12 +5950,7 @@ class ScreenCaptureOverlay(QWidget):
             session_id=session_id,
         )
 
-        self._ocr_worker_session_id = session_id
-        self.ocr_worker.status_update.connect(self._set_ocr_status_text)
-        self.ocr_worker.result_ready.connect(lambda text, sid=session_id: self.handle_ocr_result(text, sid))
-        self.ocr_worker.finished.connect(self.ocr_worker.deleteLater)
-        self.ocr_worker.join_paragraphs = self.mode == 'translate' and get_cached_ocr_config().get('ocr_join_paragraphs', True) is True
-        self.ocr_worker.start()
+        _launch_area_worker(self, session_id, status=True)
 
     def _handle_api_ocr_result(self, result, session_id):
         if self._ignore_ocr_results or session_id != self._session_id:
@@ -5961,7 +6027,7 @@ class ScreenCaptureOverlay(QWidget):
         config = get_cached_ocr_config()
         worker = _AreaTranslationJob(
             self, text, source_code, target_code,
-            config.get("translator_engine", "Google"),
+            getattr(self, "_capture_translator", None) or config.get("translator_engine", "Google"),
             getattr(self, "_session_id", "unknown"),
         )
         self._area_translation_worker = worker
@@ -6284,14 +6350,14 @@ def _close_active_overlays(except_mode=None):
         if active_mode == except_mode or not overlay:
             continue
         try:
-            if overlay.isVisible():
-                overlay.close()
-            else:
-                overlay.deleteLater()
+            # closeEvent cancels recognition even if a portal or modal
+            # response currently has the owner hidden.
+            overlay.close()
         except Exception:
             pass
         finally:
-            _ACTIVE_OVERLAYS[active_mode] = None
+            if _ACTIVE_OVERLAYS.get(active_mode) is overlay:
+                _ACTIVE_OVERLAYS[active_mode] = None
 
 
 def stop_screen_capture_modes():
@@ -6322,12 +6388,16 @@ def get_or_show_overlay(mode="ocr"):
         _OVERLAY_POOL[mode] = None
         ov = None
     if ov is None:
-        ov = ScreenCaptureOverlay(mode, defer_show=False)
-    else:
-        ov.show_overlay()
-
-    # Keep reference to prevent garbage collection
+        ov = ScreenCaptureOverlay(mode, defer_show=True)
+    # show_overlay can run a nested event loop. Register before entering it so
+    # a second hotkey can stop this exact instance, even mid-capture.
     _ACTIVE_OVERLAYS[mode] = ov
+    try:
+        ov.show_overlay()
+    except Exception:
+        if _ACTIVE_OVERLAYS.get(mode) is ov:
+            _ACTIVE_OVERLAYS[mode] = None
+        raise
 
 def run_screen_capture(mode="ocr"):
     if _queue_capture_outside_gui(functools.partial(run_screen_capture, mode)):
@@ -6805,6 +6875,7 @@ class FullScreenTranslateOverlay(QWidget):
         self._lines_data = []
         self.ocr_worker = None
         self._ocr_workers = set()
+        self._closed = False
         self._pending_translation_pair = None
         self._translation_run_id = 0
         self._is_dragging = False
@@ -6832,6 +6903,8 @@ class FullScreenTranslateOverlay(QWidget):
         geo = target_screen.geometry()
 
         self.screenshot = grab_screen_pixmap(target_screen, 0, 0, geo.width(), geo.height(), capture_mode="fullscreen")
+        self._target_screen = target_screen
+        QApplication.instance().screenRemoved.connect(self._screen_removed)
         self._ocr_scale_x = (self.screenshot.width() / geo.width()) if geo.width() and not self.screenshot.isNull() else 1.0
         self._ocr_scale_y = (self.screenshot.height() / geo.height()) if geo.height() and not self.screenshot.isNull() else 1.0
         self.setGeometry(geo)
@@ -6850,13 +6923,9 @@ class FullScreenTranslateOverlay(QWidget):
         for control, key in ((self.lang_combo, "source_language"), (self.target_lang_combo, "target_language")):
             control.setToolTip(ocr_ui_text(config.get("interface_language", "en"), key))
             control.setAccessibleName(control.toolTip())
-        fullscreen_config = dict(config)
-        available_sources = installed_ocr_language_codes(config=fullscreen_config)
-        if str(config.get("translator_engine", "Google")).strip().lower() == "argos":
-            available_sources = [
-                code for code in available_sources
-                if _translation_targets_for_source(code, config)
-            ]
+        installed = installed_ocr_language_codes(config=config)
+        available_sources, pair = _capture_translation_choice(config, installed, saved_src, saved_tgt)
+        self._temporary_pair = pair if pair != (saved_src, saved_tgt) else None
         for language in APP_LANGUAGES:
             if language.code not in available_sources:
                 continue
@@ -6867,19 +6936,21 @@ class FullScreenTranslateOverlay(QWidget):
             )
         no_source_languages = self.lang_combo.count() == 0
         if no_source_languages:
+            missing_key = "no_installed_translation_pairs" if installed else "no_installed_languages"
             self.lang_combo.addItem(
-                ocr_ui_text(config.get("interface_language", "en"), "no_installed_languages"),
+                ocr_ui_text(config.get("interface_language", "en"), missing_key),
                 None,
             )
+            self.lang_combo.set_unavailable_reason(self.lang_combo.currentText())
         # Восстанавливаем последний выбор
-        default_idx = self.lang_combo.findData(saved_src)
+        default_idx = self.lang_combo.findData(pair[0])
         if default_idx < 0:
             default_idx = 0
         self.lang_combo.setCurrentIndex(default_idx)
 
         self.translate_arrow_label.setStyleSheet(button_qss(True, selector="QToolButton", icon=True))
         self.translate_arrow_label.setFixedSize(36, 44)
-        self._populate_fullscreen_target_combo(saved_tgt)
+        self._populate_fullscreen_target_combo(pair[1])
 
         self.lang_combo.currentIndexChanged.connect(self._on_fullscreen_source_changed)
         self.target_lang_combo.currentIndexChanged.connect(self._on_fullscreen_target_changed)
@@ -6912,12 +6983,13 @@ class FullScreenTranslateOverlay(QWidget):
             QtCore.QTimer.singleShot(0, self._restart_translation_from_controls)
 
     def _populate_fullscreen_target_combo(self, selected_target=None):
-        source_code = _combo_data_to_ocr_language(self.lang_combo.currentData(), "en")
+        source_code = self.lang_combo.currentData()
+        self.target_lang_combo.setProperty('previousSource', source_code)
         target_code = default_target_for_source(source_code, selected_target)
         self.target_lang_combo.blockSignals(True)
         try:
             self.target_lang_combo.clear()
-            available_targets = _translation_targets_for_source(source_code, get_cached_ocr_config())
+            available_targets = _translation_targets_for_source(source_code, get_cached_ocr_config()) if source_code else []
             for language in APP_LANGUAGES:
                 if language.code not in available_targets:
                     continue
@@ -6932,21 +7004,24 @@ class FullScreenTranslateOverlay(QWidget):
                     ocr_ui_text(interface_language, "no_installed_translation_pairs"),
                     None,
                 )
-                self.target_lang_combo.setEnabled(False)
+                self.target_lang_combo.set_unavailable_reason(self.target_lang_combo.currentText())
             else:
                 idx = self.target_lang_combo.findData(target_code)
                 self.target_lang_combo.setCurrentIndex(idx if idx >= 0 else 0)
-                self.target_lang_combo.setEnabled(True)
+                self.target_lang_combo.set_unavailable_reason()
         finally:
             self.target_lang_combo.blockSignals(False)
         self._update_fullscreen_swap_enabled()
 
     def _on_fullscreen_source_changed(self):
         previous_target = self.target_lang_combo.currentData()
+        if previous_target == self.lang_combo.currentData():
+            previous_target = self.target_lang_combo.property('previousSource')
         self._populate_fullscreen_target_combo(previous_target)
         self._on_fullscreen_target_changed()
 
     def _on_fullscreen_target_changed(self):
+        self._temporary_pair = None
         self._update_fullscreen_swap_enabled()
         self._restart_translation_from_controls(debounce=True)
 
@@ -6990,7 +7065,8 @@ class FullScreenTranslateOverlay(QWidget):
         source_code = self.lang_combo.currentData()
         target_code = self.target_lang_combo.currentData()
         valid = source_code in APP_LANGUAGE_CODES and target_code in APP_LANGUAGE_CODES and source_code != target_code
-        if valid:
+        # Starting a capture with a temporarily missing package is not an edit.
+        if valid and (source_code, target_code) != self._temporary_pair:
             _write_ocr_config_updates({
                 "fullscreen_translate_from": source_code,
                 "fullscreen_translate_to": target_code,
@@ -6998,6 +7074,8 @@ class FullScreenTranslateOverlay(QWidget):
         return bool(valid)
 
     def _restart_translation_from_controls(self, *, debounce=False):
+        if self._closed:
+            return
         # Detach the old result immediately. Only starting the new OCR is
         # debounced while the user moves through several language choices.
         self._translation_run_id += 1
@@ -7035,7 +7113,7 @@ class FullScreenTranslateOverlay(QWidget):
             self._start_pending_fullscreen_ocr()
 
     def _start_pending_fullscreen_ocr(self):
-        if self._ocr_workers or not self._pending_translation_pair or self._rerun_timer.isActive():
+        if self._closed or self._ocr_workers or not self._pending_translation_pair or self._rerun_timer.isActive():
             return
         source_code, target_code = self._pending_translation_pair
         self._pending_translation_pair = None
@@ -7064,7 +7142,9 @@ class FullScreenTranslateOverlay(QWidget):
     def _start_ocr(self, run_id, source_code, target_code):
         notify_current_activity('busy', f'fullscreen:{id(self)}')
         qimage = self.screenshot.toImage()
-        worker = create_position_ocr_worker(qimage, source_code, get_cached_ocr_config().get("ocr_engine"))
+        config = get_cached_ocr_config()
+        self._capture_translator = config.get("translator_engine", "Google")
+        worker = create_position_ocr_worker(qimage, source_code, config.get("ocr_engine"))
         if worker is None:
             self._fail_translation(run_id, "ocr_init_failed")
             return
@@ -7076,12 +7156,10 @@ class FullScreenTranslateOverlay(QWidget):
         try:
             worker.result_ready.connect(self._on_fullscreen_ocr_result)
             worker.finished.connect(self._release_finished_ocr_worker)
-            worker.finished.connect(worker.deleteLater)
-            worker.start()
+            _launch_capture_worker(worker)
         except Exception:
             self._ocr_workers.discard(worker)
             self.ocr_worker = None
-            worker.deleteLater()
             raise
 
     @QtCore.pyqtSlot(object)
@@ -7105,6 +7183,8 @@ class FullScreenTranslateOverlay(QWidget):
         if worker is None:
             return
         self._ocr_workers.discard(worker)
+        if worker is self.ocr_worker:
+            self.ocr_worker = None
         if not self._ocr_workers and self._pending_translation_pair and self.isVisible():
             QtCore.QTimer.singleShot(0, self._start_pending_fullscreen_ocr)
 
@@ -7128,14 +7208,15 @@ class FullScreenTranslateOverlay(QWidget):
             import copy
             threading.Thread(
                 target=self._translate_all,
-                args=(run_id, copy.copy(self._lines_data), source_code, target_code),
+                args=(run_id, copy.copy(self._lines_data), source_code, target_code,
+                      getattr(self, '_capture_translator', None)),
                 daemon=True,
             ).start()
         except Exception:
             logging.exception("FullScreenOverlay: could not start screen translation")
             self._fail_translation(run_id, "translation_failed")
 
-    def _translate_all(self, run_id, lines_data, source_code, target_code):
+    def _translate_all(self, run_id, lines_data, source_code, target_code, engine=None):
         if run_id != self._translation_run_id:
             return
         blocks = []
@@ -7147,7 +7228,7 @@ class FullScreenTranslateOverlay(QWidget):
             logging.info(f"FullScreenOverlay: translating {len(lines_data)} blocks ({src}->{tgt})")
 
             all_texts = [item[4] for item in lines_data]
-            engine = get_cached_ocr_config().get("translator_engine", "Google")
+            engine = engine or get_cached_ocr_config().get("translator_engine", "Google")
             translate = functools.partial(
                 translate_text, engine=engine,
                 cancel_callback=lambda: run_id != self._translation_run_id,
@@ -7211,7 +7292,9 @@ class FullScreenTranslateOverlay(QWidget):
         painter.setRenderHint(QtGui.QPainter.TextAntialiasing)
 
         # Screenshot as background
-        painter.drawPixmap(0, 0, self.screenshot)
+        # OCR boxes use the actual pixel-to-viewport ratios. Some capture
+        # backends return physical pixels with a nominal DPR of one.
+        painter.drawPixmap(self.rect(), self.screenshot)
         # Keep the original screen intact after translation.  Dimming is only
         # useful while choosing a direction or waiting for OCR; replacement
         # mode should look like the source words themselves were changed.
@@ -7458,7 +7541,8 @@ class FullScreenTranslateOverlay(QWidget):
         image = self._palette_image
         if image.isNull():
             return QtGui.QColor(17, 15, 31, 252), QtGui.QColor(247, 243, 255)
-        ratio = float(self.screenshot.devicePixelRatioF() or 1.0)
+        scale_x = image.width() / max(1, self.width())
+        scale_y = image.height() / max(1, self.height())
         left = max(0.0, rect_f.left())
         right = min(float(self.width() - 1), rect_f.right())
         top = max(0.0, rect_f.top())
@@ -7466,8 +7550,8 @@ class FullScreenTranslateOverlay(QWidget):
         samples = []
 
         def add_sample(x, y):
-            px = max(0, min(image.width() - 1, int(round(x * ratio))))
-            py = max(0, min(image.height() - 1, int(round(y * ratio))))
+            px = max(0, min(image.width() - 1, int(round(x * scale_x))))
+            py = max(0, min(image.height() - 1, int(round(y * scale_y))))
             color = image.pixelColor(px, py)
             samples.append((color.red(), color.green(), color.blue()))
 
@@ -7487,7 +7571,7 @@ class FullScreenTranslateOverlay(QWidget):
             return values[len(values) // 2]
 
         red, green, blue = median(0), median(1), median(2)
-        background = QtGui.QColor(red, green, blue, 252)
+        background = QtGui.QColor(red, green, blue)
         luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
         foreground = (
             QtGui.QColor(22, 22, 25)
@@ -7527,8 +7611,13 @@ class FullScreenTranslateOverlay(QWidget):
             return
         super().mousePressEvent(event)
 
+    def _screen_removed(self, screen):
+        if screen is self._target_screen and not self._closed:
+            self.close()
+
     def closeEvent(self, event):
         global _fullscreen_overlay_ref
+        self._closed = True
         notify_current_activity('idle', f'fullscreen:{id(self)}', only_if_busy=True)
         self._translation_run_id += 1
         self._rerun_timer.stop()
@@ -7538,12 +7627,21 @@ class FullScreenTranslateOverlay(QWidget):
                 worker.requestInterruption()
             except RuntimeError:
                 pass
-        _fullscreen_overlay_ref = None
-        try:
-            from mode_coordinator import release_mode
-            release_mode("fullscreen")
-        except Exception:
-            pass
+        self.ocr_worker = None
+        self._ocr_workers.clear()
+        self.screenshot = QtGui.QPixmap()
+        self._palette_image = QtGui.QImage()
+        self._palette_cache = {}
+        self._lines_data = []
+        self.translated_blocks.clear()
+        self._layout_cache = None
+        if _fullscreen_overlay_ref is None or _fullscreen_overlay_ref is self:
+            _fullscreen_overlay_ref = None
+            try:
+                from mode_coordinator import release_mode
+                release_mode("fullscreen")
+            except Exception:
+                pass
         super().closeEvent(event)
         self.deleteLater()
 

@@ -149,6 +149,7 @@ from atomic_storage import ensure_json_file, read_cached_settings, write_json
 from document_translation import TranslationChunkResult, translate_document_text
 from languages import (
     LANGUAGES as APP_LANGUAGES,
+    available_translation_pair,
     default_target_for_source,
     get_language,
     language_code_from_name,
@@ -11801,15 +11802,7 @@ class DarkThemeApp(QMainWindow):
         if (source, target) in pairs:
             return source, target
         if pairs:
-            sources = _hotkey_source_codes(pairs)
-            # A missing recognition pack can change the displayed source.
-            # Keep translating into the user's chosen language when possible.
-            for candidate in sources:
-                if (candidate, target) in pairs:
-                    return candidate, target
-            fallback_source = source if source in sources else sources[0]
-            return next((fallback_source, item.code) for item in APP_LANGUAGES
-                        if (fallback_source, item.code) in pairs)
+            return available_translation_pair(source, target, _hotkey_source_codes(pairs), pairs)
         if get_language(source) is None:
             source = "en"
         if get_language(target) is None or target == source:

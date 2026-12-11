@@ -169,7 +169,7 @@ class SettingsNavigationStateTest(unittest.TestCase):
 
     def test_game_sources_require_an_installed_translation_direction(self):
         self.window.config["translator_engine"] = "argos"
-        with mock.patch.object(ocr, "_translation_targets_for_source", side_effect=lambda source, config: ["fr"] if source == "de" else []):
+        with mock.patch.object(ocr, "_installed_argos_translation_pairs", return_value={("de", "fr")}):
             settings = self.open_game_page()
         self.assertEqual(settings.game_source_combo.currentData(), "de")
         self.assertEqual(settings.game_target_combo.currentData(), "fr")

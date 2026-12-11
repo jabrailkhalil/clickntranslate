@@ -342,6 +342,27 @@ def default_target_for_source(source_code, preferred_target=None):
     return "en"
 
 
+def available_translation_pair(source, target, sources, pairs=None):
+    """Resolve a saved pair against ordered sources, keeping its destination.
+
+    An unrestricted translator supports all distinct languages. Offline routes
+    are explicit, and the caller has already excluded sources with no routes.
+    """
+    if not sources:
+        return source, target
+
+    def supports(src, dst):
+        return src != dst and dst in LANGUAGE_BY_CODE and (pairs is None or (src, dst) in pairs)
+
+    if source in sources and supports(source, target):
+        return source, target
+    for candidate in sources:
+        if supports(candidate, target):
+            return candidate, target
+    fallback = source if source in sources else sources[0]
+    return next((fallback, item.code) for item in LANGUAGES if supports(fallback, item.code))
+
+
 _LATIN_STOPWORDS = {
     "en": {
         "the", "and", "that", "this", "with", "for", "you", "your", "are", "is", "was", "were",
