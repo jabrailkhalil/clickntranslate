@@ -1936,7 +1936,8 @@ def _translate_chunks(text, byte_limit, translate_chunk, *, cache=None, engine='
                       max_chars=None, partial_callback=None):
     """Translate the common request plan; retain completed parts after failure."""
     translated = []
-    chunks = split_text(text, max_bytes=byte_limit, max_chars=max_chars)
+    chunks = split_text(text, max_bytes=byte_limit, max_chars=max_chars,
+                        check_cancel=(lambda: _check_translation_cancelled(cancel_callback)) if cancel_callback else None)
     for index, chunk in enumerate(chunks):
         _check_translation_cancelled(cancel_callback)
         content = chunk.strip()

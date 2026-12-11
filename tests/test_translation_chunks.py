@@ -166,8 +166,8 @@ def test_cancel_stops_requests_and_does_not_start_fallback(isolated_translation,
     rescue.assert_not_called()
 
 
-@pytest.mark.parametrize('engine', ['google', 'argos'])
-def test_cancel_while_planning_a_large_document_stops_before_detection_and_network(
+@pytest.mark.parametrize('engine', ['google', 'argos', 'plain-text'])
+def test_cancel_while_planning_stops_before_detection_and_network(
         engine, isolated_translation, monkeypatch):
     import translation_chunks
     cancel = threading.Event()
@@ -181,6 +181,13 @@ def test_cancel_while_planning_a_large_document_stops_before_detection_and_netwo
         return cut(window, limit)
 
     monkeypatch.setattr(translation_chunks, '_cut_at_boundary', cancel_after_first_window)
+    if engine == 'plain-text':
+        provider = mock.Mock()
+        with pytest.raises(translater.TranslationCancelledError):
+            translater._translate_chunks('Sentence. ' * 1000, 500, provider, cancel_callback=cancel.is_set)
+        assert count == 1
+        provider.assert_not_called()
+        return
     monkeypatch.setattr(documents, 'detect_language_code', mock.Mock(return_value='en'))
     monkeypatch.setattr(translater, 'iter_translate_texts', mock.Mock(return_value=iter(())))
     progress = mock.Mock()
