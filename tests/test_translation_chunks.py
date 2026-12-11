@@ -47,6 +47,24 @@ def test_abbreviations_and_decimals_do_not_create_false_sentence_ends():
     assert split_text(text, max_chars=16)[0] == 'Done. '
 
 
+@pytest.mark.parametrize('word', ['Prof', 'т.е', 'Q'])
+def test_long_word_ending_in_an_abbreviation_is_still_a_sentence(word):
+    head = 'First. '
+    following = 'More text is waiting.'
+    short = head + word + '. '
+    long = head + 'x' * 1200 + word + '. '
+    assert split_text(short + following, max_chars=len(short))[0] == head
+    assert split_text(long + following, max_chars=len(long))[0] == long
+
+
+def test_punctuation_runs_require_a_sentence_boundary_even_next_to_the_limit():
+    head = 'Done. '
+    noise = '!?..' * 360
+    assert split_text(head + noise + 'more text', max_chars=1450)[0] == head
+    phrase = head + noise + '» '
+    assert split_text(phrase + 'more text', max_chars=1450)[0] == phrase
+
+
 @pytest.mark.parametrize('kwargs', [{'max_bytes': 0}, {'max_chars': -1}, {'max_bytes': 2.5}, {'max_chars': True}, {}])
 def test_invalid_limits_fail_instead_of_looping(kwargs):
     with pytest.raises(ValueError):
