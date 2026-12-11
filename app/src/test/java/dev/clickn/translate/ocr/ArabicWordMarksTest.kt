@@ -38,4 +38,20 @@ class ArabicWordMarksTest {
         assertNull(ArabicWordMarks.addition("لَك", reading("مَلَك")))
         assertNull(ArabicWordMarks.addition("َلق", reading("مَلَك")))
     }
+
+    @Test fun onlyAWeakFinalFathaCanMoveOneLetterAndOnlyWithStrongMatchingTokens() {
+        val expected = reading("مَلَك")
+        assertEquals("مَلَك", ArabicWordMarks.shiftedFatha("مَلكَ", .38f, expected))
+        assertEquals("كَتَب", ArabicWordMarks.shiftedFatha("كَتبَ", .36f, reading("كَتَب")))
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكَ", .92f, expected))
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكِ", .32f, expected))
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكَ", .32f, reading("مَلِك")))
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكَ", .32f, reading("مَلَك", .71f)))
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكَ", .32f, reading("مَلَكَ")))
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكَ", .32f, reading("مَلَّك")))
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكَ", .32f, reading("مَلَم")))
+        val tokens = expected.ctcTokens.toMutableList()
+        tokens[1] = tokens[1].copy(peakConfidence = .72f)
+        assertNull(ArabicWordMarks.shiftedFatha("مَلكَ", .32f, expected.copy(ctcTokens = tokens)))
+    }
 }
