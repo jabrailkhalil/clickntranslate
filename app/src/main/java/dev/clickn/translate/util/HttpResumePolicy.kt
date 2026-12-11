@@ -9,7 +9,7 @@ object HttpResumePolicy {
 
     fun unsatisfiedTotal(contentRange: String?): Long? {
         val value = contentRange?.trim() ?: return null
-        if (!value.startsWith("bytes */")) return null
+        if (!value.startsWith("bytes */", ignoreCase = true)) return null
         return decimal(value, 8, value.length)
     }
 
@@ -22,7 +22,7 @@ object HttpResumePolicy {
         if (responseCode == HttpURLConnection.HTTP_OK) return HttpResumePlan(false, 0L, contentLength)
         if (responseCode != HttpURLConnection.HTTP_PARTIAL) return null
         val value = contentRange?.trim() ?: return null
-        if (!value.startsWith("bytes ")) return null
+        if (!value.startsWith("bytes ", ignoreCase = true)) return null
         val dash = value.indexOf('-', 6)
         val slash = value.indexOf('/', dash + 1)
         val start = decimal(value, 6, dash) ?: return null

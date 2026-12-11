@@ -68,7 +68,7 @@ class ModelFileDownloaderTest {
 
     @Test fun resumedResponses_table() = runBlocking {
         // A real partial transfer writes its checkpoint, then a new downloader resumes it.
-        for (mode in listOf("206", "200", "changed", "offset", "416", "416-no-range")) {
+        for (mode in listOf("206", "206-mixed-case", "200", "changed", "offset", "416", "416-no-range")) {
             val dest = File(folder.newFolder(), "model")
             val first = fixture { response(it, bytes = data.copyOf(4), total = data.size.toLong()) }
             try { first.download(dest); fail("truncation must fail") } catch (_: IOException) { }
@@ -83,7 +83,7 @@ class ModelFileDownloaderTest {
                     else if (mode.startsWith("416")) response(req, 416, byteArrayOf(), 0,
                         range = if (mode == "416") "bytes */${data.size}" else null)
                     else response(req, 206, data.copyOfRange(4, data.size), (data.size - 4).toLong(),
-                        range = "bytes ${if (mode == "offset") 3 else 4}-${data.size - 1}/${data.size}")
+                        range = "${if (mode == "206-mixed-case") "ByTeS" else "bytes"} ${if (mode == "offset") 3 else 4}-${data.size - 1}/${data.size}")
                 }
             }
             f.download(dest)
