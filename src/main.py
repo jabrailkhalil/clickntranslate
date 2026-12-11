@@ -976,6 +976,21 @@ def _ensure_startup_application():
     return app
 
 
+class StartupProfileUnavailable(OSError):
+    """The active settings could not be read, so no writable GUI may start."""
+
+
+def _open_startup_main_window():
+    try:
+        return DarkThemeApp()
+    except StartupProfileUnavailable as error:
+        logging.warning("Settings unavailable at startup: %s", error)
+        if not _started_from_autostart():
+            from startup_dialogs import show_settings_read_error
+            show_settings_read_error(QtCore.QLocale.system().name().split('_', 1)[0])
+        return None
+
+
 def dispose_native_application(app):
     """Destroy Cocoa widgets while Qt is alive, before SIP's atexit traversal."""
     if not platform_support.IS_MAC:
@@ -11265,30 +11280,36 @@ class DarkThemeApp(QMainWindow):
         self.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
 
     def load_config(self):
-        config_path = get_data_file("config.json")
         migrated_keys = ()
-        if os.path.exists(config_path):
-            loaded_config = None
+        try:
+            config_path = get_data_file("config.json")
             try:
-                with open(config_path, "r", encoding="utf-8-sig") as f:
-                    loaded_config = json.load(f)
-                if not isinstance(loaded_config, dict):
-                    raise ValueError("config root is not an object")
-            except (OSError, ValueError, json.JSONDecodeError) as exc:
-                logging.warning("Config file is unreadable; starting with defaults: %s", exc)
-                loaded_config = {}
-            self.config, migrated_keys = merge_config_defaults(loaded_config)
-            if not loaded_config:
-                # A broken config must not block startup, but it should not
-                # keep falling into the broken state either.
+                source = open(config_path, "r", encoding="utf-8-sig")
+            except FileNotFoundError:
+                self.config = fresh_config()
+                ensure_json_file(config_path, self.config)
+                invalidate_config_cache()
+            else:
                 try:
-                    write_json(config_path, self.config, indent=4)
-                except OSError:
-                    pass
-        else:
-            self.config = fresh_config()
-            write_json(config_path, self.config, indent=4)
-            invalidate_config_cache()
+                    with source as stream:
+                        loaded_config = json.load(stream)
+                    if not isinstance(loaded_config, dict):
+                        raise ValueError("config root is not an object")
+                except ValueError as exc:
+                    logging.warning("Config file is invalid; starting with defaults: %s", exc)
+                    loaded_config = {}
+                self.config, migrated_keys = merge_config_defaults(loaded_config)
+                if not loaded_config:
+                    # Parsed corruption is repairable. A read error below is
+                    # not evidence that the file's contents should be replaced.
+                    try:
+                        write_json(config_path, self.config, indent=4)
+                    except OSError:
+                        pass
+        except OSError as exc:
+            # Starting with temporary defaults would let migration, normal
+            # settings actions or window close later overwrite a valid file.
+            raise StartupProfileUnavailable(str(exc)) from exc
         # Извлекаем значения с дефолтами из DEFAULT_CONFIG
         self.current_theme = self.config.get("theme", DEFAULT_CONFIG["theme"])
         raw_interface_language = self.config.get("interface_language", DEFAULT_CONFIG["interface_language"])
@@ -16993,7 +17014,14 @@ if __name__ == "__main__":
         # launcher entry should not wait for the user to dismiss it.
         _install_linux_desktop_entry()
 
-    window = DarkThemeApp()
+    window = _open_startup_main_window()
+    if window is None:
+        if _command_server is not None:
+            _command_server.stop()
+            _command_server.join(timeout=2.0)
+        if platform_support.IS_MAC:
+            dispose_native_application(app)
+        sys.exit(75)
     _main_window_ref = window
     if platform_support.IS_MAC:
         from macos_desktop import install_dock_reopen_handler
