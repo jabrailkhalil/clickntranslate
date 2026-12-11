@@ -341,6 +341,35 @@ def test_replacing_browser_document_content_keeps_new_link_and_original_text_sca
     dialog.close()
 
 
+@pytest.mark.parametrize("initial", [QtCore.Qt.RightToLeft, QtCore.Qt.LeftToRight])
+def test_document_panes_follow_dialog_language_independently_of_the_last_application_layout(appearance, tmp_path, initial):
+    app = appearance.app
+    old_direction = app.layoutDirection()
+    app.setLayoutDirection(initial)
+    try:
+        dialog = main.DocumentTranslationDialog(None)
+        dialog.show()
+        for language in ('en', 'ar', 'de'):
+            if language != 'en':
+                dialog.refresh_language(language)
+            app.processEvents()
+            splitter = dialog.document_splitter
+            assert dialog.grab().save(str(tmp_path / f'document-{language}.png'))
+            expected = QtCore.Qt.RightToLeft if language == 'ar' else QtCore.Qt.LeftToRight
+            assert dialog.layoutDirection() == splitter.layoutDirection() == expected
+            assert (splitter.widget(0).x() > splitter.widget(1).x()) == (language == 'ar')
+            assert app.layoutDirection() == initial
+            hint = dialog.original_view.placeholderText()
+            assert hint.rstrip("\u200e\u200f") == main.doc_text(language, 'drop_hint')
+            assert dialog.original_view.toPlainText() == ""
+        draft = "العربية · Original — 原文"
+        dialog.original_view.setPlainText(draft)
+        dialog.refresh_language("ar")
+        assert dialog.original_view.toPlainText() == draft
+    finally:
+        app.setLayoutDirection(old_direction)
+
+
 def test_document_layout_and_private_qt_fonts_do_not_accumulate_scale(appearance):
     appearance.refresh(80)
     dialog = main.DocumentTranslationDialog(None)

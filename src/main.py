@@ -2503,15 +2503,15 @@ DOCUMENT_TEXT = {
         "translation_sessions_filter": "Сессии перевода",
     },
     "es": {
-        "title": "Traduccion de documentos",
+        "title": "Traducción de documentos",
         "main_file_tooltip": "Enter traduce  ·  Shift+Enter crea una línea nueva\n.txt  ·  .md  ·  .docx  ·  .pdf  ·  .html  ·  .rtf\nArrastra un archivo, pulsa Ctrl+O o haz clic derecho.",
-        "main_file_hint": "Arrastra un documento aqui o haz clic derecho",
+        "main_file_hint": "Arrastra un documento aquí o haz clic derecho",
         "attach_file": "Adjuntar archivo",
         "remove_file": "Quitar archivo",
         "translate_file": "Traducir texto",
-        "translate_selected": "Traducir seleccion",
-        "save_translation": "Guardar traduccion",
-        "open_session": "Abrir sesion",
+        "translate_selected": "Traducir selección",
+        "save_translation": "Guardar traducción",
+        "open_session": "Abrir sesión",
         "context_translate_file": "Elegir archivo para traducir",
         "context_choose_folder": "Elegir carpeta con archivo",
         "source": "Origen",
@@ -2519,15 +2519,15 @@ DOCUMENT_TEXT = {
         "auto_detect": "Detectar auto",
         "original": "Original",
         "translated": "Traducido",
-        "drop_hint": "Escribe o pega texto aqui, o arrastra un documento.",
+        "drop_hint": "Escribe o pega texto aquí, o arrastra un documento.",
         "no_file": "Introduce texto o adjunta un archivo.",
         "loading": "Cargando archivo...",
         "loaded": "Cargado",
         "translating": "Traduciendo",
-        "done": "Traduccion completada",
-        "error": "Error de traduccion de documento",
+        "done": "Traducción completada",
+        "error": "Error de traducción de documento",
         "file": "Archivo",
-        "size": "Tamano",
+        "size": "Tamaño",
         "detected": "Detectado",
         "provider": "Proveedor",
         "status": "Estado",
@@ -2535,57 +2535,57 @@ DOCUMENT_TEXT = {
         "no_selection": "Selecciona texto en el documento original.",
         "no_translation": "No hay texto traducido para guardar.",
         "saved": "Guardado",
-        "session_loaded": "Sesion cargada",
-        "translate_failed": "Traduccion completada con partes fallidas",
-        "provider_unavailable_title": "El proveedor elegido no esta listo",
-        "provider_unavailable_argos": "Argos funciona offline, pero falta el paquete local para este par de idiomas. Abre Ajustes, elige Argos e instala el paquete necesario, o elige otro proveedor aqui.",
-        "provider_unavailable_hymt": "Hy-MT funciona offline, pero el paquete local no esta instalado. Abre Ajustes, elige Hy-MT y descarga el paquete offline, o elige otro proveedor aqui.",
-        "provider_unavailable_online": "Este proveedor online no devolvio traduccion. Revisa internet o elige otro proveedor aqui.",
-        "provider_unavailable_generic": "Elige otro proveedor aqui, o abre Ajustes e instala el paquete local requerido.",
+        "session_loaded": "Sesión cargada",
+        "translate_failed": "No se pudieron traducir algunas partes",
+        "provider_unavailable_title": "El proveedor elegido no está listo",
+        "provider_unavailable_argos": "Argos funciona sin conexión, pero falta el paquete local para este par de idiomas. Abre Ajustes, elige Argos e instala el paquete necesario, o elige otro proveedor aquí.",
+        "provider_unavailable_hymt": "Hy-MT funciona sin conexión, pero el paquete local no está instalado. Abre Ajustes, elige Hy-MT y descarga el paquete sin conexión, o elige otro proveedor aquí.",
+        "provider_unavailable_online": "Este proveedor en línea no devolvió traducción. Revisa tu conexión a Internet o elige otro proveedor aquí.",
+        "provider_unavailable_generic": "Elige otro proveedor aquí, o abre Ajustes e instala el paquete local requerido.",
         "technical_error": "Error técnico", "documents_filter": "Documentos", "all_files_filter": "Todos los archivos",
         "text_file_filter": "Archivo de texto", "markdown_file_filter": "Archivo Markdown", "session_file_filter": "Archivo de sesión",
         "translation_sessions_filter": "Sesiones de traducción",
     },
     "de": {
-        "title": "Dokumentubersetzung",
+        "title": "Dokumentübersetzung",
         "main_file_tooltip": "Enter übersetzt  ·  Shift+Enter fügt eine Zeile ein\n.txt  ·  .md  ·  .docx  ·  .pdf  ·  .html  ·  .rtf\nDatei hier ablegen, Ctrl+O drücken oder rechtsklicken.",
         "main_file_hint": "Dokument hier ablegen oder rechtsklicken",
-        "attach_file": "Datei anheften",
+        "attach_file": "Datei anhängen",
         "remove_file": "Datei entfernen",
-        "translate_file": "Text ubersetzen",
-        "translate_selected": "Auswahl ubersetzen",
-        "save_translation": "Ubersetzung speichern",
-        "open_session": "Sitzung offnen",
-        "context_translate_file": "Datei zum Ubersetzen wahlen",
-        "context_choose_folder": "Ordner mit Datei wahlen",
+        "translate_file": "Text übersetzen",
+        "translate_selected": "Auswahl übersetzen",
+        "save_translation": "Übersetzung speichern",
+        "open_session": "Sitzung öffnen",
+        "context_translate_file": "Datei zum Übersetzen wählen",
+        "context_choose_folder": "Ordner mit Datei wählen",
         "source": "Quelle",
         "target": "Ziel",
         "auto_detect": "Automatisch",
         "original": "Original",
-        "translated": "Ubersetzung",
-        "drop_hint": "Text hier eingeben/einfugen oder Dokument ablegen.",
-        "no_file": "Text eingeben oder Datei anheften.",
+        "translated": "Übersetzung",
+        "drop_hint": "Text hier eingeben, einfügen oder Dokument ablegen.",
+        "no_file": "Text eingeben oder Datei anhängen.",
         "loading": "Datei wird geladen...",
         "loaded": "Geladen",
-        "translating": "Ubersetze",
-        "done": "Ubersetzung abgeschlossen",
-        "error": "Fehler bei Dokumentubersetzung",
+        "translating": "Übersetze",
+        "done": "Übersetzung abgeschlossen",
+        "error": "Fehler bei der Dokumentübersetzung",
         "file": "Datei",
-        "size": "Grosse",
+        "size": "Größe",
         "detected": "Erkannt",
         "provider": "Anbieter",
         "status": "Status",
         "chunks": "Teile",
         "no_selection": "Markiere zuerst Text im Original.",
-        "no_translation": "Kein ubersetzter Text zum Speichern.",
+        "no_translation": "Kein übersetzter Text zum Speichern.",
         "saved": "Gespeichert",
         "session_loaded": "Sitzung geladen",
-        "translate_failed": "Ubersetzung mit fehlerhaften Teilen abgeschlossen",
-        "provider_unavailable_title": "Der gewahlte Anbieter ist nicht bereit",
-        "provider_unavailable_argos": "Argos arbeitet offline, aber das lokale Sprachpaket fur dieses Sprachpaar fehlt. Offne Einstellungen, wahle Argos und installiere das Paket, oder wahle hier einen anderen Anbieter.",
-        "provider_unavailable_hymt": "Hy-MT arbeitet offline, aber das lokale Hy-MT-Paket fehlt. Offne Einstellungen, wahle Hy-MT und lade das Offline-Paket, oder wahle hier einen anderen Anbieter.",
-        "provider_unavailable_online": "Dieser Online-Anbieter hat keine Ubersetzung geliefert. Prufe die Internetverbindung oder wahle hier einen anderen Anbieter.",
-        "provider_unavailable_generic": "Wahle hier einen anderen Anbieter, oder offne Einstellungen und installiere das erforderliche lokale Paket.",
+        "translate_failed": "Einige Abschnitte konnten nicht übersetzt werden",
+        "provider_unavailable_title": "Der gewählte Anbieter ist nicht bereit",
+        "provider_unavailable_argos": "Argos arbeitet offline, aber das lokale Sprachpaket für dieses Sprachpaar fehlt. Öffne die Einstellungen, wähle Argos und installiere das Paket, oder wähle hier einen anderen Anbieter.",
+        "provider_unavailable_hymt": "Hy-MT arbeitet offline, aber das lokale Hy-MT-Paket fehlt. Öffne die Einstellungen, wähle Hy-MT und lade das Offline-Paket, oder wähle hier einen anderen Anbieter.",
+        "provider_unavailable_online": "Dieser Online-Anbieter hat keine Übersetzung geliefert. Prüfe die Internetverbindung oder wähle hier einen anderen Anbieter.",
+        "provider_unavailable_generic": "Wähle hier einen anderen Anbieter, oder öffne die Einstellungen und installiere das erforderliche lokale Paket.",
         "technical_error": "Technischer Fehler", "documents_filter": "Dokumente", "all_files_filter": "Alle Dateien",
         "text_file_filter": "Textdatei", "markdown_file_filter": "Markdown-Datei", "session_file_filter": "Sitzungsdatei",
         "translation_sessions_filter": "Übersetzungssitzungen",
@@ -2593,43 +2593,43 @@ DOCUMENT_TEXT = {
     "fr": {
         "title": "Traduction de documents",
         "main_file_tooltip": "Entrée traduit  ·  Maj+Entrée insère une ligne\n.txt  ·  .md  ·  .docx  ·  .pdf  ·  .html  ·  .rtf\nDéposez un fichier, appuyez sur Ctrl+O ou faites un clic droit.",
-        "main_file_hint": "Deposez un document ici ou clic droit",
+        "main_file_hint": "Déposez un document ici ou faites un clic droit",
         "attach_file": "Joindre un fichier",
         "remove_file": "Retirer le fichier",
         "translate_file": "Traduire le texte",
-        "translate_selected": "Traduire la selection",
+        "translate_selected": "Traduire la sélection",
         "save_translation": "Enregistrer",
-        "open_session": "Ouvrir session",
-        "context_translate_file": "Choisir le fichier a traduire",
+        "open_session": "Ouvrir une session",
+        "context_translate_file": "Choisir le fichier à traduire",
         "context_choose_folder": "Choisir le dossier du fichier",
         "source": "Source",
         "target": "Cible",
-        "auto_detect": "Detection auto",
+        "auto_detect": "Détection auto",
         "original": "Original",
         "translated": "Traduction",
-        "drop_hint": "Saisissez ou collez du texte ici, ou deposez un document.",
+        "drop_hint": "Saisissez ou collez du texte ici, ou déposez un document.",
         "no_file": "Saisissez du texte ou joignez un fichier.",
         "loading": "Chargement du fichier...",
-        "loaded": "Charge",
+        "loaded": "Chargé",
         "translating": "Traduction",
-        "done": "Traduction terminee",
+        "done": "Traduction terminée",
         "error": "Erreur de traduction du document",
         "file": "Fichier",
         "size": "Taille",
-        "detected": "Detecte",
+        "detected": "Détecté",
         "provider": "Fournisseur",
-        "status": "Etat",
+        "status": "État",
         "chunks": "Parties",
-        "no_selection": "Selectionnez d'abord du texte dans l'original.",
-        "no_translation": "Aucun texte traduit a enregistrer.",
-        "saved": "Enregistre",
-        "session_loaded": "Session chargee",
-        "translate_failed": "Traduction terminee avec des parties en erreur",
-        "provider_unavailable_title": "Le fournisseur choisi n'est pas pret",
-        "provider_unavailable_argos": "Argos fonctionne hors ligne, mais le module local manque pour cette paire de langues. Ouvrez les reglages, choisissez Argos et installez le module, ou choisissez un autre fournisseur ici.",
-        "provider_unavailable_hymt": "Hy-MT fonctionne hors ligne, mais le paquet local Hy-MT n'est pas installe. Ouvrez les reglages, choisissez Hy-MT et telechargez le paquet offline, ou choisissez un autre fournisseur ici.",
-        "provider_unavailable_online": "Ce fournisseur en ligne n'a pas renvoye de traduction. Verifiez internet ou choisissez un autre fournisseur ici.",
-        "provider_unavailable_generic": "Choisissez un autre fournisseur ici, ou ouvrez les reglages et installez le paquet local requis.",
+        "no_selection": "Sélectionnez d'abord du texte dans l'original.",
+        "no_translation": "Aucun texte traduit à enregistrer.",
+        "saved": "Enregistré",
+        "session_loaded": "Session chargée",
+        "translate_failed": "Certains passages n’ont pas pu être traduits",
+        "provider_unavailable_title": "Le fournisseur choisi n'est pas prêt",
+        "provider_unavailable_argos": "Argos fonctionne hors ligne, mais le module local manque pour cette paire de langues. Ouvrez les réglages, choisissez Argos et installez le module, ou choisissez un autre fournisseur ici.",
+        "provider_unavailable_hymt": "Hy-MT fonctionne hors ligne, mais le paquet local Hy-MT n'est pas installé. Ouvrez les réglages, choisissez Hy-MT et téléchargez le paquet hors ligne, ou choisissez un autre fournisseur ici.",
+        "provider_unavailable_online": "Ce fournisseur en ligne n'a pas renvoyé de traduction. Vérifiez votre connexion Internet ou choisissez un autre fournisseur ici.",
+        "provider_unavailable_generic": "Choisissez un autre fournisseur ici, ou ouvrez les réglages et installez le paquet local requis.",
         "technical_error": "Erreur technique", "documents_filter": "Documents", "all_files_filter": "Tous les fichiers",
         "text_file_filter": "Fichier texte", "markdown_file_filter": "Fichier Markdown", "session_file_filter": "Fichier de session",
         "translation_sessions_filter": "Sessions de traduction",
@@ -8690,6 +8690,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         super().__init__(parent_app, drag_height=64)
         self.parent_app = parent_app
         self.lang = getattr(parent_app, "current_interface_language", "en")
+        from interface_direction import apply_interface_direction
+        apply_interface_direction(self.lang, self)
         self.theme_name = getattr(parent_app, "current_theme", DEFAULT_CONFIG["theme"])
         self.current_document = None
         self.session_payload = None
@@ -9009,13 +9011,21 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         if original:
             self.original_label = label
             self.original_view = editor
-            editor.setPlaceholderText(doc_text(self.lang, "drop_hint"))
+            editor.setPlaceholderText(self._document_hint())
             editor.textChanged.connect(self._on_original_text_changed)
         else:
             self.translated_label = label
             self.translated_view = editor
         column.addWidget(editor, 1)
         return frame
+
+    def _document_hint(self):
+        hint = doc_text(self.lang, "drop_hint")
+        # Qt 5 paints a QTextEdit placeholder using the application's
+        # direction, which can still belong to the previous language.
+        if self.layoutDirection() != QApplication.layoutDirection():
+            return hint + ("\u200f" if self.isRightToLeft() else "\u200e")
+        return hint
 
     def _apply_dialog_theme(self):
         is_dark = self.theme_name == "Темная"
@@ -9196,6 +9206,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
     def refresh_language(self, language_code):
         old_lang = self.lang
         self.lang = normalize_interface_language(language_code)
+        from interface_direction import apply_interface_direction
+        apply_interface_direction(self.lang, self)
 
         self.setWindowTitle(doc_text(self.lang, "title"))
         self.header_title.setText(doc_text(self.lang, "title"))
@@ -9215,7 +9227,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.target_field_label.setText(doc_text(self.lang, "target"))
         self.original_label.setText(doc_text(self.lang, "original"))
         self.translated_label.setText(doc_text(self.lang, "translated"))
-        self.original_view.setPlaceholderText(doc_text(self.lang, "drop_hint"))
+        self.original_view.setPlaceholderText(self._document_hint())
 
         self.provider_field_label.setText(doc_text(self.lang, "provider"))
         provider_engine = self._provider_engine()
