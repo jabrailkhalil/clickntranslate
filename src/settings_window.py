@@ -68,6 +68,7 @@ from languages import (
     LANGUAGES as APP_LANGUAGES,
     easyocr_language_codes,
     language_display_name,
+    language_pair_name,
     language_icon_path,
     locale_icon_path,
     tesseract_language_code,
@@ -8712,12 +8713,7 @@ class OcrLanguageManagerDialog(QDialog):
         self._set_language_rows(table, rows)
 
     def _argos_direction_name(self, source_code, target_code):
-        by_code = {language.code: language for language in APP_LANGUAGES}
-        source = by_code.get(source_code)
-        target = by_code.get(target_code)
-        source_name = source.display_name(self.lang) if source else source_code.upper()
-        target_name = target.display_name(self.lang) if target else target_code.upper()
-        return f"{source_name} → {target_name}"
+        return language_pair_name(source_code, target_code, self.lang)
 
     def _populate_argos_table(self, table):
         self._set_engine_missing_state(table, False)
@@ -8752,10 +8748,11 @@ class OcrLanguageManagerDialog(QDialog):
             source = languages_by_code[source_code]
             target = languages_by_code[target_code]
             pair_code = f"{source_code}->{target_code}"
+            direction = self._argos_direction_name(source_code, target_code)
             searchable = " ".join(
                 (
                     pair_code,
-                    pair_code.replace("->", "→"),
+                    direction,
                     source.english_name,
                     source.russian_name,
                     source.display_name(self.lang),
@@ -8777,7 +8774,7 @@ class OcrLanguageManagerDialog(QDialog):
             rows.append({
                 "code": pair_code,
                 "icon": language_icon_path(source_code),
-                "name": self._argos_direction_name(source_code, target_code),
+                "name": direction,
                 "package": str(package.get("package_name") or f"translate-{source_code}_{target_code}"),
                 "status": status,
                 "checked": installed,

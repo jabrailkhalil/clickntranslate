@@ -229,6 +229,14 @@ def language_display_name(code, interface_language="en"):
     return language.display_name(interface_language) if language else str(code or "").upper()
 
 
+def language_pair_name(source, target, interface_language="en"):
+    """Localize the displayed route without changing the source/target codes."""
+    src = language_display_name(source, interface_language)
+    dst = language_display_name(target, interface_language)
+    arrow = "←" if interface_language == "ar" else "→"
+    return f"{src} {arrow} {dst}"
+
+
 def language_english_name(code):
     language = get_language(code)
     return language.english_name if language else str(code or "")

@@ -906,6 +906,29 @@ class LanguagePackageDialogTest(unittest.TestCase):
         self.assertEqual(self.dialog.argos_table.rowCount(), 1)
         self.assertEqual(self.dialog.argos_table.item(0, 0).data(Qt.UserRole), "ru->en")
 
+    def test_argos_search_accepts_the_visible_direction_and_keeps_source_order(self):
+        from languages import language_display_name
+
+        self.dialog._argos_catalog_loading = False
+        self.dialog._argos_catalog = [
+            dict(source_code=source, target_code=target, available=True, installed=False)
+            for source, target in [('ru', 'en'), ('en', 'ru')]
+        ]
+        table = self.dialog.argos_table
+        search = table._package_filter_edit
+        for language in ('ar', 'en', 'ru', 'zh'):
+            with self.subTest(language=language):
+                self.dialog.lang = language
+                search.clear()
+                self.dialog._populate_argos_table(table)
+                src, dst = (language_display_name(code, language) for code in ('en', 'ru'))
+                direction = f"{src} {'←' if language == 'ar' else '→'} {dst}"
+                self.assertEqual(table.item(0, 1).text(), direction)
+                for query in (direction, direction.replace(' ', ''), 'EN → RU', 'en->ru'):
+                    search.setText(query)
+                    self.assertEqual(table.rowCount(), 1)
+                    self.assertEqual(table.item(0, 0).data(Qt.UserRole), 'en->ru')
+
     def test_argos_table_does_not_drop_any_catalog_direction(self):
         codes = [language.code for language in LANGUAGES]
         self.dialog._argos_catalog_loading = False
