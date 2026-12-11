@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +26,9 @@ def model(tmp_path, monkeypatch):
         ' data=json.loads(Path(message["path"]).read_text(encoding="utf-8"))\n'
         ' if data.get("entered"):Path(data["entered"]).touch()\n'
         ' if data.get("hold"):time.sleep(30)\n'
+        ' if data.get("exit"):sys.exit(5)\n'
+        ' once=data.get("exit_once")\n'
+        ' if once and not Path(once).exists():Path(once).touch();sys.exit(5)\n'
         ' count+=1\n'
         ' result={"pid":os.getpid(),"count":count,"text":data.get("text","")}\n'
         ' print(json.dumps({"id":message["id"],"retain":True,"result":result}),flush=True)\n',
@@ -45,9 +49,9 @@ def model(tmp_path, monkeypatch):
 
     monkeypatch.setattr(native.subprocess, 'Popen', hidden_low_priority)
     client = NativeWorkerClient()
-    def request(**kwargs):
+    def request(*, timeout=5, **kwargs):
         return client.request([sys.executable, str(script)], ('synthetic-model',), request_path,
-                              environment=environment, engine='rapidocr', timeout=5,
+                              environment=environment, engine='rapidocr', timeout=timeout,
                               fallback_for_other_model=True, **kwargs)
     try:
         yield client, request, request_path, tmp_path
@@ -143,3 +147,124 @@ def test_cancellation_after_request_dispatch_still_retires_reaps_and_can_retry(m
     path.write_text('{"text":"fresh"}', encoding='utf-8')
     fresh = request()
     assert fresh['pid'] != first['pid'] and fresh['count'] == 1 and fresh['text'] == 'fresh'
+
+
+def test_queued_capture_past_deadline_keeps_the_existing_model(model, monkeypatch):
+    client, request, path, _root = model
+    first = request()
+    process = client._process
+    underlying = client._lock
+    attempting, acquired, proceed = threading.Event(), threading.Event(), threading.Event()
+    waiter_clock = [0.0]
+    waiter = None
+
+    def monotonic():
+        return waiter_clock[0] if threading.current_thread() is waiter else time.monotonic()
+
+    monkeypatch.setattr(native, 'time', SimpleNamespace(monotonic=monotonic))
+
+    class AdmissionGate:
+        def acquire(self, *args, **kwargs):
+            attempting.set()
+            granted = underlying.acquire(*args, **kwargs)
+            if granted:
+                acquired.set()
+                assert proceed.wait(5)
+            return granted
+
+        def release(self):
+            underlying.release()
+
+        def locked(self):
+            return underlying.locked()
+
+    errors = []
+
+    def queued_request():
+        try:
+            request(timeout=1)
+        except Exception as error:
+            errors.append(error)
+
+    # Keep a reusable real helper alive, hold its admission lock, then model
+    # a waiter scheduled after its deadline as the lock becomes free.
+    client._lock = AdmissionGate()
+    waiter = threading.Thread(target=queued_request)
+    try:
+        with underlying:
+            waiter.start()
+            assert attempting.wait(5)
+        assert acquired.wait(5)
+        waiter_clock[0] = 2.0
+    finally:
+        proceed.set()
+        waiter.join(6)
+        client._lock = underlying
+    assert not waiter.is_alive() and len(errors) == 1 and isinstance(errors[0], TimeoutError)
+    assert client._process is process and process.poll() is None
+    path.write_text('{"text":"recapture"}', encoding='utf-8')
+    assert request() == {'pid': first['pid'], 'count': 2, 'text': 'recapture'}
+
+
+@pytest.mark.parametrize('expires', ['cancel', 'deadline'])
+def test_dead_worker_does_not_restart_a_retired_capture(model, monkeypatch, expires):
+    client, request, path, _root = model
+    request()
+    process = client._process
+    canceled = threading.Event()
+    offset = [0.0]
+    original_stop = client._stop
+    original_spawn = native.subprocess.Popen
+    spawned = []
+
+    def monitored_spawn(*args, **kwargs):
+        new = original_spawn(*args, **kwargs)
+        spawned.append(new)
+        return new
+
+    def reap_then_expire():
+        was_active = client._process is process
+        original_stop()
+        if was_active:
+            if expires == 'cancel':
+                canceled.set()
+            else:
+                offset[0] = 6.0
+
+    monkeypatch.setattr(client, '_stop', reap_then_expire)
+    monkeypatch.setattr(native.subprocess, 'Popen', monitored_spawn)
+    monkeypatch.setattr(native, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + offset[0]))
+    path.write_text('{"exit":true}', encoding='utf-8')
+    with pytest.raises(WorkerCancelled if expires == 'cancel' else TimeoutError):
+        request(cancel=canceled.is_set)
+    assert client._process is None and process.poll() is not None
+    assert not spawned  # A new process must belong to a live request only.
+    canceled.clear()
+    path.write_text('{"text":"next frame"}', encoding='utf-8')
+    fresh = request(cancel=canceled.is_set)
+    assert len(spawned) == 1 and fresh['pid'] == spawned[0].pid
+    assert fresh['count'] == 1 and fresh['text'] == 'next frame'
+
+
+def test_live_capture_retries_after_one_worker_exit(model):
+    client, request, path, root = model
+    request()
+    old = client._process
+    path.write_text(json.dumps({'exit_once': str(root / 'exited'), 'text': 'same frame'}), encoding='utf-8')
+    recovered = request()
+    assert (root / 'exited').is_file() and old.poll() is not None
+    assert client._process is not old and recovered['pid'] == client._process.pid
+    assert recovered['count'] == 1 and recovered['text'] == 'same frame'
+
+
+def test_timed_out_inflight_capture_reaps_worker_and_next_capture_succeeds(model):
+    client, request, path, root = model
+    request()
+    old = client._process
+    entered = root / 'entered-timeout'
+    path.write_text(json.dumps({'hold': True, 'entered': str(entered)}), encoding='utf-8')
+    with pytest.raises(TimeoutError, match='OCR worker timed out'):
+        request(timeout=1)
+    assert entered.exists() and old.poll() is not None and client._process is None
+    path.write_text('{"text":"new capture"}', encoding='utf-8')
+    assert request() == {'pid': client._process.pid, 'count': 1, 'text': 'new capture'}
