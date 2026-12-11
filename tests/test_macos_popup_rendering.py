@@ -8,7 +8,7 @@ from PyQt5 import QtCore, QtWidgets, sip
 from PyQt5.QtTest import QTest
 
 from styled_dialogs import StatusPopup, install_tooltip_style
-from ui_scaling import configure_interface_style
+from ui_scaling import configure_interface_style, prepare_native_popup, widget_global_rect
 
 
 @pytest.fixture
@@ -58,6 +58,56 @@ def test_queued_popup_updates_survive_window_disposal(popup_app):
         popup.resize(popup.width() + 10, popup.height())
         sip.delete(popup)
         popup_app.processEvents()
+
+
+@pytest.mark.parametrize('kind', ['context', 'tools'])
+def test_native_menu_tracks_its_owner_while_open(popup_app, kind, tmp_path):
+    """A second open should replace the click point, not add more observers."""
+    app = popup_app
+    if app.platformName().startswith('wayland'):
+        pytest.skip('Wayland compositors control top-level window positions')
+    bounds = app.primaryScreen().availableGeometry()
+    owner = QtWidgets.QWidget(None, QtCore.Qt.FramelessWindowHint)
+    owner.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+    owner.resize(320, 220)
+    owner.move(bounds.topLeft() + QtCore.QPoint(25, 30))
+    button = QtWidgets.QToolButton(owner)
+    button.setGeometry(80, 35, 38, 38)
+    menu = QtWidgets.QMenu(button if kind == 'tools' else owner)
+    menu.addAction('Refresh package list')
+    try:
+        owner.show()
+        QTest.qWait(100)
+        handle = owner.windowHandle()
+        watchers = []
+        for i in range(2):
+            point = (widget_global_rect(button).bottomLeft() + QtCore.QPoint(0, 1)
+                     if kind == 'tools' else owner.mapToGlobal(QtCore.QPoint(60 + 35 * i, 80)))
+            prepare_native_popup(menu, point)
+            menu.popup(point)
+            QTest.qWait(40)
+            assert menu.isVisible()
+            watchers.append(handle.receivers(handle.screenChanged))
+            delta = QtCore.QPoint(55, 37)
+            owner.move(owner.pos() + delta)
+            QTest.qWait(70)
+            assert menu.isVisible()
+            assert (menu.pos() - point - delta).manhattanLength() <= 2
+            assert bounds.contains(menu.frameGeometry())
+            assert menu.grab().save(str(tmp_path / f'{kind}-{i}.png'))
+            if i == 0:
+                menu.hide()
+                # Settle the platform's popup-grab release before reopening.
+                QTest.qWait(60)
+        assert watchers[0] == watchers[1]
+        owner.hide()
+        QTest.qWait(25)
+        assert not menu.isVisible()
+    finally:
+        menu.close()
+        owner.close()
+        owner.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
 @pytest.mark.skipif(sys.platform != 'darwin', reason='requires actual Cocoa windows')

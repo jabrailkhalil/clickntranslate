@@ -184,6 +184,8 @@ jobs:
             build/macos/fullscreen-tests/native-stall.txt
             build/macos/fullscreen-tests/radial/*.png
             build/macos/fullscreen-tests/cases/test_main_and_hotkey_language*/*.png
+            build/macos/fullscreen-tests/cases/test_native_menu_tracks*/*.png
+            build/macos/fullscreen-tests/cases/test_open_language_search*/*.png
             build/macos/fullscreen-tests/cases/test_native_output*/*.png
           if-no-files-found: ignore
       - name: Build and exercise native bundle

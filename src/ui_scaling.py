@@ -8,7 +8,7 @@ import weakref
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
-    QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QPushButton,
+    QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QMenu, QPushButton,
     QGraphicsProxyWidget, QStyle, QStyleOptionButton, QStyleOptionToolButton,
     QStylePainter, QToolButton, QToolTip, QWidget,
 )
@@ -255,6 +255,56 @@ def widget_popup_geometry(widget, desired, gap=2):
     return combo_popup_geometry(anchor, desired, bounds, gap, margin=4)
 
 
+class _NativeMenuAnchor(QObject):
+    """Keep an open native menu attached if its owner changes screen or size."""
+
+    def __init__(self, menu):
+        super().__init__(menu)
+        anchor = menu.parentWidget()
+        self._owner = native_window_parent(anchor).window()
+        self._button = anchor if isinstance(anchor, QToolButton) else None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._place)
+        self._owner.installEventFilter(self)
+        if self._button is not None:
+            self._button.installEventFilter(self)
+        handle = self._owner.windowHandle()
+        if handle is not None:
+            handle.screenChanged.connect(self._schedule)
+
+    def record(self, point):
+        relative = self._owner.mapFromGlobal(point)
+        self._x = relative.x() / max(1, self._owner.width())
+        self._y = relative.y() / max(1, self._owner.height())
+
+    def _schedule(self, *_):
+        if self.parent().isVisible():
+            self._timer.start(0)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Move, QEvent.Resize):
+            self._schedule()
+        elif event.type() == QEvent.Hide and self.parent().isVisible():
+            self.parent().close()
+        return False
+
+    def _place(self):
+        menu = self.parent()
+        if not menu.isVisible():
+            return
+        if self._button is not None:
+            target = widget_popup_geometry(self._button, menu.size(), gap=0).topLeft()
+        else:
+            owner = self._owner
+            point = owner.mapToGlobal(QPoint(round(self._x * owner.width()), round(self._y * owner.height())))
+            screen = QApplication.screenAt(point) or owner.screen()
+            bounds = screen.availableGeometry()
+            target = QPoint(max(bounds.left(), min(point.x(), bounds.right() - menu.width() + 1)),
+                            max(bounds.top(), min(point.y(), bounds.bottom() - menu.height() + 1)))
+        menu.move(target)
+
+
 def prepare_native_popup(popup, position):
     """Bind native popup placement to the monitor containing its anchor.
 
@@ -269,6 +319,11 @@ def prepare_native_popup(popup, position):
     if screen is not None:
         popup.winId()
         popup.windowHandle().setScreen(screen)
+    if isinstance(popup, QMenu) and popup.parentWidget() is not None:
+        # QToolButton reuses the same QMenu on every click.
+        if not hasattr(popup, '_native_anchor'):
+            popup._native_anchor = _NativeMenuAnchor(popup)
+        popup._native_anchor.record(position)
 
 
 def window_position_context(window, owner=None):
