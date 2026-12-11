@@ -84,13 +84,27 @@ def test_open_language_search_follows_moving_owner_without_losing_filter(window,
         initial = window.pos()
         start = widget_global_rect(combo)
         before = widget_global_rect(popup)
-        window.move(initial + QtCore.QPoint(42, 0))
-        QTest.qWait(80)
-        delta = window.pos() - initial
-        assert not delta.isNull()
-        assert popup.isVisible() and combo._language_search.text() == 'ja'
-        assert (widget_global_rect(combo).topLeft() - start.topLeft() - delta).manhattanLength() <= 2
-        assert (widget_global_rect(popup).topLeft() - before.topLeft() - delta).manhattanLength() <= 2
+        dialog = getattr(window, '_hotkey_language_dialog', None)
+        destinations = [initial.x() + 42]
+        if dialog is not None:
+            # At 80% on Cocoa the 448px main window can be narrower than
+            # the editor. First exercise its left clamp, then move clear of it.
+            origin = dialog.pos()
+            destinations.append(max(initial.x() + 90, bounds.center().x() - window.width() // 2))
+        for x in destinations:
+            window.move(x, initial.y())
+            QTest.qWait(80)
+            delta = window.pos() - initial
+            assert not delta.isNull()
+            assert popup.isVisible() and combo._language_search.text() == 'ja'
+            if dialog is not None:
+                ideal = widget_global_rect(dialog._anchor).center().x() - dialog.width() // 2
+                left = max(bounds.left() + 6, min(ideal, bounds.right() - 5 - dialog.width()))
+                assert abs(dialog.x() - left) <= 1
+                delta = dialog.pos() - origin
+            assert (widget_global_rect(combo).topLeft() - start.topLeft() - delta).manhattanLength() <= 2
+            assert (widget_global_rect(popup).topLeft() - before.topLeft() - delta).manhattanLength() <= 2
+        assert widget_global_rect(popup).left() > before.left()
         assert popup.grab().save(str(tmp_path / f'{location}-moved.png'))
     finally:
         combo.hidePopup()

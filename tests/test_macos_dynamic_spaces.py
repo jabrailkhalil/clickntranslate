@@ -253,6 +253,8 @@ def exit_when_requested():
 def entered(_note):
     report('entered')
     AppHelper.callLater(0.1, exit_when_requested)
+transition = center.addObserverForName_object_queue_usingBlock_(
+    A.NSWindowWillEnterFullScreenNotification, window, None, lambda note: report('entering'))
 observer = center.addObserverForName_object_queue_usingBlock_(
     A.NSWindowDidEnterFullScreenNotification, window, None, entered)
 exit_observer = center.addObserverForName_object_queue_usingBlock_(
@@ -268,7 +270,9 @@ def open_window():
     window.makeKeyAndOrderFront_(None)
     Path(sys.argv[1]).write_text(str(window.windowNumber()))
     report('windowed')
-    enter_when_requested()
+    # Allow the initial window animation to finish. AppKit can otherwise
+    # reject toggleFullScreen_ while the source window is still opening.
+    AppHelper.callLater(0.5, enter_when_requested)
 AppHelper.callAfter(open_window)
 app.run()
 """
@@ -324,7 +328,10 @@ app.run()
         eventually(lambda: above_fullscreen(overlay) and above_fullscreen(controls))
         assert source_is_active()
         enter_fullscreen.touch()
-        eventually(lambda: json.loads(state_file.read_text())['phase'] == 'entered')
+        # A virtual Intel display may animate a Space for over ten seconds.
+        # Still require the real did-enter/did-exit notifications before
+        # checking the visibility and stacking of the application's panels.
+        eventually(lambda: json.loads(state_file.read_text())['phase'] == 'entered', timeout=30)
         source_id = json.loads(state_file.read_text())['number']
         assert desktop._other_application_is_fullscreen(), state_file.read_text()
         for _ in range(2):
@@ -374,7 +381,7 @@ app.run()
         eventually(lambda: (not owner.isVisible() or owner.isMinimized()) and owner._mac_fullscreen_panel is None)
         assert owner.windowType() == normal_type
         exit_fullscreen.touch()
-        eventually(lambda: json.loads(state_file.read_text())['phase'] == 'exited')
+        eventually(lambda: json.loads(state_file.read_text())['phase'] == 'exited', timeout=30)
         source_id = json.loads(state_file.read_text())['number']
         eventually(lambda: not desktop._other_application_is_fullscreen())
         owner.toggle_window_visibility()
