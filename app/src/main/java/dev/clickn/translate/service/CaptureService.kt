@@ -317,7 +317,8 @@ class CaptureService : Service() {
     }
 
     private var screenshotter: Screenshotter? = null
-    @Volatile private var captureStopRequested = false
+    // Only ACTION_START opens a session, including its short foreground-promotion retry.
+    @Volatile private var captureStopRequested = true
     private var floatingButtonReady = false
     private var captureProbeJob: Job? = null
     private var projection: MediaProjection? = null
@@ -456,6 +457,12 @@ class CaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != ACTION_START && captureStopRequested) {
+            // A delayed notification or shortcut may create a fresh service after capture ended.
+            // Do not keep it alive or stop a newer start which is already queued.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_START -> handleStart(intent)
             ACTION_STOP -> requestCaptureStop()

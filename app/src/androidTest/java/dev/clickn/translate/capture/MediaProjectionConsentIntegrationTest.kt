@@ -6,6 +6,7 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -259,6 +260,26 @@ class MediaProjectionConsentIntegrationTest {
         }
     }
 
+    @Test fun delayedRestoreAfterCaptureStopsDoesNotLeaveAnIdleServiceRunning() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("projectionConsent") == "true")
+        assertTrue("Use the disposable Android 35 AVD", Build.VERSION.SDK_INT == 35 &&
+            Build.HARDWARE in setOf("ranchu", "goldfish"))
+        assertTrue(appCaptureReleased())
+        ActivityScenario.launch(MainActivity::class.java).use { home ->
+            try {
+                // A notification tap can arrive after Android has already destroyed the service.
+                home.onActivity { activity ->
+                    val restore = Intent(activity, CaptureService::class.java).setAction(CaptureService.ACTION_SHOW_BUTTON)
+                    repeat(2) { assertTrue(activity.startService(restore) != null) }
+                }
+                instrumentation.waitForIdleSync()
+                waitFor("a stale Show button action releases the service", 5_000) { appCaptureReleased() }
+            } finally {
+                context.stopService(Intent(context, CaptureService::class.java))
+            }
+        }
+    }
+
     /** Run both phases on the same fresh installation, with a real process stop between them. */
     @Test fun floatingButtonStaysUntilTheUserOptsInAndReturnsFromItsNotification() {
         val phase = InstrumentationRegistry.getArguments().getString("floatingVisibility")
@@ -281,7 +302,7 @@ class MediaProjectionConsentIntegrationTest {
             CaptureStartPreference.select(CaptureStartMode.SYSTEM)
             assertTrue(runBlocking { CaptureStartPreference.awaitPersistence() })
             ActivityScenario.launch(MainActivity::class.java).use { home ->
-                grantCapture(home, "floating button $phase")
+                val display = grantCapture(home, "floating button $phase")
                 home.onActivity {
                     it.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
@@ -300,23 +321,37 @@ class MediaProjectionConsentIntegrationTest {
                     val title = AppLocalePrefs.live(context).getString(R.string.floating_show_button)
                     val showButton = notifications.activeNotifications.flatMap { it.notification.actions.orEmpty().asList() }
                         .single { it.title.toString() == title }
-                    showButton.actionIntent.send()
+                    repeat(2) { showButton.actionIntent.send() }
                     waitFor("notification restores the real overlay") { floatingButtonVisible() }
+                    instrumentation.waitForIdleSync()
+                    assertEquals("Repeated notification actions duplicated the overlay", 1, floatingButtonWindows())
                     saveScreenshot("qa-floating-restored.png")
                     shell("am start -W -a ${Intent.ACTION_MAIN} -c ${Intent.CATEGORY_LAUNCHER} " +
                         "--activity-reorder-to-front -n ${context.packageName}/${MainActivity::class.java.name}")
                     waitFor("Home is foreground and its own UI is clear of overlays") {
                         appInFront() && !floatingButtonVisible()
                     }
-                    waitFor("Home's Show button control is actionable") {
-                        ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(title).orEmpty().any { match ->
-                            generateSequence(match) { it.parent }.firstOrNull { it.isClickable && it.isVisibleToUser }
-                                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                    for (orientation in listOf(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)) {
+                        home.onActivity { it.requestedOrientation = orientation }
+                        waitFor("the capture survives rotation without drawing over Home") {
+                            val screen = physicalDisplaySize(context)
+                            (screen.width > screen.height) == (orientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) &&
+                                appInFront() && MainCaptureUiVisibility.snapshot().visible && !floatingButtonVisible() &&
+                                CaptureServiceState.running.value && captureDisplays() == listOf(display)
                         }
+                        showButton.actionIntent.send()
+                        instrumentation.waitForIdleSync()
+                        assertFalse("An action over Home exposed the overlay", floatingButtonVisible())
+                    }
+                    saveScreenshot("qa-floating-home.png")
+                    waitFor("Home's Show button control is actionable") {
+                        ui.rootInActiveWindow?.takeIf { it.packageName?.toString() == context.packageName }
+                            ?.clickableForLabel(title)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
                     }
                     waitFor("Show button returns to the previous app and restores its overlay") {
                         !MainCaptureUiVisibility.snapshot().visible && floatingButtonVisible()
                     }
+                    assertEquals(1, floatingButtonWindows())
                 }
                 context.stopService(Intent(context, CaptureService::class.java))
                 waitFor("stopping capture removes the button and releases the grant") { appCaptureReleased() && !ownsProjection() }
@@ -326,7 +361,8 @@ class MediaProjectionConsentIntegrationTest {
             throw failure
         } finally {
             context.stopService(Intent(context, CaptureService::class.java))
-            if (phase == "restart") prefs.edit().remove("keep_visible").apply()
+            // Instrumentation can stop its process immediately after this method returns.
+            if (phase == "restart") check(prefs.edit().remove("keep_visible").commit())
             if (!hadTour) FloatingMenuTourPrefs.reset(context)
             CaptureStartPreference.select(previousBackend)
             runBlocking { CaptureStartPreference.awaitPersistence() }
@@ -334,16 +370,31 @@ class MediaProjectionConsentIntegrationTest {
         }
     }
 
-    private fun floatingButtonVisible(): Boolean {
+    // Framework text search can miss virtual Compose nodes. Follow the actual accessibility
+    // children and perform the action on the labelled node or its nearest clickable ancestor.
+    private fun AccessibilityNodeInfo.clickableForLabel(
+        title: String, enclosing: AccessibilityNodeInfo? = null,
+    ): AccessibilityNodeInfo? {
+        val target = takeIf { it.isVisibleToUser && it.isEnabled && it.isClickable } ?: enclosing
+        if (isVisibleToUser && (text?.toString() == title || contentDescription?.toString() == title)) return target
+        for (index in 0 until childCount) {
+            getChild(index)?.clickableForLabel(title, target)?.let { return it }
+        }
+        return null
+    }
+
+    private fun floatingButtonVisible() = floatingButtonWindows() > 0
+
+    private fun floatingButtonWindows(): Int {
         val label = AppLocalePrefs.live(context).getString(R.string.a11y_floating_ball)
         fun hasButton(view: View): Boolean {
             if (!view.isShown) return false
             if (view.contentDescription?.startsWith(label) == true) return true
             return view is ViewGroup && (0 until view.childCount).any { hasButton(view.getChildAt(it)) }
         }
-        var shown = false
+        var shown = 0
         instrumentation.runOnMainSync {
-            shown = WindowInspector.getGlobalWindowViews().any {
+            shown = WindowInspector.getGlobalWindowViews().count {
                 (it.layoutParams as? WindowManager.LayoutParams)?.type == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY &&
                     it.isAttachedToWindow && hasButton(it)
             }
