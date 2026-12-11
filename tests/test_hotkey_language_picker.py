@@ -113,6 +113,83 @@ def test_open_language_search_follows_moving_owner_without_losing_filter(window,
             dialog.close()
 
 
+@pytest.fixture
+def scaled_picker(window, app):
+    from window_appearance import install_window_appearance
+    old = getattr(app, '_dialog_appearance', None)
+    restore = (old.percent, old.theme) if old is not None else None
+    original_scale = app.property('ui_scale_percent')
+    original_theme = app.property('ui_theme')
+    window._ui_scale_controller.available_geometry.return_value = app.primaryScreen().availableGeometry()
+    window.set_interface_language('ar')
+    window.current_theme = 'Светлая'
+    window.set_ui_scale_percent(137)
+    manager = install_window_appearance(app, 137, window.current_theme)
+    try:
+        window.apply_theme()
+        yield window
+    finally:
+        dialog = getattr(window, '_hotkey_language_dialog', None)
+        if dialog is not None and not sip.isdeleted(dialog):
+            dialog.close()
+        if restore is not None:
+            manager.refresh(*restore)
+        else:
+            app.removeEventFilter(manager)
+            del app._dialog_appearance
+            manager.deleteLater()
+            app.setProperty('ui_scale_percent', original_scale)
+            app.setProperty('ui_theme', original_theme)
+
+
+def test_open_language_editor_first_paint_matches_scaled_controls(scaled_picker, app, tmp_path):
+    window = scaled_picker
+    window.show_hotkey_language_dialog(mode='selection')
+    dialog = window._hotkey_language_dialog
+    QTest.qWait(70)
+    scale = dialog.property('ui_effective_scale')
+    initial = dialog.geometry()
+    assert abs(initial.width() - 520 * scale) <= 1
+    assert app.primaryScreen().availableGeometry().contains(initial)
+    for mode in ('selection', 'replace', 'selection'):
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData(mode))
+        QTest.qWait(30)
+        assert dialog.geometry() == initial and dialog._card.geometry() == dialog.rect()
+        for field in (dialog.mode_combo, dialog.source_combo, dialog.target_combo, dialog.selection_trigger.combo):
+            if field.isVisible():
+                assert field.height() >= field.fontMetrics().height() - 1
+                assert field.visibleRegion().boundingRect().height() >= field.height() - 1
+        assert abs(dialog.source_combo.iconSize().width() - 20 * scale) <= 1
+        assert dialog.grab().save(str(tmp_path / f'{mode}.png'))
+    dialog._load_mode(pairs=set())
+    QTest.qWait(30)
+    assert dialog.status_label.isVisible() and dialog.status_label.text()
+    assert dialog.status_label.heightForWidth(dialog.status_label.width()) <= dialog.status_label.height() + 1
+
+
+@pytest.mark.parametrize('location', ['home', 'editor'])
+def test_open_language_search_retains_query_and_contrast_on_theme_switch(scaled_picker, app, location, tmp_path):
+    from test_ui_operations import wait_until
+    window = scaled_picker
+    combo = _open_language_search(window, location)
+    search, view = combo._language_search, combo.view()
+    search.setCursorPosition(1)
+    try:
+        for dark in (True, False):
+            window.theme_button.click()
+            wait_until(app, lambda: not window._ui_operation.active)
+            QTest.qWait(60)
+            assert search.isVisible() and search.text() == 'ja' and search.cursorPosition() == 1
+            assert sum(not view.isRowHidden(i) for i in range(combo.count())) == 1
+            for widget in (search, view):
+                palette = widget.palette()
+                assert (palette.color(QtGui.QPalette.Base).lightness() < 128) == dark
+                assert (palette.color(QtGui.QPalette.Text).lightness() >= 128) == dark
+            assert view.window().grab().save(str(tmp_path / f'{location}-{dark}.png'))
+    finally:
+        combo.hidePopup()
+
+
 @pytest.mark.parametrize('pairs', [set(), {('en', 'fr')}])
 def test_open_and_mode_change_query_the_language_inventory_once(window, app, monkeypatch, pairs):
     window.config['hotkey_language_editor_mode'] = 'ocr'

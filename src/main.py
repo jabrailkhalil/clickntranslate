@@ -10743,15 +10743,20 @@ def _hotkey_source_codes(pairs):
 class HotkeyLanguageDialog(QDialog):
     """Language and activation choices for a translation shortcut."""
 
+    # Reserve the trigger row and two lines of status text in every mode.
+    # A changing baseline would be mistaken for a user resize during scaling.
+    _CARD_SIZE = QtCore.QSize(520, 280)
+
     def __init__(self, owner, anchor=None, mode=None):
         super().__init__(owner, Qt.Popup | Qt.FramelessWindowHint)
         self.owner = owner
         self._anchor = anchor or getattr(owner, "hotkey_language_bar", None) or owner
+        self._anchor_bounds = None
         self.lang = owner.current_interface_language
         self._loading = False
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.setFixedSize(520, 258)
+        self.setFixedSize(self._CARD_SIZE)
 
         root = QFrame(self)
         root.setObjectName("hotkeyLanguageCard")
@@ -10820,6 +10825,7 @@ class HotkeyLanguageDialog(QDialog):
 
         from selection_options import SelectionTriggerControl
         self.selection_trigger = SelectionTriggerControl(owner, root)
+        self.selection_trigger.label.setObjectName("hotkeyLanguageTrigger")
         layout.addWidget(self.selection_trigger)
 
         self.status_label = QLabel("")
@@ -10859,6 +10865,7 @@ class HotkeyLanguageDialog(QDialog):
             QFrame#hotkeyLanguageCard {{ background: {card}; border: 1px solid {border}; border-radius: 7px; }}
             QLabel#hotkeyLanguageTitle {{ color: {text}; font-size: 16px; font-weight: 600; border: none; }}
             QLabel#hotkeyLanguageBody, QLabel#hotkeyLanguageStatus {{ color: {muted}; font-size: 12px; border: none; }}
+            QLabel#hotkeyLanguageTrigger {{ color: {text}; font-size: 13px; border: none; }}
 
         """ + standard_buttons(dark, compact=False))
         combo_style = compact_combo_style(dark)
@@ -10872,6 +10879,12 @@ class HotkeyLanguageDialog(QDialog):
     def _queue_position(self, *_args):
         if self.isVisible():
             self._position_timer.start(0)
+
+    def _scale_language_flags(self):
+        size = QtCore.QSize(20, 20) * float(self.property('ui_effective_scale') or 1)
+        for combo in (self.source_combo, self.target_combo):
+            if combo.iconSize() != size:
+                combo.setIconSize(size)
 
     def eventFilter(self, watched, event):
         if watched is self.owner or watched is self._anchor:
@@ -10890,9 +10903,17 @@ class HotkeyLanguageDialog(QDialog):
         anchor = widget_global_rect(self._anchor)
         screen = QApplication.screenAt(anchor.center()) or self.owner.screen()
         bounds = screen.availableGeometry().adjusted(6, 6, -6, -6)
-        self.setFixedSize(min(520, max(1, bounds.width())),
-                          min(self._preferred_height, max(1, bounds.height())))
         prepare_native_popup(self, anchor.center())
+        previous, self._anchor_bounds = self._anchor_bounds, bounds
+        if previous is not None and previous != bounds:
+            appearance = getattr(QApplication.instance(), '_dialog_appearance', None)
+            if appearance is not None:
+                appearance.apply(self)
+        # DialogAppearance already scaled the controls before showEvent. Keep
+        # the card at that same scale when changing modes or following an anchor.
+        scale = float(self.property('ui_effective_scale') or 1)
+        self.setFixedSize((self._CARD_SIZE * scale).boundedTo(bounds.size()))
+        self._scale_language_flags()
         anchor.moveLeft(anchor.center().x() - self.width() // 2)
         geometry = combo_popup_geometry(anchor, self.size(), bounds, 3)
         y = max(bounds.top(), min(geometry.top(), bounds.bottom() - self.height() + 1))
@@ -10903,15 +10924,14 @@ class HotkeyLanguageDialog(QDialog):
         self._position_at_anchor()
         super().showEvent(event)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, '_position_timer'):
+            self._queue_position()
+
     def _load_mode(self, pairs=None):
         mode = self.current_mode()
         self.selection_trigger.setVisible(mode == 'selection')
-        self._preferred_height = 302 if mode == 'selection' else 258
-        if self.isVisible():
-            self._position_at_anchor()
-        else:
-            self.setFixedHeight(self._preferred_height)
-            self._card.setGeometry(self.rect())
         if pairs is None:
             pairs = self.owner._available_hotkey_translation_pairs(mode)
         source, target = self.owner._configured_hotkey_translation_pair(mode, pairs)
@@ -10962,6 +10982,7 @@ class HotkeyLanguageDialog(QDialog):
         for code in targets:
             self.target_combo.addItem(language_display_name(code, self.lang), code)
         _apply_language_flags(self.target_combo, self.lang)
+        self._scale_language_flags()
         if preferred not in targets and targets:
             preferred = targets[0]
         self.target_combo.setCurrentIndex(

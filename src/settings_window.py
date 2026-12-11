@@ -554,6 +554,7 @@ class DropDownCombo(QComboBox):
         self._language_popup_bounds = None
         self._popup_filter_installed = False
         self._popup_host_handle = None
+        self._prepared_popup_metrics = None
         self._popup_layout_timer = QtCore.QTimer(self)
         self._popup_layout_timer.setSingleShot(True)
         self._popup_layout_timer.timeout.connect(self._layout_open_popup)
@@ -583,6 +584,8 @@ class DropDownCombo(QComboBox):
         """
         self._popup_background = str(colour or "")
         self._paint_popup_frame()
+        if self._popup_filter_installed:
+            self._queue_popup_layout()
 
     def _paint_popup_frame(self):
         view = self.view()
@@ -631,13 +634,18 @@ class DropDownCombo(QComboBox):
             popup.layout().setContentsMargins(inset, inset, inset, inset)
             popup.layout().setSpacing(max(2, round(2*factor)))
 
+    def _popup_metrics(self):
+        from combo_popup import popup_host_factor
+        surface = getattr(self, '_popup_background', '') or self.palette().color(QtGui.QPalette.Text)
+        return popup_host_factor(self), self.font(), surface, self.layoutDirection()
+
     def _prepare_popup(self):
         # Polish the list before QComboBox measures it for the first opening.
         # Its native popup lives outside the dialog's font/scale traversal.
         self.ensurePolished()
         view = self.view()
-        from combo_popup import popup_font, popup_host_factor
-        self._popup_metrics_host_factor = popup_host_factor(self)
+        from combo_popup import popup_font
+        self._prepared_popup_metrics = self._popup_metrics()
         font = popup_font(self)
         if view.font() != font:
             view.setFont(font)
@@ -708,28 +716,22 @@ class DropDownCombo(QComboBox):
         self._queue_popup_layout()
 
     def _sync_popup_host_metrics(self):
-        from combo_popup import popup_host_factor
         # An open native popup can outlive a scale change of its proxy canvas.
         if self._uses_native_popup():
             self._popup_native_factor = widget_global_rect(self).width() / max(1, self.width())
-        factor = popup_host_factor(self)
-        if factor != getattr(self, '_popup_metrics_host_factor', factor):
+        if self._popup_metrics() != self._prepared_popup_metrics:
             # Qt may attach or retain a scene proxy during Show despite the
-            # requested bypass. Rebuild chrome in the actual host's units
-            # before positioning; do not retain a previously oversized width.
+            # requested bypass. The native list and search field also need the
+            # current dialog palette and font when the theme changes in place.
             self._language_popup_size = None
             self.itemDelegate().invalidate_metrics()
-            search = getattr(self, '_language_search', None)
-            query = search.text() if search is not None else ''
             categories = getattr(self, '_provider_category_bar', None)
             category = categories.tabData(categories.currentIndex()) if categories is not None else None
             from language_search import prepare_language_search
             from provider_categories import prepare_categories
-            prepare_language_search(self)
+            prepare_language_search(self, preserve_query=True)
             prepare_categories(self)
             self._prepare_popup()
-            if query:
-                self._language_search.setText(query)
             if category is not None:
                 for index in range(categories.count()):
                     if categories.tabData(index) == category:
@@ -822,6 +824,9 @@ class DropDownCombo(QComboBox):
                 self.hidePopup()
             elif event_type == QtCore.QEvent.Hide and watched is self:
                 self.hidePopup()
+            elif watched is self and event_type in (QtCore.QEvent.PaletteChange, QtCore.QEvent.FontChange,
+                                                     QtCore.QEvent.StyleChange, QtCore.QEvent.LayoutDirectionChange):
+                self._queue_popup_layout()
             elif event_type in (QtCore.QEvent.Move, QtCore.QEvent.Resize) and isinstance(watched, QtWidgets.QWidget):
                 # The native popup receives no move when a parent window or
                 # the viewport hosting a QGraphicsProxyWidget changes screens.

@@ -132,11 +132,12 @@ class _SearchKeys(QObject):
         return False
 
 
-def prepare_language_search(combo, *, model_changed=False):
+def prepare_language_search(combo, *, model_changed=False, preserve_query=False):
     # Short menus do not need an input. A language provider can change while
     # the same control survives, so remove the previous search chrome as well.
     search = getattr(combo, '_language_search', None)
-    searching = model_changed and search is not None and not search.isHidden() and bool(search.text().strip())
+    searching = ((model_changed or preserve_query) and search is not None
+                 and not search.isHidden() and bool(search.text().strip()))
     count = combo.count()
     if ((count < 12 and not searching)
             or sum(_row_code(combo, i) is not None for i in range(count)) < count * .8):
@@ -192,7 +193,9 @@ def prepare_language_search(combo, *, model_changed=False):
     search.setFixedHeight(max(round(32*factor), search.fontMetrics().height()+round(12*factor)))
     search.show()
     combo.itemDelegate().invalidate_metrics()
-    if search.text():
+    if preserve_query:
+        combo._language_search_keys.filter_rows(search.text(), reset_scroll=False)
+    elif search.text():
         search.clear()
     else:
         combo._language_search_keys.filter_rows('')
