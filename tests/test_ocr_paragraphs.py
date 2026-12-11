@@ -242,12 +242,14 @@ def test_fullscreen_vision_without_direct_translation_groups_each_column_at_its_
 @pytest.mark.parametrize('enabled', [False, True])
 def test_dynamic_paragraphs_reach_the_actual_translation_call(enabled):
     import game_mode
-    owner = SimpleNamespace(_closed=False, paused=False, _target_is_active=lambda: True,
-                            config={'ocr_join_paragraphs': enabled, 'translator_engine': 'Google'},
-                            _last_source_text='', _translation_busy=False, _revision=0,
-                            source_language='en', target_language='ar',
-                            card=SimpleNamespace(hide=mock.Mock()),
-                            _set_status=mock.Mock(), translation_ready=mock.Mock())
+    # Delivery has a weak Qt owner and must detect a deleted C++ receiver.
+    owner = game_mode.QtCore.QObject()
+    owner.__dict__.update(
+        _closed=False, paused=False, _target_is_active=lambda: True,
+        config={'ocr_join_paragraphs': enabled, 'translator_engine': 'Google'},
+        _last_source_text='', _translation_busy=False, _revision=0,
+        source_language='en', target_language='ar', card=SimpleNamespace(hide=mock.Mock()),
+        _set_status=mock.Mock(), translation_ready=mock.Mock())
     owner._start_translation = MethodType(game_mode.GameTranslationOverlay._start_translation, owner)
     source = '\n'.join(REPORTED_LINES) + '\n\nAnother paragraph.'
     expected = (' '.join(REPORTED_LINES) + '\n\nAnother paragraph.'
