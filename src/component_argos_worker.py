@@ -102,7 +102,8 @@ def main():
         portable_paths.portable_base_dir = lambda: temporary
         with contextlib.redirect_stdout(sys.stderr):
             import translater
-            if not translater._ensure_argos_available():
+            # Managed receipts must still fail validation for a damaged declared model.
+            if not translater._ensure_argos_available(strict_installed_packages=True):
                 raise RuntimeError(translater.argos_unavailable_reason())
             package_roots = sorted(path for path in (root / 'models').glob('*') if path.is_dir())
             translater.arg_pkg.settings.package_dirs = package_roots

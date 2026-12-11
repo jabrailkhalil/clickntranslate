@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 
+from argos_protocol import decode_worker_reply
 from component_catalog import (ComponentError, SAFE_ID, choose_bundle, component_store_path,
                                materialize_bundle, runtime_command, trusted_catalog, native_data_path)
 from component_runtime import worker_environment
@@ -57,7 +58,7 @@ def validate(folder, receipt, check_cancel=lambda: None):
             output = (work / 'stdout.json').read_text(encoding='utf-8')
             if len(output) > 1024 * 1024:
                 raise ValueError('response too large')
-            result = json.loads(output)
+            result = decode_worker_reply(output)
         except (ValueError, OSError) as error:
             raise ComponentError('validation_failed', 'Argos response') from error
         if (process.returncode or result.get('error')

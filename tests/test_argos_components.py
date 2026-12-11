@@ -158,7 +158,8 @@ def test_managed_adapter_ignores_inherited_remote_provider_setting(tmp_path, mon
     # main() normally owns a child process; restore its path override here.
     monkeypatch.setattr(portable_paths, 'portable_base_dir', portable_paths.portable_base_dir)
     checked = []
-    def load():
+    def load(*, strict_installed_packages):
+        assert strict_installed_packages
         checked.append(os.environ['ARGOS_MODEL_PROVIDER'])
         return True
     fake = SimpleNamespace(_ensure_argos_available=load,
@@ -173,3 +174,15 @@ def test_managed_adapter_ignores_inherited_remote_provider_setting(tmp_path, mon
         assert os.environ['ARGOS_MODEL_PROVIDER'] == 'OPENNMT'
     assert checked == ['OPENNMT']
     assert json.loads(capsys.readouterr().out)['validated'] == []
+
+
+def test_component_validation_keeps_exact_direction_check_with_native_diagnostics(tmp_path, monkeypatch):
+    import sys
+
+    worker = tmp_path / 'fixture.py'
+    worker.write_text('import os\nos.write(1, b"native runtime: optional service unavailable\\n")\n'
+                      'print(\'{"validated":["en__de"],"error":""}\')\n', encoding='utf-8')
+    monkeypatch.setattr(argos, 'runtime_command', lambda *_: [sys.executable, str(worker)])
+    assert argos.validate(tmp_path, {'languages': ['en__de']})['validated'] == ['en__de']
+    with pytest.raises(ComponentError, match='validation_failed'):
+        argos.validate(tmp_path, {'languages': ['de__en']})

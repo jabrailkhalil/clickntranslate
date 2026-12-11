@@ -592,3 +592,26 @@ def test_engine_transitions_at_each_scale_keep_footer_and_children_inside(center
     finally:
         app.removeEventFilter(appearance)
         appearance.deleteLater()
+
+
+def test_argos_missing_platform_bundle_keeps_existing_directions_without_querying_index(center, monkeypatch, tmp_path):
+    """The signed catalog can list zero Linux bundles after upgrading an AppImage."""
+    dialog, _, _ = center
+    existing = tmp_path / 'old-package' / 'translate-en_de'
+    existing.mkdir(parents=True)
+    (existing / 'metadata.json').write_text('{"from_code":"en","to_code":"de"}', encoding='utf-8')
+    monkeypatch.setenv('CLICKNTRANSLATE_COMPONENTS_DIR', str(tmp_path / 'components'))
+    monkeypatch.setattr('translater._argos_package_data_dirs', lambda: [existing.parent])
+    monkeypatch.setattr('settings_window.managed_install_supported', lambda: True)
+    with (mock.patch.object(dialog, '_refresh_catalog', return_value=dict(bundles=[], artifacts={}, revision=1)),
+          mock.patch('translater.argos_package_catalog', side_effect=RuntimeError('offline index')) as index):
+        dialog._load_argos_catalog_worker(refresh=True)
+    assert [(p['source_code'], p['target_code'], p['installed'], p['available'])
+            for p in dialog._argos_catalog] == [('en', 'de', True, False)]
+    assert dialog._argos_catalog_error  # no unsigned replacement download offered
+    index.assert_not_called()
+    table = dialog.argos_table
+    dialog._populate_argos_table(table)
+    assert table.item(0, 0).data(QtCore.Qt.UserRole) == 'en->de'
+    assert table.item(0, 0).checkState() == QtCore.Qt.Checked
+    assert table._package_download_unavailable
