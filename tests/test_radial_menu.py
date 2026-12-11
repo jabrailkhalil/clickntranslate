@@ -2,6 +2,7 @@ import ctypes
 import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -276,6 +277,83 @@ def test_ui_dispatch_preserves_source_and_cancel_never_runs_action(monkeypatch):
             assert not controller.wheel.isVisible()
             assert len(owner.calls) == 1
         assert controller.monitor is None
+    finally:
+        controller.dispose()
+        owner.deleteLater()
+
+
+def _mock_foreground_api(platform, monkeypatch):
+    import radial_menu
+    import selection_platform
+    state = SimpleNamespace(pid=None, ax_failure=False)
+
+    def foreground():
+        if state.pid is None:
+            raise OSError('Application closed during gesture')
+        return state.pid
+
+    def application(pid):
+        if state.ax_failure:
+            raise OSError('Cannot inspect focused window')
+        return pid
+
+    monkeypatch.setattr(radial_menu, 'sys', SimpleNamespace(platform=platform))
+    monkeypatch.setattr(selection_platform, 'platform_support',
+                        SimpleNamespace(IS_WINDOWS=platform == 'win32', IS_MAC=platform == 'darwin'))
+    user32 = SimpleNamespace(GetForegroundWindow=foreground)
+    monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(user32=user32), raising=False)
+    app = SimpleNamespace(processIdentifier=foreground)
+    workspace = SimpleNamespace(frontmostApplication=lambda: app)
+    monkeypatch.setitem(sys.modules, 'AppKit', SimpleNamespace(
+        NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: workspace)))
+    monkeypatch.setitem(sys.modules, 'ApplicationServices', SimpleNamespace(
+        AXUIElementCreateApplication=application, kAXFocusedWindowAttribute=1, kAXFocusedUIElementAttribute=2,
+        AXUIElementCopyAttributeValue=lambda _element, key, _value: (0, key)))
+    return state
+
+
+@pytest.mark.parametrize('platform', ['win32', 'darwin'])
+def test_missing_foreground_during_gesture_cannot_adopt_the_next_app(app, platform, monkeypatch):
+    from selection_platform import is_foreign_foreground
+    owner = Owner()
+    controller = owner.controller
+    point = app.primaryScreen().availableGeometry().center()
+    state = _mock_foreground_api(platform, monkeypatch)
+    monkeypatch.setattr(controller, '_point', QtCore.QPoint)
+    monkeypatch.setattr('macos_desktop.same_foreground_target', lambda obj, **kwargs: obj and obj.pid == 42)
+    try:
+        assert not is_foreign_foreground()
+        controller.gesture.feed('rdown', point.x(), point.y())
+        assert controller.gesture.feed('ldown', point.x(), point.y())
+        # A different app is already focused when Qt handles the queued command.
+        state.pid = 42
+        QTest.qWait(30)
+        assert controller.wheel.isVisible()
+        assert not controller.target
+        controller._finish('selection')
+        QTest.qWait(30)
+        assert not owner.calls
+    finally:
+        controller.dispose()
+        owner.deleteLater()
+
+
+@pytest.mark.parametrize('platform', ['win32', 'darwin'])
+def test_explicit_menu_keeps_capture_available_if_target_api_fails(app, platform, monkeypatch):
+    owner = Owner()
+    controller = owner.controller
+    point = app.primaryScreen().availableGeometry().center()
+    state = _mock_foreground_api(platform, monkeypatch)
+    if platform == 'darwin':
+        state.pid = 42
+        state.ax_failure = True
+    monkeypatch.setattr(QtGui.QCursor, 'pos', lambda: point)
+    try:
+        controller.open_at_cursor()
+        assert controller.wheel.isVisible() and not controller.target
+        controller._finish('area')
+        QTest.qWait(30)
+        assert owner.calls == ['area']
     finally:
         controller.dispose()
         owner.deleteLater()

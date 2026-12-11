@@ -73,6 +73,20 @@ def test_refused_probe_is_contained_and_the_next_selection_can_retry(selection_p
         assert controller._pending_target == 101
 
 
+@pytest.mark.parametrize('mode', ['automatic', 'button'])
+def test_window_gone_between_foreground_check_and_probe_cannot_start_a_read(selection_probe, mode):
+    state = selection_probe
+    controller = state.controller
+    controller.configure(True, mode)
+    state.target = 0
+    controller._complete_probe()
+    assert not state.tasks and controller._inflight is None
+    state.target = 202
+    controller._complete_probe()
+    state.tasks[-1].run()
+    assert (state.emitted if mode == 'automatic' else state.presented) == ['Selection 202']
+
+
 def test_button_selection_can_reappear_after_a_failed_refresh(selection_probe, monkeypatch):
     state = selection_probe
     controller = state.controller

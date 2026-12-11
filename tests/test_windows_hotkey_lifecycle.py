@@ -1,4 +1,5 @@
-"""Hotkey lifecycle contracts using fake WinAPI; never register OS shortcuts."""
+"""Hotkey lifecycle contracts using fake WinAPI or Carbon, never OS shortcuts."""
+import ctypes
 import threading
 from types import SimpleNamespace
 from unittest import mock
@@ -343,6 +344,63 @@ def test_failed_shortcut_change_keeps_old_binding_and_allows_retry(
     assert not field.toolTip()
     old.stop.assert_called_once_with()
     factory.return_value.start.assert_called_once_with()
+
+
+def test_mac_rebind_uses_distinct_carbon_ids_and_retires_held_shortcut(
+        window, windows_hotkey_settings, monkeypatch):
+    import macos_hotkeys as carbon
+    settings = windows_hotkey_settings
+    monkeypatch.setattr(main.platform_support, 'IS_WINDOWS', False)
+    monkeypatch.setattr(main.platform_support, 'IS_MAC', True)
+    monkeypatch.setattr(window, '_hotkey_services_enabled', True)
+    registry = carbon.HotkeyRegistry.__new__(carbon.HotkeyRegistry)
+    registry._next_id = 0
+    registry.signature = carbon._fourcc('CnTr')
+    registry.callbacks, registry.references, registry.pressed = {}, {}, set()
+    pending, events = [], []
+
+    def register(_key, _mods, identity, _target, _flags, reference):
+        events.append(('register', identity.id))
+        ctypes.cast(reference, ctypes.POINTER(ctypes.c_void_p)).contents.value = identity.id
+        return 0
+
+    def parameter(event, *args):
+        identity = carbon._HotkeyID(registry.signature, event[0])
+        ctypes.memmove(args[-1], ctypes.byref(identity), ctypes.sizeof(identity))
+        return 0
+
+    registry.library = SimpleNamespace(
+        GetApplicationEventTarget=lambda: 1, RegisterEventHotKey=register,
+        UnregisterEventHotKey=lambda ref: events.append(('unregister', ref.value)),
+        GetEventKind=lambda event: event[1], GetEventParameter=parameter)
+    monkeypatch.setattr(carbon, '_registry', registry)
+    monkeypatch.setattr(main, 'hotkey_dispatcher', SimpleNamespace(triggered=SimpleNamespace(emit=pending.append)))
+    monkeypatch.setattr(main.QApplication, 'focusWidget', staticmethod(lambda: None))
+    window.HotkeyListenerThread = main.HotkeyListenerThread
+    window.launch_copy = mock.Mock()
+    settings.save_copy_hotkey()
+    old = window.copy_hotkey_thread
+    registry._handle_event(None, (1, carbon.HOTKEY_PRESSED), None)
+    assert registry.pressed == {1}
+    settings.copy_hotkey_input.setHotkeyText('Ctrl+F18')
+    settings.save_copy_hotkey()
+    new = window.copy_hotkey_thread
+    try:
+        assert old.hotkey_id == new.hotkey_id == 1
+        assert events == [('register', 1), ('register', 2), ('unregister', 1)]
+        assert not registry.pressed and set(registry.references) == {2}
+        pending.pop()()  # A press queued before the old listener stopped.
+        window.launch_copy.assert_not_called()
+        assert registry._handle_event(None, (1, carbon.HOTKEY_RELEASED), None) == -9874
+        for _ in range(2):
+            registry._handle_event(None, (2, carbon.HOTKEY_PRESSED), None)
+        assert len(pending) == 1
+        pending.pop()()
+        window.launch_copy.assert_called_once_with()
+    finally:
+        new.stop()
+        window.copy_hotkey_thread = None
+    assert not registry.references and not registry.callbacks and not registry.pressed
 
 
 def test_linux_saves_changed_shortcut_without_registering_a_windows_listener(window, monkeypatch):

@@ -360,6 +360,9 @@ class SelectionQuickTranslateController(QtCore.QObject):
             self._dismiss_selection()
             return
         target = foreground_token()
+        if target == 0:  # The native window disappeared. Linux PRIMARY uses None.
+            self._dismiss_selection()
+            return
         # A recheck may wait for a passive worker. It may never adopt the
         # next foreground owner or a newer selection in the same window.
         if click is not None and (click.target != target or click.revision != self._revision):

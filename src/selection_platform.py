@@ -146,18 +146,23 @@ def _read_selection_via_copy(*, validate_target=None):
 
 
 def foreground_token():
-    """Identity of the foreground owner, for rejecting a stale asynchronous read."""
-    if platform_support.IS_WINDOWS:
-        import ctypes
-        from ctypes import wintypes
-        foreground = ctypes.windll.user32.GetForegroundWindow
-        foreground.argtypes = []
-        foreground.restype = wintypes.HWND
-        return int(foreground() or 0)
-    if platform_support.IS_MAC:
-        import AppKit
-        application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-        return int(application.processIdentifier()) if application is not None else 0
+    """Zero means a lost native target. None is reserved for Linux PRIMARY."""
+    try:
+        if platform_support.IS_WINDOWS:
+            import ctypes
+            from ctypes import wintypes
+            foreground = ctypes.windll.user32.GetForegroundWindow
+            foreground.argtypes = []
+            foreground.restype = wintypes.HWND
+            return int(foreground() or 0)
+        if platform_support.IS_MAC:
+            import AppKit
+            application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            return int(application.processIdentifier()) if application is not None else 0
+    except Exception:
+        # A queued mouse gesture must not adopt a newly focused application.
+        logger.debug("Could not identify the foreground application", exc_info=True)
+        return 0
     return None
 
 
@@ -170,15 +175,17 @@ def is_foreign_foreground():
         hwnd = foreground_token()
         if not hwnd:
             return False
-        read_pid = ctypes.windll.user32.GetWindowThreadProcessId
-        read_pid.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        read_pid.restype = wintypes.DWORD
-        pid = wintypes.DWORD()
-        return bool(read_pid(hwnd, ctypes.byref(pid)) and pid.value and pid.value != os.getpid())
+        try:
+            read_pid = ctypes.windll.user32.GetWindowThreadProcessId
+            read_pid.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            read_pid.restype = wintypes.DWORD
+            pid = wintypes.DWORD()
+            return bool(read_pid(hwnd, ctypes.byref(pid)) and pid.value and pid.value != os.getpid())
+        except (OSError, AttributeError, ValueError):
+            logger.debug("Could not identify the foreground window owner", exc_info=True)
+            return False
     if platform_support.IS_MAC:
-        import AppKit
-
-        app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-        return app is not None and int(app.processIdentifier()) != os.getpid()
+        pid = foreground_token()
+        return bool(pid and pid != os.getpid())
     from PyQt5.QtWidgets import QApplication
     return QApplication.activeWindow() is None

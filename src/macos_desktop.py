@@ -207,18 +207,24 @@ class ForegroundTarget(NamedTuple):
 
 def foreground_target():
     """Remember the accessibility control when its application exposes one."""
-    import AppKit
-    import ApplicationServices as AX
-    application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-    if application is None:
+    try:
+        import AppKit
+        import ApplicationServices as AX
+        application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if application is None:
+            return None
+        pid = int(application.processIdentifier())
+        element = AX.AXUIElementCreateApplication(pid)
+        error, window = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedWindowAttribute, None)
+        if error or window is None:
+            return None
+        error, focused = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedUIElementAttribute, None)
+        return ForegroundTarget(pid, window, None if error else focused)
+    except Exception:
+        # AX can disappear while a window is closing. Keep capture commands
+        # available without passing a substitute edit target to the UI.
+        logging.debug("Could not inspect the macOS foreground window", exc_info=True)
         return None
-    pid = int(application.processIdentifier())
-    element = AX.AXUIElementCreateApplication(pid)
-    error, window = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedWindowAttribute, None)
-    if error or window is None:
-        return None
-    error, focused = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedUIElementAttribute, None)
-    return ForegroundTarget(pid, window, None if error else focused)
 
 
 def same_foreground_target(expected, *, require_focused_element=False):
