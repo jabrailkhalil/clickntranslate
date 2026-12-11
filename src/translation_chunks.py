@@ -14,11 +14,17 @@ PROVIDER_BYTE_LIMITS = {
     'mymemory': 500, 'hymt': 1000,
 }
 _PARAGRAPH_END = re.compile(r'(?:\r?\n[ \t]*){2,}')
-_SENTENCE_END = re.compile(r'(?:[.!?]+["\'”’»)\]]*(?:\s+|$)|[。！？…]+["\'”’»)\]]*\s*)')
+# Start at the first mark of a run. If it has no valid ending, retrying
+# the same suffix from every following mark is quadratic on OCR noise.
+_SENTENCE_END = re.compile(r'(?:(?<![.!?])[.!?]+["\'”’»)\]]*(?:\s+|$)|[。！？…]+["\'”’»)\]]*\s*)')
 _ABBREVIATIONS = {
     'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc',
     'e.g', 'i.e', 'т.д', 'т.п', 'т.е', 'т.к', 'г', 'ул', 'д', 'стр', 'рис',
 }
+_WORD_BEFORE_DOT = re.compile(r'[\w.]+$')
+# One extra character distinguishes a longer word ending in an abbreviation.
+# The second covers the optional terminal newline accepted by the $ anchor.
+_TOKEN_SPAN = max(map(len, _ABBREVIATIONS)) + 2
 
 
 def provider_chunks(text, engine, max_chars=None):
@@ -37,8 +43,9 @@ def _cut_at_boundary(window, limit):
         if match.end() > limit:
             continue
         if window[match.start()] == '.':
-            token = re.search(r'([\w.]+)$', window[:match.start()])
-            token = token.group(1).lower() if token else ''
+            end = match.start()
+            token = _WORD_BEFORE_DOT.search(window, max(0, end - _TOKEN_SPAN), end)
+            token = token.group().lower() if token else ''
             if token in _ABBREVIATIONS or len(token) == 1:
                 continue
         sentence_end = match.end()
