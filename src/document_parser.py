@@ -85,6 +85,8 @@ def parse_document(path):
         raise DocumentParseError(f"Unsupported file type: {extension or 'unknown'}. Supported: {supported}.")
 
     try:
+        # A temporary attachment can disappear as soon as its reader closes.
+        size_bytes = os.path.getsize(abs_path)
         if extension in {".txt", ".md"}:
             text = _read_text_file(abs_path)
         elif extension in {".html", ".htm"}:
@@ -110,7 +112,7 @@ def parse_document(path):
         path=abs_path,
         file_name=os.path.basename(abs_path),
         extension=extension,
-        size_bytes=os.path.getsize(abs_path),
+        size_bytes=size_bytes,
         text=text,
         detected_language=detect_language_code(text[:5000]),
     )
@@ -396,6 +398,7 @@ def _normalize_text(value):
     # can contain literal entity notation and must not be decoded again.
     value = str(value or "")
     value = value.replace("\r\n", "\n").replace("\r", "\n")
-    value = re.sub(r"[ \t]+\n", "\n", value)
+    # Do not retry every suffix of a long run of interior table padding.
+    value = re.sub(r"(?<![ \t])[ \t]+\n", "\n", value)
     value = re.sub(r"\n{4,}", "\n\n\n", value)
     return value.strip()

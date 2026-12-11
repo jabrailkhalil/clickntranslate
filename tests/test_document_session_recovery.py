@@ -1,6 +1,7 @@
 """Exercise saving and reopening documents through real Qt editors."""
 import json
 from datetime import datetime
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -11,6 +12,18 @@ import document_storage
 import document_translation
 import portable_paths
 from qt_layout_test_support import ensure_layout_fonts
+
+
+def test_automatic_session_for_long_import_name_fits_with_timestamp_and_collision_suffix(tmp_path):
+    source = 'a' * 247 + '.docx'
+    paths = document_storage.default_output_paths(tmp_path, source)
+    for path in paths.values():
+        assert len(Path(path).name.encode('utf-8')) <= 255
+    for item in ('First', 'Second'):
+        filename = document_storage.save_session(
+            paths['session'], {'translated_text': item, 'source_file_name': source}, unique=True)
+        loaded = document_storage.load_session(filename)
+        assert loaded['translated_text'] == item and loaded['source_file_name'] == source
 
 
 @pytest.fixture
