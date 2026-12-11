@@ -30,7 +30,7 @@ def model(tmp_path, monkeypatch):
         ' once=data.get("exit_once")\n'
         ' if once and not Path(once).exists():Path(once).touch();sys.exit(5)\n'
         ' count+=1\n'
-        ' result={"pid":os.getpid(),"count":count,"text":data.get("text","")}\n'
+        ' result={"pid":os.getpid(),"parent":os.getppid(),"count":count,"text":data.get("text","")}\n'
         ' print(json.dumps({"id":message["id"],"retain":True,"result":result}),flush=True)\n',
         encoding='utf-8')
     request_path = tmp_path / 'request.json'
@@ -50,9 +50,15 @@ def model(tmp_path, monkeypatch):
     monkeypatch.setattr(native.subprocess, 'Popen', hidden_low_priority)
     client = NativeWorkerClient()
     def request(*, timeout=5, **kwargs):
-        return client.request([sys.executable, str(script)], ('synthetic-model',), request_path,
-                              environment=environment, engine='rapidocr', timeout=timeout,
-                              fallback_for_other_model=True, **kwargs)
+        result = client.request([sys.executable, str(script)], ('synthetic-model',), request_path,
+                                environment=environment, engine='rapidocr', timeout=timeout,
+                                fallback_for_other_model=True, **kwargs)
+        # A Windows venv can launch the real Python interpreter as a child
+        # of its redirector. Verify every response against the live process.
+        parent = result.pop('parent')
+        pid = client._process.pid
+        assert result['pid'] == pid or (os.name == 'nt' and parent == pid)
+        return result
     try:
         yield client, request, request_path, tmp_path
     finally:
@@ -242,24 +248,24 @@ def test_dead_worker_does_not_restart_a_retired_capture(model, monkeypatch, expi
     canceled.clear()
     path.write_text('{"text":"next frame"}', encoding='utf-8')
     fresh = request(cancel=canceled.is_set)
-    assert len(spawned) == 1 and fresh['pid'] == spawned[0].pid
+    assert spawned == [client._process]
     assert fresh['count'] == 1 and fresh['text'] == 'next frame'
 
 
 def test_live_capture_retries_after_one_worker_exit(model):
     client, request, path, root = model
-    request()
+    initial = request()
     old = client._process
     path.write_text(json.dumps({'exit_once': str(root / 'exited'), 'text': 'same frame'}), encoding='utf-8')
     recovered = request()
     assert (root / 'exited').is_file() and old.poll() is not None
-    assert client._process is not old and recovered['pid'] == client._process.pid
+    assert client._process is not old and recovered['pid'] != initial['pid']
     assert recovered['count'] == 1 and recovered['text'] == 'same frame'
 
 
 def test_timed_out_inflight_capture_reaps_worker_and_next_capture_succeeds(model):
     client, request, path, root = model
-    request()
+    initial = request()
     old = client._process
     entered = root / 'entered-timeout'
     path.write_text(json.dumps({'hold': True, 'entered': str(entered)}), encoding='utf-8')
@@ -267,4 +273,6 @@ def test_timed_out_inflight_capture_reaps_worker_and_next_capture_succeeds(model
         request(timeout=1)
     assert entered.exists() and old.poll() is not None and client._process is None
     path.write_text('{"text":"new capture"}', encoding='utf-8')
-    assert request() == {'pid': client._process.pid, 'count': 1, 'text': 'new capture'}
+    fresh = request()
+    assert fresh['pid'] != initial['pid']
+    assert fresh['count'] == 1 and fresh['text'] == 'new capture'
