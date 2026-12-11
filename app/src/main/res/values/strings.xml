@@ -1052,7 +1052,7 @@
     <string name="menu_open_main">Open App</string>
     <string name="loop_countdown_hint">Translation will start shortly.\nTap your hero to cancel.</string>
     <string name="settings_floating_snap_edge_label">Snap to edge</string>
-    <string name="settings_floating_snap_edge_hint">Release the button to dock it partly offscreen at the nearest edge. Tap it to bring it back. With snapping off, it stays where you drop it.</string>
+    <string name="settings_floating_snap_edge_hint">When you release the button, it moves to the nearest screen edge and dims slightly. Turn this off to keep it where you drop it.</string>
     <string name="settings_floating_auto_dock_label">Auto-dock after 3s idle</string>
     <string name="settings_floating_auto_dock_hint">With edge snapping on, the button docks after the menu closes if you leave it untouched for 3 seconds.</string>
     <string name="settings_floating_dock_inset_format">Dock inset from physical edge: %1$d dp</string>
