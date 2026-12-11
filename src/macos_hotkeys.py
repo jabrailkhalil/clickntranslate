@@ -38,23 +38,31 @@ ALIASES = {"enter": "return", "esc": "escape", "del": "delete", "pgup": "pageup"
 MODIFIERS = {"ctrl": 256, "control": 256, "alt": 2048, "option": 2048,
              "shift": 512, "cmd": 256, "command": 256, "meta": 4096,
              "win": 4096, "super": 4096}
-CYRILLIC = dict(zip("йцукенгшщзфывапролджэячсмитьбюхъ", "qwertyuiopasdfghjkl;'zxcvbnm,.[]"))
+CYRILLIC = dict(zip("йцукенгшщзфывапролджэячсмитьбюхъё", "qwertyuiopasdfghjkl;'zxcvbnm,.[]`"))
+SHIFTED_SYMBOLS = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
 
 
 def parse_hotkey(text):
     modifiers, keys = 0, []
-    for part in str(text).lower().split("+"):
-        token = part.strip()
+    implicit_shift = 0
+    parts = [part.strip() for part in str(text).lower().split("+")]
+    if parts[-2:] == ["", ""]:
+        # QKeySequence.PortableText spells the plus key as Ctrl++.
+        parts = parts[:-2] + ["+"]
+    for token in parts:
         if token in MODIFIERS:
             modifiers |= MODIFIERS[token]
             continue
         token = ALIASES.get(token, CYRILLIC.get(token, token))
+        if token in SHIFTED_SYMBOLS:
+            token = SHIFTED_SYMBOLS[token]
+            implicit_shift = MODIFIERS["shift"]
         if token not in KEY_CODES:
-            raise ValueError(f"Unsupported macOS shortcut key: {part}")
+            raise ValueError(f"Unsupported macOS shortcut key: {token}")
         keys.append(KEY_CODES[token])
     if len(keys) != 1 or not modifiers:
         raise ValueError("A global shortcut needs modifiers and one main key.")
-    return modifiers, keys[0]
+    return modifiers | implicit_shift, keys[0]
 
 
 def _fourcc(text):

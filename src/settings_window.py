@@ -5287,7 +5287,7 @@ def engine_text(lang, key, **values):
     return template.format(**values)
 
 class ClearableKeySequenceEdit(QKeySequenceEdit):
-    """QKeySequenceEdit that always stores English key names regardless of keyboard layout."""
+    """Keep shortcut names portable while preserving physical-key aliases."""
 
     _CYR_TO_LAT = {
         'Й': 'Q', 'Ц': 'W', 'У': 'E', 'К': 'R', 'Е': 'T', 'Н': 'Y', 'Г': 'U', 'Ш': 'I', 'Щ': 'O', 'З': 'P',
@@ -5412,7 +5412,11 @@ class ClearableKeySequenceEdit(QKeySequenceEdit):
         for ch in hotkey_str:
             upper = ch.upper()
             if upper in cls._CYR_TO_LAT:
-                result.append(cls._CYR_TO_LAT[upper])
+                latin = cls._CYR_TO_LAT[upper]
+                # The Windows parser knows the physical key for Ж, Х, etc.
+                # Rewriting Ж to a literal semicolon here would ask the active
+                # keyboard layout for a different chord (Shift+4 in Russian).
+                result.append(upper if platform_support.IS_WINDOWS and not latin.isalpha() else latin)
             else:
                 result.append(ch)
         return ''.join(result)

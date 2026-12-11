@@ -167,12 +167,15 @@ def test_finder_can_find_homebrew_tesseract(mac, monkeypatch):
 @pytest.mark.parametrize('shortcut, expected', [
     ('Ctrl+Alt+T', (256 | 2048, 17)), ('Ctrl+Shift+Space', (256 | 512, 49)),
     ('Meta+Q', (4096, 12)), ('Ctrl+Я', (256, 6)), ('Cmd+F19', (256, 80)),
+    ('Ctrl+Ё', (256, 50)), ('Ctrl++', (256 | 512, 24)), ('Ctrl+Shift++', (256 | 512, 24)),
+    ('Ctrl+?', (256 | 512, 44)), ('Alt+!', (2048 | 512, 18)),
 ])
 def test_shortcut_matches_qt_portable_modifiers(shortcut, expected):
     assert hotkeys.parse_hotkey(shortcut) == expected
 
 
-@pytest.mark.parametrize('shortcut', ['', 'Ctrl+', 'Ctrl+Q+W', 'Q', 'Ctrl+Unknown', 'Ctrl+F99'])
+@pytest.mark.parametrize('shortcut', ['', 'Ctrl+', 'Ctrl+Q+W', 'Q', 'Ctrl+Unknown', 'Ctrl+F99',
+                                    '+', '?', 'Ctrl++A', 'Ctrl+++'])
 def test_invalid_shortcuts_are_rejected(shortcut):
     with pytest.raises(ValueError):
         hotkeys.parse_hotkey(shortcut)
