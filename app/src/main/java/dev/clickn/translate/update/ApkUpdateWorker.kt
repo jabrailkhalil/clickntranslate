@@ -20,6 +20,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import dev.clickn.translate.BuildConfig
 import dev.clickn.translate.R
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -116,6 +117,11 @@ class ApkUpdateWorker @AssistedInject constructor(
         val ready = verifiedApkFile(applicationContext, apk)
         val stage = File(applicationContext.cacheDir, "app-updates/$id.pending.apk")
         try {
+            val installed = BuildConfig.VERSION_CODE
+            if (inputData.getInt(QUEUED_ON, installed) != installed ||
+                apk.isSupersededBy(BuildConfig.VERSION_NAME, installed.toLong())) {
+                return Result.success(workDataOf(CURRENT to true))
+            }
             if (!ready.parentFile!!.isDirectory && !ready.parentFile!!.mkdirs()) throw IOException()
             ready.parentFile!!.listFiles()?.filter { it.name != ready.name }?.forEach(File::delete)
             // A killed process may leave a partial file before WorkManager can invoke finally.
@@ -187,6 +193,7 @@ class ApkUpdateWorker @AssistedInject constructor(
 
     companion object {
         internal const val APK = "releaseApk"
+        internal const val QUEUED_ON = "queuedOnVersionCode"
         internal const val PROGRESS = "percent"
         internal const val INVALID = "invalidApk"
         internal const val CURRENT = "current"
