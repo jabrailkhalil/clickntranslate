@@ -53,6 +53,7 @@ def test_engine_popup_does_not_gain_language_search():
 @pytest.mark.parametrize('query,expected', [
     ('AR', 'ar'), ('francais', 'fr'), ('espanol', 'es'), ('turkce', 'tr'),
     ('العَرَبِيَّة', 'ar'), ('auto', 'auto'), ('Detect language', 'auto'),
+    ('日本語', 'ja'), ('Тайский', 'th'),
 ])
 def test_typing_a_language_and_confirming_selects_the_intended_option(active_dropdown, codes_in_model, query, expected):
     from languages import language_display_name
@@ -120,17 +121,36 @@ def test_open_language_menu_adapts_to_deferred_catalog_and_refilters_changed_row
     assert not combo.view().isRowHidden(0)
 
 
-def test_exact_code_of_an_unavailable_language_cannot_select_a_different_language(active_dropdown):
+def test_native_names_and_region_tags_do_not_reorder_the_catalog(active_dropdown):
     app = QApplication.instance()
     combo = active_dropdown
     for language in LANGUAGES:
-        if language.code != 'ar':
+        combo.addItem(language.display_name('ru'), language.code)
+    combo.showPopup()
+    app.processEvents()
+    for query, expected in [('한국어', 'ko'), ('Polski', 'pl'), ('עברית', 'he'), ('Русский', 'ru'),
+                            ('Galés', 'cy'), ('zh_CN', 'zh'), ('PT-br', 'pt'), ('he-IL', 'he')]:
+        combo._language_search.setText(query)
+        visible = [i for i in range(combo.count()) if not combo.view().isRowHidden(i)]
+        assert visible == [combo.findData(expected)], query
+    combo._language_search.setText('тайск')
+    assert [combo.itemData(i) for i in range(combo.count()) if not combo.view().isRowHidden(i)] == ['zh', 'th']
+    combo._language_search.clear()
+    assert [combo.itemData(i) for i in range(combo.count())] == [language.code for language in LANGUAGES]
+
+
+def test_exact_name_of_an_unavailable_language_cannot_select_a_different_language(active_dropdown):
+    app = QApplication.instance()
+    combo = active_dropdown
+    for language in LANGUAGES:
+        if language.code not in ('ar', 'th', 'cy'):
             combo.addItem(language.english_name, language.code)
     combo.setCurrentIndex(combo.findData('ru'))
     combo.showPopup()
     app.processEvents()
     assert combo._language_search.isVisible()
-    combo._language_search.setText('ar')
-    QTest.keyClick(combo._language_search, Qt.Key_Return)
-    assert combo._language_empty.isVisible()
-    assert combo.view().window().isVisible() and combo.currentData() == 'ru'
+    for query in ('ar', 'Тайский', 'Galés'):
+        combo._language_search.setText(query)
+        QTest.keyClick(combo._language_search, Qt.Key_Return)
+        assert combo._language_empty.isVisible()
+        assert combo.view().window().isVisible() and combo.currentData() == 'ru'

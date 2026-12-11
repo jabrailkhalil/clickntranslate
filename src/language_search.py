@@ -1,7 +1,7 @@
 """Filter language popup rows in place, retaining the original item indexes."""
 import unicodedata
 
-from PyQt5.QtCore import Qt, QEvent, QObject, QSize
+from PyQt5.QtCore import Qt, QEvent, QLocale, QObject, QSize
 from PyQt5.QtWidgets import QLineEdit, QLabel
 from PyQt5.QtGui import QFont, QFontInfo
 from languages import LANGUAGES, LOCALIZED_LANGUAGE_NAMES, AUTO_LANGUAGE_NAMES
@@ -28,20 +28,30 @@ def language_search_key(value):
 
 
 _SEARCH_TERMS = {}
+_EXACT_TERMS = {}
 _OPTION_CODES = {}
 
 
-def _index_language(code, aliases):
-    _SEARCH_TERMS[code] = language_search_key('\n'.join(aliases))
+def _index_language(code, aliases, ocr_tag=None):
     for alias in aliases:
         _OPTION_CODES[alias.strip().casefold()] = code
+    if ocr_tag:
+        # Older Qt builds can substitute the system locale for an unknown code.
+        locale = QLocale(code)
+        if locale.name().partition('_')[0] == code and locale.nativeLanguageName():
+            aliases = [*aliases, locale.nativeLanguageName()]
+        _EXACT_TERMS[ocr_tag.casefold()] = code
+    terms = [language_search_key(alias) for alias in aliases]
+    _SEARCH_TERMS[code] = '\n'.join(terms)
+    for term in terms:
+        _EXACT_TERMS[term] = code
 
 
 _index_language('auto', ['auto', *AUTO_LANGUAGE_NAMES.values()])
 for _language in LANGUAGES:
     _terms = [_language.code, _language.short_label, _language.english_name, _language.russian_name]
     _terms += [_language.display_name(locale) for locale in LOCALIZED_LANGUAGE_NAMES]
-    _index_language(_language.code, _terms)
+    _index_language(_language.code, _terms, _language.windows_ocr_tag)
 
 
 def language_code_for_option_text(label):
@@ -80,9 +90,9 @@ class _SearchKeys(QObject):
     def filter_rows(self, text, *, reset_scroll=True):
         combo = self.combo
         query = language_search_key(text)
-        # Exact ISO input is unambiguous. In particular, "ar" is also a
-        # substring of localized names for Chinese and several other languages.
-        exact = query in _SEARCH_TERMS
+        # A complete name can occur inside an unrelated label, e.g.
+        # «Тайский» (Thai) in «Китайский» (Chinese). Enter must select Thai.
+        exact = _EXACT_TERMS.get(query.replace('_', '-'))
         matches = 0
         view = combo.view()
         for row in range(combo.count()):
@@ -90,7 +100,7 @@ class _SearchKeys(QObject):
             if query:
                 code = _row_code(combo, row)
                 terms = _SEARCH_TERMS[code] if code is not None else language_search_key(combo.itemText(row))
-                hidden = code != query if exact else query not in terms
+                hidden = code != exact if exact else query not in terms
             if view.isRowHidden(row) != hidden:
                 view.setRowHidden(row, hidden)
             matches += not hidden
