@@ -25,9 +25,9 @@ class TranslationChunkResult:
     error: str = ""
 
 
-def split_text_chunks(text, max_chars=DEFAULT_CHUNK_SIZE, engine=None):
-    chunks = (provider_chunks(text, engine, max_chars=max_chars) if engine is not None
-              else split_text(text, max_chars=max_chars))
+def split_text_chunks(text, max_chars=DEFAULT_CHUNK_SIZE, engine=None, *, check_cancel=None):
+    chunks = (provider_chunks(text, engine, max_chars=max_chars, check_cancel=check_cancel) if engine is not None
+              else split_text(text, max_chars=max_chars, check_cancel=check_cancel))
     return [TranslationChunk(index=i, text=chunk) for i, chunk in enumerate(chunks)]
 
 
@@ -44,12 +44,17 @@ def translate_document_text(
     delta_callback=None,
 ):
     text = str(text or '')
-    if not text.strip():
+    cancelled = cancel_event.is_set if cancel_event is not None else None
+    if (cancelled and cancelled()) or not text.strip():
         return "", []
     engine = (provider_engine or translater.get_cached_translator_config().get('translator_engine', 'Google')).lower()
     # Plan to the actual provider budget once. No intermediate 1800-character
     # blocks that the HTTP layer would split again at unrelated byte offsets.
-    chunks = split_text_chunks(text, max_chars=max_chars, engine=engine)
+    try:
+        chunks = split_text_chunks(text, max_chars=max_chars, engine=engine,
+            check_cancel=(lambda: translater._check_translation_cancelled(cancelled)) if cancelled else None)
+    except translater.TranslationCancelledError:
+        return "", []
 
     if source_code == "auto" and not supports_auto_source(engine):
         source_code = detect_language_code(text[:5000])
@@ -69,7 +74,7 @@ def translate_document_text(
     try:
         for index, translated, error in translater.iter_translate_texts(
             [chunk.text for chunk in chunks], source_code, target_code, engine=engine,
-            status_callback=status, cancel_callback=cancel_event.is_set if cancel_event is not None else None,
+            status_callback=status, cancel_callback=cancelled,
         ):
             chunk = chunks[index]
             if error:

@@ -27,11 +27,12 @@ _WORD_BEFORE_DOT = re.compile(r'[\w.]+$')
 _TOKEN_SPAN = max(map(len, _ABBREVIATIONS)) + 2
 
 
-def provider_chunks(text, engine, max_chars=None):
+def provider_chunks(text, engine, max_chars=None, *, check_cancel=None):
     engine = str(engine or 'google').lower()
     if engine == 'argos':
-        return split_text(text, max_chars=1800 if max_chars is None else max_chars)
-    return split_text(text, max_bytes=PROVIDER_BYTE_LIMITS.get(engine, 1500), max_chars=max_chars)
+        return split_text(text, max_chars=1800 if max_chars is None else max_chars, check_cancel=check_cancel)
+    return split_text(text, max_bytes=PROVIDER_BYTE_LIMITS.get(engine, 1500), max_chars=max_chars,
+                      check_cancel=check_cancel)
 
 
 def _cut_at_boundary(window, limit):
@@ -58,11 +59,12 @@ def _cut_at_boundary(window, limit):
     return limit
 
 
-def split_text(text, *, max_bytes=None, max_chars=None):
+def split_text(text, *, max_bytes=None, max_chars=None, check_cancel=None):
     """Pack whole paragraphs/sentences first; retain every input character.
 
     Oversized sentences fall back to line/word boundaries, then Unicode code
     points. Joining the returned pieces always recreates the input exactly.
+    The optional callback may raise between windows to cancel the whole plan.
     """
     for limit in (max_bytes, max_chars):
         if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
@@ -73,6 +75,8 @@ def split_text(text, *, max_bytes=None, max_chars=None):
     parts = []
     offset = 0
     while offset < len(text):
+        if check_cancel is not None:
+            check_cancel()
         length = min(x for x in (max_bytes, max_chars, len(text) - offset) if x is not None)
         window = text[offset:offset + length]
         if max_bytes is not None:

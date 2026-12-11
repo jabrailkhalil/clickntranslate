@@ -166,6 +166,33 @@ def test_cancel_stops_requests_and_does_not_start_fallback(isolated_translation,
     rescue.assert_not_called()
 
 
+@pytest.mark.parametrize('engine', ['google', 'argos'])
+def test_cancel_while_planning_a_large_document_stops_before_detection_and_network(
+        engine, isolated_translation, monkeypatch):
+    import translation_chunks
+    cancel = threading.Event()
+    cut = translation_chunks._cut_at_boundary
+    count = 0
+
+    def cancel_after_first_window(window, limit):
+        nonlocal count
+        count += 1
+        cancel.set()
+        return cut(window, limit)
+
+    monkeypatch.setattr(translation_chunks, '_cut_at_boundary', cancel_after_first_window)
+    monkeypatch.setattr(documents, 'detect_language_code', mock.Mock(return_value='en'))
+    monkeypatch.setattr(translater, 'iter_translate_texts', mock.Mock(return_value=iter(())))
+    progress = mock.Mock()
+    result = documents.translate_document_text('Line. ' * 5000, 'auto', 'ru', provider_engine=engine,
+                                               cancel_event=cancel, progress_callback=progress)
+    assert result == ('', [])
+    assert count == 1
+    documents.detect_language_code.assert_not_called()
+    translater.iter_translate_texts.assert_not_called()
+    progress.assert_not_called()
+
+
 def test_cancellation_prevents_a_google_endpoint_retry(isolated_translation, monkeypatch):
     cancel = threading.Event()
 
