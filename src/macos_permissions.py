@@ -2,7 +2,7 @@
 import logging
 import sys
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtWidgets, sip
 
 import macos_desktop
 import platform_support
@@ -131,6 +131,10 @@ TEXT = {
 }
 
 
+def settings_error_text(language):
+    return TEXT.get(language, TEXT['en'])[9]
+
+
 class MacPermissionsDialog(CenteredFramelessDialog):
     def __init__(self, parent=None, language='en'):
         super().__init__(parent)
@@ -208,6 +212,7 @@ class MacPermissionsDialog(CenteredFramelessDialog):
             content.addWidget(paragraph(macos_text(self.language, 'python')))
         self.error_label = paragraph('')
         self.error_label.hide()
+        self._failed_kind = None
         content.addWidget(self.error_label)
         actions = QtWidgets.QHBoxLayout()
         refresh = QtWidgets.QPushButton(self.labels[7])
@@ -235,11 +240,21 @@ class MacPermissionsDialog(CenteredFramelessDialog):
         self.timer.setInterval(1500)
         self.timer.timeout.connect(self.refresh)
         self.finished.connect(self.timer.stop)
-        self.refresh()
+        QtWidgets.QApplication.instance().applicationStateChanged.connect(self._application_state_changed)
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.timer.start()
+        self.refresh()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def _application_state_changed(self, state):
+        if state in (QtCore.Qt.ApplicationHidden, QtCore.Qt.ApplicationSuspended):
+            self.timer.stop()
+        elif self.isVisible():
+            self.refresh()
 
     def refresh(self):
         complete = True
@@ -251,19 +266,51 @@ class MacPermissionsDialog(CenteredFramelessDialog):
                 granted = False
             self.buttons[kind].setEnabled(not granted)
             self.buttons[kind].setText(self.labels[5] if granted else self.labels[4])
-            self.status_labels[kind].setText(('✓ ' if granted else '') + self.labels[5 if granted else 6])
+            self.status_labels[kind].setText(self.labels[5 if granted else 6])
+            if granted and kind == self._failed_kind:
+                self._failed_kind = None
+                self.error_label.hide()
             complete = complete and granted
         self.continue_button.setText(self.labels[8] if complete else macos_text(self.language, 'later'))
+        if (complete or not self.isVisible() or QtWidgets.QApplication.applicationState() in
+                (QtCore.Qt.ApplicationHidden, QtCore.Qt.ApplicationSuspended)):
+            self.timer.stop()
+        elif not self.timer.isActive():
+            self.timer.start()
 
     def request(self, kind):
+        self.timer.stop()
         try:
             macos_desktop.request_permission(kind)
-            self.error_label.hide()
         except Exception:
             logging.exception('Could not request macOS %s permission', kind)
-            self.error_label.setText(self.labels[9])
+            if sip.isdeleted(self):
+                return
+            self._failed_kind = kind
+            self.error_label.setText(settings_error_text(self.language))
             self.error_label.show()
+        else:
+            if sip.isdeleted(self):
+                return
+            self._failed_kind = None
+            self.error_label.hide()
         self.refresh()
+
+
+def show_screen_access_lost(language):
+    """Explain a stopped session without requesting new access or keyboard focus."""
+    from styled_dialogs import CopyNotificationPopup
+    app = QtWidgets.QApplication.instance()
+    if app is None or app.closingDown():
+        return
+    popup = getattr(app, '_macos_screen_notice', None)
+    if popup is None or sip.isdeleted(popup):
+        popup = CopyNotificationPopup()
+        popup.setWindowFlag(QtCore.Qt.WindowTransparentForInput, True)
+        app._macos_screen_notice = popup
+    if app.platformName() == 'cocoa':
+        macos_desktop.prepare_dynamic_window(popup)
+    popup.show_message(macos_text(language, 'screen_stopped'), 8000, success=False)
 
 
 def maybe_show_permissions(owner):
@@ -271,7 +318,9 @@ def maybe_show_permissions(owner):
     if not platform_support.IS_MAC or not owner.isVisible():
         return False
     current = getattr(owner, '_macos_permissions_dialog', None)
-    if current is not None and current.isVisible():
+    if current is not None and not sip.isdeleted(current):
+        if not current.isVisible():
+            current.show()
         return True
     if getattr(owner, '_macos_permissions_prompted', False):
         return False

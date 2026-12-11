@@ -164,6 +164,10 @@ def request_permission(kind):
     else:
         import ApplicationServices as AX
         AX.AXIsProcessTrustedWithOptions({AX.kAXTrustedCheckOptionPrompt: True})
+    # A native prompt can grant access immediately. Opening System Settings
+    # and hiding the app in that case would interrupt an already complete flow.
+    if permission_granted(kind):
+        return True
     pane = 'Privacy_ScreenCapture' if kind == 'screen' else 'Privacy_Accessibility'
     subprocess.Popen(['/usr/bin/open', f'x-apple.systempreferences:com.apple.preference.security?{pane}'])
     # The main window floats above other apps. Hide this application's native
@@ -180,8 +184,26 @@ def ensure_permission(kind, parent=None, language="en"):
     OS prompts are displayed only after a user clicks the settings button.
     The startup permissions guide uses the same request function.
     """
-    if permission_granted(kind):
-        return True
+    if kind not in ('screen', 'accessibility'):
+        raise ValueError(f'Unknown macOS permission: {kind}')
+    try:
+        if permission_granted(kind):
+            return True
+    except Exception:
+        logging.exception('Could not check macOS %s permission', kind)
+    from PyQt5 import QtCore, QtWidgets, sip
+    app = QtWidgets.QApplication.instance()
+    if app is None or app.closingDown() or app.thread() != QtCore.QThread.currentThread():
+        return False
+    # The modal loop dispatches Carbon hotkeys. Never stack a second prompt
+    # while the user is handling this one or the native system dialog.
+    if getattr(app, '_macos_permission_pending', False):
+        return False
+    if kind == 'screen':
+        # A repeat hotkey must still stop the current mode if the grant was
+        # revoked while it was active. Drop pending timers before box.exec_().
+        from mode_coordinator import stop_active_mode
+        stop_active_mode()
     from styled_dialogs import StyledMessageBox
     from macos_text import macos_text
     message = macos_text(language, kind) + "\n\n" + macos_text(language, "retry")
@@ -193,10 +215,22 @@ def ensure_permission(kind, parent=None, language="en"):
     box.setIcon(StyledMessageBox.Information)
     settings = box.addButton(macos_text(language, "open"), StyledMessageBox.AcceptRole)
     box.addButton(macos_text(language, "later"), StyledMessageBox.RejectRole)
-    box.exec_()
-    if box.clickedButton() is settings:
-        request_permission(kind)
-    box.deleteLater()
+    app._macos_permission_pending = True
+    try:
+        box.exec_()
+        if not sip.isdeleted(box) and box.clickedButton() is settings:
+            try:
+                request_permission(kind)
+            except Exception:
+                logging.exception('Could not request macOS %s permission', kind)
+                if not sip.isdeleted(box):
+                    from macos_permissions import settings_error_text
+                    StyledMessageBox.warning(parent, macos_text(language, 'title'),
+                                             settings_error_text(language))
+    finally:
+        app._macos_permission_pending = False
+        if not sip.isdeleted(box):
+            box.deleteLater()
     return False
 
 

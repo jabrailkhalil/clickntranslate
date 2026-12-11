@@ -3939,7 +3939,9 @@ class AppleVisionOCRWorker(RapidOCRWorker):
             for label, image in self.pil_variants[:2]:
                 if self._is_cancelled():
                     return
-                items = recognize_image(image, self.language_code)
+                items = recognize_image(image, self.language_code, cancel_check=self._is_cancelled)
+                if self._is_cancelled():
+                    return
                 confidence = sum(item[2] for item in items) / len(items) if items else 0.0
                 candidates.append(_make_auto_ocr_candidate(
                     ocr_text_from_items(items, join_paragraphs=getattr(self, 'join_paragraphs', False)), engine="apple vision",
@@ -6278,6 +6280,22 @@ def _queue_capture_outside_gui(callback):
     return True
 
 
+def _cached_overlay(mode):
+    """A Python reference may outlive its native widget during a display reset."""
+    overlay = _OVERLAY_POOL.get(mode)
+    if overlay is None:
+        return None
+    app = QApplication.instance()
+    try:
+        if app is not None and overlay.thread() == app.thread():
+            return overlay
+    except RuntimeError:
+        pass
+    _OVERLAY_POOL.pop(mode, None)
+    logging.info("Discarded stale %s OCR overlay", mode)
+    return None
+
+
 def prepare_overlay(mode="ocr"):
     """Cache an overlay without ever constructing QWidget objects off-thread."""
     if not _is_gui_thread():
@@ -6287,12 +6305,7 @@ def prepare_overlay(mode="ocr"):
         )
         return False
     try:
-        cached = _OVERLAY_POOL.get(mode)
-        if cached is not None and cached.thread() != QApplication.instance().thread():
-            logging.warning(f"Discarding {mode} OCR overlay with invalid thread affinity")
-            _OVERLAY_POOL[mode] = None
-            cached = None
-        if cached is None:
+        if _cached_overlay(mode) is None:
             _OVERLAY_POOL[mode] = ScreenCaptureOverlay(mode, defer_show=True)
         return True
     except Exception:
@@ -6302,9 +6315,15 @@ def prepare_overlay(mode="ocr"):
 
 def _safe_prepare_overlay(mode, generation):
     """Keep the widget cache warm only if capture ownership has not changed."""
-    from mode_coordinator import idle_generation
-    if not QtCore.QCoreApplication.closingDown() and generation == idle_generation():
-        prepare_overlay(mode)
+    try:
+        from mode_coordinator import idle_generation
+        if (not QtCore.QCoreApplication.closingDown() and generation == idle_generation()
+                and _capture_display_state(QApplication.primaryScreen()) is not None):
+            prepare_overlay(mode)
+    except Exception:
+        # A queued timeout can race destruction of QApplication itself. Qt
+        # must not receive an uncaught Python exception from this optional task.
+        logging.exception("Skipped delayed preparation of %s OCR overlay", mode)
 
 _ACTIVE_OVERLAYS = {}
 
@@ -6345,12 +6364,8 @@ def get_or_show_overlay(mode="ocr"):
             pass
 
     # Создаем или показываем оверлей
-    ov = _OVERLAY_POOL.pop(mode, None)
-    app = QApplication.instance()
-    if ov is not None and app is not None and ov.thread() != app.thread():
-        logging.warning(f"Ignoring cached {mode} OCR overlay created outside the GUI thread")
-        _OVERLAY_POOL[mode] = None
-        ov = None
+    ov = _cached_overlay(mode)
+    _OVERLAY_POOL.pop(mode, None)
     if ov is None:
         ov = ScreenCaptureOverlay(mode, defer_show=True)
     # show_overlay can run a nested event loop. Register before entering it so
@@ -6590,7 +6605,7 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
     """Return positioned text for non-WinRT fullscreen OCR engines."""
     if engine == "apple vision":
         from macos_ocr import recognize_image
-        items = recognize_image(image, language_code)
+        items = recognize_image(image, language_code, cancel_check=cancel_check)
     elif engine == "tesseract":
         command = ScreenCaptureOverlay.get_tesseract_cmd()
         if not command:

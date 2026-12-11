@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 import io
+import math
 
 from ocr_text_layout import order_ocr_items
 
@@ -57,34 +58,55 @@ def pixel_box(rect, width, height):
     """Vision uses a lower-left origin; OCR layout uses top-left pixel corners."""
     x, y = rect.origin.x, rect.origin.y
     w, h = rect.size.width, rect.size.height
+    if not all(math.isfinite(value) for value in (x, y, w, h)):
+        return None
     left, top = max(0.0, x * width), max(0.0, (1.0 - y - h) * height)
     right, bottom = min(float(width), (x + w) * width), min(float(height), (1.0 - y) * height)
+    if right <= left or bottom <= top:
+        return None
     return [[left, top], [right, top], [right, bottom], [left, bottom]]
 
 
-def recognize_image(image, language="auto"):
+def recognize_image(image, language="auto", *, cancel_check=None):
+    if cancel_check and cancel_check():
+        return []
     import objc
     import Foundation
     import Vision
-    stream = io.BytesIO()
-    image.convert("RGB").save(stream, format="PNG")
-    payload = stream.getvalue()
+    languages = recognition_languages(language, supported_languages())
+    if cancel_check and cancel_check():
+        return []
     with objc.autorelease_pool():
-        data = Foundation.NSData.dataWithBytes_length_(payload, len(payload))
+        # This is an in-memory handoff. Fast lossless encoding avoids both
+        # a copy of an already RGB frame and heavy compression per frame.
+        with io.BytesIO() as stream:
+            frame = image if image.mode == 'RGB' else image.convert('RGB')
+            frame.save(stream, format='PNG', compress_level=1)
+            del frame
+            if cancel_check and cancel_check():
+                return []
+            payload = stream.getvalue()
+            data = Foundation.NSData.dataWithBytes_length_(payload, len(payload))
+            del payload
         request = Vision.VNRecognizeTextRequest.alloc().init()
         request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
         request.setUsesLanguageCorrection_(True)
-        languages = recognition_languages(language, supported_languages())
         if languages:
             request.setRecognitionLanguages_(languages)
         else:
             request.setAutomaticallyDetectsLanguage_(True)
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, {})
+        if cancel_check and cancel_check():
+            return []
         succeeded, error = handler.performRequests_error_([request], None)
+        if cancel_check and cancel_check():
+            return []
         if not succeeded or error:
             raise RuntimeError(str(error or "Apple Vision recognition failed."))
         items = []
         for observation in request.results() or ():
+            if cancel_check and cancel_check():
+                return []
             candidates = observation.topCandidates_(1)
             if not candidates:
                 continue

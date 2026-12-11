@@ -499,6 +499,7 @@ class _MacOverlayCaptureWorker(QtCore.QThread):
         self.screen_rect = screen_rect
         self.region_rect = region_rect
         self.density = density
+        self.screen_access_lost = False
 
     def run(self):
         from macos_capture import CaptureCancelled
@@ -506,6 +507,11 @@ class _MacOverlayCaptureWorker(QtCore.QThread):
             image = self.capture.capture(
                 self.screen_rect, self.region_rect, self.density, self.isInterruptionRequested)
         except CaptureCancelled:
+            return
+        except PermissionError as exc:
+            if not self.isInterruptionRequested():
+                self.screen_access_lost = True
+                self.result_ready.emit(None, str(exc))
             return
         except Exception as exc:
             logging.getLogger('clickntranslate.game').exception('macOS overlay capture failed')
@@ -673,6 +679,24 @@ def _mac_capture_matches_display(overlay, screen, region):
     original, geometry, density = overlay._capture_display
     return (screen is original and region == overlay._capture_region
             and screen.geometry().getRect() == geometry and screen.devicePixelRatio() == density)
+
+
+def _stop_on_lost_screen_access(overlay):
+    """Treat a revoked grant as terminal for this session, unlike a sleeping display."""
+    if getattr(overlay._active_capture_worker, 'screen_access_lost', False) is not True:
+        return False
+    if overlay not in _game_overlay_refs and overlay is not _game_fullscreen_ref:
+        return True
+    language = overlay.language
+    # All areas share the process grant. Close them together before presenting
+    # one passive notice. Neither the notice nor the worker may request access.
+    stop_game_mode()
+    try:
+        from macos_permissions import show_screen_access_lost
+        show_screen_access_lost(language)
+    except Exception:
+        logging.getLogger('clickntranslate.game').exception('Could not show the screen access notice')
+    return True
 
 
 def _keep_overlay_visible_without_focus(widget):
@@ -1518,7 +1542,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object, str)
     def _on_macos_capture(self, image, error):
-        if self._closed or self.paused:
+        if self._closed or self.paused or _stop_on_lost_screen_access(self):
             return
         try:
             self._update_bound_region()
@@ -2268,7 +2292,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object, str)
     def _on_macos_capture(self, image, error):
-        if self._closed or self.paused:
+        if self._closed or self.paused or _stop_on_lost_screen_access(self):
             return
         generation = self._ocr_generation
         self._display_changed()

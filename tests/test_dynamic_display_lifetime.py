@@ -119,10 +119,10 @@ def test_mac_region_drops_a_queued_result_when_the_display_changes(
     worker = overlay._active_capture_worker
     if change == 'density':
         new_density = screen.devicePixelRatio() + 1
-        monkeypatch.setattr(screen, 'devicePixelRatio', lambda: new_density)
+        monkeypatch.setattr(QtGui.QScreen, 'devicePixelRatio', lambda self: new_density)
     elif change == 'geometry':
         new_geometry = screen.geometry().translated(1, 0)
-        monkeypatch.setattr(screen, 'geometry', lambda: new_geometry)
+        monkeypatch.setattr(QtGui.QScreen, 'geometry', lambda self: new_geometry)
     else:
         replacement = mock.Mock(wraps=screen) if change == 'replaced' else None
         monkeypatch.setattr(QtWidgets.QApplication, 'screenAt', lambda _point: replacement)

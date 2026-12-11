@@ -1,6 +1,7 @@
 """Reentrant events during one-shot area/fullscreen capture, using only fake pixels."""
 import datetime
 import gc
+import sys
 import threading
 import weakref
 from unittest import mock
@@ -248,6 +249,52 @@ def test_closed_area_can_only_prepare_another_widget_during_the_same_idle_period
         ocr.prepare_overlay.assert_called_once_with('translate')
     else:
         ocr.prepare_overlay.assert_not_called()
+
+
+@pytest.mark.parametrize('state', ['detached', 'deleted_screen', 'deleted_app', 'closing'])
+def test_widget_preparation_timer_survives_native_display_teardown(
+        application, area, monkeypatch, state):
+    callbacks = []
+    with mock.patch.object(QtCore.QTimer, 'singleShot', lambda ms, cb: callbacks.append(cb) if ms == 100 else None):
+        area.close()
+    assert len(callbacks) == 1
+    hook, create = mock.Mock(), mock.Mock()
+    monkeypatch.setattr(sys, 'excepthook', hook)
+    monkeypatch.setattr(ocr, 'ScreenCaptureOverlay', create)
+    if state == 'detached':
+        monkeypatch.setattr(QtWidgets.QApplication, 'primaryScreen', lambda: None)
+    elif state == 'deleted_screen':
+        screen = mock.Mock()
+        screen.geometry.side_effect = RuntimeError('QScreen deleted')
+        monkeypatch.setattr(QtWidgets.QApplication, 'primaryScreen', lambda: screen)
+    elif state == 'deleted_app':
+        monkeypatch.setattr(ocr, '_is_gui_thread', mock.Mock(side_effect=RuntimeError('QApplication deleted')))
+    else:
+        monkeypatch.setattr(QtCore.QCoreApplication, 'closingDown', lambda: True)
+    timer = QtCore.QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(callbacks[0])
+    timer.start(0)
+    application.processEvents()
+    assert not timer.isActive()
+    hook.assert_not_called()
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize('path', ['prepare', 'hotkey'])
+def test_deleted_cached_surface_is_replaced_on_the_first_attempt(
+        application, area, monkeypatch, path):
+    ocr._OVERLAY_POOL['translate'] = area
+    sip.delete(area)
+    replacement = mock.Mock()
+    replacement.thread.return_value = application.thread()
+    monkeypatch.setattr(ocr, 'ScreenCaptureOverlay', mock.Mock(return_value=replacement))
+    if path == 'prepare':
+        assert ocr.prepare_overlay('translate')
+        assert ocr._OVERLAY_POOL['translate'] is replacement
+    ocr.run_screen_capture('translate')
+    replacement.show_overlay.assert_called_once_with()
+    assert ocr._ACTIVE_OVERLAYS['translate'] is replacement
 
 
 def test_delayed_fullscreen_start_is_cancelled_even_before_qt_deletes_the_window(
