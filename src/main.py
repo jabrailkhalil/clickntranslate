@@ -10839,6 +10839,15 @@ class HotkeyLanguageDialog(QDialog):
         self.swap_button.clicked.connect(self._swap_languages)
         self._apply_theme()
         self._load_mode()
+        self._position_timer = QTimer(self)
+        self._position_timer.setSingleShot(True)
+        self._position_timer.timeout.connect(self._position_at_anchor)
+        owner.installEventFilter(self)
+        if self._anchor is not owner:
+            self._anchor.installEventFilter(self)
+        controller = getattr(owner, '_ui_scale_controller', None)
+        if controller is not None:
+            controller.changed.connect(self._queue_position)
 
     def _apply_theme(self):
         dark = self.owner.current_theme != "Светлая"
@@ -10860,8 +10869,24 @@ class HotkeyLanguageDialog(QDialog):
     def current_mode(self):
         return str(self.mode_combo.currentData() or "selection")
 
+    def _queue_position(self, *_args):
+        if self.isVisible():
+            self._position_timer.start(0)
+
+    def eventFilter(self, watched, event):
+        if watched is self.owner or watched is self._anchor:
+            if event.type() in (QtCore.QEvent.Hide, QtCore.QEvent.Close):
+                self.close()
+            elif event.type() in (QtCore.QEvent.Move, QtCore.QEvent.Resize):
+                self._queue_position()
+        return super().eventFilter(watched, event)
+
     def _position_at_anchor(self):
+        from PyQt5 import sip
         from ui_scaling import combo_popup_geometry
+        if sip.isdeleted(self._anchor):
+            self.close()
+            return
         anchor = widget_global_rect(self._anchor)
         screen = QApplication.screenAt(anchor.center()) or self.owner.screen()
         bounds = screen.availableGeometry().adjusted(6, 6, -6, -6)
@@ -10992,6 +11017,7 @@ class HotkeyLanguageDialog(QDialog):
         self._persist_pair(pairs=pairs)
 
     def closeEvent(self, event):
+        self._position_timer.stop()
         if getattr(self.owner, "_hotkey_language_dialog", None) is self:
             self.owner._hotkey_language_dialog = None
         super().closeEvent(event)
@@ -14549,6 +14575,12 @@ class DarkThemeApp(QMainWindow):
         if language_code == self.current_interface_language:
             self.refresh_interface_language_ui()
             return
+        # Both home and settings replace the editor's anchor during relabeling.
+        # Retire its nested list before applying a different layout direction.
+        from PyQt5 import sip
+        editor = getattr(self, '_hotkey_language_dialog', None)
+        if editor is not None and not sip.isdeleted(editor):
+            editor.close()
         importer = getattr(self, '_image_importer', None)
         if importer is not None:
             importer.cancel()

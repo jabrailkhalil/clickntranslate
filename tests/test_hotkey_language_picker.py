@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtTest import QTest
 
 import main
@@ -15,6 +15,88 @@ from ui_scaling import widget_global_rect
 
 
 save_config_to_disk = main.DarkThemeApp.save_config
+
+
+def _open_language_search(window, location):
+    if location == 'home':
+        combo = window.source_lang
+    elif location == 'inline':
+        mode = window.hotkey_mode_combo
+        mode.setCurrentIndex(mode.findData('selection'))
+        window._refresh_hotkey_language_controls()
+        combo = window.hotkey_source_combo
+    else:
+        anchor = None
+        if location == 'settings':
+            if window.settings_window is None:
+                window.show_settings()
+            settings = window.settings_window
+            if not getattr(settings, 'hotkeys_mode', False):
+                settings.show_hotkeys_screen()
+            anchor = settings.selection_mode_button
+        window.show_hotkey_language_dialog(anchor, mode='selection')
+        combo = window._hotkey_language_dialog.source_combo
+    QTest.qWait(40)
+    combo.showPopup()
+    QTest.qWait(40)
+    assert combo.view().window().isVisible() and combo._language_search.isVisible()
+    combo._language_search.setText('ja')
+    QTest.qWait(40)
+    return combo
+
+
+@pytest.mark.parametrize('location', ['home', 'inline', 'editor', 'settings'])
+def test_language_change_dismisses_search_before_replacing_its_anchor(window, app, location):
+    from language_search import SEARCH_TEXT
+    window.set_interface_language('en')
+    old = _open_language_search(window, location)
+    popup = old.view().window()
+    dialog = getattr(window, '_hotkey_language_dialog', None)
+    window.set_interface_language('ar')
+    QTest.qWait(60)
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    assert sip.isdeleted(popup) or not popup.isVisible()
+    assert dialog is None or sip.isdeleted(dialog) or not dialog.isVisible()
+    assert getattr(app, '_cnt_open_combo', lambda: None)() is not old
+    current = _open_language_search(window, location)
+    try:
+        assert current._language_search.placeholderText() == SEARCH_TEXT['ar'][0]
+        assert current.view().layoutDirection() == QtCore.Qt.RightToLeft
+    finally:
+        current.hidePopup()
+        dialog = getattr(window, '_hotkey_language_dialog', None)
+        if dialog is not None:
+            dialog.close()
+
+
+@pytest.mark.parametrize('location', ['home', 'inline', 'editor'])
+def test_open_language_search_follows_moving_owner_without_losing_filter(window, app, location, tmp_path):
+    if app.platformName().startswith('wayland'):
+        pytest.skip('Wayland compositors control top-level window positions')
+    bounds = app.primaryScreen().availableGeometry()
+    window._ui_scale_controller.available_geometry.return_value = bounds
+    window.set_ui_scale_percent(80)
+    window.set_interface_language('en')
+    window.move(bounds.topLeft() + QtCore.QPoint(8, 8))
+    combo = _open_language_search(window, location)
+    popup = combo.view().window()
+    try:
+        initial = window.pos()
+        start = widget_global_rect(combo)
+        before = widget_global_rect(popup)
+        window.move(initial + QtCore.QPoint(42, 0))
+        QTest.qWait(80)
+        delta = window.pos() - initial
+        assert not delta.isNull()
+        assert popup.isVisible() and combo._language_search.text() == 'ja'
+        assert (widget_global_rect(combo).topLeft() - start.topLeft() - delta).manhattanLength() <= 2
+        assert (widget_global_rect(popup).topLeft() - before.topLeft() - delta).manhattanLength() <= 2
+        assert popup.grab().save(str(tmp_path / f'{location}-moved.png'))
+    finally:
+        combo.hidePopup()
+        dialog = getattr(window, '_hotkey_language_dialog', None)
+        if dialog is not None:
+            dialog.close()
 
 
 @pytest.mark.parametrize('pairs', [set(), {('en', 'fr')}])
