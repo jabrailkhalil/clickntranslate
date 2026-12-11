@@ -13373,34 +13373,9 @@ class DarkThemeApp(QMainWindow):
                                        anchor=QApplication.activeWindow(), success=False)
 
     def _read_primary_selection(self):
-        """Text currently highlighted anywhere on a Linux desktop.
-
-        Qt reads the PRIMARY selection directly; `xclip`/`xsel` are only used
-        when Qt returns nothing, which happens for XWayland clients.
-        """
-        try:
-            clipboard = QApplication.clipboard()
-            text = clipboard.text(clipboard.Selection)
-            if text and text.strip():
-                return text
-        except Exception:
-            pass
-        for command in (["xclip", "-o", "-selection", "primary"], ["xsel", "-p"]):
-            if not shutil.which(command[0]):
-                continue
-            try:
-                completed = subprocess.run(
-                    command,
-                    capture_output=True,
-                    text=True,
-                    timeout=3,
-                    env=platform_support.system_subprocess_env(),
-                )
-                if completed.returncode == 0 and completed.stdout.strip():
-                    return completed.stdout
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-        return ""
+        """Worker fallback for XWayland clients with no Qt PRIMARY selection."""
+        from selection_platform import read_primary_selection
+        return read_primary_selection(use_qt=False)
 
     @_selection_hotkey
     def launch_translate_selection(self, expected_target=None, **request_options):
@@ -13431,6 +13406,11 @@ class DarkThemeApp(QMainWindow):
             else self._selected_text_translation_pair()
         )
         replace_selection = bool(replace_selection and (platform_support.IS_WINDOWS or platform_support.IS_MAC))
+        if platform_support.IS_LINUX and not preloaded and (_request_token is None or not _request_token.is_set()):
+            # Pin the selection before scheduling the worker. QClipboard belongs
+            # to the GUI thread and the user may select something else meanwhile.
+            from selection_platform import read_qt_primary_selection
+            preloaded = read_qt_primary_selection()
         if platform_support.IS_WINDOWS and (replace_selection or not preloaded):
             # Lazy preparation on the GUI thread; no model or automation
             # object is started at application launch or in a pool worker.

@@ -1,5 +1,6 @@
 """Companion selection capture is tied to its source; all native I/O is fake."""
 from types import SimpleNamespace
+from threading import Thread, get_ident
 from unittest import mock
 import sys
 
@@ -433,6 +434,60 @@ def test_linux_primary_selection_with_zero_target_still_signals_completion(captu
     capture.copy_shortcut.assert_not_called()
     capture.provider.assert_called_once_with('Linux PRIMARY selection', 'es', 'en')
     assert owner.finished == [True]
+
+
+@pytest.mark.parametrize('source', ['qt', 'cli', 'unsupported', 'preloaded'])
+def test_linux_primary_is_pinned_before_the_worker_and_only_cli_runs_off_thread(
+        capture, monkeypatch, isolated_clipboard, source):
+    import selection_platform
+
+    app = main.QApplication.instance() or main.QApplication([])
+    gui_thread = get_ident()
+    owner = SelectionRequest()
+    owner._read_primary_selection = main.DarkThemeApp._read_primary_selection.__get__(owner)
+    monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
+    monkeypatch.setattr(platform_support, 'IS_LINUX', True)
+    clipboard = isolated_clipboard
+    clipboard.setText('Clipboard untouched')
+    clipboard.setText('Original selection' if source == 'qt' else '', clipboard.Selection)
+    reads, jobs, cli = [], [], []
+    read = clipboard.text
+
+    def read_selection(mode):
+        reads.append((mode, get_ident()))
+        return read(mode)
+
+    def read_cli(command, **_kwargs):
+        cli.append((command, get_ident()))
+        if command[0] == 'xclip':
+            raise UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'bad selection')
+        return SimpleNamespace(returncode=0, stdout='CLI selection')
+
+    monkeypatch.setattr(clipboard, 'text', read_selection)
+    monkeypatch.setattr(clipboard, 'supportsSelection', lambda: source != 'unsupported')
+    monkeypatch.setattr(selection_platform.shutil, 'which', lambda name: name)
+    monkeypatch.setattr(selection_platform.subprocess, 'run', read_cli)
+    capture.thread.side_effect = lambda *, target, **_kw: SimpleNamespace(start=lambda: jobs.append(target))
+    preloaded = 'Earlier selection' if source == 'preloaded' else None
+    assert owner.launch_translate_selection(expected_target=0, preloaded_text=preloaded)
+    clipboard.setText('Unrelated later selection', clipboard.Selection)
+    worker = Thread(target=jobs.pop())
+    worker.start()
+    worker.join(3)
+    assert not worker.is_alive()
+    assert app.thread() == main.QtCore.QThread.currentThread()
+    assert reads == ([(clipboard.Selection, gui_thread)] if source in ('qt', 'cli') else [])
+    if source in ('cli', 'unsupported'):
+        assert [args[0] for args, _ in cli] == ['xclip', 'xsel']
+        assert all(thread == worker.ident for _, thread in cli)
+        assert '--output' in cli[-1][0] and '--primary' in cli[-1][0]
+        expected = 'CLI selection'
+    else:
+        assert not cli
+        expected = preloaded or 'Original selection'
+    capture.provider.assert_called_once_with(expected, 'es', 'en')
+    assert owner.finished == [True]
+    assert read(clipboard.Clipboard) == 'Clipboard untouched'
 
 
 def test_already_captured_text_needs_no_foreground_or_clipboard_access(capture):

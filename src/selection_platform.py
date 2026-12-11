@@ -12,21 +12,30 @@ import platform_support
 logger = logging.getLogger("clickntranslate.selection")
 
 
-def read_primary_selection(app=None, *, use_qt=True):
-    """Linux/X11 PRIMARY selection, or Qt selection when an app instance exists."""
+def read_qt_primary_selection(app=None):
+    """Snapshot PRIMARY on the GUI thread only. Never run subprocesses here."""
     try:
-        if app is None and use_qt:
+        from PyQt5.QtCore import QThread
+        if app is None:
             from PyQt5.QtWidgets import QApplication
 
             app = QApplication.instance()
-        if app is not None:
+        if app is not None and QThread.currentThread() == app.thread():
             clipboard = app.clipboard()
-            text = clipboard.text(clipboard.Selection)
-            if text and str(text).strip():
-                return str(text).strip()
+            if clipboard.supportsSelection():
+                return str(clipboard.text(clipboard.Selection) or '').strip()
     except Exception:
         logger.debug("Qt PRIMARY selection read failed", exc_info=True)
-    for command in (["xclip", "-o", "-selection", "primary"], ["xsel", "-p"]):
+    return ""
+
+
+def read_primary_selection(app=None, *, use_qt=True):
+    """Linux/X11 PRIMARY, including the XWayland fallback for a worker."""
+    if use_qt:
+        selection = read_qt_primary_selection(app)
+        if selection:
+            return selection
+    for command in (["xclip", "-o", "-selection", "primary"], ["xsel", "--primary", "--output"]):
         if not shutil.which(command[0]):
             continue
         try:
@@ -39,7 +48,7 @@ def read_primary_selection(app=None, *, use_qt=True):
             )
             if completed.returncode == 0 and completed.stdout.strip():
                 return completed.stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
             continue
     return ""
 

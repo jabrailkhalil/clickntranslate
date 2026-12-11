@@ -11,7 +11,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 import mode_coordinator
 import platform_support
-from selection_platform import foreground_token, is_foreign_foreground, read_selected_text
+from selection_platform import foreground_token, is_foreign_foreground, read_qt_primary_selection, read_selected_text
 
 logger = logging.getLogger("clickntranslate.selection")
 
@@ -373,10 +373,7 @@ class SelectionQuickTranslateController(QtCore.QObject):
         # Qt clipboard access stays on its owning thread. CLI fallbacks and
         # Accessibility/UIA reads run in the bounded worker below. Copy-key
         # compatibility belongs only to explicitly invoked selection actions.
-        primary_text = None
-        if platform_support.IS_LINUX:
-            clipboard = QtWidgets.QApplication.clipboard()
-            primary_text = clipboard.text(clipboard.Selection) if clipboard.supportsSelection() else ""
+        primary_text = read_qt_primary_selection() if platform_support.IS_LINUX else None
         request = dict(revision=self._revision, target=target, clicked=click.text if click else '')
         task = None
         try:
