@@ -32,8 +32,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private typealias DockSide = LiquidFloatingContainer.DockSide
+
+/** Movement limits differ between portrait and landscape, particularly around the radial menu. */
+internal data class BallTravel(val lastX: Int, val vertical: IntRange) {
+    data class Anchor(val x: Double, val y: Double, val side: DockSide)
+
+    fun anchor(x: Int, y: Int, side: DockSide): Anchor {
+        fun fraction(value: Int, bounds: IntRange): Double =
+            if (bounds.first == bounds.last) .5 else
+                (value.coerceIn(bounds) - bounds.first).toDouble() / (bounds.last - bounds.first)
+        return Anchor(fraction(x, 0..lastX), fraction(y, vertical), side)
+    }
+
+    fun place(anchor: Anchor, inset: Int): Pair<Int, Int> {
+        val edge = inset.coerceIn(0, lastX / 2)
+        val x = when (anchor.side) {
+            DockSide.LEFT -> edge
+            DockSide.RIGHT -> lastX - edge
+            DockSide.NONE -> (anchor.x * lastX).roundToInt()
+        }
+        return x to vertical.first + (anchor.y * (vertical.last - vertical.first)).roundToInt()
+    }
+}
 
 internal data class BallMetrics(val diameter: Int, val windowWidth: Int, val windowHeight: Int,
     val itemSize: Int, val orbit: Int) {
@@ -153,6 +176,8 @@ class FloatingButtonManager(
 
     @Volatile var initialX: Int = -1
     @Volatile var initialY: Int = -1
+    private var previousTravel: BallTravel? = null
+    private var rotationAnchor: BallTravel.Anchor? = null
 
     @Volatile var onMenuPickRegion: () -> Unit = {}
     @Volatile var onMenuLanguagePair: () -> Unit = {}
@@ -348,7 +373,11 @@ class FloatingButtonManager(
         val density = context.resources.displayMetrics.density
         val metrics = ballMetrics()
         val screen = currentScreenSize()
-        val (x, y) = metrics.initial(screen.first, screen.second, initialX, initialY, (16 * density).toInt())
+        val initial = metrics.initial(screen.first, screen.second, initialX, initialY, (16 * density).toInt())
+        val area = travel(screen, metrics.windowWidth)
+        val (x, y) = if (initialX >= 0 && initialY >= 0) {
+            relocate(initialX to initialY, area, DockSide.NONE) ?: initial
+        } else initial
         val params = floatingParams(metrics.windowWidth, metrics.windowHeight).apply {
             this.x = x
             this.y = y
@@ -392,6 +421,7 @@ class FloatingButtonManager(
         }
         view = shell
         layoutParams = params
+        previousTravel = area
         mainIcon = icon
         actionBadge = badge
         longPressGuideView = cue
@@ -445,10 +475,7 @@ class FloatingButtonManager(
         actionBadge?.layoutParams = badgeLayout(metrics)
         params.width = metrics.windowWidth
         params.height = metrics.windowHeight
-        val screen = currentScreenSize()
-        val clamped = metrics.initial(screen.first, screen.second, params.x.coerceAtLeast(0), params.y.coerceAtLeast(0), 0)
-        params.x = clamped.first
-        params.y = clamped.second
+        relocateButton(params)
         runCatching { wm.updateViewLayout(shell, params) }
         applySkillIcon()
     }
@@ -456,9 +483,7 @@ class FloatingButtonManager(
     fun onConfigurationChanged() {
         val shell = view ?: return
         val params = layoutParams ?: return
-        val (width, height) = currentScreenSize()
-        params.x = params.x.coerceIn(0, (width - params.width).coerceAtLeast(0))
-        params.y = params.y.coerceIn(0, (height - params.height).coerceAtLeast(0))
+        relocateButton(params)
         runCatching { wm.updateViewLayout(shell, params) }
         shell.post {
             if (view !== shell) return@post
@@ -466,6 +491,31 @@ class FloatingButtonManager(
             if (tourStage != TourStage.NONE) restartFirstUseTourAfterConfigurationChange()
             else if (arcMenuView != null) { dismissArcMenu(false); openArcMenuPage(localeMenuPage) }
         }
+    }
+
+    private fun travel(screen: Pair<Int, Int>, width: Int) =
+        BallTravel((screen.first - width).coerceAtLeast(0), menuYRange(screen.second))
+
+    private fun relocate(point: Pair<Int, Int>, target: BallTravel, side: DockSide): Pair<Int, Int>? {
+        val source = previousTravel ?: return null
+        if (source == target) return null
+        // Keep the original fraction until the user moves the button. A small screen can have
+        // only one legal Y and must not overwrite the preferred position on a larger screen.
+        val anchor = rotationAnchor ?: source.anchor(point.first, point.second, side).also { rotationAnchor = it }
+        return target.place(anchor, dockEdgeInsetPx)
+    }
+
+    private fun relocateButton(params: WindowManager.LayoutParams) {
+        val target = travel(currentScreenSize(), params.width)
+        val rest = positionBeforeMenu ?: (params.x to params.y)
+        val point = relocate(rest, target, dockSide) ?: return
+        previousTravel = target
+        cancelButtonGesture?.invoke()
+        snapAnimX?.cancel()
+        snapAnimY?.cancel()
+        if (positionBeforeMenu != null) positionBeforeMenu = point
+        params.x = point.first
+        params.y = point.second
     }
 
     private fun currentScreenSize(): Pair<Int, Int> {
@@ -553,6 +603,7 @@ class FloatingButtonManager(
     fun applySnapPreference(enabled: Boolean) {
         val changed = snapToEdgeEnabled != enabled
         snapToEdgeEnabled = enabled
+        if (changed) rotationAnchor = null
         if (!enabled) cancelAutoDock()
         if (changed && isShown()) { if (enabled) snapToEdge() else leaveDockedEdge() }
     }
@@ -869,10 +920,10 @@ class FloatingButtonManager(
     private fun ballMetrics() = BallMetrics.of(sizeDp, context.resources.displayMetrics.density)
     fun menuVerticalSafePx(): Int = ballMetrics().clearance
 
-    private fun menuYRange(): IntRange {
+    private fun menuYRange(height: Int = currentScreenSize().second): IntRange {
         val density = context.resources.displayMetrics.density
         val safe = systemInsetsLtrb()
-        return ballMetrics().allowedY(currentScreenSize().second, safe[1].coerceAtLeast((30 * density).toInt()),
+        return ballMetrics().allowedY(height, safe[1].coerceAtLeast((30 * density).toInt()),
             safe[3].coerceAtLeast((48 * density).toInt()))
     }
 
@@ -942,6 +993,7 @@ class FloatingButtonManager(
                     if (next != null) {
                         if (wasPending) {
                             target.removeCallbacks(hold)
+                            rotationAnchor = null
                             setDockSide(DockSide.NONE)
                             if (guide) { longPressGuideView?.start(); longPressCueOverlay.dismiss() }
                         }

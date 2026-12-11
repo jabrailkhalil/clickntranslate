@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FloatingBallMetricsTest {
+    @Test fun changingOrientationKeepsTheChosenDockAndHeightWithinTheMenuArea() {
+        val portrait = BallTravel(636, 151..1217)
+        val landscape = BallTravel(1356, 151..495)
+        val right = portrait.anchor(636, 1138, LiquidFloatingContainer.DockSide.RIGHT)
+        val rotated = landscape.place(right, inset = 11)
+        assertEquals(1345, rotated.first)
+        assertTrue(rotated.second in 460..475)
+        assertEquals(636 to 1138, portrait.place(right, inset = 0))
+        val left = portrait.anchor(8, 151, LiquidFloatingContainer.DockSide.LEFT)
+        assertEquals(11 to 151, landscape.place(left, inset = 11))
+    }
+
+    @Test fun undockedPositionsRemainProportionalAndCollapsedAxesAreSafe() {
+        val full = BallTravel(600, 100..1300)
+        val free = full.anchor(150, 1000, LiquidFloatingContainer.DockSide.NONE)
+        assertEquals(300 to 390, BallTravel(1200, 90..490).place(free, inset = 10))
+        val tiny = BallTravel(0, 4..4)
+        assertEquals(0 to 4, tiny.place(free, inset = 500))
+        assertEquals(300 to 700, full.place(tiny.anchor(0, 4, LiquidFloatingContainer.DockSide.NONE), 0))
+        val docked = tiny.anchor(0, 4, LiquidFloatingContainer.DockSide.RIGHT)
+        assertEquals(0 to 4, tiny.place(docked, inset = 500))
+        assertEquals(595 to 700, full.place(docked, inset = 5))
+    }
+
     @Test fun smallScreensCanStartAndOpenMenusWithoutInvalidClampRanges() {
         for (density in listOf(.75f, 1f, 2.75f, 4f)) {
             for (size in listOf(28,56,128)) {
