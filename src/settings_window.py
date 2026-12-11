@@ -14556,13 +14556,18 @@ class SettingsWindow(QWidget):
                 matches.append(bsd[2].lower())
         return matches[0] if len(matches) == 1 else ""
 
-    def _compute_sha256(self, filepath):
+    def _compute_sha256(self, filepath, *, check_cancel=None):
         digest = hashlib.sha256()
         try:
             with open(filepath, "rb") as f:
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                while True:
+                    if check_cancel is not None:
+                        check_cancel()
+                    chunk = f.read(1024 * 1024)
+                    if not chunk:
+                        break
                     digest.update(chunk)
-        except Exception:
+        except OSError:
             return ""
         return digest.hexdigest().lower()
 
@@ -14815,11 +14820,11 @@ class SettingsWindow(QWidget):
             self._update_phase = "verifying"
             _emit_stage_text('stage_verify')
             verify_start = time.monotonic()
-            actual = self._compute_sha256(package_path)
+            actual = self._compute_sha256(package_path, check_cancel=self._check_update_cancel_requested)
             logger.info("Update SHA-256 verification took %.2f s", time.monotonic() - verify_start)
+            self._check_update_cancel_requested()
             if not actual or actual != expected:
                 raise RuntimeError("Контрольная сумма обновления не совпала (checksum mismatch).")
-            self._check_update_cancel_requested()
             if package_kind == ".zip" and not zipfile.is_zipfile(package_path):
                 raise RuntimeError("Скачанный файл не является zip архивом.")
 
