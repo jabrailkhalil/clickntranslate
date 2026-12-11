@@ -28,7 +28,7 @@
     <string name="btn_clear_region">Freie Region (verwenden Sie den Vollbildschirm)</string>
     <string name="btn_rom_guide">Systemkompatibilitätsführer (Autostart / Batterie Whitelist)</string>
     <string name="rom_guide_title">%1$s Kompatibilitätseinstellungen</string>
-    <string name="rom_guide_msg">Um zu vermeiden, im Hintergrund getötet zu werden: 1) auto-start; 2) fügen Sie zur Batterie-Whiteliste; 3) erlauben Hintergrund-Pop-ups. Tippen Sie auf OK, um die entsprechende Einstellungsseite zu öffnen.</string>
+    <string name="rom_guide_msg">Falls die schwebende Schaltfläche verschwindet, erlaube der App den automatischen Start, uneingeschränkte Akkunutzung und das Öffnen von Fenstern im Hintergrund. Tippe auf OK, um die Geräteeinstellungen zu öffnen.</string>
     <string name="rom_guide_ok">Einstellungen öffnen</string>
     <string name="rom_battery_ok">Auf Batterie weiße Liste ✓</string>
     <string name="rom_battery_pending">Nicht auf Batterie Whitelist</string>
@@ -369,7 +369,7 @@
     <string name="mlkit_missing_models_dialog_message">Die für den Einsatz benötigten Gerätemodelle %1$s → %2$s wurden nicht alle heruntergeladen %3$s.\n\nDie Modelle sind pro Sprache wiederverwendbar. Nach dem Herunterladen kann die Sprache offline in beide Richtungen mit anderen bereiten Sprachen übersetzt werden.</string>
     <string name="mlkit_missing_models_dialog_download">benötigte Modelle herunterladen</string>
     <string name="mlkit_missing_models_dialog_switch_llm">Wechsel in die Cloud LLM</string>
-    <string name="settings_youdao_app_key">Youdao App-ID (API Schlüssel</string>
+    <string name="settings_youdao_app_key">Youdao-App-ID (API-Schlüssel)</string>
     <string name="settings_youdao_app_secret">Youdao Das Geheimnis der Frau</string>
     <string name="settings_youdao_app_key_placeholder">Konsole → Anwendungen → App-ID</string>
     <string name="settings_youdao_app_secret_placeholder">App Secret der gleichen Anwendung</string>
@@ -416,7 +416,7 @@
     <string name="settings_tts_provider_label">TTS Anbieter</string>
     <string name="settings_tts_group_on_device">On-Device (Systemmotor, keine API Kosten)</string>
     <string name="settings_tts_group_local">Lokal (PC/PC/LAN HTTP Service)</string>
-    <string name="settings_tts_group_online">Online (provider) API, kann Gebühren erheben)</string>
+    <string name="settings_tts_group_online">Online (über die API des Anbieters, ggf. kostenpflichtig)</string>
     <string name="settings_tts_provider_system">System eingebaut</string>
     <string name="settings_tts_provider_generic_http">Generika HTTP</string>
     <string name="settings_tts_provider_volc">Volcengine</string>
@@ -603,7 +603,7 @@
     <string name="settings_tts_mimo_sample_hint">Offizielle Grenze: MP3/WAV nur; base64-codierte Probe darf 10 MB nicht überschreiten.</string>
     <string name="settings_test_connection">Prüfanschluss</string>
     <string name="settings_test_testing">Testen</string>
-    <string name="settings_test_ok_deepl_format">OK gebraucht %1$s / %2$s Holzkohle (Eisen)%3$d%% links)</string>
+    <string name="settings_test_ok_deepl_format">Erfolgreich. %1$s von %2$s Zeichen verbraucht (%3$d%% übrig)</string>
     <string name="settings_test_ok_deepl_custom_format">OK benutzerdefinierte Endpoint erreichbar, Beispiel: %1$s</string>
     <string name="settings_test_ok_openai_models_format">OK abgeholt %1$d Modelle — tippen Sie auf Modellnamen zu füllen</string>
     <string name="settings_test_ok_openai_chat_format">OK model=%1$s %2$d ms</string>
@@ -644,7 +644,7 @@
     <string name="settings_paddle_ai_studio_description">PPOCRv6 Online verwendet PaddleOCR AI Studio asynchron OCR Service. Holen Sie sich ein Access Token von der Seite unten, dann geben Sie es hier ein.</string>
     <string name="settings_paddle_ai_studio_open_page">Öffne PaddleOCR AI Studio in einem externen Browser</string>
     <string name="settings_external_browser_unavailable">Kein Browser steht zur Verfügung, um diesen Link zu öffnen.</string>
-    <string name="settings_ocr_intro">Wählen Sie die OCR Motor für den Texttyp:\n• Auto / Japanisch / Koreanisch / Chinesisch / Lateinisch: Google ML Kit on-device (kostenlos; erfasste Bilder und erkannter Text werden nicht hochgeladen SDK \"Auto\" wählt das Modell durch Erkennung von Hangul / kana; das Pinning einer bestimmten Sprache verbessert die Genauigkeit leicht.\n• PaddleOCR: on-device mehrsprachig; besser auf komplexen Layouts. Zuerst verwenden Sie Downloads ~20MB-Modelle. (Korean dict nicht gebündelt — verwenden ML Kit oder Cloud für Koreanisch.)\n• Manga-OCR (japanischer Manga, on-device, ≈ 160 MB; Encoder + Decoder + Tokenizer Dateien)\n• Baidu / Tencent Cloud: Cloud OCR mit API Schlüssel (pay-as-you-go); wählen Sie Koreanisch / Japanisch etc. unter \"Erkennungssprache\" als Rückfall.</string>
+    <string name="settings_ocr_intro">Wähle die Texterkennung für den Bildschirm.\nML Kit läuft auf dem Gerät. Die automatische Erkennung berücksichtigt Kana und Hangul. Japanisch, Koreanisch, Chinesisch oder lateinische Schrift lassen sich direkt auswählen. Bildschirmbilder und erkannter Text bleiben auf dem Gerät. Das SDK kann Nutzungsdaten senden.\nPaddleOCR lädt Modelle für mehrsprachige Texte und komplexe Layouts herunter (ca. 20 MB). Für Koreanisch nutze ML Kit oder einen Cloud-Dienst, da kein koreanisches Wörterbuch enthalten ist.\nManga OCR liest japanische Mangas auf dem Gerät. Die Komponenten des Modells belegen etwa 160 MB.\nBaidu und Tencent erkennen Text in der Cloud mit deinen API-Zugangsdaten. Wenn Japanisch, Koreanisch oder eine andere Sprache nicht erkannt wird, wähle sie manuell aus.</string>
     <string name="settings_baidu_api_key">Baidu API Schlüssel</string>
     <string name="settings_baidu_secret_key">Der Schlüssel für die Zukunft</string>
     <string name="settings_baidu_endpoint_label">Endpoint-Typ (jedes hat seine eigene freie Quote auf der Baidu-Konsole)</string>
@@ -658,7 +658,7 @@
     <string name="settings_baidu_no_loc_hint">\nOhne Standort: Textstapel vertikal auf der linken Seite des Bildschirms</string>
     <string name="settings_tencent_id_label">Tencent Geheime</string>
     <string name="settings_tencent_key_label">Tencent Gefällt mir?</string>
-    <string name="settings_tencent_endpoint_label">Aktionsart (jedes hat seine eigene Quote) Tencent Konsole)</string>
+    <string name="settings_tencent_endpoint_label">OCR-Methode von Tencent (jeweils eigenes Kontingent)</string>
     <string name="settings_tencent_endpoint_general_basic">Allgemeines</string>
     <string name="settings_tencent_endpoint_general_accurate">Genau</string>
     <string name="settings_tencent_endpoint_recognize_agent">Agenten</string>
@@ -921,7 +921,7 @@
     <string name="settings_search_item_volc">Volcengine Übersetzung (AK / SK / Region)</string>
     <string name="settings_search_item_baidu_fanyi">Baidu übersetzen Open API (AppID / Secret)</string>
     <string name="settings_search_item_tencent_translator">Tencent Cloud-Übersetzung (TMT)</string>
-    <string name="settings_search_item_deepl_advanced">DeepL Fortgeschrittene (Kunde) URL / Bearer / Protokoll / DeepLX)</string>
+    <string name="settings_search_item_deepl_advanced">DeepL-Protokoll, eigener Server und Authentifizierung</string>
     <string name="settings_search_item_niutrans">NiuTrans</string>
     <string name="settings_search_item_baidu_endpoint">Baidu OCR Endpunkt</string>
     <string name="settings_search_item_baidu_lang">Baidu OCR Sprache</string>
@@ -981,7 +981,7 @@
     <string name="log_category_ocr">OCR</string>
     <string name="log_category_translate">Übersetzen</string>
     <string name="log_category_crash">Crash</string>
-    <string name="log_export_header_format">Click\'n\'Translate Logs (%1$d Beiträge</string>
+    <string name="log_export_header_format">Click\'n\'Translate-Protokoll (%1$d Einträge)</string>
     <string name="log_export_export_time">Ausgeführt unter: </string>
     <string name="log_export_source">Quelle: </string>
     <string name="log_export_translated">Übersetzung: </string>
@@ -1011,17 +1011,17 @@
     <string name="lang_picker_search_placeholder">Sprache suchen</string>
     <string name="lang_picker_no_match">Keine passende Sprache</string>
     <string name="lang_picker_selected">Ausgewählt</string>
-    <string name="lang_picker_already_target">Ziel ausgewählt</string>
-    <string name="lang_picker_already_source">Quelle ausgewählt</string>
-    <string name="lang_picker_pin">Pinguin</string>
-    <string name="lang_picker_unpin">Unpin</string>
+    <string name="lang_picker_already_target">Zielsprache</string>
+    <string name="lang_picker_already_source">Ausgangssprache</string>
+    <string name="lang_picker_pin">Anheften</string>
+    <string name="lang_picker_unpin">Loslösen</string>
     <string name="toast_loop_off">Auto-Übersetzung</string>
     <string name="toast_loop_on">Auto übersetzen auf (alles %1$ss)</string>
     <string name="toast_loop_on_smart">Automatische Übersetzung: unveränderten Text abwarten (%1$d ms)</string>
-    <string name="toast_capture_failed">Capture hat versagt: kein Frame. Versuchen Sie, die Erfassung neu zu starten.</string>
+    <string name="toast_capture_failed">Kein Bildschirmbild verfügbar. Starte die Aufnahme erneut.</string>
     <string name="toast_shizuku_dry_run_failed">Shizuku Die Erfassung funktioniert nicht – wahrscheinlich nicht über ADB. Öffne die Shizuku App und starten Sie es mit ADB / Drahtloser Debug, oder wechseln Sie auf MediaProjection auf dem Hauptbildschirm.</string>
-    <string name="toast_ocr_failed_format">OCR fehlgeschlagen%1$s]: %2$s</string>
-    <string name="toast_ocr_unreliable_result">OCR Wenn das erfasste Bild leer, schwarz oder verwischt ist, überprüfen Sie, ob der Bildschirm-Sharing-Schutz aktiviert ist.</string>
+    <string name="toast_ocr_failed_format">Texterkennung fehlgeschlagen [%1$s]: %2$s</string>
+    <string name="toast_ocr_unreliable_result">Der Text konnte nicht zuverlässig erkannt werden. Bitte passe den Bereich an. Wenn das Bild leer, schwarz oder unscharf ist, prüfe, ob die App Bildschirmaufnahmen erlaubt.</string>
     <string name="menu_loop_translate">Automatisch übersetzen</string>
     <string name="toast_skill_switched_loop">Wählen Sie den Loop-Modus aus. Tippen Sie auf die schwimmende Kugel, um zu starten.</string>
     <string name="a11y_floating_ball">Click\'n\'Translate schwimmende Kugel</string>
@@ -1054,7 +1054,7 @@
     <string name="log_msg_manga_mask_debug_saved_format">Manga Maske Diagnose gespeichert (%1$s); akzeptierte Blasen: %2$d/%3$d</string>
     <string name="log_msg_manga_mask_debug_diagnostics_format">Manga Blasenentscheidungen: %1$s</string>
     <string name="log_msg_shizuku_dry_run_failed">Shizuku trocken-run gescheitert beim Servicestart — wahrscheinlich nicht über ADB. Stoppter Fangservice.</string>
-    <string name="log_msg_ocr_failed_format">OCR fehlgeschlagen%1$s]</string>
+    <string name="log_msg_ocr_failed_format">Texterkennung fehlgeschlagen [%1$s]</string>
     <string name="log_msg_ocr_results_format">Erkennt %1$d Block(en) [%2$s]: %3$s</string>
     <string name="log_msg_ocr_no_result_format">Kein Text in diesem Rahmen [%1$s]</string>
     <string name="log_msg_translate_failed_format">Übersetzen scheiterte [%1$s]</string>
@@ -1072,10 +1072,10 @@
     <string name="ocr_engine_paddle_onnx">PADDLE_ONNX</string>
     <string name="translator_engine_openai">OPENAI</string>
     <string name="translator_engine_deepl">DEEPL</string>
-    <string name="notif_channel_name">Capture &amp; übersetzen Service</string>
-    <string name="notif_channel_desc">Bodenerfassung + OCR + übersetzen</string>
-    <string name="notif_title">Click\'n\'Translate Laufen</string>
-    <string name="notif_text">Tippen Sie auf den schwimmenden Ball, um seinen aktuellen Modus lang drücken für das Menü</string>
+    <string name="notif_channel_name">Bildschirmaufnahme und Übersetzung</string>
+    <string name="notif_channel_desc">Bildschirmtext im Hintergrund erkennen und übersetzen</string>
+    <string name="notif_title">Click\'n\'Translate läuft</string>
+    <string name="notif_text">Tippe zum Übersetzen auf die schwebende Schaltfläche. Halte sie gedrückt, um das Menü zu öffnen.</string>
     <string name="a11y_desc">Für Volume-key Shortcuts und Input Translation verwendet. Input-Feld Text wird nur gelesen, wenn Sie auf den schwimmenden Ball tippen; Passwort-Eingabefelder werden nie gelesen.</string>
     <string name="a11y_summary">Click\'n\'Translate Shortcuts</string>
     <string name="baidu_endpoint_general_basic_name">Standard (ohne Standort)</string>
@@ -1100,7 +1100,7 @@
     <string name="ocr_lang_issue_msg">Quelle Sprache ist \"%1$s\"; der Strom OCR Motor kann es nicht gut erkennen.\nUmschalten auf \"%2$s\".</string>
     <string name="ocr_lang_issue_msg_tune">Quelle Sprache ist \"%1$s\"; der aktuelle \"%2$s\"Die Erkennungssprache des Motors ist \"%3$s\", die es vielleicht nicht gut erkennen.\nFrage stellen \"%4$s\" — tippen Sie auf \"Anwenden\" um anzupassen (Motor wird sich nicht ändern).</string>
     <string name="ocr_lang_issue_msg_source_tune">\"%1$s\" Anerkennungssprache ist \"%2$s\", aber die Quellsprache ist \"%3$s\".\nEmpfehlen Sie, die Quellsprache auf \" zu ändern%4$s\" — tippen Sie auf \"Anwenden\" um anzupassen.</string>
-    <string name="ocr_lang_issue_msg_keys_missing">Für \"%1$s\", \"%2$s\" (Wolke) OCR) wird empfohlen API Schlüssel in der OCR Einstellungen.</string>
+    <string name="ocr_lang_issue_msg_keys_missing">Versuche für %1$s die Engine %2$s. Trage vor dem Wechsel die API-Zugangsdaten in den OCR-Einstellungen ein.</string>
     <string name="ocr_lang_issue_btn_apply">Anwendbar</string>
     <string name="ocr_lang_issue_btn_setup">Gehen Sie zu den Einstellungen</string>
     <string name="ocr_lang_issue_btn_keep">Bleiben Sie ruhig</string>
@@ -1597,7 +1597,7 @@
     <string name="err_orientation_model_not_ready">Orientierungsmodell nicht bereit. Herunterladen oder Importieren Sie das ONNX Modell in Einstellungen.</string>
     <string name="err_orientation_model_all_mirrors_failed_format">%1$s fehlgeschlagen: %2$s. Überprüfen Sie Netzwerk/Proxy, oder verwenden Sie lokale Import.</string>
     <string name="err_orientation_model_rename_failed_format">Name %1$s -&gt; %2$s fehlgeschlagen</string>
-    <string name="default_dictionary_prompt">Du bist ein {source}→{target} zweisprachiger Wörterbuchassistent. Behandeln Sie die Benutzereingabe als ein einziges Wort oder feste Phrase und Ausgabe ONLY Folgender JSON — kein Abzeichen, kein Codezaun, keine Erklärung.\n{\n  \"lemma\": \"canonical form in {source}; leere Saite, wenn unbekannt,\n  \"phonetisch\": \"phonetisch / Aussprache in {source}; leere Saite, wenn unbekannt,\n  \"Senses\": [\n    {\n      \"pos\": \"part of speech, e.g. n./v./adj.\",\n      \"definitions\": [\"meanings in {target} die nur zu diesem Teil der Rede gehören\"],\n      \"form_note\": \"erklärt in {target} wie sich dieses Formular auf das Lemma bezieht; leere Zeichenkette, falls nicht zutreffend\"\n    }\n  ],\n  \"Inflections\": [\"Formlabel: inflected form in {source}; leeres Array, wenn nicht zutreffend\"],\n  \"Synonyme\": [\"gemeinsames Synonym oder nahesynonym in {source}; leeres Array, wenn unbekannt\"],\n  \"difficulty_notes\": [\"Erklärung in {target} jede seltene Bedeutung, spezialisierte Domain, Akronymerweiterung, kulturelle Referenz oder leicht verwirrte Nutzung; leeres Array für gewöhnliche Begriffe\"],\n  \"Beispiele\": [\n    { \"src\": \"{source} \"dst\": \"{target} Übersetzung\"\n  ]\n}\nRegeln:\n1. Muss gültig sein JSON mit genau diesen Schlüsseln, und jede Definition muss im Sinne für ihren eigenen Teil der Rede bleiben;\n2. Verwenden Sie leeren String / leeres Array für fehlende Informationen;\n3. Enthalten Sie maximal 6 geltende Inflections, 5 Synonyme und 2 Beispiele;\n4. Seltene Wörter, Fachbegriffe, Akronyme, kulturspezifische Namen und leicht verwirrte Nutzungen erfordern präzise Schwierigkeitsnotizen (maximal 3), ohne die Definitionen zu wiederholen; verwenden Sie ein leeres Array für gewöhnliche Begriffe;\n5. Nie übersetzen Sie das Ganze als Satz – immer ein Wörterbuch-Aufpassen.\n</string>
+    <string name="default_dictionary_prompt">Erstelle einen Wörterbucheintrag für das Wort oder die feste Wendung in {source}. Die Leser sprechen {target}.\nAntworte nur mit einem JSON-Objekt nach dem folgenden Schema. Behalte Feldnamen und Datentypen bei. Verwende weder Markdown noch eine Einleitung oder eine Übersetzung der gesamten Eingabe als Satz.\nGib die Grundform und die Aussprache an, soweit bekannt. Gruppiere die Bedeutungen nach Wortart und verwende dafür übliche Abkürzungen.\nSchreibe die Definitionen in {target}. Erkläre bei einer gebeugten Form im Feld form_note in {target}, wie sie mit der Grundform zusammenhängt.\nNutze eine leere Zeichenfolge für fehlende Textwerte und ein leeres Array für Listen ohne passende Einträge.\nGib höchstens sechs Wortformen, fünf Synonyme und zwei Satzpaare an. Ergänze bis zu drei kurze Hinweise zu seltenen Bedeutungen, Fachbegriffen, Abkürzungen, kulturellen Bezügen oder Verwechslungsgefahren. Lass die Liste bei gewöhnlichen Wörtern leer.\n\n{\n  \"lemma\": \"Grundform in {source}\",\n  \"phonetic\": \"Aussprache in {source}\",\n  \"senses\": [\n    {\n      \"pos\": \"Wortart\",\n      \"definitions\": [\n        \"Bedeutung\"\n      ],\n      \"form_note\": \"Bezug zur Grundform\"\n    }\n  ],\n  \"inflections\": [\n    \"grammatische Bezeichnung und Form in {source}\"\n  ],\n  \"synonyms\": [\n    \"Synonym in {source}\"\n  ],\n  \"difficulty_notes\": [\n    \"kurzer Hinweis in {target}\"\n  ],\n  \"examples\": [\n    {\n      \"src\": \"Beispielsatz in {source}\",\n      \"dst\": \"passende Übersetzung in {target}\"\n    }\n  ]\n}\n\nErsetze die Beispielwerte durch die Angaben für diesen Eintrag. Wiederhole die Definitionen in den Hinweisen nicht.\n</string>
     <string name="settings_translation_output_layout_label">Übersetzung Layout</string>
     <string name="settings_translation_output_direction_label">Übersetzungsauftrag</string>
     <string name="settings_translation_output_follow_title">Berücksichtigen Sie das erkannte Textlayout</string>

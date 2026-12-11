@@ -3,6 +3,7 @@ package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.Settings
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -159,6 +160,31 @@ class WordResultPromptTest {
             case.omittedFields.forEach { field ->
                 assertFalse("${case.name}: $field", case.prompt.contains("\"$field\""))
             }
+        }
+    }
+
+    @Test
+    fun localizedDictionaryExamplesRemainValidParserInputs() {
+        val res = requireNotNull(sourceFile("src/main/res/values/strings.xml").parentFile?.parentFile)
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        res.listFiles().orEmpty().filter { it.name.startsWith("values") }.forEach { dir ->
+            val file = File(dir, "strings.xml")
+            if (!file.isFile) return@forEach
+            val nodes = parser.parse(file).getElementsByTagName("string")
+            val element = (0 until nodes.length).map(nodes::item).firstOrNull {
+                it.attributes.getNamedItem("name")?.nodeValue == "default_dictionary_prompt"
+            } ?: return@forEach
+            val prompt = element.textContent.replace("\\n", "\n").replace("\\\"", "\"")
+            val label = dir.name
+            assertTrue(label, "{source}" in prompt && "{target}" in prompt)
+            val expanded = prompt.replace("{source}", "English").replace("{target}", "German")
+            val example = expanded.substring(expanded.indexOf('{'), expanded.lastIndexOf('}') + 1)
+            json.parseToJsonElement(example)
+            val entry = requireNotNull(parseWordResult(example, json)) { label }
+            assertTrue(label, entry.lemma.isNotBlank() && entry.phonetic.isNotBlank())
+            assertTrue(label, entry.senses.isNotEmpty() && entry.effectiveDefinitions().isNotEmpty())
+            assertTrue(label, entry.inflections.isNotEmpty() && entry.synonyms.isNotEmpty())
+            assertTrue(label, entry.difficultyNotes.isNotEmpty() && entry.examples.isNotEmpty())
         }
     }
 

@@ -28,7 +28,7 @@
     <string name="btn_clear_region">Región clara (utiliza la pantalla completa)</string>
     <string name="btn_rom_guide">Guía de compatibilidad del sistema (lista blanca automática de arranque / batería)</string>
     <string name="rom_guide_title">%1$s configuración de compatibilidad</string>
-    <string name="rom_guide_msg">Para evitar ser asesinado en el fondo: 1) permitir el arranque automático; 2) añadir a la lista blanca de batería; 3) permitir pop-ups de fondo. Pulse Aceptar para abrir la página de configuración correspondiente.</string>
+    <string name="rom_guide_msg">Si desaparece el botón flotante, permite que la aplicación se inicie automáticamente, funcione sin restricciones de batería y abra ventanas en segundo plano. Pulsa Aceptar para abrir los ajustes del dispositivo.</string>
     <string name="rom_guide_ok">Configuración abierta</string>
     <string name="rom_battery_ok">En la batería blancalista ✓</string>
     <string name="rom_battery_pending">No en la batería blancalista</string>
@@ -160,7 +160,7 @@
     <string name="gallery_export_floating_unavailable">Modo de ventana flotante no puede exportar imágenes traducidas</string>
     <string name="gallery_exporting">Exportación %1$d / %2$d</string>
     <string name="gallery_export_success">Exportado %1$d imagen(s) traducida.</string>
-    <string name="gallery_export_partial">Exportado %1$d imagenes); %2$d falló.</string>
+    <string name="gallery_export_partial">Imágenes exportadas: %1$d. Errores: %2$d.</string>
     <string name="gallery_export_empty">No hay resultados exitosos para exportar.</string>
     <string name="gallery_export_failed">La exportación falló: %1$s</string>
     <string name="gallery_preview_selected_name">Imagen %1$d</string>
@@ -416,7 +416,7 @@
     <string name="settings_tts_provider_label">TTS proveedor</string>
     <string name="settings_tts_group_on_device">En el dispositivo (motor del sistema, no API cargo)</string>
     <string name="settings_tts_group_local">Locales (PC/LAN HTTP servicios)</string>
-    <string name="settings_tts_group_online">Online (providente) API, puede incurrir en cargos)</string>
+    <string name="settings_tts_group_online">En línea (API del proveedor, puede tener coste)</string>
     <string name="settings_tts_provider_system">Sistema incorporado</string>
     <string name="settings_tts_provider_generic_http">Genérico HTTP</string>
     <string name="settings_tts_provider_volc">Volcengine</string>
@@ -603,7 +603,7 @@
     <string name="settings_tts_mimo_sample_hint">Límite oficial: MP3/WAV sólo; la muestra codificada de base64 no debe exceder 10 MB.</string>
     <string name="settings_test_connection">Conexión de prueba</string>
     <string name="settings_test_testing">Probando</string>
-    <string name="settings_test_ok_deepl_format">OK usado %1$s / %2$s chars (%3$d%% izquierda)</string>
+    <string name="settings_test_ok_deepl_format">Conexión correcta. %1$s de %2$s caracteres usados (queda un %3$d%%)</string>
     <string name="settings_test_ok_deepl_custom_format">Aceptar punto final personalizado alcanzable, muestra: %1$s</string>
     <string name="settings_test_ok_openai_models_format">Bien pillado %1$d modelos — toque para rellenar el nombre del modelo</string>
     <string name="settings_test_ok_openai_chat_format">OK modelo=%1$s %2$d ms</string>
@@ -611,7 +611,7 @@
     <string name="settings_test_ok_anthropic_message_format">OK Anthropic modelo=%1$s %2$d ms</string>
     <string name="settings_test_deepl_403_hint">check Free/Pro endpoint toggle coincide con tu llave</string>
     <string name="settings_test_pick_model">Elija un modelo de la lista</string>
-    <string name="settings_prompt_label">Plantilla de prontitud (prompt template){source} {target} se sustituirá)</string>
+    <string name="settings_prompt_label">Usa {source} y {target} en las instrucciones para indicar los idiomas seleccionados</string>
     <string name="settings_prompt_warn_missing_format">El aviso actual no utiliza el %1$s marcador de lugar; el texto rápido no seguirá cambios de idioma.</string>
     <string name="settings_prompt_warn_hint_format">Nota: una regla oculta aún obliga al idioma objetivo a \"%1$s\", por lo que el lenguaje de salida sigue siendo correcto.</string>
     <string name="settings_prompt_replace_target_format">Reemplazar \"%1$s\"con {target}</string>
@@ -633,7 +633,7 @@
     <string name="settings_ocr_chip_paddle">PaddleOCR</string>
     <string name="settings_ocr_chip_umi">UmiOCR</string>
     <string name="settings_ocr_chip_luna">LunaTranslator</string>
-    <string name="settings_ocr_group_local_http">Local HTTP (PC/)LAN servicios)</string>
+    <string name="settings_ocr_group_local_http">HTTP local (servicio en el PC o la red local)</string>
     <string name="settings_umi_ocr_url_label">UmiOCR API URL</string>
     <string name="settings_umi_ocr_url_placeholder">http://192.168.0.2:1224/api/ocr</string>
     <string name="settings_umi_ocr_url_hint">Corre UmiOCR en el PC, habilitar su HTTP servicio, y utilizar el PC LAN IP aquí. La aplicación envía PNG screenshots y espera la salida del dict con texto/score/box.</string>
@@ -644,7 +644,7 @@
     <string name="settings_paddle_ai_studio_description">PP-OCRv6 En línea utiliza el PaddleOCR AI Studio asincrónico OCR obtener una ficha de acceso desde la página de abajo, y luego entrar aquí.</string>
     <string name="settings_paddle_ai_studio_open_page">Abierto PaddleOCR AI Studio en un navegador externo</string>
     <string name="settings_external_browser_unavailable">No hay navegador disponible para abrir este enlace.</string>
-    <string name="settings_ocr_intro">Escoge el OCR motor para el tipo de texto:\n• Auto / Japonés / Coreano / Chino / Latino: Google ML Kit on-device (gratuito; imágenes capturadas y texto reconocido no se suben SDK puede conectarse para actualizaciones y métricas de rendimiento / uso). \"Auto\" elige el modelo mediante la detección de Hangul / kana; la fijación de un idioma específico mejora ligeramente la precisión.\n• PaddleOCR: en el dispositivo multilingüe; mejor en los diseños complejos. Primero utiliza las descargas ~20MB modelos. (Korean dict no empaquetado - utilizar ML Kit o nube para coreano.)\n• Manga-OCR (Manga japonesa, en el dispositivo, ♥ 160 MB; encoder + decodificador + fichas de tokenizer)\n• Baidu / Tencent Nube: nube OCR con API llave (pago-as-you-go); elegir coreano / japonés etc. bajo \"Lengua de reconocimiento\" como un retroceso.</string>
+    <string name="settings_ocr_intro">Elige cómo reconocer el texto de la pantalla.\nML Kit funciona en el dispositivo. El modo automático usa kana y hangul para identificar la escritura. Puedes seleccionar japonés, coreano, chino o alfabeto latino directamente. Las capturas y el texto se quedan en el dispositivo, aunque el SDK puede enviar datos de uso.\nPaddleOCR descarga modelos (unos 20 MB) para texto multilingüe y diseños complejos. Para coreano usa ML Kit o un servicio en la nube, ya que el diccionario coreano no está incluido.\nManga OCR reconoce manga japonés en el dispositivo. Los componentes del modelo ocupan unos 160 MB.\nBaidu y Tencent procesan el texto en la nube con tus credenciales de API. Si no se reconoce el japonés, el coreano u otro idioma, selecciónalo manualmente.</string>
     <string name="settings_baidu_api_key">Baidu API Clave</string>
     <string name="settings_baidu_secret_key">Baidu Secret Key</string>
     <string name="settings_baidu_endpoint_label">Tipo de punto final (cada uno tiene su propia cuota gratuita en la consola de Baidu)</string>
@@ -851,16 +851,16 @@
     <string name="paddle_version_v6_medium">PP-OCRv6 medio</string>
     <string name="paddle_version_v6_medium_desc">~132MB ~34.5M parámetros 50 idiomas</string>
     <string name="paddle_version_v6_full_languages">Simplificado chino, chino tradicional, inglés, japonés, francés, alemán, italiano, español, portugués, holandés, polaco, rumano, checo, sueco, noruego, danés, finlandés, húngaro, vietnamita, indonesio, malayo, azerbaiyano, afrikaans, bosnio, galés, estonio, irlandés, kurdo, lituano, letón, letón, galletón, ruso,</string>
-    <string name="settings_paddle_supported_languages_button">View supported languages (Ver los idiomas compatibles)%1$d)</string>
+    <string name="settings_paddle_supported_languages_button">Ver idiomas compatibles (%1$d)</string>
     <string name="settings_paddle_supported_languages_title">Idiomas apoyados por %1$s</string>
     <string name="settings_paddle_desc">PaddleOCR modelo en dispositivo. Elija v5 móvil, v6 minúscula, v6 pequeño, o v6 medio. La descarga automática utiliza el oficial de PaddlePaddle ONNX repositorios. Para la importación local, seleccione det.onnx, rec.onnx, y la inferencia del repositorio de reconocimiento.yml.</string>
     <string name="settings_paddle_btn_processing">Trabajando</string>
     <string name="settings_paddle_btn_auto_download">Descarga automática</string>
     <string name="settings_paddle_btn_local_import">Importar localmente</string>
     <string name="settings_paddle_btn_delete">Suprímase</string>
-    <string name="settings_paddle_status_ready_format">PaddleOCR listo ✓%1$d KB)</string>
+    <string name="settings_paddle_status_ready_format">PaddleOCR listo ✓ (%1$d KB)</string>
     <string name="settings_paddle_progress_failed_format">[%1$s] %2$s falló: %3$s</string>
-    <string name="settings_paddle_progress_done_format">✓ %1$s (continuación)%2$d KB) @ %3$s</string>
+    <string name="settings_paddle_progress_done_format">✓ %1$s completado (%2$d KB) · %3$s</string>
     <string name="settings_paddle_progress_format">[%1$s] %2$s %3$d%% (%4$d/%5$d KB)</string>
     <string name="settings_paddle_progress_simple_format">[%1$s] %2$s %3$d KB</string>
     <string name="settings_search_item_translator_engine">Motor de traductor</string>
@@ -920,7 +920,7 @@
     <string name="settings_search_item_google_mlkit">Traducción en el dispositivo</string>
     <string name="settings_search_item_volc">Volcengine traducción (AK / SK / región)</string>
     <string name="settings_search_item_baidu_fanyi">Baidu Translate Open API (AppID / Secreto)</string>
-    <string name="settings_search_item_tencent_translator">Tencent Traducción en la nubeTMT)</string>
+    <string name="settings_search_item_tencent_translator">Traducción de Tencent Cloud (TMT)</string>
     <string name="settings_search_item_deepl_advanced">DeepL avanzado (costo URL / Bearer / protocolo / DeepLX)</string>
     <string name="settings_search_item_niutrans">NiuTrans</string>
     <string name="settings_search_item_baidu_endpoint">Baidu OCR endpoint</string>
@@ -955,13 +955,13 @@
     <string name="settings_manga_ocr_btn_auto_download">Descarga automática</string>
     <string name="settings_manga_ocr_btn_local_import">Importar localmente</string>
     <string name="settings_manga_ocr_btn_delete">Suprímase</string>
-    <string name="settings_manga_ocr_status_ready_format">Manga OCR listo ✓%1$d MB)</string>
+    <string name="settings_manga_ocr_status_ready_format">Manga OCR listo ✓ (%1$d MB)</string>
     <string name="settings_manga_ocr_status_missing">Manga OCR modelo no descargado</string>
     <string name="settings_manga_ocr_status_missing_hint">Manga OCR no descargado. Utilice la descarga automática con la fuente de descarga de la red, o importar archivos locales.</string>
     <string name="settings_manga_ocr_status_checking">Comprobando</string>
     <string name="settings_manga_ocr_progress_format">[%1$s] %2$s %3$d%% (%4$d/%5$d KB)</string>
     <string name="settings_manga_ocr_progress_simple_format">[%1$s] %2$s %3$d KB</string>
-    <string name="settings_manga_ocr_progress_done_format">✓ %1$s (continuación)%2$d KB) @ %3$s</string>
+    <string name="settings_manga_ocr_progress_done_format">✓ %1$s completado (%2$d KB) · %3$s</string>
     <string name="settings_manga_ocr_progress_failed_format">[%1$s] %2$s falló: %3$s</string>
     <string name="settings_manga_ocr_download_failed_format">Descarga fallado: %1$s</string>
     <string name="settings_manga_ocr_imported_format">Importados %1$d archivos → %2$s</string>
@@ -1011,17 +1011,17 @@
     <string name="lang_picker_search_placeholder">Buscar un idioma</string>
     <string name="lang_picker_no_match">No hay idioma que coincida</string>
     <string name="lang_picker_selected">Seleccionado</string>
-    <string name="lang_picker_already_target">Meta seleccionada</string>
-    <string name="lang_picker_already_source">Fuente seleccionada</string>
-    <string name="lang_picker_pin">Pin</string>
-    <string name="lang_picker_unpin">Unpin</string>
+    <string name="lang_picker_already_target">Idioma de destino</string>
+    <string name="lang_picker_already_source">Idioma de origen</string>
+    <string name="lang_picker_pin">Fijar</string>
+    <string name="lang_picker_unpin">Desfijar</string>
     <string name="toast_loop_off">Autotransferencia</string>
     <string name="toast_loop_on">Auto traducir en (todos %1$ss)</string>
     <string name="toast_loop_on_smart">Traducción automática: esperar texto estable (%1$d ms)</string>
-    <string name="toast_capture_failed">Capture falló: no frame. Trate de reiniciar captura.</string>
+    <string name="toast_capture_failed">No se obtuvo ninguna imagen. Vuelve a iniciar la captura.</string>
     <string name="toast_shizuku_dry_run_failed">Shizuku la captura no funciona – probablemente no se empareja a través de ADB. Abrir el Shizuku aplicación y empezar con ADB / depuración inalámbrica, o cambiar a MediaProjection en la pantalla principal.</string>
-    <string name="toast_ocr_failed_format">OCR [Fruido]%1$s]: %2$s</string>
-    <string name="toast_ocr_unreliable_result">OCR La confianza es demasiado baja para detectar texto válido. Ajustar la región de captura. Si la imagen capturada está en blanco, negro o borrosa, compruebe si la protección de la pantalla compartida está habilitada.</string>
+    <string name="toast_ocr_failed_format">Error de reconocimiento de texto [%1$s]: %2$s</string>
+    <string name="toast_ocr_unreliable_result">No se pudo reconocer el texto con fiabilidad. Ajusta el área de captura. Si la imagen está vacía, negra o borrosa, comprueba si la aplicación permite capturas de pantalla.</string>
     <string name="menu_loop_translate">Traducción automática</string>
     <string name="toast_skill_switched_loop">Modo de bucle seleccionado. Pulsa la bola flotante para comenzar.</string>
     <string name="a11y_floating_ball">Click\'n\'Translate bola flotante</string>
@@ -1054,10 +1054,10 @@
     <string name="log_msg_manga_mask_debug_saved_format">Diagnóstico de máscara de Manga salvado (%1$s); burbujas aceptadas: %2$d/%3$d</string>
     <string name="log_msg_manga_mask_debug_diagnostics_format">Decisiones de burbujas Manga: %1$s</string>
     <string name="log_msg_shizuku_dry_run_failed">Shizuku falló en funcionamiento seco en el inicio del servicio, probablemente no emparejado a través ADB- Servicio de captura.</string>
-    <string name="log_msg_ocr_failed_format">OCR [Fruido]%1$s]</string>
+    <string name="log_msg_ocr_failed_format">Error de OCR [%1$s]</string>
     <string name="log_msg_ocr_results_format">Reconocida %1$d bloque(s) [%2$s]: %3$s</string>
     <string name="log_msg_ocr_no_result_format">No hay texto en este cuadro [%1$s]</string>
-    <string name="log_msg_translate_failed_format">Traducir fallido%1$s]</string>
+    <string name="log_msg_translate_failed_format">Error de traducción [%1$s]</string>
     <string name="log_msg_translate_failed_simple">Traducir fallido</string>
     <string name="log_msg_translate_exception_format">Traducir la excepción [%1$s]</string>
     <string name="log_msg_batch_translate_failed_format">Traducido por lotes fallido [%1$s]</string>
@@ -1072,10 +1072,10 @@
     <string name="ocr_engine_paddle_onnx">PADDLE_ONNX</string>
     <string name="translator_engine_openai">OPENAI</string>
     <string name="translator_engine_deepl">DEEPL</string>
-    <string name="notif_channel_name">Captura &amp;quot; servicio de traducción &amp;quot;</string>
-    <string name="notif_channel_desc">Captura de primer plano + OCR +</string>
-    <string name="notif_title">Click\'n\'Translate corriendo</string>
-    <string name="notif_text">Pulsa la bola flotante para ejecutar su modo actual de presión larga para el menú</string>
+    <string name="notif_channel_name">Captura y traducción de pantalla</string>
+    <string name="notif_channel_desc">Reconocimiento y traducción del texto en pantalla en segundo plano</string>
+    <string name="notif_title">Click\'n\'Translate en ejecución</string>
+    <string name="notif_text">Pulsa el botón flotante para traducir. Mantenlo pulsado para abrir el menú.</string>
     <string name="a11y_desc">Usado para atajos de volumen y traducción de entrada. El texto de campo de entrada se lee sólo cuando se toca la bola flotante; los campos de entrada de contraseña nunca se leen.</string>
     <string name="a11y_summary">Click\'n\'Translate Atajos</string>
     <string name="baidu_endpoint_general_basic_name">Estándar (sin ubicación)</string>
@@ -1100,7 +1100,7 @@
     <string name="ocr_lang_issue_msg">El lenguaje fuente es \"%1$s\"; la corriente actual OCR el motor puede no reconocerlo bien.\nRecomendar cambiar a \"%2$s\".</string>
     <string name="ocr_lang_issue_msg_tune">El lenguaje fuente es \"%1$s\"; la corriente \"%2$s\"El lenguaje de reconocimiento del motor es \"%3$s\", que puede no reconocerlo bien.\nRecomendar \"%4$s\" — pulsa \"Aplicar\" para ajustar (el motor no cambiará).</string>
     <string name="ocr_lang_issue_msg_source_tune">\"%1$s\"El lenguaje de reconocimiento es \"%2$s\", pero el lenguaje fuente es \"%3$s\".\nRecomendar cambiar el idioma fuente a \"%4$s\" — pulsa \"Aplicar\" para ajustar.</string>
-    <string name="ocr_lang_issue_msg_keys_missing">Para \"%1$s\", \"%2$s\"(Cerdo) OCR) se recomienda. Agregue el emparejado API llave en la OCR Ajustes.</string>
+    <string name="ocr_lang_issue_msg_keys_missing">Para %1$s, prueba %2$s. Antes de cambiar, añade sus credenciales de API en los ajustes de OCR.</string>
     <string name="ocr_lang_issue_btn_apply">Aplicar</string>
     <string name="ocr_lang_issue_btn_setup">Ir a la configuración</string>
     <string name="ocr_lang_issue_btn_keep">Mantener como-es</string>
@@ -1120,7 +1120,7 @@
     <string name="update_dialog_btn_open_release">Abrir página de lanzamiento</string>
     <string name="tencent_endpoint_general_basic_name">Impresión general</string>
     <string name="tencent_endpoint_general_accurate_name">Preciso</string>
-    <string name="tencent_endpoint_recognize_agent_name">AgenteLLM- mejorada)</string>
+    <string name="tencent_endpoint_recognize_agent_name">Agente (mejorado con un modelo de lenguaje)</string>
     <string name="tencent_endpoint_general_basic_desc">Más común, 1000/mes gratis</string>
     <string name="tencent_endpoint_general_accurate_desc">Más preciso pero más lento, 1000/mes gratis</string>
     <string name="tencent_endpoint_recognize_agent_desc">LLM- mejorado, bueno para el diseño complejo / escritura</string>
@@ -1169,7 +1169,7 @@
     <string name="settings_model_download_network_warning_unknown_format">La aplicación no pudo confirmar que el teléfono está en Wi-Fi %1$s puede utilizar datos móviles.</string>
     <string name="settings_model_download_network_warning_continue">Continuar descarga</string>
     <string name="settings_model_download_network_warning_cancel">Cancelar</string>
-    <string name="llm_status_ready">Listo%1$s MB)</string>
+    <string name="llm_status_ready">Listo (%1$s MB)</string>
     <string name="llm_status_missing">No descargado</string>
     <string name="llm_status_downloading_format">Descarga desde %1$s: %2$d / %3$d MB</string>
     <string name="settings_llm_inference_params_header">Parámetros de referencia</string>
@@ -1482,7 +1482,7 @@
     <string name="process_text_translate_failed">La traducción falló</string>
     <string name="process_text_need_overlay">Click\'n\'Translate necesita el permiso de \"Display over other apps\"</string>
     <string name="toast_word_select_ocr_failed_format">OCR (%1$s) falló: %2$s</string>
-    <string name="toast_word_select_translate_failed_format">Traducir (en inglés)%1$s) falló: %2$s</string>
+    <string name="toast_word_select_translate_failed_format">No se pudo traducir (%1$s): %2$s</string>
     <string name="toast_tts_failed_format">El discurso falló: %1$s</string>
     <string name="toast_tts_language_unavailable_format">El discurso falló: el motor de voz del sistema no soporta %1$s. Cambiar el lenguaje del habla o instalar sus datos de voz.</string>
     <string name="settings_section_arc_menu">Botones de menú Arc</string>
@@ -1545,8 +1545,8 @@
     <string name="settings_translation_preset_import_confirm_title">Importar estos presets?</string>
     <string name="settings_translation_preset_import_confirm_message">Importación %1$d preset(s). Presets reemplazados por nombre: %2$s</string>
     <string name="settings_translation_preset_import_none">Ninguno</string>
-    <string name="settings_translation_preset_imported_format">Importados %1$d preset(s)); replaced %2$d.</string>
-    <string name="settings_bundle_exported_format">Ajustes portátiles exportados, %1$d preset(s) personalizado %2$d font(s), and %3$d ítems de terminología). No se incluyeron credenciales, puntos finales privados, hosts permitidos y geometría de dispositivos.</string>
+    <string name="settings_translation_preset_imported_format">Perfiles importados: %1$d. Sustituidos: %2$d.</string>
+    <string name="settings_bundle_exported_format">Perfiles exportados: %1$d. Fuentes: %2$d. Términos: %3$d. El archivo no incluye claves de API, direcciones de servidores privados, hosts permitidos ni posiciones en pantalla.</string>
     <string name="settings_bundle_export_failed_format">Ajustes de la exportación falló: %1$s</string>
     <string name="settings_bundle_import_failed_format">Las opciones de importación fallaron: %1$s</string>
     <string name="settings_bundle_import_confirm_title">Importar estos ajustes?</string>
@@ -1589,7 +1589,7 @@
     <string name="settings_orientation_model_btn_local_import">Importar localmente</string>
     <string name="settings_orientation_model_btn_delete">Suprímase</string>
     <string name="settings_orientation_model_progress_failed_format">[%1$s] %2$s falló: %3$s</string>
-    <string name="settings_orientation_model_progress_done_format">%1$s (continuación)%2$d KB) @ %3$s</string>
+    <string name="settings_orientation_model_progress_done_format">%1$s completado (%2$d KB) · %3$s</string>
     <string name="settings_orientation_model_progress_format">[%1$s] %2$s %3$d%% (%4$d/%5$d KB)</string>
     <string name="settings_orientation_model_progress_simple_format">[%1$s] %2$s %3$d KB</string>
     <string name="settings_orientation_model_download_failed_format">Descarga fallado: %1$s</string>
@@ -1597,7 +1597,7 @@
     <string name="err_orientation_model_not_ready">Modelo de orientación no listo. Descargar o importar el ONNX modelo en Ajustes.</string>
     <string name="err_orientation_model_all_mirrors_failed_format">%1$s falló: %2$s. Comprobar red/proxy, o utilizar importación local.</string>
     <string name="err_orientation_model_rename_failed_format">renombre %1$s -&gt; %2$s fallado</string>
-    <string name="default_dictionary_prompt">Eres un {source}→{target} Asistente de diccionario bilingüe. Trate la entrada del usuario como una sola palabra o frase fija y salida ONLY los siguientes: JSON - sin marcación, sin cerca de código, sin explicación.\n{\n  \"lemma\": \"canonical form in {source}; cuerda vacía si desconocida\",\n  \"phonetic\": \"phonetic / pronunciación en {source}; cuerda vacía si desconocida\",\n  \"Senses\":\n    {\n      \"pos\": \"part of speech, e.g. n./v./adj.\",\n      \"definitions\": [\"meanings in {target} que pertenecen sólo a esta parte del discurso\"],\n      \"form_note\": {target} cómo este formulario se relaciona con el lema; cadena vacía si no es aplicable\"\n    }\n  ],\n  \"inflexiones\": [\"form label: inflected form in {source}; matriz vacía cuando no se aplica\"],\n  \"sinónimos\": [\"sinónimo común o casi sinónimo en {source}; array vacío si desconocido\"],\n  \"difficulty_notes\": {target} cualquier significado raro, dominio especializado, expansión acrónica, referencia cultural o uso fácilmente confuso; matriz vacía para términos ordinarios\"],\n  \"examples\":\n    { \"src\": \"{source} ejemplo\", \"dst\": \"{target} traducción\n  ]\n}\nReglas:\n1. Debe ser válida JSON con exactamente estas claves, y cada definición debe permanecer dentro del sentido por su propia parte del discurso;\n2. Usar cadena vacía / matriz vacía para información perdida;\n3. Incluir en la mayoría de las 6 inflexiones aplicables, 5 sinónimos y 2 ejemplos;\n4. Las palabras raras, términos especializados, siglas, nombres específicos de la cultura y usos fácilmente confusos requieren notas de dificultad concisa (en la mayoría de 3) sin repetir las definiciones; utilizar un array vacío para términos ordinarios;\n5. Nunca traducir todo como una frase — siempre una búsqueda de diccionario.\n</string>
+    <string name="default_dictionary_prompt">Crea una entrada de diccionario para la palabra o expresión fija en {source} dirigida a quien lee en {target}.\nDevuelve un único objeto JSON con los nombres y tipos de campo del ejemplo. Omite Markdown, las introducciones y la traducción de toda la consulta como una oración.\nIndica el lema y su pronunciación si los conoces. Agrupa los significados por categoría gramatical y usa una abreviatura habitual para cada categoría.\nEscribe las definiciones en {target}. Si se trata de una forma flexionada, explica en {target} su relación con el lema en el campo form_note.\nUsa una cadena vacía para el texto desconocido y una lista vacía si no hay elementos aplicables.\nIncluye hasta seis formas flexionadas, cinco sinónimos y dos pares de oraciones. Añade hasta tres notas breves sobre sentidos poco frecuentes, tecnicismos, abreviaturas, referencias culturales o posibles confusiones. Para las entradas corrientes, deja la lista de notas vacía.\n\n{\n  \"lemma\": \"lema en {source}\",\n  \"phonetic\": \"pronunciación en {source}\",\n  \"senses\": [\n    {\n      \"pos\": \"categoría gramatical\",\n      \"definitions\": [\n        \"significado\"\n      ],\n      \"form_note\": \"relación con el lema\"\n    }\n  ],\n  \"inflections\": [\n    \"etiqueta gramatical y forma en {source}\"\n  ],\n  \"synonyms\": [\n    \"sinónimo en {source}\"\n  ],\n  \"difficulty_notes\": [\n    \"nota breve en {target}\"\n  ],\n  \"examples\": [\n    {\n      \"src\": \"oración en {source}\",\n      \"dst\": \"traducción de la oración al idioma {target}\"\n    }\n  ]\n}\n\nSustituye los valores de ejemplo por los datos de esta consulta. Las notas no deben repetir las definiciones.\n</string>
     <string name="settings_translation_output_layout_label">Distribución de la traducción</string>
     <string name="settings_translation_output_direction_label">Orden de traducción</string>
     <string name="settings_translation_output_follow_title">Siga la distribución de texto reconocida</string>
