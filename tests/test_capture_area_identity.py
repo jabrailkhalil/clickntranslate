@@ -24,9 +24,11 @@ def synthetic_monitors_only(monkeypatch):
         monkeypatch.setattr(QtWidgets.QApplication, name, staticmethod(blocked))
 
 
-def monitor(*, metadata=None, bounds=(-1600, -100, 1600, 900), dpi=96):
+def monitor(*, metadata=None, bounds=(-1600, -100, 1600, 900), dpi=96, dpr=None):
     value = SimpleNamespace(name=lambda: 'same-port', geometry=lambda: QtCore.QRect(*bounds),
                             logicalDotsPerInch=lambda: dpi)
+    if dpr is not None:
+        value.devicePixelRatio = lambda: dpr
     for key, text in (metadata or {}).items():
         setattr(value, key, lambda text=text: text)
     return value
@@ -117,6 +119,50 @@ def test_ordinary_integer_and_fractional_dpi_keep_their_coordinates(dpi):
     assert regions.resolve_area(saved, current) == QtCore.QRect(-1500, 100, 300, 120)
 
 
+def test_changed_device_scale_cannot_reuse_a_saved_area_at_the_same_logical_dpi():
+    saved = saved_area(monitor(dpi=96, dpr=1.25))
+    moved = monitor(bounds=(-1900, -300, 1600, 900), dpi=96, dpr=1.25)
+    different_scale = monitor(dpi=96, dpr=1.5)
+    assert regions.resolve_area(saved, different_scale) is None
+    assert restore(saved, different_scale).memory_hint.value == regions.text('en', 'unavailable')
+    assert regions.resolve_area(saved, moved) == QtCore.QRect(-1800, -100, 300, 120)
+    assert saved['screen']['dpr'] == 1.25
+
+
+def test_legacy_record_without_device_scale_still_restores_on_the_same_screen():
+    saved = saved_area(monitor())
+    assert 'dpr' not in saved['screen']
+    screen = monitor(dpi=96, dpr=1.25)
+    assert restore(saved, screen)._preview_rect == QtCore.QRect(100, 200, 300, 120)
+
+
+def test_disconnected_monitor_while_restoring_does_not_break_other_settings():
+    stored = saved_area(monitor())
+    before = copy.deepcopy(stored)
+    unplugged = monitor()
+    unplugged.name = mock.Mock(side_effect=RuntimeError('synthetic deleted QScreen'))
+    preview = restore(stored, unplugged)
+    assert preview._preview_rect is None
+    assert preview.memory_hint.value == regions.text('en', 'unavailable')
+    assert stored == before
+
+
+def test_import_preserves_device_scale_on_the_saved_area():
+    stored = saved_area(monitor())
+    stored['screen']['dpr'] = 1.25
+    payload = sw.settings_export_payload({'theme': 'Темная', 'last_translate_area': stored})
+    assert sw.validated_import_settings(payload, main.DEFAULT_CONFIG) == {
+        'theme': 'Темная', 'last_translate_area': stored,
+    }
+
+
+@pytest.mark.parametrize('dpr', [None, True, 0, float('inf'), 10 ** 500, '1.25'])
+def test_invalid_saved_device_scale_is_not_silently_trusted(dpr):
+    stored = saved_area(monitor())
+    stored['screen']['dpr'] = dpr
+    assert regions.validated_area(stored) is None
+
+
 @pytest.mark.parametrize('mode', ['translate', 'copy'])
 def test_disabled_memory_does_not_read_an_unusable_saved_record_or_screen(monkeypatch, mode):
     monkeypatch.setattr(regions, 'resolve_area', mock.Mock(side_effect=AssertionError('disabled area was read')))
@@ -129,16 +175,18 @@ def test_disabled_memory_does_not_read_an_unusable_saved_record_or_screen(monkey
     value._update_memory_actions.assert_called_once_with()
 
 
-@pytest.mark.parametrize('change', ['moved', 'dpi', 'removed', 'deleted-screen'])
+@pytest.mark.parametrize('change', ['moved', 'dpi', 'device-scale', 'removed', 'deleted-screen'])
 def test_preview_confirmation_rejects_changed_topology_without_capturing(monkeypatch, change):
-    original = monitor()
+    original = monitor(dpr=1.25)
     old_bounds = original.geometry()
     identity = regions.screen_identity(original)
     current = original
     if change == 'moved':
-        current = monitor(bounds=(900, -200, 1600, 900))
+        current = monitor(bounds=(900, -200, 1600, 900), dpr=1.25)
     elif change == 'dpi':
-        current = monitor(dpi=144)
+        current = monitor(dpi=144, dpr=1.25)
+    elif change == 'device-scale':
+        current = monitor(dpi=96, dpr=1.5)
     elif change == 'deleted-screen':
         current = monitor()
         current.name = mock.Mock(side_effect=RuntimeError('synthetic deleted QScreen'))
