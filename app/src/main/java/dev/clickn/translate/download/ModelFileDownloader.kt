@@ -112,7 +112,12 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
                         if (plan.append && known != null && description.etag != null && known.etag != null &&
                             !sameRepresentation(description, known)) throw ModelDownloadResumeException("Model version changed")
                         val trusted = known?.takeIf { sameRepresentation(description, it) }
+                        // A 206 response to If-Range may omit ETag. Preserve the strong
+                        // validator actually sent so a second interruption can still resume.
+                        val usedValidator = if (plan.append && response.header("ETag") == null)
+                            strongEtag(response.request.header("If-Range")) else null
                         val record = description.copy(
+                            etag = description.etag ?: usedValidator,
                             total = plan.expectedTotal.takeIf { it >= 0 } ?: trusted?.total ?: -1L,
                             sha256 = description.sha256 ?: trusted?.sha256,
                         )

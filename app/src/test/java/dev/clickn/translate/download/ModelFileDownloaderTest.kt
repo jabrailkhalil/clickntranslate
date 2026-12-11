@@ -96,6 +96,31 @@ class ModelFileDownloaderTest {
         }
     }
 
+    @Test fun repeatedInterruptionKeepsTheValidatorWhenPartialResponseOmitsEtag() = runBlocking {
+        val dest = File(folder.newFolder(), "model")
+        val first = fixture { response(it, bytes = data.copyOf(4), total = data.size.toLong()) }
+        try { first.download(dest); fail("truncation must fail") } catch (_: IOException) { }
+
+        val interruptedResume = fixture { request ->
+            if (request.method == "HEAD") response(request)
+            else response(request, 206, data.copyOfRange(4, 8), (data.size - 4).toLong(),
+                etag = null, range = "bytes 4-${data.lastIndex}/${data.size}")
+        }
+        try { interruptedResume.download(dest); fail("truncated resume must fail") } catch (_: IOException) { }
+        assertEquals(8L, File(dest.path + ".tmp").length())
+        val recovered = fixture { request ->
+            if (request.method == "HEAD" || request.header("Range") == null) response(request)
+            else response(request, 206, data.copyOfRange(8, data.size),
+                etag = null, range = "bytes 8-${data.lastIndex}/${data.size}")
+        }
+        recovered.download(dest)
+        val get = recovered.requests.single { it.method == "GET" }
+        assertEquals("bytes=8-", get.header("Range"))
+        assertEquals("\"v1\"", get.header("If-Range"))
+        assertArrayEquals(data, dest.readBytes())
+        assertFalse(File(dest.path + ".tmp").exists())
+    }
+
     @Test fun invalidRangeRetriesOnlyOnceAndPreservesInstalledFile() = runBlocking {
         for (code in listOf(206, 416)) {
             val dest = File(folder.newFolder(), "model")
