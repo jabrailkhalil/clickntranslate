@@ -41,6 +41,34 @@ def test_adjacent_lines_and_missing_boxes_stay_separate():
     assert ocr_text_from_items([]) == ''
 
 
+@pytest.mark.parametrize('bad_box', [None, [], [[4]], [['bad', 1]], [[0, 0], [float('nan'), 30]]])
+@pytest.mark.parametrize('engine', ['rapidocr', 'easyocr'])
+def test_missing_geometry_keeps_plain_text_but_cannot_create_a_fullscreen_label(monkeypatch, engine, bad_box):
+    import json
+    from PIL import Image
+
+    raw = [(box(10, 4, 80, 20), 'Visible', .92), (bad_box, 'Other text', float('nan'))]
+    items = getattr(ocr_worker, '_parse_' + engine + '_output')(raw)
+    encoded = json.dumps(ocr_worker._result_for_items('screen', items, 10), allow_nan=False)
+    payload = json.loads(encoded)
+    assert payload['text'] == 'Visible\nOther text'
+    assert payload['confidence'] == .92
+    assert 'Other text' in ocr_text_from_items(payload['items'], join_paragraphs=True)
+    monkeypatch.setattr(ocr, '_call_native_ocr_worker', lambda *args, **kwargs: {'results': [payload]})
+    assert ocr._recognize_image_layout(Image.new('RGB', (100, 30)), engine, 'en') == [(10, 4, 70, 16, 'Visible')]
+
+
+@pytest.mark.parametrize('module', [ocr, ocr_worker])
+def test_rapidocr_partial_arrays_and_bad_confidence_do_not_discard_text(module):
+    from types import SimpleNamespace
+
+    output = SimpleNamespace(txts=['Hola', 'mundo', '¡Bien!'], boxes=[box(0, 2, 20, 12)],
+                             scores=[.98, None, 'n/a'])
+    items = module._parse_rapidocr_output(output)
+    assert [(text, score) for _, text, score in items] == [('Hola', .98), ('mundo', 0), ('¡Bien!', 0)]
+    assert ocr_worker._result_for_items('screen', items, 10)['text'] == 'Hola\nmundo\n¡Bien!'
+
+
 def test_large_drop_cap_does_not_merge_two_lines():
     items = [
         (box(25, 0, 100, 15), 'first', .9),
