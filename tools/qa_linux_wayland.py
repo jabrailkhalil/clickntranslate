@@ -8,6 +8,7 @@ This probe writes a synthetic string into the test desktop's clipboard.
 import argparse
 import json
 from math import floor
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -148,6 +149,15 @@ def run():
         check('clipboard_write', platform_support.copy_text(sample))
         pasted = subprocess.check_output(['wl-paste', '--no-newline'], timeout=5).decode('utf-8')
         check('clipboard_roundtrip', pasted == sample)
+        if (os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('WLR_BACKENDS') == 'headless'
+                and {screen.name() for screen in app.screens()} == set(WALLPAPERS)):
+            from selection_platform import read_primary_selection
+            selection = 'Primary only: 日本語 مرحبا'
+            subprocess.run(['wl-copy', '--primary', '--type', 'text/plain;charset=utf-8'],
+                           input=selection.encode('utf-8'), check=True, timeout=5)
+            check('wayland_primary', read_primary_selection(use_qt=False, explicit=True) == selection)
+            pasted = subprocess.check_output(['wl-paste', '--no-newline'], timeout=5).decode('utf-8')
+            check('primary_preserved_clipboard', pasted == sample)
     except Exception as error:
         report['failures'].append(f'{type(error).__name__}: {error}')
     report['passed'] = not report['failures']

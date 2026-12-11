@@ -13394,9 +13394,9 @@ class DarkThemeApp(QMainWindow):
                                        anchor=QApplication.activeWindow(), success=False)
 
     def _read_primary_selection(self):
-        """Worker fallback for XWayland clients with no Qt PRIMARY selection."""
+        """Read a manually requested PRIMARY on Wayland or X11 in the worker."""
         from selection_platform import read_primary_selection
-        return read_primary_selection(use_qt=False)
+        return read_primary_selection(use_qt=False, explicit=True)
 
     @_selection_hotkey
     def launch_translate_selection(self, expected_target=None, **request_options):
@@ -13453,6 +13453,13 @@ class DarkThemeApp(QMainWindow):
                 except Exception:
                     logging.debug("Could not identify the macOS selection window", exc_info=True)
 
+        # A visible dialog can auto-copy on the GUI thread. A hidden one copies
+        # from this worker. Both must respect copies made during translation.
+        watch_clipboard = (not replace_selection and (platform_support.IS_WINDOWS or platform_support.IS_MAC)
+                           and (self.config.get("copy_translated_text", False)
+                                or result_window_hidden_for(self.config, "selection")))
+        original_sequence = _clipboard_sequence_number() if watch_clipboard else None
+
         def _do_copy_and_translate():
             from PyQt5 import sip
             lang = self.config.get("interface_language", "ru")
@@ -13461,6 +13468,7 @@ class DarkThemeApp(QMainWindow):
             translation_received = False
             edit_target = None
             keep_newer_clipboard = False
+            copy_sequence = original_sequence
 
             def owner_deleted():
                 return isinstance(self, QtCore.QObject) and sip.isdeleted(self)
@@ -13486,8 +13494,10 @@ class DarkThemeApp(QMainWindow):
             def show_result(*payload):
                 if request_cancelled():
                     return
-                if _request_token is not None:
-                    self._companion_selection_result_signal.emit(_request_token, payload)
+                sequence = copy_sequence if payload[1] else None
+                delivery = getattr(self, '_companion_selection_result_signal', None)
+                if delivery is not None and (_request_token is not None or sequence is not None):
+                    delivery.emit(_request_token, (sequence, payload))
                 else:
                     self._show_selection_signal.emit(*payload)
 
@@ -13700,6 +13710,10 @@ class DarkThemeApp(QMainWindow):
                     return
                 original_selection = text
                 text = text.strip()
+                if watch_clipboard and clipboard_preservation is not None:
+                    # The explicit copy fallback legitimately advanced the
+                    # sequence. Its own claim is checked again after the wait.
+                    copy_sequence = _clipboard_sequence_number()
                 if request_cancelled():
                     restore_captured_clipboard(force=True)
                     return
@@ -13723,6 +13737,11 @@ class DarkThemeApp(QMainWindow):
 
                 save_translation_history(text, translated, target_code)
 
+                if watch_clipboard and not keep_newer_clipboard:
+                    if clipboard_preservation is not None:
+                        keep_newer_clipboard = not clipboard_preservation.owns_clipboard()
+                    elif copy_sequence is not None:
+                        keep_newer_clipboard = _clipboard_sequence_number() != copy_sequence
                 if keep_newer_clipboard:
                     show_result(translated, False, lang, self.config.get('theme', 'Темная'),
                                 text, source_code, target_code)
@@ -13844,9 +13863,14 @@ class DarkThemeApp(QMainWindow):
             self._hide_status_signal.emit()
 
     @QtCore.pyqtSlot(object, object)
-    def _show_companion_selection_result(self, token, payload):
-        if not token.is_set():
-            self._show_selection_signal.emit(*payload)
+    def _show_companion_selection_result(self, token, delivery):
+        if token is not None and token.is_set():
+            return
+        sequence, payload = delivery
+        if sequence is not None and _clipboard_sequence_number() != sequence:
+            # A user copy can also arrive between the worker and this Qt slot.
+            payload = (payload[0], False, *payload[2:])
+        self._show_selection_signal.emit(*payload)
 
     def _show_selection_translation(self, translated, auto_copy, lang, theme,
                                     source_text="", source_lang="", target_lang=""):

@@ -447,6 +447,7 @@ def test_linux_primary_is_pinned_before_the_worker_and_only_cli_runs_off_thread(
     owner._read_primary_selection = main.DarkThemeApp._read_primary_selection.__get__(owner)
     monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
     monkeypatch.setattr(platform_support, 'IS_LINUX', True)
+    monkeypatch.setattr(platform_support, 'is_wayland', lambda: False)
     clipboard = isolated_clipboard
     clipboard.setText('Clipboard untouched')
     clipboard.setText('Original selection' if source == 'qt' else '', clipboard.Selection)
@@ -572,6 +573,39 @@ def test_a_copy_made_while_preparing_capture_is_never_replaced_by_the_source(cap
     assert generations == [clipboard.sequence] and clipboard.text == external
     capture.copy_shortcut.assert_not_called()
     capture.provider.assert_not_called()
+
+
+@pytest.mark.parametrize('system', ['windows', 'macos'])
+@pytest.mark.parametrize('hidden', [True, False])
+@pytest.mark.parametrize('preloaded', [True, False])
+@pytest.mark.parametrize('external_copy', [None, 'same_text', 'different_text'])
+def test_plain_translation_preserves_copies_made_while_waiting_for_provider(
+        capture, monkeypatch, system, hidden, preloaded, external_copy):
+    owner = SelectionRequest(copy_translated_text=not hidden,
+                             result_window_hidden_modes=['selection'] if hidden else [])
+    target = setup_fake_mac(capture, monkeypatch)[0] if system == 'macos' else 42
+    clipboard = capture.clipboard
+    monkeypatch.setattr('selection_platform.read_selected_text', lambda **_kwargs: '')
+    publication = []
+
+    def translate(*_args):
+        if external_copy:
+            clipboard.copy(clipboard.text if external_copy == 'same_text' else 'My new copy')
+            publication.append((clipboard.sequence, clipboard.text))
+        return 'Translated selection'
+
+    capture.provider.side_effect = translate
+    owner.launch_translate_selection(expected_target=target, preloaded_text='Source selection' if preloaded else '')
+    assert owner.finished == [True]
+    if external_copy:
+        assert publication == [(clipboard.sequence, clipboard.text)]
+        assert owner.shown_dialogs[0][:2] == ('Translated selection', False)
+        main.save_copy_history.assert_not_called()
+    elif hidden:
+        assert clipboard.text == 'Translated selection'
+        assert not owner.shown_dialogs
+    else:
+        assert owner.shown_dialogs[0][:2] == ('Translated selection', True)
 
 
 @pytest.mark.parametrize('system', ['windows', 'macos'])

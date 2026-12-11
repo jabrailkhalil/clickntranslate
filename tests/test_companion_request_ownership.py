@@ -181,6 +181,26 @@ def test_queued_result_and_status_are_rechecked_when_the_gui_delivers_them(reque
     assert owner.statuses == [] and owner.results == [] and owner.hidden == []
 
 
+@pytest.mark.parametrize('companion', [True, False])
+@pytest.mark.parametrize('changed', [True, False])
+def test_auto_copy_checks_again_when_qt_delivers_the_result(requests, monkeypatch, companion, changed):
+    owner = requests.owner
+    owner.config['copy_translated_text'] = True
+    sequence = [11]
+    monkeypatch.setattr(main, '_clipboard_sequence_number', lambda: sequence[0])
+    assert owner.launch_translate_selection(expected_target=101, _request_token=Event() if companion else None)
+    worker = Thread(target=requests.jobs[-1].run)
+    worker.start()
+    worker.join(3)
+    assert not worker.is_alive() and not owner.results
+    if changed:
+        sequence[0] += 1
+    for _ in range(4):
+        requests.app.processEvents()
+    assert len(owner.results) == 1
+    assert owner.results[0][:2] == ('Translated First source', not changed)
+
+
 def test_native_owner_disposal_cannot_leave_worker_emitting_into_a_deleted_qobject(monkeypatch):
     jobs = []
     monkeypatch.setattr(main.threading, 'Thread',

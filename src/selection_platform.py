@@ -13,7 +13,7 @@ logger = logging.getLogger("clickntranslate.selection")
 
 
 def read_qt_primary_selection(app=None):
-    """Snapshot PRIMARY on the GUI thread only. Never run subprocesses here."""
+    """A GUI-thread snapshot, or None when Qt cannot read PRIMARY."""
     try:
         from PyQt5.QtCore import QThread
         if app is None:
@@ -26,16 +26,19 @@ def read_qt_primary_selection(app=None):
                 return str(clipboard.text(clipboard.Selection) or '').strip()
     except Exception:
         logger.debug("Qt PRIMARY selection read failed", exc_info=True)
-    return ""
+    return None
 
 
-def read_primary_selection(app=None, *, use_qt=True):
-    """Linux/X11 PRIMARY, including the XWayland fallback for a worker."""
+def read_primary_selection(app=None, *, use_qt=True, explicit=False):
+    """Read PRIMARY only. Reserve Wayland paste requests for explicit actions."""
     if use_qt:
         selection = read_qt_primary_selection(app)
         if selection:
             return selection
-    for command in (["xclip", "-o", "-selection", "primary"], ["xsel", "--primary", "--output"]):
+    commands = [["xclip", "-o", "-selection", "primary"], ["xsel", "--primary", "--output"]]
+    if explicit and platform_support.is_wayland():
+        commands.insert(0, ["wl-paste", "--primary", "--type", "text", "--no-newline"])
+    for command in commands:
         if not shutil.which(command[0]):
             continue
         try:
@@ -46,8 +49,10 @@ def read_primary_selection(app=None, *, use_qt=True):
                 timeout=3,
                 env=platform_support.system_subprocess_env(),
             )
-            if completed.returncode == 0 and completed.stdout.strip():
-                return completed.stdout.strip()
+            if completed.returncode == 0:
+                text = completed.stdout.strip()
+                if text or command[0] == "wl-paste":
+                    return text  # A blank Wayland selection must not revive old X11 text.
         except (OSError, UnicodeError, subprocess.TimeoutExpired):
             continue
     return ""
@@ -59,7 +64,9 @@ def read_selected_text(*, allow_copy_fallback=False, primary_text=None, validate
         return ""
     if platform_support.IS_LINUX:
         if primary_text is not None:
-            return primary_text.strip() or read_primary_selection(use_qt=False)
+            # An empty PRIMARY is normal between selections. Do not fork
+            # xclip and xsel on every 350 ms passive poll or read stale text.
+            return primary_text.strip()
         return read_primary_selection()
     if platform_support.IS_MAC:
         from macos_desktop import read_foreground_selected_text
