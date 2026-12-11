@@ -265,11 +265,28 @@ def test_missing_windows_language_opens_active_engine_and_returns_updated_choice
         window._hotkey_language_dialog.close()
 
 
+@pytest.mark.parametrize('mode', ['selection', 'replace'])
+def test_text_shortcut_hint_tracks_engine_auto_detection_without_changing_the_preference(
+        window, app, mode, japanese_windows_ocr):
+    source_key, target_key = main.HOTKEY_LANGUAGE_CONFIG_KEYS[mode]
+    assert window._set_hotkey_translation_pair(mode, 'auto', 'en')
+    for engine in ('Argos', 'Lingva', 'Google'):
+        window.config['translator_engine'] = engine
+        window._refresh_selection_pair_hint()
+        app.processEvents()
+        actual = window._configured_hotkey_translation_pair(mode)
+        assert actual == (window.hotkey_source_combo.currentData(), window.hotkey_target_combo.currentData())
+        assert actual[1] == 'en' and (actual[0] == 'auto') == (engine == 'Google')
+        with mock.patch.object(window, '_available_hotkey_translation_pairs', side_effect=AssertionError):
+            assert window._stored_hotkey_pair(mode) == actual
+        assert (window.config[source_key], window.config[target_key]) == ('auto', 'en')
+
+
 def test_hotkey_pairs_survive_restart_and_text_modes_ignore_japanese_ocr_inventory(
         window, app, monkeypatch, tmp_path, japanese_windows_ocr):
     monkeypatch.setattr(window, 'save_config', save_config_to_disk.__get__(window))
     window.config.update(ocr_translate_source_language='fr', ocr_translate_target_language='de',
-                         selection_translate_source_language='ru', selection_translate_target_language='ja',
+                         selection_translate_source_language='ja', selection_translate_target_language='en',
                          replace_selection_source_language='de', replace_selection_target_language='it')
     window._refresh_hotkey_language_controls()
     assert (window.hotkey_source_combo.currentData(), window.hotkey_target_combo.currentData()) == ('ja', 'de')
@@ -279,7 +296,13 @@ def test_hotkey_pairs_survive_restart_and_text_modes_ignore_japanese_ocr_invento
     for mode in ('selection', 'replace'):
         assert ('en', 'ja') in window._available_hotkey_translation_pairs(mode)
     window.hotkey_mode_combo.setCurrentIndex(window.hotkey_mode_combo.findData('selection'))
-    window.hotkey_source_combo.setCurrentIndex(window.hotkey_source_combo.findData('en'))
+    source = window.hotkey_source_combo
+    source.showPopup()
+    app.processEvents()
+    source._language_search.setText('EN')
+    QTest.keyClick(source._language_search, QtCore.Qt.Key_Return)
+    app.processEvents()
+    assert window.hotkey_target_combo.currentData() == 'ja'
     assert window._selected_text_translation_pair() == ('en', 'ja')
     window.set_interface_language('fr')
     restarted = main.DarkThemeApp(background_services=False)

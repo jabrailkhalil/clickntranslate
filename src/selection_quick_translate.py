@@ -144,6 +144,9 @@ class _WindowsMouseReleasePoller(QtCore.QObject):
         self._timer.stop()
         self._left_down = False
 
+    def reset_press(self):
+        self._left_down = False
+
     def _poll(self):
         import ctypes
 
@@ -277,7 +280,11 @@ class SelectionQuickTranslateController(QtCore.QObject):
         elif platform_support.IS_MAC:
             monitors.append(_SelectionChangePoller(self))
         elif platform_support.IS_WINDOWS:
-            monitors.append(_WindowsMouseReleasePoller(self))
+            monitor = _WindowsMouseReleasePoller(self)
+            # The floating button leaves the source app in the foreground.
+            # Don't treat its own release as a new selection on the next tick.
+            self._button.released.connect(monitor.reset_press)
+            monitors.append(monitor)
         else:
             return
         self._activity_monitors = monitors
@@ -312,8 +319,14 @@ class SelectionQuickTranslateController(QtCore.QObject):
         return False
 
     def _schedule_probe(self):
+        # A Windows sample can also beat Qt's MouseButtonRelease event.
+        if self._button.isDown():
+            return
         self._cancel_probe()
         self._revision += 1
+        # A new selection owns the next read, even if its debounce expires
+        # before a previous selection's queued button check can run.
+        self._queued_click = None
         self._dismiss_selection()
         self._last_button_selection = None
         if not self._should_accept_activity():
@@ -395,7 +408,7 @@ class SelectionQuickTranslateController(QtCore.QObject):
             self._dismiss_selection()
         if self._probe_again:
             clicked = self._queued_click
-            self._probe_again, self._queued_click = False, ""
+            self._probe_again, self._queued_click = False, None
             if clicked or not self._debounce.isActive():
                 self._complete_probe(clicked)
 

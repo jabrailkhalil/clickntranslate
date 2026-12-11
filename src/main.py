@@ -12006,8 +12006,13 @@ class DarkThemeApp(QMainWindow):
         )
         source = str(self.config.get(source_key, "en") or "en").lower()
         target = str(self.config.get(target_key, "") or "").lower()
-        if (not valid_translation_source(source, self.config.get('translator_engine', 'Google'))
-                or (source == 'auto' and mode not in {'selection', 'replace'})):
+        text_mode = mode in {'selection', 'replace'}
+        valid_source = valid_translation_source(source, self.config.get('translator_engine', 'Google'))
+        if text_mode and get_language(target) is not None and (not valid_source or source == target):
+            # Match the picker when switching away from an auto-detect engine:
+            # retain the destination and use the first compatible text source.
+            source = next(code for code in self._main_translation_source_codes() if code != target)
+        elif not valid_source or (source == 'auto' and not text_mode):
             source = "en"
         if get_language(target) is None or target == source:
             target = default_target_for_source(source)
@@ -13735,9 +13740,13 @@ class DarkThemeApp(QMainWindow):
                     if request_cancelled():
                         restore_captured_clipboard(force=True)
                         return
-                    if reason == "clipboard_changed":
-                        # Another copy took ownership during the final focus check.
-                        # Keep it and give the user the finished translation.
+                    if reason == "clipboard_changed" or (
+                        not replacement_succeeded and clipboard_preservation is not None
+                        and not clipboard_preservation.owns_clipboard()
+                    ):
+                        # A focus or editor change can reject the paste before
+                        # it checks the clipboard. Don't overwrite a newer copy
+                        # with a fallback write, even if its text is identical.
                         show_result(translated, False, lang, self.config.get('theme', 'Темная'),
                                     text, source_code, target_code)
                         return

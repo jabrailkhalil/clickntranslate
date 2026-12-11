@@ -520,6 +520,36 @@ def test_a_copy_made_while_preparing_capture_is_never_replaced_by_the_source(cap
 
 
 @pytest.mark.parametrize('system', ['windows', 'macos'])
+@pytest.mark.parametrize('new_value', [None, 'Source selection', 'New external copy'])
+def test_replacement_fallback_after_switching_apps_keeps_the_users_new_copy(
+        capture, monkeypatch, system, new_value):
+    owner = SelectionRequest()
+    target = setup_fake_mac(capture, monkeypatch)[0] if system == 'macos' else 42
+    clipboard = capture.clipboard
+    paste = mock.Mock()
+    monkeypatch.setattr(main, 'simulate_paste', paste)
+    copied = []
+
+    def translate(*_args):
+        capture.foreground = 99
+        if new_value:
+            clipboard.copy(new_value)
+            copied.append(clipboard.sequence)
+        return 'Translated selection'
+
+    capture.provider.side_effect = translate
+    owner.launch_translate_replace_selection(expected_target=target)
+    paste.assert_not_called()
+    if new_value:
+        assert copied == [clipboard.sequence] and clipboard.text == new_value
+        assert len(owner.shown_dialogs) == 1
+        assert owner.shown_dialogs[0][:2] == ('Translated selection', False)
+    else:
+        assert clipboard.text == 'Translated selection'
+        assert not owner.shown_dialogs
+
+
+@pytest.mark.parametrize('system', ['windows', 'macos'])
 @pytest.mark.parametrize('when', ['writing_marker', 'reading_verification'])
 @pytest.mark.parametrize('new_value', ['Another document', 'Source selection'])
 def test_external_copy_during_replacement_verification_keeps_its_generation(
