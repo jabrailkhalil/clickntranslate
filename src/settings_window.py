@@ -1339,6 +1339,9 @@ class OpticallyCenteredPushButton(QPushButton):
             QtWidgets.QStyle.SE_PushButtonContents, option, self
         ).adjusted(2, 1, -2, -1)
 
+    def _label_ink_bounds(self, metrics):
+        return metrics.boundingRect(self.text())
+
     def label_layout(self):
         self.ensurePolished()
         area = self._label_area()
@@ -1361,8 +1364,8 @@ class OpticallyCenteredPushButton(QPushButton):
             font.setPixelSize(pixels)
             metrics = QtGui.QFontMetricsF(font)
             if all(
-                metrics.boundingRect(peer.text()).width() <= peer._label_area().width()
-                and metrics.boundingRect(peer.text()).height() <= peer._label_area().height()
+                peer._label_ink_bounds(metrics).width() <= peer._label_area().width()
+                and peer._label_ink_bounds(metrics).height() <= peer._label_area().height()
                 for peer in peers
             ):
                 break
@@ -1380,7 +1383,7 @@ class OpticallyCenteredPushButton(QPushButton):
         font, area = self.label_layout()
         painter.setFont(font)
         painter.setPen(self.label_color(option))
-        bounds = QtGui.QFontMetricsF(font).boundingRect(self.text())
+        bounds = self._label_ink_bounds(QtGui.QFontMetricsF(font))
         origin = QtCore.QRectF(area).center() - bounds.center()
         origin.setY(origin.y() + self._label_offset_y)
         painter.drawText(origin, self.text())
@@ -1497,6 +1500,11 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
 
     def minimumSizeHint(self):
         return self.sizeHint()
+
+    def _label_ink_bounds(self, metrics):
+        # For fallback scripts, boundingRect includes the full font line box.
+        # Centre the actual glyphs instead of shrinking an already fitting label.
+        return metrics.tightBoundingRect(self.text())
 
     def _label_area(self):
         # QSS already pads these compact tabs. Keep one additional pixel per
@@ -8834,7 +8842,18 @@ class OcrLanguageManagerDialog(QDialog):
                     self._package_sizes_ready.emit(error)
                 except RuntimeError:
                     pass
-            if refresh:
+            if (load_sizes and catalog is not None and isinstance(exc, ComponentError)
+                    and exc.code == 'no_compatible_update'):
+                # No signed bundle for this platform. Preserve previously installed
+                # local packages without asking a legacy worker to fetch an index.
+                try:
+                    pairs = sorted(translater.argos_installed_direct_pairs_fast())
+                    packages = [dict(source_code=source, target_code=target, version='',
+                                     installed=True, available=False,
+                                     package_name=f'translate-{source}_{target}') for source, target in pairs]
+                except OSError:
+                    pass  # Still notify the UI if a local mount vanished during the scan.
+            elif refresh:
                 try:
                     packages = translater.argos_package_catalog(refresh=False)
                 except Exception:

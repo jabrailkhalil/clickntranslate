@@ -383,6 +383,38 @@ def set_dock_visible(visible):
         raise RuntimeError("macOS could not change the application's Dock visibility.")
 
 
+def allow_overlay_in_fullscreen_spaces(widget):
+    """Allow a floating Dynamic Translation surface into other apps' Spaces."""
+    from PyQt5.QtGui import QGuiApplication
+
+    if QGuiApplication.platformName() != "cocoa":
+        return  # An offscreen winId is not a native NSView pointer.
+
+    import ctypes
+    import AppKit
+    import objc
+
+    view_id = int(widget.winId())
+    if not view_id:
+        return
+    view = objc.objc_object(c_void_p=ctypes.c_void_p(view_id))
+    native_window = view.window()
+    if native_window is None:
+        return
+
+    # AppKit explicitly recommends this role for floating overlays that need
+    # to join other apps' full-screen Spaces. Leave z-order and input alone.
+    original = native_window.collectionBehavior()
+    incompatible = (AppKit.NSWindowCollectionBehaviorPrimary
+                    | AppKit.NSWindowCollectionBehaviorAuxiliary
+                    | AppKit.NSWindowCollectionBehaviorFullScreenPrimary
+                    | AppKit.NSWindowCollectionBehaviorFullScreenNone)
+    behavior = ((original & ~incompatible)
+                | AppKit.NSWindowCollectionBehaviorCanJoinAllApplications)
+    if behavior != original:
+        native_window.setCollectionBehavior_(behavior)
+
+
 def restore_minimized_window(window):
     """Let AppKit restore its frame without Qt forcing a subsequent zoom."""
     import ctypes

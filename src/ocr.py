@@ -4245,7 +4245,10 @@ class ScreenCaptureOverlay(QWidget):
             QCheckBox:hover, QCheckBox:checked {{ border-color:{accent}; }}
         ''')
         self.capture_separator.setFixedHeight(max(1, height-round(8*factor)))
-        self.remember_area_checkbox.setFixedHeight(height)
+        # Arabic fallback glyphs can exceed the nominal height of the
+        # scaled language selectors; use the checkbox's own styled hint.
+        self.remember_area_checkbox.ensurePolished()
+        self.remember_area_checkbox.setFixedHeight(max(height, self.remember_area_checkbox.sizeHint().height()))
         self.repeat_area_button.setFixedHeight(height)
         self.capture_close_button.setFixedSize(height, height)
         install_accent_controls(self.memory_panel, dark=dark)

@@ -53,6 +53,50 @@ def make_overlay(*args, **kwargs):
     return overlay
 
 
+def test_dynamic_translation_registers_both_surfaces_for_macos_fullscreen(isolated, monkeypatch):
+    import macos_desktop
+
+    monkeypatch.setattr(workspace.platform_support, 'IS_MAC', True)
+    applied = mock.Mock()
+    monkeypatch.setattr(macos_desktop, 'allow_overlay_in_fullscreen_spaces', applied, raising=False)
+
+    overlay = make_overlay(QtCore.QRect(50, 50, 150, 80), 'en', 'ru',
+                           output_region=QtCore.QRect(300, 300, 200, 100))
+    try:
+        # Windows are independent. If a capture hides them, both need the
+        # policy when shown again. The toolbar must remain clickable.
+        for surface in (overlay, overlay.controls):
+            surface.hide()
+            surface.show()
+            assert mock.call(surface) in applied.call_args_list
+        assert overlay.windowFlags() & QtCore.Qt.WindowTransparentForInput
+        assert not overlay.controls.windowFlags() & QtCore.Qt.WindowTransparentForInput
+    finally:
+        overlay.close()
+
+
+def test_dynamic_translation_fullscreen_collection_behavior_on_cocoa(isolated, app):
+    import ctypes
+    if app.platformName() != 'cocoa':
+        pytest.skip('requires native Cocoa (QT_QPA_PLATFORM=cocoa)')
+
+    import AppKit
+    import objc
+
+    overlay = make_overlay(QtCore.QRect(50, 50, 150, 80), 'en', 'ru',
+                           output_region=QtCore.QRect(300, 300, 200, 100))
+    try:
+        for surface in (overlay, overlay.controls):
+            surface.show()
+            view = objc.objc_object(c_void_p=ctypes.c_void_p(int(surface.winId())))
+            window = view.window()
+            assert window.collectionBehavior() & AppKit.NSWindowCollectionBehaviorCanJoinAllApplications
+            assert not window.collectionBehavior() & AppKit.NSWindowCollectionBehaviorFullScreenPrimary
+            assert window.ignoresMouseEvents() == (surface is overlay)
+    finally:
+        overlay.close()
+
+
 def select(selector, rect):
     QTest.mousePress(selector, QtCore.Qt.LeftButton, pos=rect.topLeft())
     QTest.mouseRelease(selector, QtCore.Qt.LeftButton, pos=rect.bottomRight())

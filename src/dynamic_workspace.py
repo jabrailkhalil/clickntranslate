@@ -586,6 +586,12 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         self._output_ready = True
         self._update_capture_shape()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if platform_support.IS_MAC:
+            from macos_desktop import allow_overlay_in_fullscreen_spaces
+            allow_overlay_in_fullscreen_spaces(self)
+
     def _apply_style(self):
         dark = self.config.get('theme', 'Темная') != 'Светлая'
         alpha = round(255*self.output_style['opacity']/100)
@@ -754,6 +760,12 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
 
 class OutputControls(QtWidgets.QFrame):
     """One session toolbar for all outputs, with inline optional settings."""
+    def showEvent(self, event):
+        super().showEvent(event)
+        if platform_support.IS_MAC:
+            from macos_desktop import allow_overlay_in_fullscreen_spaces
+            allow_overlay_in_fullscreen_spaces(self)
+
     def __init__(self, overlays, template_name=''):
         super().__init__(None, QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.WindowStaysOnTopHint)
         self.overlays = list(overlays)

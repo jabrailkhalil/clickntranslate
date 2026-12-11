@@ -798,8 +798,12 @@ def argos_installed_direct_pairs_fast(package_dirs=None):
             try:
                 with open(metadata_path, "r", encoding="utf-8") as metadata_file:
                     metadata = json.load(metadata_file)
-                source = str(metadata.get("from_code") or "").strip().lower()
-                target = str(metadata.get("to_code") or "").strip().lower()
+                if not isinstance(metadata, dict):
+                    continue
+                source, target = metadata.get("from_code"), metadata.get("to_code")
+                if not isinstance(source, str) or not isinstance(target, str):
+                    continue
+                source, target = source.strip().lower(), target.strip().lower()
                 if source and target and source != target:
                     pairs.add((source, target))
             except (OSError, ValueError, TypeError):
@@ -1246,8 +1250,9 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
             detail = stderr_output or output or f"exit code {return_code}"
             raise RuntimeError(f"Argos offline worker failed: {detail[:1200]}")
         try:
-            payload = json.loads(output)
-        except Exception as exc:
+            from argos_protocol import decode_worker_reply
+            payload = decode_worker_reply(output)
+        except ValueError as exc:
             detail = stderr_output or output or "empty output"
             raise RuntimeError(f"Argos offline worker returned invalid output: {detail[:1200]}") from exc
         if not status_events_seen:

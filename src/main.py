@@ -10084,6 +10084,7 @@ HOTKEY_LANGUAGE_TEXT = {
         "swap": "Swap languages",
         "done": "Done",
         "no_pairs": "No ready language pair. Install the required OCR or Argos packages first.",
+        "windows_ocr_sources": 'For image shortcuts, From uses installed Windows OCR languages. Install another OCR language in Language packages, or use Selection for text you can select.',
         "ocr": "OCR",
         "fullscreen": "Screen",
         "game": "Dynamic",
@@ -10106,6 +10107,7 @@ HOTKEY_LANGUAGE_TEXT = {
         "swap": "Поменять языки местами",
         "done": "Готово",
         "no_pairs": "Нет готовой пары. Сначала установите нужные пакеты OCR или Argos.",
+        "windows_ocr_sources": 'Для перевода изображений доступны установленные языки OCR Windows. Добавьте язык OCR в разделе «Языковые пакеты» или выберите «Выделение» для обычного текста.',
         "ocr": "OCR",
         "fullscreen": "Экран",
         "game": "Динамический",
@@ -10114,6 +10116,7 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "es": {
+        "windows_ocr_sources": 'Solo se muestran los idiomas de OCR de Windows instalados. Añade otro en Paquetes de idioma o usa Selección para texto seleccionable.',
         "mode_direction": "Idiomas del modo seleccionado",
         "text_section": "Traducir texto",
         "hotkey_section": "Atajos de teclado",
@@ -10136,6 +10139,7 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "de": {
+        "windows_ocr_sources": 'Es werden nur installierte Windows-OCR-Sprachen angezeigt. Füge eine unter Sprachpakete hinzu oder nutze Auswahl für markierbaren Text.',
         "mode_direction": "Sprachen für den gewählten Modus",
         "text_section": "Text übersetzen",
         "hotkey_section": "Tastenkürzel",
@@ -10158,6 +10162,7 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "fr": {
+        "windows_ocr_sources": 'Seules les langues OCR Windows installées sont proposées. Ajoutez-en une dans Packs de langue ou utilisez Sélection pour le texte sélectionnable.',
         "mode_direction": "Langues du mode sélectionné",
         "text_section": "Traduire du texte",
         "hotkey_section": "Raccourcis clavier",
@@ -10180,6 +10185,7 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "zh": {
+        "windows_ocr_sources": '仅显示已安装的 Windows OCR 语言。请在语言包中添加其他 OCR 语言，或使用“选择”翻译可选中的文本。',
         "mode_direction": "所选模式的翻译语言",
         "text_section": "文本翻译",
         "hotkey_section": "键盘快捷键",
@@ -10202,7 +10208,9 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
 
-    'pt': {'mode_direction': 'Idiomas para o modo selecionado',
+    'pt': {
+        "windows_ocr_sources": 'Só aparecem os idiomas instalados no OCR do Windows. Adicione outro em Pacotes de idioma ou use Seleção para texto selecionável.',
+        'mode_direction': 'Idiomas para o modo selecionado',
      'text_section': 'Tradução de texto',
      'hotkey_section': 'Atalhos de teclado',
      'title': 'Idiomas para atalhos',
@@ -10222,7 +10230,9 @@ HOTKEY_LANGUAGE_TEXT = {
      'selection': 'Seleção',
      'replace': 'Substituir',
      'hint': '{mode} · {hotkey}: {src} → {tgt} ▾'},
-    'it': {'mode_direction': 'Lingue per la modalità selezionata',
+    'it': {
+        "windows_ocr_sources": 'Sono disponibili solo le lingue OCR di Windows installate. Aggiungine una in Pacchetti lingua o usa Selezione per il testo selezionabile.',
+        'mode_direction': 'Lingue per la modalità selezionata',
      'text_section': 'Traduzione del testo',
      'hotkey_section': 'Scorciatoie da tastiera',
      'title': 'Lingue per le scorciatoie',
@@ -10244,7 +10254,9 @@ HOTKEY_LANGUAGE_TEXT = {
      'replace': 'Sostituisci',
      'hint': '{mode} · {hotkey}: {src} → {tgt} ▾'},
 
-    'ar': {'mode_direction': 'لغات الوضع المختار',
+    'ar': {
+        "windows_ocr_sources": 'تظهر فقط لغات OCR المثبتة في Windows. أضف لغة من حزم اللغات، أو استخدم «التحديد» للنص القابل للتحديد.',
+        'mode_direction': 'لغات الوضع المختار',
      'text_section': 'ترجمة النص',
      'hotkey_section': 'اختصارات لوحة المفاتيح',
      'title': 'لغات الاختصارات',
@@ -10265,7 +10277,9 @@ HOTKEY_LANGUAGE_TEXT = {
      'replace': 'الاستبدال',
      'hint': '{mode} · {hotkey}: {src} ← {tgt}  ▾'},
 
-    'tr': {'mode_direction': 'Seçili modun dilleri',
+    'tr': {
+        "windows_ocr_sources": 'Yalnızca yüklü Windows OCR dilleri görünür. Dil paketleri bölümünden dil ekleyin veya seçilebilir metin için Seçim’i kullanın.',
+        'mode_direction': 'Seçili modun dilleri',
      'text_section': 'Metin çevirisi',
      'hotkey_section': 'Klavye kısayolları',
      'title': 'Kısayol dilleri',
@@ -10285,7 +10299,9 @@ HOTKEY_LANGUAGE_TEXT = {
      'selection': 'Seçim',
      'replace': 'Değiştir',
      'hint': '{mode} · {hotkey}: {src} → {tgt}  ▾'},
-    'hi': {'mode_direction': 'चुने मोड की भाषाएँ',
+    'hi': {
+        "windows_ocr_sources": 'केवल इंस्टॉल की गई Windows OCR भाषाएँ दिखती हैं। भाषा पैकेज में कोई भाषा जोड़ें या चुने जा सकने वाले पाठ के लिए चयन इस्तेमाल करें।',
+        'mode_direction': 'चुने मोड की भाषाएँ',
      'text_section': 'टेक्स्ट अनुवाद',
      'hotkey_section': 'कीबोर्ड शॉर्टकट',
      'title': 'शॉर्टकट की भाषाएँ',
@@ -10305,7 +10321,9 @@ HOTKEY_LANGUAGE_TEXT = {
      'selection': 'चयन',
      'replace': 'बदलें',
      'hint': '{mode} · {hotkey}: {src} → {tgt}  ▾'},
-    'id': {'mode_direction': 'Bahasa untuk mode pilihan',
+    'id': {
+        "windows_ocr_sources": 'Hanya bahasa OCR Windows yang terpasang yang ditampilkan. Tambahkan bahasa di Paket bahasa atau gunakan Pilihan untuk teks yang dapat dipilih.',
+        'mode_direction': 'Bahasa untuk mode pilihan',
      'text_section': 'Terjemahan teks',
      'hotkey_section': 'Pintasan papan ketik',
      'title': 'Bahasa pintasan',
@@ -10708,6 +10726,18 @@ def _hotkey_source_codes(pairs):
     ]
 
 
+def _hotkey_source_availability_hint(lang, mode, config, source_count):
+    """Explain a one-language WinRT inventory without advertising unusable OCR."""
+    if (
+        source_count <= 1
+        and mode in {"ocr", "fullscreen", "game"}
+        and platform_support.supports_windows_ocr()
+        and str(config.get("ocr_engine") or platform_support.default_ocr_engine()).strip().lower() == "windows"
+    ):
+        return hotkey_language_text(lang, "windows_ocr_sources")
+    return ""
+
+
 class HotkeyLanguageDialog(QDialog):
     """Language and activation choices for a translation shortcut."""
 
@@ -10878,8 +10908,12 @@ class HotkeyLanguageDialog(QDialog):
         self.target_combo.setEnabled(ready)
         self.swap_button.setEnabled((self.target_combo.currentData(), self.source_combo.currentData()) in pairs)
         self.mode_combo.setToolTip(tooltip_text(main_hotkey_tooltip(self.lang, mode)))
+        availability_hint = _hotkey_source_availability_hint(
+            self.lang, mode, self.owner.config, len(source_codes)
+        )
+        self.source_combo.setAccessibleDescription(availability_hint)
         self.status_label.setText(
-            "" if ready else hotkey_language_text(self.lang, "no_pairs")
+            availability_hint or ("" if ready else hotkey_language_text(self.lang, "no_pairs"))
         )
         # Loading a mode has the same read-only pair semantics as the inline
         # selector. Only edits to source/target may save a replacement pair.
@@ -11834,6 +11868,10 @@ class DarkThemeApp(QMainWindow):
             for combo, hint_key in ((source_combo, 'source_language'), (target_combo, 'target_language')):
                 hint = ocr_ui_text(self.current_interface_language,
                                   hint_key if ready else 'install_languages_first')
+                if combo is source_combo:
+                    hint = _hotkey_source_availability_hint(
+                        self.current_interface_language, mode, self.config, len(source_codes)
+                    ) or hint
                 combo.setToolTip(tooltip_text(hint))
                 combo.setAccessibleDescription(hint)
             swap_button = getattr(self, "hotkey_language_swap", None)

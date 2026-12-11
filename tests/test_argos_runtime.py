@@ -459,3 +459,28 @@ class ArgosPackagingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_invalid_metadata_does_not_hide_other_installed_directions(tmp_path):
+    for name, metadata in [('non-object', []), ('invalid-code', {'from_code': [], 'to_code': 'en'}),
+                           ('invalid-target', {'from_code': 'sv', 'to_code': ['en']}),
+                           ('valid', {'from_code': ' EN ', 'to_code': 'de'})]:
+        package = tmp_path / name
+        package.mkdir()
+        (package / 'metadata.json').write_text(json.dumps(metadata), encoding='utf-8')
+    assert translater.argos_installed_direct_pairs_fast([tmp_path]) == {('en', 'de')}
+
+
+def test_worker_protocol_survives_native_diagnostic(tmp_path):
+    worker = tmp_path / 'fixture.py'
+    worker.write_text('import os\nos.write(1, b"native runtime: optional service unavailable\\n")\n'
+                      'print(\'{"result":null,"pair_installed":false,"statuses":[],"error":""}\')\n', encoding='utf-8')
+    result = translater._run_argos_worker_request_inner({'action': 'probe'}, timeout=10, _worker_path=str(worker))
+    assert result['error'] == '' and result['pair_installed'] is False
+
+
+def test_worker_protocol_rejects_multiple_responses(tmp_path):
+    worker = tmp_path / 'fixture.py'
+    worker.write_text('print(\'{"result":"one","error":""}\')\nprint(\'{"result":"two","error":""}\')\n', encoding='utf-8')
+    with unittest.TestCase().assertRaisesRegex(RuntimeError, 'invalid output'):
+        translater._run_argos_worker_request_inner({'action': 'probe'}, timeout=10, _worker_path=str(worker))
