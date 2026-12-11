@@ -41,7 +41,10 @@ def artifact_server(data, mode='normal'):
             self.send_header('Content-Length', str(len(payload)))
             if resumed:
                 offset = start + 1 if mode == 'bad-range' else start
-                self.send_header('Content-Range', f'bytes {offset}-{len(data)-1}/{len(data)}')
+                unit = 'ByTeS' if mode == 'mixed-range-unit' else 'bytes'
+                self.send_header('Content-Range', f'{unit} {offset}-{len(data)-1}/{len(data)}')
+                if mode == 'mixed-content-coding':
+                    self.send_header('Content-Encoding', 'Identity')
             self.end_headers()
             if mode == 'disconnect-first' and len(calls) == 1:
                 payload = payload[:16384]
@@ -173,6 +176,22 @@ def test_resume_handles_standard_and_nonresuming_servers_without_mixing_bytes(tm
         assert calls[0][0] == 'bytes=100-'
         if mode in ('bad-range', 'reject-range'):
             assert calls[1][0] is None
+
+
+@pytest.mark.parametrize('mode', ['mixed-range-unit', 'mixed-content-coding'])
+def test_resumable_component_download_preserves_prefix_with_case_insensitive_http_tokens(tmp_path, mode):
+    data = b'approved component bytes' * 4096
+    store = ComponentStore(tmp_path)
+    with artifact_server(data, mode) as (url, calls), store.lock():
+        digest, item = specification(data, url)
+        partial = store.root / 'downloads' / digest
+        partial.parent.mkdir()
+        partial.write_bytes(data[:4096])
+        ComponentDownloader.metadata_path(partial).write_text(
+            json.dumps({'url': url, 'etag': '"component-v1"'}), encoding='utf-8')
+        result = store.obtain(digest, item, ComponentDownloader(), lambda: None)
+        assert result.read_bytes() == data
+        assert calls == [('bytes=4096-', '"component-v1"')]
 
 
 def test_network_interruption_is_retried_with_range(tmp_path):
