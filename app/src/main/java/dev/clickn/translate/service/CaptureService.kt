@@ -3930,7 +3930,14 @@ internal suspend fun writeCaptureCorrection(memory: (suspend () -> Unit)?, gloss
     return CaptureCorrectionWrites(savedMemory, savedGlossary, errors)
 }
 
-private fun Settings.sourceObservationSettings(): Settings = copy(floatingButtonX = -1, floatingButtonY = -1)
+// Saving the picker bounds is a side effect of selecting an area, not a change to the active crop.
+private fun Settings.sourceObservationSettings(): Settings = copy(
+    floatingButtonX = -1,
+    floatingButtonY = -1,
+    wordSelectLastRegion = null,
+    wordSelectLastRegionSavedScreenW = 0,
+    wordSelectLastRegionSavedScreenH = 0,
+)
 
 /** The foreground service initializes once and then follows this same ordered preference stream. */
 internal class CaptureSettingsChanges {
