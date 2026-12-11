@@ -1,52 +1,23 @@
-"""Compare a candidate fast path to AppKit on generated CGImages only.
+"""Compare direct screen conversion to AppKit on generated CGImages only.
 
 No display, window capture, permission check or screen recording is involved.
 """
 import gc
+from contextlib import nullcontext
 from statistics import median
 import struct
 import sys
 import time
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
+from PyQt5.QtCore import QBuffer, QIODevice
 from PyQt5.QtGui import QImage
 
-
-def _direct_screen_image(image, density):
-    """Candidate for opaque sRGB screen pixels. Leave all other formats to AppKit."""
-    import objc
-    import Quartz as cg
-    if sys.byteorder != 'little' or cg.CGImageGetBitsPerComponent(image) != 8 or cg.CGImageGetBitsPerPixel(image) != 32:
-        return None
-    flags = cg.CGImageGetBitmapInfo(image)
-    opaque = cg.kCGBitmapByteOrder32Little | cg.kCGImageAlphaNoneSkipFirst
-    alpha = cg.kCGBitmapByteOrder32Little | cg.kCGImageAlphaPremultipliedFirst
-    if flags not in (opaque, alpha):
-        return None
-    space = cg.CGImageGetColorSpace(image)
-    if space is None or cg.CGColorSpaceCopyName(space) != cg.kCGColorSpaceSRGB:
-        return None
-    if cg.CGImageGetUTType(image) or cg.CGImageGetDecode(image) is not objc.NULL:
-        return None
-    width, height = cg.CGImageGetWidth(image), cg.CGImageGetHeight(image)
-    stride = cg.CGImageGetBytesPerRow(image)
-    if min(width, height) <= 0 or stride < width * 4 or stride % 4:
-        return None
-    data = cg.CGDataProviderCopyData(cg.CGImageGetDataProvider(image))
-    if data is None:
-        return None
-    pixels = bytes(data)
-    if len(pixels) != stride * height:
-        return None
-    if flags == alpha and pixels[3::4].count(255) != stride * height // 4:
-        return None
-    # Copy to owned, tightly packed pixels before leaving the native pool.
-    result = QImage(pixels, width, height, stride, QImage.Format_RGB32).copy()
-    if result.isNull():
-        return None
-    result.setDevicePixelRatio(density)
-    return result
+import macos_capture
+from macos_capture import _direct_screen_image
+import macos_desktop
 
 
 def _png_reference(image, density):
@@ -95,8 +66,7 @@ def _check_markers(image, density):
             assert rgba.pixelColor(x, y).getRgb() == _COLORS[(x + y) % 6]
 
 
-@pytest.mark.parametrize('bad', ['none', 'missing', 'short', 'long', 'stride', 'decode', 'encoded', 'alpha', 'p3', 'hdr'])
-def test_direct_candidate_never_reinterprets_noncanonical_pixels(monkeypatch, bad):
+def _mock_cg_frame(monkeypatch, bad):
     null = object()
     payload = _markers(255, True)
     data = {'short': payload[:-1], 'long': payload + b'X', 'missing': None,
@@ -114,12 +84,63 @@ def test_direct_candidate_never_reinterprets_noncanonical_pixels(monkeypatch, ba
         CGImageGetWidth=lambda _: 6, CGImageGetHeight=lambda _: 6,
         CGImageGetDataProvider=lambda _: data, CGDataProviderCopyData=lambda provider: provider)
     monkeypatch.setitem(sys.modules, 'Quartz', quartz)
-    monkeypatch.setitem(sys.modules, 'objc', SimpleNamespace(NULL=null))
+    monkeypatch.setitem(sys.modules, 'objc', SimpleNamespace(NULL=null, autorelease_pool=nullcontext))
+    return quartz
+
+
+@pytest.mark.parametrize('bad', ['none', 'missing', 'short', 'long', 'stride', 'decode', 'encoded', 'alpha', 'p3', 'hdr'])
+def test_direct_conversion_never_reinterprets_noncanonical_pixels(monkeypatch, bad):
+    _mock_cg_frame(monkeypatch, bad)
     result = _direct_screen_image(object(), 1.5)
     if bad == 'none':
         _check_markers(result, 1.5)
     else:
         assert result is None
+
+
+def _session_for_image(monkeypatch, image, major):
+    monkeypatch.setattr(macos_capture.platform, 'mac_ver', lambda: (str(major),))
+    monkeypatch.setattr(macos_desktop, 'permission_granted', lambda kind: kind == 'screen')
+    session = macos_capture.OverlayCapture()
+    monkeypatch.setattr(session, '_capture_sck', mock.Mock(return_value=image))
+    monkeypatch.setattr(session, '_capture_window_list', mock.Mock(return_value=image))
+    return session
+
+
+@pytest.mark.parametrize('major', [13, 26])
+@pytest.mark.parametrize('case', ['none', 'alpha', 'p3', 'hdr', 'no_bridge', 'cancelled'])
+def test_capture_chooses_native_pixels_or_appkit_without_repeating_the_grab(monkeypatch, case, major):
+    quartz = _mock_cg_frame(monkeypatch, case)
+    image = object()
+    session = _session_for_image(monkeypatch, image, major)
+    png = QBuffer()
+    marker = QImage(2, 2, QImage.Format_RGB32)
+    marker.fill(0xff7f0080)
+    assert png.open(QIODevice.WriteOnly) and marker.save(png, 'PNG')
+    convert = mock.Mock(return_value=png.data())
+    bitmap = SimpleNamespace(representationUsingType_properties_=convert)
+    monkeypatch.setitem(sys.modules, 'AppKit', SimpleNamespace(
+        NSBitmapImageFileTypePNG=7, NSBitmapImageRep=SimpleNamespace(
+            alloc=lambda: SimpleNamespace(initWithCGImage_=lambda _: bitmap))))
+    if case == 'no_bridge':
+        del quartz.CGImageGetDecode
+    if case == 'cancelled':
+        read = quartz.CGDataProviderCopyData = mock.Mock(side_effect=quartz.CGDataProviderCopyData)
+        with pytest.raises(macos_capture.CaptureCancelled):
+            session.capture((0, 0, 4, 4), (0, 0, 4, 4), 1.5, cancelled=lambda: read.called)
+        convert.assert_not_called()
+        assert session._capture_sck.call_count + session._capture_window_list.call_count == 1
+        return
+    result = session.capture((0, 0, 4, 4), (0, 0, 4, 4), 1.5)
+    assert session._capture_sck.call_count == int(major >= 14)
+    assert session._capture_window_list.call_count == int(major < 14)
+    if case == 'none':
+        convert.assert_not_called()
+        _check_markers(result, 1.5)
+    else:
+        convert.assert_called_once_with(7, {})
+        assert result.pixelColor(0, 0).getRgb() == (127, 0, 128, 255)
+        assert result.devicePixelRatioF() == 1.5
 
 
 native = pytest.mark.skipif(sys.platform != 'darwin', reason='requires real CoreGraphics and AppKit')
@@ -156,6 +177,26 @@ def test_native_translucent_source_preserves_unpremultiplied_colors_via_appkit()
         reference = _png_reference(image, 2.)
     assert reference.pixelColor(0, 0).getRgb() == (255, 0, 0, 85)
     assert reference.pixelColor(1, 0).getRgb() == (0, 255, 255, 170)
+
+
+@native
+@pytest.mark.parametrize('kind', ['opaque', 'skip', 'translucent'])
+def test_native_session_matches_appkit_through_ocr_preparation(monkeypatch, kind):
+    import objc
+    import Quartz as cg
+    from game_mode import _qimage_to_pil_rgb, game_frame_fingerprint
+    with objc.autorelease_pool():
+        alpha = cg.kCGImageAlphaNoneSkipFirst if kind == 'skip' else cg.kCGImageAlphaPremultipliedFirst
+        data = (bytes((0, 0, 85, 85, 170, 170, 0, 170)) * 18 if kind == 'translucent'
+                else _markers(0 if kind == 'skip' else 255, True))
+        image = _native_image(data, cg.kCGBitmapByteOrder32Little | alpha)
+        session = _session_for_image(monkeypatch, image, 26)
+        result = session.capture((0, 0, 3, 3), (0, 0, 3, 3), 2.)
+        reference = _png_reference(image, 2.)
+    if kind != 'translucent':
+        _check_markers(result, 2.)
+    assert game_frame_fingerprint(result) == game_frame_fingerprint(reference)
+    assert _qimage_to_pil_rgb(result).tobytes() == _qimage_to_pil_rgb(reference).tobytes()
 
 
 @native

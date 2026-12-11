@@ -5,8 +5,10 @@ window-list compositor on 13.4. Neither path changes privacy settings or include
 our own windows when exclusion fails. Images stay in memory.
 """
 
+import logging
 import os
 import platform
+import sys
 import threading
 import time
 
@@ -84,6 +86,47 @@ def _display_matches(display_id, screen_rect):
         bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height)) == screen_rect
 
 
+def _direct_screen_image(image, density):
+    """Read only native opaque sRGB pixels. Leave all other formats to AppKit."""
+    import objc
+    import Quartz as cg
+    from PyQt5.QtGui import QImage
+
+    if sys.byteorder != 'little' or cg.CGImageGetBitsPerComponent(image) != 8 or cg.CGImageGetBitsPerPixel(image) != 32:
+        return None
+    flags = cg.CGImageGetBitmapInfo(image)
+    opaque = cg.kCGBitmapByteOrder32Little | cg.kCGImageAlphaNoneSkipFirst
+    alpha = cg.kCGBitmapByteOrder32Little | cg.kCGImageAlphaPremultipliedFirst
+    if flags not in (opaque, alpha):
+        return None
+    space = cg.CGImageGetColorSpace(image)
+    if space is None or cg.CGColorSpaceCopyName(space) != cg.kCGColorSpaceSRGB:
+        return None
+    if cg.CGImageGetUTType(image) or cg.CGImageGetDecode(image) is not objc.NULL:
+        return None
+    width, height = cg.CGImageGetWidth(image), cg.CGImageGetHeight(image)
+    stride = cg.CGImageGetBytesPerRow(image)
+    if min(width, height) <= 0 or stride < width * 4 or stride % 4:
+        return None
+    provider = cg.CGImageGetDataProvider(image)
+    if provider is None:
+        return None
+    data = cg.CGDataProviderCopyData(provider)
+    if data is None:
+        return None
+    pixels = bytes(data)
+    if len(pixels) != stride * height:
+        return None
+    if flags == alpha and pixels[3::4].count(255) != stride * height // 4:
+        return None
+    # Copy to owned, tightly packed pixels before leaving the native pool.
+    result = QImage(pixels, width, height, stride, QImage.Format_RGB32).copy()
+    if result.isNull():
+        return None
+    result.setDevicePixelRatio(density)
+    return result
+
+
 class OverlayCapture:
     """One session per overlay; reuse its application exclusion filter."""
 
@@ -128,6 +171,20 @@ class OverlayCapture:
                 raise CaptureCancelled()
             if image is None:
                 raise RuntimeError('macOS returned an empty screen capture')
+            # ScreenCaptureKit and the window-list compositor can return a
+            # variety of color spaces and pixel layouts. Bypass the expensive
+            # PNG round trip only for a verified native format.
+            try:
+                direct = _direct_screen_image(image, density)
+            except CaptureCancelled:
+                raise
+            except Exception:
+                logging.debug('Raw macOS pixels unavailable, using AppKit', exc_info=True)
+                direct = None
+            if cancelled():
+                raise CaptureCancelled()
+            if direct is not None:
+                return direct
             bitmap = NSBitmapImageRep.alloc().initWithCGImage_(image)
             if bitmap is None:
                 raise RuntimeError('Unable to read the captured macOS image')
