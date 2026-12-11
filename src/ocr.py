@@ -25,7 +25,9 @@ from settings_window import LanguageSwapButton
 from capture_widgets import CaptureLanguageCombo as DropDownCombo
 from assistant_motion import notify_current_activity
 from window_appearance import style_capture_controls
-from ocr_text_layout import order_ocr_items, ocr_text_from_items, windows_line_text
+from ocr_text_layout import (ocr_box_bounds, ocr_text_from_items, windows_line_text,
+                             parse_ocr_rows as _parse_easyocr_output,
+                             parse_rapidocr_output as _parse_rapidocr_output)
 
 from PyQt5 import QtWidgets, QtCore, QtGui
 from PyQt5.QtWidgets import QApplication, QWidget, QMessageBox
@@ -1753,56 +1755,6 @@ def rapidocr_status():
     return available, "" if available else "RapidOCR runtime or models are not installed"
 
 
-def _rapidocr_box_origin(box):
-    try:
-        xs = [float(point[0]) for point in box]
-        ys = [float(point[1]) for point in box]
-        return min(ys), min(xs)
-    except Exception:
-        return 0.0, 0.0
-
-
-def _parse_rapidocr_output(output):
-    if isinstance(output, tuple):
-        result = output[0] if output else None
-    else:
-        result = output
-    if result is None:
-        return []
-
-    items = []
-    if hasattr(result, "txts"):
-        raw_texts = getattr(result, "txts", None)
-        raw_scores = getattr(result, "scores", None)
-        raw_boxes = getattr(result, "boxes", None)
-        texts = list(raw_texts) if raw_texts is not None else []
-        scores = list(raw_scores) if raw_scores is not None else []
-        boxes = list(raw_boxes) if raw_boxes is not None else []
-        for index, text in enumerate(texts):
-            score = scores[index] if index < len(scores) else 0.0
-            box = boxes[index] if index < len(boxes) else None
-            items.append((box, str(text or ""), float(score or 0.0)))
-    elif isinstance(result, (list, tuple)):
-        for row in result:
-            if not isinstance(row, (list, tuple)) or len(row) < 2:
-                continue
-            box = row[0]
-            text = row[1]
-            score = row[2] if len(row) >= 3 else 0.0
-            try:
-                score = float(score or 0.0)
-            except Exception:
-                score = 0.0
-            items.append((box, str(text or ""), score))
-
-    items = [
-        (box, text.strip(), score)
-        for box, text, score in items
-        if text and text.strip()
-    ]
-    return order_ocr_items(items)
-
-
 def _recognize_rapidocr_variants(pil_variants, context, session_id, cancel_check=None, join_paragraphs=False, language_code='en'):
     if _native_ocr_worker_enabled():
         try:
@@ -2069,26 +2021,6 @@ def easyocr_status(language_code="en"):
         paths = [*sys.path, *_easyocr_local_candidate_paths()]
         available = PathFinder.find_spec('easyocr', paths) is not None
     return available, "" if available else "EasyOCR runtime or models are not installed"
-
-
-def _parse_easyocr_output(output):
-    items = []
-    if output is None:
-        return items
-    for row in output:
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
-            continue
-        box = row[0]
-        text = row[1]
-        score = row[2] if len(row) >= 3 else 0.0
-        try:
-            score = float(score or 0.0)
-        except Exception:
-            score = 0.0
-        text = str(text or "").strip()
-        if text:
-            items.append((box, text, score))
-    return order_ocr_items(items)
 
 
 def _recognize_easyocr_variants(pil_variants, language_code, context, session_id, status_callback=None, cancel_check=None, join_paragraphs=False):
@@ -6675,9 +6607,11 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
         items = result.get("items") or []
     lines = []
     for box, text, _confidence in items:
-        left, top = min(point[0] for point in box), min(point[1] for point in box)
-        right, bottom = max(point[0] for point in box), max(point[1] for point in box)
-        lines.append((left, top, right - left, bottom - top, text))
+        bounds = ocr_box_bounds(box)
+        if bounds is not None:
+            left, top, right, bottom = bounds
+            if right > left and bottom > top:
+                lines.append((left, top, right - left, bottom - top, text))
     return lines
 
 

@@ -18,7 +18,8 @@ from runtime_bootstrap import activate
 _PRIVATE_DLL_RUNTIME = activate()
 
 from PIL import Image, ImageDraw
-from ocr_text_layout import order_ocr_items, ocr_text_from_items
+from ocr_text_layout import (ocr_text_from_items, parse_ocr_rows as _parse_easyocr_output,
+                             parse_rapidocr_output as _parse_rapidocr_output)
 
 
 _DLL_HANDLES = []
@@ -122,53 +123,6 @@ def _rapidocr_engine(request=None):
     return engine
 
 
-def _parse_rapidocr_output(output):
-    result = output[0] if isinstance(output, tuple) and output else output
-    if result is None:
-        return []
-    items = []
-    if hasattr(result, "txts"):
-        texts = getattr(result, "txts", None)
-        scores = getattr(result, "scores", None)
-        boxes = getattr(result, "boxes", None)
-        texts = list(texts) if texts is not None else []
-        scores = list(scores) if scores is not None else []
-        boxes = list(boxes) if boxes is not None else []
-        for index, text in enumerate(texts):
-            items.append(
-                (
-                    boxes[index] if index < len(boxes) else None,
-                    str(text or ""),
-                    float(scores[index] if index < len(scores) else 0.0),
-                )
-            )
-    elif isinstance(result, (list, tuple)):
-        for row in result:
-            if not isinstance(row, (list, tuple)) or len(row) < 2:
-                continue
-            try:
-                score = float(row[2] if len(row) >= 3 else 0.0)
-            except Exception:
-                score = 0.0
-            items.append((row[0], str(row[1] or ""), score))
-    items = [(box, text.strip(), score) for box, text, score in items if text.strip()]
-    return order_ocr_items(items)
-
-
-def _parse_easyocr_output(output):
-    items = []
-    for row in output or []:
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
-            continue
-        try:
-            score = float(row[2] if len(row) >= 3 else 0.0)
-        except Exception:
-            score = 0.0
-        items.append((row[0], str(row[1] or "").strip(), score))
-    items = [item for item in items if item[1]]
-    return order_ocr_items(items)
-
-
 def _result_for_items(label, items, elapsed_ms):
     confidences = [item[2] for item in items if item[2] > 0]
     return {
@@ -176,8 +130,7 @@ def _result_for_items(label, items, elapsed_ms):
         "text": ocr_text_from_items(items),
         "confidence": sum(confidences) / len(confidences) if confidences else 0.0,
         "boxes_count": len(items),
-        "items": [([[float(x), float(y)] for x, y in box], text, float(score))
-                  for box, text, score in items],
+        "items": items,
         "elapsed_ms": elapsed_ms,
         "error": "",
     }
