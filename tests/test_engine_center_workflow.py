@@ -142,10 +142,15 @@ def test_center_geometry_stays_fixed_through_installed_missing_and_api_pages(win
         dialog._rapidocr_status_cache = (True, '')
         dialog.show()
         size = dialog.size()
+        # A native height-for-width adjustment can change only the platform
+        # window first. Check it before processing the queued resize as well.
+        assert dialog.windowHandle().size() == size
+        assert size == dialog.minimumSize() == dialog.maximumSize()
         for index in range(dialog.ocr_tabs.count()):
             dialog._engine_selectors[0].setCurrentIndex(index)
             app.processEvents()
             assert dialog.size() == size
+            assert dialog.windowHandle().size() == size
             page = dialog.ocr_tabs.currentWidget()
             assert page.width() == dialog.ocr_tabs.contentsRect().width()
             assert dialog.rect().contains(QtCore.QRect(dialog.close_btn.mapTo(dialog, QtCore.QPoint()), dialog.close_btn.size()))

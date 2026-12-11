@@ -6587,6 +6587,12 @@ class OcrLanguageManagerDialog(QDialog):
     _engine_states_ready = QtCore.pyqtSignal(object)
     _argos_result_ready = QtCore.pyqtSignal(str, object)
 
+    def hasHeightForWidth(self):
+        # Win32 calls QLayout::closestAcceptableSize before showing the window.
+        # Wrapped notes belong to the scrollable pages and cannot resize the
+        # fixed frame while changing engines, themes or UI scale.
+        return False
+
     def __init__(self, owner):
         super().__init__(native_window_parent(owner))
         self.owner = owner
