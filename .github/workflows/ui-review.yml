@@ -173,12 +173,13 @@ jobs:
         run: |
           xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- \
             python tools/qa_linux_shadow_launch.py --output build/ui-native/shadow-login
-      - name: Verify that selecting a changing X11 document submits the displayed pixels
+      - name: Verify frozen X11 pixels and system Tesseract under AppImage library paths
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' }}
         run: |
           CNT_QA_PRIVATE_X11=1 xvfb-run -a -s '-screen 0 1280x800x24' \
             python tools/run_regression_tests.py --qt-platform xcb --output build/ui-native/frozen-frame \
-            --basetemp build/ui-native/frozen-frame/cases tests/test_native_x11_frozen_frame.py
+            --basetemp build/ui-native/frozen-frame/cases tests/test_native_x11_frozen_frame.py \
+            tests/test_ocr_subprocess_environment.py::test_system_tesseract_recognizes_positions_with_incompatible_appimage_libs
       - name: Translate a generated X11 region and stop during compositor capture
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' }}
         run: |
