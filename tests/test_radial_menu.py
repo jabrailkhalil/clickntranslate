@@ -469,6 +469,31 @@ def test_windows_hook_lifecycle_on_an_inactive_private_desktop():
     assert not monitor._thread.is_alive()
 
 
+@pytest.mark.parametrize('scale', [1.25, 1.5, 2, 2.5, 3])
+def test_last_physical_pixel_keeps_the_wheel_on_its_own_monitor(monkeypatch, scale):
+    from ctypes import wintypes
+    from types import SimpleNamespace
+    import radial_windows
+
+    left = QtCore.QRect(-1280, -720, 1280, 720)
+    physical = wintypes.RECT(-round(1280 * scale), -round(720 * scale), 0, 0)
+
+    def monitor_info(handle, pointer):
+        info = ctypes.cast(pointer, ctypes.POINTER(radial_windows.MonitorInfo)).contents
+        info.name = r'\\.\DISPLAY2'
+        info.bounds = physical
+        return True
+
+    api = SimpleNamespace(MonitorFromPoint=lambda *_: 2, GetMonitorInfoW=monitor_info)
+    monkeypatch.setattr(radial_windows, '_monitor_api', lambda: api)
+    screens = [SimpleNamespace(name=lambda: 'DISPLAY1'),
+               SimpleNamespace(name=lambda: 'display2', geometry=lambda: left)]
+    for x, y, expected in ((-1, -1, left.bottomRight()), (physical.left, -1, left.bottomLeft()),
+                           (-1, physical.top, left.topRight()), (physical.left, physical.top, left.topLeft()),
+                           (physical.left // 2, physical.top // 2, QtCore.QPoint(-640, -360))):
+        assert radial_windows.logical_point(x, y, screens) == expected
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='Win32 message structures')
 def test_native_windows_callback_replays_only_unrelated_physical_clicks(monkeypatch):
     """Deliver messages to the production callback without synthesizing system input."""

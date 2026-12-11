@@ -158,5 +158,8 @@ def logical_point(x, y, screens):
                 rect, bounds = screen.geometry(), info.bounds
                 left = rect.x() + (x - bounds.left) * rect.width() / max(1, bounds.right - bounds.left)
                 top = rect.y() + (y - bounds.top) * rect.height() / max(1, bounds.bottom - bounds.top)
-                return QPoint(round(left), round(top))
+                # At 200% and above rounding the last physical pixel can place
+                # the wheel on the neighbouring screen (or in a desktop gap).
+                return QPoint(max(rect.left(), min(rect.right(), round(left))),
+                              max(rect.top(), min(rect.bottom(), round(top))))
     return QPoint(x, y)
