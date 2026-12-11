@@ -676,7 +676,9 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             # Same capture as the base class, but without its windowOpacity
             # dance: visibility here is managed by hide()/show() above.
             from ocr import grab_screen_pixmap
-            screen = QtWidgets.QApplication.screenAt(region.center()) or QtWidgets.QApplication.primaryScreen()
+            screen = QtWidgets.QApplication.screenAt(region.center())
+            if screen is None:
+                return QtGui.QPixmap()
             geometry = screen.geometry()
             local = region.translated(-geometry.left(), -geometry.top())
             return grab_screen_pixmap(screen, local.x(), local.y(), local.width(), local.height())
@@ -699,9 +701,12 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
                 self._output_frame = image
             else:
                 from ocr import grab_screen_pixmap
-                screen = QtWidgets.QApplication.screenAt(self.output_rect.center()) or QtWidgets.QApplication.primaryScreen()
-                local = self.output_rect.translated(-screen.geometry().topLeft())
-                self._output_frame = grab_screen_pixmap(screen, *local.getRect()).toImage()
+                screen = QtWidgets.QApplication.screenAt(self.output_rect.center())
+                if screen is None:
+                    self._output_frame = QtGui.QImage()
+                else:
+                    local = self.output_rect.translated(-screen.geometry().topLeft())
+                    self._output_frame = grab_screen_pixmap(screen, *local.getRect()).toImage()
         super()._process_frame(image)
 
     def paintEvent(self, event):

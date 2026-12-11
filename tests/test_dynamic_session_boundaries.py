@@ -3,7 +3,7 @@ import threading
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 
 import api_ocr
 from api_providers import VisionLayout, VisionResult
@@ -70,6 +70,8 @@ def live_overlays(app, monkeypatch):
 
     yield create
     for overlay in owned:
+        if sip.isdeleted(overlay):
+            continue
         for worker in list(overlay._workers):
             worker.finished.emit()
         overlay.close()
