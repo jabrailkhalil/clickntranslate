@@ -619,6 +619,29 @@ class UiScalingTest(unittest.TestCase):
         QTest.keyClick(viewport, Qt.Key_Up)
         self.assertEqual(self.window.config['ui_scale_percent'], 138)
 
+    def test_subminimum_work_area_does_not_replace_a_saved_large_scale(self):
+        self.window.show_settings()
+        settings = self.window.settings_window
+        self.settle()
+        large = self.available.return_value
+        for key in (Qt.Key_Return, Qt.Key_Up, Qt.Key_Down):
+            with self.subTest(key=key):
+                self.window.set_ui_scale_percent(200)
+                self.available.return_value = QRect(0, 0, 408, 244)
+                self.controller.refresh()
+                self.settle()
+                self.assertLess(self.controller.effective_percent, 80)
+                self.assertFalse(settings.ui_scale_decrease.isEnabled())
+                self.assertFalse(settings.ui_scale_increase.isEnabled())
+                self.window.save_config.reset_mock()
+                QTest.keyClick(settings.ui_scale_value, key)
+                self.settle()
+                self.available.return_value = large
+                self.controller.refresh()
+                self.assertEqual(self.window.config['ui_scale_percent'], 200)
+                self.assertEqual(self.controller.effective_percent, 200)
+                self.window.save_config.assert_not_called()
+
     def test_numeric_input_clamps_to_screen_and_handles_empty_input(self):
         self.window.show_settings()
         # Cocoa moves a visible window below the real menu bar. Keep this

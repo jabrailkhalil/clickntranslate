@@ -11032,7 +11032,10 @@ class SettingsWindow(QWidget):
             value = int(self.ui_scale_value.text().strip().rstrip('%'))
         except ValueError:
             value = controller.effective_percent if controller is not None else DEFAULT_SCALE
-        return max(MIN_SCALE, min(controller.maximum_percent if controller is not None else MAX_SCALE, value))
+        # A tiny secondary display may temporarily fit less than MIN_SCALE.
+        # Returning MIN_SCALE here would overwrite a larger saved preference
+        # even when the user simply accepts the displayed value.
+        return min(controller.maximum_percent if controller is not None else MAX_SCALE, max(MIN_SCALE, value))
 
     def _commit_ui_scale(self):
         controller = getattr(self.parent, '_ui_scale_controller', None)
@@ -11063,7 +11066,7 @@ class SettingsWindow(QWidget):
         controller = getattr(self.parent, '_ui_scale_controller', None)
         apply_scale = getattr(self.parent, 'set_ui_scale_percent', None)
         if controller is not None and callable(apply_scale):
-            value = max(MIN_SCALE, min(controller.maximum_percent, self._read_ui_scale_value() + direction * SCALE_STEP))
+            value = min(controller.maximum_percent, max(MIN_SCALE, self._read_ui_scale_value() + direction * SCALE_STEP))
             if value != controller.effective_percent:
                 apply_scale(value, anchor_widget=anchor_widget)
             else:

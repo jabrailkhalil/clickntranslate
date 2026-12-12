@@ -1,4 +1,5 @@
 """The OS primary display starts the session; moving the welcome card chooses the next one."""
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -6,7 +7,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtTest import QTest
 
 import main
-from ui_scaling import centered_window_geometry
+from ui_scaling import centered_window_geometry, maximum_ui_scale
 from window_appearance import install_window_appearance
 
 
@@ -51,6 +52,119 @@ def frame_at_target(window, target, screen):
     assert screen.availableGeometry().contains(window.frameGeometry())
 
 
+@pytest.mark.parametrize("first_show", [False, True])
+def test_hidden_window_refits_missed_work_area_changes_before_reappearing(main_window, first_show):
+    app, window = main_window
+    scale = window._ui_scale_controller
+    large = QtCore.QRect(0, 0, 2560, 1400)
+    small = QtCore.QRect(24, 16, 968, 508)
+    with patch.object(scale, "available_geometry", return_value=large) as work_area:
+        window.set_ui_scale_percent(200)
+        if not first_show:
+            window.show()
+            app.processEvents()
+            window.hide()
+        app.processEvents()
+        assert scale.effective_percent == 200
+        # A platform can keep the same QWindow and send no screenChanged
+        # while it is in the tray. Check the first mapped size, not a timer.
+        work_area.return_value = small
+        window.show()
+        assert scale.effective_percent == maximum_ui_scale(small, scale.content_size())
+        assert small.contains(window.frameGeometry())
+        assert scale.requested_percent == window.config["ui_scale_percent"] == 200
+        window.hide()
+        work_area.return_value = large
+        window.show()
+        assert scale.effective_percent == 200
+        assert large.contains(window.frameGeometry())
+
+
+def test_reopen_recovers_an_offscreen_title_but_keeps_user_position(main_window):
+    app, window = main_window
+    scale = window._ui_scale_controller
+    available = QtCore.QRect(20, 24, 1580, 910)
+    with patch.object(scale, "available_geometry", return_value=available):
+        window.set_ui_scale_percent(120)
+        window.show()
+        app.processEvents()
+        window.move(1140, -180)
+        window.hide()
+        window.show()
+        assert available.contains(window.frameGeometry())
+        chosen = available.topLeft() + QtCore.QPoint(41, 52)
+        window.move(chosen)
+        window.hide()
+        window.show()
+        assert window.pos() == chosen
+
+
+@pytest.fixture
+def displays(main_window):
+    primary = QtCore.QRect(-1200, 0, 1200, 950)
+    secondary = QtCore.QRect(0, 0, 1800, 1080)
+    left = SimpleNamespace(geometry=lambda: primary, availableGeometry=lambda: primary)
+    right = SimpleNamespace(geometry=lambda: secondary, availableGeometry=lambda: secondary)
+    screens = [left, right]
+
+    def at(point):
+        return next((s for s in screens if s.geometry().contains(point)), None)
+
+    def shift():
+        primary.setRight(1151)
+        secondary.moveLeft(1152)
+
+    with (patch.object(QtWidgets.QApplication, "primaryScreen", return_value=left),
+          patch.object(QtWidgets.QApplication, "screens", return_value=screens),
+          patch.object(QtWidgets.QApplication, "screenAt", side_effect=at)):
+        yield SimpleNamespace(primary=left, secondary=right, at=at, shift=shift, screens=screens)
+
+
+def test_welcome_keeps_display_identity_if_dpi_changes_before_first_show(main_window, displays):
+    _, window = main_window
+    scale = window._ui_scale_controller
+    chosen = QtCore.QRect(40, 90, 600, 400)
+    welcome = SimpleNamespace(frameGeometry=lambda: chosen, screen=lambda: displays.secondary)
+    scale.continue_from_welcome(welcome)
+    assert scale.available_geometry() == displays.secondary.availableGeometry()
+    displays.shift()
+    assert displays.at(chosen.center()) is displays.primary
+    assert scale.available_geometry() == displays.secondary.availableGeometry()
+    displays.screens.remove(displays.secondary)
+    assert scale.available_geometry() == displays.primary.availableGeometry()
+
+
+@pytest.mark.parametrize("event", ["reopen", "geometry", "disconnect", "intentional_move"])
+def test_tray_restore_respects_live_display_identity(main_window, displays, event):
+    app, window = main_window
+    scale = window._ui_scale_controller
+    chosen = QtCore.QRect(40, 90, 600, 400)
+    welcome = SimpleNamespace(frameGeometry=lambda: chosen, screen=lambda: displays.secondary)
+    with patch.object(window, "screen", side_effect=lambda: displays.at(window.frameGeometry().center())):
+        scale.continue_from_welcome(welcome)
+        window.show()
+        window.move(76, 80)
+        app.processEvents()
+        assert window.screen() is displays.secondary
+        window.hide()
+        displays.shift()
+        assert window.screen() is displays.primary
+        if event == "geometry":
+            scale._screen_geometry_changed(displays.secondary.availableGeometry())
+        elif event == "disconnect":
+            displays.screens.remove(displays.secondary)
+        elif event == "intentional_move":
+            window.move(112, 149)
+        expected = displays.primary if event in {"disconnect", "intentional_move"} else displays.secondary
+        assert scale.available_geometry() == expected.availableGeometry()
+        window.show()
+        assert expected.availableGeometry().contains(window.frameGeometry())
+        if event in {"reopen", "geometry"}:
+            assert window.pos() == expected.availableGeometry().topLeft() + QtCore.QPoint(76, 80)
+        if event == "intentional_move":
+            assert window.pos() == QtCore.QPoint(112, 149)
+
+
 def test_main_follows_the_moved_welcome_on_one_monitor(main_window):
     app, window = main_window
     primary = app.primaryScreen()
@@ -67,6 +181,43 @@ def test_main_follows_the_moved_welcome_on_one_monitor(main_window):
     QTest.qWait(40)
     frame_at_target(window, target, primary)
     welcome.deleteLater()
+
+
+@pytest.mark.parametrize("event", ["late_signal", "burst"])
+def test_replacing_a_native_handle_only_tracks_its_latest_screen(main_window, event):
+    class Display(QtCore.QObject):
+        availableGeometryChanged = QtCore.pyqtSignal(QtCore.QRect)
+
+    class Handle(QtCore.QObject):
+        screenChanged = QtCore.pyqtSignal(object)
+
+        def screen(self):
+            return self.display
+
+    app, window = main_window
+    scale = window._ui_scale_controller
+    window.show()
+    QTest.qWait(30)
+    old, current = Handle(), Handle()
+    old.display, current.display = Display(), Display()
+    with patch.object(window, "windowHandle", side_effect=[old, current]):
+        scale._bind_window_screen()
+        scale._bind_window_screen()
+    app.processEvents()
+    changes = []
+    scale.changed.connect(lambda *_: changes.append(scale._screen))
+    if event == "late_signal":
+        old.screenChanged.emit(old.display)
+        old.display.availableGeometryChanged.emit(QtCore.QRect(0, 0, 800, 600))
+        app.processEvents()
+        assert not changes
+        current.display.availableGeometryChanged.emit(QtCore.QRect(0, 0, 1024, 720))
+    else:
+        for _ in range(6):
+            current.screenChanged.emit(old.display)
+            current.screenChanged.emit(current.display)
+    app.processEvents()
+    assert changes == [current.display]
 
 
 def test_modal_first_run_hands_off_its_frame(main_window):

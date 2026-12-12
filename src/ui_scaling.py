@@ -622,11 +622,19 @@ class MainWindowScaleController(QObject):
         self._window_handle = None
         self._shown = False
         self._initial_position = owner.pos()
+        self._initial_area = QRect()
         self._welcome_frame = QRect()
+        self._welcome_screen = None
+        self._hidden_screen = None
+        self._hidden_position = QPoint()
+        self._hidden_area = QRect()
         self.canvas = _InterfaceCanvas(owner)
         self._content_timer = QTimer(self)
         self._content_timer.setSingleShot(True)
         self._content_timer.timeout.connect(self._refresh_content_size)
+        self._screen_timer = QTimer(self)
+        self._screen_timer.setSingleShot(True)
+        self._screen_timer.timeout.connect(self.refresh)
         self.canvas.installEventFilter(self)
         owner.installEventFilter(self)
         self.view = _ScaleView(owner)
@@ -653,9 +661,28 @@ class MainWindowScaleController(QObject):
         self._bind_window_screen()
 
     def eventFilter(self, watched, event):
+        if watched is self.owner and event.type() == QEvent.Hide and self._shown:
+            self._hidden_screen = self.owner.screen()
+            self._hidden_position = self.owner.pos()
+            self._hidden_area = QRect(self.available_geometry())
         if watched is self.owner and event.type() == QEvent.Show:
-            self._shown = True
             self._bind_window_screen()
+            # A hidden native window can miss a work-area change without
+            # changing its handle. Refit before the first visible frame.
+            if self.owner.pos() != self._initial_position:
+                self._shown = True
+            available = self.available_geometry()
+            frame = self.owner.frameGeometry()
+            # On an unchanged desktop preserve a deliberate partial overhang
+            # as long as the user still has the title to drag the window.
+            if ((not self._shown and available != self._initial_area)
+                    or (self._hidden_screen is not None and available != self._hidden_area)
+                    or not available.contains(QPoint(frame.center().x(), frame.top()))
+                    or self.maximum_percent != maximum_ui_scale(available, self.content_size())):
+                self.refresh()
+            self._shown = True
+            self._welcome_screen = None
+            self._hidden_screen = None
         if watched is self.canvas and event.type() == QEvent.LayoutRequest:
             # Fonts, language, theme and page changes can change the layout's
             # minimum. Measure after Qt finishes laying out the new children.
@@ -672,12 +699,27 @@ class MainWindowScaleController(QObject):
     def _bind_window_screen(self):
         handle = self.owner.windowHandle()
         if handle is not None and handle is not self._window_handle:
+            if self._window_handle is not None:
+                # Changing native window flags can leave the old surface
+                # alive briefly. Ignore its late screen notifications.
+                try:
+                    self._window_handle.screenChanged.disconnect(self._screen_changed)
+                except (TypeError, RuntimeError):
+                    pass
             self._window_handle = handle
             handle.screenChanged.connect(self._screen_changed)
             self._screen_changed(handle.screen())
 
     def available_geometry(self):
-        if self._shown:
+        preferred = self._welcome_screen if not self._shown else None
+        if self._hidden_screen is not None and self.owner.pos() == self._hidden_position:
+            preferred = self._hidden_screen
+        if preferred is not None:
+            # A DPI change can put the old coordinates on another monitor.
+            # Preserve the chosen display until it is unplugged or the window
+            # is explicitly moved while hidden.
+            screen = next((s for s in QApplication.screens() if s is preferred), None)
+        elif self._shown:
             screen = self.owner.screen()
         else:
             screen = QApplication.screenAt(self._welcome_frame.center()) if self._welcome_frame.isValid() else None
@@ -708,6 +750,7 @@ class MainWindowScaleController(QObject):
         screen = QApplication.screenAt(frame.center()) or dialog.screen() or QApplication.primaryScreen()
         if not self._shown:
             self._welcome_frame = frame if screen.geometry().contains(frame.center()) else screen.availableGeometry()
+            self._welcome_screen = screen
             self._initial_position = self.owner.pos()
             self.refresh()
         elif self.owner.screen() != screen:
@@ -723,10 +766,12 @@ class MainWindowScaleController(QObject):
         self._screen = screen
         if screen is not None:
             screen.availableGeometryChanged.connect(self._screen_geometry_changed)
-        # Qt finishes changing screens before its new logical coordinates are used.
-        QTimer.singleShot(0, self.refresh)
+        # A move across a DPI boundary can produce multiple changes before
+        # Qt settles on the final logical coordinates. Fit only that display.
+        self._screen_timer.start(0)
 
     def _screen_geometry_changed(self, _geometry):
+        self._screen_timer.stop()
         self.refresh()
 
     def refresh(self):
@@ -742,6 +787,9 @@ class MainWindowScaleController(QObject):
         width, height = round(content_size.width() * factor), round(content_size.height() * factor)
         position = self.owner.pos()
         initial = not self._shown and anchor_widget is None and position == self._initial_position
+        restoring = self._hidden_screen is not None and position == self._hidden_position
+        if restoring:
+            position += available.topLeft() - self._hidden_area.topLeft()
         if initial:
             target = self._welcome_frame if available.intersects(self._welcome_frame) else available
             position = centered_window_geometry(QRect(0, 0, width, height), target, available).topLeft()
@@ -776,6 +824,10 @@ class MainWindowScaleController(QObject):
             self.owner.move(position)
             if initial:
                 self._initial_position = QPoint(position)
+                self._initial_area = QRect(available)
+            if restoring:
+                self._hidden_position = QPoint(position)
+                self._hidden_area = QRect(available)
         finally:
             self.owner.setUpdatesEnabled(updates_enabled)
         self.view.viewport().update()
