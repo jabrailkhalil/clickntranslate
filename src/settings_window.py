@@ -11113,8 +11113,8 @@ class SettingsWindow(QWidget):
     def switch_startup(self, state):
         enabled = self._apply_startup_checkbox()
         self.parent.autostart = enabled
-        self.parent.config["autostart"] = enabled
-        self.parent.save_config()
+        # The OS has already applied this change independently of config.json.
+        try_save_preferences(self.parent, {"autostart": enabled}, keep_for_session=True)
         _invalidate_main_config_cache()  # Сбрасываем кэш после сохранения
         if enabled:
             complete = getattr(self.parent, "_complete_guide_step", None)
@@ -11122,7 +11122,17 @@ class SettingsWindow(QWidget):
                 complete("autostart")
 
     def auto_save_setting(self, key, value):
-        self.parent.config[key] = value
+        # save_config serializes these two fields from the live owner.
+        on_owner = key in ("start_minimized", "autostart")
+        previous = self.parent.config.get(key)
+        if on_owner:
+            setattr(self.parent, key, value)
+        if not try_save_preferences(self.parent, {key: value}):
+            if on_owner:
+                setattr(self.parent, key, previous)
+            self._restore_setting_control(key, previous)
+            return False
+        _invalidate_main_config_cache()
         if key == "button_tooltips_enabled":
             app = QApplication.instance()
             if app is not None:
@@ -11133,10 +11143,6 @@ class SettingsWindow(QWidget):
             for toolbar in controls:
                 if toolbar is not None and hasattr(toolbar, 'set_toolbar_visible'):
                     toolbar.set_toolbar_visible(bool(value))
-        if key == "start_minimized":
-            self.parent.start_minimized = value
-        if key == "autostart":
-            self.parent.autostart = value
         if key in ("selection_quick_translate_enabled", "selection_quick_translate_mode"):
             sync = getattr(self.parent, "_sync_selection_quick_translate", None)
             if callable(sync):
@@ -11145,11 +11151,39 @@ class SettingsWindow(QWidget):
             apply = getattr(self.parent, "_apply_translation_result_font_size", None)
             if callable(apply):
                 apply()
-        self.parent.save_config()
-        _invalidate_main_config_cache()  # Сбрасываем кэш после сохранения
         complete = getattr(self.parent, "_complete_guide_setting", None)
         if callable(complete):
             complete(key)
+        return True
+
+    def _restore_setting_control(self, key, previous):
+        """Undo one failed edit without emitting a second save or rebuilding the page."""
+        sender = self.sender()
+        if isinstance(sender, QCheckBox):
+            with QtCore.QSignalBlocker(sender):
+                sender.setChecked(bool(previous))
+        elif key == "result_window_hidden_modes":
+            from main import RESULT_WINDOW_MODES, result_window_hidden_modes
+            hidden = result_window_hidden_modes(self.parent.config)
+            self.result_window_control.set_checked_modes(
+                mode for mode in RESULT_WINDOW_MODES if mode not in hidden)
+        elif key == "translation_result_font_size":
+            from main import normalize_translation_result_font_size
+            with QtCore.QSignalBlocker(self.translation_font_control):
+                self.translation_font_control.setValue(normalize_translation_result_font_size(previous))
+            self._refresh_translation_font_preview()
+        elif key in ("game_capture_interval_ms", "game_overlay_opacity", "ocr_dim_strength"):
+            from main import DEFAULT_CONFIG
+            control = {"game_capture_interval_ms": self.game_interval_controls,
+                       "game_overlay_opacity": self.game_opacity_controls,
+                       "ocr_dim_strength": self.ocr_dim_strength_control}[key]
+            previous = previous if previous is not None else DEFAULT_CONFIG[key]
+            with QtCore.QSignalBlocker(control):
+                control.setValue(int(previous) / 1000 if key == "game_capture_interval_ms" else int(previous))
+        elif key == "translator_engine":
+            self._set_translator_combo_silently(previous)
+        elif key == "ocr_engine":
+            self._set_ocr_combo_silently(previous)
 
     def _refresh_selection_quick_translate_mode_enabled(self):
         checkbox = getattr(self, "selection_quick_translate_checkbox", None)
@@ -11230,7 +11264,8 @@ class SettingsWindow(QWidget):
 
     def _on_start_minimized_toggled(self, state):
         enabled = bool(state)
-        self.auto_save_setting("start_minimized", enabled)
+        if self.auto_save_setting("start_minimized", enabled) is False:
+            return
         if enabled:
             complete = getattr(self.parent, "_complete_guide_step", None)
             if callable(complete):
@@ -11456,13 +11491,14 @@ class SettingsWindow(QWidget):
 
     def _set_ocr_dimming_enabled(self, enabled):
         enabled = bool(enabled)
+        if self.auto_save_setting("dim_screen_during_ocr", enabled) is False:
+            return
         control = getattr(self, "ocr_dim_strength_control", None)
         if control is not None:
             control.setEnabled(enabled)
         options = getattr(self, 'ocr_dimming_options', None)
         if options is not None:
             options.setEnabled(enabled)
-        self.auto_save_setting("dim_screen_during_ocr", enabled)
 
     def _create_bug_report_from_settings(self):
         creator = getattr(self.parent, "_create_bug_report", None)
@@ -12476,7 +12512,8 @@ class SettingsWindow(QWidget):
         self.copy_notification_checkbox.setObjectName("settingsPageCheckbox")
         self.copy_notification_checkbox.setFixedHeight(page_checkbox_height)
         def set_copy_notifications(checked):
-            self.auto_save_setting("notifications", bool(checked))
+            if self.auto_save_setting("notifications", bool(checked)) is False:
+                return
             if checked:
                 preview = getattr(self.parent, '_preview_copy_notification', None)
                 if callable(preview):
@@ -16083,7 +16120,8 @@ finally {
 
         checked = set(control.checked_modes())
         hidden_modes = [mode for mode in RESULT_WINDOW_MODES if mode not in checked]
-        self.auto_save_setting("result_window_hidden_modes", hidden_modes)
+        if self.auto_save_setting("result_window_hidden_modes", hidden_modes) is False:
+            return
         complete_guide_step = getattr(self.parent, "_complete_guide_step", None)
         if callable(complete_guide_step):
             complete_guide_step("result_window")
@@ -16364,7 +16402,8 @@ finally {
     def handle_ocr_engine_change(self, text):
         from api_providers import VISION_ENGINES, validate, ProviderError
         if text in VISION_ENGINES:
-            self.save_ocr_engine(text)
+            if self.save_ocr_engine(text) is False:
+                return
             provider = VISION_ENGINES[text]
             try:
                 item = validate(provider, self.parent.config)
@@ -16529,7 +16568,8 @@ finally {
 
     def save_ocr_engine(self, text):
         changed = self.parent.config.get('ocr_engine') != text
-        self.auto_save_setting("ocr_engine", text)
+        if self.auto_save_setting("ocr_engine", text) is False:
+            return False
         from provider_settings import refresh_provider_routing
         refresh_provider_routing(self)
         if changed:
@@ -16667,7 +16707,8 @@ finally {
                     return
                 value = choice
                 self._set_translator_combo_silently(value)
-        self.auto_save_setting('translator_engine', value)
+        if self.auto_save_setting('translator_engine', value) is False:
+            return
         from provider_settings import refresh_provider_routing
         refresh_provider_routing(self)
         if value in {'openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'}:
