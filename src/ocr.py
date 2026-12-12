@@ -1096,26 +1096,43 @@ def _tesseract_psm_order(width, height):
     return psm_order
 
 
-_TESSERACT_REQUEST_DATA = ContextVar('tesseract_request_data', default=None)
+_TESSERACT_REQUEST = ContextVar('tesseract_request', default=(None, None, None))
 
 
 @contextmanager
-def _tesseract_model_scope(directory):
-    # Fullscreen and area jobs may use different directories concurrently.
-    # Never overwrite the user's TESSDATA_PREFIX or another job's selection.
-    token = _TESSERACT_REQUEST_DATA.set(directory if isinstance(directory, str) else None)
+def _tesseract_model_scope(directory, command, cancel_check):
+    # Area and fullscreen jobs can use different binaries and model paths
+    # concurrently. Neither pytesseract.tesseract_cmd nor os.environ is local.
+    token = _TESSERACT_REQUEST.set((directory, command, cancel_check))
     try:
         yield
     finally:
-        _TESSERACT_REQUEST_DATA.reset(token)
+        _TESSERACT_REQUEST.reset(token)
 
 
 def _tesseract_subprocess_env():
     env = platform_support.system_subprocess_env()
-    directory = _TESSERACT_REQUEST_DATA.get()
-    if directory:
+    directory, _, _ = _TESSERACT_REQUEST.get()
+    if isinstance(directory, str) and directory:
         env["TESSDATA_PREFIX"] = directory
     return env
+
+
+class _TesseractProcess:
+    """Keep pytesseract's file/output handling while making its wait interruptible."""
+
+    def __init__(self, process, cancel_check):
+        self._process = process
+        self._cancel_check = cancel_check
+
+    def __getattr__(self, name):
+        return getattr(self._process, name)
+
+    def communicate(self, timeout=None):
+        from component_runtime import communicate_cancellable
+        from native_worker_client import check_cancel
+        return communicate_cancellable(self._process, timeout=timeout or 60,
+                                       check_cancel=lambda: check_cancel(self._cancel_check))
 
 
 class _TesseractSystemSubprocess:
@@ -1135,6 +1152,22 @@ class _TesseractSystemSubprocess:
         @functools.wraps(original)
         def system_process(*args, **kwargs):
             kwargs["env"] = _tesseract_subprocess_env()
+            _, command, cancel_check = _TESSERACT_REQUEST.get()
+            if command and args and isinstance(args[0], (list, tuple)):
+                args = ([command, *args[0][1:]], *args[1:])
+                if cancel_check is not None:
+                    from native_worker_client import check_cancel
+                    check_cancel(cancel_check)
+                    if name == 'Popen':
+                        return _TesseractProcess(original(*args, **kwargs), cancel_check)
+                    if name == 'check_output':
+                        # The first positioned read probes --version before OCR.
+                        from component_runtime import run_cancellable
+                        kwargs.setdefault('timeout', 10)
+                        kwargs.setdefault('creationflags', getattr(self._original, 'CREATE_NO_WINDOW', 0))
+                        result = run_cancellable(*args, **kwargs, check_cancel=lambda: check_cancel(cancel_check))
+                        result.check_returncode()
+                        return result.stdout
             return original(*args, **kwargs)
 
         return system_process
@@ -1162,9 +1195,26 @@ def _configure_pytesseract_system_environment(pytesseract):
     subprocess_args._clickntranslate_system_env = True
     module.subprocess_args = subprocess_args
 
-def _run_tesseract_ocr_image_with_cmd(pil_image, tess_cmd, tess_lang, context, session_id, cancel_check=None, join_paragraphs=False):
+
+def _system_tesseract_positions(pytesseract, image, language, **options):
+    try:
+        data = pytesseract.image_to_data(image, lang=language, output_type=pytesseract.Output.DICT, **options)
+    except SystemExit as exc:
+        # pytesseract 0.3.13 exits on unsupported --version output. Keep the
+        # failure inside this request rather than unwinding the Qt worker.
+        raise RuntimeError("Unsupported Tesseract version") from exc
+    if not data:
+        return {'text': []}  # Header only, no recognized words.
+    if 'text' not in data and 'text\r' in data:
+        # pytesseract splits on LF, leaving CR in the last field of each row.
+        data['text'] = [word.rstrip('\r') for word in data.pop('text\r')]
+    return data
+
+
+def _run_tesseract_ocr_image_with_cmd(pil_image, tess_cmd, tess_lang, context, session_id,
+                                      cancel_check=None, join_paragraphs=False, *, data_dir=None):
     from component_runtime import tesseract_lease
-    with tesseract_lease(tess_cmd):
+    with tesseract_lease(tess_cmd), _tesseract_model_scope(data_dir, tess_cmd, cancel_check):
         return _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, session_id,
                                              cancel_check, join_paragraphs)
 
@@ -1172,10 +1222,10 @@ def _run_tesseract_ocr_image_with_cmd(pil_image, tess_cmd, tess_lang, context, s
 def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, session_id, cancel_check=None, join_paragraphs=False):
     from component_runtime import tesseract_generation, recognize_tesseract
     generation = tesseract_generation(tess_cmd)
+    options = {'cancel_check': cancel_check} if cancel_check is not None else {}
     if not generation:
         import pytesseract
         _configure_pytesseract_system_environment(pytesseract)
-        pytesseract.pytesseract.tesseract_cmd = tess_cmd
 
     if pil_image is None:
         return ""
@@ -1190,7 +1240,7 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
     for psm in _tesseract_psm_order(width, height):
         if cancel_check and cancel_check():
             logging.info(f"[OCR:{session_id}] Tesseract interrupted before psm={psm}; context={context}")
-            break
+            return ""
         tess_config = f"--oem 3 --psm {psm}"
         try:
             started = time.perf_counter()
@@ -1198,14 +1248,15 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
                 from ocr_paragraphs import tesseract_items
                 if generation:
                     data = recognize_tesseract(pil_image, tess_cmd, generation[1] / 'runtime/tessdata',
-                                               tess_lang, psm, positions=True)
+                                               tess_lang, psm, positions=True, **options)
                 else:
-                    data = pytesseract.image_to_data(pil_image, lang=tess_lang, config=tess_config,
-                                                     output_type=pytesseract.Output.DICT)
+                    data = _system_tesseract_positions(pytesseract, pil_image, tess_lang, config=tess_config)
                 text = ocr_text_from_items(tesseract_items(data), join_paragraphs=True)
             else:
-                text = (recognize_tesseract(pil_image, tess_cmd, generation[1] / 'runtime/tessdata', tess_lang, psm)
+                text = (recognize_tesseract(pil_image, tess_cmd, generation[1] / 'runtime/tessdata', tess_lang, psm, **options)
                         if generation else pytesseract.image_to_string(pil_image, lang=tess_lang, config=tess_config))
+            if cancel_check and cancel_check():
+                return ""
             elapsed_ms = (time.perf_counter() - started) * 1000.0
             stripped = text.strip()
             score = _score_recognized_text(stripped)
@@ -1218,6 +1269,8 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
                 best_text = text
                 best_score = score
         except Exception as e:
+            if cancel_check and cancel_check():
+                return ""
             _log_ocr_exception(f"[OCR:{session_id}] Tesseract {context} failed with psm={psm}", e)
     if best_text:
         logging.info(
@@ -1236,6 +1289,8 @@ def _recognize_tesseract_variants_with_cmd(
     cancel_check=None,
     join_paragraphs=False,
 ):
+    if cancel_check and cancel_check():
+        return ""
     if not tess_cmd:
         logging.error(f"[OCR:{session_id}] Tesseract executable not found for {context}.")
         return None
@@ -1257,17 +1312,19 @@ def _recognize_tesseract_variants_with_cmd(
     for label, pil_image in pil_variants or []:
         if cancel_check and cancel_check():
             logging.info(f"[OCR:{session_id}] Tesseract interrupted before variant={label}; context={context}")
-            break
-        with _tesseract_model_scope(data_dir):
-            text = _run_tesseract_ocr_image_with_cmd(
-                pil_image,
-                tess_cmd,
-                tess_lang,
-                f"{context}-{label}",
-                session_id,
-                cancel_check=cancel_check,
-                join_paragraphs=join_paragraphs,
-            )
+            return ""
+        text = _run_tesseract_ocr_image_with_cmd(
+            pil_image,
+            tess_cmd,
+            tess_lang,
+            f"{context}-{label}",
+            session_id,
+            cancel_check=cancel_check,
+            join_paragraphs=join_paragraphs,
+            data_dir=data_dir,
+        )
+        if cancel_check and cancel_check():
+            return ""
         score = _score_recognized_text(text)
         logging.info(
             f"[OCR:{session_id}] Tesseract variant={label}; context={context}, "
@@ -6664,6 +6721,8 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
         from macos_ocr import recognize_image
         items = recognize_image(image, language_code)
     elif engine == "tesseract":
+        if cancel_check and cancel_check():
+            return []
         command = ScreenCaptureOverlay.get_tesseract_cmd()
         if not command:
             raise RuntimeError("Tesseract is not installed.")
@@ -6673,16 +6732,22 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
             raise _MissingTesseractLanguage(language)
         from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract
         generation = tesseract_generation(command)
-        if generation:
-            with tesseract_lease(command):
-                data = recognize_tesseract(image, command, generation[1] / 'runtime/tessdata',
-                                           language, 3, positions=True)
-        else:
-            import pytesseract
-            pytesseract.pytesseract.tesseract_cmd = command
-            _configure_pytesseract_system_environment(pytesseract)
-            with _tesseract_model_scope(data_dir):
-                data = pytesseract.image_to_data(image, lang=language, output_type=pytesseract.Output.DICT, timeout=60)
+        try:
+            if generation:
+                with tesseract_lease(command):
+                    data = recognize_tesseract(image, command, generation[1] / 'runtime/tessdata',
+                                               language, 3, positions=True, cancel_check=cancel_check)
+            else:
+                import pytesseract
+                _configure_pytesseract_system_environment(pytesseract)
+                with _tesseract_model_scope(data_dir, command, cancel_check):
+                    data = _system_tesseract_positions(pytesseract, image, language, timeout=60)
+        except Exception:
+            if cancel_check and cancel_check():
+                return []
+            raise
+        if cancel_check and cancel_check():
+            return []
         groups = {}
         for index, text in enumerate(data["text"]):
             if not str(text).strip():
