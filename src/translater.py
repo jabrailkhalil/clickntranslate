@@ -829,11 +829,15 @@ def _installed_pairs():
         return set()
 
 
+def _managed_argos_package_dirs(runtime):
+    return [str(path) for path in (runtime['folder'] / 'models').glob('*') if path.is_dir()]
+
+
 def _argos_package_data_dirs():
     """Return plausible Argos package roots without importing its native runtime."""
     runtime = _managed_argos_runtime()
     if runtime:
-        return [str(path) for path in (runtime['folder'] / 'models').glob('*') if path.is_dir()]
+        return _managed_argos_package_dirs(runtime)
     _prepare_argos_environment()
     return _legacy_argos_package_dirs(arg_pkg)
 
@@ -1168,9 +1172,11 @@ def _try_argos_translate_local(
     cancel_callback=None,
     partial_callback=None,
 ):
+    _check_translation_cancelled(cancel_callback)
     if not _ensure_argos_available():
         return None
     translation_obj = _get_translation_object(source_code, target_code)
+    _check_translation_cancelled(cancel_callback)
     if translation_obj is None and allow_install:
         if ensure_language_pair(
             source_code,
@@ -1184,10 +1190,13 @@ def _try_argos_translate_local(
         return None
     if partial_callback:
         # Keep one loaded Argos model/worker for the entire request.
-        return _translate_chunks(text, None, translation_obj.translate, engine='argos',
+        result = _translate_chunks(text, None, translation_obj.translate, engine='argos',
                                  max_chars=ARGOS_CHAR_LIMIT, cancel_callback=cancel_callback,
                                  partial_callback=partial_callback)
-    return translation_obj.translate(text)
+    else:
+        result = translation_obj.translate(text)
+    _check_translation_cancelled(cancel_callback)
+    return result
 
 
 def _run_argos_worker_request(
@@ -1219,9 +1228,39 @@ def _run_argos_worker_request(
             **({'chunk_callback':chunk_callback} if chunk_callback is not None else {}))
 
 
+def _cleanup_argos_request(directory):
+    # Windows can keep stdout/stderr handles busy for several milliseconds
+    # after a killed process has already signaled exit. Only retry that race.
+    for delay in (.01, .03, .08, None):
+        try:
+            shutil.rmtree(directory)
+            return
+        except OSError as error:
+            if delay is None or getattr(error, 'winerror', None) not in (5, 32, 33, 145):
+                return
+            time.sleep(delay)
+
+
 def _run_argos_worker_request_inner(request, status_callback=None, progress_callback=None,
                                     cancel_callback=None, timeout=1800, partial_callback=None, runtime=None,
                                     chunk_callback=None, _worker_path=None):
+    request = dict(request or {})
+    action = str(request.get('action') or 'translate').lower()
+    # Only legacy workers can modify packages. Give those the opportunity to
+    # finish cleanup. Read-only model processes can be reaped immediately.
+    installing = not runtime and (action in {'install_packages', 'uninstall_packages'} or
+                                  (action == 'translate' and request.get('allow_install', False)))
+    check_cancel = _check_argos_install_cancelled if installing else _check_translation_cancelled
+    check_cancel(cancel_callback)
+    deadline = time.monotonic() + float(timeout)
+
+    def time_left():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Argos offline worker timed out.")
+        return remaining
+
+    time_left()
     worker_path = (runtime['command'][0] if runtime else
                    _argos_worker_path() if _worker_path is None else _worker_path)
     if not worker_path:
@@ -1255,6 +1294,8 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
         lines = event_buffer.split(b"\n")
         event_buffer = lines.pop()
         for line in lines:
+            if cancel_callback and cancel_callback():
+                return
             if not line.strip():
                 continue
             try:
@@ -1274,15 +1315,12 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                     event.get("total_bytes", 0),
                 )
             elif event.get("type") == "translation" and partial_callback:
-                _check_translation_cancelled(cancel_callback)
                 partial_callback(str(event.get("text", "")),
                                  int(event.get("done", 0)), int(event.get("total", 0)))
             elif event.get('type') == 'chunk' and chunk_callback:
-                _check_translation_cancelled(cancel_callback)
                 chunk_callback(event)
 
     try:
-        request = dict(request or {})
         request['portable_root'] = get_portable_dir()
         if runtime:
             from component_catalog import native_data_path
@@ -1306,6 +1344,8 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                        [sys.executable, worker_path, request_path] if worker_path.endswith('.py') else
                        [worker_path, request_path])
             from component_runtime import worker_environment
+            check_cancel(cancel_callback)
+            time_left()
             process = subprocess.Popen(
                 command,
                 stdout=stdout_file,
@@ -1317,22 +1357,28 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                 creationflags=creationflags,
                 env=worker_environment(managed=runtime is not None),
             )
-            deadline = time.monotonic() + max(1, int(timeout))
             while process.poll() is None:
-                drain_events()
-                if cancel_callback and cancel_callback():
-                    if cancel_sent_at is None:
-                        with open(cancel_path, "w", encoding="utf-8") as cancel_file:
-                            cancel_file.write("cancel\n")
-                        cancel_sent_at = time.monotonic()
-                    elif time.monotonic() - cancel_sent_at > 1:
-                        process.terminate()
-                if time.monotonic() > deadline:
-                    process.kill()
-                    raise RuntimeError("Argos offline worker timed out.")
-                time.sleep(0.1)
-            drain_events()
+                if cancel_sent_at is None and cancel_callback and cancel_callback():
+                    if not installing:
+                        raise TranslationCancelledError('Translation canceled')
+                    with open(cancel_path, "w", encoding="utf-8") as cancel_file:
+                        cancel_file.write("cancel\n")
+                    cancel_sent_at = time.monotonic()
+                if cancel_sent_at is None:
+                    drain_events()
+                elif time.monotonic() - cancel_sent_at > 1:
+                    raise ArgosInstallCancelledError("Argos language-package installation was canceled.")
+                try:
+                    process.wait(timeout=min(.1, time_left()))
+                except subprocess.TimeoutExpired:
+                    pass
             return_code = process.wait()
+            if cancel_sent_at is not None:
+                raise ArgosInstallCancelledError("Argos language-package installation was canceled.")
+            check_cancel(cancel_callback)
+            time_left()
+            drain_events()
+            check_cancel(cancel_callback)
 
         try:
             with open(stdout_path, "r", encoding="utf-8", errors="replace") as stdout_file:
@@ -1345,8 +1391,6 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
         except OSError:
             stderr_output = ""
         if return_code != 0:
-            if cancel_sent_at is not None:
-                raise ArgosInstallCancelledError("Argos language-package installation was canceled.")
             detail = stderr_output or output or f"exit code {return_code}"
             raise RuntimeError(f"Argos offline worker failed: {detail[:1200]}")
         try:
@@ -1357,16 +1401,21 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
             raise RuntimeError(f"Argos offline worker returned invalid output: {detail[:1200]}") from exc
         if not status_events_seen:
             for message in payload.get("statuses") or []:
+                check_cancel(cancel_callback)
                 _emit_status(status_callback, str(message))
+        check_cancel(cancel_callback)
         return payload
     finally:
         if process is not None and process.poll() is None:
             try:
                 process.kill()
+            except OSError:
+                pass  # The worker may have exited between poll and kill.
+            try:
                 process.wait(timeout=10)
-            except Exception:
+            except (OSError, subprocess.TimeoutExpired):
                 pass
-        shutil.rmtree(request_dir, ignore_errors=True)
+        _cleanup_argos_request(request_dir)
 
 
 def argos_package_catalog(refresh=False):
@@ -1458,11 +1507,15 @@ def _change_managed_argos(pairs=(), status_callback=None, progress_callback=None
     return result
 
 
-def argos_pair_installed(source_code, target_code):
+def argos_pair_installed(source_code, target_code, *, cancel_callback=None, _cache=None):
     """Return whether Argos can translate this pair without a download."""
-    if _managed_argos_runtime():
-        return source_code == target_code or (source_code, target_code) in argos_installed_translation_pairs_fast()
-    if _argos_worker_path():
+    _check_translation_cancelled(cancel_callback)
+    bound = isinstance(_cache, _TranslationCache) and 'argos' in _cache._bound_identities
+    runtime = _cache._argos_runtime if bound else _managed_argos_runtime()
+    if runtime:
+        roots = _managed_argos_package_dirs(runtime)
+        return source_code == target_code or (source_code, target_code) in argos_installed_translation_pairs_fast(roots)
+    if _argos_context_worker_path(_cache):
         payload = _run_argos_worker_request(
             {
                 "action": "probe",
@@ -1470,6 +1523,8 @@ def argos_pair_installed(source_code, target_code):
                 "target_code": target_code,
             },
             timeout=60,
+            cancel_callback=cancel_callback,
+            _cache=_cache,
         )
         if payload.get("error"):
             raise RuntimeError(str(payload["error"]))
@@ -1511,6 +1566,7 @@ def _try_argos_translate_worker(
         partial_callback(text, done, total)
 
     def request_translation(install_allowed):
+        _check_translation_cancelled(cancel_callback)
         payload = _run_argos_worker_request(
             {
                 "action": "translate",
@@ -1526,18 +1582,22 @@ def _try_argos_translate_worker(
             partial_callback=report_partial if partial_callback else None,
             **({'_cache': _cache} if _cache is not None else {}),
         )
+        _check_translation_cancelled(cancel_callback)
         if payload.get("error"):
             error = str(payload["error"])
             if "ArgosInstallCancelledError" in error:
                 raise ArgosInstallCancelledError(error)
+            if error.startswith("TranslationCancelledError:"):
+                raise TranslationCancelledError('Translation canceled')
             raise RuntimeError(error)
         return payload.get("result")
 
     try:
         return request_translation(allow_install)
-    except ArgosInstallCancelledError:
+    except (ArgosInstallCancelledError, TranslationCancelledError, TimeoutError):
         raise
     except Exception as first_error:
+        _check_translation_cancelled(cancel_callback)
         if partial_delivered:
             # Keep the displayed prefix and report the error; restarting the
             # model here would replay already delivered text into the UI.
@@ -1545,16 +1605,14 @@ def _try_argos_translate_worker(
         # Each packaged translation runs in a fresh worker. Directly after a
         # package install Windows may still be releasing model files, so retry
         # once only when a fresh probe confirms the complete route is installed.
-        if cancel_callback and cancel_callback():
-            raise ArgosInstallCancelledError(
-                "Argos language-package installation was canceled."
-            ) from first_error
         try:
-            if not argos_pair_installed(source_code, target_code):
+            installed = argos_pair_installed(source_code, target_code, cancel_callback=cancel_callback, _cache=_cache)
+            _check_translation_cancelled(cancel_callback)
+            if not installed:
                 raise first_error
             _emit_status(status_callback, "Retrying Argos translation…")
             return request_translation(False)
-        except ArgosInstallCancelledError:
+        except (ArgosInstallCancelledError, TranslationCancelledError, TimeoutError):
             raise
         except Exception as retry_error:
             if retry_error is first_error:
@@ -2201,7 +2259,9 @@ def _argos_document_worker_supported():
     if runtime:
         try:
             with open(os.path.join(str(runtime['folder']), 'runtime', 'COMPONENT.json'), encoding='utf-8') as source:
-                return json.load(source).get('argos_document_protocol') == 1
+                metadata = json.load(source)
+            protocol = metadata.get('argos_document_protocol') if isinstance(metadata, dict) else None
+            return type(protocol) is int and protocol == 1
         except (OSError, ValueError):
             return False
     return bool(_argos_worker_path())
@@ -2210,8 +2270,13 @@ def _argos_document_worker_supported():
 def _iter_argos_document(texts, source, target, cache, status_callback, cancel_callback):
     """One model lifetime per document; bounded delivery, no resident idle model."""
     import queue
-    cached = {i:cache.get(text, 'argos') if text.strip() else text for i,text in enumerate(texts)}
-    pending = [dict(index=i, text=text) for i,text in enumerate(texts) if cached[i] is None]
+    cached = []
+    pending = []
+    for i, text in enumerate(texts):
+        _check_translation_cancelled(cancel_callback)
+        cached.append(cache.get(text, 'argos') if text.strip() else text)
+        if cached[-1] is None:
+            pending.append(dict(index=i, text=text))
     if not pending:
         for i in range(len(texts)):
             _check_translation_cancelled(cancel_callback)
@@ -2263,12 +2328,16 @@ def _iter_argos_document(texts, source, target, cache, status_callback, cancel_c
                         result = delivery.get(timeout=.05)
                         break
                     except queue.Empty:
-                        if not producer.is_alive():
+                        # The producer may have filled the queue and exited
+                        # after get() timed out, before this thread resumed.
+                        if not producer.is_alive() and delivery.empty():
                             result = RuntimeError('Argos document worker exited')
                             break
+                _check_translation_cancelled(cancelled)
                 if isinstance(result, Exception):
                     error = str(result).strip() or 'Argos translation failed'
-                elif result.get('index') != i or not valid_provider_text(result.get('text')) or not result['text'].strip():
+                elif (not isinstance(result, dict) or type(result.get('index')) is not int
+                      or result['index'] != i or not valid_provider_text(result.get('text')) or not result['text'].strip()):
                     error = 'Invalid Argos document chunk mapping'
             if error is not None:
                 yield i, '', error
