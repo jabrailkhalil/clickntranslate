@@ -2039,4 +2039,5 @@
         <item quantity="other">%1$d modèles</item>
     </plurals>
     <string name="region_picker_save_failed">Impossible d’enregistrer la zone sélectionnée. Réessayez.</string>
+    <string name="capture_select_area_again">La zone ne tient plus à l’écran. Sélectionnez-la à nouveau.</string>
 </resources>

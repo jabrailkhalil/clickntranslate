@@ -2541,7 +2541,18 @@ class CaptureService : Service() {
             val region = settings.captureRegion
             val workBitmap = selectedCaptureBitmap(full, region) ?: run {
                 logVerticalDiag(diagId, "selected capture region rejected: ${region.toDiagString()}")
-                full.recycle()
+                // Keep the frame private. A manual capture needs actionable feedback,
+                // while automatic retries should not repeatedly interrupt the user.
+                if (!loopMode) {
+                    val message = getString(R.string.capture_select_area_again)
+                    logRepository.warn(LogRepository.Category.CAPTURE, message)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (captureGeometry.acceptsBatch(diagId) && !MainCaptureUiVisibility.snapshot().visible) {
+                            overlay?.showErrorHint(message)
+                        }
+                    }
+                }
+                // The enclosing finally releases geometryOwnedBitmap.
                 return
             }
             geometryOwnedBitmap = workBitmap

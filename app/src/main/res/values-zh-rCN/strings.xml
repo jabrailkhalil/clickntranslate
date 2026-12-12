@@ -2071,4 +2071,5 @@
         <item quantity="other">%1$d 个模型</item>
     </plurals>
     <string name="region_picker_save_failed">无法保存所选区域，请重试。</string>
+    <string name="capture_select_area_again">所选区域超出屏幕范围，请重新选择。</string>
 </resources>

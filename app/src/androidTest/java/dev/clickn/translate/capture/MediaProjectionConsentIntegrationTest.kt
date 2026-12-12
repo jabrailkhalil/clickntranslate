@@ -77,18 +77,10 @@ class MediaProjectionConsentIntegrationTest {
     private val context get() = instrumentation.targetContext
     private val ui get() = instrumentation.uiAutomation
     private val lastFrameMs = AtomicLong()
-    private val settingsChanges = AtomicLong()
-    private val rejectedRegion = CountDownLatch(1)
     private val phrases = mapOf("Blue door" to "Синяя дверь", "Green door" to "Зелёная дверь")
     private val recognizedAtMs = ConcurrentHashMap<String, Long>()
     private val frameObserver = object : Timber.Tree() {
         override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-            if (tag == "VerticalDiag" && message.contains("capture geometry retired reason=settings_changed")) {
-                settingsChanges.incrementAndGet()
-            }
-            if (tag == "VerticalDiag" && message.contains("selected capture region rejected:")) {
-                rejectedRegion.countDown()
-            }
             // Diagnostic timing only. Successful recognition of the card proves frame delivery.
             if (tag == "VerticalDiag" && message.contains("screenshot completed type=MediaProjectionScreenshotter ") &&
                 message.contains(" success=true")) {
@@ -214,17 +206,21 @@ class MediaProjectionConsentIntegrationTest {
                 // An out-of-frame selection must not send text from any part of this third card.
                 val display = physicalDisplaySize(context)
                 val outside = CaptureRegion(display.width + 10, 16, display.width + 50, 48)
-                val priorSettings = settingsChanges.get()
                 runBlocking { settings.setCaptureRegion(outside, display.width, display.height) }
-                waitFor("the running capture service applies the selection") { settingsChanges.get() > priorSettings }
+                // R8 strips internal diagnostics. Observe the actual result and rejection
+                // instead, including on the minified validation APK.
+                waitFor("the running capture service clears the previous result") {
+                    !overlayShows(phrases.getValue("Green door"))
+                }
+                val rejection = context.getString(R.string.capture_select_area_again)
                 val requests = translator.requestCount
                 withSourceCard("Private region marker") {
                     context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_TRIGGER_ONCE))
-                    waitFor("the selected frame was rejected before translation") {
-                        rejectedRegion.count == 0L || translator.requestCount > requests
+                    waitFor("the user is asked to select the area again") {
+                        overlayShows(rejection) || translator.requestCount > requests
                     }
                     assertEquals("Outside selection reached the translation provider", requests, translator.requestCount)
-                    assertEquals("The real capture must finish its region check", 0L, rejectedRegion.count)
+                    saveResultScreenshot(rejection, "qa-projection-region-rejected.png")
                 }
                 context.startService(CaptureService.stopIntent(context))
                 waitFor("normal stop outside the app removes service, display, thread, windows and grant") {
@@ -484,18 +480,12 @@ class MediaProjectionConsentIntegrationTest {
             assertTrue("The recognition belongs to an earlier capture", recognizedMs >= startedMs)
             if (!expectResult) return@withSourceCard
             val translated = phrases.getValue(source)
-            waitFor("the real floating window shows '$translated'") {
-                var shown = false
-                instrumentation.runOnMainSync {
-                    shown = WindowInspector.getGlobalWindowViews().any { hasVisibleText(it, translated) }
-                }
-                shown
-            }
+            waitFor("the real floating window shows '$translated'") { overlayShows(translated) }
             val bitmapMs = lastFrameMs.get().takeIf { it >= startedMs }?.minus(startedMs)
             Log.i("ProjectionConsentTest", "restart: trigger_to_bitmap_ms=${bitmapMs ?: "unavailable"} " +
                 "trigger_to_received_ocr_ms=${recognizedMs - startedMs} " +
                 "trigger_to_rendered_loopback_translation_ms=${SystemClock.elapsedRealtime() - startedMs}")
-            saveRestartScreenshot(translated)
+            saveResultScreenshot(translated, "qa-projection-restart.png")
         }
     }
 
@@ -531,13 +521,21 @@ class MediaProjectionConsentIntegrationTest {
         }
     }
 
+    private fun overlayShows(text: String): Boolean {
+        var shown = false
+        instrumentation.runOnMainSync {
+            shown = WindowInspector.getGlobalWindowViews().any { hasVisibleText(it, text) }
+        }
+        return shown
+    }
+
     private fun hasVisibleText(view: View, text: String): Boolean {
         if (!view.isShown) return false
         if (view is TextView && view.text?.contains(text) == true) return true
         return view is ViewGroup && (0 until view.childCount).any { hasVisibleText(view.getChildAt(it), text) }
     }
 
-    private fun saveRestartScreenshot(translated: String) {
+    private fun saveResultScreenshot(translated: String, filename: String) {
         val drawn = CountDownLatch(1)
         instrumentation.runOnMainSync {
             val result = WindowInspector.getGlobalWindowViews().first { hasVisibleText(it, translated) }
@@ -545,7 +543,7 @@ class MediaProjectionConsentIntegrationTest {
             result.postOnAnimation { result.postOnAnimation { drawn.countDown() } }
         }
         assertTrue("Result window did not draw", drawn.await(5, TimeUnit.SECONDS))
-        saveScreenshot("qa-projection-restart.png")
+        saveScreenshot(filename)
     }
 
     private fun chooseConsent(grant: Boolean, stage: String) {

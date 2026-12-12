@@ -2039,4 +2039,5 @@
         <item quantity="other">%1$d Modelle</item>
     </plurals>
     <string name="region_picker_save_failed">Der ausgewählte Bereich konnte nicht gespeichert werden. Versuche es erneut.</string>
+    <string name="capture_select_area_again">Der Bereich passt nicht mehr auf den Bildschirm. Wähle ihn erneut aus.</string>
 </resources>

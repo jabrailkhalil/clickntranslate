@@ -2045,4 +2045,5 @@
         <item quantity="other">%1$d модели</item>
     </plurals>
     <string name="region_picker_save_failed">Не удалось сохранить выделенную область. Попробуйте ещё раз.</string>
+    <string name="capture_select_area_again">Область больше не помещается на экране. Выделите её заново.</string>
 </resources>
