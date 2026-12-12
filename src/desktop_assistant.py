@@ -14,6 +14,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from assistant_text import assistant_text, assistant_action_text, companion_display_name
 from button_styles import button_qss, button_palette, connected_action_panel
 from assistant_settings import BEHAVIORS, assistant_preferences, normalized_assistant_actions
+from settings_persistence import try_save_preferences
 from assistant_art import DEFAULT_MASCOT, companion_art, mascot_id
 from assistant_motion import PetMotion, paint_pet, play_reaction
 from assistant_sprites import look_index
@@ -681,13 +682,13 @@ class DesktopAssistant(QtCore.QObject):
         if screen is None:
             return
         bounds = screen.geometry()
-        self.owner.config['desktop_assistant_position'] = {
+        position = {
             'screen': screen.name(),
             'space': 'screen',
             'x': (self.anchor.x() - bounds.x()) / max(1, bounds.width() - self.anchor.width()),
             'y': (self.anchor.y() - bounds.y()) / max(1, bounds.height() - self.anchor.height()),
         }
-        self.owner.save_config()
+        try_save_preferences(self.owner, {'desktop_assistant_position': position}, keep_for_session=True)
 
         # Dragging to a monitor with a different DPI must update the mascot and
         # its menu without changing the normalized home position just saved.
@@ -862,8 +863,8 @@ class DesktopAssistant(QtCore.QObject):
         if action in BEHAVIORS and self.anchor.appearance not in ('animated', 'walking'):
             return
         if action in BEHAVIORS:
-            self.owner.config['desktop_assistant_behavior'] = action
-            self.owner.save_config()
+            if not try_save_preferences(self.owner, {'desktop_assistant_behavior': action}):
+                return
             self.refresh()
             page = getattr(getattr(self.owner, 'settings_window', None), 'settings_assistant_page', None)
             if page is not None:

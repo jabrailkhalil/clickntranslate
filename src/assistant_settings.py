@@ -1,5 +1,6 @@
 """Desktop companion preferences; independent of its enabled runtime instance."""
 from PyQt5 import QtCore, QtWidgets, sip
+from settings_persistence import save_preferences, try_save_preferences
 
 from assistant_text import assistant_text
 from assistant_art import APPEARANCES, LEGACY_APPEARANCES, MASCOTS, DEFAULT_MASCOT, mascot_id
@@ -337,9 +338,8 @@ class AssistantSettingsPage(QtWidgets.QWidget):
             if not filename or not self._validate_custom_image(filename, report=False):
                 self._choose_custom_image()
                 return
-        self.owner.config['desktop_assistant_behavior'] = 'idle'
-        self.save('appearance', appearance)
-        self.refresh()
+        if self.save('appearance', appearance, desktop_assistant_behavior='idle'):
+            self.refresh()
 
     def cycle_mascot(self, direction):
         current = assistant_preferences(self.owner.config)['desktop_assistant_mascot']
@@ -348,9 +348,11 @@ class AssistantSettingsPage(QtWidgets.QWidget):
     def choose_mascot(self, mascot):
         # Selecting a character also leaves a custom image, while preserving
         # the selected built-in pose.
+        related = {}
         if self.owner.config.get('desktop_assistant_appearance') == 'custom':
-            self.owner.config['desktop_assistant_appearance'] = 'portrait'
-        self.save('mascot', mascot_id(mascot))
+            related['desktop_assistant_appearance'] = 'portrait'
+        if not self.save('mascot', mascot_id(mascot), **related):
+            return
         self.refresh()
         from assistant_motion import play_reaction
         play_reaction(self.owner, 'waving')
@@ -390,15 +392,10 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.refresh()
 
     def _save_image_selection(self, reference):
-        config = self.owner.config
-        previous = {key: config.get(key, ASSISTANT_DEFAULTS[key]) for key in
-                    ('desktop_assistant_image', 'desktop_assistant_behavior', 'desktop_assistant_appearance')}
-        config.update(desktop_assistant_image=reference, desktop_assistant_behavior='idle')
-        try:
-            self.save('appearance', 'custom' if reference else 'portrait')
-        except OSError:
-            config.update(previous)
-            raise
+        # Let the gallery report its own error and abort a pending file removal.
+        save_preferences(self.owner, dict(desktop_assistant_image=reference, desktop_assistant_behavior='idle',
+                                          desktop_assistant_appearance='custom' if reference else 'portrait'))
+        self._apply_saved_setting('appearance')
 
     def _select_saved_image(self):
         filename = self.image_combo.currentData()
@@ -406,7 +403,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
             from companion_images import image_reference
             try:
                 self._save_image_selection(image_reference(filename))
-            except OSError as error:
+            except (OSError, UnicodeError) as error:
                 from styled_dialogs import StyledMessageBox
                 StyledMessageBox.warning(self, assistant_text(self.language, 'choose_image'), str(error))
             self.refresh()
@@ -436,14 +433,26 @@ class AssistantSettingsPage(QtWidgets.QWidget):
             except OSError:
                 self._save_image_selection(filename)
                 raise
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             from styled_dialogs import StyledMessageBox
             StyledMessageBox.warning(self, assistant_text(self.language, 'remove_image'), str(error))
         self.refresh()
 
-    def save(self, key, value):
-        self.owner.config['desktop_assistant_' + key] = value
-        self.owner.save_config()
+    def save(self, key, value, **related):
+        related['desktop_assistant_' + key] = value
+        if not try_save_preferences(self.owner, related):
+            self.refresh()
+            dialog = getattr(self, '_actions_dialog', None)
+            if key == 'actions' and dialog is not None and not sip.isdeleted(dialog):
+                selected = assistant_preferences(self.owner.config)['desktop_assistant_actions']
+                for action, checkbox in dialog.checkboxes.items():
+                    with QtCore.QSignalBlocker(checkbox):
+                        checkbox.setChecked(action in selected)
+            return False
+        self._apply_saved_setting(key)
+        return True
+
+    def _apply_saved_setting(self, key):
         self.mascot_preview.motion.reactions = assistant_preferences(self.owner.config)['desktop_assistant_reactions']
         self.mascot_preview.update()
         helper = getattr(self.owner, '_desktop_assistant', None)

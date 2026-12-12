@@ -224,6 +224,7 @@ SETTINGS_ACTIONS_FOOTER_GAP = 6
 # --- Единственная константа с дефолтной конфигурацией ---
 from assistant_settings import ASSISTANT_DEFAULTS, assistant_preferences
 from assistant_motion import notify_activity
+from settings_persistence import try_save_preferences
 
 DEFAULT_CONFIG = {
     **ASSISTANT_DEFAULTS,
@@ -11615,9 +11616,6 @@ class DarkThemeApp(QMainWindow):
         button = getattr(settings, 'desktop_assistant_dismiss_button', None)
         if button is not None:
             button.setEnabled(False)
-        page = getattr(settings, 'settings_assistant_page', None)
-        if page is not None:
-            page.refresh()
 
     def ensure_mac_accessibility_for_selection(self):
         if not platform_support.IS_MAC:
@@ -11675,11 +11673,14 @@ class DarkThemeApp(QMainWindow):
         self._launch_translate_selection(replace_selection=False, preloaded_text=str(text or ""))
 
     def set_desktop_assistant_enabled(self, enabled):
-        self.config['desktop_assistant_enabled'] = bool(enabled)
-        if enabled:
+        # A temporary write refusal must not keep the mascot on the desktop.
+        # The next successful save, including normal shutdown, retries hiding it.
+        saved = try_save_preferences(self, {'desktop_assistant_enabled': bool(enabled)},
+                                     keep_for_session=not enabled)
+        if enabled and saved:
             self._desktop_assistant_suppressed_until_restart = False
-        self.save_config()
-        self._sync_desktop_assistant()
+        if saved or not enabled:
+            self._sync_desktop_assistant()
         settings = self.settings_window or self._cached_settings_window
         page = getattr(settings, 'settings_assistant_page', None)
         if page is not None:
@@ -11687,11 +11688,10 @@ class DarkThemeApp(QMainWindow):
 
     def set_main_assistant_visible(self, visible):
         from PyQt5 import sip
-        self.config['main_assistant_visible'] = bool(visible)
-        self.save_config()
+        try_save_preferences(self, {'main_assistant_visible': bool(visible)}, keep_for_session=not visible)
         preview = getattr(self, 'assistant_preview', None)
         if preview is not None and not sip.isdeleted(preview):
-            preview.setVisible(bool(visible))
+            preview.setVisible(self.config.get('main_assistant_visible', True) is True)
         settings = self.settings_window or self._cached_settings_window
         page = getattr(settings, 'settings_assistant_page', None)
         if page is not None and not sip.isdeleted(page):
