@@ -23,6 +23,15 @@ def main_window(tmp_path):
           patch.object(main.DarkThemeApp, 'save_config'),
           patch.object(main, 'get_data_file', side_effect=lambda name: str(tmp_path / name))):
         window = main.DarkThemeApp(background_services=False)
+        if os.environ.get("CNT_QA_NEEDS_SECOND_DISPLAY") == "1":
+            controller = window._ui_scale_controller
+
+            def log_display(*_):
+                print("frame", window.frameGeometry(), "screen", window.screen(),
+                      "target", controller.available_geometry(), "initial", controller._initial_position,
+                      "shown", controller._shown)
+            log_display()
+            controller.changed.connect(log_display)
         yield app, window
         window.force_quit = True
         window.close()
@@ -141,6 +150,25 @@ def displays(main_window):
           patch.object(QtWidgets.QApplication, "screens", return_value=screens),
           patch.object(QtWidgets.QApplication, "screenAt", side_effect=at)):
         yield SimpleNamespace(primary=left, secondary=right, at=at, shift=shift, screens=screens)
+
+
+def test_scale_uses_the_moved_frame_when_the_native_screen_signal_is_late(main_window, displays):
+    app, window = main_window
+    scale = window._ui_scale_controller
+    chosen = QtCore.QRect(40, 90, 600, 400)
+    welcome = SimpleNamespace(frameGeometry=lambda: chosen, screen=lambda: displays.secondary)
+    scale.continue_from_welcome(welcome)
+    window.show()
+    window.move(80, 145)
+    app.processEvents()
+    assert displays.at(window.frameGeometry().center()) is displays.secondary
+    # XCB may still report the QScreen on which the handle was first created.
+    with patch.object(window, "screen", return_value=displays.primary):
+        scale.refresh()
+        assert scale.available_geometry() == displays.secondary.availableGeometry()
+        assert window.pos() == QtCore.QPoint(80, 145)
+        window.hide()
+        assert scale._hidden_screen is displays.secondary
 
 
 def test_welcome_keeps_display_identity_if_dpi_changes_before_first_show(main_window, displays):

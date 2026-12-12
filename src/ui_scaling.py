@@ -662,7 +662,7 @@ class MainWindowScaleController(QObject):
 
     def eventFilter(self, watched, event):
         if watched is self.owner and event.type() == QEvent.Hide and self._shown:
-            self._hidden_screen = self.owner.screen()
+            self._hidden_screen = self._frame_screen()
             self._hidden_position = self.owner.pos()
             self._hidden_area = QRect(self.available_geometry())
         if watched is self.owner and event.type() == QEvent.Show:
@@ -710,6 +710,16 @@ class MainWindowScaleController(QObject):
             handle.screenChanged.connect(self._screen_changed)
             self._screen_changed(handle.screen())
 
+    def _frame_screen(self):
+        # The native handle can still report its old screen for one event
+        # after a move. Clamping against it then undoes the move entirely.
+        # Wayland does not provide global positions for top-level windows.
+        if not QApplication.platformName().startswith("wayland"):
+            screen = QApplication.screenAt(self.owner.frameGeometry().center())
+            if screen is not None:
+                return screen
+        return self.owner.screen()
+
     def available_geometry(self):
         preferred = self._welcome_screen if not self._shown else None
         if self._hidden_screen is not None and self.owner.pos() == self._hidden_position:
@@ -720,7 +730,7 @@ class MainWindowScaleController(QObject):
             # is explicitly moved while hidden.
             screen = next((s for s in QApplication.screens() if s is preferred), None)
         elif self._shown:
-            screen = self.owner.screen()
+            screen = self._frame_screen()
         else:
             screen = QApplication.screenAt(self._welcome_frame.center()) if self._welcome_frame.isValid() else None
         screen = screen or QApplication.primaryScreen()
@@ -753,7 +763,7 @@ class MainWindowScaleController(QObject):
             self._welcome_screen = screen
             self._initial_position = self.owner.pos()
             self.refresh()
-        elif self.owner.screen() != screen:
+        elif self._frame_screen() != screen:
             self.owner.move(centered_window_geometry(self.owner.frameGeometry(), frame,
                                                      screen.availableGeometry()).topLeft())
 
