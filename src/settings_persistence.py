@@ -33,15 +33,27 @@ _TEMPORARY = {
 }
 
 
-def save_preferences(owner, changes, *, keep_for_session=False):
+def save_failure_text(language, *, keep_for_session=False):
+    messages = _TEMPORARY if keep_for_session else _FAILED
+    return messages.get(language, messages["en"])
+
+
+def save_profile(owner, *, capture_languages=True):
+    """Treat an explicit refusal like a failed write; legacy saves return None."""
+    saved = owner.save_config() if capture_languages else owner.save_config(capture_languages=False)
+    if saved is False:
+        language = getattr(owner, "current_interface_language", "en")
+        raise OSError(save_failure_text(language))
+
+
+def save_preferences(owner, changes, *, keep_for_session=False, capture_languages=True):
     """Revert staged keys on failure, including keys absent in legacy profiles."""
     config = owner.config
     missing = object()
     before = {key: config.get(key, missing) for key in changes}
     config.update(changes)
     try:
-        if owner.save_config() is False:
-            raise OSError("Profile write refused")
+        save_profile(owner, capture_languages=capture_languages)
     except (OSError, UnicodeError):
         if not keep_for_session:
             for key, value in before.items():
@@ -60,9 +72,8 @@ def try_save_preferences(owner, changes, *, keep_for_session=False):
         logging.warning("Could not save preferences %s: %s", tuple(changes), error)
         notice = getattr(owner, "_copy_notice", None)
         if notice is not None and not getattr(owner, "force_quit", False):
-            messages = _TEMPORARY if keep_for_session else _FAILED
             language = getattr(owner, "current_interface_language", "en")
-            notice.show_message(messages.get(language, messages["en"]),
+            notice.show_message(save_failure_text(language, keep_for_session=keep_for_session),
                                 duration_ms=5000, anchor=owner, success=False)
         return False
     return True

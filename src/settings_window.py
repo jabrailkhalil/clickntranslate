@@ -2,7 +2,7 @@ from icon_rendering import load_icon
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
 from number_controls import ChoiceStepper, StepperFrame
 from atomic_storage import ensure_json_file
-from settings_persistence import save_preferences, try_save_preferences
+from settings_persistence import save_preferences, save_profile, try_save_preferences
 from numeric_stepper import NumericStepper
 from control_hints import control_hint
 from settings_sections import (
@@ -4341,6 +4341,64 @@ def _read_settings_payload(path, lang):
 
 SETTINGS_EXPORT_FORMAT = "clickntranslate-settings"
 SETTINGS_EXPORT_SCHEMA = 1
+
+_HOTKEY_LABELS = {
+    "copy_hotkey": "copy_hotkey_label",
+    "translate_hotkey": "translate_hotkey_label",
+    "fullscreen_translate_hotkey": "fullscreen_translate_label",
+    "translate_selection_hotkey": "selection_translate_label",
+    "translate_replace_selection_hotkey": "replace_selection_translate_label",
+    "toggle_window_hotkey": "toggle_window_hotkey_label",
+    "game_translate_hotkey": "game_translate_label",
+}
+
+
+def _resolve_import_shortcuts(profile, previous):
+    """Reconcile the final set, so a valid two-way exchange is never a conflict."""
+    if platform_support.IS_LINUX:
+        return ()  # Shortcuts are assigned by the desktop environment.
+    from double_tap_hotkeys import canonical_double_tap
+    restored = set()
+    while True:
+        bindings, conflicts = {}, set()
+        for key in _HOTKEY_LABELS:
+            shortcut = str(profile.get(key) or "").strip()
+            if not shortcut:
+                continue
+            double = canonical_double_tap(shortcut)
+            identity = double if double and platform_support.IS_WINDOWS else SettingsWindow._native_hotkey_id(shortcut)
+            if identity is None:
+                continue
+            if identity in bindings:
+                conflicts.update((bindings[identity], key))
+            bindings[identity] = key
+        # Restoring a previous combination may collide with a third edit.
+        # Each field is restored at most once, even for an old invalid profile.
+        conflicts -= restored
+        if not conflicts:
+            return tuple(key for key in _HOTKEY_LABELS if key in restored)
+        for key in conflicts:
+            profile[key] = previous.get(key) or ""
+        restored.update(conflicts)
+
+
+def _shortcut_import_warning(language, keys):
+    messages = {
+        "en": "Some shortcuts conflict. Kept the previous shortcuts for {actions}.",
+        "ru": "Некоторые сочетания клавиш совпали. Сохранены прежние сочетания для действий «{actions}».",
+        "es": "Hay atajos en conflicto. Se conservaron los anteriores para {actions}.",
+        "de": "Einige Tastenkürzel sind doppelt belegt. Die bisherigen Kürzel bleiben für {actions} erhalten.",
+        "fr": "Certains raccourcis sont en conflit. Les raccourcis précédents sont conservés pour {actions}.",
+        "zh": "部分快捷键冲突。以下操作保留原快捷键：{actions}。",
+        "pt": "Há atalhos em conflito. Os atalhos anteriores foram mantidos para {actions}.",
+        "it": "Alcune scorciatoie sono in conflitto. Sono state mantenute quelle precedenti per {actions}.",
+        "ar": "تعارضت بعض الاختصارات. احتفظنا بالاختصارات السابقة للإجراءات التالية: {actions}.",
+        "tr": "Bazı kısayollar çakışıyor. Şu işlemler için önceki kısayollar korundu: {actions}.",
+        "hi": "कुछ शॉर्टकट एक जैसे हैं। इन कार्रवाइयों के पुराने शॉर्टकट रखे गए हैं: {actions}।",
+        "id": "Beberapa pintasan bertentangan. Pintasan sebelumnya dipertahankan untuk {actions}.",
+    }
+    actions = [settings_text(language, _HOTKEY_LABELS[key]).rstrip(":：") for key in keys]
+    return messages.get(language, messages["en"]).format(actions=" · ".join(actions))
 
 
 def settings_export_payload(config):
@@ -11633,6 +11691,7 @@ class SettingsWindow(QWidget):
             )
             # Dynamic translation has one supported workflow in this release.
             merged["game_capture_mode"] = "region"
+            restored_shortcuts = _resolve_import_shortcuts(merged, self.parent.config)
 
             # Publish runtime/UI and OS changes only after the imported profile
             # has been saved atomically. save_config reads these attributes,
@@ -11647,7 +11706,7 @@ class SettingsWindow(QWidget):
                 self.parent.start_minimized = bool(merged.get("start_minimized", False))
                 self.parent.translation_mode = merged.get("translation_mode", "English")
                 self.parent.autostart = bool(merged.get("autostart", False))
-                self.parent.save_config(capture_languages=False)
+                save_profile(self.parent, capture_languages=False)
             except Exception:
                 for name, value in previous.items():
                     setattr(self.parent, name, value)
@@ -11679,7 +11738,7 @@ class SettingsWindow(QWidget):
                 self.parent.config["autostart"] = actual_autostart
                 if actual_autostart != requested_autostart:
                     try:
-                        self.parent.save_config(capture_languages=False)
+                        save_profile(self.parent, capture_languages=False)
                     except Exception:
                         logging.exception("Imported settings applied; actual autostart state could not be saved")
                         autostart_warning = 1
@@ -11714,6 +11773,8 @@ class SettingsWindow(QWidget):
 
         applied_lang = self.parent.current_interface_language
         followup_warnings = []
+        if restored_shortcuts:
+            followup_warnings.append(_shortcut_import_warning(applied_lang, restored_shortcuts))
         if autostart_warning is not None:
             messages = {
                 'en': ('The requested autostart setting could not be confirmed. Check autostart in the application and system settings.',
@@ -13825,18 +13886,9 @@ class SettingsWindow(QWidget):
             self._reject_hotkey(key, settings_text(self.parent.current_interface_language, 'hotkey_update_failed'))
             return None
         hotkey = double or hotkey
-        labels = {
-            "copy_hotkey": "copy_hotkey_label",
-            "translate_hotkey": "translate_hotkey_label",
-            "fullscreen_translate_hotkey": "fullscreen_translate_label",
-            "translate_selection_hotkey": "selection_translate_label",
-            "translate_replace_selection_hotkey": "replace_selection_translate_label",
-            "toggle_window_hotkey": "toggle_window_hotkey_label",
-            "game_translate_hotkey": "game_translate_label",
-        }
         lang = self.parent.current_interface_language
         hint = getattr(self, "hotkey_hint_label", None)
-        for other, label in labels.items():
+        for other, label in _HOTKEY_LABELS.items():
             if other == key or not hotkey:
                 continue
             existing = ClearableKeySequenceEdit._normalize_hotkey(str(self.parent.config.get(other, "") or ""))

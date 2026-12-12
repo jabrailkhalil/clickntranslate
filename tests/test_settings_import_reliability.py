@@ -109,6 +109,95 @@ def test_successful_import_commits_before_changing_autostart_and_refreshing_ui(i
     panel.init_ui.assert_called_once_with()
 
 
+def test_refused_profile_write_does_not_apply_imported_shortcuts(import_context):
+    owner, panel, path, warning, information = import_context
+    before = owner.config
+    owner.save_config = mock.Mock(return_value=False)
+    original = path.read_bytes()
+    assert panel.import_settings() is None
+    assert owner.config is before and path.read_bytes() == original
+    owner.set_autostart.assert_not_called()
+    owner.restart_all_hotkey_listeners.assert_not_called()
+    owner.apply_theme.assert_not_called()
+    warning.assert_called_once()
+    information.assert_not_called()
+
+
+@pytest.mark.parametrize("mac,first,second", [
+    (False, "Ctrl+Alt+F21", "Ctrl+Alt+F21"),
+    (False, "Ctrl+Enter", "Ctrl+Return"),
+    (False, "Ctrl, Ctrl", "control, control"),
+    (True, "Ctrl+Enter", "Ctrl+Return"),
+])
+def test_conflicting_import_reverts_only_affected_shortcuts_and_reports_them(
+        import_context, monkeypatch, mac, first, second):
+    owner, panel, path, warning, information = import_context
+    monkeypatch.setattr(sw.platform_support, 'IS_WINDOWS', not mac)
+    monkeypatch.setattr(sw.platform_support, 'IS_MAC', mac)
+    monkeypatch.setattr(sw.platform_support, 'IS_LINUX', False)
+    before = owner.config.copy()
+    # Restoring the first binding would collide with the requested third.
+    # The other edits, including two deliberately cleared bindings, are safe.
+    payload = sw.settings_export_payload(dict(
+        before, interface_language="ru", copy_hotkey=first, translate_hotkey=second,
+        fullscreen_translate_hotkey=before["copy_hotkey"], game_translate_hotkey="Ctrl+F17",
+        translate_selection_hotkey="", translate_replace_selection_hotkey="",
+    ))
+    (path.parent / "import.json").write_text(json.dumps(payload), encoding="utf-8")
+    assert panel.import_settings() is not None
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("copy_hotkey", "translate_hotkey", "fullscreen_translate_hotkey"):
+        assert saved[key] == owner.config[key] == before[key]
+    assert saved["interface_language"] == "ru"
+    assert saved["game_translate_hotkey"] == "Ctrl+F17"
+    assert saved["translate_selection_hotkey"] == saved["translate_replace_selection_hotkey"] == ""
+    owner.restart_all_hotkey_listeners.assert_called_once_with()
+    warning.assert_called_once()
+    information.assert_not_called()
+    message = warning.call_args.args[-1]
+    for label in ("copy_hotkey_label", "translate_hotkey_label", "fullscreen_translate_label"):
+        assert sw.settings_text("ru", label).rstrip(":") in message
+
+
+@pytest.mark.parametrize("locale", main.INTERFACE_LANGUAGE_BY_CODE)
+def test_import_exchanges_nonempty_shortcuts_and_keeps_cleared_ones(import_context, locale, monkeypatch):
+    owner, panel, path, warning, information = import_context
+    monkeypatch.setattr(sw.platform_support, 'IS_WINDOWS', True)
+    monkeypatch.setattr(sw.platform_support, 'IS_MAC', False)
+    monkeypatch.setattr(sw.platform_support, 'IS_LINUX', False)
+    before = owner.config.copy()
+    payload = sw.settings_export_payload(dict(
+        before, interface_language=locale, copy_hotkey=before["translate_hotkey"],
+        translate_hotkey=before["copy_hotkey"], translate_selection_hotkey="",
+        translate_replace_selection_hotkey="", game_translate_hotkey="",
+    ))
+    (path.parent / "import.json").write_text(json.dumps(payload), encoding="utf-8")
+    assert panel.import_settings() is not None
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["interface_language"] == locale
+    assert saved["copy_hotkey"] == before["translate_hotkey"]
+    assert saved["translate_hotkey"] == before["copy_hotkey"]
+    assert saved["translate_selection_hotkey"] == saved["translate_replace_selection_hotkey"] == ""
+    assert saved["game_translate_hotkey"] == ""
+    owner.restart_all_hotkey_listeners.assert_called_once_with()
+    warning.assert_not_called()
+    information.assert_called_once()
+
+
+def test_restore_shortcut_conflict_keeps_previous_disabled_binding_and_ignores_linux(monkeypatch):
+    profile = {"copy_hotkey": "Ctrl+Return", "translate_hotkey": "Ctrl+Enter"}
+    previous = {"copy_hotkey": "", "translate_hotkey": "Ctrl+Alt+T"}
+    monkeypatch.setattr(sw.platform_support, "IS_LINUX", True)
+    untouched = profile.copy()
+    assert not sw._resolve_import_shortcuts(profile, previous)
+    assert profile == untouched
+    monkeypatch.setattr(sw.platform_support, "IS_LINUX", False)
+    monkeypatch.setattr(sw.platform_support, "IS_WINDOWS", True)
+    monkeypatch.setattr(sw.platform_support, "IS_MAC", False)
+    assert sw._resolve_import_shortcuts(profile, previous) == ("copy_hotkey", "translate_hotkey")
+    assert profile == previous
+
+
 def test_declined_autostart_persists_the_actual_disabled_state(import_context):
     owner, panel, path, warning, information = import_context
     owner.set_autostart.return_value = False
