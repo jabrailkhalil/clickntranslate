@@ -1374,11 +1374,13 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
         self.original_label = QtWidgets.QLabel("")
         self.original_label.setObjectName("gameOriginal")
+        self.original_label.setTextFormat(QtCore.Qt.PlainText)
         self.original_label.setWordWrap(True)
         self.original_label.hide()
         card_layout.addWidget(self.original_label)
-        self.translation_label = QtWidgets.QLabel(game_text(self.language, "waiting"))
+        self.translation_label = QtWidgets.QLabel("")
         self.translation_label.setObjectName("gameTranslation")
+        self.translation_label.setTextFormat(QtCore.Qt.PlainText)
         self.translation_label.setWordWrap(True)
         self.translation_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         card_layout.addWidget(self.translation_label)
@@ -1493,9 +1495,21 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         # subtitle look as if it was flickering. Keep the previous translation
         # untouched; only actual failures need a visible explanation.
         visible = key in {"capture_error", "ocr_error", "translation_error"}
+        had_error = not self.status_label.isHidden()
+        if had_error:
+            self.status_label.setToolTip("")
         self.status_label.setVisible(visible)
         if visible:
+            # A new source hides the card before translation starts. Showing
+            # its error must not resurrect labels from a previous scene.
+            if not self._last_source_text or self.original_label.text() != self._last_source_text:
+                self.original_label.clear()
+                self.original_label.hide()
+                self.translation_label.clear()
+                self.translation_label.hide()
             self.card.show()
+        elif had_error and self.translation_label.isHidden():
+            self.card.hide()
         self._update_capture_shape()
 
     def _place_near_region(self):
@@ -1535,12 +1549,17 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         foreground = _foreground_window()
         return foreground in {self.target_window, int(self.winId())}
 
-    def _clear_inactive_scene(self):
+    def _discard_source(self):
         self.card.hide()
-        self._source_frame = QtGui.QImage()
         self._last_source_text = ''
         self._similar_source_text = ''
         self._pending_source_text = ''
+        if self._translation_cancel is not None:
+            self._translation_cancel.set()
+
+    def _clear_inactive_scene(self):
+        self._discard_source()
+        self._source_frame = QtGui.QImage()
         self._set_status("paused", active=False)
 
     def _grab_region(self):
@@ -1564,13 +1583,9 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             invalid_region = self._source_screen is None or (
                 platform_support.IS_MAC and not self._source_screen.geometry().contains(self.region))
             if invalid_region:
-                self.card.hide()
                 self._last_frame = ()
-                self._last_source_text = ''
-                self._similar_source_text = ''
-                self._pending_source_text = ''
-                if self._translation_cancel is not None:
-                    self._translation_cancel.set()
+                self._discard_source()
+                self._source_frame = QtGui.QImage()
                 self._set_status("capture_error", active=False)
                 return
             if platform_support.IS_MAC:
@@ -1599,8 +1614,9 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             if not _mac_capture_matches_display(self, screen, self.region):
                 return
             if error:
+                from styled_dialogs import tooltip_text
                 self._set_status('capture_error', active=False)
-                self.status_label.setToolTip(error)
+                self.status_label.setToolTip(tooltip_text(error))
                 return
             self._process_frame(image)
         except Exception:
@@ -1721,8 +1737,11 @@ class GameTranslationOverlay(QtWidgets.QWidget):
     def _on_api_ocr_error(self, error):
         if self._closed or self.paused or not _game_target_available(self):
             return
+        from styled_dialogs import tooltip_text
+        if getattr(self, '_ocr_frame_changed', False):
+            self._discard_source()
         self._set_status("ocr_error", active=False)
-        self.status_label.setToolTip(str(error))
+        self.status_label.setToolTip(tooltip_text(error))
 
     def _consume_ocr_result(self, text, translated=None):
         if self._closed or self.paused or not _game_target_available(self):
@@ -1848,6 +1867,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                 bool(self.config.get("game_show_original_text", False))
             )
             self.translation_label.setText(translated)
+            self.translation_label.show()
             self._has_shown_translation = True
             self.card.show()
             self._set_status("waiting")
