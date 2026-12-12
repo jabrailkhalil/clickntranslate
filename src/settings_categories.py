@@ -1,9 +1,9 @@
 """Arrange program and translation preferences in the fixed settings viewport."""
-from PyQt5.QtCore import Qt, QSize
+from PyQt5.QtCore import Qt, QRect, QSize
 from PyQt5 import sip
 from PyQt5.QtWidgets import (
     QBoxLayout, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
-    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QStyleOptionButton, QVBoxLayout, QWidget,
 )
 from settings_sections import PAGE_OCR, section_text
 from settings_metrics import SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
@@ -220,6 +220,19 @@ def _fit_dynamic_flag(control, width):
         lines.append(line)
     control.setText('\n'.join(lines))
     control.setAccessibleName(original)
+    # A fallback font can add padding to sizeHint without needing a taller
+    # row. Keep the two columns aligned when the label and indicator fit.
+    if len(lines) == 1:
+        option = QStyleOptionButton()
+        control.initStyleOption(option)
+        option.rect = QRect(0, 0, width, SETTINGS_ROW_HEIGHT)
+        style = control.style()
+        label = style.subElementRect(style.SE_CheckBoxContents, option, control)
+        indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, control)
+        if (option.rect.contains(indicator) and metrics.height() <= label.height()
+                and metrics.horizontalAdvance(control.text()) <= label.width()):
+            control.setFixedHeight(SETTINGS_ROW_HEIGHT)
+            return
     control.setFixedHeight(max(SETTINGS_ROW_HEIGHT, control.sizeHint().height()+2))
 
 

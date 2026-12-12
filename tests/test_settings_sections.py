@@ -41,14 +41,84 @@ def assert_standard_settings_rows(settings, page_id, context):
     }[page_id]
     page = settings.settings_pages.currentWidget()
     rectangles = [rect_in(control, page) for control in controls]
+    if page_id == PAGE_TRANSLATION:
+        # A taller label in another column adds padding within that grid
+        # cell, not a different inter-row spacing or a shorter checkbox.
+        grid = settings.translation_settings_grid
+        assert grid.verticalSpacing() == SETTINGS_ROW_GAP
+        cells = [grid.cellRect(row, 0) for row in range(len(controls))]
+        for control, cell in zip(controls, cells):
+            assert control.height() == SETTINGS_ROW_HEIGHT, context
+            assert abs(control.geometry().center().y() - cell.center().y()) <= 1, (context, cell, control.geometry())
+        for first, second in zip(cells, cells[1:]):
+            assert second.top() - first.bottom() - 1 == SETTINGS_ROW_GAP, (context, cells)
+        return
+    if page_id == PAGE_DYNAMIC:
+        fields = (settings.game_language_row, settings.game_interval_controls,
+                  settings.game_opacity_controls, settings.game_template_actions)
+        field_rects = [rect_in(field, page) for field in fields]
+        assert field_rects[0].top() == rectangles[0].top(), context
+        assert all(rect.height() == SETTINGS_ROW_HEIGHT for rect in field_rects), context
+        assert all(rect.height() >= SETTINGS_ROW_HEIGHT for rect in rectangles), context
+        assert not settings.game_flags_panel.geometry().intersects(settings.game_options_panel.geometry()), context
+        for column in (rectangles, field_rects):
+            for first, second in zip(column, column[1:]):
+                assert second.top() - first.bottom() - 1 == SETTINGS_ROW_GAP, (context, column)
+        # Keep the rows aligned when the translated captions fit without
+        # wrapping. Larger fonts and actual multiline labels can use more room.
+        if all(_single_line_fits_compact_flag(control) for control in controls):
+            assert [rect.top() for rect in field_rects] == [rect.top() for rect in rectangles], context
+            assert all(rect.height() == SETTINGS_ROW_HEIGHT for rect in rectangles), context
+        return
     for control, rect in zip(controls, rectangles):
         assert rect.height() == SETTINGS_ROW_HEIGHT, (context, control.text(), rect)
     for first, second in zip(rectangles, rectangles[1:]):
         assert second.top() - first.bottom() - 1 == SETTINGS_ROW_GAP, (context, rectangles)
-    if page_id == PAGE_DYNAMIC:
-        fields = (settings.game_language_row, settings.game_interval_controls,
-                  settings.game_opacity_controls, settings.game_template_actions)
-        assert [rect_in(field, page).top() for field in fields] == [rect.top() for rect in rectangles], context
+
+
+def _single_line_fits_compact_flag(control):
+    if '\n' in control.text():
+        return False
+    option = QtWidgets.QStyleOptionButton()
+    control.initStyleOption(option)
+    option.rect = QtCore.QRect(0, 0, control.width(), SETTINGS_ROW_HEIGHT)
+    style = control.style()
+    label = style.subElementRect(style.SE_CheckBoxContents, option, control)
+    indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, control)
+    return (option.rect.contains(indicator) and control.fontMetrics().height() <= label.height()
+            and control.fontMetrics().horizontalAdvance(control.text()) <= label.width())
+
+
+@pytest.mark.parametrize('text,width,font_size,wraps', [
+    ('إيقاف الترجمة مؤقتًا عند عدم النشاط واستئنافها بعد العودة إلى النافذة', 180, 16, True),
+    ('الترجمة', 294, 36, False),
+])
+def test_dynamic_flags_keep_room_for_wrapped_or_large_labels(app, text, width, font_size, wraps):
+    from settings_categories import _fit_dynamic_flag
+    flag = QtWidgets.QCheckBox(text)
+    flag.setLayoutDirection(QtCore.Qt.RightToLeft)
+    font = flag.font()
+    font.setPixelSize(font_size)
+    flag.setFont(font)
+    try:
+        _fit_dynamic_flag(flag, width)
+        flag.resize(width, flag.height())
+        lines = flag.text().splitlines()
+        assert (len(lines) > 1) == wraps
+        assert flag.accessibleName() == text
+        option = QtWidgets.QStyleOptionButton()
+        flag.initStyleOption(option)
+        style = flag.style()
+        label = style.subElementRect(style.SE_CheckBoxContents, option, flag)
+        indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, flag)
+        metrics = flag.fontMetrics()
+        assert flag.rect().contains(indicator)
+        assert not label.intersects(indicator)
+        assert max(metrics.horizontalAdvance(line) for line in lines) <= label.width()
+        assert metrics.height() + (len(lines) - 1) * metrics.lineSpacing() <= label.height()
+        assert flag.height() > SETTINGS_ROW_HEIGHT
+    finally:
+        flag.deleteLater()
 
 
 def test_legacy_destinations_have_a_separate_visual_order_and_complete_captions():

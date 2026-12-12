@@ -34,10 +34,24 @@ def _assert_dynamic_labels(settings, locale):
         assert _plain(control.accessibleName()) == _plain(label)
         option = QtWidgets.QStyleOptionButton()
         control.initStyleOption(option)
-        contents = control.style().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, control)
-        align = QtCore.Qt.AlignRight if locale == 'ar' else QtCore.Qt.AlignLeft
-        ink = control.fontMetrics().boundingRect(contents, align | QtCore.Qt.AlignVCenter, control.text())
-        assert contents.contains(ink), (locale, control.text(), contents, ink)
+        style = control.style()
+        contents = style.subElementRect(style.SE_CheckBoxContents, option, control)
+        indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, control)
+        font = control.fontMetrics()
+        lines = control.text().splitlines()
+        # The aligned boundingRect includes the fallback font's padded line
+        # box, which can be taller than entirely visible Arabic glyphs.
+        glyphs = [font.tightBoundingRect(line) for line in lines]
+        line_height = max(font.height(), *(bounds.height() for bounds in glyphs))
+        line_width = max(max(font.horizontalAdvance(line), bounds.width())
+                         for line, bounds in zip(lines, glyphs))
+        assert line_width <= contents.width(), (locale, control.text(), contents, line_width)
+        assert line_height + (len(lines) - 1) * font.lineSpacing() <= contents.height(), (
+            locale, control.text(), contents, line_height)
+        assert control.rect().contains(indicator)
+        assert not contents.intersects(indicator)
+        if locale == 'ar':
+            assert contents.center().x() < indicator.center().x()
         assert control.parentWidget().contentsRect().contains(control.geometry())
 
 

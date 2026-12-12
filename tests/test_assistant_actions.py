@@ -104,8 +104,25 @@ def test_actions_dialog_translations_layout_theme_and_keyboard(app, companion, l
             title, hint = assistant_action_text(language, action)
             assert checkbox.text() == title and checkbox.accessibleDescription() == hint
             assert checkbox.toolTip()
-            assert checkbox.width() >= checkbox.sizeHint().width(), (language, title, checkbox.size(), checkbox.sizeHint())
-            assert checkbox.height() >= checkbox.sizeHint().height()
+            option = QtWidgets.QStyleOptionButton()
+            checkbox.initStyleOption(option)
+            style = checkbox.style()
+            label = style.subElementRect(style.SE_CheckBoxContents, option, checkbox)
+            indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, checkbox)
+            font = checkbox.fontMetrics()
+            assert checkbox.rect().contains(indicator)
+            assert not label.intersects(indicator)
+            assert font.horizontalAdvance(checkbox.text()) <= label.width(), (language, title)
+            assert font.height() <= label.height(), (language, title)
+            if language == 'ar':
+                assert label.center().x() < indicator.center().x()
+            # SizeHint also includes optional style padding. The actual
+            # control and both its painted parts must fit the scroll viewport.
+            viewport = dialog.scroll.viewport()
+            dialog.scroll.ensureWidgetVisible(checkbox, 0, 0)
+            app.processEvents()
+            assert viewport.rect().contains(QtCore.QRect(checkbox.mapTo(viewport, QtCore.QPoint()), checkbox.size()))
+        dialog.scroll.verticalScrollBar().setValue(0)
         assert dialog.done_button.isVisible()
         assert dialog.rect().contains(dialog.done_button.mapTo(dialog, dialog.done_button.rect().bottomRight()))
         first, second = dialog.checkboxes['open'], dialog.checkboxes['area']
