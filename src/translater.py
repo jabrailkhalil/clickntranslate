@@ -16,7 +16,9 @@ from contextlib import nullcontext
 from atomic_storage import read_cached_settings
 from copy import deepcopy
 from languages import language_english_name, translator_api_code
-from translation_chunks import PROVIDER_BYTE_LIMITS, split_text, restore_boundary_whitespace, valid_provider_text
+from translation_chunks import (
+    ARGOS_CHAR_LIMIT, PROVIDER_BYTE_LIMITS, split_text, restore_boundary_whitespace, valid_provider_text,
+)
 from translation_availability import OfflineProviderUnavailable
 import platform_support
 import portable_paths
@@ -571,13 +573,13 @@ def hymt_translate(text, source_code, target_code, status_callback=None, *, canc
             _check_translation_cancelled(cancel_callback)
         with ComponentStore(component_store_path()).lease(managed['receipt']['generation']):
             _emit_status(status_callback, HYMT_DISPLAY_NAME)
-            return _translate_chunks(text, 1000, lambda chunk: translate(
+            return _translate_chunks(text, PROVIDER_BYTE_LIMITS['hymt'], lambda chunk: translate(
                 managed['folder'], managed['receipt'], chunk, source_code, target_code,
                 check_cancel=check_cancel), cache=_cache, engine='hymt',
                 cancel_callback=cancel_callback, partial_callback=partial_callback)
     # Bound each generation as well as its prompt; otherwise a long input can
     # silently hit the output-token cap and return an incomplete translation.
-    return _translate_chunks(text, 1000, lambda chunk: _hymt_translate_chunk(
+    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['hymt'], lambda chunk: _hymt_translate_chunk(
         chunk, source_code, target_code, status_callback=status_callback,
     ), cache=_cache, engine='hymt', cancel_callback=cancel_callback, partial_callback=partial_callback)
 
@@ -1183,7 +1185,7 @@ def _try_argos_translate_local(
     if partial_callback:
         # Keep one loaded Argos model/worker for the entire request.
         return _translate_chunks(text, None, translation_obj.translate, engine='argos',
-                                 max_chars=1800, cancel_callback=cancel_callback,
+                                 max_chars=ARGOS_CHAR_LIMIT, cancel_callback=cancel_callback,
                                  partial_callback=partial_callback)
     return translation_obj.translate(text)
 
@@ -2307,7 +2309,7 @@ def iter_translate_texts(texts, source_code, target_code, *, engine=None,
             offset += 1
             continue
         group = texts[offset:offset + batch_size]
-        if len(group) == 1 or any(len(text.encode('utf-8')) > 1500 for text in group):
+        if len(group) == 1 or any(len(text.encode('utf-8')) > PROVIDER_BYTE_LIMITS['libretranslate'] for text in group):
             text = group[0]
             try:
                 result = translate_text(text, source_code, target_code, engine=engine,

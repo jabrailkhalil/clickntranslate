@@ -2490,17 +2490,11 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                 return
             error = ""
             try:
-                from ocr import _translate_screen_texts
-                from translater import translate_text
+                from ocr import _translate_screen_with_engine
 
                 ordered_texts = [normalize_game_ocr_text(item[4]) for item in lines]
-                translated_values = _translate_screen_texts(
-                    ordered_texts,
-                    lambda text, source, target: translate_text(
-                        text, source, target, engine=engine, cancel_callback=cancelled.is_set),
-                    source_language,
-                    target_language,
-                )
+                translated_values = _translate_screen_with_engine(
+                    ordered_texts, source_language, target_language, engine, cancelled.is_set)
                 if len(translated_values) != len(lines) or any(not str(value or '').strip() for value in translated_values):
                     raise ValueError('The selected provider returned an incomplete live translation')
                 blocks = []

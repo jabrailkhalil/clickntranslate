@@ -22,6 +22,7 @@ PROVIDER_BYTE_LIMITS = {
     'google': 1500, 'lingva': 1500, 'libretranslate': 1500,
     'mymemory': 500, 'hymt': 1000,
 }
+ARGOS_CHAR_LIMIT = 1800
 _PARAGRAPH_END = re.compile(r'(?:\r?\n[ \t]*){2,}')
 # All boundary rules need whitespace or standalone CJK punctuation inside
 # the budget plus one lookahead character. OCR noise often has neither.
@@ -43,7 +44,7 @@ _TOKEN_SPAN = max(map(len, _ABBREVIATIONS)) + 2
 def provider_chunks(text, engine, max_chars=None, *, check_cancel=None):
     engine = str(engine or 'google').lower()
     if engine == 'argos':
-        return split_text(text, max_chars=1800 if max_chars is None else max_chars, check_cancel=check_cancel)
+        return split_text(text, max_chars=ARGOS_CHAR_LIMIT if max_chars is None else max_chars, check_cancel=check_cancel)
     return split_text(text, max_bytes=PROVIDER_BYTE_LIMITS.get(engine, 1500), max_chars=max_chars,
                       check_cancel=check_cancel)
 

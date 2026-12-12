@@ -6559,7 +6559,17 @@ def _split_marked_screen_translation(translated, count):
     return result
 
 
-def _translate_screen_texts(texts, translate_func, source_code, target_code):
+def _translate_screen_with_engine(texts, source_code, target_code, engine, cancel_callback):
+    """Keep the chosen connection and rejected endpoints bound to this frame."""
+    from translater import translate_text, _TranslationCache
+    options = dict(engine=engine, cancel_callback=cancel_callback)
+    if len(texts) > 1:
+        options['_context'] = _TranslationCache(source_code, target_code)
+    translate = functools.partial(translate_text, **options)
+    return _translate_screen_texts(texts, translate, source_code, target_code, engine)
+
+
+def _translate_screen_texts(texts, translate_func, source_code, target_code, engine=None):
     """Translate blocks in one request while preserving mapping; safely fall back per block."""
     values = [str(text or "").strip() for text in texts]
     if not values:
@@ -6582,20 +6592,25 @@ def _translate_screen_texts(texts, translate_func, source_code, target_code):
             for text in chunk
         ]
 
-    # Provider limits differ. Small ordered batches avoid rejecting a text-rich
-    # screen while still using far fewer network calls than one request per OCR
-    # rectangle.
+    # Keep markers attached to labels across the scalar provider's chunker.
+    # One oversize label travels alone, with no markers to split or translate.
+    from provider_catalog import provider_id
+    from translation_chunks import ARGOS_CHAR_LIMIT, PROVIDER_BYTE_LIMITS
+    provider = provider_id(engine)
+    byte_limit = PROVIDER_BYTE_LIMITS.get(provider)
+    limit = byte_limit or (ARGOS_CHAR_LIMIT if provider == 'argos' else 3500)
+    marker_cost = len('[[[CXT0000]]]\n')
     translated_values = []
     chunk = []
     chunk_length = 0
     for value in values:
-        marker_cost = 18
-        if chunk and (len(chunk) >= 24 or chunk_length + len(value) + marker_cost > 3500):
+        cost = marker_cost + (len(value.encode('utf-8')) if byte_limit else len(value))
+        if chunk and (len(chunk) >= 24 or chunk_length + 1 + cost > limit):
             translated_values.extend(translate_chunk(chunk))
             chunk = []
             chunk_length = 0
+        chunk_length += cost + (1 if chunk else 0)
         chunk.append(value)
-        chunk_length += len(value) + marker_cost
     if chunk:
         translated_values.extend(translate_chunk(chunk))
     return translated_values
@@ -7213,20 +7228,15 @@ class FullScreenTranslateOverlay(QWidget):
         blocks = []
         error_message = ""
         try:
-            from translater import translate_text
-
             src, tgt = source_code, target_code
             logging.info(f"FullScreenOverlay: translating {len(lines_data)} blocks ({src}->{tgt})")
 
-            all_texts = [item[4] for item in lines_data]
-            engine = engine or get_cached_ocr_config().get("translator_engine", "Google")
-            translate = functools.partial(
-                translate_text, engine=engine,
-                cancel_callback=lambda: run_id != self._translation_run_id,
-            )
             translated_texts = getattr(lines_data, 'translations', None)
             if translated_texts is None:
-                translated_texts = _translate_screen_texts(all_texts, translate, src, tgt)
+                engine = engine or get_cached_ocr_config().get("translator_engine", "Google")
+                translated_texts = _translate_screen_with_engine(
+                    [item[4] for item in lines_data], src, tgt, engine,
+                    lambda: run_id != self._translation_run_id)
 
             if translated_texts and any(translated_texts):
                 for i, (x, y, w, h, orig) in enumerate(lines_data):
