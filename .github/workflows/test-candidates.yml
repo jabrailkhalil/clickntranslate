@@ -61,6 +61,8 @@ jobs:
           assert data['frozen'] and data['status'] == 'passed', data
       - name: Verify 1.8.2 and 1.8.3 migrations, saved histories and rollback after a failed startup
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./.venv/Scripts/python.exe tools/qa_windows_candidate_transition.py
       - name: Keep diagnostics and checksums
         if: always()
@@ -149,6 +151,8 @@ jobs:
           persist-credentials: false
       - name: Exercise public AppImages, old updaters and the new recovery path
         if: inputs.linux_transition
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: xvfb-run -a "$VENV/bin/python" tools/qa_linux_candidate_transition.py
       - name: Record exact candidate source
         if: always()

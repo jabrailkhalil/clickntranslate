@@ -51,6 +51,9 @@ def main():
     if source_sha != os.environ['GITHUB_SHA']:
         raise RuntimeError('The stage must be from the dispatched commit.')
     archives = _baselines(out)
+    # Only the parent requests release metadata, never the applications.
+    os.environ.pop('GH_TOKEN', None)
+    os.environ.pop('GITHUB_TOKEN', None)
     receipt = dict(candidate_sha=source_sha, candidate_version=APP_VERSION,
                    baselines=BASELINES, cases={})
     for name in ('upgrade', 'rollback'):

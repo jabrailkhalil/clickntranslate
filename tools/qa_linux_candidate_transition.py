@@ -69,6 +69,9 @@ def check_case(version, candidate, new_version, runtime):
     report = dict(source=commit, baseline=version, candidate=new_version,
                   candidate_sha256=digest(candidate), candidate_commit=revision(ROOT), status='running')
     env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN='1', QT_QPA_PLATFORM='xcb', XDG_RUNTIME_DIR=runtime)
+    # Only the parent requests release metadata, never the applications.
+    env.pop('GH_TOKEN', None)
+    env.pop('GITHUB_TOKEN', None)
     for name in ('XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'):
         folder = case / name
         folder.mkdir(mode=0o700)
