@@ -1,11 +1,15 @@
 """Screen pixels belong only to the current, visible scene."""
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from PyQt5 import QtCore, QtGui
 
 from api_providers import VisionLayout
+import game_mode
+import ocr
 from test_desktop_ux import app
+from test_dynamic_nested_capture import paired
 from test_dynamic_session_boundaries import live_overlays
 
 
@@ -72,3 +76,45 @@ def test_stable_empty_screen_releases_the_frame_only_after_confirmation(live_ove
     overlay._process_frame(_image("#adcdef"))
     assert not overlay._workers and overlay.screenshot.isNull()
     _read(overlay, "#425364", "Restored")
+
+
+@pytest.mark.parametrize("windows,mac", [(True, False), (False, True), (False, False)])
+def test_source_pixels_retained_only_for_the_windows_in_place_background(
+        live_overlays, monkeypatch, windows, mac):
+    overlay = live_overlays()
+    monkeypatch.setattr(game_mode.platform_support, "IS_WINDOWS", windows)
+    monkeypatch.setattr(game_mode.platform_support, "IS_MAC", mac)
+    overlay._start_ocr = mock.Mock()
+    source = _image("#243546")
+    overlay._process_frame(source)
+    overlay._start_ocr.assert_called_once_with(source)
+    if windows:
+        assert overlay._source_frame == source
+    else:
+        assert overlay._source_frame.isNull()
+    overlay.close()
+    assert overlay._source_frame.isNull()
+
+
+@pytest.mark.parametrize("same", [False, True])
+@pytest.mark.parametrize("windows,mac", [(True, False), (False, True), (False, False)])
+def test_paired_output_retains_just_the_pixels_it_will_paint(paired, monkeypatch, windows, mac, same):
+    overlay, source = paired
+    monkeypatch.setattr(game_mode.platform_support, "IS_WINDOWS", windows)
+    monkeypatch.setattr(game_mode.platform_support, "IS_MAC", mac)
+    destination = QtGui.QPixmap(source.size())
+    destination.fill(QtGui.QColor("#569724"))
+    capture = mock.Mock(return_value=destination)
+    monkeypatch.setattr(ocr, "grab_screen_pixmap", capture)
+    if same:
+        overlay.set_output_geometry(overlay.region)
+    overlay._process_frame(source.toImage())
+    overlay._start_ocr.assert_called_once_with(source.toImage())
+    assert overlay._source_frame.isNull()
+    assert capture.call_count == int(windows and not same)
+    if windows:
+        assert overlay._output_frame == (source if same else destination).toImage()
+    else:
+        assert overlay._output_frame.isNull()
+    overlay.close()
+    assert overlay._output_frame.isNull()

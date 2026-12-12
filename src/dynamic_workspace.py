@@ -568,6 +568,8 @@ def open_template_builder(owner, on_saved=None):
 class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     """OCR reads region; this window paints only the translated text elsewhere."""
 
+    _paints_source_frame = False
+
     def __init__(self, region, source_language, target_language, target_window=0, *, output_region, style=None, start_delay_ms=0):
         self.output_rect = QtCore.QRect(output_region)
         self.output_style = output_style(style)
@@ -768,6 +770,7 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         self.update()
 
     def closeEvent(self, event):
+        self._output_frame = QtGui.QImage()
         super().closeEvent(event)
         if self.controls:
             self.controls.detach(self)

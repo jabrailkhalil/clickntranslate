@@ -1260,6 +1260,7 @@ class GameRegionSelector(QtWidgets.QWidget):
 class GameTranslationOverlay(QtWidgets.QWidget):
     """Click-through live translation painted over the selected source area."""
 
+    _paints_source_frame = True
     translation_ready = QtCore.pyqtSignal(int, str, str, str)
 
     def __init__(
@@ -1640,9 +1641,11 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         _finish_game_worker(self, self.sender(), 'capture')
 
     def _process_frame(self, qimage):
-        self._source_frame = qimage
-        if platform_support.IS_WINDOWS and not self.card.isHidden():
-            self.update()
+        if platform_support.IS_WINDOWS:
+            if self._paints_source_frame:
+                self._source_frame = qimage
+            if not self.card.isHidden():
+                self.update()
         fingerprint = game_frame_fingerprint(qimage)
         changed = game_frames_are_different(self._last_frame, fingerprint)
         if not changed:
@@ -1938,6 +1941,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
     def closeEvent(self, event):
         self._timer.stop()
         self._closed = True
+        self._source_frame = QtGui.QImage()
         from ocr_readiness import end_activity
         end_activity(f'game-region:{id(self)}')
         notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
