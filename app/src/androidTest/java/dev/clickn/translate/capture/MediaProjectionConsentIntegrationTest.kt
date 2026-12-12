@@ -77,7 +77,10 @@ class MediaProjectionConsentIntegrationTest {
     private val context get() = instrumentation.targetContext
     private val ui get() = instrumentation.uiAutomation
     private val lastFrameMs = AtomicLong()
-    private val phrases = mapOf("Blue door" to "Синяя дверь", "Green door" to "Зелёная дверь")
+    private val phrases = mapOf(
+        "Blue door" to "Синяя дверь", "Green door" to "Зелёная дверь",
+        "Amber leaf" to "Янтарный лист", "White moon" to "Белая луна",
+    )
     private val recognizedAtMs = ConcurrentHashMap<String, Long>()
     private val frameObserver = object : Timber.Tree() {
         override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
@@ -104,6 +107,8 @@ class MediaProjectionConsentIntegrationTest {
         var peerLauncher: ActivityResultLauncher<Intent>? = null
         val allowFirstResponse = CountDownLatch(1)
         val firstResponseIssued = CountDownLatch(1)
+        val allowRotatedResponse = CountDownLatch(1)
+        val rotatedResponseIssued = CountDownLatch(1)
         val settings = (context.applicationContext as ClickTranslateApp).settingsRepository
         val previous = runBlocking { settings.get() }
         runBlocking { CaptureStartPreference.initialize(context) }
@@ -120,6 +125,10 @@ class MediaProjectionConsentIntegrationTest {
                 if (match?.key == "Blue door") {
                     if (!allowFirstResponse.await(90, TimeUnit.SECONDS)) return MockResponse().setResponseCode(504)
                     firstResponseIssued.countDown()
+                }
+                if (match?.key == "Amber leaf") {
+                    if (!allowRotatedResponse.await(90, TimeUnit.SECONDS)) return MockResponse().setResponseCode(504)
+                    rotatedResponseIssued.countDown()
                 }
                 return MockResponse().setHeader("Content-Type", "application/json")
                     .setBody(JSONObject().put("translatedText", match?.value ?: text).toString())
@@ -201,6 +210,9 @@ class MediaProjectionConsentIntegrationTest {
                 }
                 val restartedDisplay = grantCapture(home, "restart after system revocation")
                 assertNotEquals("Restart reused the old display", firstDisplay, restartedDisplay)
+                if (InstrumentationRegistry.getArguments().getString("projectionRotation") == "true") {
+                    verifyRotationDuringTranslation(home, allowRotatedResponse, rotatedResponseIssued)
+                }
                 triggerTranslation(home, "Green door", expectResult = true)
                 // The two translated cards have already proven the real network path works.
                 // An out-of-frame selection must not send text from any part of this third card.
@@ -234,6 +246,7 @@ class MediaProjectionConsentIntegrationTest {
             throw failure
         } finally {
             allowFirstResponse.countDown()
+            allowRotatedResponse.countDown()
             instrumentation.runOnMainSync { peerLauncher?.unregister() }
             competingProjection?.stop()
             context.stopService(Intent(context, CaptureService::class.java))
@@ -458,11 +471,42 @@ class MediaProjectionConsentIntegrationTest {
         return captureDisplays().single()
     }
 
-    private fun triggerTranslation(home: ActivityScenario<MainActivity>, source: String, expectResult: Boolean) {
+    private fun verifyRotationDuringTranslation(
+        home: ActivityScenario<MainActivity>, release: CountDownLatch, issued: CountDownLatch,
+    ) {
+        val rotation = shell("wm user-rotation").trim()
+        check(rotation.matches(Regex("free|lock [0-3]")))
+        try {
+            // The Pixel launcher can lock orientation. Clock permits rotation and app overlays.
+            check(shell("am start -W -a android.intent.action.SHOW_ALARMS").contains("Status: ok"))
+            shell("wm user-rotation lock 0")
+            waitFor("portrait before rotation") { physicalDisplaySize(context).let { it.width < it.height } }
+            triggerTranslation(home, "Amber leaf", expectResult = false, openLauncher = false)
+            assertEquals(1L, issued.count)
+            shell("wm user-rotation lock 1")
+            waitFor("landscape capture and button after rotation") {
+                physicalDisplaySize(context).let { it.width > it.height } && floatingButtonVisible() &&
+                    CaptureServiceState.running.value && captureDisplays().size == 1
+            }
+            release.countDown()
+            assertTrue("The portrait response was not released", issued.await(5, TimeUnit.SECONDS))
+            repeat(15) {
+                assertFalse("Portrait result appeared after the turn", overlayShows(phrases.getValue("Amber leaf")))
+                SystemClock.sleep(100)
+            }
+            triggerTranslation(home, "White moon", expectResult = true, openLauncher = false)
+        } finally {
+            release.countDown()
+            shell("wm user-rotation $rotation")
+        }
+    }
+
+    private fun triggerTranslation(home: ActivityScenario<MainActivity>, source: String, expectResult: Boolean,
+                                   openLauncher: Boolean = true) {
         // Android Settings can deliberately hide every application overlay. The launcher allows
         // both the floating control and the controlled source to be composited into a real frame.
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        home.onActivity { it.startActivity(launcher) }
+        if (openLauncher) home.onActivity { it.startActivity(launcher) }
         waitFor("floating capture control over the launcher") {
             !MainCaptureUiVisibility.snapshot().visible && overlayCount() > 0
         }
@@ -485,7 +529,7 @@ class MediaProjectionConsentIntegrationTest {
             Log.i("ProjectionConsentTest", "restart: trigger_to_bitmap_ms=${bitmapMs ?: "unavailable"} " +
                 "trigger_to_received_ocr_ms=${recognizedMs - startedMs} " +
                 "trigger_to_rendered_loopback_translation_ms=${SystemClock.elapsedRealtime() - startedMs}")
-            saveResultScreenshot(translated, "qa-projection-restart.png")
+            saveResultScreenshot(translated, if (openLauncher) "qa-projection-restart.png" else "qa-projection-rotated.png")
         }
     }
 
