@@ -6921,13 +6921,14 @@ class OcrLanguageManagerDialog(QDialog):
         self._engine_states_ready.connect(self._on_engine_states_ready)
         # These callbacks belong to this dialog. A bare singleShot lambda can
         # outlive it when the app closes before the first event-loop turn.
+        self._deferred_initial_reads = set()
         self._initial_probe_timer = QtCore.QTimer(self)
         self._initial_probe_timer.setSingleShot(True)
-        self._initial_probe_timer.timeout.connect(lambda: self._start_runtime_probe())
+        self._initial_probe_timer.timeout.connect(self._initial_read)
         self._initial_probe_timer.start(0)
         self._initial_catalog_timer = QtCore.QTimer(self)
         self._initial_catalog_timer.setSingleShot(True)
-        self._initial_catalog_timer.timeout.connect(lambda: self._start_argos_catalog_refresh(True))
+        self._initial_catalog_timer.timeout.connect(self._initial_read)
         self._initial_catalog_timer.start(0)
         self._ensure_engine_table(self._active_engine_table())
         self._refresh_activation()
@@ -7204,8 +7205,23 @@ class OcrLanguageManagerDialog(QDialog):
         from ui_scaling import center_window
         center_window(self, owner=self.owner)
 
+    def _initial_read(self):
+        # A dialog can be closed before its first event-loop turn, or
+        # constructed well before it is shown. Neither should start an
+        # import probe or a catalog download on a hidden window.
+        timer = self.sender()
+        if not self.isVisible():
+            self._deferred_initial_reads.add(timer)
+        elif timer is self._initial_probe_timer:
+            self._start_runtime_probe()
+        else:
+            self._start_argos_catalog_refresh(True)
+
     def showEvent(self, event):
         super().showEvent(event)
+        for timer in self._deferred_initial_reads:
+            timer.start(0)
+        self._deferred_initial_reads.clear()
         if not self._centered_once:
             self._centered_once = True
             self._center_on_owner()
@@ -7747,6 +7763,7 @@ class OcrLanguageManagerDialog(QDialog):
             self._runtime_probe_pending = True
             return
         self._initial_probe_timer.stop()
+        self._deferred_initial_reads.discard(self._initial_probe_timer)
         if self._runtime_probe_start_error and self.task_status_label.text() == self._runtime_probe_start_error:
             self.task_status_label.clear()
             self.task_status_label.hide()
@@ -8831,6 +8848,7 @@ class OcrLanguageManagerDialog(QDialog):
             self._argos_refresh_pending = bool(self._argos_refresh_pending or refresh)
             return
         self._initial_catalog_timer.stop()
+        self._deferred_initial_reads.discard(self._initial_catalog_timer)
         self._argos_catalog_request_active = True
         self._argos_catalog_loading = True
         self._argos_catalog_error = ""

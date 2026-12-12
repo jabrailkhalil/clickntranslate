@@ -37,7 +37,9 @@ def owner(app):
 
 def test_idle_and_fast_operations_never_start_a_spinner_or_thread(owner, app, monkeypatch):
     thread = mock.Mock(side_effect=AssertionError('No file job was requested'))
-    monkeypatch.setattr('ui_operations.threading.Thread', thread)
+    # Processing Qt events can dispatch unrelated workers from other widgets.
+    # Only intercept threads created by this component.
+    monkeypatch.setattr('ui_operations.threading', mock.Mock(Thread=thread))
     operation = operation_for(owner)
     assert not operation.active and operation._indicator is None
     assert not operation._delay.isActive() and not operation._next.isActive()
@@ -115,7 +117,7 @@ def test_failures_restore_the_original_controls_cursor_and_report_once(owner, ap
         explode()
     operation = operation_for(owner)
     if failure == 'thread_start':
-        monkeypatch.setattr('ui_operations.threading.Thread', mock.Mock(side_effect=OSError('thread start')))
+        monkeypatch.setattr('ui_operations.threading', mock.Mock(Thread=mock.Mock(side_effect=OSError('thread start'))))
     assert operation.start('import', work=explode if failure != 'stage' else None,
                            steps=stages if failure == 'stage' else None, failed=errors.append)
     wait_until(app, lambda: not operation.active)

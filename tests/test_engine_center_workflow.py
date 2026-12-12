@@ -22,6 +22,32 @@ def _manager(settings):
         return dialog
 
 
+@pytest.mark.parametrize('open_then_close', (False, True))
+def test_hidden_center_waits_for_a_visible_open_before_initial_reads(window, app, open_then_close):
+    window.show_settings()
+    with mock.patch.object(OcrLanguageManagerDialog, '_start_runtime_probe') as probe, \
+         mock.patch.object(OcrLanguageManagerDialog, '_start_argos_catalog_refresh') as catalog:
+        dialog = OcrLanguageManagerDialog(window.settings_window)
+        try:
+            if open_then_close:
+                dialog.show()
+                dialog.close()
+            QTest.qWait(15)
+            probe.assert_not_called()
+            catalog.assert_not_called()
+            dialog.show()
+            QTest.qWait(15)
+            probe.assert_called_once_with()
+            catalog.assert_called_once_with(True)
+            dialog.close()
+            dialog.show()
+            QTest.qWait(15)
+            assert (probe.call_count, catalog.call_count) == (1, 1)
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
+
 def test_constructing_center_never_shows_orphan_action_windows(window, app):
     window.show_settings()
     shown = []
