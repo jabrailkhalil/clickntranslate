@@ -21,6 +21,11 @@ BASELINES = {
 }
 
 
+def _case_name(version, scenario):
+    slug = version.replace('.', '-')
+    return f'private-portable-{slug}-{scenario}'
+
+
 def _baselines(directory):
     archives = {}
     for version, expected in BASELINES.items():
@@ -64,7 +69,7 @@ def main():
         (out / 'build-receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
         for version, old in archives.items():
             command = [sys.executable, str(ROOT / 'tools/qa_update_transition.py'),
-                       '--case', f'private-portable-{version}-{name}',
+                       '--case', _case_name(version, name),
                        '--old-zip', str(old), '--old-version', version, '--old-sha256', BASELINES[version],
                        '--new-zip', str(archive), '--new-version', APP_VERSION, '--new-sha256', checksum]
             if name == 'rollback':

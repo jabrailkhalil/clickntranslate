@@ -51,3 +51,13 @@ def test_each_public_baseline_is_independently_pinned(tmp_path, monkeypatch, bro
         archives = windows._baselines(tmp_path)
         assert archives.keys() >= {'1.8.2', '1.8.3'}
         assert len(set(archives.values())) == len(archives)
+
+
+def test_all_update_cases_have_distinct_filesystem_slugs(monkeypatch):
+    import re
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import qa_windows_candidate_transition as windows
+    cases = {windows._case_name(version, scenario) for version in windows.BASELINES
+             for scenario in ('upgrade', 'rollback')}
+    assert len(cases) == 2 * len(windows.BASELINES)
+    assert all(re.fullmatch('[a-z0-9-]+', slug) for slug in cases)
