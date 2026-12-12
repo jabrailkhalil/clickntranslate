@@ -718,6 +718,9 @@ def _ps_single_quote(value):
 
 
 def _run_hidden_powershell(script):
+    # Keep both ends of the redirected pipe on UTF-8. The Windows ANSI
+    # code page often cannot represent the portable install's directory.
+    script = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n" + script
     startupinfo = None
     creationflags = 0
     if os.name == "nt":
@@ -737,6 +740,8 @@ def _run_hidden_powershell(script):
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8-sig",
+        errors="replace",
         startupinfo=startupinfo,
         creationflags=creationflags,
         timeout=15,
@@ -772,7 +777,6 @@ def _read_autostart_shortcut():
     script = "\n".join(
         [
             "$ErrorActionPreference = 'Stop'",
-            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
             "$ws = New-Object -ComObject WScript.Shell",
             f"$shortcut = $ws.CreateShortcut({_ps_single_quote(shortcut_path)})",
             "@{",
@@ -784,11 +788,13 @@ def _read_autostart_shortcut():
     )
     result = _run_hidden_powershell(script)
     if result.returncode != 0:
-        return {"target": "", "arguments": "", "working_dir": ""}
+        raise OSError((result.stderr or "Could not read the Startup shortcut").strip())
     try:
-        data = json.loads(result.stdout or "{}")
-    except Exception:
-        data = {}
+        data = json.loads(result.stdout or "")
+    except ValueError as exc:
+        raise OSError("Invalid Startup shortcut response") from exc
+    if not isinstance(data, dict) or "TargetPath" not in data:
+        raise OSError("Missing Startup shortcut target")
     return {
         "target": str(data.get("TargetPath") or ""),
         "arguments": str(data.get("Arguments") or ""),
@@ -11376,10 +11382,14 @@ class DarkThemeApp(QMainWindow):
             # Reading a .lnk through WScript.Shell starts PowerShell.  Use the
             # persisted value for first paint and verify/repair the real
             # shortcut immediately afterwards without blocking the GUI.
+            # Merged defaults are not evidence that an old opt-in has
+            # already migrated. An immediate exit must leave it retryable.
+            if stored_autostart is True and "autostart_backend" in migrated_keys:
+                stored_autostart_backend = "legacy_registry"
             self._autostart_probe_stored_value = bool(stored_autostart)
             self._autostart_probe_stored_backend = stored_autostart_backend
             self.autostart = bool(stored_autostart)
-            self.config["autostart_backend"] = AUTOSTART_BACKEND
+            self.config["autostart_backend"] = stored_autostart_backend
         else:
             self.autostart = self.sync_autostart_state(repair_stale=True)
         self.translation_mode = self.config.get("translation_mode", LANGUAGES[self.current_interface_language][0])
@@ -11397,40 +11407,31 @@ class DarkThemeApp(QMainWindow):
         """Reconcile the Startup shortcut and the Run entry from older releases."""
         with _AUTOSTART_LOCK:
             shortcut_info = _read_autostart_shortcut()
-            enabled = _autostart_shortcut_matches_current(shortcut_info)
-            legacy_enabled = False
-            try:
-                legacy_enabled = bool(_read_legacy_autostart_command())
-                if not repair_stale:
-                    return enabled or legacy_enabled
-                if enabled:
-                    _remove_legacy_autostart_command()
-                    return True
-
-                should_repair = bool(
-                    (shortcut_info and getattr(sys, "frozen", False))
-                    or (
-                        not shortcut_info
-                        and (
-                            (stored_autostart and stored_backend != AUTOSTART_BACKEND)
-                            or (legacy_enabled and (stored_autostart or stored_backend != AUTOSTART_BACKEND))
-                        )
-                    )
-                )
-                if should_repair:
-                    _write_autostart_command(True)
-                    return _autostart_shortcut_matches_current(_read_autostart_shortcut())
-                if not shortcut_info:
-                    # An explicit off state in the current backend must also
-                    # remove a Run entry left behind by the incomplete migration.
-                    _remove_legacy_autostart_command()
-                return False
-            except OSError:
-                logging.exception("Could not reconcile Windows autostart")
-                return enabled or legacy_enabled or bool(stored_autostart)
-            except Exception:
-                logging.exception("Could not repair the portable Windows autostart shortcut")
-                return enabled or legacy_enabled
+            if _autostart_shortcut_matches_current(shortcut_info):
+                try:
+                    if repair_stale and _read_legacy_autostart_command():
+                        _remove_legacy_autostart_command()
+                except OSError:
+                    logging.warning("Could not remove the duplicate Run entry", exc_info=True)
+                return True
+            legacy_enabled = bool(_read_legacy_autostart_command())
+            if not repair_stale:
+                return legacy_enabled
+            stale = bool(shortcut_info) and getattr(sys, "frozen", False)
+            # Legacy installs may have only the opt-in or only the Run value.
+            # A missing modern shortcut can be an intentional OS-level opt-out.
+            restore_missing = (stored_autostart or legacy_enabled) if stored_backend != AUTOSTART_BACKEND else (
+                stored_autostart and legacy_enabled)
+            if stale or (not shortcut_info and restore_missing):
+                _write_autostart_command(True)
+                if not _autostart_shortcut_matches_current(_read_autostart_shortcut()):
+                    raise OSError("Could not verify the new Startup shortcut")
+                return True
+            if not shortcut_info and legacy_enabled:
+                # The current backend is explicitly off, including any
+                # Run entry left behind by an incomplete migration.
+                _remove_legacy_autostart_command()
+            return False
 
     def _start_deferred_autostart_sync(self):
         if not getattr(self, "_autostart_sync_pending", False):
@@ -11457,10 +11458,13 @@ class DarkThemeApp(QMainWindow):
                     or bool(self.config.get("autostart", False)) != stored_autostart
                 ):
                     return
-                enabled = self._probe_portable_windows_autostart(
-                    stored_autostart,
-                    stored_backend,
-                )
+                try:
+                    enabled = self._probe_portable_windows_autostart(stored_autostart, stored_backend)
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    # A blocked or timed-out probe says nothing about the
+                    # shortcut. Never overwrite it or mark migration complete.
+                    logging.warning("Could not verify the Startup shortcut", exc_info=True)
+                    return
 
             def apply_result():
                 # Do not overwrite a choice the user made while the shortcut
@@ -11477,16 +11481,26 @@ class DarkThemeApp(QMainWindow):
                 self.autostart = bool(enabled)
                 self.config["autostart"] = self.autostart
                 self.config["autostart_backend"] = AUTOSTART_BACKEND
+                settings = getattr(self, "settings_window", None) or getattr(self, "_cached_settings_window", None)
+                checkbox = getattr(settings, "autostart_checkbox", None)
+                if checkbox is not None:
+                    from PyQt5 import sip
+                    if not sip.isdeleted(checkbox):
+                        # The write path listens to clicked, not toggled.
+                        checkbox.setChecked(self.autostart)
                 if changed:
                     self.save_config()
 
             hotkey_dispatcher.triggered.emit(apply_result)
 
-        threading.Thread(
-            target=worker,
-            name="ClicknTranslate-autostart-probe",
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=worker,
+                name="ClicknTranslate-autostart-probe",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            logging.warning("Could not start the optional Startup shortcut check", exc_info=True)
 
     def save_config(self, *, capture_languages=True):
         if capture_languages:
@@ -11494,7 +11508,7 @@ class DarkThemeApp(QMainWindow):
         self.config["theme"] = self.current_theme
         self.config["interface_language"] = self.current_interface_language
         self.config["autostart"] = getattr(self, "autostart", False)
-        self.config["autostart_backend"] = AUTOSTART_BACKEND
+        self.config.setdefault("autostart_backend", AUTOSTART_BACKEND)
         self.config["translation_mode"] = getattr(self, "translation_mode",
                                                   LANGUAGES[self.current_interface_language][0])
         self.config["start_minimized"] = getattr(self, "start_minimized", False)
@@ -12247,15 +12261,21 @@ class DarkThemeApp(QMainWindow):
 
         stored_autostart = bool(self.config.get("autostart", DEFAULT_CONFIG["autostart"]))
         stored_backend = self.config.get("autostart_backend")
-        enabled = DarkThemeApp._probe_portable_windows_autostart(
-            stored_autostart, stored_backend, repair_stale=repair_stale
-        )
+        try:
+            enabled = DarkThemeApp._probe_portable_windows_autostart(
+                stored_autostart, stored_backend, repair_stale=repair_stale
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            logging.warning("Could not verify the Startup shortcut", exc_info=True)
+            self.autostart = stored_autostart
+            return stored_autostart
         self.autostart = enabled
         self.config["autostart"] = enabled
         self.config["autostart_backend"] = AUTOSTART_BACKEND
         return enabled
 
     def set_autostart(self, enable: bool):
+        self._autostart_sync_pending = False
         self._autostart_revision = getattr(self, "_autostart_revision", 0) + 1
         self._autostart_error = ''
         try:
