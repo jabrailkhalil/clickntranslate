@@ -20,17 +20,22 @@ def app():
 
 
 @pytest.fixture
-def window(app, tmp_path):
+def window(app, tmp_path, monkeypatch):
     import portable_paths
-    with (mock.patch.object(main, 'LAYOUT_EDITOR_MODE', True),
-          mock.patch.object(main, 'get_cached_config', return_value=dict(main.DEFAULT_CONFIG)),
-          mock.patch.object(main.DarkThemeApp, 'save_config'),
-          mock.patch.object(main.DarkThemeApp, 'sync_autostart_state', return_value=False),
-          mock.patch.object(portable_paths, 'portable_base_dir', return_value=str(tmp_path)),
-          mock.patch.object(MainWindowScaleController, 'available_geometry', return_value=QtCore.QRect(0, 0, 2560, 1400))):
-        window = main.DarkThemeApp()
+    # Tests override these values again using monkeypatch. Share its undo
+    # stack so teardown cannot restore this window's mocks for the next test.
+    monkeypatch.setattr(main, 'LAYOUT_EDITOR_MODE', True)
+    monkeypatch.setattr(main, 'get_cached_config', mock.Mock(return_value=dict(main.DEFAULT_CONFIG)))
+    monkeypatch.setattr(main.DarkThemeApp, 'save_config', mock.Mock())
+    monkeypatch.setattr(main.DarkThemeApp, 'sync_autostart_state', mock.Mock(return_value=False))
+    monkeypatch.setattr(portable_paths, 'portable_base_dir', mock.Mock(return_value=str(tmp_path)))
+    monkeypatch.setattr(MainWindowScaleController, 'available_geometry',
+                        mock.Mock(return_value=QtCore.QRect(0, 0, 2560, 1400)))
+    window = main.DarkThemeApp()
+    try:
         window.show()
         yield window
+    finally:
         window.force_quit = True
         window.close()
         window.deleteLater()
