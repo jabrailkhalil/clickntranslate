@@ -143,7 +143,7 @@ class MainLanguagePersistenceTest(unittest.TestCase):
         self.assertEqual(russian.config["main_translation_source_language"], "ru")
         self.assertEqual(russian.config["main_translation_target_language"], "pt")
 
-    def test_changing_source_keeps_valid_target_and_saves_once(self):
+    def test_choosing_the_target_as_source_reverses_the_pair_and_saves_once(self):
         harness = _LanguageHarness({
             "main_translation_source_language": "pt",
             "main_translation_target_language": "it",
@@ -154,7 +154,7 @@ class MainLanguagePersistenceTest(unittest.TestCase):
 
         self.assertNotEqual(harness.source_lang.currentText(), harness.target_lang.currentText())
         self.assertEqual(harness.config["main_translation_source_language"], "it")
-        self.assertEqual(harness.config["main_translation_target_language"], "ru")
+        self.assertEqual(harness.config["main_translation_target_language"], "pt")
         self.assertEqual(harness.save_count, 1)
 
     def test_invalid_or_identical_codes_fall_back_to_valid_pair(self):
