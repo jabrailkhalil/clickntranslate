@@ -7,12 +7,13 @@ from types import SimpleNamespace
 import pytest
 from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtCore import Qt
-from PyQt5.QtTest import QTest
+from PyQt5.QtTest import QSignalSpy, QTest
 
 from radial_gesture import RadialGesture
 from radial_menu import ActionWheel, DEFAULT_ACTIONS, RadialMenuController, available_actions, preferences
 from radial_text import _COPY, _KEYS, _WAYLAND_SHORTCUT_HINT, radial_text, wayland_shortcut_hint
 from test_desktop_ux import app, window
+from test_ui_operations import wait_until
 
 
 def test_normal_clicks_drags_and_reverse_chord_are_not_claimed():
@@ -403,64 +404,146 @@ def test_long_radial_help_keeps_body_reachable_by_tab_and_footer_by_enter(app, m
             del app._keyboard_navigation
 
 
-def test_ui_dispatch_preserves_source_and_cancel_never_runs_action(monkeypatch):
+def _radial_foreground(monkeypatch, platform):
+    from macos_desktop import ForegroundTarget
+
+    state = SimpleNamespace(target=ForegroundTarget(123, 'source-window', None), reads=[])
+    if platform in ('win32', 'darwin'):
+        def read_pid():
+            if platform == 'win32':
+                state.reads.append(state.target.pid)
+            return state.target.pid
+
+        monkeypatch.setattr('selection_platform.foreground_token', read_pid)
+    if platform == 'darwin':
+        def read_target():
+            state.reads.append(state.target)
+            return state.target
+
+        monkeypatch.setattr('macos_desktop.foreground_target', read_target)
+        # Compare synthetic window identities without an AX session. The real
+        # macOS target validation (application/window checks) is still called.
+        if sys.platform == 'darwin':
+            import CoreFoundation
+            monkeypatch.setattr(CoreFoundation, 'CFEqual', lambda lhs, rhs: lhs == rhs)
+        else:
+            monkeypatch.setitem(sys.modules, 'CoreFoundation',
+                                SimpleNamespace(CFEqual=lambda lhs, rhs: lhs == rhs))
+    return state
+
+
+@pytest.fixture
+def radial_pointer(app, monkeypatch):
     owner = Owner()
     controller = owner.controller
-    point = QtWidgets.QApplication.primaryScreen().availableGeometry().center()
-    x, y = point.x(), point.y()
+    point = app.primaryScreen().availableGeometry().center()
     monkeypatch.setattr(controller, '_point', QtCore.QPoint)
-    target = [123]
-    if sys.platform == 'win32':
-        monkeypatch.setattr('selection_platform.foreground_token', lambda: target[0])
-    elif sys.platform == 'darwin':
-        from macos_desktop import ForegroundTarget
-        monkeypatch.setattr('selection_platform.foreground_token', lambda: target[0])
-        monkeypatch.setattr('macos_desktop.foreground_target', lambda: ForegroundTarget(target[0], 1, None))
-        monkeypatch.setattr('macos_desktop.same_foreground_target', lambda obj, **kwargs: obj and obj.pid == target[0])
+
+    def send(kind, pos=point):
+        return controller.gesture.feed(kind, pos.x(), pos.y())
+
+    def open_wheel(*, holding=False):
+        assert not send('rdown')
+        assert send('ldown')
+        if not holding:
+            assert send('lup')
+            assert send('rup')
+        wait_until(app, lambda: controller.wheel is not None and controller.wheel.isVisible())
+        wheel = controller.wheel
+        assert wheel.hover == -1
+        return wheel
+
     try:
-        controller.gesture.feed('rdown', x, y)
-        controller.gesture.feed('ldown', x, y)
-        QTest.qWait(20)
-        assert controller.wheel.isVisible()
-        assert controller.wheel.hover == -1
-        rx = x + round(controller.wheel.width() * .35)
-        controller.gesture.feed('move', rx, y)
-        controller.gesture.feed('lup', rx, y)
-        controller.gesture.feed('rup', rx, y)
-        QTest.qWait(30)
-        expected = controller.target
-        if sys.platform == 'darwin':
-            expected = ForegroundTarget(123, 1, None)
-        elif sys.platform == 'win32':
-            expected = 123
-        assert owner.calls == [('selection', {'expected_target': expected})]
-        assert not controller.wheel.isVisible()
-        for action in ('cancel', 'outside', 'timeout', 'focus'):
-            controller.gesture.feed('rdown', x, y)
-            controller.gesture.feed('ldown', x, y)
-            QTest.qWait(10)
-            controller.gesture.feed('lup', x, y)
-            controller.gesture.feed('rup', x, y)
-            QTest.qWait(10)
-            assert controller.wheel.isVisible()
-            if action == 'cancel':
-                controller.gesture.feed('escape')
-            elif action == 'outside':
-                controller.gesture.feed('ldown', x, y)
-                controller.gesture.feed('lup', x + controller.wheel.width(), y)
-            elif action == 'focus' and sys.platform in ('win32', 'darwin'):
-                target[0] += 1
-                controller.gesture.feed('ldown', rx, y)
-                controller.gesture.feed('lup', rx, y)
-            else:
-                controller.timeout.start(1)
-            QTest.qWait(30)
-            assert not controller.wheel.isVisible()
-            assert len(owner.calls) == 1
-        assert controller.monitor is None
+        yield owner, controller, open_wheel, send
     finally:
         controller.dispose()
         owner.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+def _selection_sector(wheel):
+    point = wheel.mapToGlobal(QtCore.QPoint(round(wheel.width() * .85), wheel.height() // 2))
+    index = wheel.index_at(point)
+    assert index >= 0 and wheel.actions[index] == 'selection'
+    return point
+
+
+def test_ui_dispatch_preserves_source(app, monkeypatch, radial_pointer):
+    owner, controller, open_wheel, send = radial_pointer
+    state = _radial_foreground(monkeypatch, sys.platform)
+    expected = {'darwin': state.target, 'win32': state.target.pid}.get(sys.platform)
+    wheel = open_wheel(holding=True)
+    assert controller.target == expected
+    point = _selection_sector(wheel)
+    send('move', point)
+    assert send('lup', point)
+    assert send('rup', point)
+    wait_until(app, lambda: bool(owner.calls))
+    assert owner.calls == [('selection', {'expected_target': expected})]
+    assert not wheel.isVisible()
+
+
+@pytest.mark.parametrize('dismiss', ['escape', 'outside', 'timeout'])
+def test_cancelled_radial_gesture_never_runs_action(app, radial_pointer, monkeypatch, dismiss):
+    owner, controller, open_wheel, send = radial_pointer
+    _radial_foreground(monkeypatch, sys.platform)
+    seconds = 1 if dismiss == 'timeout' else 5
+    owner.config['radial_menu_seconds'] = seconds
+    wheel = open_wheel()
+    hidden = QSignalSpy(wheel.dismissed)
+    expired = QSignalSpy(controller.timeout.timeout)
+    assert controller.monitor is None
+    assert controller.timeout.isActive() and controller.timeout.interval() == seconds * 1000
+    if dismiss == 'escape':
+        assert send('escape')
+    elif dismiss == 'outside':
+        outside = wheel.mapToGlobal(QtCore.QPoint(wheel.width() + 8, wheel.height() // 2))
+        assert not wheel.rect().contains(wheel.mapFromGlobal(outside))
+        assert send('ldown', outside)
+        assert send('lup', outside)
+    # Run the real Qt timer/event queue. A fixed sleep can end before a due
+    # timer's event reaches a busy runner and produce a false failure.
+    assert len(hidden) or hidden.wait(3000)
+    app.processEvents()
+    assert len(hidden) == 1 and not wheel.isVisible()
+    assert len(expired) == int(dismiss == 'timeout')
+    assert not controller.timeout.isActive() and not controller.gesture.showing
+    assert not owner.calls
+
+
+@pytest.mark.parametrize('platform,change', [
+    pytest.param('darwin', {'pid': 321}, id='mac-different-application'),
+    pytest.param('darwin', {'window': 'different-window'}, id='mac-different-window'),
+    pytest.param('win32', {'pid': 321}, id='windows-different-window'),
+])
+def test_radial_discards_selection_if_foreground_changed(app, monkeypatch, radial_pointer, platform, change):
+    import radial_menu
+
+    owner, controller, open_wheel, send = radial_pointer
+    monkeypatch.setattr(radial_menu, 'sys', SimpleNamespace(platform=platform))
+    state = _radial_foreground(monkeypatch, platform)
+    wheel = open_wheel()
+    original = state.target
+    assert controller.target == (original if platform == 'darwin' else original.pid)
+    state.target = original._replace(**change)
+    old_target, new_target = ((original, state.target) if platform == 'darwin'
+                              else (original.pid, state.target.pid))
+
+    def choose_selection():
+        point = _selection_sector(wheel)
+        assert send('ldown', point) and send('lup', point)
+        wait_until(app, lambda: not wheel.isVisible())
+
+    choose_selection()
+    wait_until(app, lambda: len(state.reads) >= 2)
+    assert state.reads == [old_target, new_target]
+    assert not owner.calls
+    # Opening again should use the current target exactly once.
+    wheel = open_wheel()
+    assert controller.target == new_target
+    choose_selection()
+    wait_until(app, lambda: bool(owner.calls))
+    assert owner.calls == [('selection', {'expected_target': new_target})]
 
 
 def _mock_foreground_api(platform, monkeypatch):
