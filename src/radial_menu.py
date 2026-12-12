@@ -4,7 +4,7 @@ import math
 import sys
 import threading
 
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtCore import Qt
 
 from assistant_text import assistant_action_text
@@ -338,7 +338,7 @@ class RadialMenuController(QtCore.QObject):
     def _move_latest(self):
         with self._motion_lock:
             pending, self._pending = self._pending, None
-        if pending and pending[0] == self._current_session() and self.wheel and self.wheel.isVisible():
+        if pending and pending[0] == self._current_session() and self._wheel_visible():
             self.wheel.highlight(self.wheel.index_at(self._point(*pending[1:])))
 
     def _receive(self, token, kind, x, y, source):
@@ -347,11 +347,14 @@ class RadialMenuController(QtCore.QObject):
         if kind == 'cancel':
             self.close()
             return
+        # A native Escape or right click can arrive while a release is still
+        # queued on the GUI thread. Do not start a cancelled action.
+        if not self.gesture.showing:
+            return
         point = self._point(x, y)
         if kind == 'open':
-            if self.gesture.showing:
-                self._present(point, source)
-        elif self.wheel and self.wheel.isVisible():
+            self._present(point, source)
+        elif self._wheel_visible():
             if kind == 'release' and (point - self.wheel.anchor).manhattanLength() < 7:
                 return  # Release in place, then click an icon at leisure.
             if kind == 'release' and self.wheel.index_at(point) < 0:
@@ -430,8 +433,13 @@ class RadialMenuController(QtCore.QObject):
         if not self._closed:
             self.close()
 
+    def _wheel_visible(self):
+        # The application filter can receive destruction events before the
+        # wheel's destroyed signal clears its Python wrapper.
+        return self.wheel is not None and not sip.isdeleted(self.wheel) and self.wheel.isVisible()
+
     def eventFilter(self, watched, event):
-        if self.wheel and self.wheel.isVisible():
+        if self.gesture.showing and self._wheel_visible():
             if event.type() == QtCore.QEvent.KeyPress:
                 key = event.key()
                 if key == Qt.Key_Escape:
@@ -455,7 +463,7 @@ class RadialMenuController(QtCore.QObject):
         return False
 
     def _choose(self, point):
-        if self.wheel and self.wheel.isVisible():
+        if self.gesture.showing and self._wheel_visible():
             index = self.wheel.index_at(point)
             self._finish(None if index < 0 else self.wheel.actions[index])
 
@@ -468,7 +476,10 @@ class RadialMenuController(QtCore.QObject):
                                      if token == self._current_session() else None)
 
     def _dispatch(self, action, target):
-        if self._closed or QtWidgets.QApplication.activeModalWidget():
+        if self._closed or sip.isdeleted(self) or QtWidgets.QApplication.activeModalWidget():
+            return
+        popup = QtWidgets.QApplication.activePopupWidget()
+        if popup is not None and popup is not self.wheel:
             return
         from desktop_assistant import ACTION_METHODS
         try:
@@ -493,10 +504,11 @@ class RadialMenuController(QtCore.QObject):
         self.gesture.close()
         self.timeout.stop()
         self.target = None
-        if self.wheel:
-            if self.wheel.isVisible():
-                self.wheel.hide()
-            QtWidgets.QApplication.instance().removeEventFilter(self)
+        if self._wheel_visible():
+            self.wheel.hide()
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         if hasattr(self.monitor, 'set_open'):
             self.monitor.set_open(False)
 

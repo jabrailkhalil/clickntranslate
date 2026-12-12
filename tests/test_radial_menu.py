@@ -5,7 +5,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
 
@@ -357,6 +357,76 @@ def test_explicit_menu_keeps_capture_available_if_target_api_fails(app, platform
     finally:
         controller.dispose()
         owner.deleteLater()
+
+
+@pytest.fixture
+def pending_wheel(app, monkeypatch):
+    """A local wheel with simulated coordinates and no global hooks."""
+    owner = Owner()
+    controller = owner.controller
+    point = app.primaryScreen().availableGeometry().center()
+    monkeypatch.setattr(controller, '_point', QtCore.QPoint)
+    if sys.platform == 'darwin':
+        monkeypatch.setattr('macos_desktop.foreground_target', lambda: None)
+    controller.gesture.manual()
+    controller._present(point, source=123, local_popup=True)
+    wheel = controller.wheel
+    try:
+        assert wheel.isVisible()
+        top = wheel.mapToGlobal(QtCore.QPoint(wheel.width() // 2, round(wheel.height() * .15)))
+        yield owner, controller, top
+    finally:
+        if not sip.isdeleted(controller):
+            controller.dispose()
+        if not sip.isdeleted(owner):
+            owner.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+@pytest.mark.parametrize('cancel', ['escape', 'rdown'])
+def test_native_cancel_overtakes_unprocessed_action(pending_wheel, cancel):
+    owner, controller, top = pending_wheel
+    for kind in ('ldown', 'lup', cancel):
+        assert controller.gesture.feed(kind, top.x(), top.y())
+    assert not controller.gesture.showing and controller.wheel.isVisible()
+    QTest.qWait(30)
+    assert not controller.wheel.isVisible()
+    assert not owner.calls
+
+
+@pytest.mark.parametrize('interrupt', ['destroy', 'popup'])
+def test_pending_action_requires_a_live_unobstructed_owner(pending_wheel, app, interrupt):
+    owner, controller, top = pending_wheel
+    controller._choose(top)
+    assert not owner.calls
+    if interrupt == 'destroy':
+        sip.delete(owner)
+    else:
+        other = QtWidgets.QDialog(owner, Qt.Popup)
+        other.show()
+        assert app.activePopupWidget() is other
+    QTest.qWait(30)
+    assert not owner.calls
+
+
+def test_destroying_visible_wheel_releases_the_application_filter(pending_wheel, app, monkeypatch):
+    owner, controller, _ = pending_wheel
+    original = controller.eventFilter
+    marker = QtCore.QEvent.registerEventType()
+    seen = []
+
+    def trace(receiver, event):
+        if event.type() == marker:
+            seen.append(receiver)
+        return original(receiver, event)
+
+    monkeypatch.setattr(controller, 'eventFilter', trace)
+    app.sendEvent(owner, QtCore.QEvent(marker))
+    assert seen == [owner]
+    sip.delete(controller.wheel)
+    assert controller.wheel is None and not controller.timeout.isActive()
+    app.sendEvent(owner, QtCore.QEvent(marker))
+    assert seen == [owner]
 
 
 def test_queued_input_from_closed_gesture_cannot_choose_in_new_wheel(monkeypatch):
