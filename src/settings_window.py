@@ -13675,10 +13675,16 @@ class SettingsWindow(QWidget):
         }
         lang = self.parent.current_interface_language
         hint = getattr(self, "hotkey_hint_label", None)
+        native_identity = getattr(self.parent, "hotkey_registration_identity", None)
+        requested = native_identity(hotkey) if native_identity and hotkey else None
         for other, label in labels.items():
-            existing = ClearableKeySequenceEdit._normalize_hotkey(str(self.parent.config.get(other, "") or ""))
+            if other == key or not hotkey:
+                continue
+            raw_existing = str(self.parent.config.get(other, "") or "")
+            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
             existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
-            if other != key and hotkey and existing.casefold() == hotkey.casefold():
+            if (existing.casefold() == hotkey.casefold()
+                    or (requested is not None and requested == native_identity(raw_existing, existing_key=other))):
                 blocker = QtCore.QSignalBlocker(field)
                 field.setHotkeyText(self.parent.config.get(key, ""))
                 del blocker
