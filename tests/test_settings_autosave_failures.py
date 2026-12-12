@@ -48,7 +48,18 @@ def test_refused_checkbox_uses_only_the_previous_value_and_side_effects(window, 
     original_tooltips = app.property("buttonTooltipsEnabled")
     original_dimming = controls.ocr_dimming_options.isEnabled()
     with mock.patch.object(window, "_preview_copy_notification") as preview:
-        checkbox.click()
+        if name == "replace_select_all" and main.platform_support.IS_LINUX:
+            # Linux cannot replace another app's selected text. A user click
+            # must be inert, while an imported/programmatic change can still
+            # emit toggled and must roll back on a failed write.
+            assert not checkbox.isEnabled()
+            checkbox.click()
+            assert checkbox.isChecked() is before
+            window.save_config.assert_not_called()
+            checkbox.setChecked(not before)
+        else:
+            assert checkbox.isEnabled()
+            checkbox.click()
         assert checkbox.isChecked() is before
         assert window.config[key] is before
         assert window.start_minimized is window.config["start_minimized"]
