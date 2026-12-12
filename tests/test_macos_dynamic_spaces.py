@@ -311,6 +311,19 @@ app.run()
         eventually(lambda: window_id_file.is_file() and source_is_active())
         source_id = int(window_id_file.read_text())
 
+        def source_is_drawn():
+            # makeKeyAndOrderFront_ and the PID can be ready before WindowServer
+            # exposes the source on the active Space. The app deliberately
+            # rejects OCR for a target that is not yet on screen.
+            stack = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
+            return source_is_active() and any(
+                int(entry['kCGWindowOwnerPID']) == fullscreen.pid
+                and int(entry['kCGWindowNumber']) == source_id
+                and entry.get('kCGWindowIsOnscreen') and float(entry.get('kCGWindowAlpha', 1)) > 0
+                for entry in stack)
+
+        eventually(source_is_drawn)
+
         def above_fullscreen(widget):
             windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
             numbers = [int(entry['kCGWindowNumber']) for entry in windows]
@@ -323,7 +336,9 @@ app.run()
         overlay = dynamic_workspace.PairedTranslationOverlay(rect, 'en', 'ru', source_id,
                                                              output_region=rect.translated(0, 100))
         overlay._apply_translation(overlay._revision, 'Hello', 'Привет', '')
-        assert overlay.card.isVisible() and overlay.translation_label.text() == 'Привет'
+        assert overlay.card.isVisible() and overlay.translation_label.text() == 'Привет', {
+            'target': source_id, 'active': source_is_active(), 'drawn': source_is_drawn(),
+            'suspended': overlay._target_suspended, 'status': getattr(overlay, '_diagnostic_status', None)}
         controls = dynamic_workspace.OutputControls([overlay])
         eventually(lambda: above_fullscreen(overlay) and above_fullscreen(controls))
         assert source_is_active()
