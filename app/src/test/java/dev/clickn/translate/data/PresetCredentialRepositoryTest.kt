@@ -248,6 +248,25 @@ class PresetCredentialRepositoryTest {
     }
 
     @Test
+    fun overlayGesturesWriteOnlyTheirCoordinatesAndNeverReadEncryptedValues() = runBlocking {
+        val fixture = Fixture()
+        val repo = fixture.repo()
+        repo.update { it.copy(promptTemplate = "test", sourceLang = "es", targetLang = "fr") }
+        val encrypted = fixture.encryptedValue("prompt")
+        val before = fixture.cipher.reads
+        repo.setFloatingButtonPosition(37, 89)
+        repo.setFloatingWindowPlacement(500, 60, 315, 143)
+        repo.setFloatingWindowLocked(true)
+        assertEquals(before, fixture.cipher.reads)
+        assertEquals(encrypted, fixture.encryptedValue("prompt"))
+        val actual = fixture.repo().get()
+        assertEquals(listOf("es", "fr", "test"), listOf(actual.sourceLang, actual.targetLang, actual.promptTemplate))
+        assertEquals(listOf(37, 89, 500, 60, 315, 143), listOf(actual.floatingButtonX, actual.floatingButtonY,
+            actual.floatingWindowX, actual.floatingWindowY, actual.floatingWindowWidthDp, actual.floatingWindowHeightDp))
+        assertTrue(actual.floatingWindowLocked)
+    }
+
+    @Test
     fun promptRefreshPreservesCustomTextEvenWithAnUnavailableKeystore() = runBlocking {
         val fixture = Fixture()
         val repo = fixture.repo()
@@ -408,6 +427,7 @@ class PresetCredentialRepositoryTest {
     }
 
     private class TestCipher : SettingsSecretCipher {
+        var reads = 0
         var fail = false
         var failRead = false
         var unreadableCiphertext: String? = null
@@ -419,6 +439,7 @@ class PresetCredentialRepositoryTest {
             return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(plainText.toByteArray())).also(ciphertexts::add)
         }
         override fun decrypt(cipherText: String): String {
+            reads++
             check(!failRead && cipherText != unreadableCiphertext)
             val bytes = Base64.getDecoder().decode(cipherText)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes.copyOfRange(0, 12))) }

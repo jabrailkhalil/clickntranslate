@@ -77,6 +77,8 @@ class MediaProjectionConsentIntegrationTest {
     private val context get() = instrumentation.targetContext
     private val ui get() = instrumentation.uiAutomation
     private val lastFrameMs = AtomicLong()
+    private val preparations = AtomicLong()
+    private val repeatedCardRequests = AtomicLong()
     private val phrases = mapOf(
         "Blue door" to "Синяя дверь", "Green door" to "Зелёная дверь",
         "Amber leaf" to "Янтарный лист", "White moon" to "Белая луна",
@@ -84,6 +86,7 @@ class MediaProjectionConsentIntegrationTest {
     private val recognizedAtMs = ConcurrentHashMap<String, Long>()
     private val frameObserver = object : Timber.Tree() {
         override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+            if (message.startsWith("Capture chrome hidden before screenshot")) preparations.incrementAndGet()
             // Diagnostic timing only. Successful recognition of the card proves frame delivery.
             if (tag == "VerticalDiag" && message.contains("screenshot completed type=MediaProjectionScreenshotter ") &&
                 message.contains(" success=true")) {
@@ -122,6 +125,7 @@ class MediaProjectionConsentIntegrationTest {
                 val text = body.getString("q").replace(Regex("\\s+"), " ")
                 val match = phrases.entries.firstOrNull { text.contains(it.key, ignoreCase = true) }
                 if (match != null) recognizedAtMs.putIfAbsent(match.key, SystemClock.elapsedRealtime())
+                if (match?.key == "Green door") repeatedCardRequests.incrementAndGet()
                 if (match?.key == "Blue door") {
                     if (!allowFirstResponse.await(90, TimeUnit.SECONDS)) return MockResponse().setResponseCode(504)
                     firstResponseIssued.countDown()
@@ -148,6 +152,9 @@ class MediaProjectionConsentIntegrationTest {
                 settings.update { it.copy(
                     ocrEngine = OcrEngineKind.ML_KIT_LATIN, sourceLang = "en", targetLang = "ru",
                     captureRegion = null,
+                    // This fixture needs the entire source, including text underneath
+                    // the last result after a turn. The default intentionally masks it.
+                    floatingWindowAutoHideWhenObstructing = true,
                     translatorEngine = TranslatorEngine.LIBRETRANSLATE, libreTranslateApiKey = "",
                     apiTimeoutSeconds = 120,
                     libreTranslateBaseUrl = "http://127.0.0.1:${translator.port}", renderMode = RenderMode.FLOATING_WINDOW,
@@ -214,6 +221,7 @@ class MediaProjectionConsentIntegrationTest {
                     verifyRotationDuringTranslation(home, allowRotatedResponse, rotatedResponseIssued)
                 }
                 triggerTranslation(home, "Green door", expectResult = true)
+                waitFor("the floating control returns after the fresh frame") { floatingButtonVisible() }
                 // The two translated cards have already proven the real network path works.
                 // An out-of-frame selection must not send text from any part of this third card.
                 val display = physicalDisplaySize(context)
@@ -232,6 +240,7 @@ class MediaProjectionConsentIntegrationTest {
                         overlayShows(rejection) || translator.requestCount > requests
                     }
                     assertEquals("Outside selection reached the translation provider", requests, translator.requestCount)
+                    waitFor("the rejected selection also returns the floating control") { floatingButtonVisible() }
                     saveResultScreenshot(rejection, "qa-projection-region-rejected.png")
                 }
                 context.startService(CaptureService.stopIntent(context))
@@ -259,6 +268,10 @@ class MediaProjectionConsentIntegrationTest {
                     ocrEngine = previous.ocrEngine, sourceLang = previous.sourceLang, targetLang = previous.targetLang,
                     captureRegion = previous.captureRegion, captureRegionSavedScreenW = previous.captureRegionSavedScreenW,
                     captureRegionSavedScreenH = previous.captureRegionSavedScreenH,
+                    floatingWindowAutoHideWhenObstructing = previous.floatingWindowAutoHideWhenObstructing,
+                    floatingWindowX = previous.floatingWindowX, floatingWindowY = previous.floatingWindowY,
+                    floatingWindowWidthDp = previous.floatingWindowWidthDp,
+                    floatingWindowHeightDp = previous.floatingWindowHeightDp,
                     translatorEngine = previous.translatorEngine, libreTranslateApiKey = previous.libreTranslateApiKey,
                     apiTimeoutSeconds = previous.apiTimeoutSeconds,
                     libreTranslateBaseUrl = previous.libreTranslateBaseUrl, renderMode = previous.renderMode,
@@ -476,18 +489,24 @@ class MediaProjectionConsentIntegrationTest {
     ) {
         val rotation = shell("wm user-rotation").trim()
         check(rotation.matches(Regex("free|lock [0-3]")))
+        fun awaitCaptureSize(landscape: Boolean) {
+            val manager = requireNotNull(context.getSystemService(DisplayManager::class.java))
+            waitFor("projection surface matches the rotated screen (landscape=$landscape)") {
+                val screen = physicalDisplaySize(context)
+                val mode = manager.displays.singleOrNull { it.name == MEDIA_PROJECTION_CAPTURE_DISPLAY }?.mode
+                (screen.width > screen.height) == landscape && mode?.physicalWidth == screen.width &&
+                    mode.physicalHeight == screen.height && floatingButtonVisible() && CaptureServiceState.running.value
+            }
+        }
         try {
             // The Pixel launcher can lock orientation. Clock permits rotation and app overlays.
             check(shell("am start -W -a android.intent.action.SHOW_ALARMS").contains("Status: ok"))
             shell("wm user-rotation lock 0")
-            waitFor("portrait before rotation") { physicalDisplaySize(context).let { it.width < it.height } }
+            awaitCaptureSize(landscape = false)
             triggerTranslation(home, "Amber leaf", expectResult = false, openLauncher = false)
             assertEquals(1L, issued.count)
             shell("wm user-rotation lock 1")
-            waitFor("landscape capture and button after rotation") {
-                physicalDisplaySize(context).let { it.width > it.height } && floatingButtonVisible() &&
-                    CaptureServiceState.running.value && captureDisplays().size == 1
-            }
+            awaitCaptureSize(landscape = true)
             release.countDown()
             assertTrue("The portrait response was not released", issued.await(5, TimeUnit.SECONDS))
             repeat(15) {
@@ -495,6 +514,10 @@ class MediaProjectionConsentIntegrationTest {
                 SystemClock.sleep(100)
             }
             triggerTranslation(home, "White moon", expectResult = true, openLauncher = false)
+            // wm returns before the virtual surface changes. A card drawn before that
+            // transition is correctly retired with the old capture generation.
+            shell("wm user-rotation lock 0")
+            awaitCaptureSize(landscape = false)
         } finally {
             release.countDown()
             shell("wm user-rotation $rotation")
@@ -514,7 +537,13 @@ class MediaProjectionConsentIntegrationTest {
             assertFalse("The card was submitted before its capture action", recognizedAtMs.containsKey(source))
             lastFrameMs.set(0)
             val startedMs = SystemClock.elapsedRealtime()
-            context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_TRIGGER_ONCE))
+            val before = preparations.get()
+            val taps = if (source == "Green door") 3 else 1
+            instrumentation.runOnMainSync {
+                repeat(taps) {
+                    context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_TRIGGER_ONCE))
+                }
+            }
             // Only the displayed card contains the expected source. The action carries no text,
             // and the card after restart differs from the first, so a stale frame cannot pass.
             waitFor("ML Kit recognizes '$source' in a fresh projected frame and submits it", 60_000) {
@@ -525,6 +554,14 @@ class MediaProjectionConsentIntegrationTest {
             if (!expectResult) return@withSourceCard
             val translated = phrases.getValue(source)
             waitFor("the real floating window shows '$translated'") { overlayShows(translated) }
+            if (taps > 1) {
+                assertEquals("Duplicate taps submitted the same card", 1L, repeatedCardRequests.get())
+                // R8 removes diagnostic logging. In debug builds also catch rejected
+                // contenders restoring the overlay before the first image is captured.
+                if (preparations.get() > before) {
+                    assertEquals("Duplicate taps ran separate capture preparations", 1L, preparations.get() - before)
+                }
+            }
             val bitmapMs = lastFrameMs.get().takeIf { it >= startedMs }?.minus(startedMs)
             Log.i("ProjectionConsentTest", "restart: trigger_to_bitmap_ms=${bitmapMs ?: "unavailable"} " +
                 "trigger_to_received_ocr_ms=${recognizedMs - startedMs} " +

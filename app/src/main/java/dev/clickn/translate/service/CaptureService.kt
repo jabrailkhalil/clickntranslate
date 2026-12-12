@@ -322,6 +322,7 @@ class CaptureService : Service() {
     @Volatile private var captureStopRequested = true
     private var floatingButtonReady = false
     private var captureProbeJob: Job? = null
+    private var manualCaptureJob: Job? = null
     private var projection: MediaProjection? = null
     private var floatingButton: FloatingButtonManager? = null
     @Volatile private var overlayManager: OverlayManager? = null
@@ -834,7 +835,7 @@ class CaptureService : Service() {
         loadingBatchId: Long? = null,
     ) {
         mainScope.launch {
-            if (MainCaptureUiVisibility.snapshot().visible) return@launch
+            if (captureStopRequested || MainCaptureUiVisibility.snapshot().visible) return@launch
             overlay?.setPerformanceOverlayHiddenForCapture(hidden = false)
             captureRegionBorder?.setHiddenForCapture(hidden = false)
             if (restoreFloatingButton) floatingButton?.show()
@@ -863,14 +864,16 @@ class CaptureService : Service() {
 
     private fun triggerOnce() {
         if (captureStopRequested || MainCaptureUiVisibility.snapshot().visible) return
-        if (captureLock.isLocked) {
+        // All manual actions arrive on the main thread. The capture lock is taken
+        // only after hiding overlays, so guard that preparation interval as well.
+        if (manualCaptureJob?.isActive == true || captureLock.isLocked) {
             Timber.i("Skip manual trigger because capture is already running")
             return
         }
         // Give immediate feedback, but remove every app overlay before MediaProjection
         // captures the frame. The floating button and loading indicator return only
         // after the screenshot bitmap has been acquired.
-        scope.launch {
+        manualCaptureJob = scope.launch {
             mainScope.async { overlay?.showLoadingHint() }.await()
             prepareCleanCaptureFrame(hideFloatingButton = true)
             captureOnce(
@@ -1032,6 +1035,7 @@ class CaptureService : Service() {
                         region, settings.wordSelectExtractOnly)
                     val geometry = captureGeometry.snapshot()
                     scope.launch {
+                        var handedOff = false
                         try {
                             if (!MainCaptureUiVisibility.allowsPresentation(ui.revision) || !captureGeometry.isCurrent(geometry)) return@launch
                             if (plan.saveLastSelection) {
@@ -1041,12 +1045,16 @@ class CaptureService : Service() {
                             }
                             prepareCleanCaptureFrame(hideFloatingButton = true)
                             if (!MainCaptureUiVisibility.allowsPresentation(ui.revision) || !captureGeometry.isCurrent(geometry)) return@launch
+                            handedOff = true
                             if (plan.useTranslationCard) runWordSelectPipeline(rect, restoreFloatingButtonAfterScreenshot = true,
                                 extractTextOnly = plan.extractTextOnly)
                             else captureOnce(showLoadingAfterScreenshot = true, restoreFloatingButtonAfterScreenshot = true,
                                 transientCaptureRegion = plan.captureRegionOverride)
                         } finally {
                             withContext(NonCancellable + Dispatchers.Main.immediate) { captureRegionBorder?.setHiddenForWordSelect(hidden = false) }
+                            // A turn or a settings change can retire the selection before either
+                            // pipeline takes ownership of the button hidden by the picker.
+                            if (!handedOff) restoreCaptureChrome(showLoading = false, restoreFloatingButton = true)
                         }
                     }
                 },
@@ -2783,7 +2791,9 @@ class CaptureService : Service() {
                     restoreCaptureRegionBorderAfterCapture()
                     restoreFloatingButtonAfterCapture()
                     restoreFloatingWindowAfterCapture(floatingWindowPreparation)
-                    if (captureAttemptStarted) {
+                    // A manual action hides the button before the settings snapshot is read.
+                    // Cancellation during that read must return it even with no OCR batch.
+                    if (captureAttemptStarted || restoreFloatingButtonAfterScreenshot) {
                         restoreCaptureChromeOnce(showLoading = false)
                         logVerticalDiag(diagId, "finish")
                         // Async block/stream rendering owns loading until every translation (and any
@@ -3984,10 +3994,16 @@ internal suspend fun writeCaptureCorrection(memory: (suspend () -> Unit)?, gloss
     return CaptureCorrectionWrites(savedMemory, savedGlossary, errors)
 }
 
-// Saving the picker bounds is a side effect of selecting an area, not a change to the active crop.
+// Overlay placement updates arrive asynchronously, sometimes after rotation and
+// after the next capture has begun. Actual crop and capture options remain live.
 private fun Settings.sourceObservationSettings(): Settings = copy(
     floatingButtonX = -1,
     floatingButtonY = -1,
+    floatingWindowX = -1,
+    floatingWindowY = -1,
+    floatingWindowWidthDp = 320,
+    floatingWindowHeightDp = 180,
+    floatingWindowLocked = false,
     wordSelectLastRegion = null,
     wordSelectLastRegionSavedScreenW = 0,
     wordSelectLastRegionSavedScreenH = 0,

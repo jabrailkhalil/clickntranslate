@@ -530,6 +530,28 @@ class SettingsRepository internal constructor(
         scaled
     }
 
+    // Saving a drag or rotation only needs these local keys. Avoid a full settings
+    // read, including decryption of all provider credentials, for every gesture.
+    internal suspend fun setFloatingButtonPosition(x: Int, y: Int) {
+        settingsStore.edit { prefs ->
+            prefs[Keys.FloatingX] = x
+            prefs[Keys.FloatingY] = y
+        }
+    }
+
+    internal suspend fun setFloatingWindowPlacement(x: Int, y: Int, widthDp: Int, heightDp: Int) {
+        settingsStore.edit { prefs ->
+            prefs[Keys.FloatingWindowX] = x
+            prefs[Keys.FloatingWindowY] = y
+            prefs[Keys.FloatingWindowW] = widthDp
+            prefs[Keys.FloatingWindowH] = heightDp
+        }
+    }
+
+    internal suspend fun setFloatingWindowLocked(locked: Boolean) {
+        settingsStore.edit { it[Keys.FloatingWindowLocked] = locked }
+    }
+
     /** Region gestures must not decrypt/re-encrypt every credential and preset in Settings. */
     suspend fun setCaptureRegion(region: CaptureRegion?, screenWidth: Int, screenHeight: Int) =
         withContext(Dispatchers.IO) {

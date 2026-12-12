@@ -36,7 +36,6 @@ import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.SettingsRepository
 import java.util.WeakHashMap
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 internal data class FloatingWindowLockSyncDecision(val locked: Boolean, val pendingLocked: Boolean?)
@@ -75,6 +74,8 @@ class DraggableOverlayWindow(
     private val settingsRepository: SettingsRepository,
     private val ioScope: CoroutineScope
 ) {
+    private val placementWrites = LatestOverlayWrite(ioScope)
+    private val lockWrites = LatestOverlayWrite(ioScope)
     @Volatile var locked: Boolean = false
 
     @Volatile var theme: OverlayTheme = OverlayTheme.CLASSIC_DARK
@@ -460,7 +461,7 @@ class DraggableOverlayWindow(
         pendingLockedState = requested
         locked = requested
         applyLocked()
-        ioScope.launch { settingsRepository.update { it.copy(floatingWindowLocked = requested) } }
+        lockWrites.submit { settingsRepository.setFloatingWindowLocked(requested) }
     }
     private fun applyLocked() {
         if (locked) endActiveSelection()
@@ -520,9 +521,8 @@ class DraggableOverlayWindow(
 
     private fun persistGeometry() {
         val saved = FloatingFrame(initialX, initialY, widthDp, heightDp)
-        ioScope.launch {
-            settingsRepository.update { it.copy(floatingWindowX = saved.x, floatingWindowY = saved.y,
-                floatingWindowWidthDp = saved.width, floatingWindowHeightDp = saved.height) }
+        placementWrites.submit {
+            settingsRepository.setFloatingWindowPlacement(saved.x, saved.y, saved.width, saved.height)
         }
     }
 

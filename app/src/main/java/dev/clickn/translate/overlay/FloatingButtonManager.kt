@@ -28,9 +28,6 @@ import dev.clickn.translate.data.AppCompanion
 import dev.clickn.translate.data.CompanionPrefs
 import dev.clickn.translate.ui.BrandIconPrefs
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -650,22 +647,13 @@ class FloatingButtonManager(
         animateAxis(false, y, 400f, SpringForce.DAMPING_RATIO_LOW_BOUNCY, ::persistPositionDebounced)
     }
 
-    private val positionWrites = Mutex()
-    private val positionGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val positionWrites = LatestOverlayWrite(ioScope)
 
     private fun persistPositionDebounced() {
         val p = layoutParams ?: return
         val x = p.x
         val y = p.y
-        val generation = positionGeneration.incrementAndGet()
-        ioScope.launch {
-            positionWrites.withLock {
-                if (positionGeneration.get() == generation) settingsRepository.update { old ->
-                    if (old.floatingButtonX == x && old.floatingButtonY == y) old
-                    else old.copy(floatingButtonX = x, floatingButtonY = y)
-                }
-            }
-        }
+        positionWrites.submit { settingsRepository.setFloatingButtonPosition(x, y) }
     }
 
     fun setLoopActive(active: Boolean, intervalMs: Long, indeterminate: Boolean = false) {
