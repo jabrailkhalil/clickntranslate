@@ -25,6 +25,16 @@ class IdleExecutor:
         with self._submission_lock:
             return self._submit(task)
 
+    def cancel_pending(self, task):
+        """Withdraw one queued callback by identity. Never interrupt a running worker."""
+        with self._ready:
+            for entry in self._jobs:
+                if entry[1] is task:
+                    self._jobs.remove(entry)
+                    self._outstanding -= 1
+                    return True
+        return False
+
     def _submit(self, task):
         start_worker = False
         # A distinct entry lets a failed worker launch withdraw only this

@@ -593,14 +593,24 @@ def _deliver_game_translation(owner_ref, revision, *values):
             raise
 
 
-def _cancel_game_session(overlay):
-    overlay._ocr_generation += 1
-    overlay._revision += 1
+def _discard_game_translation(overlay):
+    """Release queued capacity now; an in-flight call still observes its event."""
     if overlay._translation_cancel is not None:
         overlay._translation_cancel.set()
+    task = getattr(overlay, '_queued_translation', None)
+    if task is not None:
+        from background_tasks import TRANSLATION_EXECUTOR
+        TRANSLATION_EXECUTOR.cancel_pending(task)
+        overlay._queued_translation = None
     overlay._translation_cancel = None
     overlay._translation_busy = False
     overlay._deferred_translation = None
+
+
+def _cancel_game_session(overlay):
+    overlay._ocr_generation += 1
+    overlay._revision += 1
+    _discard_game_translation(overlay)
     # Busy remains set until finished: cancellation is cooperative, and a
     # native recognizer/capture must not overlap its replacement after resume.
     for worker in (overlay._active_ocr_worker, overlay._active_capture_worker):
@@ -1276,6 +1286,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._similar_source_text = ""
         self._pending_source_text = ""
         self._translation_cancel = None
+        self._queued_translation = None
         self._deferred_translation = None
         self._empty_ocr_frames = 0
         self._has_ocr_source = False
@@ -1795,6 +1806,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                 _deliver_game_translation(owner_ref, revision, source_text, "", str(exc))
 
         from background_tasks import TRANSLATION_EXECUTOR
+        self._queued_translation = work
         if not TRANSLATION_EXECUTOR.submit(work):
             self._apply_translation(revision, source_text, '', game_text(self.language, 'translation_error'))
 
@@ -1802,6 +1814,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
     def _apply_translation(self, revision, source_text, translated, error):
         if self._closed or revision != self._revision or self.paused or not _game_target_available(self):
             return
+        self._queued_translation = None
         if self._ocr_busy:
             # The newest capture may already contain another paragraph. Let
             # its OCR result replace the pending request before painting.
@@ -1892,9 +1905,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         from ocr_readiness import end_activity
         end_activity(f'game-region:{id(self)}')
         notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
-        if self._translation_cancel is not None:
-            self._translation_cancel.set()
         self._revision += 1
+        _discard_game_translation(self)
         _retire_game_workers(self)
         if self in _game_overlay_refs:
             _game_overlay_refs.remove(self)
@@ -2158,7 +2170,9 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._last_layout_signature = ()
         self._pending_lines = None
         self._translation_cancel = None
+        self._queued_translation = None
         self._deferred_translation = None
+        self._confirmation_due = False
         self._empty_ocr_frames = 0
         self._blocks = []
         self._has_shown_translation = False
@@ -2354,18 +2368,19 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         fingerprint = game_frame_fingerprint(image, width=192, height=108)
         if not live_frame_changed(self._last_frame, fingerprint):
             self._unchanged_ticks += 1
-            # Re-read an unchanged screen periodically. This is essential when
-            # the previous online request was rate-limited: a static dialogue
-            # must recover without the player having to move the camera.
+            # Honor a scheduled confirmation even if this tick is delayed
+            # past the stability deadline. Recomputing settling(now) at this
+            # point would skip the only scan capable of dispatching it.
             if (self._unchanged_ticks < max(1, round(10000 / self.interval_ms))
                     and self._empty_ocr_frames != 1
-                    and not self._live.settling(time.monotonic())):
+                    and not self._confirmation_due):
                 self._set_status("waiting")
                 return
             self._unchanged_ticks = 0
         else:
             self._unchanged_ticks = 0
         self._last_frame = fingerprint
+        self._confirmation_due = False
         self._set_status("scanning")
         self._start_position_ocr(image)
 
@@ -2447,8 +2462,11 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         elif self._translation_busy and not self._requested_texts.intersection(item[4] for item in grouped):
             if self._translation_cancel is not None:
                 self._translation_cancel.set()
-        if self._live.settling(now):
+        self._confirmation_due = self._live.settling(now)
+        if self._confirmation_due:
             self._settle_timer.start()
+        else:
+            self._settle_timer.stop()
         self._set_status("waiting")
 
     @QtCore.pyqtSlot()
@@ -2523,6 +2541,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                 _deliver_game_translation(owner_ref, revision, [], error, True)
 
         from background_tasks import TRANSLATION_EXECUTOR
+        self._queued_translation = work
         if not TRANSLATION_EXECUTOR.submit(work):
             self._apply_translation(revision, [], game_text(self.language, 'translation_error'))
 
@@ -2530,6 +2549,8 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
     def _apply_translation(self, revision, blocks, error, final=True):
         if self._closed or revision != self._revision or self.paused or not _game_target_available(self):
             return
+        if final:
+            self._queued_translation = None
         if self._ocr_busy:
             self._deferred_translation = (revision, blocks, error, final)
             return
@@ -2719,9 +2740,8 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._closed = True
         self.controls.close()
         self.controls.deleteLater()
-        if self._translation_cancel is not None:
-            self._translation_cancel.set()
         self._revision += 1
+        _discard_game_translation(self)
         _retire_game_workers(self)
         if _game_fullscreen_ref is self:
             _game_fullscreen_ref = None
