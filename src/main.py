@@ -14,6 +14,7 @@ if "--candidate-smoke-test" in sys.argv:
 from button_styles import button_qss, standard_buttons
 import json
 import getpass
+import math
 import warnings  # suppress noisy third-party warnings
 # гасим предупреждение pkg_resources ДО первых сторонних импортов
 warnings.filterwarnings(
@@ -390,7 +391,7 @@ def fresh_config(interface_language='en'):
 def follow_default_translation_language(config, language):
     """Follow the initial language choice only for pairs still at their defaults."""
     previous = config.get('translation_defaults_language')
-    if previous not in INTERFACE_LANGUAGE_BY_CODE:
+    if not isinstance(previous, str) or previous not in INTERFACE_LANGUAGE_BY_CODE:
         return  # Older installations keep their saved translation directions.
     old, new = fresh_config(previous), fresh_config(language)
     for source_key, target_key in TRANSLATION_PAIR_KEYS:
@@ -407,6 +408,33 @@ def merge_config_defaults(config):
     if source and 'translation_defaults_language' not in source:
         merged['translation_defaults_language'] = ''
     merged.update(source)
+    if not isinstance(merged["translation_defaults_language"], str):
+        merged["translation_defaults_language"] = ""
+        missing_keys += ("translation_defaults_language",)
+    for key in ("translator_engine", "ocr_engine"):
+        if not isinstance(merged[key], str):
+            merged[key] = DEFAULT_CONFIG[key]
+            missing_keys += (key,)
+    # Older checkboxes can carry 0/1. Neither a malformed value nor the
+    # string "false" should opt a user into copying or retaining text.
+    for key in ("autostart", "start_minimized", "copy_translated_text", "copy_history",
+                "history", "keep_visible_on_ocr", "freeze_screen_on_ocr"):
+        value = merged[key]
+        if not isinstance(value, bool):
+            merged[key] = isinstance(value, int) and value == 1
+            missing_keys += (key,)
+    # json.load can return infinity for a valid exponent such as 1e309.
+    # Repair the individual field before a Qt stepper or OCR worker reads it.
+    for key in ("game_capture_interval_ms", "game_overlay_opacity", "game_text_similarity",
+                "ocr_dim_strength"):
+        value, default = merged[key], DEFAULT_CONFIG[key]
+        try:
+            valid = not isinstance(value, bool) and math.isfinite(type(default)(value))
+        except (TypeError, ValueError, OverflowError):
+            valid = False
+        if not valid:
+            merged[key] = default
+            missing_keys += (key,)
     theme = merged["theme"]
     if not isinstance(theme, str) or theme not in THEMES:
         merged["theme"] = DEFAULT_CONFIG["theme"]
@@ -460,8 +488,11 @@ def merge_config_defaults(config):
     # are user data and must remain untouched.
     try:
         defaults_revision = int(source.get("hotkey_defaults_revision", 1) or 1)
-    except (TypeError, ValueError):
-        defaults_revision = 1
+    except (TypeError, ValueError, OverflowError):
+        # An unreadable revision does not establish that an empty shortcut
+        # belongs to an old release. Preserve the user's explicit bindings.
+        defaults_revision = HOTKEY_DEFAULTS_REVISION
+        missing_keys += ("hotkey_defaults_revision",)
     if defaults_revision < 2 and (
         str(source.get("toggle_window_hotkey", "")).strip().lower()
         == LEGACY_TOGGLE_WINDOW_HOTKEY.lower()
@@ -988,6 +1019,14 @@ def _ensure_startup_application():
 
 class StartupProfileUnavailable(OSError):
     """The active settings could not be read, so no writable GUI may start."""
+
+
+def _save_profile_if_possible(window, stage):
+    """Keep automatic migration and final cleanup usable on a read-only drive."""
+    try:
+        window.save_config()
+    except (OSError, UnicodeError) as error:
+        logging.warning("Could not save settings during %s: %s", stage, error)
 
 
 def _open_startup_main_window():
@@ -11433,7 +11472,7 @@ class DarkThemeApp(QMainWindow):
             or stored_autostart_backend != AUTOSTART_BACKEND
             or bool(migrated_keys)
         ):
-            self.save_config()
+            _save_profile_if_possible(self, "profile migration")
 
     @staticmethod
     def _probe_portable_windows_autostart(stored_autostart, stored_backend, repair_stale=True):
@@ -16536,7 +16575,7 @@ class DarkThemeApp(QMainWindow):
             assistant.dispose()
             self._desktop_assistant = None
         if not getattr(self, '_background_services', True):
-            self.save_config()
+            _save_profile_if_possible(self, "shutdown")
             super().closeEvent(event)
             return
         try:
@@ -16598,7 +16637,7 @@ class DarkThemeApp(QMainWindow):
             pass
         from ocr_readiness import SERVICE
         SERVICE.shutdown()
-        self.save_config()
+        _save_profile_if_possible(self, "shutdown")
         tray_icon = getattr(self, "tray_icon", None)
         if tray_icon is not None:
             tray_icon.hide()  # Убираем иконку из трея

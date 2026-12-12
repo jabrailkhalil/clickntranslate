@@ -14,6 +14,7 @@ from ui_scaling import DEFAULT_SCALE, MAX_SCALE, MIN_SCALE, SCALE_STEP, ScalePer
 from PyQt5 import sip
 import os
 import json
+import math
 import webbrowser
 import requests
 import zipfile
@@ -4388,15 +4389,28 @@ def _settings_import_error(error, lang):
     return str(error)
 
 
+def _finite_setting(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # A JSON integer may be too large for a floating point control.
+        return False
+
+
 def validated_import_settings(payload, defaults):
     """Validate an exported document and return known, type-safe settings."""
     if not isinstance(payload, dict):
         raise ValueError("The settings file must contain a JSON object.")
     if payload.get("format") != SETTINGS_EXPORT_FORMAT:
         raise ValueError("This is not a Click'n'Translate settings export.")
+    schema = payload.get("schema", 0)
+    if isinstance(schema, bool) or (isinstance(schema, float) and not schema.is_integer()):
+        raise ValueError("The settings schema is invalid.")
     try:
-        schema = int(payload.get("schema", 0))
-    except (TypeError, ValueError) as exc:
+        schema = int(schema)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("The settings schema is invalid.") from exc
     if schema < 1 or schema > SETTINGS_EXPORT_SCHEMA:
         raise ValueError(f"Unsupported settings schema: {schema}")
@@ -4428,12 +4442,10 @@ def validated_import_settings(payload, defaults):
                 accepted[key] = [mode for mode in MEMORY_MODES if mode in value]
             continue
         if key == 'desktop_assistant_position':
-            import math
             if value is None:
                 accepted[key] = None
             elif (isinstance(value, dict) and isinstance(value.get('screen', ''), str)
-                  and all(isinstance(value.get(axis), (int, float)) and not isinstance(value.get(axis), bool)
-                          and math.isfinite(value[axis]) for axis in ('x', 'y'))):
+                  and all(_finite_setting(value.get(axis)) for axis in ('x', 'y'))):
                 accepted[key] = dict(screen=value.get('screen', '')[:256],
                                      x=max(0., min(1., value['x'])), y=max(0., min(1., value['y'])))
                 if value.get('space') == 'screen':
@@ -4445,11 +4457,9 @@ def validated_import_settings(payload, defaults):
         elif isinstance(default, int) and not isinstance(default, bool):
             valid = isinstance(value, int) and not isinstance(value, bool)
         elif isinstance(default, float):
-            valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+            valid = _finite_setting(value)
             if valid:
                 value = float(value)
-                import math
-                valid = math.isfinite(value)
         elif isinstance(default, str):
             valid = isinstance(value, str)
         elif isinstance(default, (tuple, list)):

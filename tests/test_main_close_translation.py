@@ -5,11 +5,30 @@ import threading
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore
+from PyQt5 import QtCore, QtGui
 from PyQt5.QtTest import QTest
 
 import main
 from test_desktop_ux import app, window
+
+
+@pytest.mark.parametrize("background", [True, False])
+def test_terminal_close_finishes_even_if_the_profile_is_no_longer_writable(
+        window, caplog, background):
+    event = QtGui.QCloseEvent()
+    event.ignore()
+    with (mock.patch("ocr_readiness.SERVICE.shutdown") as shutdown,
+          mock.patch("mode_coordinator.stop_active_mode"),
+          mock.patch.object(window, "tray_icon", create=True) as tray,
+          mock.patch.object(window, "_background_services", background),
+          mock.patch.object(window, "has_tray", return_value=False),
+          mock.patch.object(window, "save_config", side_effect=PermissionError("read only")) as save):
+        window.closeEvent(event)
+    assert event.isAccepted()
+    assert window.force_quit
+    save.assert_called_once()
+    assert shutdown.called is tray.hide.called is background
+    assert "read only" in caplog.text
 
 
 @pytest.mark.parametrize("during_startup", [False, True])
