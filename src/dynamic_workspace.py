@@ -569,7 +569,7 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     """OCR reads region; this window paints only the translated text elsewhere."""
 
     def __init__(self, region, source_language, target_language, target_window=0, *, output_region, style=None, start_delay_ms=0):
-        self.output_rect = QtCore.QRect(output_region)
+        self._remember_output_rect(output_region)
         self.output_style = output_style(style)
         self._output_frame = QtGui.QImage()
         self._output_ready = False
@@ -585,6 +585,18 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         self._startup_frame_visible = False
         self._output_ready = True
         self._update_capture_shape()
+
+    def _remember_output_rect(self, rect):
+        self.output_rect = QtCore.QRect(rect)
+        self._output_screen = QtWidgets.QApplication.screenAt(self.output_rect.center())
+
+    def _screen_removed(self, screen):
+        # Qt can move a tool window to the primary display after this signal.
+        # Retire only the affected pair before it can paint or read there.
+        if not self._closed and screen is self._output_screen:
+            self.close()
+        else:
+            super()._screen_removed(screen)
 
     def _apply_style(self):
         dark = self.config.get('theme', 'Темная') != 'Светлая'
@@ -609,13 +621,13 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         follows_source = self.output_rect == previous
         super()._update_bound_region()
         if follows_source and self.region != previous:
-            self.output_rect = QtCore.QRect(self.region)
+            self._remember_output_rect(self.region)
             self._place_near_region()
 
     def moveEvent(self, event):
         super().moveEvent(event)
         if self._output_ready:
-            self.output_rect = self.geometry()
+            self._remember_output_rect(self.geometry())
             # The composited background belongs to the old screen position.
             # A paused session might not capture a replacement for a long time.
             if not self._output_frame.isNull():
@@ -627,20 +639,25 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._output_ready:
-            self.output_rect = self.geometry()
+            self._remember_output_rect(self.geometry())
             self._output_frame = QtGui.QImage()
             self._update_capture_shape()
             if self.controls:
                 self.controls.place()
 
     def set_output_geometry(self, rect):
-        screen = QtWidgets.QApplication.screenAt(rect.center()) or QtWidgets.QApplication.primaryScreen()
+        # Mixed-DPI desktops can have gaps in logical coordinates. Clamp to
+        # the previous display until the drag reaches another real screen.
+        screen = (QtWidgets.QApplication.screenAt(rect.center())
+                  or QtWidgets.QApplication.screenAt(self.output_rect.center()))
+        if screen is None:
+            return
         bounds = screen.geometry()
         rect = QtCore.QRect(rect)
         rect.setSize(QtCore.QSize(min(bounds.width(), max(60, rect.width())), min(bounds.height(), max(24, rect.height()))))
         rect.moveTopLeft(QtCore.QPoint(max(bounds.left(), min(rect.x(), bounds.right()-rect.width()+1)),
                                        max(bounds.top(), min(rect.y(), bounds.bottom()-rect.height()+1))))
-        self.output_rect = rect
+        self._remember_output_rect(rect)
         self._place_near_region()
 
     def _capture_windows(self):
@@ -1066,7 +1083,10 @@ class OutputControls(QtWidgets.QFrame):
                 QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_Up, QtCore.Qt.Key_Down):
             from keyboard_navigation import edit_area
             rect = self.overlay.output_rect
-            screen = QtWidgets.QApplication.screenAt(rect.center()) or QtWidgets.QApplication.primaryScreen()
+            screen = QtWidgets.QApplication.screenAt(rect.center())
+            if screen is None:
+                event.accept()
+                return True
             modifiers = event.modifiers() | (QtCore.Qt.ShiftModifier if watched is self.resize_button else QtCore.Qt.NoModifier)
             self.overlay.set_output_geometry(edit_area(rect, screen.geometry(), event.key(), modifiers, minimum=(60, 24)))
             event.accept()
