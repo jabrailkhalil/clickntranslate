@@ -230,7 +230,9 @@ def prepare(package, version, target=None):
                 header = stream.read(12)
             if header[:4] != b'\x7fELF' or header[8:11] != b'AI\x02':
                 raise ValueError('The download is not a valid AppImage')
-            payload = stage / current.name
+            # The user may rename the installed AppImage to any filename,
+            # including one used by the runner, its log or recovery copy.
+            payload = stage / 'replacement.AppImage'
             shutil.copyfile(package, payload)
             payload.chmod(current.stat().st_mode | stat.S_IXUSR)
             relative_executable = ''
@@ -262,7 +264,6 @@ recovery_relative=${9-$relative}
 ack="$stage/ready"
 backup="$stage/previous"
 new_pid=
-swapped=0
 restore() {
     trap - EXIT HUP INT TERM
     if [ -n "$new_pid" ]; then
@@ -274,19 +275,27 @@ restore() {
         wait "$new_pid" 2>/dev/null || true
     fi
     if [ -e "$backup" ]; then
+        # A termination signal can arrive between mv and the next shell
+        # statement. Determine which path we own from the rename itself.
+        if [ -e "$payload" ]; then folder=$payload; else folder=$target; fi
         if [ "$kind" = linux-dir ]; then
-            for folder in "$target" "$payload"; do
-              for entry in "$folder"/* "$folder"/.[!.]* "$folder"/..?*; do
+            for entry in "$folder"/* "$folder"/.[!.]* "$folder"/..?*; do
                 if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
                 item=${entry##*/}
                 case "$item" in clickntranslate|_internal|.cnt-portable-install) continue;; esac
                 if [ ! -e "$backup/$item" ] && [ ! -L "$backup/$item" ]; then mv "$entry" "$backup/$item"; fi
-              done
             done
         fi
-        if [ "$swapped" = 1 ]; then mv "$target" "$stage/failed"; fi
+        if [ "$folder" = "$target" ] && [ -e "$target" ]; then mv "$target" "$stage/failed"; fi
+        if [ -e "$target" ] || [ -L "$target" ]; then
+            # A different process recreated the path. Do not nest the old
+            # version inside it or start an unknown program from that path.
+            printf 'Update interrupted. Previous version saved at %s\n' "$backup" > "$result" || true
+            exit 1
+        fi
         mv "$backup" "$target"
-        printf '%s\n' 'Update failed; the previous version was restored.' > "$result"
+        # Failure to write a diagnostic must not prevent recovery.
+        printf '%s\n' 'Update failed; the previous version was restored.' > "$result" || true
         launch=$target
         if [ -n "$recovery_relative" ]; then launch="$target/$recovery_relative"; fi
         "$launch" --show-after-update >> "$stage/recovery.log" 2>&1 &
@@ -315,8 +324,9 @@ if [ "$kind" = linux-dir ]; then
         mv "$entry" "$payload/$item"
     done
 fi
+if [ -e "$target" ] || [ -L "$target" ]; then exit 1; fi
 mv "$payload" "$target"
-swapped=1
+if [ ! -e "$target" ]; then exit 1; fi
 launch=$target
 if [ -n "$relative" ]; then launch="$target/$relative"; fi
 "$launch" --show-after-update "--update-ack=$ack" >> "$stage/launch.log" 2>&1 &
