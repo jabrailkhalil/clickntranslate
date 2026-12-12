@@ -313,6 +313,15 @@ def run(main, report_path):
                         {'action': 'probe', 'source_code': 'en', 'target_code': 'ru'}, timeout=90)
                     assert not response.get('error') and 'pair_installed' in response, response
                     report['checks']['argos_worker'] = 'bundled probe returned structured data'
+                    if sys.platform == 'linux' and os.environ.get('CLICKNTRANSLATE_QA_LEGACY_ARGOS') == '1':
+                        # HOME holds a real 1.8.2-style package. The isolated XDG
+                        # directories created by prepare_profile are empty.
+                        pair = ('en', 'ru')
+                        assert pair in main.translater.argos_installed_direct_pairs_fast()
+                        assert response['pair_installed'], response
+                        translated = main.translater.translate_text('Hello world!', *pair, engine='Argos')
+                        assert 'мир' in translated.lower(), translated
+                        report['checks']['argos_legacy'] = dict(pair=pair, translation=translated)
                 report['status'] = 'passed'
     except Exception:
         report['status'] = 'failed'

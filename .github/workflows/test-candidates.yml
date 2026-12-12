@@ -117,9 +117,20 @@ jobs:
             tests/test_cache_concurrency.py tests/test_build_integrity.py
       - name: Build AppImage and portable archive
         run: bash tools/build_linux_release.sh
+      - name: Stage a verified Argos package in a legacy home directory
+        if: inputs.linux_transition
+        run: |
+          # QA only. The archive digest is pinned to the verified component catalog.
+          archive="$RUNNER_TEMP/translate-en_ru-1_9.argosmodel"
+          curl --proto '=https' --proto-redir '=https' --retry 2 -fsSL --max-time 180 \
+            https://argos-net.com/v1/translate-en_ru-1_9.argosmodel -o "$archive"
+          echo "591d743ae103752b88ffc38785c50421320f4eff93c8967e0d3d2e14d4e27811  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cnt-2/home/.local/share/argos-translate/packages"
+          "$VENV/bin/python" -m zipfile -e "$archive" "$RUNNER_TEMP/cnt-2/home/.local/share/argos-translate/packages"
       - name: Exercise the frozen AppImage twice from a cold start
         env:
           QT_QPA_PLATFORM: xcb
+          CHECK_LEGACY: ${{ inputs.linux_transition }}
         run: |
           mkdir -p build/candidate/native
           binary="$(find releases -maxdepth 1 -name '*linux-x86_64.AppImage' -print -quit)"
@@ -127,6 +138,10 @@ jobs:
           chmod +x "$binary"
           for attempt in 1 2; do
             mkdir -p "$RUNNER_TEMP/cnt-$attempt/data" "$RUNNER_TEMP/cnt-$attempt/cache" "$RUNNER_TEMP/cnt-$attempt/config"
+            if [[ "$CHECK_LEGACY" == "true" && "$attempt" == 2 ]]; then
+              export HOME="$RUNNER_TEMP/cnt-2/home"
+              export CLICKNTRANSLATE_QA_LEGACY_ARGOS=1
+            fi
             XDG_DATA_HOME="$RUNNER_TEMP/cnt-$attempt/data" \
             XDG_CACHE_HOME="$RUNNER_TEMP/cnt-$attempt/cache" \
             XDG_CONFIG_HOME="$RUNNER_TEMP/cnt-$attempt/config" \
