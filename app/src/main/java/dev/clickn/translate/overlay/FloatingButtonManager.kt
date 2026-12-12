@@ -459,12 +459,7 @@ class FloatingButtonManager(
 
     private fun refreshButtonLocale() {
         updateAccessibilityDescription()
-        if (inputTranslationGuideVisible) {
-            inputTranslationGuideVisible = false
-            val res = if (inputTranslationDoubleAction == InputTranslationDoubleAction.FULL_SCREEN)
-                R.string.menu_full_screen_skill else R.string.menu_word_select
-            showInputTranslationGuide(context.getString(res))
-        }
+        if (inputTranslationGuideVisible) refreshInputTranslationGuide()
         if (arcMenuView != null) {
             dismissArcMenu(false)
             openArcMenuPage(localeMenuPage)
@@ -510,6 +505,7 @@ class FloatingButtonManager(
             if (view !== shell) return@post
             if (dockSide != DockSide.NONE) snapToEdge()
             if (tourStage != TourStage.NONE) restartFirstUseTourAfterConfigurationChange()
+            else if (inputTranslationGuideVisible) refreshInputTranslationGuide()
             else if (arcMenuView != null) { dismissArcMenu(false); openArcMenuPage(localeMenuPage) }
         }
     }
@@ -765,6 +761,13 @@ class FloatingButtonManager(
         }
         tourOverlay.show(currentBallCenterY(), tourProgress(1), context.getString(R.string.floating_tour_main_title),
             context.getString(R.string.floating_tour_main_body, context.getString(skillLabel)), null, {}, ::finishFirstUseTour)
+    }
+
+    private fun refreshInputTranslationGuide() {
+        inputTranslationGuideVisible = false
+        val res = if (inputTranslationDoubleAction == InputTranslationDoubleAction.FULL_SCREEN)
+            R.string.menu_full_screen_skill else R.string.menu_word_select
+        showInputTranslationGuide(context.getString(res))
     }
 
     fun showInputTranslationGuide(doubleActionLabel: String): Boolean {
