@@ -21,6 +21,34 @@ BASELINES = {
 }
 
 
+SCENARIOS = ('upgrade', 'rollback', 'reject')
+
+
+def _stage_startup_failure(stage, out):
+    # A non-PE fixture fails verification before any files have been replaced.
+    # This versioned child records its location and exits without claiming readiness.
+    compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    source = out / 'StartupFailure.cs'
+    source.write_text('''
+using System;
+using System.IO;
+using System.Reflection;
+[assembly: AssemblyFileVersion("VERSION.0")]
+internal static class StartupFailure {
+    static int Main(string[] args) {
+        if (!Array.Exists(args, arg => arg.StartsWith("--update-ack="))) return 1;
+        string exe = Assembly.GetExecutingAssembly().Location;
+        string profile = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(exe)), "data");
+        File.WriteAllText(Path.Combine(profile, "qa-candidate-started.txt"), exe);
+        return 2;
+    }
+}
+'''.replace('VERSION', APP_VERSION), encoding='utf-8')
+    exe = stage / 'app/ClicknTranslateApp.exe'
+    subprocess.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/out:' + str(exe), str(source)],
+                   check=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 def _case_name(version, scenario):
     slug = version.replace('.', '-')
     return f'private-portable-{slug}-{scenario}'
@@ -56,11 +84,12 @@ def main():
     os.environ.pop('GITHUB_TOKEN', None)
     receipt = dict(candidate_sha=source_sha, candidate_version=APP_VERSION,
                    baselines=BASELINES, cases={})
-    for name in ('upgrade', 'rollback'):
-        if name == 'rollback':
-            # The successfully tested stage is now disposable. Keep the archive
-            # internally consistent so the old updater exercises its startup rollback.
-            (stage / 'app/ClicknTranslateApp.exe').write_bytes(b'Unlaunchable QA fixture')
+    for name in SCENARIOS:
+        if name != 'upgrade':
+            if name == 'rollback':
+                _stage_startup_failure(stage, out)
+            else:
+                (stage / 'app/ClicknTranslateApp.exe').write_bytes(b'Invalid PE version fixture')
             subprocess.run(['attrib', '-H', str(stage / MANIFEST)], check=True)
             write_manifest(stage, APP_VERSION)
             subprocess.run(['attrib', '+H', str(stage / MANIFEST)], check=True)
@@ -75,8 +104,9 @@ def main():
                        '--case', _case_name(version, name),
                        '--old-zip', str(old), '--old-version', version, '--old-sha256', BASELINES[version],
                        '--new-zip', str(archive), '--new-version', APP_VERSION, '--new-sha256', checksum]
-            if name == 'rollback':
-                command.append('--expect-rollback')
+            if name != 'upgrade':
+                command.extend(['--expect-rollback', '--require-failure-at',
+                                'startup' if name == 'rollback' else 'prepare'])
             subprocess.run(command, cwd=ROOT, check=True, timeout=600)
 
 

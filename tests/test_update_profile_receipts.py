@@ -58,6 +58,43 @@ def test_all_update_cases_have_distinct_filesystem_slugs(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
     import qa_windows_candidate_transition as windows
     cases = {windows._case_name(version, scenario) for version in windows.BASELINES
-             for scenario in ('upgrade', 'rollback')}
-    assert len(cases) == 2 * len(windows.BASELINES)
+             for scenario in windows.SCENARIOS}
+    assert len(cases) == 3 * len(windows.BASELINES)
     assert all(re.fullmatch('[a-z0-9-]+', slug) for slug in cases)
+
+
+@pytest.mark.parametrize('bad_stage', [None, 'preflight', 'other_folder', 'no_launch', 'failed_restore'])
+def test_windows_rollback_receipt_requires_the_installed_candidate_to_have_run(tmp_path, monkeypatch, bad_stage):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import qa_update_transition as transition
+    install = tmp_path / 'Копия с пробелами'
+    data = install / 'data'
+    data.mkdir(parents=True)
+    launched = 'elsewhere' if bad_stage == 'other_folder' else str(install / 'app/ClicknTranslateApp.exe')
+    if bad_stage != 'no_launch':
+        (data / 'qa-candidate-started.txt').write_text(launched, encoding='utf-8-sig')
+    log = ('Verified all 42 program files against the release manifest.\n' * 2
+           + 'Apply failed; starting rollback.\nUpdater failed: The updated application did not confirm startup.')
+    if bad_stage == 'preflight':
+        log = 'Apply failed; starting rollback.\nUpdater failed: The installed EXE has the wrong version.\nPrepareZip'
+    if bad_stage == 'failed_restore':
+        log += '\nRollback failed: error'
+    if bad_stage:
+        with pytest.raises(RuntimeError, match='installed candidate'):
+            transition.verify_failed_startup(install, log)
+    else:
+        transition.verify_failed_startup(install, log)
+
+
+@pytest.mark.parametrize('value', [True, 0, None])
+def test_transition_rejects_reenabled_deleted_and_mistyped_options(tmp_path, monkeypatch, value):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    import qa_update_transition as transition
+    choices = dict(interface_language='ru', ui_scale_percent=100, theme='Светлая', autostart=False,
+                   audit_marker='Обновление', copy_history=False)
+    on_disk = dict(choices, copy_history=value)
+    if value is None:
+        del on_disk['copy_history']
+    (tmp_path / 'config.json').write_text(json.dumps(on_disk), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='copy_history'):
+        transition.verify_profile(tmp_path, choices, {})
