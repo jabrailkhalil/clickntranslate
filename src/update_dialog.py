@@ -243,8 +243,12 @@ class UpdateProgressDialog(CenteredFramelessDialog):
         self._render_text()
         self._update_actions()
         self._fit_content()
+        # The owner reapplies its theme after relabeling. Font metrics from
+        # that pass can wrap a localized message onto an extra line.
+        QtCore.QTimer.singleShot(0, self._fit_content)
 
     def _fit_content(self):
+        self.frame.layout().activate()
         layout = self.layout()
         layout.activate()
         width = max(self.minimumWidth(), layout.minimumSize().width())

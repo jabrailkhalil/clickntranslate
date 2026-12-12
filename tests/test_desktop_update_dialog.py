@@ -103,6 +103,26 @@ def test_change_method_during_blocked_download(window, app, offer, monkeypatch, 
                                  offer['checksum_url'], '/chosen/updated.zip', offer['sha256'])
 
 
+def test_update_check_failure_keeps_private_feed_details_out_of_localized_retry(window, app):
+    window.show_settings()
+    host = window.settings_window
+    details = 'HTTPSConnectionPool: https://example.invalid/release-feed?key=' + 'private' * 40
+    host._on_update_check_result(json.dumps({'status': 'error', 'error': details}))
+    panel = host._update_progress
+    messages = set()
+    for lang in main.INTERFACE_LANGUAGE_BY_CODE:
+        window.set_interface_language(lang)
+        app.processEvents()
+        label = panel.message_label
+        message = label.text()
+        assert message.strip() and 'GitHub' in message
+        assert 'private' not in message and 'example.invalid' not in message
+        assert label.heightForWidth(label.width()) <= label.height() + 1
+        assert all(b.isEnabled() and b.isVisible() for b in (panel.primary, panel.browser_button, panel.secondary))
+        messages.add(message)
+    assert len(messages) == len(main.INTERFACE_LANGUAGE_BY_CODE)
+
+
 def test_full_dialog_keeps_fallback_on_error_and_does_not_repeat_checks(window, offer, monkeypatch):
     window.show_settings()
     host = window.settings_window
