@@ -112,6 +112,9 @@ jobs:
           .venv-macos/bin/python tools/run_regression_tests.py --output build/macos/portable-tests \
             tests/test_macos_*.py tests/test_dynamic_focus_lifetime.py tests/test_translation_chunks.py tests/test_ocr_text_layout.py \
             tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py tests/test_radial_posix.py \
+            tests/test_tesseract_request_lifetime.py tests/test_ocr_subprocess_environment.py \
+            tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
+            tests/test_document_provider_ownership.py tests/test_translation_recovery_ownership.py \
             tests/test_posix_update.py tests/test_translation_reconnection.py
       - name: Verify the native icon service on the Tahoe Intel runner
         if: inputs.qa_revision && runner.environment == 'github-hosted' && matrix.system == 'macos-26' && matrix.arch == 'x86_64'
