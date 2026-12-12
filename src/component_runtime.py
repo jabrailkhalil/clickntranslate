@@ -83,22 +83,38 @@ def source_ocr_adapter_command(runtime):
     return [runtime['command'][0], str(entry)]
 
 
-def run_cancellable(command, *, timeout, check_cancel=lambda:None, **kwargs):
-    kwargs.pop('capture_output', None)
-    process = subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,**kwargs)
+def communicate_cancellable(process, *, timeout, check_cancel):
+    """Drain both pipes even on cancellation, before the caller removes input files."""
+    completed = False
     try:
-        deadline=time.monotonic()+timeout
+        deadline = time.monotonic() + timeout
         while True:
             check_cancel()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ComponentError('validation_failed', 'Native worker timeout')
             try:
-                stdout,stderr=process.communicate(timeout=.05)
-                check_cancel()
-                return subprocess.CompletedProcess(command,process.returncode,stdout,stderr)
+                output = process.communicate(timeout=min(.05, remaining))
             except subprocess.TimeoutExpired:
-                if time.monotonic()>=deadline:raise ComponentError('validation_failed','Native worker timeout')
+                continue
+            completed = True
+            check_cancel()
+            return output
     finally:
-        if process.poll() is None:process.kill()
-        process.communicate(timeout=10)
+        if not completed:
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=10)
+
+
+def run_cancellable(command, *, timeout, check_cancel=lambda: None, **kwargs):
+    kwargs.pop('capture_output', None)
+    kwargs.setdefault('stdout', subprocess.PIPE)
+    kwargs.setdefault('stderr', subprocess.PIPE)
+    check_cancel()
+    process = subprocess.Popen(command, **kwargs)
+    stdout, stderr = communicate_cancellable(process, timeout=timeout, check_cancel=check_cancel)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def validate_rapidocr(folder, receipt, check_cancel=lambda:None):
@@ -147,6 +163,12 @@ def tesseract_generation(command, root=None):
     store = ComponentStore(root or component_store_path())
     path = Path(command).resolve()
     parent = store.root / 'generations'
+    if os.name == 'nt' and not path.is_relative_to(parent):
+        # A regular Win32 spelling of the same installed command still needs
+        # the store's extended-path lease and its signed model selection.
+        ordinary = Path(native_data_path(parent))
+        if path.is_relative_to(ordinary):
+            path = parent / path.relative_to(ordinary)
     if not path.is_relative_to(parent):
         return None
     relative = path.relative_to(parent)
@@ -199,26 +221,33 @@ def validate_tesseract(folder, receipt, check_cancel=lambda: None):
                 raise ComponentError('validation_failed', f'Tesseract {language}')
 
 
-def recognize_tesseract(image, command, data_dir, language, psm, positions=False):
+def recognize_tesseract(image, command, data_dir, language, psm, positions=False, *, cancel_check=None):
     """Pass model paths as argv entries, including Windows paths with spaces.
 
     pytesseract's Windows config-string splitting can retain literal quotes in
     --tessdata-dir. A direct native call also avoids its global command/env state.
     """
+    runner, options = subprocess.run, {}
+    if cancel_check is not None:
+        from native_worker_client import check_cancel
+        check_cancel(cancel_check)
+        runner, options = run_cancellable, {'check_cancel': lambda: check_cancel(cancel_check)}
     with tempfile.TemporaryDirectory(prefix='clickntranslate_tesseract_') as temporary:
         source = Path(temporary) / 'input.png'
         image.save(source)
         environment = worker_environment()
         environment.pop('TESSDATA_PREFIX', None)
-        result = subprocess.run([command, str(source), 'stdout', '--tessdata-dir', native_data_path(data_dir),
+        result = runner([command, str(source), 'stdout', '--tessdata-dir', native_data_path(data_dir),
             '-l', language, '--oem', '1', '--psm', str(psm), 'tsv' if positions else 'txt'],
             capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45,
-            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), env=environment)
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), env=environment, **options)
         if result.returncode:
             raise ComponentError('ocr_failed', f'Tesseract exit {result.returncode}')
         if not positions:
             return result.stdout
-        rows = list(csv.DictReader(io.StringIO(result.stdout), delimiter='\t'))
+        # Tesseract emits literal quotes. CSV quoting merges words (and all
+        # intervening TSV coordinates) when a recognized line starts with ".
+        rows = list(csv.DictReader(io.StringIO(result.stdout), delimiter='\t', quoting=csv.QUOTE_NONE))
         columns = ('text', 'left', 'top', 'width', 'height')
         if rows and not set(columns).issubset(rows[0]):
             raise ComponentError('ocr_failed', 'invalid TSV')
