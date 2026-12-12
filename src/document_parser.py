@@ -31,8 +31,10 @@ class _HTMLTextExtractor(HTMLParser):
         "address", "article", "aside", "blockquote", "br", "div", "dl", "fieldset",
         "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5",
         "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
-        "table", "tr", "ul",
+        "caption", "dd", "details", "dt", "legend", "option", "summary",
+        "table", "title", "tr", "ul",
     }
+    SKIPPED_TAGS = {"script", "style", "template"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -41,8 +43,9 @@ class _HTMLTextExtractor(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
-        if tag in {"script", "style"}:
+        if tag in self.SKIPPED_TAGS:
             self._skip_depth += 1
+        if self._skip_depth:
             return
         if tag in self.BLOCK_TAGS:
             self._parts.append("\n")
@@ -51,8 +54,9 @@ class _HTMLTextExtractor(HTMLParser):
 
     def handle_endtag(self, tag):
         tag = tag.lower()
-        if tag in {"script", "style"} and self._skip_depth:
-            self._skip_depth -= 1
+        if self._skip_depth:
+            if tag in self.SKIPPED_TAGS:
+                self._skip_depth -= 1
             return
         if tag in self.BLOCK_TAGS:
             self._parts.append("\n")
@@ -260,6 +264,10 @@ def _read_rtf_file(path):
                     encoding = font_encodings.get(font, default_encoding)
             continue
         if skip_fallback:
+            # A binary control and its entire payload count as one fallback
+            # token. Its bytes may include group delimiters or extra commands.
+            if word == "bin" and parameter is not None:
+                position += max(0, int(parameter))
             skip_fallback -= 1
             continue
         if symbol:
@@ -334,6 +342,10 @@ def _read_docx_file(path):
     strict = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"
     namespace = strict if root.tag == strict + "document" else "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     compatibility = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+    # Tracked moves can contain ordinary w:t nodes at both locations. Ignore
+    # the previous locations before resolving shapes or collecting paragraphs.
+    for source in list(root.iter(namespace + "moveFrom")):
+        source.clear()
     # Word can embed both a modern shape and a VML copy of the same textbox.
     # Resolve nested alternatives first so a pruned branch cannot count as text.
     for alternative in reversed(list(root.iter(compatibility + "AlternateContent"))):
