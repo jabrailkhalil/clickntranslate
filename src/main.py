@@ -1173,12 +1173,12 @@ def _windows_edit_target(expected_window):
     return read_windows_edit_target(expected_window)
 
 
-def select_all_text_in_foreground(expected_target, *, expected_edit_target=None):
+def select_all_text_in_foreground(expected_target, *, expected_edit_target=None, cancel_callback=None):
     """Select the whole input only while the requested replacement target owns focus."""
     if platform_support.IS_MAC:
         from macos_desktop import same_foreground_target, send_edit_shortcut
         return send_edit_shortcut("a", validate_target=lambda: same_foreground_target(
-            expected_target, require_focused_element=True))
+            expected_target, require_focused_element=True) and (cancel_callback is None or not cancel_callback()))
     if not platform_support.IS_WINDOWS or not expected_target:
         return False
     from windows_selection import wait_for_modifier_release
@@ -1186,6 +1186,8 @@ def select_all_text_in_foreground(expected_target, *, expected_edit_target=None)
         return False
     editor = _windows_edit_target(expected_target)
     if editor is None or (expected_edit_target is not None and editor != expected_edit_target):
+        return False
+    if cancel_callback is not None and cancel_callback():
         return False
     user32 = ctypes.windll.user32
     try:
@@ -13718,7 +13720,8 @@ class DarkThemeApp(QMainWindow):
                         return
                     if (replace_selection and self.config.get("replace_selection_select_all") is True):
                         if not select_all_text_in_foreground(
-                                selection_window, **({'expected_edit_target': edit_target}
+                                selection_window, cancel_callback=request_cancelled,
+                                **({'expected_edit_target': edit_target}
                                                     if platform_support.IS_WINDOWS else {})):
                             if platform_support.IS_WINDOWS and expected_target_is_active():
                                 reject_editor_target()
@@ -13849,7 +13852,7 @@ class DarkThemeApp(QMainWindow):
                         original_selection, translated, selection_window,
                         clipboard_preservation=clipboard_preservation,
                         **({'expected_edit_target': edit_target} if platform_support.IS_WINDOWS else {}),
-                        **({'cancel_callback': request_cancelled} if _request_token is not None else {}),
+                        cancel_callback=request_cancelled,
                     )
                     if request_cancelled():
                         restore_captured_clipboard(force=True)

@@ -37,7 +37,8 @@ def test_select_all_runs_only_for_enabled_replacement(enabled, replace, selected
     assert replacement.call_count == int(replace)
     if replace:
         replacement.assert_called_once_with('Chat draft', 'Translated draft', 42,
-                                             clipboard_preservation=mock.ANY, expected_edit_target=mock.ANY)
+                                             clipboard_preservation=mock.ANY, expected_edit_target=mock.ANY,
+                                             cancel_callback=mock.ANY)
         assert not harness.shown_dialogs
 
 

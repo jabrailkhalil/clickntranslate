@@ -244,6 +244,46 @@ def test_replacement_uses_the_explicit_source_instead_of_a_later_focus_snapshot(
     assert not owner.shown_dialogs
 
 
+@pytest.mark.parametrize("system", ["windows", "macos"])
+@pytest.mark.parametrize("stage", ["select_all", "capture", "verify", "paste"])
+def test_ordinary_replacement_stops_if_owner_exits_while_waiting_for_modifiers(
+        capture, monkeypatch, system, stage):
+    owner = SelectionRequest(replace_selection_select_all=stage == "select_all")
+    paste = mock.Mock()
+    monkeypatch.setattr(main, "simulate_paste", paste)
+
+    def interrupt(step):
+        if step == stage:
+            owner.force_quit = True
+        return True
+
+    if system == "windows":
+        after = iter(["initial", *(["select_all"] if stage == "select_all" else []),
+                      "capture", "verify", "paste"])
+        monkeypatch.setattr("windows_selection.wait_for_modifier_release", lambda: interrupt(next(after)))
+    else:
+        _, native = setup_fake_mac(capture, monkeypatch)
+
+        def guarded_edit(key, validate_target=None):
+            step = {"a": "select_all", "c": "verify" if capture.copy_shortcut.called else "capture",
+                    "v": "paste"}[key]
+            interrupt(step)
+            if not validate_target():
+                return False
+            {"a": capture.keys, "c": capture.copy_shortcut, "v": paste}[key]()
+            return True
+
+        native.send_edit_shortcut.side_effect = guarded_edit
+
+    assert owner.launch_translate_replace_selection()
+    assert owner.force_quit
+    assert capture.copy_shortcut.call_count == {"select_all": 0, "capture": 0, "verify": 1, "paste": 2}[stage]
+    capture.keys.assert_not_called()
+    paste.assert_not_called()
+    assert capture.clipboard.text == "Clipboard before selection"
+    assert not owner.shown_dialogs
+
+
 def test_select_all_revalidates_focus_before_copying(capture, monkeypatch):
     owner = SelectionRequest(replace_selection_select_all=True)
 
