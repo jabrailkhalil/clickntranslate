@@ -1,6 +1,7 @@
 """Screen translations must not grow through the label in the next column."""
 from functools import partial
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from PyQt5 import QtCore
@@ -45,3 +46,38 @@ def test_live_labels_share_no_draw_pixels_after_fractional_scaling(live_overlays
         assert left[3][0].right() <= right[3][0].left() + 1e-6
         assert left[3][1].right() < right[3][1].left()
     assert [row[2] for row in painted] == [block[5] for block in overlay._blocks]
+
+
+def test_obviously_oversized_translation_needs_only_one_full_width_measurement(app):
+    overlay = SimpleNamespace(width=lambda: 800, height=lambda: 500)
+    sample = "Сохранить документ • حفظ الملف " * 70
+    metrics = ocr.QtGui.QFontMetrics
+    widths = []
+
+    class CountedMetrics:
+        def __init__(self, font):
+            self.original = metrics(font)
+
+        def height(self):
+            return self.original.height()
+
+        def horizontalAdvance(self, value):
+            widths.append(value)
+            return self.original.horizontalAdvance(value)
+
+    with mock.patch.object(ocr.QtGui, "QFontMetrics", CountedMetrics):
+        background, draw, font, _ = ocr.FullScreenTranslateOverlay._translation_block_layout(
+            overlay, QtCore.QRectF(100, 50, 150, 40), "Label", sample)
+    assert widths == [sample]
+    assert background.contains(draw) and not draw.isEmpty()
+    assert font.pointSize() == 6 and font.stretch() == 50
+
+
+def test_many_zero_width_marks_do_not_force_a_smaller_font(app):
+    overlay = SimpleNamespace(width=lambda: 800, height=lambda: 500)
+    layout = partial(ocr.FullScreenTranslateOverlay._translation_block_layout,
+                     overlay, QtCore.QRectF(100, 50, 150, 40), "Label")
+    _, _, normal, _ = layout("Open")
+    _, _, marked, _ = layout("Open" + "\u200e" * 300)
+    assert marked.pointSize() == normal.pointSize()
+    assert marked.stretch() == normal.stretch()
