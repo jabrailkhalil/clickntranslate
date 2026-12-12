@@ -208,7 +208,15 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
                 self.template_combo.addItem(value['name'], value)
         self.template_combo.setVisible(bool(values) and not self._template_builder)
 
+    def _saved_template_index(self, name):
+        # Index zero is a command, even when a layout shares its caption.
+        key = name.casefold()
+        return next((index for index in range(1, self.template_combo.count())
+                     if self.template_combo.itemText(index).casefold() == key), 0)
+
     def _load_template(self, index, *, use_current_languages=False):
+        if self._selection_closed_emitted:
+            return False
         value = self.template_combo.itemData(index)
         if not value:
             self.template_combo.setCurrentIndex(0)
@@ -227,7 +235,7 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         if source_index < 0 or target not in targets:
             self.selection_note.setText(text(self._language, 'unavailable'))
             with QtCore.QSignalBlocker(self.template_combo):
-                self.template_combo.setCurrentIndex(max(0, self.template_combo.findText(self._loaded_template_name)))
+                self.template_combo.setCurrentIndex(self._saved_template_index(self._loaded_template_name))
             self._layout_controls()
             return
         # Resolve every source and output before changing the current layout.
@@ -236,11 +244,15 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             origin = self.geometry().topLeft()
             sources = [decode_rect(pair['source'], self._screens).translated(-origin) for pair in value['pairs']]
             outputs = [decode_rect(pair['output'], self._screens).translated(-origin) for pair in value['pairs']]
+        except RuntimeError:
+            # A QScreen in the frozen desktop layout has already been deleted.
+            self.close()
+            return False
         except (ValueError, KeyError, TypeError):
             from capture_regions import text as region_text
             self.selection_note.setText(region_text(self._language, 'dynamic_missing'))
             with QtCore.QSignalBlocker(self.template_combo):
-                self.template_combo.setCurrentIndex(max(0, self.template_combo.findText(self._loaded_template_name)))
+                self.template_combo.setCurrentIndex(self._saved_template_index(self._loaded_template_name))
             self._layout_controls()
             return False
         self.selection_note.setText(text(self._language, 'selection_hint' if self._manual_output else 'simple_selection_hint'))
@@ -273,7 +285,7 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         name = self._config.get('game_last_template', '')
         if not isinstance(name, str) or not name:
             return
-        index = self.template_combo.findText(name, QtCore.Qt.MatchExactly)
+        index = self._saved_template_index(name)
         if index > 0:
             self._load_template(index, use_current_languages=True)
         else:
@@ -305,7 +317,9 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
 
     def _screen_local_bounds(self, point):
         global_point = point+self.geometry().topLeft()
-        screen = QtWidgets.QApplication.screenAt(global_point) or self._screen
+        screen = QtWidgets.QApplication.screenAt(global_point)
+        if screen is None:
+            return QtCore.QRect()
         return screen.geometry().translated(-self.geometry().topLeft())
 
     def mousePressEvent(self, event):
@@ -333,6 +347,8 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         if self._drag_hit:
             rect = self._rect_for_hit(self._drag_hit)
             bounds = self._screen_local_bounds(event.pos())
+            if bounds.isEmpty():
+                return
             rect.setSize(QtCore.QSize(min(rect.width(), bounds.width()), min(rect.height(), bounds.height())))
             point = event.pos()-self._move_offset
             rect.moveTopLeft(QtCore.QPoint(max(bounds.left(), min(point.x(), bounds.right()-rect.width()+1)),
@@ -398,6 +414,9 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             from keyboard_navigation import edit_area
             current = (self._outputs if kind == 'output' else self._regions)[index]
             bounds = self._screen_local_bounds(current.center())
+            if bounds.isEmpty():
+                event.accept()
+                return
             edited = edit_area(current, bounds, key, event.modifiers(), minimum=(60, 24))
             (self._outputs if kind == 'output' else self._regions)[index] = edited
             if kind == 'output' and edited != self._regions[index]:
@@ -434,18 +453,25 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
                 target_window = window_number_at_point(center.x(), center.y()) or target_window
             except Exception:
                 logging.getLogger('clickntranslate.game').exception('Unable to bind selected source window')
+        if self._selection_closed_emitted or sip.isdeleted(self):
+            return
+        # Binding the target after close() can flush deferred widget deletion.
+        source, target = str(self.source_combo.currentData()), str(self.target_combo.currentData())
+        styles = list(self._styles)
+        selected = self.template_combo.currentData()
+        template_name = selected['name'] if selected else ''
         self._persist_pair()
         if self._config.get('game_remember_template') is True:
             from ocr import _write_ocr_config_updates
-            selected = self.template_combo.currentData()
-            _write_ocr_config_updates({'game_last_template': selected['name'] if selected else ''})
+            _write_ocr_config_updates({'game_last_template': template_name})
+        if self._selection_closed_emitted or sip.isdeleted(self):
+            return
         self._starting_session = True
         self.close()
         if platform_support.IS_WINDOWS:
             target_window = game_mode._window_at_point(sources[0].center())
-        game_mode._begin_game_session(sources, str(self.source_combo.currentData()), str(self.target_combo.currentData()),
-                                      target_window, output_regions=outputs, output_styles=self._styles,
-                                      template_name=self.template_combo.currentText() if self.template_combo.currentData() else '')
+        game_mode._begin_game_session(sources, source, target, target_window, output_regions=outputs,
+                                      output_styles=styles, template_name=template_name)
 
     def _save_template(self):
         name = self.template_name.text().strip() if self.template_name is not None else ''
@@ -462,7 +488,7 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
                 answer = StyledMessageBox.question(self, text(self._language, 'replace_title'),
                     '<p>' + html.escape(question) + '</p>',
                     StyledMessageBox.Yes | StyledMessageBox.No, StyledMessageBox.No)
-                if answer != StyledMessageBox.Yes:
+                if answer != StyledMessageBox.Yes or self._selection_closed_emitted or sip.isdeleted(self):
                     return
             value = self.store.save(make_template(name,
                 [rect.translated(origin) for rect in self._regions],
@@ -474,7 +500,14 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             self._layout_controls()
             return
         self.template_saved.emit(value)
-        self.close()
+        if not self._selection_closed_emitted and not sip.isdeleted(self):
+            self.close()
+
+    def _screen_removed(self, screen):
+        # Unlike a single-screen selector this canvas spans every display.
+        screens = getattr(self, '_screens', (self._screen,))
+        if not self._selection_closed_emitted and any(screen is item for item in screens):
+            self.close()
 
     def closeEvent(self, event):
         super().closeEvent(event)
