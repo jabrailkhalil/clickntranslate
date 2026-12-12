@@ -207,6 +207,38 @@ def test_tray_restore_respects_live_display_identity(main_window, displays, even
             assert window.pos() == QtCore.QPoint(112, 149)
 
 
+def test_lost_display_recovers_only_the_stranded_visible_dialog(main_window, tmp_path):
+    app, window = main_window
+    if app.platformName().startswith("wayland"):
+        pytest.skip("Wayland controls top-level dialog positions")
+    manager = app._dialog_appearance
+    bounds = app.primaryScreen().availableGeometry()
+    dialog = main.WelcomeDialog(window)
+    dialog.show()
+    QTest.qWait(40)
+    try:
+        # Keep a manual choice on a display that is still connected.
+        dialog.move(bounds.topLeft() + QtCore.QPoint(25, 30))
+        previous = dialog.pos()
+        manager._display_removed()
+        QTest.qWait(50)
+        assert dialog.pos() == previous
+        # The second removal leaves the dialog fully outside every screen.
+        right_edge = max(screen.geometry().right() for screen in app.screens())
+        dialog.move(right_edge + 30, bounds.top() + 40)
+        manager._display_removed()
+        QTest.qWait(60)
+        assert dialog.isVisible() and bounds.contains(dialog.frameGeometry())
+        assert dialog.grab().save(str(tmp_path / 'recovered-welcome.png'))
+        dialog.hide()
+        manager._display_removed()
+        QTest.qWait(30)
+        assert not dialog.isVisible()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_main_follows_the_moved_welcome_on_one_monitor(main_window):
     app, window = main_window
     primary = app.primaryScreen()

@@ -50,6 +50,7 @@ def test_remove_the_display_with_an_open_window(main_window, stage, tmp_path):
         assert len(app.screens()) == 1
         bounds = app.primaryScreen().availableGeometry()
         if stage == "welcome":
+            assert owner.grab().save(str(tmp_path / "welcome-after-disconnect.png"))
             assert owner.isVisible() and bounds.contains(owner.frameGeometry())
             owner.close()
         if stage in ("tray", "welcome"):
