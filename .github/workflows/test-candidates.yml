@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       windows_transition:
-        description: Run the Windows migration suite only (portable candidate and public 1.8.2 updater)
+        description: Run Windows migration tests only (portable candidate and public 1.8.2 and 1.8.3 updaters)
         type: boolean
         default: false
 
@@ -55,7 +55,7 @@ jobs:
           subprocess.run([str(exe), '--candidate-smoke-test', str(report)], cwd=exe.parent, check=True, timeout=300)
           data = json.loads(report.read_text(encoding='utf-8'))
           assert data['frozen'] and data['status'] == 'passed', data
-      - name: Verify migration from the public 1.8.2 ZIP and recovery from a failed startup
+      - name: Verify 1.8.2 and 1.8.3 migrations, saved histories and rollback after a failed startup
         shell: pwsh
         run: ./.venv/Scripts/python.exe tools/qa_windows_candidate_transition.py
       - name: Keep diagnostics and checksums

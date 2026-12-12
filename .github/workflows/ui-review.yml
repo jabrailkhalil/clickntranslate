@@ -166,7 +166,8 @@ jobs:
             --output build/ui-native/checks --basetemp build/ui-native/tmp --durations=12 \
             tests/test_popup_design.py tests/test_language_search.py tests/test_hotkey_language_picker.py \
             tests/test_startup_monitors.py tests/test_desktop_ux.py::test_version_is_in_faq_content_and_window_titles_are_plain \
-            tests/test_package_presentation.py \
+            tests/test_package_presentation.py tests/test_desktop_update_dialog.py \
+            tests/test_dynamic_workspace.py::test_multi_area_toolbar_keeps_selector_lock_and_error_usable_at_scale \
             tests/test_engine_center_actions.py tests/test_engine_center_stationary_layout.py \
             tests/test_guide_spotlight.py tests/test_companion_calm_menu.py tests/test_main_action_labels_i18n.py
       - name: Start in the tray and open the same process from the applications menu

@@ -400,7 +400,7 @@ def test_output_controls_scale_inherited_fonts_too(isolated, app, factor):
 
 
 @pytest.mark.parametrize('factor,language', [(1., 'en'), (1.25, 'de'), (1.5, 'ar'), (2., 'ru'), (2.5, 'hi')])
-def test_multi_area_toolbar_keeps_selector_lock_and_error_usable_at_scale(isolated, app, factor, language):
+def test_multi_area_toolbar_keeps_selector_lock_and_error_usable_at_scale(isolated, app, factor, language, tmp_path):
     isolated[0]['interface_language'] = language
     previous_direction = app.layoutDirection()
     overlays = []
@@ -420,7 +420,12 @@ def test_multi_area_toolbar_keeps_selector_lock_and_error_usable_at_scale(isolat
         app.processEvents()
         error = controls.error_label
         assert error.fontMetrics().horizontalAdvance(error.text()) <= error.contentsRect().width()
-        assert error.height() <= error.fontMetrics().height() + 2
+        # A mixed-script layout may give a single line extra vertical space.
+        # Check the displayed text and ensure every glyph fits that one line.
+        assert not error.wordWrap() and error.text().endswith('…')
+        assert len(error.text().splitlines()) == 1
+        assert error.contentsRect().height() >= error.fontMetrics().boundingRect(error.text()).height()
+        assert controls.grab().save(str(tmp_path / f'dynamic-toolbar-{language}.png'))
         assert '&lt;b&gt;end&lt;/b&gt;' in error.toolTip()
         combo = controls.output_combo
         assert combo.isVisible() and combo.height() >= combo.fontMetrics().height() + 4
