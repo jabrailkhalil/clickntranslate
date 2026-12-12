@@ -76,7 +76,7 @@ def controller(options):
     def record():
         panel = getattr(window, '_update_progress', None)
         item = dict(phase=window._update_phase,
-                    label=panel.label.text() if panel else '',
+                    label=panel.message_label.text() if panel else '',
                     windows=[w.windowTitle() for w in app.topLevelWidgets() if w.isVisible()])
         if not seen or item != seen[-1]:
             seen.append(item)
@@ -92,9 +92,10 @@ def controller(options):
             phase = window._update_phase
             if panel is None:
                 return
+            label = panel.message_label.text()
             if options.scenario == 'cancel' and phase == 'downloading':
                 QTest.mouseClick(panel.secondary, Qt.LeftButton)
-            if not installed and phase == 'idle' and options.version in panel.label.text():
+            if not installed and phase == 'idle' and options.version in label:
                 installed = True
                 QTest.mouseClick(panel.primary, Qt.LeftButton)
             if phase == 'restarting':
@@ -106,15 +107,15 @@ def controller(options):
                     terminal_since = terminal_since or time.monotonic()
                     if time.monotonic() - terminal_since > .5:
                         expected = options.scenario not in ('success', 'rollback')
-                        assert expected, panel.label.text()
+                        assert expected, label
                         if options.scenario == 'cancel':
-                            assert panel.label.text() == settings.update_text('ru', 'cancelled')
+                            assert label == settings.update_text('ru', 'cancelled')
                         elif options.scenario == 'checksum':
-                            assert panel.label.text() == window._friendly_update_error('checksum mismatch', 'ru')
+                            assert label == window._friendly_update_error('checksum mismatch', 'ru')
                         elif options.scenario == 'no-asset':
-                            assert panel.label.text() == settings.update_text('ru', 'no_asset')
+                            assert label == settings.update_text('ru', 'no_asset')
                         elif options.scenario == 'offline':
-                            assert '503' in panel.label.text()
+                            assert label == settings.update_text('ru', 'check_failed')
                         write_json(case / 'controller.json', dict(status='terminal', scenario=options.scenario))
                         app.exit(0)
         except BaseException as error:
@@ -133,6 +134,13 @@ def controller(options):
 def supervise(options):
     assert sys.platform in ('darwin', 'linux'), 'Run on the native target OS'
     assert (options.kind == 'macos') == (sys.platform == 'darwin')
+    if options.scenario in ('success', 'rollback'):
+        # The frozen GUI and our readiness check both require the Unix command channel.
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM):
+                pass
+        except OSError as error:
+            raise RuntimeError('Native update QA needs a working Unix socket') from error
     package = options.package.resolve(strict=True)
     installed = options.installed.resolve(strict=True)
     case = options.output.resolve()

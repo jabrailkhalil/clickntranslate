@@ -298,7 +298,10 @@ restore() {
         printf '%s\n' 'Update failed; the previous version was restored.' > "$result" || true
         launch=$target
         if [ -n "$recovery_relative" ]; then launch="$target/$recovery_relative"; fi
-        "$launch" --show-after-update >> "$stage/recovery.log" 2>&1 &
+        # Open the diagnostic before spawning. If opening it fails, still
+        # start the restored app, without ever retrying an app that exits.
+        relaunch() { "$launch" --show-after-update & }
+        relaunch >> "$stage/recovery.log" 2>&1 || relaunch > /dev/null 2>&1
     else
         printf '%s\n' 'Update preparation failed; the current version was kept.' > "$result"
     fi

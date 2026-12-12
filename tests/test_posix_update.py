@@ -150,15 +150,19 @@ def _shell():
     pytest.skip('A POSIX shell is required for the real update transaction')
 
 
-@pytest.mark.parametrize('boundary,can_report', [
-    ('before', True), ('after', True), ('before', False), ('occupied', True),
+@pytest.mark.parametrize('boundary,can_report,can_log', [
+    ('before', True, True), ('after', True, True), ('before', False, True), ('occupied', True, True),
+    ('after', True, False), ('before', False, False),
 ])
-def test_rollback_at_rename_boundary_relaunches_the_old_program(tmp_path, boundary, can_report):
+def test_rollback_at_rename_boundary_relaunches_the_old_program(tmp_path, boundary, can_report, can_log):
     current = tmp_path / "my folder"
     stage = tmp_path / '.cnt-stage-test'
     payload = stage / 'payload'
     current.mkdir()
     payload.mkdir(parents=True)
+    if not can_log:
+        # Force open() to fail even under privileged CI users, without filling a disk.
+        (stage / 'recovery.log').mkdir()
     original = current / 'clickntranslate'
     original.write_text('#!/bin/sh\nprintf restored > "$0.restored"\n', newline='\n')
     original.chmod(0o755)
