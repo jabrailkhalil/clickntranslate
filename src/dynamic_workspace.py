@@ -568,8 +568,6 @@ def open_template_builder(owner, on_saved=None):
 class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     """OCR reads region; this window paints only the translated text elsewhere."""
 
-    _paints_source_frame = False
-
     def __init__(self, region, source_language, target_language, target_window=0, *, output_region, style=None, start_delay_ms=0):
         self.output_rect = QtCore.QRect(output_region)
         self.output_style = output_style(style)
@@ -703,26 +701,32 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
                 if widget.isHidden():
                     game_mode._show_dynamic_window(widget)
 
-    def _process_frame(self, image):
-        if platform_support.IS_WINDOWS:
-            if self.output_rect == self.region:
-                self._output_frame = image
-            else:
-                from ocr import grab_screen_pixmap
-                destination = QtCore.QRect(self.output_rect)
-                screen = QtWidgets.QApplication.screenAt(destination.center())
-                if screen is None:
-                    self._output_frame = QtGui.QImage()
-                else:
-                    # This second compositor read can also dispatch stop, move
-                    # or timer events. A discarded pair must not start OCR.
-                    local = destination.translated(-screen.geometry().topLeft())
-                    pixels = game_mode._grab_game_frame(self, lambda: grab_screen_pixmap(screen, *local.getRect()))
-                    if (pixels is None or destination != self.output_rect
-                            or QtWidgets.QApplication.screenAt(destination.center()) is not screen):
-                        return
-                    self._output_frame = pixels.toImage()
-        super()._process_frame(image)
+    def _idle_output(self):
+        return self._empty_ocr_frames >= 2 and self.card.isHidden() and self.output_style['locked']
+
+    def _prepare_windows_background(self, image, *, scan):
+        # A hidden, locked result has no border or text to composite. Keep
+        # probing the source normally and refresh the output on any OCR tick.
+        if not scan and self._idle_output():
+            return True
+        if self.output_rect == self.region:
+            self._output_frame = image
+            return True
+        from ocr import grab_screen_pixmap
+        destination = QtCore.QRect(self.output_rect)
+        screen = QtWidgets.QApplication.screenAt(destination.center())
+        if screen is None:
+            self._output_frame = QtGui.QImage()
+            return True
+        # This second compositor read can also dispatch stop, move or timer
+        # events. A discarded pair must not start OCR.
+        local = destination.translated(-screen.geometry().topLeft())
+        pixels = game_mode._grab_game_frame(self, lambda: grab_screen_pixmap(screen, *local.getRect()))
+        if (pixels is None or destination != self.output_rect
+                or QtWidgets.QApplication.screenAt(destination.center()) is not screen):
+            return False
+        self._output_frame = pixels.toImage()
+        return True
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
@@ -747,6 +751,8 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     def _set_status(self, key, active=True):
         self._diagnostic_status = key
         self._startup_frame_visible = False
+        if key in {'no_text', 'waiting', 'ocr_error'} and self._idle_output() and not self._output_frame.isNull():
+            self._output_frame = QtGui.QImage()
         self.status_label.hide()
         self.original_label.hide()
         if self.controls:

@@ -190,9 +190,11 @@ def test_paired_regions_do_not_reuse_primary_as_missing_source_or_output(
     try:
         if windows:
             overlay.output_rect = output
-            monkeypatch.setattr(game_mode.GameTranslationOverlay, '_process_frame', mock.Mock())
+            monkeypatch.setattr(overlay, '_start_ocr', mock.Mock())
             overlay._output_frame = QtGui.QImage(20, 20, QtGui.QImage.Format_RGB32)
-            overlay._process_frame(QtGui.QImage(20, 20, QtGui.QImage.Format_RGB32))
+            image = QtGui.QImage(20, 20, QtGui.QImage.Format_RGB32)
+            image.fill(QtCore.Qt.black)
+            overlay._process_frame(image)
             assert overlay._output_frame.isNull()
         else:
             overlay.region = output

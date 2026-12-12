@@ -1260,7 +1260,6 @@ class GameRegionSelector(QtWidgets.QWidget):
 class GameTranslationOverlay(QtWidgets.QWidget):
     """Click-through live translation painted over the selected source area."""
 
-    _paints_source_frame = True
     translation_ready = QtCore.pyqtSignal(int, str, str, str)
 
     def __init__(
@@ -1640,25 +1639,27 @@ class GameTranslationOverlay(QtWidgets.QWidget):
     def _capture_finished(self):
         _finish_game_worker(self, self.sender(), 'capture')
 
+    def _prepare_windows_background(self, image, *, scan):
+        self._source_frame = image
+        return True
+
     def _process_frame(self, qimage):
-        if platform_support.IS_WINDOWS:
-            if self._paints_source_frame:
-                self._source_frame = qimage
-            if not self.card.isHidden():
-                self.update()
         fingerprint = game_frame_fingerprint(qimage)
         changed = game_frames_are_different(self._last_frame, fingerprint)
-        if not changed:
-            self._unchanged_ticks += 1
-            # Retry transient OCR failures periodically, without re-reading
-            # every identical frame.
-            if (self._unchanged_ticks < max(2, round(10000 / self.interval_ms))
-                    and self._empty_ocr_frames != 1):
-                self._set_status('waiting')
+        # A second compositor read for a paired output may stop or move the
+        # session. Decide whether OCR is due, but commit the tick only after it.
+        scan = (changed or self._empty_ocr_frames == 1
+                or self._unchanged_ticks + 1 >= max(2, round(10000 / self.interval_ms)))
+        if platform_support.IS_WINDOWS:
+            if not self._prepare_windows_background(qimage, scan=scan):
                 return
-            self._unchanged_ticks = 0
-        else:
-            self._unchanged_ticks = 0
+            if not self.card.isHidden():
+                self.update()
+        if not scan:
+            self._unchanged_ticks += 1
+            self._set_status('waiting')
+            return
+        self._unchanged_ticks = 0
         self._last_frame = fingerprint
         self._ocr_frame_changed = changed
         self._set_status('scanning')

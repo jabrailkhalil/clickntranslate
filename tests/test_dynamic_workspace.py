@@ -348,7 +348,7 @@ def test_windows_paints_the_existing_capture_when_output_covers_its_source(isola
         output_pixmap = QtGui.QPixmap(destination.size())
         output_pixmap.fill(QtGui.QColor('#a67234'))
         with mock.patch.object(ocr, 'grab_screen_pixmap', return_value=output_pixmap) as capture, \
-                mock.patch.object(game_mode.GameTranslationOverlay, '_process_frame') as recognize:
+                mock.patch.object(overlay, '_start_ocr') as recognize:
             overlay._process_frame(source_image)
         recognize.assert_called_once_with(source_image)
         if same_place:
