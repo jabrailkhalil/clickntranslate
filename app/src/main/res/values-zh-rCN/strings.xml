@@ -389,7 +389,7 @@
     <string name="settings_deepl_use_pro">使用 Pro 版端点 (api.deepl.com)</string>
     <string name="settings_deepl_tip">DeepL 会一次返回整段译文。免费套餐每月包含 50 万字符，繁体中文需要 Pro。套餐信息见 https://www.deepl.com/pro-api。</string>
     <string name="settings_deepl_base_url">DeepL Base URL</string>
-    <string name="settings_deepl_base_url_placeholder">填到根即可，如 http://host:port/，不需带 /translate</string>
+    <string name="settings_deepl_base_url_placeholder">服务器根地址，例如 http://host:port/</string>
     <string name="settings_deepl_base_url_hint">公网服务器请使用 HTTPS；局域网地址和回环地址可以使用 HTTP。测试时将向自定义服务器实际提交一次翻译。</string>
     <string name="settings_deepl_advanced_header">DeepL 高级（自架 / deeplx）</string>
     <string name="settings_deepl_protocol_label">协议</string>
@@ -1362,7 +1362,7 @@
     <string name="menu_full_screen_skill">全屏翻译</string>
     <string name="menu_next_page">下一组</string>
     <string name="floating_tour_progress">悬浮球漫游 %1$d / %2$d</string>
-    <string name="floating_tour_main_title">请长按蓝色悬浮球</string>
+    <string name="floating_tour_main_title">请长按悬浮按钮</string>
     <string name="floating_tour_main_body">按住高亮的悬浮按钮约一秒，菜单打开后导览便会继续。轻点会执行“%1$s”，拖动则可移动按钮。</string>
     <string name="floating_tour_hold_cue">按住 1 秒</string>
     <string name="floating_tour_skip">跳过引导</string>
