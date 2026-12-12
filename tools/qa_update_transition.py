@@ -30,6 +30,31 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def seed_histories(data):
+    """Use the same JSON record shapes as the desktop writers, in a disposable profile."""
+    copies = [{'timestamp': '2026-01-02 12:34:56', 'text': 'Заметка 📋\n第二行'}]
+    translations = [
+        {'timestamp': '2026-01-02T12:34:57', 'language': 'en',
+         'original': 'هذا مَلَكٌ', 'translated': 'This is an angel.'},
+        {'timestamp': '2026-01-02T12:35:10', 'language': 'ru',
+         'original': 'Keep the original.', 'translated': 'Сохранить оригинал.'},
+    ]
+    histories = {'copy_history.json': copies, 'translation_history.json': translations}
+    for name, records in histories.items():
+        (data / name).write_text(json.dumps(records, ensure_ascii=False, indent=4), encoding='utf-8')
+    return histories
+
+
+def verify_profile(data, config, histories):
+    stored = json.loads((data / 'config.json').read_text(encoding='utf-8'))
+    for key in ('interface_language', 'ui_scale_percent', 'theme', 'autostart', 'audit_marker'):
+        if stored.get(key) != config[key]:
+            raise RuntimeError('Preference changed: ' + key)
+    for name, records in histories.items():
+        if json.loads((data / name).read_bytes()) != records:
+            raise RuntimeError('History contents or order changed: ' + name)
+
+
 def owned_processes(root):
     root = str(Path(root).resolve()).casefold() + os.sep
     result = []
@@ -162,6 +187,7 @@ def main():
                 'game_translate_hotkey', 'toggle_window_hotkey'):
         config[key] = ''
     (data / 'config.json').write_text(json.dumps(config, ensure_ascii=False), encoding='utf-8')
+    histories = seed_histories(data)
     markers = {}
     for relative in ('data/update-test-marker.bin', 'ocr/update-test-model.bin', 'translators/update-test-model.bin'):
         path = install / relative
@@ -204,6 +230,8 @@ def main():
                          cwd=install, env=env, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
         old_pid = wait_ready(old_ack, args.old_version, install)
         result['old_gui_pid'] = old_pid
+        verify_profile(data, config, histories)
+        result['initial_profile_verified'] = True
         encode = lambda value: base64.b64encode(str(value).encode()).decode()
         command = [str(runner), '--mode', result['mode'], '--app-dir', encode(install), '--package', encode(package),
                    '--exe', encode('ClicknTranslate.exe'), '--version', args.new_version, '--pid', str(old_pid)]
@@ -234,16 +262,16 @@ def main():
         for relative, expected in markers.items():
             if digest(install / relative) != expected:
                 raise RuntimeError('User data changed: ' + relative)
-        actual_config = json.loads((data / 'config.json').read_text(encoding='utf-8'))
-        for key in ('interface_language', 'ui_scale_percent', 'theme', 'autostart', 'audit_marker'):
-            if actual_config[key] != config[key]:
-                raise RuntimeError('Preference changed: ' + key)
+        verify_profile(data, config, histories)
         result['preferences_preserved'] = True
+        result['history_entries_preserved'] = {key: len(rows) for key, rows in histories.items()}
         stop_owned(install)
         ack = case / 'restart-ready.txt'
         subprocess.Popen([str(install / 'ClicknTranslate.exe'), '--show-after-update', '--update-ack=' + str(ack)],
                          cwd=install, env=env, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
         result['restarted_gui_pid'] = wait_ready(ack, args.old_version if args.expect_rollback else args.new_version, install)
+        verify_profile(data, config, histories)
+        result['profile_verified_after_restart'] = True
         result['status'] = 'passed'
     except Exception as error:
         result['status'] = 'failed'
