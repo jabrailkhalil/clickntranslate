@@ -653,12 +653,16 @@ def _grab_game_frame(overlay, grab):
     try:
         frame = grab()
     except Exception:
-        if _current_game_capture(overlay, generation):
+        if _current_game_capture(overlay, generation) and _game_target_available(overlay):
             raise
         return None
     finally:
         overlay._capture_busy = False
-    return frame if _current_game_capture(overlay, generation) else None
+    # The user may Alt+Tab while the compositor is copying pixels. Check
+    # again before handing a frame to any OCR worker, including a remote API.
+    if frame is None or not _current_game_capture(overlay, generation) or not _game_target_available(overlay):
+        return None
+    return frame
 
 
 def _grab_game_pixels(overlay, widgets, screen, local):
@@ -676,7 +680,7 @@ def _grab_game_pixels(overlay, widgets, screen, local):
             QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
             # A stop, display removal or pause/resume during processEvents
             # invalidates the request before any desktop pixels are read.
-            if not _current_game_capture(overlay, generation):
+            if not _current_game_capture(overlay, generation) or not _game_target_available(overlay):
                 return None
         return grab_screen_pixmap(screen, *local.getRect())
     finally:

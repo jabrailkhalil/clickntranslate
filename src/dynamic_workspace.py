@@ -671,7 +671,8 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
             QTest.qWait(60)
         try:
-            if not game_mode._current_game_capture(self, generation):
+            if (not game_mode._current_game_capture(self, generation)
+                    or (hidden and not game_mode._game_target_available(self))):
                 return None
             # Same capture as the base class, but without its windowOpacity
             # dance: visibility here is managed by hide()/show() above.
@@ -701,12 +702,19 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
                 self._output_frame = image
             else:
                 from ocr import grab_screen_pixmap
-                screen = QtWidgets.QApplication.screenAt(self.output_rect.center())
+                destination = QtCore.QRect(self.output_rect)
+                screen = QtWidgets.QApplication.screenAt(destination.center())
                 if screen is None:
                     self._output_frame = QtGui.QImage()
                 else:
-                    local = self.output_rect.translated(-screen.geometry().topLeft())
-                    self._output_frame = grab_screen_pixmap(screen, *local.getRect()).toImage()
+                    # This second compositor read can also dispatch stop, move
+                    # or timer events. A discarded pair must not start OCR.
+                    local = destination.translated(-screen.geometry().topLeft())
+                    pixels = game_mode._grab_game_frame(self, lambda: grab_screen_pixmap(screen, *local.getRect()))
+                    if (pixels is None or destination != self.output_rect
+                            or QtWidgets.QApplication.screenAt(destination.center()) is not screen):
+                        return
+                    self._output_frame = pixels.toImage()
         super()._process_frame(image)
 
     def paintEvent(self, event):
