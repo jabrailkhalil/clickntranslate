@@ -105,6 +105,66 @@ class OverlayAttachmentRecoveryDeviceTest {
         }
     }
 
+    private fun exerciseArc(size: Int, count: Int, right: Boolean, bottom: Boolean) = withRepository { context, repo, scope ->
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && android.provider.Settings.canDrawOverlays(context))
+        val manager = FloatingButtonManager(context, {}, {}, {}, repo, scope).apply {
+            sizeDp = size
+            arcMenuPageSize = count
+            initialX = if (right) 100_000 else 0
+            initialY = if (bottom) 100_000 else 0
+        }
+        try {
+            instrumentation.runOnMainSync { manager.show() }
+            instrumentation.waitForIdleSync()
+            SystemClock.sleep(950)
+            instrumentation.runOnMainSync {
+                val shell = WindowInspector.getGlobalWindowViews().filterIsInstance<LiquidFloatingContainer>().single()
+                assertTrue(shell.performLongClick())
+            }
+            instrumentation.waitForIdleSync()
+            SystemClock.sleep(1_100)
+            instrumentation.runOnMainSync {
+                val rows = WindowInspector.getGlobalWindowViews().filterIsInstance<ViewGroup>().flatMap { host ->
+                    (0 until host.childCount).map(host::getChildAt).filterIsInstance<android.widget.ImageView>()
+                        .filter { it.isClickable && !it.contentDescription.isNullOrBlank() }
+                }
+                assertEquals(count, rows.size)
+                val windows = context.getSystemService(WindowManager::class.java)!!.currentWindowMetrics
+                val safe = windows.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars())
+                val frame = android.graphics.Rect(windows.bounds).apply {
+                    left += safe.left
+                    top += safe.top
+                    this.right -= safe.right
+                    this.bottom -= safe.bottom
+                }
+                val bounds = rows.map { button ->
+                    val at = IntArray(2).also(button::getLocationOnScreen)
+                    val bounds = android.graphics.Rect(at[0], at[1], at[0] + button.width, at[1] + button.height)
+                    assertTrue("Action '${button.contentDescription}' at $bounds clipped by $frame", frame.contains(bounds))
+                    val visible = android.graphics.Rect()
+                    assertTrue(button.getGlobalVisibleRect(visible))
+                    assertEquals(button.width, visible.width())
+                    assertEquals(button.height, visible.height())
+                    bounds
+                }
+                for ((i, a) in bounds.withIndex()) for (b in bounds.drop(i + 1)) {
+                    val gap = kotlin.math.hypot(a.exactCenterX() - b.exactCenterX(), a.exactCenterY() - b.exactCenterY())
+                    assertTrue("Overlapping circular controls $a and $b at ${size}dp", gap >= (a.width() + b.width()) / 2f)
+                }
+                val shell = WindowInspector.getGlobalWindowViews().filterIsInstance<LiquidFloatingContainer>().single()
+                val pos = IntArray(2).also(shell::getLocationOnScreen)
+                assertEquals(android.graphics.Rect(pos[0], pos[1], pos[0] + shell.width, pos[1] + shell.height),
+                    manager.captureExclusionRect())
+            }
+        } finally {
+            instrumentation.runOnMainSync { manager.hide() }
+        }
+    }
+
+    @Test fun radialMenuStaysVisibleAtBottomRight() = exerciseArc(40, 5, right = true, bottom = true)
+    @Test fun smallButtonKeepsMenuActionsSeparate() = exerciseArc(32, 6, right = false, bottom = false)
+    @Test fun bigButtonKeepsMenuActionsSeparate() = exerciseArc(96, 6, right = true, bottom = false)
+
     @Test fun replacingANoticeInvalidatesTheOldClickAndFullWidthCoordinatesStayPhysicalInRtl() = withRepository { context, repo, scope ->
         instrumentation.runOnMainSync {
             val config = android.content.res.Configuration(context.resources.configuration).apply {

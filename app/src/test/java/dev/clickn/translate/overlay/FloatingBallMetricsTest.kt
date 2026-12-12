@@ -4,6 +4,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FloatingBallMetricsTest {
+    @Test fun visibleArcActionsNeverOverlapAtEitherEdgeOrWithALargeButton() {
+        for (density in listOf(1f, 1.625f, 2.25f, 2.75f, 4f)) {
+            for (size in listOf(32, 40, 56, 72, 96)) {
+                for ((width, height) in listOf(320 to 560, 600 to 236, 640 to 208, 800 to 360)) {
+                    val w = (width * density).toInt()
+                    val h = (height * density).toInt()
+                    val m = BallMetrics.of(size, density).fitMenu(minOf(w, h))
+                    val yRange = m.allowedY(h, 0, 0)
+                    for (left in listOf(true, false)) for (top in listOf(true, false)) {
+                        val cx = if (left) m.diameter / 2 else w - m.diameter / 2
+                        val cy = (if (top) yRange.first else yRange.last) + m.windowHeight / 2
+                        for (count in 1..6) {
+                            val controls = ArcMenuGeometry.positions(m, count, cx, cy, w, h)
+                            for ((i, p) in controls.withIndex()) {
+                                assertTrue(p.first in 0..w - m.itemSize && p.second in 0..h - m.itemSize)
+                                for (other in controls.drop(i + 1)) {
+                                    val distance = kotlin.math.hypot((p.first - other.first).toDouble(), (p.second - other.second).toDouble())
+                                    assertTrue("$m at $cx,$cy with $count actions $controls", distance >= m.itemSize)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun changingOrientationKeepsTheChosenDockAndHeightWithinTheMenuArea() {
         val portrait = BallTravel(636, 151..1217)
         val landscape = BallTravel(1356, 151..495)

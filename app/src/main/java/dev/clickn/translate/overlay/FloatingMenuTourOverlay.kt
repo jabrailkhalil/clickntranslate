@@ -112,8 +112,7 @@ internal class FloatingMenuTourOverlay(
             gravity = Gravity.START or if (anchor < bounds.height() / 2) Gravity.BOTTOM else Gravity.TOP
             x = inset
             y = dp(28)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            fitFloatingFrame()
         }
         try {
             windowManager.addView(card, params)
@@ -122,7 +121,7 @@ internal class FloatingMenuTourOverlay(
     }
 
     @Suppress("DEPRECATION")
-    private fun screenBounds(): Rect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.currentWindowMetrics.bounds
+    private fun screenBounds(): Rect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.floatingFrame()
         else Rect().also { windowManager.defaultDisplay.getRectSize(it) }
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()

@@ -1815,7 +1815,8 @@ class CaptureService : Service() {
             if (loopMode) inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) { resetLoopCaptureState() }
             return null
         }
-        val exclusion = floatingButton?.captureExclusionRect()?.let { screenRect ->
+        val buttonBounds = withContext(Dispatchers.Main.immediate) { floatingButton?.captureExclusionRect() }
+        val exclusion = buttonBounds?.let { screenRect ->
             val origin = captureRegionOrigin(settings.captureRegion)
             Rect(screenRect).apply { offset(-origin.x, -origin.y) }
                 .takeIf { it.intersect(0, 0, bitmap.width, bitmap.height) }

@@ -27,7 +27,7 @@ internal class FloatingLongPressCueOverlay(
     fun show(ballBounds: Rect) {
         dismiss()
         try {
-            val bounds = if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.bounds else {
+            val bounds = if (Build.VERSION.SDK_INT >= 30) windowManager.floatingFrame() else {
                 @Suppress("DEPRECATION")
                 Rect().also { windowManager.defaultDisplay.getRectSize(it) }
             }
@@ -60,8 +60,7 @@ internal class FloatingLongPressCueOverlay(
                 gravity = Gravity.LEFT or Gravity.TOP
                 x = location.first
                 y = location.second
-                if (Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                else if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                fitFloatingFrame()
             }
             windowManager.addView(cue, params)
             shown = cue

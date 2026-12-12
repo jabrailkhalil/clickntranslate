@@ -60,7 +60,19 @@ internal data class BallTravel(val lastX: Int, val vertical: IntRange) {
 
 internal data class BallMetrics(val diameter: Int, val windowWidth: Int, val windowHeight: Int,
     val itemSize: Int, val orbit: Int) {
-    val clearance: Int get() = orbit + itemSize / 2
+    val clearance: Int get() = orbit + (itemSize + 1) / 2
+
+    /** Keep the chosen button size. Only compact the menu on very short landscape displays. */
+    fun fitMenu(available: Int): BallMetrics {
+        val radius = (available / 2 - 1).coerceAtLeast(1)
+        if (clearance <= radius) return this
+        for (item in itemSize downTo 1) {
+            val span = radius - (item + 1) / 2
+            if (span >= maxOf(minimumOrbit(item), diameter / 2 + (item + 1) / 2 + 2))
+                return copy(itemSize = item, orbit = minOf(orbit, span))
+        }
+        return this
+    }
     fun allowedY(screen: Int, status: Int, navigation: Int): IntRange {
         val last = (screen - windowHeight).coerceAtLeast(0)
         val top = (status + clearance - windowHeight / 2).coerceIn(0, last)
@@ -81,11 +93,15 @@ internal data class BallMetrics(val diameter: Int, val windowWidth: Int, val win
         return x.coerceIn(0, (screenW-windowWidth).coerceAtLeast(0)) to y.coerceIn(0,lastY)
     }
     companion object {
+        // A six-action semicircle leaves 36° between neighbouring centres. Allow for pixel rounding.
+        private val minimumChord = 2 * kotlin.math.sin(Math.PI / 10)
+        private fun minimumOrbit(item: Int) = kotlin.math.ceil((item + 2) / minimumChord).toInt()
+
         fun of(sizeDp: Int, density: Float): BallMetrics {
             val size = (sizeDp.coerceIn(28,128) * density).toInt().coerceAtLeast(1)
-            val item = maxOf((size * .85f).toInt(), (40 * density).toInt(), 1)
+            val item = (size * .85f).coerceIn(40 * density, 56 * density).toInt().coerceAtLeast(1)
             return BallMetrics(size, (size * 1.3f).toInt(), (size * 1.4f).toInt(), item,
-                size / 2 + item / 2 + (28 * density).toInt())
+                maxOf(minimumOrbit(item), size / 2 + item / 2 + (28 * density).toInt()))
         }
     }
 }
@@ -95,7 +111,9 @@ internal object ArcMenuGeometry {
     fun spreadFor(itemCount: Int): Double = Math.toRadians(arcs[itemCount.coerceIn(arcs.indices)])
     fun positions(metrics: BallMetrics, count: Int, cx: Int, cy: Int, screenW: Int, screenH: Int): List<Pair<Int,Int>> {
         if (count <= 0) return emptyList()
-        val reach = metrics.orbit + metrics.itemSize
+        val reach = metrics.clearance
+        val inset = minOf((metrics.itemSize + 1) / 2, screenW / 2)
+        val anchorX = cx.coerceIn(inset, screenW - inset)
         val up = cy < reach
         val down = cy > screenH - reach
         val left = cx < reach
@@ -112,7 +130,7 @@ internal object ArcMenuGeometry {
         return List(count) { index -> if (count == 1) angle else angle + half * (2.0 * index / (count - 1) - 1) }
             .sortedBy { if (alignX) kotlin.math.cos(it) else kotlin.math.sin(it) }
             .map { position ->
-                val x = cx + metrics.orbit * kotlin.math.cos(position) - metrics.itemSize / 2f
+                val x = anchorX + metrics.orbit * kotlin.math.cos(position) - metrics.itemSize / 2f
                 val y = cy + metrics.orbit * kotlin.math.sin(position) - metrics.itemSize / 2f
                 x.toInt().coerceIn(0, (screenW - metrics.itemSize).coerceAtLeast(0)) to
                     y.toInt().coerceIn(0, (screenH - metrics.itemSize).coerceAtLeast(0))
@@ -355,13 +373,16 @@ class FloatingButtonManager(
     }
 
     /** Physical screen bounds occupied by the ball window, masked from loop-frame comparison. */
+    @androidx.annotation.MainThread
     fun captureExclusionRect(): Rect? {
         val params = layoutParams ?: return null
         val currentView = view ?: return null
         val width = currentView.width.takeIf { it > 0 } ?: params.width
         val height = currentView.height.takeIf { it > 0 } ?: params.height
         if (width <= 0 || height <= 0) return null
-        return Rect(params.x, params.y, params.x + width, params.y + height)
+        if (!currentView.isAttachedToWindow) return null
+        val location = IntArray(2).also(currentView::getLocationOnScreen)
+        return Rect(location[0], location[1], location[0] + width, location[1] + height)
     }
 
     internal fun observationExclusionRects(): List<Rect> =
@@ -520,7 +541,7 @@ class FloatingButtonManager(
 
     private fun currentScreenSize(): Pair<Int, Int> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val cur = wm.currentWindowMetrics.bounds
+            val cur = wm.floatingFrame()
             return cur.width() to cur.height()
         }
         @Suppress("DEPRECATION")
@@ -529,19 +550,6 @@ class FloatingButtonManager(
         @Suppress("DEPRECATION")
         display.getRealMetrics(metrics)
         return metrics.widthPixels to metrics.heightPixels
-    }
-
-    private fun systemInsetsLtrb(): IntArray {
-        val edges = IntArray(4)
-        if (Build.VERSION.SDK_INT >= 30) runCatching {
-            val mask = android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.systemBars()
-            val safe = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(mask)
-            edges[0] = safe.left
-            edges[1] = safe.top
-            edges[2] = safe.right
-            edges[3] = safe.bottom
-        }
-        return edges
     }
 
     fun hide() {
@@ -921,10 +929,11 @@ class FloatingButtonManager(
     fun menuVerticalSafePx(): Int = ballMetrics().clearance
 
     private fun menuYRange(height: Int = currentScreenSize().second): IntRange {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return ballMetrics().fitMenu(height).allowedY(height, 0, 0)
+        }
         val density = context.resources.displayMetrics.density
-        val safe = systemInsetsLtrb()
-        return ballMetrics().allowedY(height, safe[1].coerceAtLeast((30 * density).toInt()),
-            safe[3].coerceAtLeast((48 * density).toInt()))
+        return ballMetrics().allowedY(height, (30 * density).toInt(), (48 * density).toInt())
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1074,8 +1083,8 @@ class FloatingButtonManager(
             }
             return
         }
-        val metrics = ballMetrics()
         val (screenW, screenH) = currentScreenSize()
+        val metrics = ballMetrics().fitMenu(minOf(screenW, screenH))
         val center = currentBallBounds()
         val cx = center.centerX()
         val cy = center.centerY()
@@ -1134,7 +1143,7 @@ class FloatingButtonManager(
 
     private fun floatingParams(width: Int, height: Int) = WindowManager.LayoutParams(width, height, overlayType,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT; allowOverlayInDisplayCutout() }
+        PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT; fitFloatingFrame() }
 
     private fun dismissArcMenu(restorePosition: Boolean = true) {
         val attached = arcMenuView
