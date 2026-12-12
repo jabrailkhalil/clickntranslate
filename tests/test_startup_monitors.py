@@ -56,8 +56,11 @@ def frame_at_target(window, target, screen):
 def test_hidden_window_refits_missed_work_area_changes_before_reappearing(main_window, first_show):
     app, window = main_window
     scale = window._ui_scale_controller
-    large = QtCore.QRect(0, 0, 2560, 1400)
-    small = QtCore.QRect(24, 16, 968, 508)
+    # Keep both simulated work areas below the real menu bar. Cocoa will
+    # move an NSWindow out from under it after showEvent has already run.
+    origin = app.primaryScreen().availableGeometry().topLeft()
+    large = QtCore.QRect(origin, QtCore.QSize(2560, 1400))
+    small = QtCore.QRect(origin + QtCore.QPoint(24, 16), QtCore.QSize(968, 508))
     with patch.object(scale, "available_geometry", return_value=large) as work_area:
         window.set_ui_scale_percent(200)
         if not first_show:
@@ -78,6 +81,23 @@ def test_hidden_window_refits_missed_work_area_changes_before_reappearing(main_w
         window.show()
         assert scale.effective_percent == 200
         assert large.contains(window.frameGeometry())
+
+
+def test_tray_restore_respects_native_menu_bar_and_work_area(main_window):
+    app, window = main_window
+    available = app.primaryScreen().availableGeometry()
+    window.set_ui_scale_percent(200)
+    window.show()
+    app.processEvents()
+    assert available.contains(window.frameGeometry())
+    window.hide()
+    # Position the hidden title where an operating system bar would cover it.
+    window.move(available.topLeft() - QtCore.QPoint(0, 40))
+    window.show()
+    app.processEvents()
+    assert window.screen() == app.primaryScreen()
+    assert available.contains(window.frameGeometry())
+    assert window._ui_scale_controller.requested_percent == 200
 
 
 def test_reopen_recovers_an_offscreen_title_but_keeps_user_position(main_window):
