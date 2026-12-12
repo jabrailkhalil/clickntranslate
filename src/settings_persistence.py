@@ -23,7 +23,7 @@ _TEMPORARY = {
     "es": "Cambio aplicado sin guardar. Podría perderse al reiniciar.",
     "de": "Änderung übernommen, aber nicht gespeichert. Sie kann beim Neustart verloren gehen.",
     "fr": "Modification appliquée mais non enregistrée. Elle risque d’être perdue au redémarrage.",
-    "zh": "更改已生效，但未保存。重新启动后可能会丢失。",
+    "zh": "更改已生效，但未保存。重启后可能会恢复原设置。",
     "pt": "Alteração aplicada, mas não salva. Ela pode ser perdida ao reiniciar.",
     "it": "Modifica applicata ma non salvata. Potrebbe andare persa al riavvio.",
     "ar": "طُبّق التغيير دون حفظه. قد تفقده بعد إعادة التشغيل.",
