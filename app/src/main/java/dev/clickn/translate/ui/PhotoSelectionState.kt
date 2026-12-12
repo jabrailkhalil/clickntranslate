@@ -23,3 +23,27 @@ internal data class PhotoSelectionState(
         )
     }
 }
+
+/**
+ * A picker can return the same URI after access is restored or the file changes.
+ * Its identity in the selection stays stable, while that photo's reads must start afresh.
+ */
+internal data class GalleryPickerRefresh(
+    private val lastRevision: Long = 0,
+    private val revisions: Map<String, Long> = emptyMap(),
+) {
+    fun revisionOf(uri: String): Long = revisions[uri] ?: 0L
+
+    fun afterPicker(selectedUris: List<String>, returnedUris: List<String>): GalleryPickerRefresh {
+        if (returnedUris.isEmpty()) return this
+        val picked = GalleryTranslationWorkPolicy.normalizeSelection(returnedUris).toHashSet()
+        val revision = lastRevision + 1
+        val next = buildMap {
+            for (uri in GalleryTranslationWorkPolicy.normalizeSelection(selectedUris)) {
+                if (uri in picked) put(uri, revision)
+                else revisions[uri]?.let { put(uri, it) }
+            }
+        }
+        return if (next == revisions) this else GalleryPickerRefresh(revision, next)
+    }
+}

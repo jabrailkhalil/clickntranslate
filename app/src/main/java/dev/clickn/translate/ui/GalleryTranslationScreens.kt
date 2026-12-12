@@ -223,6 +223,7 @@ fun GalleryTranslationConfirmScreen(
     val currentOnCreated by rememberUpdatedState(onCreated)
     var errorMessage by remember { mutableStateOf("") }
     var previewIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pickerRefresh by remember { mutableStateOf(GalleryPickerRefresh()) }
     var showPresetSwitcher by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val picker = rememberLauncherForActivityResult(
@@ -231,12 +232,10 @@ fun GalleryTranslationConfirmScreen(
         )
     ) { uris ->
         if (uris.isNotEmpty()) {
-            onSelectionChanged(
-                GalleryTranslationWorkPolicy.mergeSelection(
-                    current = selectedUris,
-                    additions = uris.map(Uri::toString),
-                )
-            )
+            val additions = uris.map(Uri::toString)
+            val selection = GalleryTranslationWorkPolicy.mergeSelection(selectedUris, additions)
+            pickerRefresh = pickerRefresh.afterPicker(selection, additions)
+            onSelectionChanged(selection)
         }
     }
     val activity = remember(context) { galleryHostActivity(context) }
@@ -274,6 +273,7 @@ fun GalleryTranslationConfirmScreen(
                 GalleryPreviewSource(
                     sourceUri = uri,
                     localPath = "",
+                    loadRevision = pickerRefresh.revisionOf(uri),
                     displayName = context.getString(
                         R.string.gallery_preview_selected_name,
                         index + 1,
@@ -362,7 +362,7 @@ fun GalleryTranslationConfirmScreen(
                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = columnCount) {
                                 selectedUris.forEachIndexed { index, uri -> key(uri) {
-                                    GallerySelectedThumbnail(uri, index, !creating, viewModel.imageDecoder, tile,
+                                    GallerySelectedThumbnail(uri, index, !creating, viewModel.imageDecoder, pickerRefresh.revisionOf(uri), tile,
                                         onPreview = { previewIndex = index },
                                         onRemove = { onSelectionChanged(GalleryTranslationWorkPolicy.removeSelection(selectedUris, uri)) })
                                 } }
@@ -469,12 +469,15 @@ private fun GallerySelectedThumbnail(
     index: Int,
     enabled: Boolean,
     imageDecoder: GalleryImageDecoder,
+    loadRevision: Long,
     modifier: Modifier = Modifier,
     onPreview: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, uriString, imageDecoder) {
-        value = loadGalleryBitmap { imageDecoder.decodeThumbnail(uriString, "") }
+    val bitmap by key(loadRevision) {
+        produceState<android.graphics.Bitmap?>(null, uriString, imageDecoder) {
+            value = loadGalleryBitmap { imageDecoder.decodeThumbnail(uriString, "") }
+        }
     }
     val label = stringResource(R.string.gallery_preview_selected_name, index + 1)
     Card(onClick = onPreview, enabled = enabled, modifier = modifier.aspectRatio(1f).semantics { contentDescription = label },
@@ -1064,6 +1067,7 @@ private data class GalleryPreviewSource(
     val localPath: String,
     val displayName: String,
     val resultItem: GalleryTranslationItemEntity? = null,
+    val loadRevision: Long = 0L,
 )
 
 private data class GalleryPreviewLoadState(
