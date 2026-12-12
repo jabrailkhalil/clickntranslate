@@ -1,4 +1,5 @@
 """Preferences for the desktop action wheel."""
+import logging
 import math
 
 from PyQt5 import QtGui, QtWidgets
@@ -8,9 +9,10 @@ from assistant_text import assistant_action_text
 from button_styles import button_palette, button_qss
 from dialog_text import dialog_action_text
 from numeric_stepper import NumericStepper
-from radial_menu import available_actions, preferences
+from radial_menu import ALL_ACTIONS, available_actions, preferences
 from radial_text import radial_text, wayland_shortcut_hint
 from rounded_windows import clip_rounded_window
+from settings_persistence import save_failure_text, save_preferences
 from styled_dialogs import CenteredFramelessDialog, install_accent_controls, tooltip_text
 from ui_scaling import centered_window_geometry, window_position_context
 
@@ -178,20 +180,24 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         chosen = [key for key, check in self.checks.items() if check.isChecked()]
         if not chosen:
             return
+        # A portable profile can include Replace, which Linux cannot offer.
+        # Retain hidden actions without persisting the temporary fallback wheel
+        # when only the timeout or enabled state was changed.
+        stored = self.owner.config.get('radial_menu_actions')
+        if isinstance(stored, (tuple, list)):
+            hidden = [key for key in ALL_ACTIONS if key not in self.checks and key in stored]
+            if hidden:
+                if tuple(chosen) == preferences(self.owner.config)[0]:
+                    chosen = [key for key in self.checks if key in stored]
+                chosen = [key for key in ALL_ACTIONS if key in chosen or key in hidden]
         changes = dict(radial_menu_enabled=self.enabled.isChecked(),
                        radial_menu_seconds=int(self.time.value()), radial_menu_actions=chosen)
-        old = {key: self.owner.config[key] for key in changes if key in self.owner.config}
-        self.owner.config.update(changes)
         try:
-            self.owner.save_config(capture_languages=False)
-        except OSError as error:
-            for key in changes:
-                self.owner.config.pop(key, None)
-            self.owner.config.update(old)
-            from settings_window import settings_text
+            save_preferences(self.owner, changes, capture_languages=False)
+        except (OSError, UnicodeError) as error:
             from styled_dialogs import StyledMessageBox
-            StyledMessageBox.warning(self, self.windowTitle(),
-                                     settings_text(self.language, 'settings_transfer_failed').format(error=error))
+            logging.warning("Could not save radial menu settings: %s", error)
+            StyledMessageBox.warning(self, self.windowTitle(), save_failure_text(self.language))
             return
         self.owner._sync_radial_menu()
         super().accept()

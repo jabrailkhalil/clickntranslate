@@ -147,6 +147,77 @@ def test_saved_settings_language_coverage_and_no_action_is_not_saved():
         owner.deleteLater()
 
 
+@pytest.mark.parametrize('error', [False, UnicodeError('encoding'), PermissionError('read-only')])
+def test_refused_radial_update_does_not_activate_and_can_be_retried(app, monkeypatch, error):
+    from radial_settings import RadialSettingsDialog
+    from styled_dialogs import StyledMessageBox
+    owner = Owner()
+    owner.config.update(radial_menu_enabled=False, radial_menu_seconds=9)
+    original = owner.config.copy()
+    form = RadialSettingsDialog(owner)
+    warnings = []
+    monkeypatch.setattr(StyledMessageBox, 'warning', lambda *args: warnings.append(args))
+
+    def fail(**options):
+        assert options == {'capture_languages': False}
+        if error is False:
+            return False
+        raise error
+
+    try:
+        form.show()
+        form.enabled.setChecked(True)
+        form.time.setValue(11)
+        saved = owner.save_config
+        owner.save_config = fail
+        form.accept()
+        assert owner.config == original and owner.calls == []
+        assert form.isVisible() and len(warnings) == 1
+        owner.save_config = saved
+        form.accept()
+        assert owner.config['radial_menu_enabled'] and owner.config['radial_menu_seconds'] == 11
+        assert owner.calls == ['save', 'sync']
+    finally:
+        form.close()
+        form.deleteLater()
+        owner.controller.dispose()
+        owner.deleteLater()
+
+
+@pytest.mark.parametrize('stored,edit,expected', [
+    (['area', 'replace'], False, ['area', 'replace']),
+    (['area', 'replace'], True, ['dynamic', 'replace']),
+    (['replace'], False, ['replace']),
+    (['replace'], True, ['dynamic', 'replace']),
+])
+def test_linux_wheel_preserves_unavailable_replace_for_portable_profile(
+        app, monkeypatch, stored, edit, expected):
+    import radial_menu
+    from radial_settings import RadialSettingsDialog
+    owner = Owner()
+    owner.controller.reason = 'app-only'
+    owner.config['radial_menu_actions'] = stored
+    monkeypatch.setattr(radial_menu, 'sys', SimpleNamespace(platform='linux'))
+    form = RadialSettingsDialog(owner)
+    try:
+        assert 'replace' not in form.checks
+        form.time.setValue(6)
+        if edit:
+            for key, check in form.checks.items():
+                check.setChecked(key == 'dynamic')
+        form.accept()
+        assert 'replace' not in preferences(owner.config)[0]
+        assert owner.config['radial_menu_actions'] == expected
+        assert owner.config['radial_menu_seconds'] == 6
+        monkeypatch.setattr(radial_menu, 'sys', SimpleNamespace(platform='win32'))
+        assert list(preferences(owner.config)[0]) == expected
+    finally:
+        form.close()
+        form.deleteLater()
+        owner.controller.dispose()
+        owner.deleteLater()
+
+
 @pytest.mark.parametrize('language', ['ru', 'de', 'ar'])
 def test_radial_setup_expands_at_the_screen_edge_when_permission_help_appears(app, monkeypatch, language):
     from radial_settings import RadialSettingsDialog
