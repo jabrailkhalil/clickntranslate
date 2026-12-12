@@ -79,6 +79,45 @@ def test_stable_empty_screen_releases_the_frame_only_after_confirmation(live_ove
 
 
 @pytest.mark.parametrize("windows,mac", [(True, False), (False, True), (False, False)])
+def test_initial_empty_screen_keeps_pixels_only_for_the_windows_status(
+        live_overlays, monkeypatch, windows, mac):
+    overlay = live_overlays(fullscreen=True, direct=True)
+    monkeypatch.setattr(game_mode.platform_support, "IS_WINDOWS", windows)
+    monkeypatch.setattr(game_mode.platform_support, "IS_MAC", mac)
+    _read(overlay, "#243546", "")
+    _read(overlay, "#243546", "")
+    assert overlay.screenshot.isNull() is not windows
+    assert not overlay._visible_status_rect().isEmpty()
+    overlay._process_frame(_image("#243546"))
+    assert not overlay._workers and overlay.screenshot.isNull() is not windows
+    _read(overlay, "#acdfea", "Restored")
+
+
+@pytest.mark.parametrize("previous", [False, True])
+def test_hidden_region_drops_its_source_except_while_the_startup_outline_is_visible(
+        live_overlays, monkeypatch, previous):
+    overlay = live_overlays()
+    monkeypatch.setattr(game_mode.platform_support, "IS_WINDOWS", True)
+    overlay._start_ocr = mock.Mock()
+    if previous:
+        overlay._process_frame(_image("#adcee8"))
+        overlay._consume_ocr_result("First", "Premier")
+    for _ in range(2):
+        overlay._process_frame(_image("#243546"))
+        overlay._consume_ocr_result("")
+    assert overlay.card.isHidden()
+    assert overlay._startup_frame_visible is not previous
+    assert overlay._source_frame.isNull() is previous
+    overlay._process_frame(_image("#243546"))
+    assert overlay._source_frame.isNull() is previous
+    assert overlay._start_ocr.call_count == 2 + previous
+    fresh = _image("#adcee8")
+    overlay._process_frame(fresh)
+    overlay._consume_ocr_result("Next", "Suite")
+    assert not overlay.card.isHidden() and overlay._source_frame == fresh
+
+
+@pytest.mark.parametrize("windows,mac", [(True, False), (False, True), (False, False)])
 def test_source_pixels_retained_only_for_the_windows_in_place_background(
         live_overlays, monkeypatch, windows, mac):
     overlay = live_overlays()

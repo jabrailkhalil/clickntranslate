@@ -1640,7 +1640,9 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         _finish_game_worker(self, self.sender(), 'capture')
 
     def _prepare_windows_background(self, image, *, scan):
-        self._source_frame = image
+        # The startup outline also needs its underlying pixels on Windows.
+        if scan or self._empty_ocr_frames < 2 or not self._has_shown_translation:
+            self._source_frame = image
         return True
 
     def _process_frame(self, qimage):
@@ -1773,6 +1775,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                 self._translation_cancel.set()
             if self._empty_ocr_frames >= 2:
                 self.card.hide()
+                if self._has_shown_translation and not self._source_frame.isNull():
+                    self._source_frame = QtGui.QImage()
             self._set_status("no_text", active=False)
             return
         self._empty_ocr_frames = 0
@@ -2419,6 +2423,12 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
     def _capture_finished(self):
         _finish_game_worker(self, self.sender(), 'capture')
 
+    def _needs_fullscreen_background(self):
+        # On translucent surfaces, a status badge without translated labels
+        # never samples desktop pixels. Windows composites the badge itself.
+        return (self._empty_ocr_frames < 2
+                or (platform_support.IS_WINDOWS and (not self._has_shown_translation or self._status_is_error)))
+
     def _process_frame(self, image):
         fingerprint = game_frame_fingerprint(image, width=192, height=108)
         scan = live_frame_changed(self._last_frame, fingerprint)
@@ -2431,7 +2441,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                     or self._empty_ocr_frames == 1 or self._confirmation_due)
         # Background sampling needs the latest pixels even on skipped ticks,
         # unless two consecutive reads confirmed there is nothing to paint.
-        if scan or self._empty_ocr_frames < 2 or not self._has_shown_translation:
+        if scan or self._needs_fullscreen_background():
             pixmap = QtGui.QPixmap.fromImage(image)
             _set_fullscreen_frame(self, pixmap)
             geometry = self._screen.geometry()
@@ -2500,8 +2510,8 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                 self._set_status('ocr_error', error=True)
             else:
                 self._set_status("no_text")
-                if self._empty_ocr_frames >= 2 and self._has_shown_translation:
-                    _set_fullscreen_frame(self)
+            if not self._needs_fullscreen_background():
+                _set_fullscreen_frame(self)
             if self._empty_ocr_frames == 1:
                 self._settle_timer.start()
             return
