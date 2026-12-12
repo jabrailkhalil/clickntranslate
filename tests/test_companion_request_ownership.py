@@ -164,6 +164,25 @@ def test_dispose_during_provider_work_discards_the_returned_result_and_all_late_
     main.save_translation_history.assert_not_called()
 
 
+@pytest.mark.parametrize('replace', [False, True])
+def test_terminal_exit_during_hotkey_translation_discards_pending_paste_and_result(requests, replace):
+    owner = requests.owner
+    method = owner.launch_translate_replace_selection if replace else owner.launch_translate_selection
+    assert method(expected_target=101)
+
+    def finish_after_exit(*_args, **_kwargs):
+        owner.force_quit = True
+        return "Too late"
+
+    requests.provider.side_effect = finish_after_exit
+    requests.jobs[-1].run()
+    requests.provider.assert_called_once()
+    main.replace_selected_text_in_foreground.assert_not_called()
+    main.copy_result_text.assert_not_called()
+    main.save_translation_history.assert_not_called()
+    assert owner.results == []
+
+
 def test_queued_result_and_status_are_rechecked_when_the_gui_delivers_them(requests):
     owner, helper = requests.owner, requests.helper
     helper.request_action('selection')

@@ -192,11 +192,43 @@ class TrayFallbackTest(unittest.TestCase):
         window.hide.assert_not_called()
 
     def test_closing_without_a_tray_quits_instead_of_vanishing(self):
-        import inspect
-        body = inspect.getsource(main.DarkThemeApp.closeEvent)
+        from types import SimpleNamespace
+        # A desktop extension can appear while cleanup is in progress.
+        window = SimpleNamespace(force_quit=False, has_tray=mock.Mock(side_effect=[False, True]),
+                                 minimize_to_tray=mock.Mock(), save_config=mock.Mock())
+        event = mock.Mock()
+        with (mock.patch.object(main, 'QApplication') as qt,
+              mock.patch('ocr_readiness.SERVICE.shutdown') as shutdown,
+              mock.patch('mode_coordinator.stop_active_mode')):
+            qt.instance.return_value.thread.return_value.loopLevel.return_value = 1
+            main.DarkThemeApp.closeEvent(window, event)
+        window.has_tray.assert_called_once_with()
+        self.assertTrue(window.force_quit)
+        window.minimize_to_tray.assert_not_called()
+        window.save_config.assert_called_once_with()
+        shutdown.assert_called_once_with()
+        event.accept.assert_called_once_with()
+        event.ignore.assert_not_called()
+        qt.instance.return_value.quit.assert_called_once_with()
 
-        self.assertIn("self.has_tray()", body)
-        self.assertIn("self.force_quit = True", body)
+    def test_tray_close_uses_one_snapshot_and_keeps_background_services(self):
+        from types import MethodType, SimpleNamespace
+        window = SimpleNamespace(force_quit=False, has_tray=mock.Mock(side_effect=[True, False]),
+                                 hide=mock.Mock(), minimize_to_taskbar=mock.Mock(),
+                                 _set_macos_dock_visible=mock.Mock())
+        window.minimize_to_tray = MethodType(main.DarkThemeApp.minimize_to_tray, window)
+        event = mock.Mock()
+        with (mock.patch.object(platform_support, 'IS_MAC', False),
+              mock.patch.object(main, 'QApplication') as qt,
+              mock.patch('ocr_readiness.SERVICE.shutdown') as shutdown):
+            main.DarkThemeApp.closeEvent(window, event)
+        window.has_tray.assert_called_once_with()
+        self.assertFalse(window.force_quit)
+        window.hide.assert_called_once_with()
+        window.minimize_to_taskbar.assert_not_called()
+        event.ignore.assert_called_once_with()
+        shutdown.assert_not_called()
+        qt.instance.return_value.quit.assert_not_called()
 
 
 class StartupOrderTest(unittest.TestCase):

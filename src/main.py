@@ -12450,6 +12450,8 @@ class DarkThemeApp(QMainWindow):
             self.show_window_from_tray()
 
     def show_window_from_tray(self, force_show=False):
+        if getattr(self, "force_quit", False) is True:
+            return
         if self.isVisible() and not force_show:
             if not self.has_tray():
                 # Nothing to hide into: raise the window instead of losing it.
@@ -12574,7 +12576,8 @@ class DarkThemeApp(QMainWindow):
 
         No dialog when the app is current, when the user skipped this version,
         or when updating is not ours to do (dev build, Microsoft Store)."""
-        if not self.config.get("update_check_on_launch", DEFAULT_CONFIG["update_check_on_launch"]):
+        if getattr(self, "force_quit", False) or not self.config.get(
+                "update_check_on_launch", DEFAULT_CONFIG["update_check_on_launch"]):
             return
         if not getattr(sys, "frozen", False) or portable_paths.is_windows_packaged():
             return
@@ -12594,7 +12597,7 @@ class DarkThemeApp(QMainWindow):
         usable. It remains modal to the main window so startup interactions do
         not compete for focus.
         """
-        if str(self.config.get("last_seen_startup_news_id", "")) == STARTUP_NEWS_ID:
+        if getattr(self, "force_quit", False) or str(self.config.get("last_seen_startup_news_id", "")) == STARTUP_NEWS_ID:
             return
         current = getattr(self, "_startup_news_dialog", None)
         if current is not None:
@@ -12649,7 +12652,7 @@ class DarkThemeApp(QMainWindow):
 
     @QtCore.pyqtSlot(str)
     def _on_launch_update_found(self, latest_version):
-        if not latest_version:
+        if not latest_version or getattr(self, "force_quit", False):
             return
         news = getattr(self, "_startup_news_dialog", None)
         if news is not None:
@@ -12697,6 +12700,8 @@ class DarkThemeApp(QMainWindow):
         dialog.set_skip(skip)
 
     def _show_pending_update_failure(self):
+        if getattr(self, "force_quit", False):
+            return
         from pathlib import Path
         path = Path(get_data_file("update-failure.txt"))
         if not path.is_file():
@@ -12709,6 +12714,8 @@ class DarkThemeApp(QMainWindow):
         self._settings_for_update()._on_update_failed(error)
 
     def _maybe_start_first_run_guide(self):
+        if getattr(self, "force_quit", False):
+            return
         news = getattr(self, "_startup_news_dialog", None)
         if news is not None:
             try:
@@ -13404,6 +13411,8 @@ class DarkThemeApp(QMainWindow):
         self._hide_status_signal.connect(self._on_hide_status)
 
     def _on_show_status(self, text):
+        if getattr(self, "force_quit", False):
+            return
         from styled_dialogs import position_popup_near_cursor
         self._status_dismiss.stop()
         self._status_label.setText(text)
@@ -13417,6 +13426,8 @@ class DarkThemeApp(QMainWindow):
 
     @QtCore.pyqtSlot(str)
     def _show_copy_notification(self, language_code="", force=False):
+        if getattr(self, "force_quit", False):
+            return
         if not force and not bool(self.config.get("notifications", False)):
             return
         lang = normalize_interface_language(
@@ -13436,6 +13447,8 @@ class DarkThemeApp(QMainWindow):
 
     @QtCore.pyqtSlot(str)
     def _show_copy_failure(self, language_code=''):
+        if getattr(self, "force_quit", False):
+            return
         lang = normalize_interface_language(language_code or self.current_interface_language)
         self._copy_notice.show_message(TRANSLATION_RESULT_DIALOG_TEXT[lang]['copy_failed'],
                                        anchor=QApplication.activeWindow(), success=False)
@@ -13460,6 +13473,8 @@ class DarkThemeApp(QMainWindow):
     def _launch_translate_selection(self, replace_selection=False, preloaded_text=None, expected_target=None,
                                     *, _request_token=None, _hotkey_window=None):
         """Shared selected-text workflow used by the safe and replacement hotkeys."""
+        if getattr(self, "force_quit", False):
+            return False
         preloaded = str(preloaded_text or "").strip()
         if platform_support.IS_MAC and not preloaded:
             from macos_desktop import ensure_permission
@@ -13517,11 +13532,14 @@ class DarkThemeApp(QMainWindow):
             keep_newer_clipboard = False
             copy_sequence = original_sequence
 
-            def owner_deleted():
-                return isinstance(self, QtCore.QObject) and sip.isdeleted(self)
+            def owner_closed():
+                # Qt can keep the Python wrapper alive during final teardown.
+                # A hotkey request has no companion cancellation token.
+                return ((isinstance(self, QtCore.QObject) and sip.isdeleted(self))
+                        or getattr(self, "force_quit", False))
 
             def request_cancelled():
-                return owner_deleted() or (_request_token is not None and _request_token.is_set())
+                return owner_closed() or (_request_token is not None and _request_token.is_set())
 
             def show_status(message):
                 if request_cancelled():
@@ -13784,6 +13802,9 @@ class DarkThemeApp(QMainWindow):
 
                 save_translation_history(text, translated, target_code)
 
+                if request_cancelled():
+                    restore_captured_clipboard(force=True)
+                    return
                 if watch_clipboard and not keep_newer_clipboard:
                     if clipboard_preservation is not None:
                         keep_newer_clipboard = not clipboard_preservation.owns_clipboard()
@@ -13885,7 +13906,7 @@ class DarkThemeApp(QMainWindow):
                 # unrelated hotkey must not complete the panel's active job.
                 succeeded = translation_received and not request_cancelled()
                 try:
-                    if not owner_deleted():
+                    if not owner_closed():
                         if _request_token is not None:
                             self._companion_selection_finished_signal.emit(_request_token, succeeded)
                         if expected_target is not None:
@@ -13893,7 +13914,7 @@ class DarkThemeApp(QMainWindow):
                             if finished is not None:
                                 finished.emit(succeeded)
                 except RuntimeError:
-                    if not owner_deleted():
+                    if not owner_closed():
                         raise
 
         threading.Thread(target=_do_copy_and_translate, daemon=True).start()
@@ -13911,7 +13932,7 @@ class DarkThemeApp(QMainWindow):
 
     @QtCore.pyqtSlot(object, object)
     def _show_companion_selection_result(self, token, delivery):
-        if token is not None and token.is_set():
+        if getattr(self, "force_quit", False) or (token is not None and token.is_set()):
             return
         sequence, payload = delivery
         if sequence is not None and _clipboard_sequence_number() != sequence:
@@ -13922,6 +13943,8 @@ class DarkThemeApp(QMainWindow):
     def _show_selection_translation(self, translated, auto_copy, lang, theme,
                                     source_text="", source_lang="", target_lang=""):
         """Show translation dialog from selection (called in UI thread)."""
+        if getattr(self, "force_quit", False):
+            return
         try:
             show_translation_dialog(
                 self,
@@ -16309,6 +16332,8 @@ class DarkThemeApp(QMainWindow):
             event.accept()
 
     def _invoke_callback_safely(self, cb):
+        if getattr(self, 'force_quit', False) is True:
+            return
         try:
             cb()
         except Exception:
@@ -16402,14 +16427,28 @@ class DarkThemeApp(QMainWindow):
             event.ignore()
             settings._handle_update_progress_close_attempt()
             return
-        if not self.force_quit and self.has_tray():
-            # Сворачиваем в трей вместо закрытия
+        # A shell restart can change tray availability during a single close.
+        # Base both the decision and the hide on the same observation.
+        quit_on_close = not self.force_quit
+        if quit_on_close and self.has_tray():
             event.ignore()
-            self.minimize_to_tray()
-            # Опционально: показать уведомление при первом сворачивании (можно добавить позже)
+            self.minimize_to_tray(tray_available=True)
             return
         # Terminal close owns cancellation, unlike the tray hide above. A
         # completion already queued on Qt must not copy, save or reopen UI.
+        self.force_quit = True
+        self._autostart_sync_pending = False
+        self._autostart_revision = getattr(self, '_autostart_revision', 0) + 1
+        self._guide_active = False
+        for name in ('_guide_step_timer', '_hotkey_registration_error_timer', '_update_recheck_timer',
+                     '_status_dismiss'):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.stop()
+        selection = getattr(self, '_selection_quick_translate', None)
+        if selection is not None:
+            selection.dispose()
+            self._selection_quick_translate = None
         if getattr(self, '_main_translation_running', False):
             self._main_discard_result = True
             self._argos_cancel_requested.set()
@@ -16419,20 +16458,14 @@ class DarkThemeApp(QMainWindow):
         importer = getattr(self, '_image_importer', None)
         if importer is not None:
             importer.cancel()
-        if not getattr(self, '_background_services', True):
-            self.save_config()
-            super().closeEvent(event)
-            return
-        if not self.force_quit and not self.has_tray():
-            # Без трея прятать окно некуда: закрытие означает выход, иначе
-            # процесс остался бы работать без единого способа его вернуть.
-            self.force_quit = True
-
-        # Если force_quit=True, то выполняем полноценный выход
         assistant = getattr(self, '_desktop_assistant', None)
         if assistant is not None:
             assistant.dispose()
             self._desktop_assistant = None
+        if not getattr(self, '_background_services', True):
+            self.save_config()
+            super().closeEvent(event)
+            return
         try:
             if hasattr(self, "hotkey_thread") and self.hotkey_thread is not None:
                 self.hotkey_thread.stop()
@@ -16497,6 +16530,12 @@ class DarkThemeApp(QMainWindow):
         if tray_icon is not None:
             tray_icon.hide()  # Убираем иконку из трея
         event.accept()
+        if quit_on_close:
+            # setQuitOnLastWindowClosed(False) keeps the tray app alive.
+            # Without a tray the close button must also exit the event loop.
+            app = QApplication.instance()
+            if app is not None and app.thread().loopLevel():
+                app.quit()
 
     def exit_app(self):
         """Полный выход из приложения (вызывается из трея)."""
@@ -16889,8 +16928,10 @@ class DarkThemeApp(QMainWindow):
         except RuntimeError:
             pass
 
-    def minimize_to_tray(self):
-        if not self.has_tray():
+    def minimize_to_tray(self, *, tray_available=None):
+        if tray_available is None:
+            tray_available = self.has_tray()
+        if not tray_available:
             # Hiding without a tray icon would leave no way to bring the app
             # back, so minimize to the taskbar instead.
             self.minimize_to_taskbar()
