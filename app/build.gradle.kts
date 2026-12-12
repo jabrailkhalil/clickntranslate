@@ -303,6 +303,15 @@ abstract class ValidationTestApi @Inject constructor(private val commands: ExecO
             mainClass.set("com.android.tools.r8.tracereferences.TraceReferences")
             args("@$arguments")
         }
+        // Test clocks inherit getKey() as a default method. There is no direct call
+        // from the test APK for TraceReferences to find, and in some app variants
+        // the only implementation of InfiniteAnimationPolicy lives in that APK.
+        rules.get().asFile.appendText("""
+
+            -keepclassmembers interface androidx.compose.ui.platform.InfiniteAnimationPolicy { public *** getKey(); }
+            -keepclassmembers interface androidx.compose.runtime.MonotonicFrameClock { public *** getKey(); }
+
+        """.trimIndent())
     }
 }
 
