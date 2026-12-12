@@ -47,34 +47,44 @@ def wpf_fixture(exchange, directory):
              '-ExecutionPolicy', 'Bypass', '-File', str(fixture), '-Exchange', str(exchange)],
             stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
         sequence = 0
+        pending = False
 
         def command(op, *, process_qt=True):
-            nonlocal sequence
+            nonlocal sequence, pending
             request = exchange / f'request-{sequence}.json'
             reply = exchange / f'reply-{sequence}.json'
             sequence += 1
             temporary = request.with_suffix('.tmp')
             temporary.write_text(json.dumps(op), encoding='utf-8')
+            pending = True
             temporary.replace(request)
             wait_until(lambda: reply.exists() or process.poll() is not None,
                        f'WPF did not answer {op}', timeout=20, process_qt=process_qt)
             if not reply.exists():
                 raise RuntimeError(f'WPF exited with {process.returncode} during {op}')
+            pending = False
             state = json.loads(reply.read_text(encoding='utf-8-sig'))
             if 'error' in state:
                 raise RuntimeError(state['error'])
             assert state['pid'] == process.pid
             return state
 
+        # A cold runner compiles the helper and loads WPF before it can
+        # accept requests. Keep that time separate from the UI deadlines.
+        ready = exchange / 'ready'
         try:
+            wait_until(lambda: ready.exists() or process.poll() is not None,
+                       'WPF did not start its dispatcher', timeout=60)
+            if process.poll() is not None:
+                raise RuntimeError(f'WPF exited with {process.returncode} before the first command')
             yield command
         finally:
             if process.poll() is None:
                 try:
-                    command('quit')
-                    # WPF may release an OLE data object owned by this Qt window.
-                    # Keep the owning STA pumping messages until the fixture exits.
-                    wait_until(lambda: process.poll() is not None, 'The WPF fixture did not close', timeout=8)
+                    if ready.exists() and not pending:
+                        command('quit')
+                        # WPF may release an OLE object owned by this window.
+                        wait_until(lambda: process.poll() is not None, 'The WPF fixture did not close', timeout=8)
                 finally:
                     if process.poll() is None:
                         process.kill()
