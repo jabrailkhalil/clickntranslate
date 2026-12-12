@@ -95,6 +95,7 @@ internal data class PaddleRecognitionCandidate(
     val elapsedMs: Long = 0L,
     val tensorWidth: Int = targetWidth,
     val ctcTokens: List<PaddleCtcToken> = emptyList(),
+    val attachedMark: ArabicWordMarks.DetachedMark? = null,
 )
 
 internal data class PaddleRecognizedText(
@@ -391,6 +392,11 @@ class PaddleOcrEngine @Inject constructor(
             val text = recognition.text.trim()
             if (r.right <= r.left || r.bottom <= r.top || !PaddleRecognitionAcceptancePolicy.accepts(text, recognition.confidence)) continue
             val box = Rect(r.left, r.top, r.right, r.bottom)
+            candidates[i]?.attachedMark?.let { mark ->
+                val part = rectangles[mark.index]
+                box.union(part.left, part.top, part.right, part.bottom)
+                box.union(mark.ink)
+            }
             val orientation = if (!arabic) null else if (TesseractTextPolicy.rtl(text)) TextOrientation.HORIZONTAL_RTL else TextOrientation.HORIZONTAL_LTR
             acceptedIndices.add(i)
             rows.add(TextBlock(text, box, recognition.confidence, recognizedLanguage = if (arabic) TesseractTextPolicy.language(text) else "auto",
@@ -399,6 +405,7 @@ class PaddleOcrEngine @Inject constructor(
         }
         report?.delayedMaskInput?.let { input ->
             val kept = acceptedIndices.toHashSet()
+            acceptedIndices.mapNotNullTo(kept) { candidates[it]?.attachedMark?.index }
             val xScale = input.width.toFloat() / bitmap.width
             val yScale = input.height.toFloat() / bitmap.height
             val protected = rectangles.mapIndexedNotNull { i, r ->
@@ -580,6 +587,9 @@ class PaddleOcrEngine @Inject constructor(
                         recognizeCrop(word, row.orientation, model.recognizer, model.environment, runId, row.boxIndex, compact)
                     val latin = ArabicLatinCropRefiner.refine(row.crop, vowel, latinBudget, checkActive) { probe(it, false) }
                     results[row.boxIndex] = ArabicWordMarks.refine(src, byId.getValue(row.boxIndex), latin, markBudget, checkActive, ::probe)
+                }
+                ArabicWordMarks.rejoinDetachedMark(src, byId, results, markBudget, checkActive) { index, bitmap, compact ->
+                    recognizeCrop(bitmap, PaddleCropOrientation.ORIGINAL, model.recognizer, model.environment, runId, index, compact)
                 }
             }
             results

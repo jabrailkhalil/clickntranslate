@@ -171,6 +171,12 @@ class ArabicMarksIntegrationTest {
                 "king", "story-king", "new-king" -> words.any { it.trimEnd('َ', 'ُ', 'ِ') == "مَلِك" }
                 "story-partial" -> words.any { it.trimEnd('َ', 'ُ', 'ِ') == "مَلك" }
                 "story-unmarked" -> "ملك" in words
+                "true-shadda", "true-shadda-medial" -> {
+                    if (row.getString("style") != "navy68") continue
+                    val expected = row.getString("source").substringBefore(' ')
+                    java.text.Normalizer.normalize(words.first(), java.text.Normalizer.Form.NFC) ==
+                        java.text.Normalizer.normalize(expected, java.text.Normalizer.Form.NFC)
+                }
                 else -> continue
             }
             assertTrue(row.toString(), matches)
