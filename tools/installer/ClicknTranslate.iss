@@ -63,7 +63,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; Excludes uses commas. Never ship user settings or downloaded models.
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\data\*,\ocr\*,\translators\*,\program-files.sha256"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\data\*,\ocr\*,\translators\*,\components\*,\program-files.sha256"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Older in-place updaters require this file beside ClicknTranslate.exe.
 Source: "{#SourceDir}\program-files.sha256"; DestDir: "{app}"; Attribs: hidden; Flags: ignoreversion
 

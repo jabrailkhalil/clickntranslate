@@ -4389,7 +4389,7 @@ def _shortcut_import_warning(language, keys):
         "es": "Hay atajos en conflicto. Se conservaron los anteriores para {actions}.",
         "de": "Einige Tastenkürzel sind doppelt belegt. Die bisherigen Kürzel bleiben für {actions} erhalten.",
         "fr": "Certains raccourcis sont en conflit. Les raccourcis précédents sont conservés pour {actions}.",
-        "zh": "部分快捷键冲突。以下操作保留原快捷键：{actions}。",
+        "zh": "部分快捷键已被占用。以下操作保留原快捷键：{actions}。",
         "pt": "Há atalhos em conflito. Os atalhos anteriores foram mantidos para {actions}.",
         "it": "Alcune scorciatoie sono in conflitto. Sono state mantenute quelle precedenti per {actions}.",
         "ar": "تعارضت بعض الاختصارات. احتفظنا بالاختصارات السابقة للإجراءات التالية: {actions}.",
@@ -15447,7 +15447,7 @@ function Clear-PyInstallerEnv {
 
 function Test-PreservedInstallItem {
     param([System.IO.FileSystemInfo]$Item)
-    if ($Item.Name -ieq "data" -or $Item.Name -ieq "ocr" -or $Item.Name -ieq "translators") {
+    if ($Item.Name -ieq "data" -or $Item.Name -ieq "ocr" -or $Item.Name -ieq "translators" -or $Item.Name -ieq "components") {
         return $true
     }
     if (-not $Item.PSIsContainer -and $Item.Name -match '^unins\d*\.(exe|dat|msg)$') {
@@ -15645,7 +15645,7 @@ try {
     $backupComplete = $true
 
     Get-ChildItem -LiteralPath $payloadRoot -Force | ForEach-Object {
-        if ($_.Name -ieq "data" -or $_.Name -ieq "ocr" -or $_.Name -ieq "translators") { return }
+        if ($_.Name -ieq "data" -or $_.Name -ieq "ocr" -or $_.Name -ieq "translators" -or $_.Name -ieq "components") { return }
         Write-UpdateLog "Copying update item: $($_.FullName)"
         Copy-Item -LiteralPath $_.FullName -Destination $AppDir -Recurse -Force
     }

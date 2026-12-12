@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 MANIFEST = 'program-files.sha256'
-PRESERVED = {'data', 'ocr', 'translators'}
+PRESERVED = {'data', 'ocr', 'translators', 'components'}
 REQUIRED = {
     'clickntranslate.exe', 'app/clickntranslateapp.exe',
     'app/_internal/ocrworker.exe', 'app/_internal/argosworker.exe',
