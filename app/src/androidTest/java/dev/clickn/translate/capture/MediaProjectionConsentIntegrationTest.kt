@@ -260,6 +260,46 @@ class MediaProjectionConsentIntegrationTest {
         }
     }
 
+    @Test fun withdrawingOverlayPermissionStopsCaptureAndRegrantRequiresFreshConsent() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("projectionConsent") == "true")
+        assertTrue("Use the disposable Android 35 AVD", Build.VERSION.SDK_INT == 35 &&
+            Build.HARDWARE in setOf("ranchu", "goldfish"))
+        assertTrue(appCaptureReleased() && !shell("dumpsys media_projection").contains(", uid="))
+        val op = "cmd appops set ${context.packageName} SYSTEM_ALERT_WINDOW"
+        val previous = Regex("""SYSTEM_ALERT_WINDOW:\s*([a-z_]+)""")
+            .find(shell("cmd appops get ${context.packageName} SYSTEM_ALERT_WINDOW"))?.groupValues?.get(1) ?: "default"
+        val savedFlags = ui.serviceInfo.flags
+        runBlocking { CaptureStartPreference.initialize(context) }
+        val backend = requireNotNull(CaptureStartPreference.mode.value)
+        try {
+            ui.serviceInfo = ui.serviceInfo.apply { flags = savedFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
+            shell("$op allow")
+            waitFor("window permission enabled") { Settings.canDrawOverlays(context) }
+            CaptureStartPreference.select(CaptureStartMode.SYSTEM)
+            assertTrue(runBlocking { CaptureStartPreference.awaitPersistence() })
+            ActivityScenario.launch(MainActivity::class.java).use { home ->
+                val oldDisplay = grantCapture(home, "before withdrawing overlay permission")
+                shell("$op ignore")
+                waitFor("permission withdrawal stops the virtual display, projection, thread and service") {
+                    !Settings.canDrawOverlays(context) && appCaptureReleased() && !ownsProjection()
+                }
+                shell("$op allow")
+                waitFor("permission restored without reviving capture") {
+                    Settings.canDrawOverlays(context) && appCaptureReleased() && !ownsProjection()
+                }
+                assertNotEquals(oldDisplay, grantCapture(home, "new consent after restoring overlay permission"))
+                context.startService(CaptureService.stopIntent(context))
+                waitFor("normal stop after regrant") { appCaptureReleased() && !ownsProjection() }
+            }
+        } finally {
+            context.stopService(Intent(context, CaptureService::class.java))
+            shell("$op $previous")
+            CaptureStartPreference.select(backend)
+            runBlocking { CaptureStartPreference.awaitPersistence() }
+            ui.serviceInfo = ui.serviceInfo.apply { flags = savedFlags }
+        }
+    }
+
     @Test fun delayedRestoreAfterCaptureStopsDoesNotLeaveAnIdleServiceRunning() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("projectionConsent") == "true")
         assertTrue("Use the disposable Android 35 AVD", Build.VERSION.SDK_INT == 35 &&

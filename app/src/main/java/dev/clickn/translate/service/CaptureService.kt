@@ -1,6 +1,7 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.service
 
+import android.app.AppOpsManager
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -335,6 +336,7 @@ class CaptureService : Service() {
             value?.setPerformanceOverlayHiddenForCapture(MainCaptureUiVisibility.snapshot().visible)
         }
     private var stopOwnUiObservation: (() -> Unit)? = null
+    private var stopOverlayPermissionObservation: (() -> Unit)? = null
     private var resumeLoopAfterOwnUi = false
     private var captureRegionBorder: CaptureRegionBorderOverlay? = null
     private var regionPicker: RegionPickerOverlay? = null
@@ -399,6 +401,10 @@ class CaptureService : Service() {
     /** Main lifecycle notification: remove old windows before our Activity can draw its first frame. */
     private fun onOwnUiVisibilityChanged() {
         if (captureStopRequested) return
+        if (stopOverlayPermissionObservation == null && !android.provider.Settings.canDrawOverlays(this)) {
+            requestCaptureStop()
+            return
+        }
         if (!MainCaptureUiVisibility.snapshot().visible) {
             overlayManager?.setPerformanceOverlayHiddenForCapture(hidden = false)
             captureRegionBorder?.setHiddenForCapture(hidden = false)
@@ -504,11 +510,38 @@ class CaptureService : Service() {
         stopSelf()
     }
 
+    /** Revoking "display over other apps" hides the controls but does not revoke MediaProjection.
+     *  End the session when permission is actually withdrawn. A system screen temporarily
+     *  suppressing overlays (for example Settings) must not interrupt translation. */
+    private fun observeOverlayPermission() {
+        if (stopOverlayPermissionObservation != null) return
+        val ops = getSystemService(AppOpsManager::class.java) ?: return
+        val listener = AppOpsManager.OnOpChangedListener { _, _ ->
+            mainScope.launch {
+                if (!captureStopRequested && !android.provider.Settings.canDrawOverlays(this@CaptureService)) {
+                    requestCaptureStop()
+                }
+            }
+        }
+        try {
+            ops.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, listener)
+            stopOverlayPermissionObservation = {
+                runCatching { ops.stopWatchingMode(listener) }
+                    .onFailure { Timber.w(it, "Could not remove overlay permission listener") }
+            }
+        } catch (e: RuntimeException) {
+            // Some Android variants restrict AppOps. Recheck when our UI changes visibility.
+            Timber.w(e, "Overlay permission monitoring unavailable")
+        }
+    }
+
     private fun handleStart(intent: Intent) {
         if (CaptureServiceState.running.value) return
         captureStopRequested = false
         try {
             cleanupCapture()
+            observeOverlayPermission()
+            if (!android.provider.Settings.canDrawOverlays(this)) return requestCaptureStop()
             val backend = serviceCaptureBackend(
                 intent.getStringExtra(EXTRA_CAPTURE_BACKEND), intent.getBooleanExtra(EXTRA_USE_SHIZUKU, false),
             )
@@ -3871,6 +3904,8 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         captureStopRequested = true
+        stopOverlayPermissionObservation?.invoke()
+        stopOverlayPermissionObservation = null
         stopOwnUiObservation?.invoke()
         stopOwnUiObservation = null
         cleanupCapture()
