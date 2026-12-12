@@ -410,6 +410,35 @@ def ax_fields(capture, monkeypatch):
     return state
 
 
+@pytest.mark.parametrize('operation', ['copy', 'select_all', 'replace'])
+@pytest.mark.parametrize('new_pid', [9999, None])
+def test_mac_delayed_ax_response_cannot_authorize_shortcut_in_another_app(
+        capture, ax_fields, monkeypatch, operation, new_pid):
+    original = macos_desktop.foreground_target()
+    workspace = sys.modules['AppKit'].NSWorkspace.sharedWorkspace()
+    ax = sys.modules['ApplicationServices']
+    read = ax.AXUIElementCopyAttributeValue
+
+    def switch_during_query(application, attribute, out):
+        response = read(application, attribute, out)
+        if (attribute == ax.kAXFocusedUIElementAttribute
+                and (operation != 'replace' or capture.clipboard.text == 'Translation')):
+            # AX still answers for the previous process after an app switch.
+            front = None if new_pid is None else SimpleNamespace(processIdentifier=lambda: new_pid)
+            workspace.frontmostApplication = lambda: front
+        return response
+
+    monkeypatch.setattr(ax, 'AXUIElementCopyAttributeValue', switch_during_query)
+    if operation == 'copy':
+        assert not main._copy_from_focused_target(lambda: macos_desktop.same_foreground_target(original))
+    elif operation == 'select_all':
+        assert not main.select_all_text_in_foreground(original)
+    else:
+        assert main.replace_selected_text_in_foreground(
+            'Source selection', 'Translation', original) == (False, 'focus_changed')
+    assert ax_fields.delivered == ([('c', 'Field A')] if operation == 'replace' else [])
+
+
 @pytest.mark.parametrize('new_focus', ['Field B', None])
 @pytest.mark.parametrize('operation', ['select_all', 'replace'])
 def test_mac_replacement_never_targets_a_different_control_with_identical_text(capture, ax_fields, new_focus, operation):
