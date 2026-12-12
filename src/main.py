@@ -7234,6 +7234,16 @@ def _resolve_translation_provider(widget, engine, source, target, language):
     return choice
 
 
+def _main_translation_context(owner):
+    """The typed draft and routing, independent of which page is displayed."""
+    from provider_catalog import provider_id
+    config = getattr(owner, 'config', {})
+    return (getattr(owner, '_main_input_draft', ''),
+            config.get('main_translation_source_language'),
+            config.get('main_translation_target_language'),
+            provider_id(config.get('translator_engine', 'google')))
+
+
 class TranslationResultDialog(QDialog):
     """Editable source and result, with requests bound to an exact input revision."""
 
@@ -11052,13 +11062,7 @@ class DarkThemeApp(QMainWindow):
     _companion_selection_finished_signal = QtCore.pyqtSignal(object, bool)
     _companion_selection_hide_status_signal = QtCore.pyqtSignal(object)
     _companion_selection_result_signal = QtCore.pyqtSignal(object, object)
-    _argos_status_signal = QtCore.pyqtSignal(str)
-    _argos_progress_signal = QtCore.pyqtSignal(str, int, int)
-    _main_translation_done_signal = QtCore.pyqtSignal(str)
-    _main_translation_error_signal = QtCore.pyqtSignal(str)
-    _main_translation_partial_signal = QtCore.pyqtSignal(str, int, int)
-    _main_provider_unavailable_signal = QtCore.pyqtSignal(int, object)
-    _argos_translation_cancelled_signal = QtCore.pyqtSignal()
+    _main_worker_event = QtCore.pyqtSignal(int, str, object)
     _launch_update_signal = QtCore.pyqtSignal(str)
     _copy_notification_signal = QtCore.pyqtSignal(str)
     _copy_failure_signal = QtCore.pyqtSignal(str)
@@ -11079,13 +11083,7 @@ class DarkThemeApp(QMainWindow):
         self._companion_selection_status_signal.connect(self._show_companion_selection_status)
         self._companion_selection_hide_status_signal.connect(self._hide_companion_selection_status)
         self._companion_selection_result_signal.connect(self._show_companion_selection_result)
-        self._argos_status_signal.connect(self._on_argos_status)
-        self._argos_progress_signal.connect(self._on_argos_progress)
-        self._main_translation_done_signal.connect(self._on_main_translation_done)
-        self._main_translation_error_signal.connect(self._on_main_translation_error)
-        self._main_translation_partial_signal.connect(self._on_main_translation_partial)
-        self._main_provider_unavailable_signal.connect(self._on_main_provider_unavailable)
-        self._argos_translation_cancelled_signal.connect(self._on_argos_translation_cancelled)
+        self._main_worker_event.connect(self._on_main_worker_event)
         self._main_translation_running = False
         self._main_provider_request_id = 0
         self._argos_install_required = False
@@ -11756,6 +11754,8 @@ class DarkThemeApp(QMainWindow):
     def _save_main_translation_languages(self):
         self._capture_main_translation_languages()
         self.save_config()
+        if getattr(self, "_main_translation_running", False):
+            self._retire_main_translation_if_changed()
         self._refresh_direction_summary()
 
     def _hotkey_language_editor_mode(self):
@@ -15789,6 +15789,7 @@ class DarkThemeApp(QMainWindow):
     def _remember_main_input(self, *_args):
         try:
             self._main_input_draft = self.text_input.toPlainText()
+            self._retire_main_translation_if_changed()
             if not self._main_input_draft.strip():
                 # A pending reply belongs to the deleted source. Cancel it and
                 # drain its completion before allowing another request.
@@ -15821,7 +15822,8 @@ class DarkThemeApp(QMainWindow):
             progress = getattr(self, '_main_result_progress', None)
             error = getattr(self, '_main_result_error', '')
             if isinstance(status, QLabel):
-                if self._main_translation_running and not self._argos_cancel_requested.is_set():
+                if (self._main_translation_running and not self._argos_cancel_requested.is_set()
+                        and not getattr(self, '_main_discard_result', False)):
                     status.setText(_translation_progress_message(labels['live_translation'], *(progress or (0, 0))))
                 else:
                     status.clear()
@@ -15898,7 +15900,8 @@ class DarkThemeApp(QMainWindow):
 
     def _open_main_result_window(self):
         snapshot = getattr(self, '_main_result_snapshot', None)
-        follow_request = self._main_translation_running and not self._argos_cancel_requested.is_set()
+        follow_request = (self._main_translation_running and not self._argos_cancel_requested.is_set()
+                          and not getattr(self, '_main_discard_result', False))
         if follow_request:
             source_text, source_lang, target_lang = self._main_active_request
             text = getattr(self, '_main_streamed_text', '')
@@ -16424,6 +16427,7 @@ class DarkThemeApp(QMainWindow):
         self.config['translator_engine'] = engine
         self.save_config()
         invalidate_config_cache()
+        self._retire_main_translation_if_changed()
         panel = getattr(self, 'main_engine_status_panel', None)
         summary = panel.findChild(QLabel, 'mainTranslatorSummary') if panel is not None else None
         if summary is not None:
@@ -16523,7 +16527,32 @@ class DarkThemeApp(QMainWindow):
             self._argos_progress.cancel_button.setEnabled(False)
             self._argos_progress.close_button.setEnabled(False)
 
+    def _retire_main_translation_if_changed(self):
+        context = getattr(self, '_main_request_context', None)
+        if (not self._main_translation_running or getattr(self, '_main_discard_result', False)
+                or context is None or context == _main_translation_context(self)):
+            return
+        self._main_discard_result = True
+        self._main_streamed_text = ''
+        self._main_result_progress = None
+        self._main_result_snapshot = self._main_previous_snapshot
+        self._main_reset_preview = True
+        self._update_main_preview_windows('')
+        if self._main_result_snapshot is None:
+            try:
+                self.main_result_view.clear()
+            except (AttributeError, RuntimeError):
+                pass  # Settings may own the page while the provider changes.
+        self._restore_main_result_widgets()
+        if not self._argos_install_required:
+            # Release the composer immediately. The old worker owns this
+            # cancellation token; the next request must get a different one.
+            self._argos_cancel_requested.set()
+            self._finish_main_translation_state()
+
     def _finish_main_translation_state(self, translated_text=None, error=''):
+        self._main_request_context = None
+        self._main_previous_snapshot = None
         package_task = self._argos_install_required
         self._update_main_preview_windows(translated_text, error=error)
         self._main_translation_running = False
@@ -16627,6 +16656,8 @@ class DarkThemeApp(QMainWindow):
         self._main_discard_result = False
         self._main_provider_request_id = getattr(self, '_main_provider_request_id', 0) + 1
         provider_request_id = self._main_provider_request_id
+        self._main_request_context = _main_translation_context(self)
+        self._main_previous_snapshot = getattr(self, '_main_result_snapshot', None)
         notify_activity(self, 'busy')
         self._argos_install_required = not package_installed
         self._argos_cancel_enabled = not package_installed
@@ -16638,7 +16669,7 @@ class DarkThemeApp(QMainWindow):
         self._main_result_progress = None
         self._main_result_error = ''
         self._main_reset_preview = True
-        self._argos_cancel_requested.clear()
+        cancelled = self._argos_cancel_requested = threading.Event()
         self._refresh_main_result_caption()
         if hasattr(self, "translate_button"):
             self.translate_button.setEnabled(False)
@@ -16647,6 +16678,13 @@ class DarkThemeApp(QMainWindow):
                 ui_text(self.current_interface_language, "argos_preparing").format(pair=pair_label),
                 determinate=False,
             )
+
+        def publish(event, *args):
+            try:
+                self._main_worker_event.emit(provider_request_id, event, args)
+            except RuntimeError:
+                pass  # The owner may have been destroyed while the worker was returning.
+
         def worker():
             try:
                 translated_text = translater.translate_text(
@@ -16654,26 +16692,60 @@ class DarkThemeApp(QMainWindow):
                     source_code,
                     target_code,
                     engine=engine,
-                    status_callback=self._argos_status_signal.emit if not package_installed else None,
-                    progress_callback=self._argos_progress_signal.emit if not package_installed else None,
-                    cancel_callback=self._argos_cancel_requested.is_set,
-                    partial_callback=self._main_translation_partial_signal.emit,
+                    status_callback=(lambda *args: publish('status', *args)) if not package_installed else None,
+                    progress_callback=(lambda *args: publish('progress', *args)) if not package_installed else None,
+                    cancel_callback=cancelled.is_set,
+                    partial_callback=lambda *args: publish('partial', *args),
                 )
-                self._main_translation_done_signal.emit(str(translated_text or ""))
+                publish('done', str(translated_text or ''))
             except (translater.ArgosInstallCancelledError, translater.TranslationCancelledError):
-                self._argos_translation_cancelled_signal.emit()
+                publish('cancel')
             except translater.OfflineProviderUnavailable as exc:
-                self._main_provider_unavailable_signal.emit(provider_request_id, exc.issue)
+                publish('unavailable', exc.issue)
             except Exception as exc:
-                logging.getLogger("clickntranslate.translation").exception(
-                    "%s translation failed for %s", engine, pair_label
-                )
-                self._main_translation_error_signal.emit(str(exc))
+                if not cancelled.is_set():
+                    logging.getLogger('clickntranslate.translation').exception(
+                        '%s translation failed for %s', engine, pair_label
+                    )
+                publish('error', str(exc))
 
         try:
             threading.Thread(target=worker, daemon=True).start()
         except Exception as exc:
-            self._on_main_translation_error(str(exc))
+            self._on_main_worker_event(provider_request_id, 'error', (str(exc),))
+
+    @QtCore.pyqtSlot(int, str, object)
+    def _on_main_worker_event(self, request_id, event, args):
+        if request_id != self._main_provider_request_id or not self._main_translation_running:
+            return
+        self._retire_main_translation_if_changed()
+        if not self._main_translation_running:
+            return
+        if event == 'status':
+            self._on_argos_status(*args)
+        elif event == 'progress':
+            self._on_argos_progress(*args)
+        elif getattr(self, '_main_discard_result', False):
+            if event != 'partial':
+                # An approved package install can finish independently of its
+                # obsolete text. Report that job without publishing the text.
+                error = ''
+                if self._argos_install_required and not self._argos_cancel_requested.is_set():
+                    if event == 'error':
+                        error = args[0]
+                    elif event == 'unavailable':
+                        error = args[0].message(self.current_interface_language)
+                self._finish_main_translation_state(error=error)
+        elif event == 'partial':
+            self._on_main_translation_partial(*args)
+        elif event == 'done':
+            self._on_main_translation_done(*args)
+        elif event == 'error':
+            self._on_main_translation_error(*args)
+        elif event == 'unavailable':
+            self._on_main_provider_unavailable(request_id, *args)
+        elif event == 'cancel':
+            self._on_argos_translation_cancelled()
 
     @QtCore.pyqtSlot(str, int, int)
     def _on_main_translation_partial(self, text, done, total):

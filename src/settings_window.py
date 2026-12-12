@@ -11082,6 +11082,10 @@ class SettingsWindow(QWidget):
                 apply()
         self.parent.save_config()
         _invalidate_main_config_cache()  # Сбрасываем кэш после сохранения
+        if key == 'translator_engine':
+            retire = getattr(self.parent, '_retire_main_translation_if_changed', None)
+            if callable(retire):
+                retire()
         complete = getattr(self.parent, "_complete_guide_setting", None)
         if callable(complete):
             complete(key)
