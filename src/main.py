@@ -1111,8 +1111,27 @@ def _bring_existing_to_front():
         return False
 
 # --- Диспетчер для безопасного вызова UI из потоков хоткеев ---
+def _in_hotkey_editor(widget):
+    while widget is not None:
+        if isinstance(widget, QtWidgets.QKeySequenceEdit):
+            return True
+        widget = widget.parentWidget()
+    return False
+
+
 class _HotkeyDispatcher(QtCore.QObject):
     triggered = QtCore.pyqtSignal(object)
+    recording_shortcut = False
+
+    def track_editor_focus(self, app):
+        if getattr(app, '_hotkey_focus_dispatcher', None) is not self:
+            app.focusChanged.connect(self._editor_focus_changed)
+            app._hotkey_focus_dispatcher = self
+        self._editor_focus_changed(None, app.focusWidget())
+
+    def _editor_focus_changed(self, previous, current):
+        # The listener threads may read this boolean, but never Qt widgets.
+        self.recording_shortcut = _in_hotkey_editor(current)
 
 hotkey_dispatcher = _HotkeyDispatcher()
 
@@ -1502,7 +1521,7 @@ class HotkeyListenerThread(threading.Thread):
         try:
             from macos_hotkeys import registry
             self._mac_registration = registry().register(
-                self.hotkey_str, lambda: hotkey_dispatcher.triggered.emit(self._invoke))
+                self.hotkey_str, self._queue_invoke)
         except Exception:
             logging.exception("Could not register macOS shortcut")
             hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
@@ -1534,6 +1553,9 @@ class HotkeyListenerThread(threading.Thread):
         # within 50 ms and releases it in finally before join() returns.
 
     def _queue_invoke(self):
+        # Do not replay a key pressed while recording after the user tabs away.
+        if getattr(hotkey_dispatcher, 'recording_shortcut', False) is True:
+            return
         if platform_support.IS_WINDOWS and getattr(self.callback, '_capture_hotkey_window', False) is True:
             # The GUI may consume this event after another application takes focus.
             # A zero HWND must also travel with the event, so it cannot adopt a new window.
@@ -1545,14 +1567,12 @@ class HotkeyListenerThread(threading.Thread):
     def _invoke(self, **selection_options):
         if self._stop_event.is_set():
             return
-        focus = QApplication.focusWidget()
-        while focus is not None:
-            if isinstance(focus, QtWidgets.QKeySequenceEdit):
-                return  # Recording a shortcut must not launch its old action.
-            focus = focus.parentWidget()
+        if _in_hotkey_editor(QApplication.focusWidget()):
+            return  # Focus can also move into the editor before Qt delivers the event.
         self.callback(**selection_options)
 
-    def parse_hotkey(self, hotkey_str):
+    @staticmethod
+    def parse_hotkey(hotkey_str):
         if not isinstance(hotkey_str, str) or not hotkey_str.strip():
             return 0, None
         if platform_support.IS_MAC:
@@ -11174,6 +11194,7 @@ class DarkThemeApp(QMainWindow):
 
         # Подписка на события хоткеев из потоков
         try:
+            hotkey_dispatcher.track_editor_focus(QApplication.instance())
             hotkey_dispatcher.triggered.connect(self._invoke_callback_safely)
         except Exception:
             pass
@@ -13865,6 +13886,21 @@ class DarkThemeApp(QMainWindow):
             old.join(timeout=0.5)
         self.hotkey_thread = HotkeyListenerThread(self.config.get("ocr_hotkeys", "Ctrl+O"), self.launch_ocr)
         self.hotkey_thread.start()
+
+    def hotkey_registration_identity(self, shortcut, *, existing_key=None):
+        """Compare physical bindings without registering or stopping a listener."""
+        if not shortcut or not (platform_support.IS_WINDOWS or platform_support.IS_MAC):
+            return None
+        existing = getattr(self, existing_key + '_thread', None) if existing_key else None
+        if (isinstance(existing, HotkeyListenerThread) and existing.hotkey_str.strip() == shortcut.strip()
+                and existing.is_alive()):
+            # A layout can change without changing an already-registered Win32 key.
+            double_tap, modifiers, key = existing._double_tap, existing.modifiers, existing.vk
+        else:
+            from double_tap_hotkeys import parse_double_tap
+            double_tap = parse_double_tap(shortcut) if platform_support.IS_WINDOWS else None
+            modifiers, key = (0, double_tap[1]) if double_tap else HotkeyListenerThread.parse_hotkey(shortcut)
+        return (bool(double_tap), modifiers, key) if key is not None else None
 
     def restart_all_hotkey_listeners(self):
         """Re-register every configurable global shortcut after an import."""
