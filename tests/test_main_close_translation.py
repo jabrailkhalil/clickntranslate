@@ -1,4 +1,6 @@
 """Closing to the tray and exiting have different translation lifetimes."""
+import ctypes
+from ctypes import wintypes
 import threading
 from unittest import mock
 
@@ -8,6 +10,35 @@ from PyQt5.QtTest import QTest
 
 import main
 from test_desktop_ux import app, window
+
+
+@pytest.mark.parametrize("during_startup", [False, True])
+def test_native_activation_coalesces_broadcasts_and_waits_for_the_ready_window(
+        window, app, monkeypatch, during_startup):
+    message = wintypes.MSG()
+    message.message = 0xC123
+    monkeypatch.setattr(main, "_SHOW_WINDOW_MESSAGE_ID", message.message)
+    monkeypatch.setattr(main, "_main_window_ref", None if during_startup else window)
+    native = main._SingleInstanceMessageFilter()
+    show = mock.Mock()
+    monkeypatch.setattr(window, "show_window_from_tray", show)
+    with mock.patch.object(main.QApplication, "topLevelWidgets", return_value=[window]):
+        # A broadcast is received by all top-level windows, including hidden
+        # settings and status widgets. A modal Welcome can already pump Qt.
+        for handle in range(1, 6):
+            message.hWnd = handle
+            assert native.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(message))[0]
+        app.processEvents()
+        if during_startup:
+            show.assert_not_called()
+            main._main_window_ref = window
+            native.set_ready()
+            app.processEvents()
+        show.assert_called_once_with(force_show=True)
+        show.reset_mock()
+        assert native.nativeEventFilter(b"windows_dispatcher_MSG", ctypes.addressof(message))[0]
+        app.processEvents()
+        show.assert_called_once_with(force_show=True)
 
 
 def test_standalone_result_settings_do_not_start_background_services(

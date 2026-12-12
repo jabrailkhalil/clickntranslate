@@ -70,6 +70,14 @@ class CommandServerTest(unittest.TestCase):
         self.assertTrue(self.event.wait(timeout=5))
         self.assertEqual(self.received, ["ocr"])
 
+    def test_autostart_probe_leaves_the_running_window_hidden(self):
+        self._start_server()
+        self.assertIs(single_instance.send_command_status("show", self.path, probe_only=True),
+                      single_instance.CommandStatus.ACCEPTED)
+        self.assertTrue(single_instance.send_command("ocr", self.path))
+        self.assertTrue(self.event.wait(timeout=5))
+        self.assertEqual(self.received, ["ocr"])
+
     def test_every_command_round_trips(self):
         self._start_server()
 
@@ -243,6 +251,14 @@ class CommandStatusTest(unittest.TestCase):
                       single_instance.CommandStatus.FAILED)
         self.client.close.assert_called_once_with()
         self.client.connect.assert_not_called()
+
+    def test_autostart_checks_ownership_without_sending_any_command(self):
+        self.assertIs(single_instance.send_command_status("show", "unused", probe_only=True),
+                      single_instance.CommandStatus.ACCEPTED)
+        self.client.connect.assert_called_once_with("unused")
+        self.client.sendall.assert_not_called()
+        self.client.recv.assert_not_called()
+        self.client.close.assert_called_once_with()
 
     def test_fragmented_ack_is_accepted(self):
         self.client.recv.side_effect = [b"o", b"k"]

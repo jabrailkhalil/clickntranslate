@@ -1091,13 +1091,39 @@ def _show_running_instance():
 
 class _SingleInstanceMessageFilter(QtCore.QAbstractNativeEventFilter):
     """Глобальный фильтр системного сообщения активации уже запущенного экземпляра."""
+    def __init__(self):
+        super().__init__()
+        self._waiting_for_owner = False
+        self._show_queued = False
+
+    def request_show(self):
+        if _main_window_ref is None:
+            # Welcome has its own event loop while the main window is still
+            # being constructed. Do not display that half-built window.
+            self._waiting_for_owner = True
+        elif not self._show_queued:
+            # One HWND_BROADCAST posts one message per top-level widget.
+            self._show_queued = True
+            QTimer.singleShot(0, self._deliver_show)
+
+    def set_ready(self):
+        if self._waiting_for_owner:
+            self._waiting_for_owner = False
+            self.request_show()
+
+    def _deliver_show(self):
+        try:
+            _show_running_instance()
+        finally:
+            self._show_queued = False
+
     def nativeEventFilter(self, eventType, message):
         event_name = bytes(eventType).decode("utf-8", "ignore") if isinstance(eventType, (bytes, bytearray, QtCore.QByteArray)) else str(eventType)
         if _SHOW_WINDOW_MESSAGE_ID and event_name in ("windows_generic_MSG", "windows_dispatcher_MSG"):
             try:
                 msg = wintypes.MSG.from_address(int(message))
                 if msg.message == _SHOW_WINDOW_MESSAGE_ID:
-                    QTimer.singleShot(0, _show_running_instance)
+                    self.request_show()
                     return True, 0
                 if _CLOSE_WINDOW_MESSAGE_ID and msg.message == _CLOSE_WINDOW_MESSAGE_ID:
                     QTimer.singleShot(0, _request_running_instance_exit)
@@ -17131,7 +17157,11 @@ if __name__ == "__main__":
     if (platform_support.IS_LINUX or platform_support.IS_MAC) and not LAYOUT_EDITOR_MODE:
         import single_instance
 
-        _forward_status = single_instance.send_command_status(_requested_shortcut_action or "show")
+        # A second login entry can race the first launch after a migration.
+        # Observe ownership without opening a deliberately hidden window.
+        _probe_only = not _requested_shortcut_action and _started_from_autostart()
+        _forward_status = single_instance.send_command_status(
+            _requested_shortcut_action or "show", probe_only=_probe_only)
         if _forward_status is single_instance.CommandStatus.ACCEPTED:
             if _requested_shortcut_action or _started_from_autostart():
                 sys.exit(0)  # A desktop action is forwarded without an interactive prompt.
@@ -17157,7 +17187,8 @@ if __name__ == "__main__":
         if not _command_server.bind():
             # The first connect admitted nothing. Another launch may have won
             # ownership meanwhile; forwarding once here cannot replay that call.
-            _forward_status = single_instance.send_command_status(_requested_shortcut_action or "show")
+            _forward_status = single_instance.send_command_status(
+                _requested_shortcut_action or "show", probe_only=_probe_only)
             if _forward_status is single_instance.CommandStatus.ACCEPTED:
                 if _requested_shortcut_action or _started_from_autostart():
                     sys.exit(0)
@@ -17179,9 +17210,9 @@ if __name__ == "__main__":
         from instance_lifecycle import WindowsInstanceGuard
         _instance_guard = WindowsInstanceGuard()
         if not _instance_guard.acquire():
-            if _restore_same_install():
+            if _started_from_autostart() or _restore_same_install():
                 sys.exit(0)
-            if _started_from_autostart() or not _replace_existing_instance():
+            if not _replace_existing_instance():
                 _bring_existing_to_front()
                 sys.exit(0)
             if not _instance_guard.acquire():
@@ -17232,6 +17263,8 @@ if __name__ == "__main__":
             dispose_native_application(app)
         sys.exit(75)
     _main_window_ref = window
+    if _single_instance_event_filter is not None:
+        _single_instance_event_filter.set_ready()
     if platform_support.IS_MAC:
         from macos_desktop import install_dock_reopen_handler
         app._mac_reopen_handler = install_dock_reopen_handler(
