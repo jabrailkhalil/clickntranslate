@@ -573,6 +573,8 @@ class KeyboardNavigation(QtCore.QObject):
                 self._hide_ring()
             return True
         if key in (QtCore.Qt.Key_Tab, QtCore.Qt.Key_Backtab) and not ctrl and not alt:
+            if root.property('keyboardNativeTabOrder'):
+                return False  # A scrolling form has a fixed order, not a moving visual order.
             if isinstance(focus, (QtWidgets.QTextBrowser, QtWidgets.QLabel)):
                 return False  # Its native Tab traversal also visits HTML links.
             controls = tab_stops(root)

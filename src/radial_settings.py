@@ -8,6 +8,7 @@ from PyQt5.QtCore import Qt
 from assistant_text import assistant_action_text
 from button_styles import button_palette, button_qss
 from dialog_text import dialog_action_text
+from keyboard_navigation import ActionScrollArea
 from numeric_stepper import NumericStepper
 from radial_menu import ALL_ACTIONS, available_actions, preferences
 from radial_text import radial_text, wayland_shortcut_hint
@@ -28,6 +29,7 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         actions, seconds = preferences(owner.config)
         self.setWindowTitle(radial_text(self.language, 'title'))
         self.setWindowFlag(Qt.BypassGraphicsProxyWidget, True)
+        self.setProperty('keyboardNativeTabOrder', True)
         self.setLayoutDirection(Qt.RightToLeft if self.language == 'ar' else Qt.LeftToRight)
         shell = QtWidgets.QVBoxLayout(self)
         shell.setContentsMargins(0, 0, 0, 0)
@@ -43,17 +45,31 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         title_font.setBold(True)
         title.setFont(title_font)
         box.addWidget(title)
+        # Permission explanations and the action grid may not fit vertically.
+        # Keep the header and the Save/Cancel row out of the scroll area.
+        self._scroll = ActionScrollArea()
+        self._scroll.setObjectName('radialSettingsScroll')
+        self._scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.viewport().setObjectName('radialSettingsViewport')
+        self._body = QtWidgets.QWidget()
+        self._body.setObjectName('radialSettingsBody')
+        content = QtWidgets.QVBoxLayout(self._body)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(8)
+        self._scroll.setWidget(self._body)
+        box.addWidget(self._scroll, 1)
         self.enabled = QtWidgets.QCheckBox(radial_text(self.language, 'enabled'))
         self.enabled.setChecked(owner.config.get('radial_menu_enabled') is True)
-        box.addWidget(self.enabled)
+        content.addWidget(self.enabled)
         help_label = QtWidgets.QLabel(radial_text(self.language, 'help'))
         help_label.setWordWrap(True)
-        box.addWidget(help_label)
+        content.addWidget(help_label)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        box.addWidget(self.status)
+        content.addWidget(self.status)
         # Keep the command separately selectable. In a right-to-left paragraph
         # quotes and options can appear on the wrong side of a wrapped path.
         self.command = QtWidgets.QTextEdit()
@@ -64,7 +80,7 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         self.command.setWordWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.command.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.command.setAccessibleName(radial_text(self.language, 'app-only'))
-        box.addWidget(self.command)
+        content.addWidget(self.command)
         self.enabled.toggled.connect(self._availability)
         self.controller.availability_changed.connect(self._availability)
 
@@ -78,8 +94,8 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         row.addWidget(duration)
         row.addStretch()
         row.addWidget(self.time)
-        box.addLayout(row)
-        box.addWidget(QtWidgets.QLabel(radial_text(self.language, 'actions')))
+        content.addLayout(row)
+        content.addWidget(QtWidgets.QLabel(radial_text(self.language, 'actions')))
         grid = QtWidgets.QGridLayout()
         grid.setHorizontalSpacing(14)
         self.checks = {}
@@ -91,7 +107,7 @@ class RadialSettingsDialog(CenteredFramelessDialog):
             option.toggled.connect(self._selection_changed)
             grid.addWidget(option, index // 2, index % 2)
             self.checks[action] = option
-        box.addLayout(grid)
+        content.addLayout(grid)
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch()
         cancel = QtWidgets.QPushButton(dialog_action_text(owner, 'Cancel'))
@@ -107,12 +123,15 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         background = '#17171b' if dark else '#f7f4f9'
         card.setStyleSheet(f"QFrame#radialSettingsCard {{ background:{background}; "
                            f"border:1px solid {colors['border']}; border-radius:8px; }}"
+                           "QScrollArea#radialSettingsScroll, QWidget#radialSettingsViewport, "
+                           "QWidget#radialSettingsBody { background:transparent; border:0; }"
                            f"QLabel, QCheckBox {{ color:{colors['text']}; background:transparent; }}"
                            f"QTextEdit#radialShortcutCommand {{ background:{colors['surface']}; "
                            f"color:{colors['text']}; border:1px solid {colors['border']}; border-radius:5px; }}")
         install_accent_controls(card, dark=dark)
         self.ensurePolished()
-        self._content = box
+        self._panel = box
+        self._content = content
         self._form_width = max(440, grid.minimumSize().width() + 40)
         self._availability()
 
@@ -123,9 +142,7 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         # Measure a copy. The live document must track its viewport when the
         # scrollbar appears, including for very long unbroken folder names.
         doc = self.command.document().clone()
-        margins = self._content.contentsMargins()
-        frames = 2 * (self.command.frameWidth() + self.command.parentWidget().frameWidth())
-        doc.setTextWidth(width - margins.left() - margins.right() - frames)
+        doc.setTextWidth(max(1, width - 2 * self.command.frameWidth()))
         height = doc.size().height()
         lines = doc.firstBlock().layout()
         if lines.lineCount() > 3:
@@ -156,25 +173,42 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         if command != self.command.toPlainText():
             self.command.setPlainText(command)
         show_command = self.enabled.isChecked() and bool(command)
-        # A late permission message can add several lines. Measure the card
-        # directly so Qt doesn't compress the action rows to fit the old size.
+        self.command.setVisible(show_command)
         screen = self.screen() if self.isVisible() else None
         available = screen.availableGeometry() if screen else window_position_context(self)[1]
-        width = self._form_width
-        if show_command:
-            self._fit_command(width)
-        self.command.setVisible(show_command)
-        self._content.invalidate()
-        height = self._content.totalHeightForWidth(width)
-        if height > available.height() and width < available.width():
-            width = min(available.width(), width + 160)
-            height = self._content.totalHeightForWidth(width)
-        self.resize(width, height)
+        self._resize_for_content(available, show_command)
         if screen is not None:
             frame = self.frameGeometry()
             bounded = centered_window_geometry(frame, frame, available)
             if frame != bounded:
                 self.move(bounded.topLeft())
+
+    def _resize_for_content(self, available, show_command):
+        card = self._panel.parentWidget()
+        margins = self._panel.contentsMargins()
+        card_margins = card.contentsMargins()
+        border = margins.left() + margins.right() + card_margins.left() + card_margins.right()
+        scroll_item = self._panel.itemAt(self._panel.indexOf(self._scroll))
+        chrome = self._panel.totalMinimumSize().height() - scroll_item.minimumSize().height()
+
+        def body_height(window_width, scrollbar_width=0):
+            view_width = max(1, window_width - border - scrollbar_width)
+            if show_command:
+                self._fit_command(view_width)
+            self._content.invalidate()
+            return max(self._content.minimumSize().height(),
+                       self._content.totalHeightForWidth(view_width))
+
+        width = min(self._form_width, available.width())
+        height = body_height(width)
+        if chrome + height > available.height() and width < available.width():
+            width = min(available.width(), width + 160)
+            height = body_height(width)
+        if chrome + height > available.height():
+            # A vertical scrollbar reduces the width for the wrapped status.
+            height = body_height(width, self._scroll.verticalScrollBar().sizeHint().width())
+        self._body.setMinimumHeight(height)
+        self.resize(width, min(chrome + height, available.height()))
 
     def accept(self):
         chosen = [key for key, check in self.checks.items() if check.isChecked()]

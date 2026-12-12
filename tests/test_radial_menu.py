@@ -293,6 +293,116 @@ def test_radial_wayland_long_path_is_selectable_without_widening_the_dialog(app,
         owner.deleteLater()
 
 
+def _onscreen_control(form, control):
+    origin = control.mapToGlobal(QtCore.QPoint())
+    bounds = QtCore.QRect(origin, control.size())
+    usable = form.screen().availableGeometry()
+    assert usable.contains(bounds), (control.text(), bounds, usable)
+    hit = form.childAt(form.mapFromGlobal(bounds.center()))
+    assert hit is control or hit is not None and control.isAncestorOf(hit)
+
+
+@pytest.mark.parametrize('submit', [True, False], ids=['save', 'cancel'])
+def test_permission_help_leaves_dialog_actions_mouse_reachable(app, monkeypatch, submit):
+    from dialog_text import dialog_action_text
+    from radial_settings import RadialSettingsDialog
+
+    owner = Owner('ar')
+    owner.controller.reason = 'app-only'
+    command = '"/home/user/تطبيقات/Programs & Tools/ClicknTranslate-linux-x86_64.AppImage" --radial-menu'
+    monkeypatch.setattr('platform_support.shortcut_command', lambda *_: command)
+    form = RadialSettingsDialog(owner)
+    try:
+        form.open()
+        QTest.qWait(20)
+        available = form.screen().availableGeometry()
+        form.move(available.left(), max(available.top(), available.bottom() - form.height() + 1))
+        form.enabled.click()
+        form.time.setValue(12)
+        app.processEvents()
+        cancel = next(button for button in form.findChildren(QtWidgets.QPushButton)
+                      if button.text() == dialog_action_text(owner, 'Cancel'))
+        for control in (form.save, cancel):
+            _onscreen_control(form, control)
+        QTest.mouseClick(form.save if submit else cancel, Qt.LeftButton)
+        assert not form.isVisible()
+        assert form.result() == (form.Accepted if submit else form.Rejected)
+        assert owner.calls == (['save', 'sync'] if submit else [])
+        assert owner.config.get('radial_menu_enabled', False) == submit
+        assert owner.config.get('radial_menu_seconds') == (12 if submit else None)
+    finally:
+        form.close()
+        form.deleteLater()
+        owner.controller.dispose()
+        owner.deleteLater()
+
+
+def test_long_radial_help_keeps_body_reachable_by_tab_and_footer_by_enter(app, monkeypatch):
+    from dialog_text import dialog_action_text
+    from keyboard_navigation import install_keyboard_navigation
+    from radial_settings import RadialSettingsDialog
+
+    owner = Owner('ar')
+    owner.config['radial_menu_enabled'] = True
+    owner.controller.reason = 'app-only'
+    command = '"/home/علي/' + 'W' * 180 + '/ClicknTranslate.AppImage" --radial-menu'
+    monkeypatch.setattr('platform_support.shortcut_command', lambda *_: command)
+    monkeypatch.setattr(QtWidgets.QApplication, 'platformName', staticmethod(lambda: 'wayland'))
+    had_navigation = hasattr(app, '_keyboard_navigation')
+    install_keyboard_navigation(app)
+    form = RadialSettingsDialog(owner)
+    try:
+        form.open()
+        QTest.qWait(20)
+        _onscreen_control(form, form.save)
+        scroll = form.findChild(QtWidgets.QScrollArea)
+        bar = scroll.verticalScrollBar() if scroll is not None else None
+        if scroll is not None:
+            assert scroll.horizontalScrollBar().maximum() == 0
+            bar.setValue(0)
+        cancel = next(button for button in form.findChildren(QtWidgets.QPushButton)
+                      if button.text() == dialog_action_text(owner, 'Cancel'))
+        form.enabled.setFocus(Qt.TabFocusReason)
+        visited = set()
+        scrolled = False
+        for _ in range(len(form.checks) + 10):
+            focus = form.focusWidget()
+            if focus in form.checks.values():
+                visited.add(focus)
+                _onscreen_control(form, focus)
+                scrolled |= bar is not None and bar.value() > 0
+            if focus in (cancel, form.save):
+                # Scrolling must not jump to the footer and skip lower rows.
+                assert visited == set(form.checks.values())
+            if focus is form.save:
+                break
+            QTest.keyClick(focus or form, Qt.Key_Tab)
+            app.processEvents()
+        if bar is not None and bar.maximum():
+            assert scrolled
+        assert form.focusWidget() is form.save
+        QTest.keyClick(form.save, Qt.Key_Backtab, Qt.ShiftModifier)
+        assert form.focusWidget() is cancel
+        QTest.keyClick(cancel, Qt.Key_Tab)
+        assert form.focusWidget() is form.save
+        QTest.keyClick(form.save, Qt.Key_Return)
+        assert form.result() == form.Accepted and owner.calls == ['save', 'sync']
+        form.open()
+        QTest.qWait(20)
+        QTest.keyClick(form.focusWidget() or form, Qt.Key_Escape)
+        assert not form.isVisible() and form.result() == form.Rejected
+        assert owner.calls == ['save', 'sync']
+    finally:
+        form.close()
+        form.deleteLater()
+        owner.controller.dispose()
+        owner.deleteLater()
+        if not had_navigation:
+            app.removeEventFilter(app._keyboard_navigation)
+            app._keyboard_navigation.deleteLater()
+            del app._keyboard_navigation
+
+
 def test_ui_dispatch_preserves_source_and_cancel_never_runs_action(monkeypatch):
     owner = Owner()
     controller = owner.controller
