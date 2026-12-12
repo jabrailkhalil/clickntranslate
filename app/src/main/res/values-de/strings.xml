@@ -1128,7 +1128,7 @@
     <string name="region_picker_btn_confirm">Bestätigen</string>
     <string name="region_picker_btn_cancel">Abbrechen</string>
     <string name="region_picker_btn_redo">Zurückziehen</string>
-    <string name="default_prompt">Sie sind ein professioneller Übersetzer {source} Text in {target}. Regeln:\n1. Halten Sie die richtigen Nomen (Namen der Menschen, Orte, etc.);\n2. Klingt natürlich und fließend, vermeiden wörtliche Phrasierung;\n3. Nur die Übersetzung ausgeben — keine Erklärungen, keine Zitate.\nText:\n</string>
+    <string name="default_prompt">Übersetze den folgenden Text. Ausgangssprache: {source}. Zielsprache: {target}.\nSchreibe die Namen von Personen und Orten im gesamten Text einheitlich.\nWähle natürliche Formulierungen, die zum Kontext passen.\nGib nur die Übersetzung aus, ohne Erläuterungen oder umschließende Anführungszeichen.\nAusgangstext\n</string>
     <string name="err_openai_no_api_key">API Schlüssel nicht konfiguriert</string>
     <string name="err_openai_parse_failed_format">Nicht auf Parse Antwort: %1$s</string>
     <string name="err_openai_no_choices">Antwort hat keine Wahl.message.content</string>

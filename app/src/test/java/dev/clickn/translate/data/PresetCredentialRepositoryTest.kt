@@ -248,6 +248,24 @@ class PresetCredentialRepositoryTest {
     }
 
     @Test
+    fun promptRefreshPreservesCustomTextEvenWithAnUnavailableKeystore() = runBlocking {
+        val fixture = Fixture()
+        val repo = fixture.repo()
+        val prompt = "Translate {source} to {target}".padEnd(284, '.')
+        val dictionary = "Word in {source}, notes in {target}".padEnd(1759, '!')
+        repo.update { it.copy(promptTemplate = prompt, dictionaryPrompt = dictionary) }
+        val fields = listOf("prompt", "dictionary_prompt")
+        val stored = fields.map { fixture.encryptedValue(it) }
+        fixture.cipher.failRead = true
+        repo.migrateBundledPromptsIfNeeded()
+        fixture.cipher.failRead = false
+        repo.migrateBundledPromptsIfNeeded()
+        assertEquals(stored, fields.map { fixture.encryptedValue(it) })
+        assertEquals(prompt, repo.get().promptTemplate)
+        assertEquals(dictionary, repo.get().dictionaryPrompt)
+    }
+
+    @Test
     fun legacyPlaintextSurvivesALockedUpgradeAndIsEncryptedWhenTheKeystoreReturns() = runBlocking {
         val fixture = Fixture()
         val repo = fixture.repo()

@@ -164,6 +164,35 @@ class WordResultPromptTest {
     }
 
     @Test
+    fun localizedTranslationTemplatesKeepLanguageNamesSeparateFromInstructions() {
+        val res = requireNotNull(sourceFile("src/main/res/values/strings.xml").parentFile?.parentFile)
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val failures = mutableListOf<String>()
+        res.listFiles().orEmpty().filter { it.name.startsWith("values") }.forEach { dir ->
+            val file = File(dir, "strings.xml")
+            if (!file.isFile) return@forEach
+            val nodes = parser.parse(file).getElementsByTagName("string")
+            val node = (0 until nodes.length).map(nodes::item).firstOrNull {
+                it.attributes.getNamedItem("name")?.nodeValue == "default_prompt"
+            } ?: return@forEach
+            val prompt = node.textContent.replace("\\n", "\n")
+            val request = OpenAiRequestPolicy.resolve(
+                "Hola", prompt, "Spanish", "German", "", dev.clickn.translate.data.OpenAiRequestOptions(), 30,
+            )
+            val instruction = request.systemMessage
+            assertTrue(dir.name, prompt.endsWith("\n") && instruction.startsWith(
+                prompt.replace("{source}", "Spanish").replace("{target}", "German"),
+            ))
+            for (name in listOf("Spanish", "German")) {
+                if (!Regex("(?<![\\p{L}\\p{M}])$name(?![\\p{L}\\p{M}])").containsMatchIn(instruction)) {
+                    failures.add("${dir.name} $name")
+                }
+            }
+        }
+        assertTrue(failures.toString(), failures.isEmpty())
+    }
+
+    @Test
     fun localizedDictionaryExamplesRemainValidParserInputs() {
         val res = requireNotNull(sourceFile("src/main/res/values/strings.xml").parentFile?.parentFile)
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()

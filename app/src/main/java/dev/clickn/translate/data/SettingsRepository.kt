@@ -2,6 +2,7 @@
 package dev.clickn.translate.data
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -15,7 +16,9 @@ import dev.clickn.translate.R
 import dev.clickn.translate.capture.CaptureRegion
 import dev.clickn.translate.capture.CaptureRegionBorderStyle
 import dev.clickn.translate.capture.normalizedCaptureRegionBorderWidthDp
+import dev.clickn.translate.util.sha256Hex
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +35,21 @@ private fun normalizeLoopFrameSimilarity(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0.50f, 0.99f) else 0.95f
 
 private fun normalizeLoopTextStableDuration(value: Long): Long = value.coerceIn(200L, 2000L)
+
+// SHA-256 of the UTF-8 strings returned by Resources in 1.8.3, after Android's
+// whitespace and escape handling. Editing any character makes the prompt custom.
+private val originalTranslationPrompts = mapOf(
+    "8c02fdc8a0c78fedeb80297d7574710dacaedecff39b8fe1c73c53e018f11c0f" to "ru",
+    "ba498bedd01f090948fd0a49a42d65f9a4377bdf3918e7e858ca997fffccc896" to "es",
+    "fb06039984349ad0eaf8ee11511af4af4d9bc620e79eff7ff45de8f166976f84" to "de",
+    "106d7e0226e7f59df96deaca6be7d8d0f9437d58f7916bbd7318dad4f06b890e" to "fr",
+)
+private val originalDictionaryPrompts = mapOf(
+    "8d10cda5acb712d0ea55a7c967d4dbce83f410d687959fd30310e8cdb26cf842" to "ru",
+    "eb8bb6544902aee65da1088515bf58db5711114aa2e73dd4513f0b491477f858" to "es",
+    "e0f030ca070cadd5b85c88c479ede0c19838eeb6f89f289f07aaac7f1406f8c6" to "de",
+    "99de71a40022a1d06a4e67ebca08cd5269dd3dce196ff7120e7cf964c587bc4f" to "fr",
+)
 
 @Singleton
 class SettingsRepository internal constructor(
@@ -369,6 +387,25 @@ class SettingsRepository internal constructor(
             }
         }
         return migrated
+    }
+
+    internal suspend fun migrateBundledPromptsIfNeeded() {
+        settingsStore.edit { prefs ->
+            fun refresh(key: Preferences.Key<String>, originals: Map<String, String>, resource: Int) {
+                val stored = prefs[key] ?: return
+                val previous = secretCodec.decodeStored(stored) ?: return
+                // Avoid copying or hashing long user-authored text during startup.
+                if (previous.length > 2048) return
+                val tag = originals[sha256Hex(previous.toByteArray())] ?: return
+                // Preserve the template's language even if the UI has changed since setup.
+                val config = Configuration(context.resources.configuration).apply {
+                    setLocale(Locale.forLanguageTag(tag))
+                }
+                prefs.putSecure(key, context.createConfigurationContext(config).getString(resource))
+            }
+            refresh(Keys.Prompt, originalTranslationPrompts, R.string.default_prompt)
+            refresh(Keys.DictionaryPrompt, originalDictionaryPrompts, R.string.default_dictionary_prompt)
+        }
     }
 
     suspend fun migrateTextOrientationAutoDetectDefaultOnIfNeeded(): Boolean {

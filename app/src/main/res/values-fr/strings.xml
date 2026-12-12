@@ -1128,7 +1128,7 @@
     <string name="region_picker_btn_confirm">Confirmer</string>
     <string name="region_picker_btn_cancel">Annuler</string>
     <string name="region_picker_btn_redo">Redraw</string>
-    <string name="default_prompt">Vous êtes un traducteur professionnel {source}  texte dans {target}. Règles :\n1. Garder les noms appropriés (noms des personnes, lieux, etc.);\n2. Saine nature et couramment, évitez les phrasés littérales;\n3. Produit la traduction seulement — pas d\'explications, pas de citations.\n Texte :\n</string>
+    <string name="default_prompt">Traduis le texte suivant. Langue source : {source}. Langue cible : {target}.\nGarde la même orthographe pour les noms de personnes et de lieux tout au long du texte.\nChoisis des formulations naturelles adaptées au contexte.\nRenvoie uniquement la traduction, sans commentaire ni guillemets autour du texte.\nTexte à traduire\n</string>
     <string name="err_openai_no_api_key">API  Clé non configurée</string>
     <string name="err_openai_parse_failed_format">Échec de la réponse à l\'analyse : %1$s</string>
     <string name="err_openai_no_choices">La réponse n\'a pas de choix.message.content</string>

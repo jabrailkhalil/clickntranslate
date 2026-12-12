@@ -1128,7 +1128,7 @@
     <string name="region_picker_btn_confirm">Confirmación</string>
     <string name="region_picker_btn_cancel">Cancelar</string>
     <string name="region_picker_btn_redo">Redraw</string>
-    <string name="default_prompt">Usted es un traductor profesional. Traducir lo siguiente {source} texto en {target}Reglas:\n1. Mantener los nombres apropiados (nombres de personas, lugares, etc.);\n2. Sonido natural y fluido, evite la frase literal;\n3. Exponer la traducción solamente —sin explicaciones, sin presupuestos.\nTexto:\n</string>
+    <string name="default_prompt">Traduce el siguiente texto de {source} a {target}.\nMantén la misma forma de los nombres de personas y lugares en todo el texto.\nUsa expresiones naturales que se ajusten al contexto.\nDevuelve solo la traducción, sin comentarios ni comillas que la enmarquen.\nTexto original\n</string>
     <string name="err_openai_no_api_key">API Clave no configurada</string>
     <string name="err_openai_parse_failed_format">Failed to parse response: %1$s</string>
     <string name="err_openai_no_choices">Respuesta no tiene opciones.message.content</string>
