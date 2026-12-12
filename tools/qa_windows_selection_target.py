@@ -351,6 +351,10 @@ def exercise(report, directory, exchange):
                   replace_selection_select_all=False, notifications=False)
     Path(main.get_data_file('config.json')).write_text(json.dumps(config), encoding='utf-8')
     window = main.DarkThemeApp(background_services=False)
+    # Skip unrelated startup tasks and default shortcuts. Enable precisely the
+    # companion, quick selection and the listeners owned by this WPF scenario.
+    window._background_services = True
+    main.hotkey_dispatcher.triggered.connect(window._invoke_callback_safely)
     window.create_tray_icon()
     window.show()
     window.start_button.click()
@@ -523,6 +527,8 @@ def exercise(report, directory, exchange):
         if assistant is not None and not sip.isdeleted(assistant):
             assistant.dispose()
         window.tray_icon.hide()
+        main.hotkey_dispatcher.triggered.disconnect(window._invoke_callback_safely)
+        window._background_services = False
         window.force_quit = True
         window.close()
         assert QtCore.QThreadPool.globalInstance().waitForDone(5000)
