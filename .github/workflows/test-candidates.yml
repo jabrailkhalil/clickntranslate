@@ -5,6 +5,10 @@ on:
     branches: [codex/test-candidates-20261025]
   workflow_dispatch:
     inputs:
+      linux_transition:
+        description: Check Linux AppImage migration in isolation, saving only diagnostics
+        type: boolean
+        default: false
       windows_transition:
         description: Run Windows migration tests only (portable candidate and public 1.8.2 and 1.8.3 updaters)
         type: boolean
@@ -15,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: test-candidates-${{ github.ref }}-${{ inputs.windows_transition && 'windows' || 'unix' }}
+  group: test-candidates-${{ github.ref }}-${{ inputs.windows_transition && 'windows' || inputs.linux_transition && 'linux' || 'unix' }}
   cancel-in-progress: true
 
 jobs:
@@ -128,6 +132,25 @@ jobs:
               xvfb-run -a "$binary" --appimage-extract-and-run --candidate-smoke-test \
                 "$PWD/build/candidate/native/attempt-$attempt/report.json"
           done
+      - name: Read the 1.8.2 update helper at its release commit
+        if: inputs.linux_transition
+        uses: actions/checkout@v4
+        with:
+          ref: 6482232b43e031c82415eef5c7b74362cd080cd0
+          sparse-checkout: src
+          path: build/legacy/1.8.2
+          persist-credentials: false
+      - name: Read the 1.8.3 update helper at its release commit
+        if: inputs.linux_transition
+        uses: actions/checkout@v4
+        with:
+          ref: d9e4953156633462b2ae99beb96ab146c872f252
+          sparse-checkout: src
+          path: build/legacy/1.8.3
+          persist-credentials: false
+      - name: Exercise public AppImages, old updaters and the new recovery path
+        if: inputs.linux_transition
+        run: xvfb-run -a "$VENV/bin/python" tools/qa_linux_candidate_transition.py
       - name: Record exact candidate source
         if: always()
         run: |
@@ -141,10 +164,14 @@ jobs:
           name: linux-candidate-checks
           path: |
             build/candidate
+            build/linux-migrations/*/result.json
+            build/linux-migrations/*/*.log
+            build/linux-migrations/*/.cnt-stage-*/*.log
             build/ClicknTranslate-linux/warn-*.txt
           retention-days: 14
           if-no-files-found: warn
       - name: Keep unpublished Linux files
+        if: ${{ !inputs.linux_transition }}
         uses: actions/upload-artifact@v4
         with:
           name: linux-test-candidate
@@ -159,7 +186,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: ${{ !inputs.windows_transition }}
+    if: ${{ !inputs.windows_transition && !inputs.linux_transition }}
     uses: ./.github/workflows/macos.yml
     with:
       architecture: all
