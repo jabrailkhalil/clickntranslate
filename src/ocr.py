@@ -7453,19 +7453,25 @@ class FullScreenTranslateOverlay(QWidget):
         start_font_size = max(7, min(30, int(source_line_height * 0.72)))
         flags = directional_text_flags(text) | QtCore.Qt.AlignVCenter | QtCore.Qt.TextSingleLine
 
-        chosen_font = QtGui.QFont("Segoe UI", 6)
-        required_width = source_rect.width()
+        # A long response can take more time to shape at every candidate
+        # size than the rest of the overlay. When space is under two pixels
+        # per character, check whether even 6 pt at 50% stretch is too wide.
+        # Length alone cannot decide this: marks may have zero advance.
+        smallest_width = None
+        if len(text) * 2 > available_width:
+            smallest_width = QtGui.QFontMetrics(QtGui.QFont("Segoe UI", 6)).horizontalAdvance(text)
+            if smallest_width > available_width * 2:
+                start_font_size = 6
         for font_size in range(start_font_size, 5, -1):
             font = QtGui.QFont("Segoe UI", font_size)
             metrics = QtGui.QFontMetrics(font)
-            measured_width = metrics.horizontalAdvance(str(text or "")) + pad * 2
-            measured_height = metrics.height() + 1
+            if font_size > 6 and metrics.height() + 1 > source_rect.height():
+                continue
             chosen_font = font
-            required_width = measured_width
-            if (
-                measured_width <= available_width
-                and measured_height <= source_rect.height()
-            ):
+            text_width = (smallest_width if font_size == 6 and smallest_width is not None
+                          else metrics.horizontalAdvance(text))
+            required_width = text_width + pad * 2
+            if required_width <= available_width:
                 break
 
         required_width = min(available_width, max(source_rect.width(), required_width))
@@ -7484,9 +7490,8 @@ class FullScreenTranslateOverlay(QWidget):
         # ellipsis.
         pad = min(pad, max(0.0, (bg_rect.width() - 1) / 2))
         available_text_width = max(1.0, bg_rect.width() - pad * 2)
-        measured_width = QtGui.QFontMetrics(chosen_font).horizontalAdvance(str(text or ""))
-        if measured_width > available_text_width:
-            stretch = max(50, min(100, int(100 * available_text_width / measured_width)))
+        if text_width > available_text_width:
+            stretch = max(50, min(100, int(100 * available_text_width / text_width)))
             chosen_font.setStretch(stretch)
 
         draw_rect = bg_rect.adjusted(pad, 0.0, -pad, 0.0)
