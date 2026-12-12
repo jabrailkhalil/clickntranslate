@@ -7294,6 +7294,17 @@ def _resolve_translation_provider(widget, engine, source, target, language):
     return choice
 
 
+def _main_recovery_context(owner):
+    """A provider prompt runs a nested event loop. Retry only its original draft."""
+    if (getattr(owner, "force_quit", False) or getattr(owner, "settings_window", None) is not None
+            or getattr(getattr(owner, "_image_importer", None), "busy", False)):
+        return None
+    config = getattr(owner, "config", {})
+    return (getattr(owner, "_main_provider_request_id", 0), getattr(owner, "_main_input_draft", ""),
+            config.get("main_translation_source_language"), config.get("main_translation_target_language"),
+            config.get("translator_engine"))
+
+
 class TranslationResultDialog(QDialog):
     """Editable source and result, with requests bound to an exact input revision."""
 
@@ -8033,8 +8044,9 @@ class TranslationResultDialog(QDialog):
                  if has_source or validate_selected_engine else None)
         if issue is not None:
             self._set_status(issue.message(self.lang), provider_issue=issue)
+            revision = self._request_id
             chosen = _resolve_translation_provider(self, engine, self.source_code, self.target_code, self.lang)
-            if not chosen:
+            if not chosen or self._closed or revision != self._request_id:
                 return
             self._engine_override = True
             self.set_window_engine(provider_display_name(chosen, self.lang))
@@ -8093,6 +8105,8 @@ class TranslationResultDialog(QDialog):
         self._set_status(issue.message(self.lang), provider_issue=issue)
         from translation_availability import offer_provider_recovery
         chosen = offer_provider_recovery(self, issue, TRANSLATION_PROVIDER_OPTIONS, self.lang)
+        if self._closed or request_id != self._request_id:
+            return
         if chosen == 'install':
             self._open_provider_settings()
         elif chosen:
@@ -16668,21 +16682,27 @@ class DarkThemeApp(QMainWindow):
     def _confirm_argos_package_install(self, pair_label):
         from translation_availability import MissingProvider, offer_provider_recovery
         source, target = (part.strip().lower() for part in pair_label.split('→'))
+        context = _main_recovery_context(self)
+        if context is None:
+            return False
         choice = offer_provider_recovery(self, MissingProvider('argos', source, target),
                                          TRANSLATION_PROVIDER_OPTIONS, self.current_interface_language,
                                          allow_download=True)
+        if context != _main_recovery_context(self):
+            return False
         if choice == 'download':
             return True
         if choice == 'install':
             _open_translation_packages(self, 'argos', source, target)
-        elif choice:
-            self._set_translation_provider(choice)
+        elif choice and self._set_translation_provider(choice):
             self.translate_input_text()
         return False
 
     def _set_translation_provider(self, engine):
-        self.config['translator_engine'] = engine
-        self.save_config()
+        # Retries read the active provider from the persisted profile. A failed
+        # switch must never retry on a different service or leak into a later save.
+        if not try_save_preferences(self, {'translator_engine': engine}):
+            return False
         invalidate_config_cache()
         panel = getattr(self, 'main_engine_status_panel', None)
         summary = panel.findChild(QLabel, 'mainTranslatorSummary') if panel is not None else None
@@ -16691,6 +16711,7 @@ class DarkThemeApp(QMainWindow):
         settings = getattr(self, '_cached_settings_window', None)
         if settings is not None:
             settings._set_translator_combo_silently(engine)
+        return True
 
     def _show_argos_progress(self, text, percent=0, determinate=False):
         if self._argos_progress is None:
@@ -16784,6 +16805,7 @@ class DarkThemeApp(QMainWindow):
             self._argos_progress.close_button.setEnabled(False)
 
     def _finish_main_translation_state(self, translated_text=None, error=''):
+        self._main_retry_context = None
         package_task = self._argos_install_required
         self._update_main_preview_windows(translated_text, error=error)
         self._main_translation_running = False
@@ -16875,11 +16897,13 @@ class DarkThemeApp(QMainWindow):
                 settings.show_ocr_language_manager('argos', source_code, target_code)
                 return
         if engine != 'argos':
+            context = _main_recovery_context(self)
             chosen = _resolve_translation_provider(self, engine, source_code, target_code, self.current_interface_language)
-            if not chosen:
+            if not chosen or context is None or context != _main_recovery_context(self):
                 return
             if chosen != engine:
-                self._set_translation_provider(chosen)
+                if not self._set_translation_provider(chosen):
+                    return
                 engine = chosen
         pair_label = f"{source_code.upper()}→{target_code.upper()}"
 
@@ -16887,6 +16911,7 @@ class DarkThemeApp(QMainWindow):
         self._main_discard_result = False
         self._main_provider_request_id = getattr(self, '_main_provider_request_id', 0) + 1
         provider_request_id = self._main_provider_request_id
+        self._main_retry_context = _main_recovery_context(self)
         notify_activity(self, 'busy')
         self._argos_install_required = not package_installed
         self._argos_cancel_enabled = not package_installed
@@ -16972,15 +16997,17 @@ class DarkThemeApp(QMainWindow):
             self._on_argos_translation_cancelled()
             return
         background = self._argos_install_required and getattr(self._argos_progress, '_user_minimized', False)
+        context = self._main_retry_context
         self._finish_main_translation_state(error=issue.message(self.current_interface_language))
-        if background:
-            return  # The download center already shows the failure and its cause.
+        if background or context is None or context != _main_recovery_context(self):
+            return  # Never offer to send a newer draft to an alternative provider.
         from translation_availability import offer_provider_recovery
         chosen = offer_provider_recovery(self, issue, TRANSLATION_PROVIDER_OPTIONS, self.current_interface_language)
+        if context != _main_recovery_context(self):
+            return
         if chosen == 'install':
             _open_translation_packages(self, issue.engine, issue.source, issue.target)
-        elif chosen:
-            self._set_translation_provider(chosen)
+        elif chosen and self._set_translation_provider(chosen):
             self.translate_input_text()
 
     @QtCore.pyqtSlot(str)
