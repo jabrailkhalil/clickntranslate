@@ -445,7 +445,7 @@ class OverlayAttachmentRecoveryDeviceTest {
 
     private fun tapReadingCard(
         text: String, expected: String?, at: (android.text.Layout) -> Int,
-        progress: Float = .8f, dragAway: Boolean = false,
+        progress: Float = .8f, dragAway: Boolean = false, disableBeforeUp: Boolean = false,
     ) {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         val context = windowContext()
@@ -481,6 +481,7 @@ class OverlayAttachmentRecoveryDeviceTest {
                     }
                     send(MotionEvent.ACTION_DOWN, 0, x)
                     if (dragAway) send(MotionEvent.ACTION_MOVE, 25, x + 120f)
+                    if (disableBeforeUp) panel.setSourceWordLookupEnabled(false)
                     send(MotionEvent.ACTION_UP, 55, x)
                     val reason = "text=$text glyph=$offset touch=$x,$y callbacks=$events"
                     assertEquals(reason, listOfNotNull(expected), events.map { it.first })
@@ -495,6 +496,9 @@ class OverlayAttachmentRecoveryDeviceTest {
 
     @Test fun rightHalfOfTheLastLetterOpensTheWord() =
         tapReadingCard("read this", "this", { 8 })
+
+    @Test fun disablingDictionaryLookupDuringATapPreventsOpeningTheWord() =
+        tapReadingCard("read this", null, { 8 }, disableBeforeUp = true)
 
     @Test fun whitespaceNextToTheFirstLetterDoesNotOpenAWord() =
         tapReadingCard("read this", null, { 4 })

@@ -99,7 +99,9 @@ class DictionaryLibraryWiringTest {
                 "app/src/main/java/dev/clickn/translate/overlay/TranslationCardOverlay.kt",
                 listOf(
                     "setSourceWordLookupEnabled",
-                    "event.actionMasked == MotionEvent.ACTION_UP && sourceWordLookupEnabled",
+                    "MotionEvent.ACTION_UP -> if (gesture.end(",
+                    "sourceWordLookupEnabled && !hasSelection()",
+                    "wordAndAnchor(this, event.x, event.y)",
                     "settings.dictionaryTapLookupEnabled",
                 ),
             ),

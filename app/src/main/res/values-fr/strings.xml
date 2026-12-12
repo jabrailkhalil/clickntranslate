@@ -366,7 +366,7 @@
     <string name="settings_mlkit_unsupported_source_language">Le kit ML ne supporte pas la langue source sélectionnée : %1$s</string>
     <string name="settings_mlkit_unsupported_target_language">Le kit ML ne supporte pas la langue cible sélectionnée : %1$s</string>
     <string name="mlkit_missing_models_dialog_title">Modèles de langage sur l\'appareil non prêts</string>
-    <string name="mlkit_missing_models_dialog_message">Pour traduire de %1$s vers %2$s sur cet appareil, téléchargez les modèles suivants · %3$s.\n\nUn seul modèle par langue suffit pour traduire dans les deux sens avec les autres langues téléchargées.</string>
+    <string name="mlkit_missing_models_dialog_message">Pour traduire de %1$s vers %2$s sur cet appareil, téléchargez les modèles %3$s.\n\nUn seul modèle par langue suffit pour traduire dans les deux sens avec les autres langues téléchargées.</string>
     <string name="mlkit_missing_models_dialog_download">Télécharger les modèles requis</string>
     <string name="mlkit_missing_models_dialog_switch_llm">Passez au nuage LLM</string>
     <string name="settings_youdao_app_key">Youdao ID de l\'application (API  Clé)</string>
@@ -565,7 +565,7 @@
     <string name="settings_tts_emotion_placeholder">Par exemple neutre / heureux / triste / en colère</string>
     <string name="settings_tts_speed_format">Taux d\'élocution : %1$.2fx</string>
     <string name="settings_tts_pitch_format">Emplacement: %1$.2fx</string>
-    <string name="settings_tts_gain_format">Gain de lecture · %1$d dB</string>
+    <string name="settings_tts_gain_format">Gain de lecture — %1$d dB</string>
     <string name="settings_tts_gain_hint">Le gain agit sur la lecture via HTTP, Volcengine, MiniMax et MiMo. Les voix système Android conservent leur propre volume. Un gain excessif peut déformer ou compresser le son.</string>
     <string name="settings_tts_minimax_pitch_format">Emplacement: %1$d semi-tonnes</string>
     <string name="settings_tts_http_base_url">TTS HTTP Base URL</string>
@@ -653,7 +653,7 @@
     <string name="settings_baidu_endpoint_webimage">Image Web</string>
     <string name="settings_baidu_endpoint_accurate">Précis</string>
     <string name="settings_baidu_endpoint_accurate_loc">Précision + emplacement</string>
-    <string name="settings_baidu_current_format">Sélection actuelle · %1$s %2$s%3$s</string>
+    <string name="settings_baidu_current_format">Sélection actuelle — %1$s %2$s%3$s</string>
     <string name="settings_baidu_with_loc_hint">\n Avec emplacement: superposition s\'active dans chaque boîte de texte</string>
     <string name="settings_baidu_no_loc_hint">\n Sans emplacement : empile du texte verticalement à gauche de l\'écran</string>
     <string name="settings_tencent_id_label">Tencent SecretId</string>
@@ -662,7 +662,7 @@
     <string name="settings_tencent_endpoint_general_basic">Impression générale</string>
     <string name="settings_tencent_endpoint_general_accurate">Précis</string>
     <string name="settings_tencent_endpoint_recognize_agent">Agent</string>
-    <string name="settings_tencent_current_format">Sélection actuelle · %1$s %2$s</string>
+    <string name="settings_tencent_current_format">Sélection actuelle — %1$s %2$s</string>
     <string name="settings_preprocess_upscale">2× haut de gamme (améliore le petit texte)</string>
     <string name="settings_preprocess_upscale_help">Agrandit la capture avant l’OCR pour faciliter la lecture des petits caractères sur l’appareil. Les services en ligne peuvent renvoyer les coordonnées de l’image agrandie et décaler la traduction.</string>
     <string name="settings_preprocess_upscale_cloud_warning">Évitez 2× haut de gamme avec le nuage OCR; les positions de recouvrement traduites peuvent se déplacer.</string>
@@ -677,7 +677,7 @@
     <string name="settings_theme_paper_light">Feu de papier</string>
     <string name="settings_theme_frost_glass">Verre de givre</string>
     <string name="settings_theme_custom">Personnalisé</string>
-    <string name="settings_textsize_label_format">Taille du texte · %1$d sp</string>
+    <string name="settings_textsize_label_format">Taille du texte — %1$d sp</string>
     <string name="settings_text_style_label">Style de texte de traduction</string>
     <string name="settings_text_style_bold">Poêle</string>
     <string name="settings_text_style_italic">italique</string>
@@ -711,7 +711,7 @@
     <string name="settings_color_brightness_decrease">Diminution de la luminosité</string>
     <string name="settings_overlay_font_label">Police de traduction</string>
     <string name="settings_overlay_font_default">Par défaut du système</string>
-    <string name="settings_overlay_font_current_format">Police actuelle · %1$s</string>
+    <string name="settings_overlay_font_current_format">Police actuelle — %1$s</string>
     <string name="settings_overlay_font_import">Importer .ttf</string>
     <string name="settings_overlay_font_reset">Utiliser par défaut</string>
     <string name="settings_overlay_font_import_success">Police importée.</string>
@@ -809,7 +809,7 @@
     <string name="performance_overlay_ocr">OCR: %1$s</string>
     <string name="performance_overlay_init">Init: %1$s</string>
     <string name="performance_overlay_prefill">Préremplissage: %1$s (%2$s, %3$s)</string>
-    <string name="performance_overlay_decode">Décodage · %1$s (%2$s, %3$s)</string>
+    <string name="performance_overlay_decode">Décodage — %1$s (%2$s, %3$s)</string>
     <string name="performance_overlay_total">Total général %1$s</string>
     <string name="performance_overlay_memory">Mémoire : %1$s</string>
     <string name="performance_overlay_cpu">CPU: %1$s</string>
@@ -946,7 +946,7 @@
     <string name="settings_search_item_floating_window_reset">Réinitialiser la taille et la position de la fenêtre</string>
     <string name="settings_paddle_status_missing_hint">PaddleOCR  pas téléchargé. Utilisez le téléchargement automatique, ou importer des fichiers modèles locaux.</string>
     <string name="settings_paddle_download_failed_format">Le téléchargement a échoué : %1$s</string>
-    <string name="settings_paddle_imported_format">Fichiers importés · %1$d → %2$s</string>
+    <string name="settings_paddle_imported_format">Fichiers importés — %1$d → %2$s</string>
     <string name="settings_ocr_chip_manga_ocr_ja">Manga OCR (JA)</string>
     <string name="ocr_engine_manga_ocr_ja">MANGA_OCR_JA</string>
     <string name="settings_manga_ocr_model_name">manga-ocr 2025 (l0wgear)</string>
@@ -964,7 +964,7 @@
     <string name="settings_manga_ocr_progress_done_format">✓ %1$s terminé (%2$d Ko) — %3$s</string>
     <string name="settings_manga_ocr_progress_failed_format">[%1$s] %2$s  échoué: %3$s</string>
     <string name="settings_manga_ocr_download_failed_format">Le téléchargement a échoué : %1$s</string>
-    <string name="settings_manga_ocr_imported_format">Fichiers importés · %1$d → %2$s</string>
+    <string name="settings_manga_ocr_imported_format">Fichiers importés — %1$d → %2$s</string>
     <string name="log_title">Registres</string>
     <string name="log_copy">Copier dans le presse-papiers</string>
     <string name="log_share">Partager les journaux</string>
@@ -989,7 +989,7 @@
     <string name="log_card_source_format">Source: %1$s</string>
     <string name="log_card_translated_format">Traduction: %1$s</string>
     <string name="log_capture_image_content_description">OCR screenshot utilisé pour cette entrée de journal</string>
-    <string name="log_capture_image_missing_format">Capture d’écran introuvable · %1$s</string>
+    <string name="log_capture_image_missing_format">Capture d’écran introuvable — %1$s</string>
     <string name="log_capture_image_dialog_title">OCR capture d\'écran</string>
     <string name="log_export_options_title">Registres d\'exportation</string>
     <string name="log_export_options_message">Choisissez ce qu\'il faut inclure dans l\'exportation partagée.</string>
@@ -1050,7 +1050,7 @@
     <string name="log_msg_loop_off">Mode boucle désactivé</string>
     <string name="log_msg_loop_on">Mode boucle</string>
     <string name="log_msg_capture_failed">La capture a échoué : pas de cadre (peut avoir besoin de ré-autorisation / Shizuku non disponible)</string>
-    <string name="log_msg_capture_frame_dumped_format">Capture d’écran OCR enregistrée · %1$s</string>
+    <string name="log_msg_capture_frame_dumped_format">Capture d’écran OCR enregistrée — %1$s</string>
     <string name="log_msg_manga_mask_debug_saved_format">Le diagnostic de masque de manga sauvé (%1$s); bulles acceptées: %2$d/%3$d</string>
     <string name="log_msg_manga_mask_debug_diagnostics_format">Décisions concernant les bulles de manga : %1$s</string>
     <string name="log_msg_shizuku_dry_run_failed">Capture arrêtée après l’échec du test de Shizuku. Vérifiez la connexion ADB ou le débogage sans fil.</string>
@@ -1448,7 +1448,7 @@
     <string name="translation_correction_saved_memory">Correction enregistrée dans %1$s  mémoire de traduction</string>
     <string name="translation_correction_saved_glossary">Terme ajouté à la bibliothèque de traduction</string>
     <string name="translation_correction_saved_memory_and_glossary">Correction enregistrée dans %1$s  mémoire de traduction et terme ajouté</string>
-    <string name="translation_correction_save_failed">Échec de l’enregistrement de la correction · %1$s</string>
+    <string name="translation_correction_save_failed">Échec de l’enregistrement de la correction — %1$s</string>
     <string name="word_card_pause_speech">Discours de pause</string>
     <string name="word_card_resume_speech">Reprendre le discours</string>
     <string name="word_card_loading">Traduire</string>
@@ -1531,8 +1531,8 @@
     <string name="settings_translation_preset_name_placeholder">Par exemple, Manga CN</string>
     <string name="settings_translation_preset_name_duplicate">Un preset avec ce nom existe déjà.</string>
     <string name="settings_translation_preset_applied_format">Préréglage appliqué: %1$s</string>
-    <string name="settings_translation_preset_saved_format">Préréglage enregistré · %1$s</string>
-    <string name="settings_translation_preset_copied_format">Préréglage copié · %1$s</string>
+    <string name="settings_translation_preset_saved_format">Préréglage enregistré — %1$s</string>
+    <string name="settings_translation_preset_copied_format">Préréglage copié — %1$s</string>
     <string name="settings_translation_preset_unsaved_name">Préréglage non enregistré</string>
     <string name="settings_translation_preset_matched_placeholder">Les paramètres actuels correspondent à un préréglage existant.</string>
     <string name="settings_translation_preset_save">Enregistrer</string>
@@ -1548,7 +1548,7 @@
     <string name="settings_translation_preset_imported_format">Préréglages importés : %1$d. Remplacés : %2$d.</string>
     <string name="settings_bundle_exported_format">Paramètres portables exportés, %1$d preset(s) personnalisé(s), %2$d police(s), et %3$d Les lettres de créances, les paramètres privés, les hôtes autorisés et la géométrie de l\'appareil n\'ont pas été inclus.</string>
     <string name="settings_bundle_export_failed_format">L\'exportation des paramètres a échoué : %1$s</string>
-    <string name="settings_bundle_import_failed_format">Échec de l’importation des paramètres · %1$s</string>
+    <string name="settings_bundle_import_failed_format">Échec de l’importation des paramètres — %1$s</string>
     <string name="settings_bundle_import_confirm_title">Importer ces paramètres ?</string>
     <string name="settings_bundle_import_confirm_message">Importer les préréglages (%1$d), les polices (%3$d) et les termes (%4$d) ? Préréglages à remplacer : %2$s. Les champs incompatibles (%5$d) seront ignorés. Les champs protégés (%6$d) seront conservés, notamment les identifiants, les connexions privées, l’état d’exécution et les positions propres à cet appareil.</string>
     <string name="settings_bundle_imported_format">Paramètres importés, %1$d préréglage(s), %3$d police(s), et %4$d  poste(s) terminologique(s); remplacé(s) %2$d préréglage(s) et saut %5$d  champ(s) de réglage incompatible(s).</string>
@@ -1593,7 +1593,7 @@
     <string name="settings_orientation_model_progress_format">[%1$s] %2$s %3$d%% (%4$d/%5$d KB)</string>
     <string name="settings_orientation_model_progress_simple_format">[%1$s] %2$s %3$d KB</string>
     <string name="settings_orientation_model_download_failed_format">Le téléchargement a échoué : %1$s</string>
-    <string name="settings_orientation_model_imported_format">Fichiers importés · %1$d → %2$s</string>
+    <string name="settings_orientation_model_imported_format">Fichiers importés — %1$d → %2$s</string>
     <string name="err_orientation_model_not_ready">Modèle d\'orientation pas prêt. Télécharger ou importer le ONNX  modèle dans les paramètres.</string>
     <string name="err_orientation_model_all_mirrors_failed_format">%1$s  échoué: %2$s. Vérifiez le réseau/praticien, ou utilisez l\'importation locale.</string>
     <string name="err_orientation_model_rename_failed_format">renommer %1$s -&gt; %2$s  échoué</string>

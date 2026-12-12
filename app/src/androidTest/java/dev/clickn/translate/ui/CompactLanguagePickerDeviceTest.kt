@@ -19,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.clickn.translate.R
 import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.data.UiPreferenceField
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
@@ -46,6 +47,9 @@ class CompactLanguagePickerDeviceTest {
             verifyPicker()
         } finally {
             AppLocalePrefs.write(app, previous)
+            // The test runner may kill this process immediately. Wait for the
+            // preceding apply instead of leaving later tests in the picker locale.
+            assertTrue(UiPreferenceField.LANGUAGE.prefs(app).edit().commit())
             Locale.setDefault(oldLocale)
         }
     }

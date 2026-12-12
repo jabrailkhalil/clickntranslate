@@ -366,7 +366,7 @@
     <string name="settings_mlkit_unsupported_source_language">ML Kit unterstützt nicht die gewählte Quellsprache: %1$s</string>
     <string name="settings_mlkit_unsupported_target_language">ML Kit unterstützt nicht die gewählte Zielsprache: %1$s</string>
     <string name="mlkit_missing_models_dialog_title">On-device Sprachmodelle nicht bereit</string>
-    <string name="mlkit_missing_models_dialog_message">Für Übersetzungen von %1$s nach %2$s auf diesem Gerät fehlen noch diese Modelle · %3$s.\n\nEin Modell pro Sprache reicht für beide Richtungen mit anderen installierten Sprachen.</string>
+    <string name="mlkit_missing_models_dialog_message">Für Übersetzungen von %1$s nach %2$s auf diesem Gerät fehlen noch die Modelle %3$s.\n\nEin Modell pro Sprache reicht für beide Richtungen mit anderen installierten Sprachen.</string>
     <string name="mlkit_missing_models_dialog_download">benötigte Modelle herunterladen</string>
     <string name="mlkit_missing_models_dialog_switch_llm">Wechsel in die Cloud LLM</string>
     <string name="settings_youdao_app_key">Youdao-App-ID (API-Schlüssel)</string>
@@ -565,7 +565,7 @@
     <string name="settings_tts_emotion_placeholder">z.B. neutral / glücklich / traurig / wütend</string>
     <string name="settings_tts_speed_format">Rederate: %1$.2fx</string>
     <string name="settings_tts_pitch_format">Pitch: %1$.2fx</string>
-    <string name="settings_tts_gain_format">Wiedergabeverstärkung · %1$d dB</string>
+    <string name="settings_tts_gain_format">Wiedergabeverstärkung — %1$d dB</string>
     <string name="settings_tts_gain_hint">Die Verstärkung gilt für HTTP, Volcengine, MiniMax und MiMo. Android-Systemstimmen behalten ihre eigene Lautstärke. Zu hohe Werte können den Klang verzerren oder komprimieren.</string>
     <string name="settings_tts_minimax_pitch_format">Pitch: %1$d Halbtone</string>
     <string name="settings_tts_http_base_url">TTS HTTP Basis URL</string>

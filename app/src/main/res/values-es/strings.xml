@@ -366,7 +366,7 @@
     <string name="settings_mlkit_unsupported_source_language">ML Kit no admite el idioma de origen seleccionado: %1$s</string>
     <string name="settings_mlkit_unsupported_target_language">ML Kit no admite el idioma de destino seleccionado: %1$s</string>
     <string name="mlkit_missing_models_dialog_title">Modelos de lenguaje en dispositivos no listos</string>
-    <string name="mlkit_missing_models_dialog_message">Para traducir de %1$s a %2$s en este dispositivo, descarga estos modelos · %3$s.\n\nCada idioma necesita un único modelo. Funciona en ambas direcciones con los demás idiomas descargados.</string>
+    <string name="mlkit_missing_models_dialog_message">Para traducir de %1$s a %2$s en este dispositivo, descarga los modelos %3$s.\n\nCada idioma necesita un único modelo. Funciona en ambas direcciones con los demás idiomas descargados.</string>
     <string name="mlkit_missing_models_dialog_download">Descargar modelos necesarios</string>
     <string name="mlkit_missing_models_dialog_switch_llm">Cambiar a la nube LLM</string>
     <string name="settings_youdao_app_key">Youdao ID de aplicación (API Clave)</string>
@@ -565,7 +565,7 @@
     <string name="settings_tts_emotion_placeholder">por ejemplo neutral / feliz / triste / enojado</string>
     <string name="settings_tts_speed_format">Tasa de habla: %1$.2fx</string>
     <string name="settings_tts_pitch_format">Pitch: %1$.2fx</string>
-    <string name="settings_tts_gain_format">Ganancia de reproducción · %1$d dB</string>
+    <string name="settings_tts_gain_format">Ganancia de reproducción — %1$d dB</string>
     <string name="settings_tts_gain_hint">La ganancia afecta a HTTP, Volcengine, MiniMax y MiMo. Las voces del sistema Android conservan su propio volumen. Una ganancia excesiva puede distorsionar o comprimir el sonido.</string>
     <string name="settings_tts_minimax_pitch_format">Pitch: %1$d semitontas</string>
     <string name="settings_tts_http_base_url">TTS HTTP Base URL</string>
@@ -653,7 +653,7 @@
     <string name="settings_baidu_endpoint_webimage">Imagen web</string>
     <string name="settings_baidu_endpoint_accurate">Preciso</string>
     <string name="settings_baidu_endpoint_accurate_loc">Ubicación precisa +</string>
-    <string name="settings_baidu_current_format">Actual · %1$s %2$s%3$s</string>
+    <string name="settings_baidu_current_format">Actual — %1$s %2$s%3$s</string>
     <string name="settings_baidu_with_loc_hint">\nCon ubicación: superponer los snaps a cada cuadro de texto</string>
     <string name="settings_baidu_no_loc_hint">\nSin ubicación: el texto apila verticalmente a la izquierda de la pantalla</string>
     <string name="settings_tencent_id_label">Tencent SecretId</string>
@@ -662,7 +662,7 @@
     <string name="settings_tencent_endpoint_general_basic">Impresión general</string>
     <string name="settings_tencent_endpoint_general_accurate">Preciso</string>
     <string name="settings_tencent_endpoint_recognize_agent">Agente</string>
-    <string name="settings_tencent_current_format">Actual · %1$s %2$s</string>
+    <string name="settings_tencent_current_format">Actual — %1$s %2$s</string>
     <string name="settings_preprocess_upscale">2× upscale (mejora texto pequeño)</string>
     <string name="settings_preprocess_upscale_help">Amplía la captura antes del OCR para que el motor local lea letras pequeñas. Los servicios en la nube pueden devolver coordenadas de la imagen ampliada y desplazar la traducción.</string>
     <string name="settings_preprocess_upscale_cloud_warning">Evite 2× en escala con nube OCR; pueden cambiar las posiciones de superposición traducidas.</string>
@@ -946,7 +946,7 @@
     <string name="settings_search_item_floating_window_reset">Restablecer posición y tamaño de la ventana</string>
     <string name="settings_paddle_status_missing_hint">PaddleOCR no descargado. Usar descarga automática, o importar archivos de modelos locales.</string>
     <string name="settings_paddle_download_failed_format">Descarga fallado: %1$s</string>
-    <string name="settings_paddle_imported_format">Archivos importados · %1$d → %2$s</string>
+    <string name="settings_paddle_imported_format">Archivos importados — %1$d → %2$s</string>
     <string name="settings_ocr_chip_manga_ocr_ja">Manga OCR (JA)</string>
     <string name="ocr_engine_manga_ocr_ja">MANGA_OCR_JA</string>
     <string name="settings_manga_ocr_model_name">manga-ocr 2025 (l0wgear)</string>
@@ -964,7 +964,7 @@
     <string name="settings_manga_ocr_progress_done_format">✓ %1$s completado (%2$d KB) — %3$s</string>
     <string name="settings_manga_ocr_progress_failed_format">[%1$s] %2$s falló: %3$s</string>
     <string name="settings_manga_ocr_download_failed_format">Descarga fallado: %1$s</string>
-    <string name="settings_manga_ocr_imported_format">Archivos importados · %1$d → %2$s</string>
+    <string name="settings_manga_ocr_imported_format">Archivos importados — %1$d → %2$s</string>
     <string name="log_title">Logs</string>
     <string name="log_copy">Copiado para el portapapeles</string>
     <string name="log_share">Compartir registros</string>
@@ -1593,7 +1593,7 @@
     <string name="settings_orientation_model_progress_format">[%1$s] %2$s %3$d%% (%4$d/%5$d KB)</string>
     <string name="settings_orientation_model_progress_simple_format">[%1$s] %2$s %3$d KB</string>
     <string name="settings_orientation_model_download_failed_format">Descarga fallado: %1$s</string>
-    <string name="settings_orientation_model_imported_format">Archivos importados · %1$d → %2$s</string>
+    <string name="settings_orientation_model_imported_format">Archivos importados — %1$d → %2$s</string>
     <string name="err_orientation_model_not_ready">Modelo de orientación no listo. Descargar o importar el ONNX modelo en Ajustes.</string>
     <string name="err_orientation_model_all_mirrors_failed_format">%1$s falló: %2$s. Comprobar red/proxy, o utilizar importación local.</string>
     <string name="err_orientation_model_rename_failed_format">renombre %1$s -&gt; %2$s fallado</string>

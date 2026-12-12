@@ -232,7 +232,7 @@ class MediaProjectionConsentIntegrationTest {
                 waitFor("the running capture service clears the previous result") {
                     !overlayShows(phrases.getValue("Green door"))
                 }
-                val rejection = context.getString(R.string.capture_select_area_again)
+                val rejection = AppLocalePrefs.live(context).getString(R.string.capture_select_area_again)
                 val requests = translator.requestCount
                 withSourceCard("Private region marker") {
                     context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_TRIGGER_ONCE))
