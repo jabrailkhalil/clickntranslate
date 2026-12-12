@@ -8680,8 +8680,18 @@ class WelcomeDialog(QDialog):
 
     def set_language(self, language_code):
         self.lang = normalize_interface_language(language_code)
-        if self.parent is not None:
+        apply_language = getattr(self.parent, "set_interface_language", None)
+        if callable(apply_language) and hasattr(self.parent, "source_lang"):
+            # The same welcome card can be opened over an existing home page.
+            # Relabel its controls and update RTL direction in that case.
+            apply_language(self.lang)
+        elif self.parent is not None:
             self.parent.current_interface_language = self.lang
+            if callable(apply_language):
+                # The first-run card precedes the home controls. Update the
+                # application now so the new canvas inherits the right order.
+                from interface_direction import apply_interface_direction
+                apply_interface_direction(self.lang, self.parent, application=True)
             if hasattr(self.parent, "config"):
                 self.parent.config["interface_language"] = self.lang
                 follow_default_translation_language(self.parent.config, self.lang)
@@ -11772,12 +11782,17 @@ class DarkThemeApp(QMainWindow):
             refresh()
 
     def _capture_main_translation_languages(self):
-        if not hasattr(self, "config"):
+        if not hasattr(self, "config") or getattr(self, "settings_window", None) is not None:
             return
         source_combo = getattr(self, "source_lang", None)
         target_combo = getattr(self, "target_lang", None)
         try:
             if source_combo is None or target_combo is None:
+                return
+            # A language change saves the profile before rebuilding the lists.
+            # Decoding e.g. French labels as German would replace a custom
+            # direction, and recognized labels can undo a new default pair.
+            if getattr(self, "_main_pair_locale", self.current_interface_language) != self.current_interface_language:
                 return
             if source_combo.count() == 0 or target_combo.count() == 0:
                 return
@@ -11828,6 +11843,7 @@ class DarkThemeApp(QMainWindow):
             )
             _apply_language_flags(self.source_lang, self.current_interface_language)
             _apply_language_flags(self.target_lang, self.current_interface_language)
+            self._main_pair_locale = self.current_interface_language
         finally:
             self.source_lang.blockSignals(False)
             self.target_lang.blockSignals(False)

@@ -47,6 +47,73 @@ def write_profile(path, values):
     path.write_text(json.dumps(values, ensure_ascii=False), encoding='utf-8')
 
 
+@pytest.mark.parametrize("where", ["home", "settings", "welcome"])
+@pytest.mark.parametrize("before,after,custom", [
+    ("en", "ar", None), ("fr", "de", ("ja", "ko")), ("ar", "en", ("auto", "it"))])
+def test_switching_ui_language_does_not_save_old_labels_as_new_codes(
+        temporary_profile, app, monkeypatch, where, before, after, custom):
+    path, launch = temporary_profile
+    initial = main.fresh_config(before)
+    if custom:
+        initial["main_translation_source_language"], initial["main_translation_target_language"] = custom
+    write_profile(path, initial)
+    window = launch()
+    monkeypatch.setattr(window, "_maybe_start_first_run_guide", lambda: None)
+    window.show()
+    window.text_input.setPlainText("Untouched draft")
+    if where == "settings":
+        window.show_settings()
+    if where == "welcome":
+        window._maybe_show_startup_news()
+        welcome = window._startup_news_dialog
+        welcome.flag_button.setCurrentIndex(welcome.flag_button.findData(after))
+        welcome.skip_btn.click()
+    else:
+        window.set_interface_language(after)
+    # A subsequent save while the relabeled page is visible must not
+    # capture a stale, hidden language dropdown from an earlier visit.
+    window.save_config()
+    if where == "settings":
+        window.show_main_screen()
+    app.processEvents()
+    expected = custom or ("en", after)
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert (stored["main_translation_source_language"], stored["main_translation_target_language"]) == expected
+    assert stored["selection_translate_target_language"] == after
+    assert window.current_interface_language == after
+    assert window.source_lang.currentText() == main.language_display_name(expected[0], after)
+    assert window.target_lang.currentText() == main.language_display_name(expected[1], after)
+    assert window.text_input.toPlainText() == "Untouched draft"
+    window.close()
+    reopened = launch()
+    assert reopened.current_interface_language == after
+    assert reopened._configured_main_translation_pair() == expected
+
+
+@pytest.mark.parametrize("before,after", [("en", "ar"), ("ar", "en")])
+def test_first_welcome_language_sets_the_new_home_direction(
+        temporary_profile, app, monkeypatch, before, after):
+    path, launch = temporary_profile
+    write_profile(path, main.fresh_config(before))
+    build_home = main.DarkThemeApp.init_ui
+
+    def welcome_before_home(owner):
+        # On the first run the modal card runs before the home controls are
+        # constructed. Exercise that ordering without starting native services.
+        welcome = main.WelcomeDialog(owner)
+        welcome.flag_button.setCurrentIndex(welcome.flag_button.findData(after))
+        welcome.skip_btn.click()
+        welcome.deleteLater()
+        build_home(owner)
+
+    monkeypatch.setattr(main.DarkThemeApp, "init_ui", welcome_before_home)
+    window = launch()
+    expected = QtCore.Qt.RightToLeft if after == "ar" else QtCore.Qt.LeftToRight
+    assert app.layoutDirection() == window.layoutDirection() == window.ui_root.layoutDirection() == expected
+    assert window._configured_main_translation_pair()[1] == after
+    assert json.loads(path.read_text(encoding="utf-8"))["interface_language"] == after
+
+
 @pytest.mark.parametrize('failed_at', ['open', 'read'])
 def test_startup_with_temporarily_unreadable_profile_does_not_replace_it(temporary_profile, failed_at, monkeypatch):
     path, launch = temporary_profile
