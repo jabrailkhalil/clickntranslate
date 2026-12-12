@@ -103,7 +103,8 @@ def test_live_translation_drives_reactions_and_stale_results_cannot_replace_them
     with (mock.patch.object(main, '_main_window_ref', window),
           mock.patch.object(ocr, 'get_cached_ocr_config', return_value=dict(window.config)),
           mock.patch.object(game_mode, '_exclude_from_windows_capture', return_value=True),
-          mock.patch.object(game_mode.threading, 'Thread')):
+          mock.patch.object(ocr, 'save_translation_history'),
+          mock.patch('background_tasks.TRANSLATION_EXECUTOR.submit', return_value=True)):
         overlay = game_mode.GameTranslationOverlay(QtCore.QRect(100, 100, 300, 100), 'en', 'ru')
         overlay._timer.stop()
         try:
@@ -169,7 +170,7 @@ def test_notifications_reach_both_pets_and_concurrent_jobs_hold_busy(window):
 
 @pytest.mark.parametrize('result', ['success', 'error', 'cancel'])
 def test_main_translation_signals_drive_reactions_without_network(window, result):
-    with mock.patch.object(main.threading, 'Thread'):
+    with mock.patch.object(main, 'threading', mock.Mock(wraps=main.threading, Thread=mock.Mock())):
         window._start_main_translation('Hello', 'en', 'ru', 'google')
     assert window.assistant_preview.motion.action() == 'work'
     if result == 'cancel':
@@ -183,14 +184,14 @@ def test_main_translation_signals_drive_reactions_without_network(window, result
 def test_document_translation_cancel_and_completion_drive_reactions(window, app):
     dialog = main.DocumentTranslationDialog(window)
     try:
-        with mock.patch.object(main.threading, 'Thread'):
+        with mock.patch.object(main, 'threading', mock.Mock(wraps=main.threading, Thread=mock.Mock())):
             dialog._start_translation('One page')
         assert window._companion_activity == 'busy'
         dialog._request_translation_cancel()
         assert window._companion_activity == 'idle'
         dialog._on_translation_done('', [])
         assert window._companion_activity == 'idle'
-        with mock.patch.object(main.threading, 'Thread'):
+        with mock.patch.object(main, 'threading', mock.Mock(wraps=main.threading, Thread=mock.Mock())):
             dialog._start_translation('Second page')
         with mock.patch.object(main, 'save_translation_history'):
             dialog._on_translation_done('Вторая страница', [])
