@@ -1,5 +1,6 @@
 """Lossless request planning shared by document and plain-text translation."""
 import re
+import unicodedata
 
 
 _INVALID_PROVIDER_TEXT = re.compile(r'[\x00\ud800-\udfff]')
@@ -22,9 +23,13 @@ PROVIDER_BYTE_LIMITS = {
     'mymemory': 500, 'hymt': 1000,
 }
 _PARAGRAPH_END = re.compile(r'(?:\r?\n[ \t]*){2,}')
-# Start at the first mark of a run. If it has no valid ending, retrying
-# the same suffix from every following mark is quadratic on OCR noise.
-_SENTENCE_END = re.compile(r'(?:(?<![.!?])[.!?]+["\'”’»)\]]*(?:\s+|$)|[。！？…]+["\'”’»)\]]*\s*)')
+# All boundary rules need whitespace or standalone CJK punctuation inside
+# the budget plus one lookahead character. OCR noise often has neither.
+_POSSIBLE_BOUNDARY = re.compile(r'[\s。！？…]')
+# Match punctuation before testing its predecessor, letting the regex engine
+# skip ordinary letters. Only start at the first mark in an ASCII run so a
+# missing terminator cannot trigger a quadratic retry on OCR noise.
+_SENTENCE_END = re.compile(r'(?:[.!?](?<![.!?][.!?])[.!?]*["\'”’»)\]]*(?:\s+|$)|[。！？…]+["\'”’»)\]]*\s*)')
 _ABBREVIATIONS = {
     'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc',
     'e.g', 'i.e', 'т.д', 'т.п', 'т.е', 'т.к', 'г', 'ул', 'д', 'стр', 'рис',
@@ -44,9 +49,13 @@ def provider_chunks(text, engine, max_chars=None, *, check_cancel=None):
 
 
 def _cut_at_boundary(window, limit):
-    paragraphs = [m for m in _PARAGRAPH_END.finditer(window) if m.end() <= limit]
-    if paragraphs:
-        return paragraphs[-1].end()
+    newline = window.rfind('\n', 0, limit)
+    if newline >= 0:
+        paragraphs = [m for m in _PARAGRAPH_END.finditer(window) if m.end() <= limit]
+        if paragraphs:
+            return paragraphs[-1].end()
+    elif not _POSSIBLE_BOUNDARY.search(window):
+        return limit
     sentence_end = 0
     for match in _SENTENCE_END.finditer(window):
         if match.end() > limit:
@@ -60,11 +69,39 @@ def _cut_at_boundary(window, limit):
         sentence_end = match.end()
     if sentence_end:
         return sentence_end
-    for pattern in (r'\r?\n', r'\s+'):
-        boundaries = [m for m in re.finditer(pattern, window) if m.end() <= limit]
-        if boundaries:
-            return boundaries[-1].end()
-    return limit
+    if newline >= 0:
+        return newline + 1
+    boundaries = [m.end() for m in re.finditer(r'\s+', window) if m.end() <= limit]
+    return boundaries[-1] if boundaries else limit
+
+
+def _avoid_split_cluster(window, limit):
+    """Move a hard cut left across common marks, joined emoji and flag pairs."""
+    if window[limit - 1] == '\n':
+        return limit
+    cut = limit
+    while cut:
+        left, right = window[cut - 1], window[cut]
+        if left.isascii() and right.isascii():
+            if left == '\r' and right == '\n':
+                cut -= 1
+            break
+        if (unicodedata.category(right).startswith('M')
+                or unicodedata.combining(left) == 9  # Indic virama
+                or right == '\u200d' or left == '\u200d'
+                or '\U0001f3fb' <= right <= '\U0001f3ff'  # skin tones
+                or '\U000e0020' <= right <= '\U000e007f'):  # emoji tags
+            cut -= 1
+            continue
+        if '\U0001f1e6' <= right <= '\U0001f1ff':
+            start = cut
+            while start and '\U0001f1e6' <= window[start - 1] <= '\U0001f1ff':
+                start -= 1
+            cut -= (cut - start) % 2
+        break
+    # A single cluster can exceed the server budget. Preserve progress and
+    # every code point even in malformed text with a long chain of accents.
+    return cut or limit
 
 
 def split_text(text, *, max_bytes=None, max_chars=None, check_cancel=None):
@@ -96,7 +133,7 @@ def split_text(text, *, max_bytes=None, max_chars=None, check_cancel=None):
             # Include one lookahead character so punctuation at the budget's
             # edge isn't mistaken for the end of a decimal or abbreviation.
             inspected = text[offset:offset + cut + 1]
-            cut = _cut_at_boundary(inspected, cut)
+            cut = _avoid_split_cluster(inspected, _cut_at_boundary(inspected, cut))
         parts.append(text[offset:offset + cut])
         offset += cut
     return parts

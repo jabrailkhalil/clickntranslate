@@ -1,0 +1,50 @@
+"""Provider limits should preserve the glyph at the edge of each request."""
+import pytest
+
+from translation_chunks import PROVIDER_BYTE_LIMITS, provider_chunks, split_text
+
+
+@pytest.mark.parametrize('engine', list(PROVIDER_BYTE_LIMITS))
+@pytest.mark.parametrize('unit', [
+    'مَ', 'لَّ', 'e\u0301', 'か\u3099', 'कि', 'क्ष', '❤️', '1️⃣', '👍🏾',
+    '👩🏽‍🔬', '👨‍👩‍👧‍👦', '🇮🇩', '\r\n',
+])
+def test_each_possible_byte_boundary_keeps_combining_text_together(engine, unit):
+    budget = PROVIDER_BYTE_LIMITS[engine]
+    for inside in range(1, len(unit)):
+        prefix = 'x' * (budget - len(unit[:inside].encode('utf-8')))
+        parts = provider_chunks(prefix + unit + 'z', engine)
+        assert parts == [prefix, unit + 'z']
+        assert all(len(part.encode('utf-8')) <= budget for part in parts)
+
+
+@pytest.mark.parametrize('unit', ['لَّ', 'e\u0301', 'कि', '👨🏽‍🚀', '🇩🇪', '\r\n'])
+def test_argos_character_boundary_keeps_whole_visible_units(unit):
+    prefix = 'X' * (1801 - len(unit))
+    assert provider_chunks(prefix + unit + 'z', 'argos') == [prefix, unit + 'z']
+
+
+def test_consecutive_flags_are_paired_from_the_start_of_the_run():
+    assert split_text('🇫🇷🇩🇪🇪🇸🇮🇩', max_chars=5) == ['🇫🇷🇩🇪', '🇪🇸🇮🇩']
+    assert split_text('x🇫🇷🇩🇪🇪🇸🇮🇩', max_chars=5) == ['x🇫🇷🇩🇪', '🇪🇸🇮🇩']
+
+
+def test_combining_cluster_bigger_than_budget_still_makes_progress():
+    text = 'e' + '\u0301' * 9000 + '👩🏿‍💻'
+    parts = split_text(text, max_bytes=500, max_chars=350)
+    assert ''.join(parts) == text
+    assert all(0 < len(part) <= 350 and len(part.encode('utf-8')) <= 500 for part in parts)
+
+
+def test_cancellation_between_adjacent_unicode_clusters():
+    total = 0
+
+    def cancel():
+        nonlocal total
+        total += 1
+        if total == 3:
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        split_text('مَلَكٌ' * 300, max_bytes=500, check_cancel=cancel)
+    assert total == 3
