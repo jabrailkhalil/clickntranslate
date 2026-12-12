@@ -616,6 +616,11 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         super().moveEvent(event)
         if self._output_ready:
             self.output_rect = self.geometry()
+            # The composited background belongs to the old screen position.
+            # A paused session might not capture a replacement for a long time.
+            if not self._output_frame.isNull():
+                self._output_frame = QtGui.QImage()
+                self.update()
             if self.controls:
                 self.controls.place()
 

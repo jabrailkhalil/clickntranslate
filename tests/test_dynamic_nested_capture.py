@@ -137,6 +137,44 @@ def test_timer_cannot_nest_a_second_source_capture_in_the_destination_grab(paire
     assert not overlay._capture_busy
 
 
+@pytest.mark.parametrize("move", ["toolbar", "native", "hidden", "bound"])
+def test_moving_a_paused_output_never_transplants_the_old_background(app, paired, monkeypatch, move):
+    overlay, source = paired
+    before = QtGui.QPixmap(source.size())
+    before.fill(QtGui.QColor("#ee1044"))
+    after = QtGui.QPixmap(source.size())
+    after.fill(QtGui.QColor("#0dd8c2"))
+    monkeypatch.setattr(ocr, "grab_screen_pixmap", mock.Mock(side_effect=[before, after]))
+    if move == "bound":
+        overlay.set_output_geometry(overlay.region)
+    overlay._process_frame(before.toImage())
+    overlay._consume_ocr_result("Open", "Открыть")
+    overlay._toggle_pause()
+    overlay.set_output_geometry(overlay.output_rect)
+    assert overlay._output_frame == before.toImage()
+    destination = overlay.output_rect.translated(45, 28)
+    if move == "native":
+        overlay.move(destination.topLeft())
+    elif move == "bound":
+        overlay.target_window = 1
+        overlay._bound_window_rect = QtCore.QRect(0, 0, 220, 180)
+        overlay._bound_offset = overlay.region.topLeft()
+        monkeypatch.setattr(game_mode, "_window_rect", lambda *_: QtCore.QRect(45, 28, 220, 180))
+        overlay._update_bound_region()
+    else:
+        if move == "hidden":
+            overlay.hide()
+        overlay.set_output_geometry(destination)
+        overlay.show()
+    app.processEvents()
+    assert overlay.output_rect == destination
+    assert overlay._output_frame.isNull()
+    assert overlay.translation_label.text() == "Открыть"
+    overlay._toggle_pause()
+    overlay._process_frame(after.toImage())
+    assert overlay._output_frame == after.toImage()
+
+
 def test_paired_x11_unmap_wait_rechecks_target_before_reading_any_pixels(paired, monkeypatch):
     overlay, pixels = paired
     monkeypatch.setattr(game_mode.platform_support, 'IS_WINDOWS', False)
