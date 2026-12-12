@@ -13891,12 +13891,13 @@ class SettingsWindow(QWidget):
         for other, label in _HOTKEY_LABELS.items():
             if other == key or not hotkey:
                 continue
-            existing = ClearableKeySequenceEdit._normalize_hotkey(str(self.parent.config.get(other, "") or ""))
+            raw_existing = str(self.parent.config.get(other, "") or "").strip()
+            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
             existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
             listener = getattr(self.parent, other + '_thread', None)
             pending = getattr(self.parent, '_pending_hotkey_replacements', {}).get(other)
             if (existing.casefold() == hotkey.casefold()
-                    or (native is not None and native == self._native_hotkey_id(existing, listener))
+                    or (native is not None and native == self._native_hotkey_id(raw_existing, listener))
                     or (pending is not None and (pending.hotkey_str.casefold() == hotkey.casefold()
                         or native == (pending.modifiers, pending.vk)))):
                 messages = {

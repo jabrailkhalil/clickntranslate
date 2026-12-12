@@ -1184,8 +1184,27 @@ def _bring_existing_to_front():
         return False
 
 # --- Диспетчер для безопасного вызова UI из потоков хоткеев ---
+def _in_hotkey_editor(widget):
+    while widget is not None:
+        if isinstance(widget, QtWidgets.QKeySequenceEdit):
+            return True
+        widget = widget.parentWidget()
+    return False
+
+
 class _HotkeyDispatcher(QtCore.QObject):
     triggered = QtCore.pyqtSignal(object)
+    recording_shortcut = False
+
+    def track_editor_focus(self, app):
+        if getattr(app, '_hotkey_focus_dispatcher', None) is not self:
+            app.focusChanged.connect(self._editor_focus_changed)
+            app._hotkey_focus_dispatcher = self
+        self._editor_focus_changed(None, app.focusWidget())
+
+    def _editor_focus_changed(self, previous, current):
+        # The listener threads may read this boolean, but never Qt widgets.
+        self.recording_shortcut = _in_hotkey_editor(current)
 
 hotkey_dispatcher = _HotkeyDispatcher()
 
@@ -1643,7 +1662,9 @@ class HotkeyListenerThread(threading.Thread):
         # within 50 ms and releases it in finally before join() returns.
 
     def _queue_invoke(self):
-        if self._admission is not None or self._stop_event.is_set():
+        # Also discard a key that arrived during recording, even if Qt focus moves before delivery.
+        if (self._admission is not None or self._stop_event.is_set()
+                or getattr(hotkey_dispatcher, 'recording_shortcut', False) is True):
             return
         if platform_support.IS_WINDOWS and getattr(self.callback, '_capture_hotkey_window', False) is True:
             # The GUI may consume this event after another application takes focus.
@@ -1656,11 +1677,8 @@ class HotkeyListenerThread(threading.Thread):
     def _invoke(self, **selection_options):
         if self._admission is not None or self._stop_event.is_set():
             return
-        focus = QApplication.focusWidget()
-        while focus is not None:
-            if isinstance(focus, QtWidgets.QKeySequenceEdit):
-                return  # Recording a shortcut must not launch its old action.
-            focus = focus.parentWidget()
+        if _in_hotkey_editor(QApplication.focusWidget()):
+            return  # Focus can also move into the editor before Qt delivers the event.
         self.callback(**selection_options)
 
     @staticmethod
@@ -11443,6 +11461,7 @@ class DarkThemeApp(QMainWindow):
         # A settings host opened by a standalone result must not duplicate
         # process-wide command or listener notifications.
         if self._background_services:
+            hotkey_dispatcher.track_editor_focus(QApplication.instance())
             hotkey_dispatcher.triggered.connect(self._invoke_callback_safely)
             hotkey_error_dispatcher.registration_failed.connect(self._on_hotkey_registration_failed)
             hotkey_error_dispatcher.registration_failed_owned.connect(self._on_owned_hotkey_registration_failed)
