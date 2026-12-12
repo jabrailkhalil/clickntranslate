@@ -34,6 +34,7 @@ PROVIDERS = (
     Provider('libretranslate', 'LibreTranslate', 'https://libretranslate.com', 'libre'),
 )
 BY_KEY = {p.key: p for p in PROVIDERS}
+_DEEPL_SERVERS = {BY_KEY['deepl'].url, 'https://api.deepl.com/v2'}
 VISION_ENGINES = {p.name if p.name.endswith(' API') else p.name + ' API': p.key for p in PROVIDERS if p.vision}
 _LOCAL = threading.local()
 
@@ -259,7 +260,7 @@ def validate(provider, config, *, api_key=None):
     validate_url(item['url'])
     if provider not in {'openai-compatible', 'libretranslate', 'deepl'} and item['url'] != BY_KEY[provider].url:
         raise ProviderError('Use the official service address, or create a Custom API connection.')
-    if provider == 'deepl' and item['url'] not in {'https://api-free.deepl.com/v2', 'https://api.deepl.com/v2'}:
+    if provider == 'deepl' and item['url'] not in _DEEPL_SERVERS:
         raise ProviderError('DeepL API accepts only the official Free or Pro address.')
     if BY_KEY[provider].protocol not in {'deepl', 'libre'} and not item['model']:
         raise ProviderError('Set the model in Settings > Translation and OCR > API connections.')
@@ -316,6 +317,8 @@ def _post(url, headers, payload, cancel=None):
                 code = response.status_code
                 detail = {401: 'API key rejected', 403: 'API access denied',
                           429: 'API quota or rate limit reached'}.get(code, 'API request failed')
+                if code in {456, 529} and url.removesuffix('/translate') in _DEEPL_SERVERS:
+                    detail = 'API quota or rate limit reached'
                 raise ProviderError(f'{detail} (HTTP {code}).', status_code=code)
             chunks, size = [], 0
             for chunk in response.iter_content(65536):

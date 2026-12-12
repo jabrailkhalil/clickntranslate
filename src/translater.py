@@ -1637,14 +1637,17 @@ def _provider_status_code(error):
     return getattr(error, 'status_code', None) or getattr(getattr(error, 'response', None), 'status_code', None)
 
 
-def _is_provider_rate_limit(error):
-    return isinstance(error, ProviderRateLimitError) or _provider_status_code(error) == 429
+def _is_provider_rate_limit(error, engine=None):
+    status = _provider_status_code(error)
+    return (isinstance(error, ProviderRateLimitError) or status == 429
+            or (engine == 'deepl' and status in {456, 529}))
 
 
-def _blocks_remaining_requests(error):
-    # A rejected key, denied access or exhausted quota cannot be repaired by
-    # sending the next document paragraph through the same connection.
-    return _is_provider_rate_limit(error) or _provider_status_code(error) in {401, 403}
+def _blocks_remaining_requests(error, engine=None):
+    # A missing runtime, rejected key or exhausted quota cannot be repaired
+    # by sending the next document paragraph through the same connection.
+    return (isinstance(error, OfflineProviderUnavailable) or _is_provider_rate_limit(error, engine)
+            or _provider_status_code(error) in {401, 403})
 
 
 def _check_translation_cancelled(callback):
@@ -1672,6 +1675,9 @@ class _TranslationCache:
         self._argos_runtime = None
         self._argos_legacy_worker_path = None
         self._libre_connection = None
+        # A quota rejection affects the remaining chunks of this operation.
+        # A new translation always gets a fresh chance at the primary host.
+        self.rejected_endpoints = {}
         try:
             from main import get_data_file
             self.data_dir = os.path.dirname(get_data_file('config.json'))
@@ -1859,7 +1865,21 @@ def _get_http_session():
         _http_session.headers.update({'Connection': 'keep-alive'})
     return _http_session
 
-def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=None):
+def _translation_http(provider, send, *args, **kwargs):
+    """Keep the request URL (which can contain the entire source text) out of errors."""
+    try:
+        return send(*args, **kwargs)
+    except requests.RequestException as exc:
+        status = _provider_status_code(exc)
+        if type(status) is int:
+            error = RuntimeError(f'{provider}: HTTP {status}')
+            error.status_code = status
+        else:
+            error = RuntimeError(f'{provider}: connection failed or timed out.')
+        raise error from None
+
+
+def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=None, rejected=None):
     """Translate a single chunk via Google API."""
     url = 'https://translate.googleapis.com/translate_a/single'
     source_api = translator_api_code(source_code, "google")
@@ -1872,15 +1892,18 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
         'q': text,
     }
     session = _get_http_session()
-    r = session.get(url, params=params, timeout=10)
+    r = (None if rejected and url in rejected else
+         _translation_http('Google', session.get, url, params=params, timeout=10))
 
     # Google occasionally rate-limits the public ``gtx`` endpoint by IP even
     # for a single short request.  Keep the selected provider as Google and
     # retry through the endpoint used by Google's dictionary extension.  This
     # is deliberately limited to 429: other failures remain visible instead of
     # silently changing the behaviour selected by the user.
-    if r.status_code == 429:
+    if r is None or r.status_code == 429:
         _check_translation_cancelled(cancel_callback)
+        if rejected is not None:
+            rejected[url] = 429
         fallback_url = 'https://clients5.google.com/translate_a/t'
         fallback_params = {
             'client': 'dict-chrome-ex',
@@ -1888,8 +1911,8 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             'tl': target_api,
             'q': text,
         }
-        fallback = session.get(fallback_url, params=fallback_params, timeout=10)
-        fallback.raise_for_status()
+        fallback = _translation_http('Google', session.get, fallback_url, params=fallback_params, timeout=10)
+        _translation_http('Google', fallback.raise_for_status)
         fallback_data = fallback.json()
         # With sl=auto this endpoint returns [[translation, detected_language]]
         # rather than [translation]. Keep detection on Google's side and never
@@ -1912,7 +1935,7 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             return fallback_data[0]
         raise ValueError("Google fallback returned an unexpected response")
 
-    r.raise_for_status()
+    _translation_http('Google', r.raise_for_status)
     data = r.json()
     if not isinstance(data, list) or not data or not isinstance(data[0], list):
         raise ValueError("Google returned an unexpected response")
@@ -1922,7 +1945,9 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
 
 def google_translate(text, source_code, target_code, *, cancel_callback=None, _cache=None, partial_callback=None):
     """Google Translate через публичный endpoint с разбивкой длинного текста."""
-    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['google'], lambda chunk: _google_translate_chunk(chunk, source_code, target_code, cancel_callback=cancel_callback),
+    rejected = getattr(_cache, 'rejected_endpoints', {})
+    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['google'], lambda chunk: _google_translate_chunk(
+        chunk, source_code, target_code, cancel_callback=cancel_callback, rejected=rejected),
         cache=_cache, engine='google', cancel_callback=cancel_callback, partial_callback=partial_callback)
 
 
@@ -1971,8 +1996,8 @@ def _mymemory_translate_chunk(text, source_code, target_code):
         'langpair': f'{source_api}|{target_api}',
     }
     session = _get_http_session()
-    r = session.get(url, params=params, timeout=10)
-    r.raise_for_status()
+    r = _translation_http('MyMemory', session.get, url, params=params, timeout=10)
+    _translation_http('MyMemory', r.raise_for_status)
     data = r.json()
     if not isinstance(data, dict):
         raise RuntimeError('MyMemory returned an invalid response')
@@ -2001,11 +2026,13 @@ def _server_error_detail(response):
     return f"HTTP {response.status_code}"
 
 def lingva_translate(text, source_code, target_code, *, cancel_callback=None, _cache=None, partial_callback=None):
-    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['lingva'], lambda chunk: _lingva_translate_chunk(chunk, source_code, target_code, cancel_callback=cancel_callback),
+    rejected = getattr(_cache, 'rejected_endpoints', {})
+    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['lingva'], lambda chunk: _lingva_translate_chunk(
+        chunk, source_code, target_code, cancel_callback=cancel_callback, rejected=rejected),
         cache=_cache, engine='lingva', cancel_callback=cancel_callback, partial_callback=partial_callback)
 
 
-def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=None):
+def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=None, rejected=None):
     """Translate through the public Lingva APIs."""
     # Список публичных инстансов Lingva
     instances = [
@@ -2019,8 +2046,12 @@ def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=N
     last_error = None
     source_api = translator_api_code(source_code, "lingva")
     target_api = translator_api_code(target_code, "lingva")
+    if rejected is None:
+        rejected = {}
     for base_url in instances:
         _check_translation_cancelled(cancel_callback)
+        if base_url in rejected:
+            continue
         try:
             if '/' in text:
                 # Some deployments decode %2F before routing REST requests,
@@ -2029,7 +2060,7 @@ def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=N
                 query = ('query ($source: String, $target: String, $text: String!) '
                          '{ translation(source: $source, target: $target, query: $text) '
                          '{ target { text } } }')
-                r = session.post(base_url + '/api/graphql', json={
+                r = _translation_http('Lingva', session.post, base_url + '/api/graphql', json={
                     'query': query,
                     'variables': {'source': source_api, 'target': target_api, 'text': text},
                 }, timeout=8)
@@ -2042,15 +2073,22 @@ def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             else:
                 encoded_text = requests.utils.quote(text, safe='')
                 url = f'{base_url}/api/v1/{source_api}/{target_api}/{encoded_text}'
-                r = session.get(url, timeout=8)
+                r = _translation_http('Lingva', session.get, url, timeout=8)
             if r.status_code == 200:
                 data = r.json()
                 return _validated_translation(data.get('translation'), 'Lingva')
             last_error = f"{base_url}: {_server_error_detail(r)}"
+            if r.status_code in {401, 403, 429}:
+                rejected[base_url] = r.status_code
+        except TranslationCancelledError:
+            raise
         except Exception as e:
             last_error = f"{base_url}: {e}"
             continue
-    raise Exception(f"Lingva translate failed: {last_error}")
+    error = RuntimeError(f"Lingva translate failed: {last_error}")
+    if all(host in rejected for host in instances):
+        error.status_code = 429 if any(rejected[host] == 429 for host in instances) else rejected[instances[-1]]
+    raise error
 
 def libretranslate(text, source_code, target_code, *, cancel_callback=None, _cache=None, partial_callback=None):
     connection = _cache.libre_connection() if _cache is not None else _libretranslate_server()
@@ -2095,7 +2133,7 @@ def _libretranslate_request(text, source_code, target_code, *, connection=None):
             request_options = {'json': payload, 'timeout': 10}
             if api_key:
                 request_options['allow_redirects'] = False
-            r = session.post(url, **request_options)
+            r = _translation_http('LibreTranslate', session.post, url, **request_options)
             if r.status_code == 200:
                 data = r.json()
                 if isinstance(text, list):
@@ -2114,7 +2152,7 @@ def _libretranslate_request(text, source_code, target_code, *, connection=None):
                 raise ProviderRateLimitError(last_error)
             if r.status_code in (401, 403):
                 raise requests.HTTPError(last_error, response=r)
-        except (_BatchNotSupportedError, ProviderRateLimitError, requests.HTTPError):
+        except (_BatchNotSupportedError, ProviderRateLimitError, requests.HTTPError, TranslationCancelledError):
             raise
         except Exception as e:
             last_error = f"{base_url}: {e}"
@@ -2192,7 +2230,7 @@ def _iter_argos_document(texts, source, target, cache, status_callback, cancel_c
                             result = RuntimeError('Argos document worker exited')
                             break
                 if isinstance(result, Exception):
-                    error = str(result)
+                    error = str(result).strip() or 'Argos translation failed'
                 elif result.get('index') != i or not isinstance(result.get('text'), str) or not result['text'].strip():
                     error = 'Invalid Argos document chunk mapping'
             if error is not None:
@@ -2244,8 +2282,8 @@ def iter_translate_texts(texts, source_code, target_code, *, engine=None,
                 raise
             except Exception as exc:
                 _check_translation_cancelled(cancel_callback)
-                result, error = '', str(exc)
-                if _blocks_remaining_requests(exc):
+                result, error = '', str(exc).strip() or 'Translation failed'
+                if _blocks_remaining_requests(exc, engine):
                     blocked_error = error
             yield offset, result, error
             offset += 1
@@ -2281,11 +2319,12 @@ def iter_translate_texts(texts, source_code, target_code, *, engine=None,
         except TranslationCancelledError:
             raise
         except Exception as exc:
-            if _blocks_remaining_requests(exc):
-                blocked_error = str(exc)
+            error = str(exc).strip() or 'Translation failed'
+            if _blocks_remaining_requests(exc, engine):
+                blocked_error = error
             for index in pending:
                 _check_translation_cancelled(cancel_callback)
-                results[index] = ('', str(exc))
+                results[index] = ('', error)
         for index in range(len(group)):
             result, error = results[index]
             yield offset + index, result, error
