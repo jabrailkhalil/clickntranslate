@@ -16,7 +16,7 @@ import threading
 import math
 import stat
 import weakref
-from itertools import count
+from itertools import chain, count
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -7391,16 +7391,21 @@ class FullScreenTranslateOverlay(QWidget):
         if (rect_f.width() <= 0 or rect_f.height() <= 0
                 or not all(math.isfinite(value) for value in (rect_f.x(), rect_f.y(), rect_f.width(), rect_f.height()))):
             return empty_layout
-        source_rect = source_rect.adjusted(-pad, -pad, pad, pad).intersected(bounds)
+        source_rect = source_rect.intersected(bounds)
         if source_rect.isEmpty():
             # Invalid/off-screen OCR coordinates must never pile up at (8, 8).
             # Keep every replacement anchored to an actual visible source row.
             return empty_layout
 
+        # Decide which side a neighbour is on before adding background
+        # padding. A touching column can be inside the padding and still
+        # fully outside the actual OCR line.
+        source_left, source_right = source_rect.left(), source_rect.right()
+        source_rect = source_rect.adjusted(-pad, -pad, pad, pad).intersected(bounds)
         left_limit = bounds.left()
         right_limit = bounds.right()
         blocker_gap = 3.0
-        for blocker in list(obstacles or ()) + list(occupied or ()):
+        for blocker in chain(obstacles or (), occupied or ()):
             blocker = QtCore.QRectF(blocker).normalized().intersected(bounds)
             if blocker.isEmpty():
                 continue
@@ -7415,13 +7420,23 @@ class FullScreenTranslateOverlay(QWidget):
             )
             if vertical_overlap < minimum_overlap:
                 continue
-            if blocker.right() <= source_rect.left():
-                left_limit = max(left_limit, blocker.right() + blocker_gap)
-            elif blocker.left() >= source_rect.right():
-                right_limit = min(right_limit, blocker.left() - blocker_gap)
+            if blocker.right() <= source_left:
+                left_limit = max(left_limit, min(source_left, blocker.right() + blocker_gap))
+            elif blocker.left() >= source_right:
+                right_limit = min(right_limit, max(source_right, blocker.left() - blocker_gap))
+            else:
+                # Split small OCR edge jitter symmetrically. A box which
+                # spans the line is not a neighbouring column.
+                # Fractional display scaling can leave a subpixel rounding
+                # remainder even at exactly two logical pixels.
+                tolerance = min(pad, (source_right - source_left) / 4, blocker.width() / 4) + 1e-6
+                if blocker.right() - source_left <= tolerance:
+                    left_limit = max(left_limit, (source_left + blocker.right()) / 2)
+                elif source_right - blocker.left() <= tolerance:
+                    right_limit = min(right_limit, (source_right + blocker.left()) / 2)
 
-        left_limit = min(left_limit, source_rect.left())
-        right_limit = max(right_limit, source_rect.right())
+        source_rect.setLeft(max(source_rect.left(), left_limit))
+        source_rect.setRight(min(source_rect.right(), right_limit))
         corridor_width = max(source_rect.width(), right_limit - left_limit)
         # Do not let one tiny OCR fragment turn into a card spanning half the
         # screen.  A modest local expansion plus font fitting is less invasive
@@ -7467,6 +7482,7 @@ class FullScreenTranslateOverlay(QWidget):
         # corridor at 6 pt.  Condense only as a last resort, keeping the full
         # translation visible instead of clipping or replacing it with an
         # ellipsis.
+        pad = min(pad, max(0.0, (bg_rect.width() - 1) / 2))
         available_text_width = max(1.0, bg_rect.width() - pad * 2)
         measured_width = QtGui.QFontMetrics(chosen_font).horizontalAdvance(str(text or ""))
         if measured_width > available_text_width:
