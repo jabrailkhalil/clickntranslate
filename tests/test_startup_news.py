@@ -69,6 +69,25 @@ def test_startup_news_is_localized_and_explains_user_benefits():
         assert all(escape(point) in html for point in main.welcome_text(language)['features'])
 
 
+def test_news_describes_current_controls_in_every_language():
+    import radial_text
+    for language in main.INTERFACE_LANGUAGE_BY_CODE:
+        features = main.welcome_text(language)['features']
+        assert radial_text.radial_text(language, 'title').casefold() in features[0].casefold()
+        assert 'GitHub' in features[-1]
+
+
+def test_an_updated_welcome_honours_a_previous_opt_out():
+    app = _app()
+    owner = _NewsOwner(seen_id='past-announcement')
+    owner.config['show_update_info'] = False
+    owner._maybe_show_startup_news()
+    app.processEvents()
+    assert owner._startup_news_dialog is None
+    assert owner.saved == 0
+    owner.close()
+
+
 def test_startup_news_escapes_localized_content(monkeypatch):
     monkeypatch.setitem(main.STARTUP_NEWS_TEXT['en'], 'intro', '<img src=x>')
     html = main.startup_news_html('en')
