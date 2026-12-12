@@ -214,6 +214,219 @@ def test_external_registration_conflict_preserves_saved_shortcut_and_editor(wind
         window._hotkey_services_enabled = False
 
 
+@pytest.fixture
+def rebind(window, windows_hotkey_settings, fake_api, monkeypatch):
+    """Keep the original action live while a controlled native backend admits an edit."""
+    listeners, saved, messages = [], [], []
+    gate, entered = threading.Event(), threading.Event()
+    native_register = fake_api.RegisterHotKey
+
+    def blocked(*args):
+        entered.set()
+        return native_register(*args) if gate.wait(2) else 0
+
+    def listener(*args, **kwargs):
+        instance = main.HotkeyListenerThread(*args, **kwargs)
+        listeners.append(instance)
+        return instance
+
+    old = window.copy_hotkey_thread = mock.Mock(is_alive=lambda: True)
+    window.launch_copy = mock.Mock()
+    window.HotkeyListenerThread = listener
+    writer_threads = []
+
+    def persist(**kwargs):
+        writer_threads.append(threading.get_ident())
+        saved.append(window.config['copy_hotkey'])
+
+    window.save_config.side_effect = persist
+    monkeypatch.setattr(window, '_show_hotkey_error_dialog', lambda *_args: messages.append(_args))
+    monkeypatch.setattr(window, '_hotkey_services_enabled', True)
+    monkeypatch.setattr(fake_api, 'RegisterHotKey', blocked)
+    field = windows_hotkey_settings.copy_hotkey_input
+    previous = window.config['copy_hotkey']
+    try:
+        yield SimpleNamespace(old=old, listeners=listeners, saved=saved, messages=messages,
+                              api=fake_api, field=field, previous=previous, gate=gate, entered=entered,
+                              settings=windows_hotkey_settings)
+    finally:
+        window._hotkey_services_enabled = False
+        gate.set()
+        for item in listeners:
+            item.stop()
+            item.join(timeout=1)
+            assert not item.is_alive()
+        window.save_config.side_effect = None
+        assert all(thread == threading.get_ident() for thread in writer_threads)
+
+
+@pytest.mark.parametrize('backend', ['windows', 'windows-error', 'mac', 'double', 'disk'])
+def test_refused_rebind_keeps_previous_action_profile_and_editor(window, rebind, monkeypatch, backend):
+    import double_tap_hotkeys
+    import macos_hotkeys
+    blocked = mock.Mock(register=mock.Mock(side_effect=RuntimeError('busy')))
+    monkeypatch.setattr(macos_hotkeys, 'registry', lambda: blocked)
+    monkeypatch.setattr(double_tap_hotkeys, 'registry', lambda: blocked)
+    if backend == 'mac':
+        monkeypatch.setattr(main.platform_support, 'IS_MAC', True)
+        monkeypatch.setattr(main.platform_support, 'IS_WINDOWS', False)
+    if backend == 'disk':
+        window.save_config.side_effect = lambda **kwargs: False
+    elif backend == 'windows-error':
+        monkeypatch.setattr(rebind.api, 'RegisterHotKey', mock.Mock(side_effect=OSError('unavailable')))
+    rebind.api.success = backend == 'disk'
+    rebind.gate.set()
+    requested = 'Ctrl, Ctrl' if backend == 'double' else 'Ctrl+Alt+F12'
+    rebind.field.setHotkeyText(requested)
+    rebind.settings.save_copy_hotkey()
+    for _ in range(50):
+        if rebind.field.hotkeyText() == rebind.previous and rebind.field.toolTip():
+            break
+        QTest.qWait(10)
+    assert rebind.field.hotkeyText() == rebind.previous == window.config['copy_hotkey']
+    assert rebind.field.toolTip() == rebind.settings.hotkey_hint_label.toolTip()
+    assert rebind.field.toolTip()
+    assert window.copy_hotkey_thread is rebind.old
+    rebind.old.stop.assert_not_called()
+    assert not rebind.listeners[0].is_alive() and not rebind.api.owner
+    assert not rebind.saved and not rebind.messages
+
+
+@pytest.mark.parametrize('finish', ['success', 'cancel', 'disable', 'quit', 'reset', 'home', 'reopen', 'collision'])
+def test_wait_for_native_rebind_without_committing_or_dispatching_early(window, rebind, finish):
+    requested = 'Ctrl+Alt+F23'
+    settings = rebind.settings
+    rebind.field.setHotkeyText(requested)
+    settings.save_copy_hotkey()
+    assert rebind.entered.wait(1)
+    # Focus loss can repeat editingFinished while the OS call is pending.
+    settings.save_copy_hotkey()
+    pending, = rebind.listeners
+    rebind.old.stop.assert_not_called()
+    assert window.copy_hotkey_thread is rebind.old
+    assert window.config['copy_hotkey'] == rebind.previous and not rebind.saved
+    with mock.patch.object(main.QApplication, 'focusWidget', return_value=None):
+        pending._invoke()
+    window.launch_copy.assert_not_called()
+    if finish == 'cancel':
+        rebind.field.setHotkeyText(rebind.previous)
+        settings.save_copy_hotkey()
+    elif finish == 'disable':
+        rebind.field.clear()
+        settings.save_copy_hotkey()
+    elif finish == 'quit':
+        window.force_quit = True
+        window.close()
+    elif finish == 'reset':
+        window._hotkey_services_enabled = False
+        window.restart_all_hotkey_listeners()
+    elif finish == 'home':
+        window.show_main_screen()
+        window.text_input.setPlainText('unsubmitted draft')
+    elif finish == 'reopen':
+        settings.back_from_hotkeys()
+        settings.show_hotkeys_screen()
+        assert settings.copy_hotkey_input is not rebind.field
+    elif finish == 'collision':
+        other = window.config['translate_hotkey']
+        settings.translate_hotkey_input.setHotkeyText(requested)
+        settings.save_translate_hotkey()
+        assert other == window.config['translate_hotkey'] == settings.translate_hotkey_input.hotkeyText()
+        assert settings.translate_hotkey_input.toolTip()
+        assert rebind.listeners == [pending]
+    rebind.gate.set()
+    accepted = finish in {'success', 'home', 'reopen', 'collision'}
+    for _ in range(100):
+        if (window.copy_hotkey_thread is pending if accepted else not pending.is_alive()):
+            break
+        QTest.qWait(10)
+    if accepted:
+        assert window.copy_hotkey_thread is pending and pending.is_alive()
+        assert rebind.saved == [requested] and window.config['copy_hotkey'] == requested
+        rebind.old.stop.assert_called_once_with()
+        with mock.patch.object(main.QApplication, 'focusWidget', return_value=None):
+            pending._invoke()
+        window.launch_copy.assert_called_once_with()
+        if finish == 'home':
+            assert window.main_hotkey_references['copy'].value_label.text() == requested
+            assert window.text_input.toPlainText() == 'unsubmitted draft'
+        if finish == 'reopen':
+            assert settings.copy_hotkey_input.hotkeyText() == requested
+    else:
+        assert requested not in rebind.saved
+        assert window.config['copy_hotkey'] == ('' if finish == 'disable' else rebind.previous)
+        assert not pending.is_alive() and not rebind.api.owner
+        assert not getattr(window, '_pending_hotkey_replacements', None)
+    assert not rebind.messages
+
+
+@pytest.mark.parametrize('success', [True, False])
+def test_native_registration_response_does_not_replace_an_incomplete_next_edit(window, rebind, success):
+    rebind.api.success = success
+    requested = 'Ctrl+Alt+F23'
+    rebind.field.setHotkeyText(requested)
+    rebind.settings.save_copy_hotkey()
+    assert rebind.entered.wait(1)
+    rebind.field.setHotkeyText('Ctrl+Alt+F22')
+    rebind.gate.set()
+    for _ in range(100):
+        if not window._pending_hotkey_replacements:
+            break
+        QTest.qWait(10)
+    assert not window._pending_hotkey_replacements
+    assert window.config['copy_hotkey'] == (requested if success else rebind.previous)
+    assert rebind.field.hotkeyText() == 'Ctrl+Alt+F22'
+
+
+def test_import_exchanges_actions_and_labels_during_a_pending_edit(window, rebind, tmp_path):
+    from settings_window import settings_export_payload
+    requested = 'Ctrl+Alt+F23'
+    rebind.field.setHotkeyText(requested)
+    rebind.settings.save_copy_hotkey()
+    assert rebind.entered.wait(1)
+    active = {}
+
+    class Binding:
+        def __init__(self, value, callback, hotkey_id):
+            self.value, self.callback = value, callback
+
+        def start(self):
+            if self.value in active:
+                raise OSError('already registered')
+            active[self.value] = self.callback
+
+        def stop(self):
+            active.pop(self.value, None)
+
+        def join(self, **kwargs):
+            pass
+
+    copy = rebind.previous
+    translate = window.config['translate_hotkey']
+    window.launch_translate = mock.Mock()
+    window.set_autostart = mock.Mock()
+    active.update({copy: window.launch_copy, translate: window.launch_translate})
+    rebind.old.stop.side_effect = lambda: active.pop(copy)
+    window.translate_hotkey_thread = Binding(translate, window.launch_translate, 2)
+    window.HotkeyListenerThread = Binding
+    settings = rebind.settings
+    profile = dict(window.config, copy_hotkey=translate, translate_hotkey=copy)
+    list(settings._import_settings_steps(tmp_path / 'exchange.json', 'en', settings_export_payload(profile)))
+    rebind.gate.set()
+    rebind.listeners[0].join(timeout=1)
+    QTest.qWait(20)
+    assert not rebind.listeners[0].is_alive() and not rebind.api.owner
+    assert active[copy] is window.launch_translate and active[translate] is window.launch_copy
+    assert requested not in rebind.saved and requested not in active
+    settings.show_hotkeys_screen()
+    assert window.config['copy_hotkey'] == settings.copy_hotkey_input.hotkeyText() == translate
+    assert window.config['translate_hotkey'] == settings.translate_hotkey_input.hotkeyText() == copy
+    window.show_main_screen()
+    assert window.main_hotkey_references['copy'].value_label.text() == translate
+    assert window.main_hotkey_references['ocr'].value_label.text() == copy
+    window.set_autostart.assert_not_called()
+
+
 def test_unchanged_shortcut_can_retry_a_failed_registration(window, windows_hotkey_settings):
     settings = windows_hotkey_settings
     old, new = mock.Mock(), mock.Mock()
@@ -333,10 +546,9 @@ def test_failed_shortcut_change_keeps_old_binding_and_allows_retry(
     assert field.toolTip() and settings.hotkey_hint_label.text()
     assert window.copy_hotkey_thread is old
     old.stop.assert_not_called()
-    if stage == 'start':
+    if stage in {'start', 'disk'}:
+        # A registered candidate must be released if persistence fails.
         factory.return_value.stop.assert_called_once()
-    if stage == 'disk':
-        factory.assert_not_called()
     factory.reset_mock()
     field.setHotkeyText('Ctrl+Alt+F23')
     settings.save_copy_hotkey()

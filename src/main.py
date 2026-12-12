@@ -1539,6 +1539,20 @@ class _HotkeyErrorDispatcher(QtCore.QObject):
 hotkey_error_dispatcher = _HotkeyErrorDispatcher()
 
 
+class _HotkeyAdmission(QtCore.QObject):
+    """Deliver native registration results to the settings editor on the GUI thread."""
+    finished = QtCore.pyqtSignal(bool)
+
+
+def _cancel_pending_hotkey_replacements(owner):
+    pending = getattr(owner, '_pending_hotkey_replacements', None)
+    if pending:
+        candidates = tuple(pending.values())
+        pending.clear()
+        for candidate in candidates:
+            candidate.stop()
+
+
 def _selection_hotkey(callback):
     """Capture the source HWND when Windows delivers this action's shortcut."""
     callback._capture_hotkey_window = True
@@ -1554,6 +1568,7 @@ class HotkeyListenerThread(threading.Thread):
         self.daemon = True  # поток завершается вместе с основным приложением
         self._stop_event = threading.Event()
         self._registered = False
+        self._admission = None
         self._mac_registration = None
         self._double_registration = None
         from double_tap_hotkeys import parse_double_tap
@@ -1561,6 +1576,24 @@ class HotkeyListenerThread(threading.Thread):
         self.modifiers, self.vk = (0, self._double_tap[1]) if self._double_tap else self.parse_hotkey(self.hotkey_str)
         if self.vk is None:
             print("Неверный формат горячей клавиши.")
+
+    def start_pending(self, callback):
+        """Reserve a new binding without allowing it to launch its action yet."""
+        self._admission = _HotkeyAdmission()
+        self._admission.finished.connect(callback)
+        self.start()
+
+    def activate(self):
+        self._admission = None
+
+    def _registration_result(self, success):
+        admission = self._admission
+        if self._stop_event.is_set():
+            return
+        if admission is not None:
+            admission.finished.emit(success)
+        elif not success:
+            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
 
     def start(self):
         if self._double_tap:
@@ -1570,17 +1603,17 @@ class HotkeyListenerThread(threading.Thread):
                     self.hotkey_str, self._queue_invoke)
             except Exception:
                 logging.exception('Could not register double-tap shortcut')
-                hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+            self._registration_result(self._double_registration is not None)
             return
         if not platform_support.IS_MAC:
             return super().start()
         try:
             from macos_hotkeys import registry
             self._mac_registration = registry().register(
-                self.hotkey_str, lambda: hotkey_dispatcher.triggered.emit(self._invoke))
+                self.hotkey_str, self._queue_invoke)
         except Exception:
             logging.exception("Could not register macOS shortcut")
-            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+        self._registration_result(self._mac_registration is not None)
 
     def is_alive(self):
         if self._double_tap:
@@ -1596,6 +1629,7 @@ class HotkeyListenerThread(threading.Thread):
     def stop(self):
         """Остановить поток и отменить регистрацию горячей клавиши."""
         self._stop_event.set()
+        self._admission = None
         if self._double_registration is not None:
             from double_tap_hotkeys import registry
             registry().unregister(self._double_registration)
@@ -1609,6 +1643,8 @@ class HotkeyListenerThread(threading.Thread):
         # within 50 ms and releases it in finally before join() returns.
 
     def _queue_invoke(self):
+        if self._admission is not None or self._stop_event.is_set():
+            return
         if platform_support.IS_WINDOWS and getattr(self.callback, '_capture_hotkey_window', False) is True:
             # The GUI may consume this event after another application takes focus.
             # A zero HWND must also travel with the event, so it cannot adopt a new window.
@@ -1618,7 +1654,7 @@ class HotkeyListenerThread(threading.Thread):
             hotkey_dispatcher.triggered.emit(self._invoke)
 
     def _invoke(self, **selection_options):
-        if self._stop_event.is_set():
+        if self._admission is not None or self._stop_event.is_set():
             return
         focus = QApplication.focusWidget()
         while focus is not None:
@@ -1733,17 +1769,21 @@ class HotkeyListenerThread(threading.Thread):
             return
         if self.vk is None:
             print("VK is None, aborting hotkey registration.")
-            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+            self._registration_result(False)
             return
         # Повышаем приоритет текущего потока хоткея для меньшей задержки
         try:
             ctypes.windll.kernel32.SetThreadPriority(ctypes.windll.kernel32.GetCurrentThread(), 2)  # THREAD_PRIORITY_HIGHEST
         except Exception:
             pass
-        if not ctypes.windll.user32.RegisterHotKey(None, self.hotkey_id, self.modifiers, self.vk):
+        try:
+            registered = ctypes.windll.user32.RegisterHotKey(None, self.hotkey_id, self.modifiers, self.vk)
+        except OSError:
+            logging.exception("Could not register Windows shortcut")
+            registered = False
+        if not registered:
             print(f"Failed to register hotkey: {self.hotkey_str}")
-            # Эмитируем сигнал об ошибке для UI
-            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+            self._registration_result(False)
             return
         else:
             print(f"Hotkey registered successfully: {self.hotkey_str}")
@@ -1754,6 +1794,7 @@ class HotkeyListenerThread(threading.Thread):
         QS_ALLINPUT = 0x04FF
 
         try:
+            self._registration_result(True)
             while not self._stop_event.is_set():
                 ctypes.windll.user32.MsgWaitForMultipleObjects(0, None, False, 50, QS_ALLINPUT)
                 while not self._stop_event.is_set() and ctypes.windll.user32.PeekMessageW(
@@ -14155,6 +14196,7 @@ class DarkThemeApp(QMainWindow):
 
     def restart_all_hotkey_listeners(self):
         """Re-register every configurable global shortcut after an import."""
+        _cancel_pending_hotkey_replacements(self)
         self._pending_hotkey_registration_errors = []
         timer = getattr(self, '_hotkey_registration_error_timer', None)
         if timer is not None:
@@ -16621,6 +16663,7 @@ class DarkThemeApp(QMainWindow):
         # Terminal close owns cancellation, unlike the tray hide above. A
         # completion already queued on Qt must not copy, save or reopen UI.
         self.force_quit = True
+        _cancel_pending_hotkey_replacements(self)
         self._autostart_sync_pending = False
         self._autostart_revision = getattr(self, '_autostart_revision', 0) + 1
         self._guide_active = False

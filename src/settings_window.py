@@ -2,7 +2,7 @@ from icon_rendering import load_icon
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
 from number_controls import ChoiceStepper, StepperFrame
 from atomic_storage import ensure_json_file
-from settings_persistence import try_save_preferences
+from settings_persistence import save_preferences, try_save_preferences
 from numeric_stepper import NumericStepper
 from control_hints import control_hint
 from settings_sections import (
@@ -13797,12 +13797,15 @@ class SettingsWindow(QWidget):
         modifiers, vk = HotkeyListenerThread.parse_hotkey(hotkey)
         return (modifiers, vk) if vk is not None else None
 
-    def _reject_hotkey(self, key, message):
-        field = getattr(self, key + "_input")
+    def _reject_hotkey(self, key, message, *, attempted=None):
+        field = getattr(self, key + "_input", None)
+        if (field is None or sip.isdeleted(field)
+                or (attempted is not None and field.hotkeyText() != attempted)):
+            return  # A newer edit may have begun while waiting for the OS.
         with QtCore.QSignalBlocker(field):
             field.setHotkeyText(self.parent.config.get(key, "") or "")
         hint = getattr(self, "hotkey_hint_label", None)
-        if hint is not None:
+        if hint is not None and not sip.isdeleted(hint):
             hint.setText(message)
             hint.setToolTip(tooltip_text(message))
         field.setToolTip(tooltip_text(message))
@@ -13839,8 +13842,11 @@ class SettingsWindow(QWidget):
             existing = ClearableKeySequenceEdit._normalize_hotkey(str(self.parent.config.get(other, "") or ""))
             existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
             listener = getattr(self.parent, other + '_thread', None)
+            pending = getattr(self.parent, '_pending_hotkey_replacements', {}).get(other)
             if (existing.casefold() == hotkey.casefold()
-                    or (native is not None and native == self._native_hotkey_id(existing, listener))):
+                    or (native is not None and native == self._native_hotkey_id(existing, listener))
+                    or (pending is not None and (pending.hotkey_str.casefold() == hotkey.casefold()
+                        or native == (pending.modifiers, pending.vk)))):
                 messages = {
                     "ru": "{hotkey} уже занято: {action}",
                     "en": "{hotkey} is already used: {action}",
@@ -13892,50 +13898,97 @@ class SettingsWindow(QWidget):
             logging.exception("Could not stop hotkey listener")
 
     def _save_hotkey(self, key, callback_name, hotkey_id):
+        owner = self.parent
+        if getattr(owner, 'force_quit', False):
+            return
+        pending = getattr(owner, '_pending_hotkey_replacements', None)
+        if pending is None:
+            pending = owner._pending_hotkey_replacements = {}
         hotkey = self._checked_hotkey(key)
+        if key in pending:
+            if pending[key].hotkey_str == hotkey:
+                return  # editingFinished can fire twice on focus loss.
+            pending.pop(key).stop()
         if hotkey is None or self._hotkey_is_unchanged_and_active(key, hotkey):
             return
-        owner = self.parent
-        previous = owner.config.get(key)
-        attribute = key + '_thread'
-        old = getattr(owner, attribute, None)
+        profile = owner.config
+        previous = profile.get(key)
+        old = getattr(owner, key + '_thread', None)
+        if not self._hotkey_registration_enabled():
+            return self._commit_hotkey(key, hotkey, old, old)
+        native = self._native_hotkey_id(hotkey)
+        if (native is not None and old is not None and old.is_alive()
+                and native == self._native_hotkey_id(previous, old)):
+            return self._commit_hotkey(key, hotkey, old, old)
+        if not hotkey:
+            return self._commit_hotkey(key, hotkey, old, None)
+
+        def finish(registered):
+            if pending.get(key) is not candidate:
+                return
+            pending.pop(key)
+            if (sip.isdeleted(owner) or getattr(owner, 'force_quit', False)
+                    or owner.config is not profile or profile.get(key) != previous
+                    or getattr(owner, key + '_thread', None) is not old):
+                candidate.stop()
+                return
+            if not registered or not candidate.is_alive():
+                self._retire_hotkey(candidate)
+                self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
+                                    attempted=hotkey)
+                return
+            self._commit_hotkey(key, hotkey, old, candidate, staged=True)
+
         candidate = None
-        persisted = False
         try:
-            owner.config[key] = hotkey
-            owner.save_config()
-            persisted = True
-            if self._hotkey_registration_enabled():
-                native = self._native_hotkey_id(hotkey)
-                if (old is not None and old.is_alive() and native is not None
-                        and native == self._native_hotkey_id(previous, old)):
-                    # Preserve the registration when only the label changed.
-                    old.hotkey_str = hotkey
-                else:
-                    # Keep the working shortcut until the new listener starts.
-                    # External registration conflicts are reported separately
-                    # and can be retried by saving the same shortcut again.
-                    if hotkey:
-                        candidate = owner.HotkeyListenerThread(
-                            hotkey, getattr(owner, callback_name), hotkey_id=hotkey_id)
-                        candidate.start()
-                    self._retire_hotkey(old)
-                    setattr(owner, attribute, candidate)
+            candidate = owner.HotkeyListenerThread(
+                hotkey, getattr(owner, callback_name), hotkey_id=hotkey_id)
+            if (old is not None and old.is_alive()
+                    and callable(getattr(type(candidate), 'start_pending', None))):
+                # Thread.start() does not mean that Windows granted RegisterHotKey.
+                # Keep the working binding until both native and disk writes succeed.
+                pending[key] = candidate
+                candidate.start_pending(finish)
+                return
+            # With no working binding retain the previous retry behaviour:
+            # the requested shortcut is saved and native failures are reported.
+            candidate.start()
         except Exception:
-            logging.exception("Could not apply shortcut %s", key)
+            logging.exception("Could not start shortcut %s", key)
+            pending.pop(key, None)
             self._retire_hotkey(candidate)
-            if previous is None:
-                owner.config.pop(key, None)
-            else:
-                owner.config[key] = previous
-            if persisted:
-                try:
-                    owner.save_config()
-                except Exception:
-                    logging.exception("Could not restore saved shortcut %s", key)
             self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'))
             return
-        if key == 'game_translate_hotkey' and hasattr(owner, "refresh_interface_language_ui"):
+        self._commit_hotkey(key, hotkey, old, candidate)
+
+    def _commit_hotkey(self, key, hotkey, old, candidate, *, staged=False):
+        owner = self.parent
+        previous = owner.config.get(key)
+        try:
+            save_preferences(owner, {key: hotkey})
+        except (OSError, UnicodeError):
+            logging.exception("Could not save shortcut %s", key)
+            if candidate is not old:
+                self._retire_hotkey(candidate)
+            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
+                                attempted=hotkey if staged else None)
+            return
+        if candidate is not old:
+            self._retire_hotkey(old)
+            setattr(owner, key + '_thread', candidate)
+            if staged:
+                candidate.activate()
+                # The editor may have been rebuilt from the old profile while
+                # the new shortcut was being registered in the background.
+                field = getattr(self, key + '_input', None)
+                if field is not None and not sip.isdeleted(field) and field.hotkeyText() == previous:
+                    with QtCore.QSignalBlocker(field):
+                        field.setHotkeyText(hotkey)
+        elif old is not None:
+            old.hotkey_str = hotkey
+        if staged and getattr(owner, 'settings_window', None) is None:
+            owner.show_main_screen()
+        elif key == 'game_translate_hotkey' and hasattr(owner, "refresh_interface_language_ui"):
             owner.refresh_interface_language_ui()
 
     def save_copy_hotkey(self):
