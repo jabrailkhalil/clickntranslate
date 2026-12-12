@@ -2509,22 +2509,20 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         # translation. Render only text that belongs to the newest OCR frame.
         blocks = self._live.blocks()
         if blocks != self._blocks:
-            previous_text = [(item[4], item[5]) for item in self._blocks]
-            self._blocks = blocks
+            previous, self._blocks = self._blocks, blocks
             if direct_values is not None and blocks:
                 self._has_shown_translation = True
                 self._status_is_error = False
-                if (self.config.get('history', True) is True
-                        and [(item[4], item[5]) for item in blocks] != previous_text):
-                    from ocr import save_translation_history
-                    save_translation_history("\n".join(item[4] for item in blocks),
-                                             "\n".join(item[5] for item in blocks), self.target_language)
+                self._save_completed_screen(previous)
             self.update()
         pending = set(self._live.pending(now))
         self._last_layout_signature = tuple(sorted(pending))
+        # A newer frame supersedes even a previously confirmed batch. It may
+        # already be translated, or contain only a transient new label.
+        self._pending_lines = None
         if pending:
             self._start_block_translation([item for item in grouped if item[4] in pending])
-        elif self._translation_busy and not self._requested_texts.intersection(item[4] for item in grouped):
+        elif self._translation_busy and not self._live.needs_any(self._requested_texts):
             if self._translation_cancel is not None:
                 self._translation_cancel.set()
         self._confirmation_due = self._live.settling(now)
@@ -2546,8 +2544,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
     def _start_block_translation(self, lines):
         if self._translation_busy:
             self._pending_lines = list(lines)
-            visible = {item[4] for item in self._live.lines}
-            if self._translation_cancel is not None and not self._requested_texts.intersection(visible):
+            if self._translation_cancel is not None and not self._live.needs_any(self._requested_texts):
                 self._translation_cancel.set()
             return
         # Duplicate labels share one request, then expand to every current box.
@@ -2623,31 +2620,54 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         was_cancelled = self._translation_cancel is not None and self._translation_cancel.is_set()
         if final:
             self._translation_cancel = None
-        self._pending_lines = None
+        queued, self._pending_lines = self._pending_lines, None
         if error and not was_cancelled:
+            # A shared HUD label kept the previous request alive. Give the
+            # newer confirmed screen its first attempt, without retrying an
+            # identical failed batch on each completion.
+            if final and queued and any(item[4] not in self._requested_texts for item in queued):
+                self._start_block_translation(queued)
+                return
             notify_current_activity('error', f'live:{id(self)}')
             self._last_layout_signature = ()
             self._set_status("translation_error", error=True)
             return
         if blocks:
             self._live.remember((item[4], item[5]) for item in blocks)
+        if was_cancelled and self._empty_ocr_frames:
+            # OCR owns both the two-blank confirmation and any capture error.
+            if final:
+                notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
+            return
         self._blocks = self._live.blocks()
         if self._blocks:
             self._has_shown_translation = True
             self._status_is_error = False
         self.update()
         self._set_status("waiting")
-        if final and blocks and not was_cancelled and self._blocks and bool(self.config.get("history", True)):
-            from ocr import save_translation_history
-            source = "\n".join(block[4] for block in self._blocks)
-            translated = "\n".join(block[5] for block in self._blocks)
-            save_translation_history(source, translated, self.target_language)
+        if final and blocks and not was_cancelled:
+            self._save_completed_screen()
         if final:
             notify_current_activity('idle' if was_cancelled else ('success' if blocks else 'error'),
                                     f'live:{id(self)}')
             pending = set(self._live.pending(time.monotonic()))
             if pending:
                 self._start_block_translation([item for item in self._live.lines if item[4] in pending])
+
+    def _save_completed_screen(self, previous=()):
+        # Cached and direct labels may render before the rest of the dialogue.
+        # Save one coherent frame, ignoring a change of position alone.
+        blocks = self._blocks
+        if (not blocks or len(blocks) != len(self._live.lines)
+                or self.config.get('history', True) is not True):
+            return
+        if len(previous) == len(blocks) and all(
+                old[4:] == current[4:] for old, current in zip(previous, blocks)):
+            return
+        from ocr import save_translation_history
+        source = "\n".join(block[4] for block in blocks)
+        translated = "\n".join(block[5] for block in blocks)
+        save_translation_history(source, translated, self.target_language)
 
     def _toggle_pause(self):
         self.paused = not self.paused

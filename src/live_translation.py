@@ -103,6 +103,10 @@ class LiveTextState:
     def _is_translated(self, text):
         return text in self._visible_translations or text in self._resolved_texts
 
+    def needs_any(self, texts):
+        """A visible label may already have a translation from the latest vision frame."""
+        return any(text in self._seen and not self._is_translated(text) for text in texts)
+
     def pending(self, now):
         return [text for text, (first, count) in self._seen.items()
                 if not self._is_translated(text) and (
