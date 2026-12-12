@@ -69,6 +69,13 @@ def test_language_change_dismisses_search_before_replacing_its_anchor(window, ap
             dialog.close()
 
 
+def _assert_editor_anchor(dialog, bounds):
+    ideal = widget_global_rect(dialog._anchor).center().x() - dialog.width() // 2
+    expected = max(bounds.left() + 6, min(ideal, bounds.right() - 5 - dialog.width()))
+    assert abs(dialog.x() - expected) <= 1
+    assert bounds.contains(dialog.geometry())
+
+
 @pytest.mark.parametrize('location', ['home', 'inline', 'editor'])
 def test_open_language_search_follows_moving_owner_without_losing_filter(window, app, location, tmp_path):
     if app.platformName().startswith('wayland'):
@@ -98,9 +105,7 @@ def test_open_language_search_follows_moving_owner_without_losing_filter(window,
             assert not delta.isNull()
             assert popup.isVisible() and combo._language_search.text() == 'ja'
             if dialog is not None:
-                ideal = widget_global_rect(dialog._anchor).center().x() - dialog.width() // 2
-                left = max(bounds.left() + 6, min(ideal, bounds.right() - 5 - dialog.width()))
-                assert abs(dialog.x() - left) <= 1
+                _assert_editor_anchor(dialog, bounds)
                 delta = dialog.pos() - origin
             assert (widget_global_rect(combo).topLeft() - start.topLeft() - delta).manhattanLength() <= 2
             assert (widget_global_rect(popup).topLeft() - before.topLeft() - delta).manhattanLength() <= 2
@@ -127,6 +132,7 @@ def scaled_picker(window, app):
     manager = install_window_appearance(app, 137, window.current_theme)
     try:
         window.apply_theme()
+        QTest.qWait(60)
         yield window
     finally:
         dialog = getattr(window, '_hotkey_language_dialog', None)
@@ -150,11 +156,15 @@ def test_open_language_editor_first_paint_matches_scaled_controls(scaled_picker,
     scale = dialog.property('ui_effective_scale')
     initial = dialog.geometry()
     assert abs(initial.width() - 520 * scale) <= 1
-    assert app.primaryScreen().availableGeometry().contains(initial)
+    bounds = app.primaryScreen().availableGeometry()
+    _assert_editor_anchor(dialog, bounds)
     for mode in ('selection', 'replace', 'selection'):
         dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData(mode))
-        QTest.qWait(30)
-        assert dialog.geometry() == initial and dialog._card.geometry() == dialog.rect()
+        QTest.qWait(60)
+        # A relayout of the owning canvas can still move the bar. The card
+        # should stay anchored while keeping its dimensions across modes.
+        _assert_editor_anchor(dialog, bounds)
+        assert dialog.size() == initial.size() and dialog._card.geometry() == dialog.rect()
         for field in (dialog.mode_combo, dialog.source_combo, dialog.target_combo, dialog.selection_trigger.combo):
             if field.isVisible():
                 assert field.height() >= field.fontMetrics().height() - 1
