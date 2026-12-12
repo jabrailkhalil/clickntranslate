@@ -109,6 +109,42 @@ def test_queued_action_after_stop_is_ignored_and_recording_shortcuts_does_not_la
     editor.deleteLater()
 
 
+def test_recorded_key_is_not_replayed_when_focus_moves_before_delivery(app, monkeypatch):
+    dispatch = main._HotkeyDispatcher()
+    monkeypatch.setattr(main, 'hotkey_dispatcher', dispatch)
+    monkeypatch.setattr(app, '_hotkey_focus_dispatcher', None, raising=False)
+    dispatch.track_editor_focus(app)
+    queued = []
+    dispatch.triggered.connect(queued.append)
+    callback = mock.Mock()
+    listener = main.HotkeyListenerThread('Ctrl+F9', callback)
+    dialog = QtWidgets.QDialog()
+    recorder = QtWidgets.QKeySequenceEdit(dialog)
+    plain = QtWidgets.QLineEdit(dialog)
+    layout = QtWidgets.QVBoxLayout(dialog)
+    layout.addWidget(recorder)
+    layout.addWidget(plain)
+    try:
+        dialog.show()
+        dialog.activateWindow()
+        recorder.setFocus()
+        app.processEvents()
+        assert dispatch.recording_shortcut
+        listener._queue_invoke()
+        plain.setFocus()
+        assert not dispatch.recording_shortcut
+        app.processEvents()
+        assert queued == []
+        listener._queue_invoke()
+        assert len(queued) == 1
+        queued.pop()()
+        callback.assert_called_once_with()
+    finally:
+        app.focusChanged.disconnect(dispatch._editor_focus_changed)
+        dialog.close()
+        dialog.deleteLater()
+
+
 BINDINGS = (
     ('copy_hotkey', 'save_copy_hotkey', 'launch_copy', 1),
     ('translate_hotkey', 'save_translate_hotkey', 'launch_translate', 2),

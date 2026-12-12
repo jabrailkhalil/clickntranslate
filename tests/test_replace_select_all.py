@@ -60,15 +60,20 @@ def test_focus_change_before_select_all_aborts_before_clipboard_or_translation()
     translate.assert_not_called()
 
 
-@pytest.mark.parametrize('foreground,success', [([42, 42], True), ([99], False), ([42, 99], False)])
-def test_windows_select_all_validates_target_and_releases_both_keys(foreground, success):
+@pytest.mark.parametrize('foreground,sent,success', [
+    ([42, 42, 42], True, True),
+    ([99], False, False),
+    ([42, 99], False, False),         # Focus changed during the UIA call.
+    ([42, 42, 99], True, False),      # Keys must be released even if focus changed afterwards.
+])
+def test_windows_select_all_validates_target_and_releases_both_keys(foreground, sent, success):
     keys = mock.Mock()
     with (mock.patch.multiple(platform_support, IS_WINDOWS=True, IS_MAC=False),
           mock.patch.object(main, '_windows_foreground_window', side_effect=foreground),
           mock.patch.object(main.ctypes, 'windll', SimpleNamespace(user32=SimpleNamespace(keybd_event=keys)), create=True),
           mock.patch.object(main.time, 'sleep')):
         assert main.select_all_text_in_foreground(42) == success
-    expected = [] if foreground[0] != 42 else [mock.call(0x11, 0, 0, 0), mock.call(0x41, 0, 0, 0),
+    expected = [] if not sent else [mock.call(0x11, 0, 0, 0), mock.call(0x41, 0, 0, 0),
                                              mock.call(0x41, 0, 2, 0), mock.call(0x11, 0, 2, 0)]
     assert keys.call_args_list == expected
 

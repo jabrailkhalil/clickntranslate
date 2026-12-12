@@ -293,7 +293,7 @@ def test_radial_wayland_long_path_is_selectable_without_widening_the_dialog(app,
         owner.deleteLater()
 
 
-def test_ui_dispatch_preserves_source_and_cancel_never_runs_action(monkeypatch):
+def test_ui_dispatch_preserves_source_and_cancel_never_runs_action(app, monkeypatch):
     owner = Owner()
     controller = owner.controller
     point = QtWidgets.QApplication.primaryScreen().availableGeometry().center()
@@ -344,9 +344,15 @@ def test_ui_dispatch_preserves_source_and_cancel_never_runs_action(monkeypatch):
                 controller.gesture.feed('lup', rx, y)
             else:
                 controller.timeout.start(1)
-            QTest.qWait(30)
-            assert not controller.wheel.isVisible()
-            assert len(owner.calls) == 1
+            # Coalesced macOS timers may not be delivered in the first
+            # 30 ms. Wait for the close event, not a particular frame rate.
+            for _ in range(50):
+                QTest.qWait(10)
+                if not controller.wheel.isVisible():
+                    break
+            assert not controller.wheel.isVisible(), action
+            app.processEvents()
+            assert len(owner.calls) == 1, action
         assert controller.monitor is None
     finally:
         controller.dispose()
