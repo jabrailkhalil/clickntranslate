@@ -41,7 +41,7 @@ def normalized_assistant_actions(value):
     return [action for action in ASSISTANT_ACTIONS if action in selected]
 
 
-def assistant_preferences(config):
+def assistant_preferences(config, *, for_storage=False):
     values = {key: config.get(key, default) for key, default in ASSISTANT_DEFAULTS.items()}
     # Old walking profiles become stationary animation; static choices retain
     # the closest built-in v2 pose. Never resume travel after an upgrade.
@@ -61,11 +61,12 @@ def assistant_preferences(config):
     values['desktop_assistant_reactions'] = values['desktop_assistant_reactions'] is True
     if values['desktop_assistant_appearance'] not in APPEARANCES:
         values['desktop_assistant_appearance'] = 'portrait'
-    if not isinstance(values['desktop_assistant_image'], str):
+    if not isinstance(values['desktop_assistant_image'], str) or '\x00' in values['desktop_assistant_image']:
         values['desktop_assistant_image'] = ''
     if values['desktop_assistant_image']:
-        from companion_images import resolve_image
-        values['desktop_assistant_image'] = resolve_image(values['desktop_assistant_image'])
+        from companion_images import resolve_image, stored_image_reference
+        normalize = stored_image_reference if for_storage else resolve_image
+        values['desktop_assistant_image'] = normalize(values['desktop_assistant_image'])
     values['desktop_assistant_actions'] = normalized_assistant_actions(values['desktop_assistant_actions'])
     return values
 
@@ -331,10 +332,10 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         appearance = LEGACY_APPEARANCES.get(appearance, appearance)
         if appearance == 'custom':
             filename = self.owner.config.get('desktop_assistant_image', '')
-            if not filename:
+            # The gallery row is hidden in built-in modes. A vanished old
+            # file must not trap the user there with no way to replace it.
+            if not filename or not self._validate_custom_image(filename, report=False):
                 self._choose_custom_image()
-                return
-            if not self._validate_custom_image(filename):
                 return
         self.owner.config['desktop_assistant_behavior'] = 'idle'
         self.save('appearance', appearance)
@@ -354,13 +355,15 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         from assistant_motion import play_reaction
         play_reaction(self.owner, 'waving')
 
-    def _validate_custom_image(self, filename):
+    def _validate_custom_image(self, filename, *, report=True):
         from assistant_art import ImageLoadError, load_custom_art
         from styled_dialogs import StyledMessageBox
         from ui_scaling import native_window_parent
         try:
             load_custom_art(filename)
         except ImageLoadError as error:
+            if not report:
+                return False
             reason = assistant_text(self.language, error.reason).format(**error.details)
             StyledMessageBox.warning(native_window_parent(self), assistant_text(self.language, 'choose_image'),
                 assistant_text(self.language, 'image_failed').format(name=Path(filename).name, reason=reason))
@@ -379,36 +382,63 @@ class AssistantSettingsPage(QtWidgets.QWidget):
             return
         from companion_images import import_image, image_reference
         try:
-            self.owner.config['desktop_assistant_image'] = image_reference(import_image(filename))
+            self._save_image_selection(image_reference(import_image(filename)))
         except (OSError, ValueError) as error:
             from styled_dialogs import StyledMessageBox
             StyledMessageBox.warning(native_window_parent(self), assistant_text(self.language, 'choose_image'),
                                      str(error))
-            self.refresh()
-            return
-        self.choose_appearance('custom')
+        self.refresh()
+
+    def _save_image_selection(self, reference):
+        config = self.owner.config
+        previous = {key: config.get(key, ASSISTANT_DEFAULTS[key]) for key in
+                    ('desktop_assistant_image', 'desktop_assistant_behavior', 'desktop_assistant_appearance')}
+        config.update(desktop_assistant_image=reference, desktop_assistant_behavior='idle')
+        try:
+            self.save('appearance', 'custom' if reference else 'portrait')
+        except OSError:
+            config.update(previous)
+            raise
 
     def _select_saved_image(self):
         filename = self.image_combo.currentData()
         if filename and self._validate_custom_image(filename):
             from companion_images import image_reference
-            self.owner.config['desktop_assistant_image'] = image_reference(filename)
-            self.choose_appearance('custom')
+            try:
+                self._save_image_selection(image_reference(filename))
+            except OSError as error:
+                from styled_dialogs import StyledMessageBox
+                StyledMessageBox.warning(self, assistant_text(self.language, 'choose_image'), str(error))
+            self.refresh()
 
     def _remove_saved_image(self):
-        from companion_images import images, remove_image, image_reference
+        from assistant_art import ImageLoadError, load_custom_art
+        from companion_images import images, remove_image, image_reference, resolve_image
         filename = self.owner.config.get('desktop_assistant_image', '')
         if not filename:
             return
         try:
-            remove_image(filename)
+            selected = Path(resolve_image(filename))
+            replacement = ''
+            for entry in images():
+                if entry == selected:
+                    continue
+                try:
+                    load_custom_art(str(entry))
+                except ImageLoadError:
+                    continue
+                replacement = image_reference(entry)
+                break
+            # Never delete the active file until a replacement is persisted.
+            self._save_image_selection(replacement)
+            try:
+                remove_image(filename)
+            except OSError:
+                self._save_image_selection(filename)
+                raise
         except OSError as error:
             from styled_dialogs import StyledMessageBox
             StyledMessageBox.warning(self, assistant_text(self.language, 'remove_image'), str(error))
-            return
-        remaining = images()
-        self.owner.config['desktop_assistant_image'] = image_reference(remaining[0]) if remaining else ''
-        self.save('appearance', 'custom' if remaining else 'portrait')
         self.refresh()
 
     def save(self, key, value):
@@ -471,7 +501,11 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.refresh_custom_icon()
         filename = values['desktop_assistant_image']
         from companion_images import images, display_name
-        files = [str(path) for path in images()]
+        try:
+            files = [str(path) for path in images()]
+        except OSError:
+            # An inaccessible gallery must not prevent opening Settings.
+            files = []
         if filename and filename not in files:
             files.insert(0, filename)
         with QtCore.QSignalBlocker(self.image_combo):
@@ -479,7 +513,9 @@ class AssistantSettingsPage(QtWidgets.QWidget):
             for path in files:
                 self.image_combo.addItem(display_name(path), path)
             self.image_combo.setCurrentIndex(self.image_combo.findData(filename))
-        self.image_combo.setToolTip(filename or assistant_text(self.language, 'choose_image'))
+        from styled_dialogs import tooltip_text
+        self.image_combo.setToolTip(tooltip_text(display_name(filename) if filename else
+                                                 assistant_text(self.language, 'choose_image')))
         self.image_combo.setAccessibleName(assistant_text(self.language, 'custom'))
         self.remove_image.setToolTip(assistant_text(self.language, 'remove_image'))
         self.remove_image.setAccessibleName(assistant_text(self.language, 'remove_image'))

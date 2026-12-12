@@ -1,7 +1,9 @@
 """Portable, app-owned companion image gallery; never delete source files."""
 import hashlib
+import itertools
 import os
 from pathlib import Path
+import re
 import tempfile
 
 EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp'}
@@ -37,6 +39,25 @@ def image_reference(filename):
     return str(filename)
 
 
+def stored_image_reference(filename):
+    """Keep portable paths in JSON, including absolute paths saved by older builds."""
+    parts = str(filename).replace('\\', '/').rsplit('/', 3)
+    if parts[-3:-1] == ['data', 'companion-images'] and parts[-1] not in ('', '.', '..'):
+        name = parts[-1]
+        reference = 'data/companion-images/' + name
+        if len(parts) == 3:
+            return reference
+        # A copied installation may coexist with the original. Rebind only
+        # app-generated names present locally, never arbitrary user paths.
+        if re.fullmatch(r'[0-9a-f]{64}-.+', name):
+            try:
+                if _filesystem_path(gallery_dir() / name).is_file():
+                    return reference
+            except OSError:
+                pass
+    return str(filename)
+
+
 def resolve_image(filename):
     if filename == '':
         return ''
@@ -68,15 +89,23 @@ def import_image(filename):
     root.mkdir(parents=True, exist_ok=True)
     # Retain the user's filename for a readable selector, deduplicate content.
     digest = hashlib.sha256(content).hexdigest()
-    existing = next((p for p in images() if p.name.startswith(digest + '-')), None)
-    if existing is not None:
-        return str(existing)
+    for existing in images():
+        if existing.name.startswith(digest + '-'):
+            # A user may have edited the copy or a transfer may have been
+            # interrupted. A matching filename alone cannot prove identity.
+            with existing.open('rb') as current:
+                if current.read(len(content) + 1) == content:
+                    return str(existing)
     suffix = source.suffix.lower()
     # The SHA prefix is part of the 255-byte component limit on portable
     # filesystems. CJK characters and emoji can each take several bytes.
-    name_budget = 255 - len((digest + '-' + suffix).encode('utf-8'))
-    stem = source.stem[:100].encode('utf-8')[:name_budget].decode('utf-8', errors='ignore')
-    destination = _filesystem_path(root / (digest + '-' + stem + suffix))
+    for number in itertools.count(1):
+        ending = suffix if number == 1 else f'-{number}{suffix}'
+        name_budget = 255 - len((digest + '-' + ending).encode('utf-8'))
+        stem = source.stem[:100].encode('utf-8')[:name_budget].decode('utf-8', errors='ignore')
+        destination = _filesystem_path(root / (digest + '-' + stem + ending))
+        if not os.path.lexists(destination):
+            break
     fd, staging = tempfile.mkstemp(prefix='.image-', dir=root)
     try:
         with os.fdopen(fd, 'wb') as stream:
@@ -97,7 +126,7 @@ def display_name(filename):
 def remove_image(filename):
     path = Path(resolve_image(filename))
     # Legacy paths outside the library are references, never deletion targets.
-    if not path.is_symlink() and _in_gallery(path):
+    if path.suffix.lower() in EXTENSIONS and not path.is_symlink() and _in_gallery(path):
         path.unlink(missing_ok=True)
     from assistant_art import _read_custom_pixmap
     _read_custom_pixmap.cache_clear()

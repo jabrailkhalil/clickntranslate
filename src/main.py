@@ -419,7 +419,7 @@ def merge_config_defaults(config):
             missing_keys += ("ocr_engine",)
     from ui_scaling import normalize_ui_scale
     merged["ui_scale_percent"] = normalize_ui_scale(merged["ui_scale_percent"])
-    merged.update(assistant_preferences(merged))
+    merged.update(assistant_preferences(merged, for_storage=True))
     # The experimental whole-screen Dynamic workflow was removed because it
     # produced unrelated OCR fragments. Existing installations use the same
     # selected-area workflow as Mac, including old fullscreen settings.
