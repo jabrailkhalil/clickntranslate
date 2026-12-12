@@ -422,6 +422,34 @@ def _apply_rounded_popup_mask(widget, radius: float = 8.0) -> None:
 _TOOLTIP_FILTER = None
 
 
+def set_compact_status(label, message, width, lines=3):
+    """Keep transient service messages readable without displacing controls."""
+    text = str(message or '')
+    label.setTextFormat(QtCore.Qt.PlainText)
+    label.ensurePolished()
+    metrics = label.fontMetrics()
+    bounds = QtCore.QRect(0, 0, max(1, width), lines * metrics.lineSpacing() + 1)
+
+    def fits(candidate):
+        size = metrics.boundingRect(bounds, QtCore.Qt.TextWordWrap, candidate).size()
+        return size.width() <= bounds.width() and size.height() <= bounds.height()
+
+    shown = text
+    if len(text) > 512 or not fits(text):
+        # Bound work even if a provider returns a whole HTML response.
+        prefix = ' '.join(text[:512].split())
+        low, high = 0, len(prefix)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if fits(prefix[:middle] + '…'):
+                low = middle
+            else:
+                high = middle - 1
+        shown = prefix[:low].rstrip() + '…'
+    label.setAccessibleDescription(text if shown != text else '')
+    label.setText(shown)
+
+
 class StatusPopup(QtWidgets.QLabel):
     """A non-activating status tip with a painted, translucent surface."""
 
@@ -450,6 +478,28 @@ class StatusPopup(QtWidgets.QLabel):
         self._refresh_theme()
         super().showEvent(event)
 
+    def show_status(self, message):
+        from ui_scaling import desktop_control_scale
+        anchor = QtGui.QCursor.pos()
+        screen = QtWidgets.QApplication.screenAt(anchor) or QtWidgets.QApplication.primaryScreen()
+        if screen is None:
+            return
+        self._placement_screen = screen
+        self._refresh_theme()
+        self.ensurePolished()
+        self.setWordWrap(False)
+        maximum = max(1, min(round(420 * desktop_control_scale(screen)), screen.availableGeometry().width() - 8))
+        margins = self.contentsMargins()
+        set_compact_status(self, message, maximum - margins.left() - margins.right() - 4)
+        natural = self.sizeHint()
+        if natural.width() > maximum:
+            self.setWordWrap(True)
+            self.resize(maximum, self.heightForWidth(maximum))
+        else:
+            self.resize(natural)
+        position_popup_near_cursor(self, anchor)
+        self.show()
+
     def paintEvent(self, event):
         # QLabel paints its text but can omit the stylesheet surface when
         # WA_TranslucentBackground is set. Draw that surface explicitly.
@@ -476,6 +526,10 @@ class CopyNotificationPopup(StatusPopup):
         self._dismiss = QtCore.QTimer(self)
         self._dismiss.setSingleShot(True)
         self._dismiss.timeout.connect(self.hide)
+
+    def hideEvent(self, event):
+        self._dismiss.stop()
+        super().hideEvent(event)
 
     def show_message(self, message, duration_ms=3000, anchor=None, *, success=True):
         anchor_rect = None

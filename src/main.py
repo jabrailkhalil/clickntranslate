@@ -13433,12 +13433,8 @@ class DarkThemeApp(QMainWindow):
     def _on_show_status(self, text):
         if getattr(self, "force_quit", False):
             return
-        from styled_dialogs import position_popup_near_cursor
         self._status_dismiss.stop()
-        self._status_label.setText(text)
-        self._status_label.adjustSize()
-        position_popup_near_cursor(self._status_label)
-        self._status_label.show()
+        self._status_label.show_status(text)
 
     def _on_hide_status(self):
         self._status_dismiss.stop()
@@ -13804,7 +13800,11 @@ class DarkThemeApp(QMainWindow):
                     return
                 # Show status
                 lang = self.config.get("interface_language", "ru")
-                status_msg = ui_text(lang, "translating")
+                if _request_token is not None:
+                    from assistant_text import assistant_text
+                    status_msg = assistant_text(lang, 'activity_busy')
+                else:
+                    status_msg = ui_text(lang, "translating")
                 show_status(status_msg)
                 print(f"[SEL] translating {source_code}->{target_code}, {len(text)} chars...")
                 from translater import translate_text
@@ -13816,7 +13816,13 @@ class DarkThemeApp(QMainWindow):
                 hide_status()
                 print(f"[SEL] result: {len(translated) if translated else 0} chars")
                 if not str(translated or "").strip():
-                    restore_captured_clipboard(force=True)
+                    if _request_token is not None:
+                        # The persistent panel displays failure on completion
+                        # and can re-enable its buttons immediately.
+                        restore_captured_clipboard(force=True)
+                    else:
+                        from assistant_text import assistant_text
+                        stop_capture(assistant_text(lang, 'activity_error'))
                     return
                 translation_received = True
 
@@ -16465,6 +16471,10 @@ class DarkThemeApp(QMainWindow):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
+        for name in ('_status_label', '_copy_notice'):
+            popup = getattr(self, name, None)
+            if popup is not None:
+                popup.hide()
         selection = getattr(self, '_selection_quick_translate', None)
         if selection is not None:
             selection.dispose()

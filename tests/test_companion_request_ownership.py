@@ -145,6 +145,23 @@ def test_no_token_selection_callers_keep_the_legacy_result_and_completion_contra
         assert owner.results[0][0] == 'Translated First source'
 
 
+def test_empty_provider_answer_cannot_leave_the_menu_stuck_on_translating(requests):
+    helper = requests.helper
+    requests.provider.side_effect = None
+    requests.provider.return_value = '  '
+    helper.menu.buttons['selection'].click()
+    persistent.dispatch_now(helper)
+    with mock.patch.object(main.time, 'sleep') as delay:
+        requests.jobs[-1].run()
+    assert mock.call(1.5) not in delay.call_args_list
+    requests.app.processEvents()
+    assert not helper._dispatching
+    assert helper.menu.buttons['selection'].isEnabled()
+    assert helper.menu.activity_label.text() == persistent.assistant_text('en', 'activity_error')
+    assert helper.menu.activity_label.property('statusError') is True
+    main.save_translation_history.assert_not_called()
+
+
 def test_dispose_during_provider_work_discards_the_returned_result_and_all_late_status(requests):
     owner, helper = requests.owner, requests.helper
     helper.request_action('selection')

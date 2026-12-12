@@ -132,6 +132,21 @@ def test_late_startup_and_worker_signals_cannot_reopen_ui_on_exit(
     news.assert_not_called()
     settings.assert_not_called()
     notice.show_message.assert_not_called()
-    status.show.assert_not_called()
+    status.show_status.assert_not_called()
     result.assert_not_called()
     assert report.is_file()
+
+
+def test_terminal_close_retires_status_and_copy_notifications(window, app):
+    window._on_show_status('Translating…')
+    assert window._status_label.isVisible()
+    window._show_copy_notification('en', force=True)
+    assert window._copy_notice.isVisible()
+    with (mock.patch('ocr_readiness.SERVICE.shutdown'),
+          mock.patch('mode_coordinator.stop_active_mode')):
+        window.force_quit = True
+        window.close()
+        app.processEvents()
+    assert not window._copy_notice.isVisible()
+    assert not window._copy_notice._dismiss.isActive()
+    assert not window._status_label.isVisible()

@@ -486,7 +486,8 @@ class AssistantMenu(QtWidgets.QFrame):
             self.activity_label.setProperty('statusError', error)
             self.activity_label.style().unpolish(self.activity_label)
             self.activity_label.style().polish(self.activity_label)
-        self.activity_label.setText(str(text))
+        self._status_text = str(text)
+        self.activity_label.setText(self._status_text[:512])
         self.activity_label.setVisible(bool(text))
         if self.isVisible() and hasattr(self, '_available_rect'):
             self.open_beside(self._anchor_rect, self._available_rect)
@@ -515,6 +516,11 @@ class AssistantMenu(QtWidgets.QFrame):
         body_margins = self.content.layout().contentsMargins()
         content_width = (width - margins.left() - margins.right() - body_margins.left() - body_margins.right()
                          - self.style().pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent))
+        if self._status_text:
+            from styled_dialogs import set_compact_status, tooltip_text
+            set_compact_status(self.activity_label, self._status_text, content_width)
+            details = self.activity_label.accessibleDescription()
+            self.activity_label.setToolTip(tooltip_text(' '.join(details[:360].split())) if details else '')
         grid = self.action_surface.layout()
         content_height = max(grid.totalHeightForWidth(content_width), grid.minimumSize().height())
         # The title and footer stay visible; only actions scroll on a small or
@@ -537,6 +543,17 @@ class AssistantMenu(QtWidgets.QFrame):
         y = anchor.bottom() + 8
         if y + self.height() > available.bottom() + 1:
             y = anchor.top() - self.height() - 8
+            if y < available.top():
+                # On a short display neither vertical slot may fit. Keep the
+                # mascot clickable by placing the panel on its roomier side.
+                left = anchor.left() - width - 8
+                right = anchor.right() + 8
+                side = right if anchor.center().x() < available.center().x() else left
+                if available.left() <= side <= available.right() + 1 - width:
+                    x = side
+                    y = anchor.center().y() - self.height() // 2
+                elif anchor.center().y() < available.center().y():
+                    y = anchor.bottom() + 8
         self.move(clamp_position(QtCore.QPoint(x, y), self.size(), available))
         self.show()
         self.placement_changed.emit()
@@ -615,17 +632,29 @@ class DesktopAssistant(QtCore.QObject):
         self.refresh()
 
     def _screens_changed(self, *_):
-        for screen in QtWidgets.QApplication.screens():
-            if screen not in self._screens:
-                screen.availableGeometryChanged.connect(self.restore_position)
-                screen.geometryChanged.connect(self.restore_position)
-                screen.logicalDotsPerInchChanged.connect(self._metrics_changed)
-                self._screens.add(screen)
+        screens = set(QtWidgets.QApplication.screens())
+        for screen in self._screens - screens:
+            self._disconnect_screen(screen)
+        for screen in screens - self._screens:
+            screen.availableGeometryChanged.connect(self._metrics_changed)
+            screen.geometryChanged.connect(self._metrics_changed)
+            screen.logicalDotsPerInchChanged.connect(self._metrics_changed)
+        self._screens = screens
         self.restore_position()
+        if screens and self._context is not None:
+            self.refresh()
+
+    def _disconnect_screen(self, screen):
+        try:
+            screen.availableGeometryChanged.disconnect(self._metrics_changed)
+            screen.geometryChanged.disconnect(self._metrics_changed)
+            screen.logicalDotsPerInchChanged.disconnect(self._metrics_changed)
+        except (RuntimeError, TypeError):
+            pass  # Qt may already have destroyed a removed monitor.
 
     def _metrics_changed(self, *_):
-        self.refresh()
         self.restore_position()
+        self.refresh()
 
     def restore_position(self, *_):
         if self._closed:
@@ -649,6 +678,8 @@ class DesktopAssistant(QtCore.QObject):
 
     def save_position(self):
         screen = QtWidgets.QApplication.screenAt(self.anchor.geometry().center()) or self.anchor.screen()
+        if screen is None:
+            return
         bounds = screen.geometry()
         self.owner.config['desktop_assistant_position'] = {
             'screen': screen.name(),
@@ -667,6 +698,8 @@ class DesktopAssistant(QtCore.QObject):
             return
         preferences = assistant_preferences(self.owner.config)
         screen = QtWidgets.QApplication.screenAt(self.anchor.geometry().center()) or self.anchor.screen()
+        if screen is None:
+            return
         factor = desktop_control_scale(screen)
         available = screen.availableGeometry()
         menu_factor = min(factor, available.width()/360, available.height()/360)
@@ -674,6 +707,12 @@ class DesktopAssistant(QtCore.QObject):
                    preferences['desktop_assistant_behavior'], preferences['desktop_assistant_appearance'],
                    preferences['desktop_assistant_mascot'], tuple(preferences['desktop_assistant_actions']))
         if context != self._context:
+            if self._context and context[0] != self._context[0] and self._selection_message:
+                for key in ('selection_reading', 'selection_empty', 'selection_focus_lost',
+                            'activity_busy', 'activity_success', 'activity_error'):
+                    if self._selection_message == assistant_text(self._context[0], key):
+                        self._selection_message = assistant_text(context[0], key)
+                        break
             if self.menu is not None:
                 self._suspending_menu = True
                 try:
@@ -707,6 +746,9 @@ class DesktopAssistant(QtCore.QObject):
         if screen is not None:
             self.anchor.move(clamp_position(self.anchor.pos(), self.anchor.size(), screen.geometry()))
         self.refresh_visibility()
+        if (self.menu is not None and self.menu.isVisible()
+                and self.menu._anchor_rect != self.anchor.geometry()):
+            self.menu.open_beside(self.anchor.geometry(), available)
         self.anchor.update()
 
     def refresh_visibility(self):
@@ -918,6 +960,8 @@ class DesktopAssistant(QtCore.QObject):
         self._selection_failed = not success
         if success:
             self._selection_message = assistant_text(self._context[0], 'activity_success')
+        elif self._selection_message == assistant_text(self._context[0], 'activity_busy'):
+            self._selection_message = assistant_text(self._context[0], 'activity_error')
         elif not self._selection_message or self._selection_message == assistant_text(self._context[0], 'selection_reading'):
             self._selection_message = assistant_text(self._context[0], 'selection_empty')
         if self.menu is not None:
@@ -992,12 +1036,8 @@ class DesktopAssistant(QtCore.QObject):
         app.screenAdded.disconnect(self._screens_changed)
         app.screenRemoved.disconnect(self._screens_changed)
         for screen in self._screens:
-            try:
-                screen.availableGeometryChanged.disconnect(self.restore_position)
-                screen.geometryChanged.disconnect(self.restore_position)
-                screen.logicalDotsPerInchChanged.disconnect(self._metrics_changed)
-            except (RuntimeError, TypeError):
-                pass
+            self._disconnect_screen(screen)
+        self._screens.clear()
         if self.menu is not None:
             self.menu.close()
             self.menu.deleteLater()
