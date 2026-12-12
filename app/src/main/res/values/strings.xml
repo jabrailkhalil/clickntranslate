@@ -1365,8 +1365,8 @@
     <string name="menu_full_screen_skill">Full-screen Translate</string>
     <string name="menu_next_page">Next Page</string>
     <string name="floating_tour_progress">Floating button %1$d / %2$d</string>
-    <string name="floating_tour_main_title">Hold the floating button</string>
-    <string name="floating_tour_main_body">Hold the highlighted floating button for about a second to open its menu and continue the tour. A tap runs %1$s. Drag the button to move it.</string>
+    <string name="floating_tour_main_title">Hold for a second</string>
+    <string name="floating_tour_main_body">Hold to open the menu. Tap for %1$s. Drag to move the button.</string>
     <string name="floating_tour_hold_cue">HOLD 1 SEC</string>
     <string name="floating_tour_skip">Skip tour</string>
     <string name="floating_tour_skip_confirm_progress">Floating button tour</string>

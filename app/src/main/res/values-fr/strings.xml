@@ -1337,8 +1337,8 @@
     <string name="menu_full_screen_skill">Traduire l’écran</string>
     <string name="menu_next_page">Page suivante</string>
     <string name="floating_tour_progress">Bouton flottant %1$d / %2$d</string>
-    <string name="floating_tour_main_title">Maintenez le bouton flottant enfoncé</string>
-    <string name="floating_tour_main_body">Appuyez une seconde sur le bouton en surbrillance pour ouvrir le menu et poursuivre le guide. Un appui bref lance « %1$s ». Faites glisser le bouton pour le déplacer.</string>
+    <string name="floating_tour_main_title">Maintenez le bouton</string>
+    <string name="floating_tour_main_body">Le menu s’ouvre après une seconde. Un appui bref lance « %1$s ». Faites glisser le bouton pour le déplacer.</string>
     <string name="floating_tour_hold_cue">MAINTENIR 1 S</string>
     <string name="floating_tour_skip">Passer le guide</string>
     <string name="floating_tour_skip_confirm_progress">Bouton flottant</string>

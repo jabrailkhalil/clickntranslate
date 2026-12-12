@@ -74,7 +74,10 @@ internal class FloatingMenuTourOverlay(
         }
         // Let long instructions scroll without pushing either action off the screen.
         val copy = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(context).apply { addView(copy) }
+        val scroll = ScrollView(context).apply {
+            scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+            addView(copy)
+        }
         card.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
         if (!confirming && step.celebrate) {
             copy.addView(TextView(context).apply {

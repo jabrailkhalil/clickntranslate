@@ -1337,8 +1337,8 @@
     <string name="menu_full_screen_skill">Bildschirm übersetzen</string>
     <string name="menu_next_page">Nächste Seite</string>
     <string name="floating_tour_progress">Schwebende Taste %1$d / %2$d</string>
-    <string name="floating_tour_main_title">Halte die schwebende Taste gedrückt</string>
-    <string name="floating_tour_main_body">Halte die markierte Taste eine Sekunde lang gedrückt, um das Menü zu öffnen und fortzufahren. Ein kurzes Tippen startet „%1$s“. Ziehe die Taste, um sie zu verschieben.</string>
+    <string name="floating_tour_main_title">Halte die Taste gedrückt</string>
+    <string name="floating_tour_main_body">Nach einer Sekunde öffnet sich das Menü. Ein Tipp startet „%1$s“. Ziehe die Taste zum Verschieben.</string>
     <string name="floating_tour_hold_cue">1 S HALTEN</string>
     <string name="floating_tour_skip">Einführung überspringen</string>
     <string name="floating_tour_skip_confirm_progress">Schwebende Taste</string>

@@ -1341,8 +1341,8 @@
     <string name="menu_full_screen_skill">Полноэкранный перевод</string>
     <string name="menu_next_page">Следующая страница</string>
     <string name="floating_tour_progress">Плавающая кнопка %1$d / %2$d</string>
-    <string name="floating_tour_main_title">Удерживай плавающую кнопку</string>
-    <string name="floating_tour_main_body">Удерживай подсвеченную кнопку секунду, чтобы открыть меню и продолжить обучение. Короткое нажатие запускает «%1$s». Кнопку можно перетащить.</string>
+    <string name="floating_tour_main_title">Удерживай кнопку</string>
+    <string name="floating_tour_main_body">Через секунду откроется меню. Касание запускает «%1$s». Кнопку можно перетащить.</string>
     <string name="floating_tour_hold_cue">ДЕРЖИ 1 С</string>
     <string name="floating_tour_skip">Пропустить обучение</string>
     <string name="floating_tour_skip_confirm_progress">Знакомство с плавающей кнопкой</string>
