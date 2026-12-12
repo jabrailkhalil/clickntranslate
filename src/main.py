@@ -9535,15 +9535,29 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             return
         self._start_translation(selected)
 
+    def _provider_context(self):
+        from PyQt5 import sip
+        if sip.isdeleted(self) or getattr(self.parent_app, "force_quit", False):
+            return None
+        return (self._document_load_generation, self._document_translation_generation,
+                self._document_translation_settings())
+
+    def _provider_supported(self):
+        engine = self._provider_engine()
+        return any(key == engine for key, _name, _kind in TRANSLATION_PROVIDER_OPTIONS)
+
     def _start_translation(self, text):
         text = str(text or "").strip()
-        if not text or self.translation_running or self._document_loading:
+        if not text or self.translation_running or self._document_loading or not self._provider_supported():
             return
         engine = self._provider_engine()
         source = self._source_code()
         target = self.target_combo.currentData() or get_cached_config().get('main_translation_target_language', 'ru')
+        context = self._provider_context()
+        if context is None:
+            return
         chosen = _resolve_translation_provider(self, engine, source, target, self.lang)
-        if not chosen:
+        if not chosen or context != self._provider_context():
             return
         if chosen != engine:
             self._populate_provider_combo(chosen)
@@ -9787,8 +9801,13 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.original_view.setPlainText(payload.get("original_text", ""))
         self.original_view.blockSignals(False)
         self.translated_view.setPlainText(self.translated_text)
-        if payload.get("provider_engine"):
-            self._populate_provider_combo(payload.get("provider_engine"))
+        from provider_catalog import provider_id
+        # Older sessions stored the provider label, including aliases such
+        # as Hy-MT and Claude. Never turn a local choice into Google.
+        engine = provider_id(payload.get("provider_engine")) or provider_id(payload.get("provider"))
+        if engine:
+            payload["provider_engine"] = engine
+            self._populate_provider_combo(engine)
         self._refresh_document_provider_languages()
         source_index = self.source_combo.findData(payload.get('source_language'))
         if source_index >= 0:
@@ -9801,7 +9820,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         }
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100 if self.translated_text else 0)
-        self._set_status(doc_text(self.lang, "session_loaded"))
+        self._set_status(doc_text(self.lang, "session_loaded" if self._provider_supported()
+                                  else "provider_unavailable_title"))
         self._set_busy(False)
 
     def _source_code(self):
@@ -9813,9 +9833,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         return language_code_from_name(self.source_combo.currentText(), self.lang)
 
     def _populate_provider_combo(self, selected_engine=None):
-        selected_engine = str(selected_engine or get_cached_config().get("translator_engine", "Google")).lower()
-        if selected_engine == "hy-mt":
-            selected_engine = "hymt"
+        from provider_catalog import provider_id
+        selected_engine = provider_id(selected_engine or get_cached_config().get("translator_engine", "Google"))
         available_engines = {
             engine
             for engine, _name, kind in TRANSLATION_PROVIDER_OPTIONS
@@ -9861,7 +9880,12 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
 
         selected_index = self.provider_combo.findData(selected_engine)
         if selected_index < 0:
-            selected_index = self.provider_combo.findData("google")
+            # Keep the session usable for reading and export. A provider
+            # unknown to this build needs an explicit replacement.
+            label = self.provider_combo.fontMetrics().elidedText(
+                " ".join(selected_engine[:128].split()), Qt.ElideRight, 130)
+            self.provider_combo.addItem(label, selected_engine)
+            selected_index = self.provider_combo.count() - 1
         self.provider_combo.setCurrentIndex(selected_index)
         self.provider_combo.blockSignals(False)
         self._previous_document_provider = self._provider_engine()
@@ -9908,7 +9932,17 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         )
         pairs = self._document_translation_pairs()
         argos = self._provider_engine() == "argos"
-        available_sources = {source for source, _ in pairs}
+        selectable = pairs
+        session = self.session_payload or {}
+        if argos and session.get("provider_engine") == "argos":
+            # A package may have been removed since the session was saved.
+            # Preserve the requested route for the recovery prompt, without
+            # pretending that package is installed for other actions.
+            saved_source = get_language(session.get("source_language"))
+            saved_target = get_language(session.get("target_language"))
+            if saved_source and saved_target and saved_source != saved_target:
+                selectable = pairs | {(saved_source.code, saved_target.code)}
+        available_sources = {source for source, _ in selectable}
         source_codes = [language.code for language in APP_LANGUAGES if language.code in available_sources]
         if supports_auto_source(self._provider_engine()):
             source_codes.insert(0, 'auto')
@@ -9938,7 +9972,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
                 target_codes = [
                     language.code
                     for language in APP_LANGUAGES
-                    if (source_code, language.code) in pairs
+                    if (source_code, language.code) in selectable
                 ]
             else:
                 target_codes = [
@@ -9959,7 +9993,11 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             self.source_combo.blockSignals(False)
             self.target_combo.blockSignals(False)
 
-        ready = self.source_combo.count() > 0 and self.target_combo.count() > 0
+        supported = self._provider_supported()
+        self.provider_combo.setToolTip(tooltip_text(
+            provider_display_name(self._provider_engine(), self.lang, include_kind=True) if supported
+            else doc_text(self.lang, "provider_unavailable_generic")))
+        ready = supported and self.source_combo.count() > 0 and self.target_combo.count() > 0
         for attribute in ("translate_selected_button", "translate_file_button"):
             button = getattr(self, attribute, None)
             if button is not None:
@@ -9972,13 +10010,28 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         engine = self._provider_engine()
         source = self.source_combo.currentData() or get_cached_config().get('main_translation_source_language', 'en')
         target = self.target_combo.currentData() or get_cached_config().get('main_translation_target_language', 'ru')
+        context = self._provider_context()
+        if context is None:
+            return
         chosen = _resolve_translation_provider(self, engine, source, target, self.lang)
-        if not chosen:
+        after = self._provider_context()
+        if after is None or self._provider_engine() != engine:
+            return
+        if not chosen or after != context:
             chosen = getattr(self, '_previous_document_provider', engine)
-        with QtCore.QSignalBlocker(self.provider_combo):
-            self.provider_combo.setCurrentIndex(self.provider_combo.findData(chosen))
+        chosen_index = self.provider_combo.findData(chosen)
+        if chosen_index < 0:
+            # The recovery dialog can see a newly installed engine which was
+            # not listed when this document opened. Index -1 means no provider.
+            self._populate_provider_combo(chosen)
+        else:
+            with QtCore.QSignalBlocker(self.provider_combo):
+                self.provider_combo.setCurrentIndex(chosen_index)
         self._previous_document_provider = chosen
         self._refresh_document_provider_languages()
+        if (self.session_payload and self._provider_supported() and not self.translation_error_message_visible
+                and self.current_status == doc_text(self.lang, "provider_unavailable_title")):
+            self._set_status(doc_text(self.lang, "session_loaded"))
 
     def _on_document_source_changed(self):
         self._refresh_document_provider_languages()
@@ -10098,9 +10151,10 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.open_button.setEnabled(not busy)
         self.remove_button.setEnabled(not busy)
         canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
-        self.translate_file_button.setEnabled(not loading and (not busy or (self.translation_running and not canceling)))
+        ready = not busy and self._provider_supported()
+        self.translate_file_button.setEnabled(not loading and (ready or (self.translation_running and not canceling)))
         self.translate_file_button.setText(doc_text(self.lang, 'cancel_translation' if self.translation_running else 'translate_file'))
-        self.translate_selected_button.setEnabled(not busy)
+        self.translate_selected_button.setEnabled(ready)
         self.save_button.setEnabled(not busy and has_translation and not self.translation_error_message_visible)
         self.source_combo.setEnabled(not busy)
         self.target_combo.setEnabled(not busy)
