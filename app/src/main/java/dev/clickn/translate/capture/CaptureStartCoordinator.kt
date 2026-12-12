@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.LogRepository
@@ -74,12 +73,21 @@ class CaptureStartCoordinator @Inject constructor(
             request.putExtra(CaptureService.EXTRA_RESULT_DATA, requireNotNull(data))
             request.putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
         }
-        try {
-            Timber.i("Starting screen capture with %s", backend)
-            ContextCompat.startForegroundService(context, request)
-        } catch (failure: Exception) {
+        Timber.i("Starting screen capture with %s", backend)
+        // minSdk 26: the platform call, unlike ContextCompat, also reports a missing service.
+        requireCaptureServiceStart({ context.startForegroundService(request) != null }) { failure ->
             logs.error(LogRepository.Category.CAPTURE, context.getString(R.string.log_msg_capture_failed), failure)
             Toast.makeText(context, R.string.toast_capture_failed, Toast.LENGTH_LONG).show()
         }
+    }
+}
+
+/** The permission host only holds its start gate until close when Android accepted the request. */
+internal inline fun requireCaptureServiceStart(start: () -> Boolean, reportFailure: (Exception) -> Unit) {
+    try {
+        check(start()) { "Android did not resolve the capture service" }
+    } catch (failure: Exception) {
+        reportFailure(failure)
+        throw failure // Let the host release the gate and return to setup, not the success path.
     }
 }
