@@ -2159,6 +2159,37 @@ class GameSessionControls(QtWidgets.QFrame):
         self._drag_offset = None
 
 
+def _set_fullscreen_frame(overlay, pixmap=None):
+    """Keep palette samples only while the matching screenshot is current."""
+    key = getattr(overlay, '_palette_frame_key', None)
+    if pixmap is None or (key is not None and key[0] != pixmap.cacheKey()):
+        # A QImage obtained from the previous QPixmap can keep a complete
+        # second 4K frame alive until another paint, even after Alt+Tab.
+        overlay._palette_frame_key = None
+        overlay._palette_image = QtGui.QImage()
+        overlay._palette_cache = {}
+    if pixmap is None:
+        overlay._render_plan_signature = None
+        overlay._render_plan = []
+        overlay.screenshot = QtGui.QPixmap()
+    else:
+        overlay.screenshot = pixmap
+
+
+def _reset_fullscreen_scene(overlay):
+    overlay._settle_timer.stop()
+    overlay._live.reset_visible()
+    overlay._blocks = []
+    overlay._last_frame = ()
+    overlay._last_layout_signature = ()
+    overlay._pending_lines = None
+    overlay._requested_texts = set()
+    overlay._confirmation_due = False
+    overlay._empty_ocr_frames = 0
+    overlay._unchanged_ticks = 0
+    _set_fullscreen_frame(overlay)
+
+
 class GameFullscreenOverlay(QtWidgets.QWidget):
     """Continuous positional OCR over one monitor with a click-through overlay."""
 
@@ -2321,12 +2352,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         # not paint an old worker's result using the new logical viewport.
         _cancel_game_session(self)
         self._display_geometry, self._display_ratio = geometry, density
-        self._settle_timer.stop()
-        self._live.reset_visible()
-        self._blocks = []
-        self._last_frame = ()
-        self._pending_lines = None
-        self.screenshot = QtGui.QPixmap()
+        _reset_fullscreen_scene(self)
         self.setGeometry(geometry)
         if not available.contains(self.controls.geometry()):
             self.controls.move(available.center().x() - self.controls.width() // 2, available.top() + 12)
@@ -2334,12 +2360,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
 
     def _clear_inactive_scene(self):
-        self._settle_timer.stop()
-        self._blocks = []
-        self._last_layout_signature = ()
-        self._pending_lines = None
-        self._live.reset_visible()
-        self.screenshot = QtGui.QPixmap()
+        _reset_fullscreen_scene(self)
         self._set_status("paused")
 
     def _grab_screen(self):
@@ -2394,27 +2415,29 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         _finish_game_worker(self, self.sender(), 'capture')
 
     def _process_frame(self, image):
-        pixmap = QtGui.QPixmap.fromImage(image)
-        # Keep the newest live frame for the ordinary full-screen replacement
-        # renderer, which samples the source background around every OCR line.
-        self.screenshot = pixmap
-        geometry = self._screen.geometry()
-        self._ocr_scale_x = pixmap.width() / max(1, geometry.width())
-        self._ocr_scale_y = pixmap.height() / max(1, geometry.height())
         fingerprint = game_frame_fingerprint(image, width=192, height=108)
-        if not live_frame_changed(self._last_frame, fingerprint):
+        scan = live_frame_changed(self._last_frame, fingerprint)
+        if not scan:
             self._unchanged_ticks += 1
             # Honor a scheduled confirmation even if this tick is delayed
             # past the stability deadline. Recomputing settling(now) at this
             # point would skip the only scan capable of dispatching it.
-            if (self._unchanged_ticks < max(1, round(10000 / self.interval_ms))
-                    and self._empty_ocr_frames != 1
-                    and not self._confirmation_due):
-                self._set_status("waiting")
-                return
-            self._unchanged_ticks = 0
-        else:
-            self._unchanged_ticks = 0
+            scan = (self._unchanged_ticks >= max(1, round(10000 / self.interval_ms))
+                    or self._empty_ocr_frames == 1 or self._confirmation_due)
+        # Background sampling needs the latest pixels even on skipped ticks,
+        # unless two consecutive reads confirmed there is nothing to paint.
+        if scan or self._empty_ocr_frames < 2 or not self._has_shown_translation:
+            pixmap = QtGui.QPixmap.fromImage(image)
+            _set_fullscreen_frame(self, pixmap)
+            geometry = self._screen.geometry()
+            self._ocr_scale_x = pixmap.width() / max(1, geometry.width())
+            self._ocr_scale_y = pixmap.height() / max(1, geometry.height())
+        elif not self.screenshot.isNull():
+            _set_fullscreen_frame(self)
+        if not scan:
+            self._set_status("waiting")
+            return
+        self._unchanged_ticks = 0
         self._last_frame = fingerprint
         self._confirmation_due = False
         self._set_status("scanning")
@@ -2472,6 +2495,8 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
                 self._set_status('ocr_error', error=True)
             else:
                 self._set_status("no_text")
+                if self._empty_ocr_frames >= 2 and self._has_shown_translation:
+                    _set_fullscreen_frame(self)
             if self._empty_ocr_frames == 1:
                 self._settle_timer.start()
             return
@@ -2634,11 +2659,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self.controls.pause_button.setAccessibleName(self.controls.pause_button.text())
         if self.paused:
             notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
-        self._settle_timer.stop()
-        self._live.reset_visible()
-        self._blocks = []
-        self._last_frame = ()
-        self._pending_lines = None
+        _reset_fullscreen_scene(self)
         if self._translation_cancel is not None:
             self._translation_cancel.set()
         if self.paused:
@@ -2772,7 +2793,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         end_activity(f'game-fullscreen:{id(self)}')
         notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
         self._timer.stop()
-        self._settle_timer.stop()
+        _reset_fullscreen_scene(self)
         self._closed = True
         self.controls.close()
         self.controls.deleteLater()
