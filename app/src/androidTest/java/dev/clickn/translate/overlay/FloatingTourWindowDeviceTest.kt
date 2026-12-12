@@ -70,6 +70,7 @@ class FloatingTourWindowDeviceTest {
         val guide = FloatingMenuTourOverlay(context, monitor, winType)
         var advance = 0
         var skip = 0
+        val focus = Rect()
         fun click(text: String) = probe.runOnMainSync {
             val button = children(checkNotNull(card)).filterIsInstance<Button>().single { it.text.toString() == text }
             assertTrue(button.performClick())
@@ -101,7 +102,18 @@ class FloatingTourWindowDeviceTest {
                 assertTrue(reason, window.height <= frame.height() && window.width <= frame.width())
                 val buttons = children(window).filterIsInstance<Button>()
                 assertEquals(expectedButtons, buttons.size)
-                if (stage == "hold") assertTrue(reason, window.height + checkNotNull(params).y < frame.height() / 2)
+                if (stage == "hold") {
+                    val x = checkNotNull(params).x
+                    val bottom = frame.height() - checkNotNull(params).y
+                    val panel = Rect(x, bottom - window.height, x + window.width, bottom)
+                    assertFalse(reason, Rect.intersects(panel, focus))
+                    val title = children(window).filterIsInstance<TextView>().single {
+                        it.text == context.getString(R.string.floating_tour_main_title)
+                    }
+                    val visible = Rect()
+                    assertTrue(reason, title.getLocalVisibleRect(visible))
+                    assertEquals(reason, title.height, visible.height())
+                }
                 for (button in buttons) {
                     val visible = Rect()
                     val what = "$reason action=" + button.text
@@ -118,11 +130,14 @@ class FloatingTourWindowDeviceTest {
         try {
             if (localized && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 probe.runOnMainSync {
-                    guide.show(platform.floatingFrame().height() / 2 - 1,
+                    val center = platform.floatingFrame().height() / 2 - 1
+                    val density = context.resources.displayMetrics.density
+                    focus.set(0, center - (density * 30).toInt(), (density * 170).toInt(), center + (density * 30).toInt())
+                    guide.show(center,
                         context.getString(R.string.floating_tour_progress, 1, 6),
                         context.getString(R.string.floating_tour_main_title),
                         context.getString(R.string.floating_tour_main_body, context.getString(R.string.menu_full_screen_skill)),
-                        null, {}, { skip++ })
+                        null, {}, { skip++ }, focusArea = focus)
                 }
                 inspect("hold", expectedButtons = 1)
             }

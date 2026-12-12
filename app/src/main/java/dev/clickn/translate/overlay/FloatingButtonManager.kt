@@ -752,7 +752,13 @@ class FloatingButtonManager(
     private fun showMainBallTourStep() {
         startTourPulse(view)
         longPressGuideView?.start()
-        longPressCueOverlay.show(currentBallBounds())
+        val target = currentBallBounds()
+        val cue = longPressCueOverlay.show(target)
+        // The touchable shell is larger than the painted circle, and pulses while
+        // the guide is visible. Leave the entire touch target available.
+        layoutParams?.let { target.union(it.x, it.y, it.x + it.width, it.y + it.height) }
+        reservePulse(target)
+        if (cue != null) target.union(cue)
         val skillLabel = when (skill) {
             FloatingSkill.FULL_SCREEN -> R.string.floating_skill_full_screen_label
             FloatingSkill.WORD_SELECT -> R.string.floating_skill_word_select_label
@@ -760,7 +766,8 @@ class FloatingButtonManager(
             FloatingSkill.INPUT_TRANSLATE -> R.string.menu_input_translate
         }
         tourOverlay.show(currentBallCenterY(), tourProgress(1), context.getString(R.string.floating_tour_main_title),
-            context.getString(R.string.floating_tour_main_body, context.getString(skillLabel)), null, {}, ::finishFirstUseTour)
+            context.getString(R.string.floating_tour_main_body, context.getString(skillLabel)), null, {},
+            ::finishFirstUseTour, focusArea = target)
     }
 
     private fun refreshInputTranslationGuide() {
@@ -817,6 +824,11 @@ class FloatingButtonManager(
         }, TOUR_RESTART_DELAY_MS)
     }
 
+    private fun reservePulse(area: Rect) {
+        val padding = (TOUR_PULSE_SCALE - 1f) / 2
+        area.inset(-kotlin.math.ceil(area.width() * padding).toInt(), -kotlin.math.ceil(area.height() * padding).toInt())
+    }
+
     private fun startTourPulse(target: View?) {
         stopTourPulse()
         if (target == null) return
@@ -869,8 +881,13 @@ class FloatingButtonManager(
             else -> R.string.floating_tour_generic_item_body
         }
         val step = FloatingMenuTourPolicy.absoluteStepIndex(tourPlan, tourPageIndex, tourTargetIndex) + 1
-        tourOverlay.show(currentBallCenterY(), tourProgress(step), title, context.getString(body), context.getString(action),
-            ::advanceFirstUseTour, ::finishFirstUseTour)
+        // The icon may still be animating from the ball. Reserve its final bounds.
+        val focus = with(button.layoutParams as FrameLayout.LayoutParams) {
+            Rect(leftMargin, topMargin, leftMargin + width, topMargin + height)
+        }
+        reservePulse(focus)
+        tourOverlay.show(focus.centerY(), tourProgress(step), title, context.getString(body), context.getString(action),
+            ::advanceFirstUseTour, ::finishFirstUseTour, focusArea = focus)
     }
 
     private fun advanceFirstUseTour() {

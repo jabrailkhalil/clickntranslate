@@ -27,13 +27,15 @@ internal class FloatingMenuTourOverlay(
 ) {
     private data class Step(val progress: String, val title: String, val body: String,
                             val primary: String?, val advance: () -> Unit, val skip: (() -> Unit)?,
-                            val celebrate: Boolean)
+                            val celebrate: Boolean, val focusArea: Rect?)
 
     private var attached: View? = null
 
     fun show(anchorCenterY: Int, progress: String, title: String, body: String,
-             actionLabel: String?, onAction: () -> Unit, onSkip: (() -> Unit)?, celebration: Boolean = false) {
-        display(anchorCenterY, Step(progress, title, body, actionLabel, onAction, onSkip, celebration), confirming = false)
+             actionLabel: String?, onAction: () -> Unit, onSkip: (() -> Unit)?, celebration: Boolean = false,
+             focusArea: Rect? = null) {
+        display(anchorCenterY, Step(progress, title, body, actionLabel, onAction, onSkip, celebration, focusArea),
+            confirming = false)
     }
 
     private fun display(anchor: Int, step: Step, confirming: Boolean) {
@@ -42,15 +44,22 @@ internal class FloatingMenuTourOverlay(
         val palette = FloatingMenuTourPalette.colors(dark)
         val bounds = screenBounds()
         val inset = minOf(dp(16), (bounds.width() - 1).coerceAtLeast(0) / 2)
-        val windowWidth = (bounds.width() - 2 * inset).coerceAtLeast(1)
+        // In landscape a card above/below a centred target can show only half a title.
+        // Use the wider side of the button and its cue (or the highlighted menu item).
+        val focus = step.focusArea.takeUnless { confirming }
+        val leftRoom = focus?.left ?: 0
+        val rightRoom = focus?.let { bounds.width() - it.right } ?: 0
+        val sideWidth = maxOf(leftRoom, rightRoom) - 2 * inset
+        val toSide = bounds.width() > bounds.height() && sideWidth >= dp(220)
+        val windowWidth = if (toSide) sideWidth else (bounds.width() - 2 * inset).coerceAtLeast(1)
+        val offsetX = if (toSide && rightRoom > leftRoom) bounds.width() - rightRoom + inset else inset
         val short = bounds.height() < dp(400)
         val gap = if (short) dp(8) else dp(20)
-        val below = anchor < bounds.height() / 2
+        val below = (focus?.centerY() ?: anchor) < bounds.height() / 2
         val limit = (bounds.height() - 2 * gap).coerceAtLeast(1)
-        // The user must still be able to hold the floating button on the first step.
-        val maxHeight = if (!confirming && step.primary == null) {
-            val room = if (below) bounds.height() - anchor else anchor
-            (room - gap - dp(56)).coerceIn(minOf(dp(120), limit), limit)
+        val maxHeight = if (!toSide && focus != null) {
+            val room = if (below) bounds.height() - focus.bottom else focus.top
+            (room - gap - dp(8)).coerceIn(minOf(dp(120), limit), limit)
         } else limit
         val card = object : LinearLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -136,8 +145,8 @@ internal class FloatingMenuTourOverlay(
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val params = WindowManager.LayoutParams(windowWidth,
             WRAP_CONTENT, overlayType, flags, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.START or if (below) Gravity.BOTTOM else Gravity.TOP
-            x = inset
+            gravity = Gravity.LEFT or if (below) Gravity.BOTTOM else Gravity.TOP
+            x = offsetX
             y = gap
             fitFloatingFrame()
         }

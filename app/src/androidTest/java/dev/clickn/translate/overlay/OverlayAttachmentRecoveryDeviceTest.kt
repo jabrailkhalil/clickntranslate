@@ -2,6 +2,7 @@ package dev.clickn.translate.overlay
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -11,6 +12,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
+import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -164,6 +167,48 @@ class OverlayAttachmentRecoveryDeviceTest {
     @Test fun radialMenuStaysVisibleAtBottomRight() = exerciseArc(40, 5, right = true, bottom = true)
     @Test fun smallButtonKeepsMenuActionsSeparate() = exerciseArc(32, 6, right = false, bottom = false)
     @Test fun bigButtonKeepsMenuActionsSeparate() = exerciseArc(96, 6, right = true, bottom = false)
+
+    @Test fun firstUseGuideDoesNotCoverTheButtonOrHighlightedMenuItem() = withRepository { context, repo, scope ->
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && android.provider.Settings.canDrawOverlays(context))
+        val frame = context.getSystemService(WindowManager::class.java)!!.floatingFrame()
+        val manager = FloatingButtonManager(context, {}, {}, {}, repo, scope).apply {
+            initialX = 0
+            initialY = frame.height() / 2
+            firstUseTourPending = true
+        }
+        fun bounds(view: View): Rect {
+            val location = IntArray(2).also(view::getLocationOnScreen)
+            return Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        }
+        fun descendants(view: View): Sequence<View> = sequence {
+            yield(view)
+            if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
+        }
+        try {
+            instrumentation.runOnMainSync { manager.show() }
+            for (step in 0..1) {
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(1_100)
+                instrumentation.runOnMainSync {
+                    val roots = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow }
+                    val guide = roots.filterIsInstance<LinearLayout>().single { descendants(it).any { v -> v is Button } }
+                    val title = descendants(guide).filterIsInstance<TextView>().first { it.typeface?.isBold == true }
+                    val visible = Rect()
+                    assertTrue("Hidden title ${title.text}", title.getLocalVisibleRect(visible))
+                    assertEquals(title.text.toString(), title.height, visible.height())
+                    val shell = roots.filterIsInstance<LiquidFloatingContainer>().single()
+                    val target = if (step == 0) shell else roots.filterIsInstance<ViewGroup>().flatMap { host ->
+                        (0 until host.childCount).map(host::getChildAt).filterIsInstance<ImageView>()
+                    }.single { it.isClickable && it.alpha > .9f && !it.contentDescription.isNullOrBlank() }
+                    assertFalse("Covered target ${bounds(target)} guide ${bounds(guide)}",
+                        Rect.intersects(bounds(guide), bounds(target)))
+                    if (step == 0) assertTrue(shell.performLongClick())
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { manager.hide() }
+        }
+    }
 
     @Test fun replacingANoticeInvalidatesTheOldClickAndFullWidthCoordinatesStayPhysicalInRtl() = withRepository { context, repo, scope ->
         instrumentation.runOnMainSync {
