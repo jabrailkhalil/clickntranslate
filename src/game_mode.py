@@ -1537,6 +1537,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         current = _window_rect(self.target_window)
         if current.isNull():
             return
+        self._bound_window_rect = current
         new_top_left = current.topLeft() + self._bound_offset
         moved = new_top_left != self.region.topLeft()
         self.region.moveTopLeft(new_top_left)

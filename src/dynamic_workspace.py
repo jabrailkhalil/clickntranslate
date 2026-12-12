@@ -810,14 +810,61 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             self.controls.set_error(error, self)
         self._update_capture_shape()
 
-    def _target_is_active(self):
-        if self.controls and self.controls.isActiveWindow():
-            return True
-        return super()._target_is_active()
+    def _can_preview_caption(self):
+        # A focused editor may preview its existing text. It never grants
+        # permission to capture, recognize or translate another frame.
+        if not self.target_window or self._bound_window_rect.isNull():
+            return False
+        try:
+            editor = self.controls
+            if (not editor or editor.overlay is not self or not editor.panel.isVisible()
+                    or not editor.isActiveWindow()
+                    or QtWidgets.QApplication.applicationState() != QtCore.Qt.ApplicationActive):
+                return False
+            point = self.region.center()
+            if platform_support.IS_WINDOWS:
+                if (game_mode._foreground_window() != int(editor.winId())
+                        or game_mode._window_is_minimized(self.target_window)):
+                    return False
+                visible = game_mode._window_at_point(point)
+            elif platform_support.IS_MAC:
+                from macos_desktop import window_number_at_point
+                visible = window_number_at_point(point.x(), point.y())
+            else:
+                return False
+            return (visible == self.target_window
+                    and game_mode._window_rect(visible) == self._bound_window_rect)
+        except Exception:
+            return False
+
+    def _scan_once(self):
+        if self._closed:
+            return
+        if self._target_suspended:
+            if not self.card.isHidden() and not self._can_preview_caption():
+                self._discard_preview()
+        elif self.paused and not self.card.isHidden():
+            # A manual pause stops captures, but the owner may still disappear.
+            game_mode._game_target_available(self)
+        super()._scan_once()
+
+    def _discard_preview(self):
+        self.card.hide()
+        self.original_label.clear()
+        self.translation_label.clear()
+        self._update_capture_shape()
 
     def _clear_inactive_scene(self):
+        preview = self._has_shown_translation and not self.card.isHidden() and self._can_preview_caption()
         self._output_frame = QtGui.QImage()
         super()._clear_inactive_scene()
+        if preview:
+            self.original_label.clear()
+            self.card.show()
+            self._update_capture_shape()
+            self.update()
+        else:
+            self._discard_preview()
 
     def change_style(self, **values):
         self.output_style = output_style({**self.output_style, **values})
