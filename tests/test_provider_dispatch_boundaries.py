@@ -87,7 +87,7 @@ def test_mymemory_success_accepts_numeric_or_string_status_and_can_be_cached(api
 def test_mymemory_malformed_status_does_not_accept_or_cache_a_translation(api_config, monkeypatch, invalid):
     get = mock.Mock(return_value=response(invalid))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(get=get))
-    with pytest.raises(Exception, match='MyMemory error: Controlled rejection') as failure:
+    with pytest.raises(RuntimeError, match='^MyMemory error: Translation failed$') as failure:
         translater.translate_text('Source.', 'en', 'ru', engine='mymemory')
     assert translater._provider_status_code(failure.value) is None
     assert not hasattr(failure.value, 'response')
@@ -100,7 +100,7 @@ def test_mymemory_malformed_status_does_not_accept_or_cache_a_translation(api_co
 def test_mymemory_status_string_rejects_nondecimal_code_grammar(api_config, monkeypatch, invalid):
     get = mock.Mock(return_value=response(invalid))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(get=get))
-    with pytest.raises(RuntimeError, match='MyMemory error: Controlled rejection') as failure:
+    with pytest.raises(RuntimeError, match='^MyMemory error: Translation failed$') as failure:
         translater.translate_text('Source.', 'en', 'ru', engine='mymemory')
     assert failure.value.status_code is None
     assert translater._TranslationCache('en', 'ru').get('Source.', 'mymemory') is None
@@ -118,7 +118,7 @@ def test_mymemory_status_string_accepts_trimmed_ascii_code(api_config, monkeypat
 def test_mymemory_rejection_retains_only_safe_integer_status_metadata(api_config, monkeypatch, status):
     get = mock.Mock(return_value=response(status))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(get=get))
-    with pytest.raises(RuntimeError, match='MyMemory error: Controlled rejection') as failure:
+    with pytest.raises(RuntimeError, match=rf'^MyMemory error: Translation failed \({int(status)}\)$') as failure:
         translater.translate_text('Source.', 'en', 'ru', engine='mymemory')
     assert type(failure.value.status_code) is int
     assert failure.value.status_code == int(status)

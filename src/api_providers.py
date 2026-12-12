@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import requests
 from runtime_metrics import measure
 from languages import get_language, language_english_name
+from translation_chunks import valid_provider_text
 
 
 @dataclass(frozen=True)
@@ -230,7 +231,7 @@ def clean_profiles(raw):
         # Fixed provider hosts cannot be redirected through imported settings.
         if provider not in {'openai-compatible', 'libretranslate', 'deepl'}:
             item['url'] = BY_KEY[provider].url
-        if provider == 'deepl' and item['url'] not in {'https://api-free.deepl.com/v2', 'https://api.deepl.com/v2'}:
+        if provider == 'deepl' and item['url'] not in _DEEPL_SERVERS:
             continue
         item['model'] = item['model'][:200]
         result[provider] = item
@@ -330,7 +331,7 @@ def _post(url, headers, payload, cancel=None):
             result = json.loads(b''.join(chunks))
     except requests.RequestException:
         raise ProviderError('API connection failed or timed out. Check the address and network.') from None
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         raise ProviderError('The API returned an invalid response.') from None
     _check_translation_cancelled(cancel)
     if not isinstance(result, dict):
@@ -394,7 +395,7 @@ def _text_response(spec, item, key, instruction, text, image=None, cancel=None):
         parts = [p.get('text', '') for p in data.get('content', []) if p.get('type') == 'text']
     else:
         raise ProviderError('This service does not accept images.')
-    if not all(isinstance(p, str) for p in parts):
+    if not all(valid_provider_text(p) for p in parts):
         raise ProviderError('The API returned invalid text.')
     result = ''.join(parts).strip()
     if not result:
@@ -414,7 +415,7 @@ def translate(provider, text, source, target, config, cancel=None, *, api_key=No
             result = data['translations'][0]['text']
         except (KeyError, IndexError, TypeError):
             raise ProviderError('DeepL returned an invalid translation.') from None
-        if not isinstance(result, str) or not result.strip():
+        if not valid_provider_text(result) or not result.strip():
             raise ProviderError('DeepL returned no translation.')
         return result
     instruction = ('Translate the user text from ' + ('its detected language' if source == 'auto' else language_english_name(source)) +
@@ -486,11 +487,11 @@ def recognize(provider, image, source, target, config, cancel=None):
     try:
         data = json.loads(raw)
         original, translated = data['source'], data['translation']
-        if not isinstance(original, str) or (direct and not isinstance(translated, str)):
+        if not valid_provider_text(original) or (direct and not valid_provider_text(translated)):
             raise ValueError
         if direct and original.strip() and not translated.strip():
             raise ValueError
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise ProviderError('The model returned an invalid recognition result. Try a smaller selection.') from None
     if target and not direct and config.get('ocr_join_paragraphs', True) is True:
         # OCR-only models can still return visual line wraps despite the prompt.
@@ -535,7 +536,7 @@ def recognize_regions(provider, image, source, target, config, cancel=None):
             raise ValueError
         for region in regions:
             text, box = region['source'], region['box']
-            if not isinstance(text, str) or len(box) != 4 or not all(type(n) in (int, float) and 0 <= n <= 1000 for n in box):
+            if not valid_provider_text(text) or len(box) != 4 or not all(type(n) in (int, float) and 0 <= n <= 1000 for n in box):
                 raise ValueError
             left, top, right, bottom = box
             if right <= left or bottom <= top or not text.strip():
@@ -544,10 +545,10 @@ def recognize_regions(provider, image, source, target, config, cancel=None):
                            (right - left) * image.width / 1000, (bottom - top) * image.height / 1000, text))
             if direct:
                 value = region['translation']
-                if not isinstance(value, str) or not value.strip():
+                if not valid_provider_text(value) or not value.strip():
                     raise ValueError
                 translated.append(value)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise ProviderError('The model returned invalid text positions. Try a smaller selection.') from None
     if direct:
         result.translations = translated

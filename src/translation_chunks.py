@@ -2,6 +2,14 @@
 import re
 
 
+_INVALID_PROVIDER_TEXT = re.compile(r'[\x00\ud800-\udfff]')
+
+
+def valid_provider_text(value):
+    """Reject NUL and lone surrogate escapes before caching or handing text to Qt."""
+    return isinstance(value, str) and not _INVALID_PROVIDER_TEXT.search(value)
+
+
 def completion_percent(done, total):
     """Progress by completed request parts, never an estimate of elapsed time."""
     return max(0, min(100, int(done * 100 // total))) if total > 0 else 0
