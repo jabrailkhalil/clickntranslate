@@ -8745,28 +8745,39 @@ class WelcomeDialog(QDialog):
             if hasattr(self.parent, "config"):
                 self.parent.config["interface_language"] = self.lang
                 follow_default_translation_language(self.parent.config, self.lang)
-            if hasattr(self.parent, "save_config"):
-                self.parent.save_config()
+                if callable(getattr(self.parent, "save_config", None)):
+                    try_save_preferences(self.parent, {"interface_language": self.lang}, keep_for_session=True)
         self.init_ui()
+
+    def _save_choice(self, result):
+        config = getattr(self.parent, "config", None)
+        if not isinstance(config, dict):
+            return
+        # A first-run card and the later non-blocking announcement both write
+        # the opt-out and the announcement ID together. Otherwise an Escape or
+        # a window-manager close can cause an immediate repeat on next launch.
+        announcement = getattr(self.parent, "_startup_news_dialog", None) is self
+        changes = {"show_update_info": not self.checkbox.isChecked()}
+        if announcement or result == QDialog.Accepted or self.checkbox.isChecked():
+            changes.update(last_seen_startup_news_id=STARTUP_NEWS_ID,
+                           last_seen_startup_news_version=APP_VERSION)
+        # Both card variants offer the same explicit Skip and Start actions.
+        # A skip must also retire an interrupted setup from a previous launch.
+        if result == QDialog.Accepted:
+            changes.update(first_run_guide_completed=not self.start_guide_requested,
+                           first_run_guide_pending=self.start_guide_requested)
+        if any(config.get(key) != value for key, value in changes.items()):
+            if callable(getattr(self.parent, "save_config", None)):
+                try_save_preferences(self.parent, changes, keep_for_session=True)
+            else:
+                config.update(changes)
 
     def done(self, result):
         self._stop_animations()
         controller = getattr(self.parent, '_ui_scale_controller', None)
         if controller is not None and self.isVisible():
             controller.continue_from_welcome(self)
-        # Persist the preference on Accept, Escape and window-manager Close.
-        # Previously only the startup caller's Accepted branch saved it.
-        config = getattr(self.parent, 'config', None)
-        if isinstance(config, dict):
-            show_again = not self.checkbox.isChecked()
-            if config.get('show_update_info', True) != show_again:
-                previous = config.get('show_update_info', True)
-                config['show_update_info'] = show_again
-                try:
-                    self.parent.save_config()
-                except Exception:
-                    config['show_update_info'] = previous
-                    logging.exception('Could not save the welcome preference')
+        self._save_choice(result)
         super().done(result)
 
     def closeEvent(self, event):
@@ -11241,20 +11252,8 @@ class DarkThemeApp(QMainWindow):
         )
         if welcome_was_due:
             dlg = WelcomeDialog(self)
-            if dlg.exec_() == QDialog.Accepted:
-                if dlg.checkbox.isChecked():
-                    self.config["show_update_info"] = False
-                if dlg.start_guide_requested:
-                    self.config["first_run_guide_completed"] = False
-                    self.config["first_run_guide_pending"] = True
-                else:
-                    self.config["first_run_guide_completed"] = True
-                    self.config["first_run_guide_pending"] = False
-                # New users read the same version introduction in Welcome and
-                # do not need a second modal announcement immediately after it.
-                self.config["last_seen_startup_news_id"] = STARTUP_NEWS_ID
-                self.config["last_seen_startup_news_version"] = APP_VERSION
-                self.save_config()
+            dlg.exec_()
+            dlg.deleteLater()
 
         self.central_widget = QWidget()
         self.ui_root.setCentralWidget(self.central_widget)
@@ -12729,21 +12728,13 @@ class DarkThemeApp(QMainWindow):
         box = WelcomeDialog(self)
         self._startup_news_dialog = box
 
-        def remember_and_close(_result):
+        def finish_announcement(_result):
             if getattr(self, "_startup_news_dialog", None) is box:
                 self._startup_news_dialog = None
-            self.config["last_seen_startup_news_id"] = STARTUP_NEWS_ID
-            # Retain the version for compatibility with older configurations
-            # and diagnostics, but the stable announcement ID is authoritative.
-            self.config["last_seen_startup_news_version"] = APP_VERSION
-            if box.start_guide_requested:
-                self.config["first_run_guide_completed"] = False
-                self.config["first_run_guide_pending"] = True
-            self.save_config()
             box.deleteLater()
             QTimer.singleShot(150, self._maybe_start_first_run_guide)
 
-        box.finished.connect(remember_and_close)
+        box.finished.connect(finish_announcement)
         box.open()
 
     def _launch_update_worker(self):
