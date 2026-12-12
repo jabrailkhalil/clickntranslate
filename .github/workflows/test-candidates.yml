@@ -111,7 +111,7 @@ jobs:
             tests/test_linux_*.py tests/test_platform_support.py \
             tests/test_ocr_subprocess_environment.py tests/test_tesseract_request_lifetime.py \
             tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
-            tests/test_easyocr_installer.py \
+            tests/test_easyocr_installer.py tests/test_rapidocr_single_line.py tests/test_rapidocr_v5.py \
             tests/test_ocr_paragraphs.py tests/test_document_load_order.py \
             tests/test_document_localization.py tests/test_dynamic_pause_labels.py \
             tests/test_selection_clipboard_preservation.py tests/test_delayed_mode_launch.py \
