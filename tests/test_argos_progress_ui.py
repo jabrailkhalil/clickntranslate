@@ -46,12 +46,7 @@ class ArgosProgressUiTest(unittest.TestCase):
             _argos_cancel_enabled=False,
             _argos_active_pair="",
             _argos_cancel_requested=threading.Event(),
-            _argos_status_signal=_SignalRecorder(),
-            _argos_progress_signal=_SignalRecorder(),
-            _main_translation_done_signal=_SignalRecorder(),
-            _main_translation_error_signal=_SignalRecorder(),
-            _main_translation_partial_signal=_SignalRecorder(),
-            _argos_translation_cancelled_signal=_SignalRecorder(),
+            _main_worker_event=_SignalRecorder(),
             _confirm_argos_package_install=mock.Mock(return_value=True),
             _show_argos_translation_error=mock.Mock(),
             _show_argos_progress=mock.Mock(),
@@ -74,7 +69,7 @@ class ArgosProgressUiTest(unittest.TestCase):
         self.assertEqual(translate.call_args.args, ("Привет", "ru", "en"))
         self.assertEqual(translate.call_args.kwargs["engine"], "argos")
         self.assertTrue(callable(translate.call_args.kwargs["progress_callback"]))
-        self.assertEqual(dummy._main_translation_done_signal.values, [("Hello",)])
+        self.assertEqual(dummy._main_worker_event.values, [(1, "done", ("Hello",))])
 
     def test_declining_missing_package_keeps_text_and_does_not_start_translation(self):
         dummy = self._dummy()
@@ -101,7 +96,7 @@ class ArgosProgressUiTest(unittest.TestCase):
         dummy._confirm_argos_package_install.assert_not_called()
         dummy._show_argos_progress.assert_not_called()
         self.assertFalse(dummy._argos_install_required)
-        self.assertEqual(dummy._main_translation_done_signal.values, [("Hello",)])
+        self.assertEqual(dummy._main_worker_event.values, [(1, "done", ("Hello",))])
 
     def test_cancel_button_sets_worker_cancel_event(self):
         cancel_button = mock.Mock()

@@ -11191,6 +11191,10 @@ class SettingsWindow(QWidget):
             self._restore_setting_control(key, previous)
             return False
         _invalidate_main_config_cache()
+        if key == 'translator_engine':
+            retire = getattr(self.parent, '_retire_main_translation_if_changed', None)
+            if callable(retire):
+                retire()
         if key == "button_tooltips_enabled":
             app = QApplication.instance()
             if app is not None:
