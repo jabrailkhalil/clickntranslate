@@ -1,4 +1,5 @@
 """The OS primary display starts the session; moving the welcome card chooses the next one."""
+import os
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -41,6 +42,8 @@ def main_window(tmp_path):
 def other_monitor(app):
     secondary = next((s for s in app.screens() if s != app.primaryScreen()), None)
     if secondary is None:
+        if os.environ.get("CNT_QA_NEEDS_SECOND_DISPLAY") == "1":
+            pytest.fail("The dedicated test desktop lost its second display")
         pytest.skip('A second connected monitor is required')
     return secondary
 
@@ -284,6 +287,39 @@ def test_drag_welcome_to_second_screen_before_main_first_show(main_window, actio
         QTest.qWait(60)
         frame_at_target(window, target, secondary)
         welcome.deleteLater()
+
+
+@pytest.mark.parametrize("location", ["home", "inline", "settings"])
+@pytest.mark.parametrize("language", ["en", "ar"])
+def test_open_search_follows_window_to_second_screen(main_window, tmp_path, location, language):
+    from test_hotkey_language_picker import _open_language_search
+    from ui_scaling import widget_global_rect
+
+    app, window = main_window
+    secondary = other_monitor(app)
+    primary = app.primaryScreen()
+    window.set_interface_language(language)
+    window.set_ui_scale_percent(100)
+    window.show()
+    QTest.qWait(60)
+    combo = _open_language_search(window, location)
+    try:
+        popup = combo.view().window()
+        for step, screen in enumerate((secondary, primary)):
+            window.move(screen.availableGeometry().center() - window.rect().center())
+            QTest.qWait(120)
+            assert window.screen() == screen
+            assert popup.isVisible() and combo._language_search.text() == 'ja'
+            anchor = widget_global_rect(combo)
+            geometry = widget_global_rect(popup)
+            assert screen.availableGeometry().contains(geometry)
+            assert geometry.left() <= anchor.center().x() <= geometry.right()
+            assert popup.grab().save(str(tmp_path / f"{location}-{language}-{step}.png"))
+    finally:
+        combo.hidePopup()
+        dialog = getattr(window, '_hotkey_language_dialog', None)
+        if dialog is not None:
+            dialog.close()
 
 
 def test_no_welcome_uses_primary_and_manual_move_survives_reopen(main_window):
