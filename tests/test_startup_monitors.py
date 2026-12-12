@@ -23,15 +23,6 @@ def main_window(tmp_path):
           patch.object(main.DarkThemeApp, 'save_config'),
           patch.object(main, 'get_data_file', side_effect=lambda name: str(tmp_path / name))):
         window = main.DarkThemeApp(background_services=False)
-        if os.environ.get("CNT_QA_NEEDS_SECOND_DISPLAY") == "1":
-            controller = window._ui_scale_controller
-
-            def log_display(*_):
-                print("frame", window.frameGeometry(), "screen", window.screen(),
-                      "target", controller.available_geometry(), "initial", controller._initial_position,
-                      "shown", controller._shown)
-            log_display()
-            controller.changed.connect(log_display)
         yield app, window
         window.force_quit = True
         window.close()

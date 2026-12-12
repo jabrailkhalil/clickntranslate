@@ -64,3 +64,10 @@ xrandr --listmonitors | tee "$out/layout.txt"
 grep -q '^Monitors: 2' "$out/layout.txt"
 CNT_QA_NEEDS_SECOND_DISPLAY=1 python tools/run_regression_tests.py --qt-platform xcb \
     --output "$out/checks" --basetemp "$out/tmp" tests/test_startup_monitors.py
+# Swap the monitors before unplugging the right-hand one. It now lies
+# completely outside the remaining display and stale coordinates are obvious.
+xrandr --output DUMMY0 --primary --mode 1920x1080 --pos 0x0 \
+       --output DUMMY1 --mode 1280x960 --pos 1920x120
+xrandr --listmonitors | tee "$out/swapped.txt"
+CNT_QA_XORG_PID="$server_pid" python tools/run_regression_tests.py --qt-platform xcb \
+    --output "$out/hotplug" --basetemp "$out/plug-tmp" tools/qa_x11_hotplug.py
