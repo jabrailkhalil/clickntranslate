@@ -7144,10 +7144,16 @@ class TranslateOnEnterTextEdit(ImageInputTextEdit):
         super().keyPressEvent(event)
 
 
+def _translation_editor_text(editor):
+    """Read plain text without Qt's conversion of non-breaking spaces."""
+    # Keep the existing API line-break convention for Qt's structural separators.
+    return editor.document().toRawText().replace('\u2028', '\n').replace('\u2029', '\n')
+
+
 def _update_translation_editor(editor, text, *, reset=False):
     """Append completed parts without jumping away from the user's reading position."""
     text = text.replace('\r\n', '\n').replace('\r', '\n')
-    previous = editor.toPlainText()
+    previous = _translation_editor_text(editor)
     if previous == text:
         return
     scroll = editor.verticalScrollBar()
@@ -7392,8 +7398,8 @@ class TranslationResultDialog(QDialog):
         self.image_importer.busy_changed.connect(self._image_busy_changed)
         self.source_edit.image_requested.connect(self._import_image)
         self.source_edit.file_requested.connect(self._open_attachment)
-        self.source_text = self.source_edit.toPlainText()
-        self.translated_text = self.text_edit.toPlainText()
+        self.source_text = _translation_editor_text(self.source_edit)
+        self.translated_text = _translation_editor_text(self.text_edit)
         self.source_panel = self._editor_panel(self.text["source_tab"], self.source_combo, self.source_edit)
         self.result_panel = self._editor_panel(self.text["result_tab"], self.target_combo, self.text_edit)
         self.source_toggle = QToolButton(self)
@@ -7877,7 +7883,7 @@ class TranslationResultDialog(QDialog):
         self._retranslating = False
 
     def _edited_source(self):
-        current = self.source_edit.toPlainText()
+        current = _translation_editor_text(self.source_edit)
         if current == self.source_text:
             return  # Font/theme changes can notify the document without editing its text.
         self._invalidate_request()
@@ -7894,7 +7900,7 @@ class TranslationResultDialog(QDialog):
         self._set_status(self.text["source_edited"])
 
     def _edited_result(self):
-        current = self.text_edit.toPlainText()
+        current = _translation_editor_text(self.text_edit)
         if current == self.translated_text:
             return
         self._invalidate_request()
@@ -7937,7 +7943,8 @@ class TranslationResultDialog(QDialog):
         if self.source_code == 'auto':
             return
         self._invalidate_request()
-        source, result = self.source_edit.toPlainText(), self.text_edit.toPlainText()
+        source = _translation_editor_text(self.source_edit)
+        result = _translation_editor_text(self.text_edit)
         old_source, old_target = self.source_code, self.target_code
         with QtCore.QSignalBlocker(self.source_combo), QtCore.QSignalBlocker(self.source_edit), QtCore.QSignalBlocker(self.text_edit):
             self.source_code = old_target
@@ -7959,7 +7966,7 @@ class TranslationResultDialog(QDialog):
         if getattr(self, '_translate_edited_result', False):
             # The user's latest typed draft can be in either editable pane.
             # Keep it visible as the source before replacing the result.
-            draft = self.text_edit.toPlainText()
+            draft = _translation_editor_text(self.text_edit)
             if draft.strip():
                 self._replace_editor_text(self.source_edit, draft)
                 self.source_text = draft
@@ -15788,7 +15795,7 @@ class DarkThemeApp(QMainWindow):
 
     def _remember_main_input(self, *_args):
         try:
-            self._main_input_draft = self.text_input.toPlainText()
+            self._main_input_draft = _translation_editor_text(self.text_input)
             self._retire_main_translation_if_changed()
             if not self._main_input_draft.strip():
                 # A pending reply belongs to the deleted source. Cancel it and
@@ -15833,7 +15840,7 @@ class DarkThemeApp(QMainWindow):
             if snapshot:
                 source = language_code_from_name(self.source_lang.currentText(), self.current_interface_language)
                 target = language_code_from_name(self.target_lang.currentText(), self.current_interface_language)
-                stale = (self.text_input.toPlainText() != snapshot['source_text']
+                stale = (_translation_editor_text(self.text_input) != snapshot['source_text']
                          or (source, target) != (snapshot['source_lang'], snapshot['target_lang']))
                 detail = (language_display_name(snapshot['source_lang'], self.current_interface_language)
                           + ' → ' + language_display_name(snapshot['target_lang'], self.current_interface_language))
@@ -15908,7 +15915,7 @@ class DarkThemeApp(QMainWindow):
             snapshot = dict(translated_text=text, source_text=source_text,
                             source_lang=source_lang, target_lang=target_lang)
         elif snapshot is None:
-            snapshot = dict(translated_text='', source_text=self.text_input.toPlainText(),
+            snapshot = dict(translated_text='', source_text=_translation_editor_text(self.text_input),
                             source_lang=language_code_from_name(
                                 self.source_lang.currentText(), self.current_interface_language),
                             target_lang=language_code_from_name(
@@ -16838,7 +16845,7 @@ class DarkThemeApp(QMainWindow):
     def translate_input_text(self):
         if self._main_translation_running or getattr(getattr(self, '_image_importer', None), 'busy', False):
             return
-        text = self.text_input.toPlainText()
+        text = _translation_editor_text(self.text_input)
         if text.strip():
             source_code = language_code_from_name(self.source_lang.currentText(), self.current_interface_language)
             target_code = language_code_from_name(self.target_lang.currentText(), self.current_interface_language)
@@ -16854,7 +16861,7 @@ class DarkThemeApp(QMainWindow):
             return
         try:
             pair = self.target_lang.count() > 0
-            text = bool(self.text_input.toPlainText().strip())
+            text = bool(_translation_editor_text(self.text_input).strip())
             image_busy = getattr(getattr(self, '_image_importer', None), 'busy', False)
             self.translate_button.setEnabled(pair and text and not self._main_translation_running and not image_busy)
         except RuntimeError:
