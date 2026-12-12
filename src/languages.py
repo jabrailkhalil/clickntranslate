@@ -338,9 +338,12 @@ def translator_api_code(code, engine):
     return language.code
 
 
-def default_target_for_source(source_code, preferred_target=None):
+def default_target_for_source(source_code, preferred_target=None, *, previous_source=None):
+    """Keep the target or reverse the pair if the user picked that target as source."""
     source_code = (source_code or "en").lower()
     preferred_target = (preferred_target or "").lower()
+    if source_code == preferred_target and previous_source:
+        preferred_target = previous_source.lower()
     if preferred_target and preferred_target != source_code and preferred_target in LANGUAGE_BY_CODE:
         return preferred_target
     if source_code in {"auto", "universal"}:

@@ -7971,9 +7971,10 @@ class TranslationResultDialog(QDialog):
         if not new_source or new_source == self.source_code:
             return
         self._invalidate_request()
+        preferred = default_target_for_source(new_source, self.target_code, previous_source=self.source_code)
         self.source_code = new_source
-        self._fill_target_combo(self.target_code)
-        self._start_retranslate()
+        self._fill_target_combo(preferred)
+        self._language_selection_changed()
 
     def _on_target_changed(self, *_args):
         new_target = self.target_combo.currentData()
@@ -7981,6 +7982,15 @@ class TranslationResultDialog(QDialog):
             return
         self._invalidate_request()
         self.target_code = new_target
+        self._language_selection_changed()
+
+    def _language_selection_changed(self):
+        # A manual draft in the result pane becomes input only on an explicit
+        # Translate action. Browsing languages must not move or submit it.
+        if getattr(self, "_translate_edited_result", False) and self.translated_text.strip():
+            self._remember_language_pair()
+            self._update_actions()
+            return
         self._start_retranslate()
 
     def _swap_languages(self):
@@ -8934,7 +8944,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.source_field_label.setObjectName("docFieldLabel")
         control_row.addWidget(self.source_field_label, 0, 0)
         self.source_combo = DropDownCombo()
-        self.source_combo.addItems(LANGUAGES[self.lang])
+        # Leave it empty until the provider is known. A provisional first
+        # row would shadow the saved source when the form initially opens.
         self.source_combo.setMinimumWidth(150)
         control_row.addWidget(self.source_combo, 1, 0)
 
@@ -9847,7 +9858,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             return {
                 (source, target)
                 for source, target in installed
-                if source in app_codes and target in app_codes
+                if source != target and source in app_codes and target in app_codes
             }
         return {
             (source.code, target.code)
@@ -9872,11 +9883,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         )
         pairs = self._document_translation_pairs()
         argos = self._provider_engine() == "argos"
-        source_codes = [
-            language.code
-            for language in APP_LANGUAGES
-            if any(source == language.code for source, _target in pairs)
-        ]
+        available_sources = {source for source, _ in pairs}
+        source_codes = [language.code for language in APP_LANGUAGES if language.code in available_sources]
         if supports_auto_source(self._provider_engine()):
             source_codes.insert(0, 'auto')
 
@@ -9896,6 +9904,10 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             source_index = self.source_combo.findData(source_code)
             if source_index >= 0:
                 self.source_combo.setCurrentIndex(source_index)
+            if source_code and previous_target == source_code:
+                previous_target = default_target_for_source(
+                    source_code, previous_target, previous_source=self.source_combo.property("previousSource"))
+            self.source_combo.setProperty("previousSource", source_code)
 
             if argos:
                 target_codes = [
@@ -9929,7 +9941,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
                 canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
                 button.setEnabled((not canceling if attribute == 'translate_file_button' else False)
                                   if self.translation_running else ready and not self._document_loading)
-        self._update_document_swap_button()
+        self._update_document_swap_button(pairs=pairs)
 
     def _on_document_provider_changed(self):
         engine = self._provider_engine()
@@ -9946,16 +9958,18 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
     def _on_document_source_changed(self):
         self._refresh_document_provider_languages()
 
-    def _update_document_swap_button(self):
+    def _update_document_swap_button(self, *_args, pairs=None):
         button = getattr(self, "language_arrow", None)
         if not isinstance(button, QToolButton):
             return
         source = self.source_combo.currentData()
         target = self.target_combo.currentData()
-        button.setEnabled(
-            bool(not self.translation_running and not self._document_loading
-                 and source and target and (str(target), str(source)) in self._document_translation_pairs())
-        )
+        if self.translation_running or self._document_loading or not source or not target:
+            button.setEnabled(False)
+            return
+        if pairs is None:
+            pairs = self._document_translation_pairs()
+        button.setEnabled((str(target), str(source)) in pairs)
 
     def _swap_document_languages(self):
         if self.translation_running or self._document_loading:
@@ -15956,8 +15970,8 @@ class DarkThemeApp(QMainWindow):
             self.target_lang.currentText(), self.current_interface_language
         )
         if target_code == source_code or get_language(target_code) is None:
-            _stored_source, stored_target = self._configured_main_translation_pair()
-            target_code = default_target_for_source(source_code, stored_target)
+            stored_source, stored_target = self._configured_main_translation_pair()
+            target_code = default_target_for_source(source_code, stored_target, previous_source=stored_source)
         available_target_codes = self._main_translation_target_codes(source_code)
         available_targets = [
             language_display_name(code, self.current_interface_language)
