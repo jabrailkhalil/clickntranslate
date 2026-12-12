@@ -11241,20 +11241,14 @@ class DarkThemeApp(QMainWindow):
                 self._update_recheck_timer.timeout.connect(self._periodic_update_check)
                 self._update_recheck_timer.start()
 
-        # Подписка на события хоткеев из потоков
-        try:
+        # A settings host opened by a standalone result must not duplicate
+        # process-wide command or listener notifications.
+        if self._background_services:
             hotkey_dispatcher.triggered.connect(self._invoke_callback_safely)
-        except Exception:
-            pass
-        if getattr(self, "_autostart_sync_pending", False) and services:
-            QTimer.singleShot(0, self._start_deferred_autostart_sync)
-
-        # Подписка на ошибки регистрации хоткеев
-        try:
             hotkey_error_dispatcher.registration_failed.connect(self._on_hotkey_registration_failed)
             hotkey_error_dispatcher.registration_failed_owned.connect(self._on_owned_hotkey_registration_failed)
-        except Exception:
-            pass
+        if getattr(self, "_autostart_sync_pending", False) and services:
+            QTimer.singleShot(0, self._start_deferred_autostart_sync)
 
         # Слушатели для горячих клавиш копирования и перевода (значения берутся из настроек).
         # На Linux глобальные хоткеи не регистрируются: X11-захват конфликтует с
@@ -11519,6 +11513,8 @@ class DarkThemeApp(QMainWindow):
         invalidate_config_cache()  # Сбрасываем кэш после записи
 
     def _sync_desktop_assistant(self):
+        if not getattr(self, '_background_services', True) or getattr(self, 'force_quit', False):
+            return
         action = getattr(self, '_tray_assistant_action', None)
         suppressed = bool(getattr(self, '_desktop_assistant_suppressed_until_restart', False))
         if action is not None:
@@ -11558,7 +11554,8 @@ class DarkThemeApp(QMainWindow):
         controller = getattr(self, "_selection_quick_translate", None)
         enabled = self.config.get("selection_quick_translate_enabled") is True
         mode = str(self.config.get("selection_quick_translate_mode") or "button")
-        if enabled and not LAYOUT_EDITOR_MODE:
+        if (enabled and not LAYOUT_EDITOR_MODE and getattr(self, '_background_services', True)
+                and not getattr(self, 'force_quit', False)):
             if controller is None:
                 from selection_quick_translate import SelectionQuickTranslateController
 
@@ -11580,7 +11577,7 @@ class DarkThemeApp(QMainWindow):
 
     def _sync_radial_menu(self):
         enabled = (self.config.get('radial_menu_enabled') is True
-                   and self._background_services and not LAYOUT_EDITOR_MODE)
+                   and self._background_services and not LAYOUT_EDITOR_MODE and not self.force_quit)
         if enabled or getattr(self, '_radial_menu', None) is not None:
             self._ensure_radial_menu().configure(enabled)
 

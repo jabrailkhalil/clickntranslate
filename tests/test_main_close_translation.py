@@ -10,6 +10,44 @@ import main
 from test_desktop_ux import app, window
 
 
+def test_standalone_result_settings_do_not_start_background_services(
+        window, app, monkeypatch):
+    # A standalone OCR result opens this service-less settings host. Loading
+    # the current profile or changing theme must not register another handler.
+    load_config = main.DarkThemeApp.load_config
+
+    def enabled_profile(host):
+        load_config(host)
+        host.config.update(desktop_assistant_enabled=True, selection_quick_translate_enabled=True,
+                           radial_menu_enabled=True)
+
+    monkeypatch.setattr(main.DarkThemeApp, "load_config", enabled_profile)
+    monkeypatch.setattr(main, "hotkey_dispatcher", main._HotkeyDispatcher())
+    monkeypatch.setattr(main, "hotkey_error_dispatcher", main._HotkeyErrorDispatcher())
+    main.hotkey_dispatcher.triggered.connect(window._invoke_callback_safely)
+    callback = mock.Mock()
+    with (mock.patch("desktop_assistant.DesktopAssistant") as assistant,
+          mock.patch("selection_quick_translate.SelectionQuickTranslateController") as selection,
+          mock.patch("radial_menu.RadialMenuController") as radial):
+        host = main.DarkThemeApp(background_services=False)
+        try:
+            with mock.patch.object(main, "LAYOUT_EDITOR_MODE", False):
+                host.apply_theme()
+                host._sync_selection_quick_translate()
+                host._sync_radial_menu()
+            main.hotkey_dispatcher.triggered.emit(callback)
+            main.hotkey_error_dispatcher.registration_failed.emit("Ctrl+F1")
+            assistant.assert_not_called()
+            radial.assert_not_called()
+            selection.assert_not_called()
+            callback.assert_called_once_with()
+            assert not getattr(host, "_pending_hotkey_registration_errors", [])
+        finally:
+            host.close()
+            host.deleteLater()
+            app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
 @pytest.mark.parametrize('tray,backend_error', [(False, False), (False, True), (True, False)])
 def test_close_only_cancels_main_translation_when_leaving_the_application(
         app, window, monkeypatch, tray, backend_error):
