@@ -49,8 +49,8 @@ are pinned to the same upstream revision.
 
 | Face | Upstream SHA-256 | Bundled SHA-256 |
 | --- | --- | --- |
-| Regular | `2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b` | `26200b2917ef203e8edb6616c1f8d5b238ffe7928ac4c48a483ee3cd2b5eeff4` |
-| Bold | `b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a` | `dd1eff9f01240eb796059f4bff5f75a94abdaf832791fc352debaf5b8022b2c3` |
+| Regular | `2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b` | `20b132b8814f7a8899abbcd98c20f41594e7bdb870d36fb0785601f5d8241ee3` |
+| Bold | `b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a` | `370b03b738574f60aca9b8f20ac24b0c8b3b7a7e0c67870e42d16cd656fed16e` |
 
 To regenerate the faces, place both original OTFs in the same directory and
 run `python tools/build_chinese_ui_font.py <source-directory>` with
