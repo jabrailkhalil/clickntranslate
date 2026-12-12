@@ -113,6 +113,9 @@ jobs:
             tests/test_macos_*.py tests/test_dynamic_focus_lifetime.py tests/test_translation_chunks.py tests/test_ocr_text_layout.py \
             tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py tests/test_radial_posix.py \
             tests/test_tesseract_request_lifetime.py tests/test_ocr_subprocess_environment.py \
+            tests/test_argos_request_lifetime.py tests/test_windows_hotkey_lifecycle.py \
+            tests/test_settings_import_reliability.py tests/test_settings_autosave_failures.py \
+            tests/test_capture_action_labels.py tests/test_radial_menu.py \
             tests/test_rapidocr_single_line.py tests/test_rapidocr_v5.py \
             tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
             tests/test_document_provider_ownership.py tests/test_translation_recovery_ownership.py \

@@ -110,6 +110,8 @@ jobs:
           "$VENV/bin/python" tools/run_regression_tests.py --output build/candidate/source-tests \
             tests/test_linux_*.py tests/test_platform_support.py \
             tests/test_ocr_subprocess_environment.py tests/test_tesseract_request_lifetime.py \
+            tests/test_argos_request_lifetime.py tests/test_settings_import_reliability.py \
+            tests/test_capture_action_labels.py tests/test_settings_autosave_failures.py \
             tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
             tests/test_easyocr_installer.py tests/test_rapidocr_single_line.py tests/test_rapidocr_v5.py \
             tests/test_ocr_paragraphs.py tests/test_document_load_order.py \
