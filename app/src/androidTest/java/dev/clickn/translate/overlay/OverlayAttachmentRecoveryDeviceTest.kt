@@ -338,6 +338,76 @@ class OverlayAttachmentRecoveryDeviceTest {
         } finally { instrumentation.runOnMainSync { floating.hide() } }
     }
 
+    private fun tapReadingCard(
+        text: String, expected: String?, at: (android.text.Layout) -> Int,
+        progress: Float = .8f, dragAway: Boolean = false,
+    ) {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val context = windowContext()
+        val events = mutableListOf<Pair<String, android.graphics.Rect>>()
+        lateinit var panel: TranslationCardOverlay
+        androidx.test.core.app.ActivityScenario.launch(dev.clickn.translate.ui.MainActivity::class.java).use {
+            instrumentation.runOnMainSync {
+                panel = TranslationCardOverlay(context)
+                panel.show(text, "translation", null, Settings(), onEnglishWordTapped = { word, area ->
+                    events += word to area
+                })
+            }
+            try {
+                instrumentation.waitForIdleSync()
+                instrumentation.runOnMainSync {
+                    fun find(view: View): TextView? {
+                        if (view is TextView && view.text.toString() == text) return view
+                        if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+                        return null
+                    }
+                    val source = WindowInspector.getGlobalWindowViews().firstNotNullOf(::find)
+                    val layout = requireNotNull(source.layout)
+                    val offset = at(layout)
+                    val line = layout.getLineForOffset(offset)
+                    val left = layout.getPrimaryHorizontal(offset)
+                    val right = layout.getPrimaryHorizontal(offset + 1)
+                    val x = source.totalPaddingLeft - source.scrollX + left + (right - left) * progress
+                    val y = source.totalPaddingTop - source.scrollY + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+                    val started = SystemClock.uptimeMillis()
+                    fun send(action: Int, time: Long, pointX: Float) {
+                        val input = MotionEvent.obtain(started, started + time, action, pointX, y, 0)
+                        try { source.dispatchTouchEvent(input) } finally { input.recycle() }
+                    }
+                    send(MotionEvent.ACTION_DOWN, 0, x)
+                    if (dragAway) send(MotionEvent.ACTION_MOVE, 25, x + 120f)
+                    send(MotionEvent.ACTION_UP, 55, x)
+                    val reason = "text=$text glyph=$offset touch=$x,$y callbacks=$events"
+                    assertEquals(reason, listOfNotNull(expected), events.map { it.first })
+                    if (expected != null) {
+                        val origin = IntArray(2).also(source::getLocationInWindow)
+                        assertTrue(reason, events.single().second.contains(origin[0] + x.toInt(), origin[1] + y.toInt()))
+                    }
+                }
+            } finally { instrumentation.runOnMainSync { panel.dismiss() } }
+        }
+    }
+
+    @Test fun rightHalfOfTheLastLetterOpensTheWord() =
+        tapReadingCard("read this", "this", { 8 })
+
+    @Test fun whitespaceNextToTheFirstLetterDoesNotOpenAWord() =
+        tapReadingCard("read this", null, { 4 })
+
+    @Test fun dragReturningToItsOriginDoesNotOpenAWord() =
+        tapReadingCard("read this", null, { 1 }, .25f, dragAway = true)
+
+    @Test fun wrappedWordPreviewStaysOnTheTappedLine() {
+        val longWord = "continuous".repeat(12)
+        tapReadingCard(longWord, longWord, { layout ->
+            assertTrue("fixture must wrap onto the next line", layout.lineCount >= 2)
+            layout.getLineStart(1) + 1
+        }, .25f)
+    }
+
+    @Test fun englishWordInsideAnRtlParagraphUsesItsOwnBounds() =
+        tapReadingCard("ابدأ reading الآن", "reading", { 7 }, .25f)
+
     @Test fun copyPanelShowsBothSelectableValuesAndCopiesTheChosenSection() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         val context = windowContext()
