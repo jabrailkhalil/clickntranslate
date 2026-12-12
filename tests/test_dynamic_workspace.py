@@ -399,6 +399,52 @@ def test_output_controls_scale_inherited_fonts_too(isolated, app, factor):
         overlay.close()
 
 
+@pytest.mark.parametrize('factor,language', [(1., 'en'), (1.25, 'de'), (1.5, 'ar'), (2., 'ru'), (2.5, 'hi')])
+def test_multi_area_toolbar_keeps_selector_lock_and_error_usable_at_scale(isolated, app, factor, language):
+    isolated[0]['interface_language'] = language
+    previous_direction = app.layoutDirection()
+    overlays = []
+    try:
+        app.setLayoutDirection(QtCore.Qt.RightToLeft if language == 'ar' else QtCore.Qt.LeftToRight)
+        with mock.patch('ui_scaling.desktop_control_scale', return_value=factor):
+            for y in (250, 450):
+                overlays.append(workspace.PairedTranslationOverlay(
+                    QtCore.QRect(20, y, 200, 60), 'zh-CN', 'pt',
+                    output_region=QtCore.QRect(350, y, 250, 90)))
+            controls = workspace.OutputControls(overlays)
+        if language == 'ar':
+            assert controls.direction.alignment() & QtCore.Qt.AlignRight
+        controls.gear.click()
+        controls._toggle_pause()
+        controls.set_error('Long diagnostic message. ' * 35 + '<b>end</b>')
+        app.processEvents()
+        error = controls.error_label
+        assert error.fontMetrics().horizontalAdvance(error.text()) <= error.contentsRect().width()
+        assert error.height() <= error.fontMetrics().height() + 2
+        assert '&lt;b&gt;end&lt;/b&gt;' in error.toolTip()
+        combo = controls.output_combo
+        assert combo.isVisible() and combo.height() >= combo.fontMetrics().height() + 4
+        combo.setCurrentIndex(1)
+        assert controls.overlay is overlays[1]
+        box = controls.locked
+        option = QtWidgets.QStyleOptionButton()
+        box.initStyleOption(option)
+        indicator = box.style().subElementRect(QtWidgets.QStyle.SE_CheckBoxIndicator, option, box)
+        label = box.style().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, box)
+        assert indicator.width() == indicator.height() == round(17 * controls.ui_factor)
+        assert box.rect().contains(indicator) and not label.intersects(indicator)
+        assert label.width() >= box.fontMetrics().horizontalAdvance(box.text())
+        assert box.isChecked()
+        QTest.mouseClick(box, QtCore.Qt.LeftButton, pos=indicator.center())
+        assert not box.isChecked() and controls.move_button.isEnabled()
+        QTest.keyClick(box, QtCore.Qt.Key_Space)
+        assert box.isChecked() and not controls.move_button.isEnabled()
+    finally:
+        for overlay in overlays:
+            overlay.close()
+        app.setLayoutDirection(previous_direction)
+
+
 def test_linux_disjoint_output_and_controls_remain_visible_during_capture(isolated):
     source = QtCore.QRect(20, 250, 220, 70)
     with (mock.patch.object(workspace.platform_support, 'IS_WINDOWS', False),

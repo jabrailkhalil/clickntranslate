@@ -793,6 +793,8 @@ class OutputControls(QtWidgets.QFrame):
             QFrame#outputControls {{ background:{'#121212' if dark else '#f0edf3'};
                 border:1px solid {'#584963' if dark else '#bcaacb'}; border-radius:8px; }}
             QLabel, QCheckBox {{ color:{'#eee7f5' if dark else '#302639'}; background:transparent; border:0; font-size:13px; }}
+            QCheckBox {{ spacing:7px; }}
+            QCheckBox::indicator {{ width:17px; height:17px; }}
             QLineEdit, QSpinBox, QComboBox {{ background:{'#211d28' if dark else '#faf8fc'};
                 color:{'#eee7f5' if dark else '#302639'}; border:1px solid {'#584963' if dark else '#bcaacb'};
                 border-radius:5px; padding:3px 6px; font-size:13px; }}
@@ -806,6 +808,9 @@ class OutputControls(QtWidgets.QFrame):
         header.setSpacing(6)
         self.direction = QtWidgets.QLabel(f'{self.overlay.source_language.upper()} → {self.overlay.target_language.upper()}')
         self.direction.setStyleSheet('font-size:13px; font-weight:600;')
+        # Language codes stay LTR even when the toolbar is mirrored.
+        if self.layoutDirection() == QtCore.Qt.RightToLeft:
+            self.direction.setAlignment(QtCore.Qt.AlignAbsolute | QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         self.direction.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         header.addWidget(self.direction, 1)
         self.gear = QtWidgets.QPushButton(text(self.language, 'parameters'))
@@ -829,7 +834,6 @@ class OutputControls(QtWidgets.QFrame):
         form.setSpacing(8)
         self.output_combo = DropDownCombo()
         self.output_combo.setStyleSheet(compact_combo_style(dark))
-        self.output_combo.setMinimumHeight(28)
         self.output_combo.setAccessibleName(text(self.language, 'output_choice'))
         form.addWidget(self.output_combo)
         fields = QtWidgets.QGridLayout()
@@ -903,7 +907,7 @@ class OutputControls(QtWidgets.QFrame):
         root.addWidget(self.panel)
         self.panel.hide()
         self.error_label = QtWidgets.QLabel()
-        self.error_label.setWordWrap(True)
+        self.error_label.setTextFormat(QtCore.Qt.PlainText)
         self.error_label.hide()
         root.addWidget(self.error_label)
         self.gear.toggled.connect(self._toggle_panel)
@@ -927,6 +931,9 @@ class OutputControls(QtWidgets.QFrame):
         available = screen.availableGeometry()
         self.ui_factor = min(desktop_control_scale(screen), available.width()/430, available.height()/360)
         scale_native_controls(self, self.ui_factor)
+        # The compact combo stylesheet resets the minimum to its two borders
+        # when polished. Size this row like the steppers after applying it.
+        self.output_combo.setFixedHeight(round(28 * self.ui_factor))
         for overlay in self.overlays:
             overlay.controls = self
         self._resize_panel()
@@ -963,7 +970,7 @@ class OutputControls(QtWidgets.QFrame):
         screen = screen or QtWidgets.QApplication.primaryScreen()
         self.setFixedWidth(min(round(430*self.ui_factor), screen.availableGeometry().width()))
         self.layout().activate()
-        height = max(self.layout().totalHeightForWidth(self.width()), self.layout().minimumSize().height())
+        height = max(self.layout().totalHeightForWidth(self.width()), self.layout().totalMinimumSize().height())
         self.setFixedHeight(height)
         set_surface_region(self, rounded_region(self.rect(), 8*self.ui_factor), windows=platform_support.IS_WINDOWS)
         self.place()
@@ -1082,12 +1089,13 @@ class OutputControls(QtWidgets.QFrame):
         message = errors[0] if errors else ''
         # Provider diagnostics can be arbitrarily long. Keep the session bar
         # on-screen, with the complete message available on hover.
+        available = self.contentsRect().marginsRemoved(self.layout().contentsMargins()).width()
         compact = self.error_label.fontMetrics().elidedText(
-            ' '.join(message.split()), QtCore.Qt.ElideRight,
-            max(80, self.width() - round(20 * self.ui_factor)))
-        if self.error_label.text() != compact or self.error_label.toolTip() != message:
+            ' '.join(message.split()), QtCore.Qt.ElideRight, max(1, available - 1))
+        tip = '<qt>' + html.escape(message).replace('\n', '<br>') + '</qt>' if '<' in message else message
+        if self.error_label.text() != compact or self.error_label.toolTip() != tip:
             self.error_label.setText(compact)
-            self.error_label.setToolTip(message)
+            self.error_label.setToolTip(tip)
             self.error_label.setVisible(bool(message))
             self._resize_panel()
 
