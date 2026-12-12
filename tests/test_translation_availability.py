@@ -276,6 +276,63 @@ def test_main_worker_missing_runtime_offers_recovery_and_keeps_the_draft(window,
     assert window.text_input.toPlainText() == 'Unsent main draft'
 
 
+@pytest.mark.parametrize("outcome", ("success", "failure"))
+@pytest.mark.parametrize("permanent", (False, True))
+def test_area_result_ignores_a_recovery_host_awaiting_deletion(app, monkeypatch, outcome, permanent):
+    import ocr
+    from PyQt5 import sip
+
+    origin = QtWidgets.QWidget()
+    monkeypatch.setattr(main, '_main_window_ref', None)
+    with mock.patch.object(QtWidgets.QApplication, 'topLevelWidgets', return_value=[]):
+        recovery = main._translation_app_owner(origin)
+    recovery.close()  # WA_DeleteOnClose takes effect on the next Qt turn.
+    active = QtWidgets.QWidget()
+    active.show_window_from_tray = mock.Mock()
+    active.setWindowTitle("Click'n'Translate")
+    candidates = [recovery, active] if permanent else [recovery]
+    request = SimpleNamespace(text='hello', source_code='en', target_code='ru', engine='google')
+    overlay = SimpleNamespace(hide=mock.Mock(), close=mock.Mock())
+    config = dict(interface_language='en', copy_translated_text=False)
+    result = None
+    try:
+        with (mock.patch.object(QtWidgets.QApplication, 'topLevelWidgets', return_value=candidates),
+              mock.patch.object(ocr, 'get_cached_ocr_config', return_value=config),
+              mock.patch.object(ocr, 'save_translation_history'),
+              mock.patch.object(main, 'show_translation_dialog', wraps=main.show_translation_dialog) as show):
+            if outcome == 'failure':
+                ocr.ScreenCaptureOverlay._present_area_translation_failure(overlay, request, RuntimeError())
+            else:
+                ocr.ScreenCaptureOverlay._present_area_translation(overlay, 'hello', 'привет', 'en', 'ru')
+            result = main._translation_result_dialogs[-1]
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        assert sip.isdeleted(recovery)
+        assert not sip.isdeleted(result) and result.isVisible()
+        assert show.call_args.args[0] is (active if permanent else None)
+    finally:
+        if result is not None and not sip.isdeleted(result):
+            result.close()
+        active.close()
+        origin.close()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+def test_reopening_standalone_settings_does_not_reuse_closing_window(app, monkeypatch):
+    origin = QtWidgets.QWidget()
+    monkeypatch.setattr(main, '_main_window_ref', None)
+    with mock.patch.object(QtWidgets.QApplication, 'topLevelWidgets', return_value=[]):
+        first = main._translation_app_owner(origin)
+        first.close()
+        second = main._translation_app_owner(origin)
+    try:
+        assert second is not first
+        assert not second.force_quit
+    finally:
+        second.close()
+        origin.close()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
 def test_standalone_install_link_creates_a_services_free_settings_host(app, monkeypatch):
     import settings_window
     origin = QtWidgets.QWidget()

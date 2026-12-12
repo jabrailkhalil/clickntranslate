@@ -6041,6 +6041,17 @@ class ScreenCaptureOverlay(QWidget):
             self._ocr_status_text = ""
             worker.deleteLater()
 
+    @staticmethod
+    def _result_owner():
+        # A temporary settings host is a top-level window with the same title
+        # as the main window. Qt can still enumerate it after close(), until
+        # DeferredDelete also destroys all its children. Only parent results
+        # to a live, application-wide host (including one hidden in the tray).
+        return next((widget for widget in QApplication.topLevelWidgets()
+                     if callable(getattr(widget, 'show_window_from_tray', None))
+                     and getattr(widget, '_background_services', True)
+                     and not getattr(widget, 'force_quit', False)), None)
+
     def _present_area_translation_failure(self, worker, error):
         """Keep successful OCR editable when a translation service fails."""
         from main import show_translation_dialog, doc_text
@@ -6049,9 +6060,7 @@ class ScreenCaptureOverlay(QWidget):
         self.hide()
         config = get_cached_ocr_config()
         lang = config.get('interface_language', 'en')
-        parent = next((widget for widget in QApplication.topLevelWidgets()
-                       if hasattr(widget, 'show_window_from_tray')
-                       and widget.windowTitle() == "Click'n'Translate"), None)
+        parent = ScreenCaptureOverlay._result_owner()
         dialog = show_translation_dialog(
             parent, '', auto_copy=False, lang=lang, theme=config.get('theme', 'Темная'),
             source_text=worker.text, source_lang=worker.source_code,
@@ -6101,13 +6110,7 @@ class ScreenCaptureOverlay(QWidget):
             auto_copy = False
 
         self.hide()
-        dialog_parent = None
-        app = QApplication.instance()
-        if app:
-            for widget in app.topLevelWidgets():
-                if hasattr(widget, 'show_window_from_tray') and widget.windowTitle() == "Click'n'Translate":
-                    dialog_parent = widget
-                    break
+        dialog_parent = ScreenCaptureOverlay._result_owner()
         result_dialog = show_translation_dialog(
             dialog_parent, translated_text, auto_copy=auto_copy, lang=lang, theme=theme,
             source_text=text, source_lang=source_code, target_lang=target_code,

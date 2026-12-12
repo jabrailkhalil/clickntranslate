@@ -7189,13 +7189,14 @@ def _translation_app_owner(widget):
     """Find the app hosting a result, including standalone capture processes."""
     from PyQt5 import sip
     owner = widget
-    while owner is not None and not callable(getattr(owner, 'show_settings', None)):
+    while owner is not None and not sip.isdeleted(owner) and not callable(getattr(owner, 'show_settings', None)):
         owner = owner.parentWidget()
-    if owner is None:
+    if owner is None or sip.isdeleted(owner) or getattr(owner, 'force_quit', False):
         candidates = [_main_window_ref, getattr(widget, '_translation_settings_host', None)]
         candidates.extend(QApplication.topLevelWidgets())
         owner = next((candidate for candidate in candidates if candidate is not None
-                      and not sip.isdeleted(candidate) and callable(getattr(candidate, 'show_settings', None))), None)
+                      and not sip.isdeleted(candidate) and not getattr(candidate, 'force_quit', False)
+                      and callable(getattr(candidate, 'show_settings', None))), None)
     if owner is None:
         # A standalone OCR result needs settings without another set of global
         # shortcuts, tray jobs or startup announcements in this process.
