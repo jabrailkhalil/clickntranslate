@@ -11053,8 +11053,7 @@ class HotkeyLanguageDialog(QDialog):
         # Loading a mode has the same read-only pair semantics as the inline
         # selector. Only edits to source/target may save a replacement pair.
         if mode != self.owner._hotkey_language_editor_mode():
-            self.owner.config["hotkey_language_editor_mode"] = mode
-            self.owner.save_config()
+            try_save_preferences(self.owner, {"hotkey_language_editor_mode": mode}, keep_for_session=True)
             self.owner._refresh_selection_pair_hint(pairs)
 
     def _fill_targets(self, preferred, pairs):
@@ -11105,7 +11104,8 @@ class HotkeyLanguageDialog(QDialog):
             self._load_mode(pairs)
             return
         self.swap_button.setEnabled((target, source) in pairs)
-        self.owner._set_hotkey_translation_pair(mode, source, target, pairs)
+        if not self.owner._set_hotkey_translation_pair(mode, source, target, pairs):
+            self._load_mode(pairs)
 
     def _swap_languages(self):
         source = self.source_combo.currentData()
@@ -11963,10 +11963,9 @@ class DarkThemeApp(QMainWindow):
             return False
         source_key, target_key = HOTKEY_LANGUAGE_CONFIG_KEYS[mode]
         source_changed = self.config.get(source_key) != source
-        self.config[source_key] = source
-        self.config[target_key] = target
-        self.config["hotkey_language_editor_mode"] = mode
-        self.save_config()
+        if not try_save_preferences(self, {source_key: source, target_key: target,
+                                           "hotkey_language_editor_mode": mode}):
+            return False
         if source_changed and mode in {'ocr', 'fullscreen', 'game'}:
             from ocr_readiness import selected
             selected(self.config, language=source)
@@ -12062,12 +12061,11 @@ class DarkThemeApp(QMainWindow):
         mode = str(combo.currentData() or "selection") if combo is not None else "selection"
         if mode not in HOTKEY_LANGUAGE_MODES:
             return
-        self.config["hotkey_language_editor_mode"] = mode
-        self._refresh_hotkey_language_controls()
         # Selecting which mode to edit is navigation. A temporary fallback
         # (for example while a language package is absent) must not replace
         # that mode's saved pair until the user actually edits its languages.
-        self.save_config()
+        try_save_preferences(self, {"hotkey_language_editor_mode": mode}, keep_for_session=True)
+        self._refresh_hotkey_language_controls()
 
     def _on_hotkey_source_changed(self, *_args):
         if getattr(self, "_hotkey_language_controls_loading", False):

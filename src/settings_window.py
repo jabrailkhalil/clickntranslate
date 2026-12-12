@@ -2,6 +2,7 @@ from icon_rendering import load_icon
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
 from number_controls import ChoiceStepper, StepperFrame
 from atomic_storage import ensure_json_file
+from settings_persistence import try_save_preferences
 from numeric_stepper import NumericStepper
 from control_hints import control_hint
 from settings_sections import (
@@ -11403,9 +11404,10 @@ class SettingsWindow(QWidget):
             self._update_game_swap_enabled()
             return
         source_changed = str(self.parent.config.get("game_translate_source_language", "")) != str(source)
-        self.parent.config["game_translate_source_language"] = str(source)
-        self.parent.config["game_translate_target_language"] = str(target)
-        self.parent.save_config()
+        if not try_save_preferences(self.parent, dict(game_translate_source_language=str(source),
+                                                    game_translate_target_language=str(target))):
+            self._populate_game_language_controls()
+            return
         _invalidate_main_config_cache()
         if source_changed:
             from ocr_readiness import selected
