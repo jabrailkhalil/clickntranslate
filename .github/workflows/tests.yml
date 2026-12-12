@@ -42,8 +42,7 @@ jobs:
       - name: Install Linux desktop test dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-gi libegl1 libgl1
+          bash tools/qa_ubuntu_packages.sh python3-gi libegl1 libgl1
       - name: Install Python dependencies
         shell: bash
         run: |

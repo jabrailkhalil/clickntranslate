@@ -82,8 +82,7 @@ jobs:
           cache-dependency-path: tools/requirements/${{ matrix.requirements }}.txt
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libfribidi0 fonts-dejavu-core tesseract-ocr-ara
+          bash tools/qa_ubuntu_packages.sh libegl1 libfribidi0 fonts-dejavu-core tesseract-ocr-ara
       - name: Enable Windows Arabic OCR when the hosted image offers it
         if: runner.os == 'Windows'
         timeout-minutes: 3
@@ -133,8 +132,7 @@ jobs:
       - name: Install X11 and OCR fixtures
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth fonts-dejavu-core tesseract-ocr-eng tesseract-ocr \
+          bash tools/qa_ubuntu_packages.sh xvfb xauth fonts-dejavu-core tesseract-ocr-eng tesseract-ocr \
             libegl1 libgl1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0 libxcb-util1 libxcb-cursor0 libxkbcommon-x11-0 \
             openbox trayer xdotool x11-utils libglib2.0-bin dbus-x11
@@ -223,8 +221,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the system Qt Wayland plugin and screenshot portal
         run: |
-          sudo apt-get update
-          sudo apt-get install -y sway swaybg grim wl-clipboard wayvnc pipewire dbus-x11 xvfb xauth xdotool \
+          bash tools/qa_ubuntu_packages.sh sway swaybg grim wl-clipboard wayvnc pipewire dbus-x11 xvfb xauth xdotool \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
             qtwayland5 python3-pyqt5 python3-pyqt5.qtsvg python3-venv python3-requests python3-pil python3-psutil
           sudo apt-get install -y --no-install-recommends xdg-desktop-portal-gnome

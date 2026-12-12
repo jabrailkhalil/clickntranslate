@@ -95,8 +95,7 @@ jobs:
           cache-dependency-path: tools/requirements/linux.txt
       - name: Install build and native OCR dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y appstream xvfb tesseract-ocr tesseract-ocr-eng \
+          bash tools/qa_ubuntu_packages.sh appstream xvfb tesseract-ocr tesseract-ocr-eng \
             fonts-dejavu-core python3-gi libegl1 libgl1 libxcb-icccm4 \
             libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \
             libxcb-xinerama0 libxcb-util1 libxcb-cursor0 libxkbcommon-x11-0
