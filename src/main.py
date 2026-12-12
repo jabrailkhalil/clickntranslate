@@ -11575,7 +11575,7 @@ class DarkThemeApp(QMainWindow):
                         # The write path listens to clicked, not toggled.
                         checkbox.setChecked(self.autostart)
                 if changed:
-                    self.save_config()
+                    _save_profile_if_possible(self, "Startup shortcut reconciliation")
 
             hotkey_dispatcher.triggered.emit(apply_result)
 
@@ -11718,7 +11718,7 @@ class DarkThemeApp(QMainWindow):
         from ui_scaling import normalize_ui_scale
         self.config["ui_scale_percent"] = normalize_ui_scale(value)
         actual = self._ui_scale_controller.set_percent(value, anchor_widget)
-        self.save_config()
+        try_save_preferences(self, {"ui_scale_percent": self.config["ui_scale_percent"]}, keep_for_session=True)
         from window_appearance import refresh_window_appearance
         refresh_window_appearance(percent=self.config['ui_scale_percent'])
         return actual
@@ -11828,7 +11828,7 @@ class DarkThemeApp(QMainWindow):
                 # The main controls can be queued for deletion while settings
                 # are open. save_config() then keeps the just-written pair.
                 pass
-        self.save_config()
+        try_save_preferences(self, {source_key: source_code, target_key: target_code}, keep_for_session=True)
         refresh = getattr(self, "_refresh_selection_pair_hint", None)
         if callable(refresh):
             refresh()
@@ -11906,7 +11906,9 @@ class DarkThemeApp(QMainWindow):
 
     def _save_main_translation_languages(self):
         self._capture_main_translation_languages()
-        self.save_config()
+        source, target = self._configured_main_translation_pair()
+        try_save_preferences(self, {"main_translation_source_language": source,
+                                    "main_translation_target_language": target}, keep_for_session=True)
         self._refresh_direction_summary()
 
     def _hotkey_language_editor_mode(self):
@@ -12801,8 +12803,7 @@ class DarkThemeApp(QMainWindow):
         dialog = update_dialog.dialog_for(settings)
 
         def skip():
-            self.config["skipped_update_version"] = latest_version
-            self.save_config()
+            try_save_preferences(self, {"skipped_update_version": latest_version}, keep_for_session=True)
             dialog.reject()
 
         dialog.set_skip(skip)
@@ -13254,9 +13255,8 @@ class DarkThemeApp(QMainWindow):
         self._guide_navigate(action)
 
     def skip_first_run_guide(self):
-        self.config["first_run_guide_completed"] = True
-        self.config["first_run_guide_pending"] = False
-        self.save_config()
+        try_save_preferences(self, {"first_run_guide_completed": True, "first_run_guide_pending": False},
+                             keep_for_session=True)
         self._guide_active = False
         self._guide_waiting_action = None
         self._guide_step_timer.stop()
@@ -14744,9 +14744,8 @@ class DarkThemeApp(QMainWindow):
         if importer is not None:
             importer.cancel()
         self.current_interface_language = language_code
-        self.config["interface_language"] = language_code
         follow_default_translation_language(self.config, language_code)
-        self.save_config()
+        try_save_preferences(self, {"interface_language": language_code}, keep_for_session=True)
         self.refresh_interface_language_ui()
         if self.settings_window is not None:
             refresh = getattr(self.settings_window, 'refresh_current_language', None)
@@ -14923,9 +14922,11 @@ class DarkThemeApp(QMainWindow):
         QTimer.singleShot(120, self.start_first_run_guide)
 
     def start_first_run_guide(self):
-        self.config["first_run_guide_completed"] = False
-        self.config["first_run_guide_pending"] = True
-        self.save_config()
+        if getattr(self, "force_quit", False):
+            return
+        try_save_preferences(self, {"first_run_guide_completed": False, "first_run_guide_pending": True},
+                             keep_for_session=True)
+        self._guide_step_timer.stop()
         self._guide_active = False
         self._guide_step_index = 0
         self._guide_waiting_action = None
