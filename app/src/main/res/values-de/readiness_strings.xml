@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="readiness_title">App-Bereitschaft</string>
-    <string name="readiness_core_progress">Grundeinstellungen: %1$d von %2$d</string>
+    <string name="readiness_core_progress">Eingerichtet: %1$d von %2$d</string>
     <string name="readiness_more_available">Öffne die Liste, um Einstellungen für eine bequeme Nutzung zu prüfen.</string>
     <string name="readiness_recommendations_done">Zusätzliche Einstellungen sind abgeschlossen.</string>
     <string name="readiness_body">Sieh, was bereits aktiviert ist. Tippe auf einen Eintrag, um ihn einzurichten.</string>
