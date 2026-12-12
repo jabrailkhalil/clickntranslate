@@ -383,20 +383,32 @@ def game_frame_fingerprint(image, width=96, height=48):
         QtCore.Qt.IgnoreAspectRatio,
         QtCore.Qt.SmoothTransformation,
     ).convertToFormat(QtGui.QImage.Format_Grayscale8)
+    if sample.isNull():
+        return ()
     pixels = sample.constBits().asstring(sample.byteCount())
     stride = sample.bytesPerLine()
+    if stride == width:
+        return pixels
     return b''.join(pixels[y * stride:y * stride + width] for y in range(height))
 
 
 def game_frames_are_different(previous, current, threshold=4.0):
     if not previous or not current or len(previous) != len(current):
         return True
-    differences = [abs(a - b) for a, b in zip(previous, current)]
-    difference = sum(differences) / len(current)
+    if previous == current:
+        return 0.0 >= float(threshold)
     # Scrolling a text column can change only a small part of a mostly blank
     # window. Do not dilute its changed letters into the whole-screen average.
-    changed_pixels = sum(value >= 16 for value in differences)
-    return difference >= float(threshold) or changed_pixels >= max(3, round(len(current) * 0.005))
+    remaining = max(3, round(len(current) * 0.005))
+    total = 0
+    for a, b in zip(previous, current):
+        difference = abs(a - b)
+        total += difference
+        if difference >= 16:
+            remaining -= 1
+            if not remaining:
+                return True
+    return total / len(current) >= float(threshold)
 
 
 def _foreground_window():

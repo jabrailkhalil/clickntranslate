@@ -120,6 +120,17 @@ def live_frame_changed(previous, current):
     """Catch small label edits that a whole-monitor mean would wash out."""
     if not previous or len(previous) != len(current):
         return True
-    differences = [abs(a - b) for a, b in zip(previous, current)]
-    return (sum(differences) / max(1, len(differences)) > 3.0
-            or sum(value >= 12 for value in differences) >= 2)
+    # Fingerprints are packed bytes. Most frames are identical, and a
+    # second strong pixel is conclusive regardless of the remaining mean.
+    if previous == current:
+        return False
+    total = 0
+    strong_pixel = False
+    for a, b in zip(previous, current):
+        difference = abs(a - b)
+        total += difference
+        if difference >= 12:
+            if strong_pixel:
+                return True
+            strong_pixel = True
+    return total > 3 * len(current)
