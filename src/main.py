@@ -15497,6 +15497,9 @@ class DarkThemeApp(QMainWindow):
         )
         self.mainShortcutSectionTitle.setObjectName("mainShortcutSectionTitle")
         self.mainShortcutSectionTitle.setFixedHeight(18)
+        # The grid sizes this label to the text. Leave room for glyph overhang
+        # and a clean strip of the panel on both sides at fractional scales.
+        self.mainShortcutSectionTitle.setContentsMargins(6, 0, 6, 0)
         self.mainShortcutSectionTitle.setAlignment(Qt.AlignCenter)
         # A symmetric header keeps the title centred even with the companion hidden.
         from assistant_preview import AssistantPreview

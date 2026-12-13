@@ -521,8 +521,15 @@ def test_main_screen_has_translation_heading_and_preview_in_shortcut_area(app, o
     assert title.text() == main.hotkey_language_text(window.current_interface_language, 'text_section')
     assert title.alignment() & QtCore.Qt.AlignCenter
     assert window.assistant_preview.height() == window.main_hotkey_references['game'].height()
-    assert window.assistant_preview.parentWidget() is window.main_hotkey_area
-    assert window.main_hotkey_area.rect().contains(window.assistant_preview.geometry())
+    section = window.main_shortcut_section
+    preview = window.assistant_preview.geometry()
+    heading = window.mainShortcutSectionTitle.geometry()
+    assert window.assistant_preview.parentWidget() is section
+    assert section.rect().contains(preview)
+    assert abs(preview.center().y() - heading.center().y()) <= 1
+    assert not heading.intersects(preview)
+    assert preview.bottom() < window.main_hotkey_area.geometry().top()
+    assert window.main_hotkey_references['radial'].isVisible()
     assert window.assistant_preview.button.width() >= 28
     line_y = window.assistant_preview.height() - 7
     image = window.assistant_preview.grab().toImage()
