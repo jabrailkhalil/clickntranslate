@@ -74,6 +74,7 @@ OCR_UI_TEXT = {
         "translation_failed": "Translation failed", "translating_screen": "Translating screen...", "fullscreen_hint": "Esc / Right-click — close",
         "no_installed_languages": "No OCR languages installed",
         "no_installed_translation_pairs": "No installed translation pairs",
+        "tess_language_missing": "Tesseract: the {language} language pack is not installed.",
         "install_languages_first": "Install a language first in Settings → Language packages.",
         "language_packages": "Language packages",
         "swap_languages": "Swap languages",
@@ -100,6 +101,7 @@ OCR_UI_TEXT = {
         "translation_failed": "Ошибка перевода", "translating_screen": "Перевод экрана...", "fullscreen_hint": "Esc / ПКМ — закрыть",
         "no_installed_languages": "Нет установленных языков OCR",
         "no_installed_translation_pairs": "Нет установленных направлений перевода",
+        "tess_language_missing": "Не установлен языковой пакет Tesseract: {language}.",
         "install_languages_first": "Сначала установите язык: Настройки → Языковые пакеты.",
         "language_packages": "Языковые пакеты",
         "swap_languages": "Поменять языки местами",
@@ -123,6 +125,7 @@ OCR_UI_TEXT = {
         "translation_failed": "Error de traducción", "translating_screen": "Traduciendo la pantalla...", "fullscreen_hint": "Esc / Botón derecho — cerrar",
         "no_installed_languages": "No hay idiomas OCR instalados",
         "no_installed_translation_pairs": "No hay direcciones de traducción instaladas",
+        "tess_language_missing": "Tesseract: no está instalado el paquete de idioma para {language}.",
         "install_languages_first": "Instala primero un idioma en Ajustes → Paquetes de idioma.",
         "language_packages": "Paquetes de idioma",
         "swap_languages": "Intercambiar idiomas",
@@ -146,6 +149,7 @@ OCR_UI_TEXT = {
         "translation_failed": "Übersetzung fehlgeschlagen", "translating_screen": "Bildschirm wird übersetzt...", "fullscreen_hint": "Esc / Rechtsklick — schließen",
         "no_installed_languages": "Keine OCR-Sprachen installiert",
         "no_installed_translation_pairs": "Keine Übersetzungsrichtungen installiert",
+        "tess_language_missing": "Tesseract: Das Sprachpaket für {language} ist nicht installiert.",
         "install_languages_first": "Installiere zuerst eine Sprache unter Einstellungen → Sprachpakete.",
         "language_packages": "Sprachpakete",
         "swap_languages": "Sprachen tauschen",
@@ -169,6 +173,7 @@ OCR_UI_TEXT = {
         "translation_failed": "Échec de la traduction", "translating_screen": "Traduction de l’écran...", "fullscreen_hint": "Échap / Clic droit — fermer",
         "no_installed_languages": "Aucune langue OCR installée",
         "no_installed_translation_pairs": "Aucune direction de traduction installée",
+        "tess_language_missing": "Tesseract : le module de langue {language} n’est pas installé.",
         "install_languages_first": "Installez d’abord une langue dans Réglages → Modules de langue.",
         "language_packages": "Modules de langue",
         "swap_languages": "Inverser les langues",
@@ -192,6 +197,7 @@ OCR_UI_TEXT = {
         "translation_failed": "翻译失败", "translating_screen": "正在翻译屏幕...", "fullscreen_hint": "Esc / 右键 — 关闭",
         "no_installed_languages": "未安装 OCR 语言",
         "no_installed_translation_pairs": "未安装翻译方向",
+        "tess_language_missing": "Tesseract：未安装{language}语言包。",
         "install_languages_first": "请先在设置 → 语言包中安装语言。",
         "language_packages": "语言包",
         "swap_languages": "交换语言",
@@ -254,6 +260,7 @@ OCR_UI_TEXT = {
      'fullscreen_hint': 'Esc / clique com o botão direito – fechar',
      'no_installed_languages': 'Nenhum idioma de OCR instalado',
      'no_installed_translation_pairs': 'Nenhum par de tradução instalado',
+     'tess_language_missing': 'Tesseract: o pacote de idioma {language} não está instalado.',
      'install_languages_first': 'Instale um idioma primeiro em Configurações → Pacotes de idiomas.',
      'language_packages': 'Pacotes de idiomas',
      'swap_languages': 'Trocar idiomas',
@@ -313,6 +320,7 @@ OCR_UI_TEXT = {
      'fullscreen_hint': 'Esc/clic destro: chiudi',
      'no_installed_languages': 'Nessuna lingua OCR installata',
      'no_installed_translation_pairs': 'Nessuna coppia di traduzione installata',
+     'tess_language_missing': 'Tesseract: il pacchetto di lingua {language} non è installato.',
      'install_languages_first': 'Installare prima una lingua in Impostazioni → Pacchetti lingua.',
      'language_packages': 'Pacchetti lingua',
      'swap_languages': 'Scambiare le lingue',
@@ -370,6 +378,7 @@ OCR_UI_TEXT = {
      'fullscreen_hint': 'Esc / زر الفأرة الأيمن — إغلاق',
      'no_installed_languages': 'لا توجد لغات مثبتة للتعرف على النص',
      'no_installed_translation_pairs': 'لا توجد أزواج ترجمة مثبتة',
+     'tess_language_missing': 'Tesseract: حزمة اللغة {language} غير مثبّتة.',
      'install_languages_first': 'ثبّت لغة أولًا من الإعدادات ← حزم اللغات.',
      'language_packages': 'حزم اللغات',
      'swap_languages': 'تبديل اللغتين',
@@ -426,6 +435,7 @@ OCR_UI_TEXT = {
      'fullscreen_hint': 'Esc / Sağ tık — kapat',
      'no_installed_languages': 'Kurulu OCR dili yok',
      'no_installed_translation_pairs': 'Kurulu çeviri çifti yok',
+     'tess_language_missing': 'Tesseract: {language} dil paketi yüklü değil.',
      'install_languages_first': 'Önce Ayarlar → Dil paketleri bölümünden dil kurun.',
      'language_packages': 'Dil paketleri',
      'swap_languages': 'Dilleri değiştir',
@@ -481,6 +491,7 @@ OCR_UI_TEXT = {
      'fullscreen_hint': 'Esc / दायाँ क्लिक — बंद करें',
      'no_installed_languages': 'OCR भाषाएँ इंस्टॉल नहीं हैं',
      'no_installed_translation_pairs': 'अनुवाद जोड़ियाँ इंस्टॉल नहीं हैं',
+     'tess_language_missing': 'Tesseract: {language} का भाषा पैक इंस्टॉल नहीं है।',
      'install_languages_first': 'पहले सेटिंग्स → भाषा पैकेज में भाषा इंस्टॉल करें।',
      'language_packages': 'भाषा पैकेज',
      'swap_languages': 'भाषाएँ अदलें',
@@ -537,6 +548,7 @@ OCR_UI_TEXT = {
      'fullscreen_hint': 'Esc / Klik kanan — tutup',
      'no_installed_languages': 'Tidak ada bahasa OCR terpasang',
      'no_installed_translation_pairs': 'Tidak ada pasangan terjemahan terpasang',
+     'tess_language_missing': 'Tesseract: paket bahasa {language} belum terpasang.',
      'install_languages_first': 'Pasang bahasa terlebih dahulu di Pengaturan → Paket bahasa.',
      'language_packages': 'Paket bahasa',
      'swap_languages': 'Tukar bahasa',
@@ -6676,6 +6688,12 @@ def _translate_screen_texts(texts, translate_func, source_code, target_code, eng
     return translated_values
 
 
+class _MissingTesseractLanguage(RuntimeError):
+    def __init__(self, tess_code):
+        self.tess_code = tess_code
+        super().__init__(f'Tesseract language is not installed: {tess_code}')
+
+
 def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
     """Return positioned text for non-WinRT fullscreen OCR engines."""
     if engine == "apple vision":
@@ -6690,7 +6708,7 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
         language = tesseract_language_code(language_code)
         data_dir = _configure_installed_tesseract_data(command, language)
         if not data_dir:
-            raise RuntimeError(f"Tesseract language is not installed: {language}")
+            raise _MissingTesseractLanguage(language)
         from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract
         generation = tesseract_generation(command)
         try:
@@ -6787,12 +6805,14 @@ class FullScreenOCRWorker(QtCore.QThread):
     # tuples through QVariant.
     result_ready = QtCore.pyqtSignal(object)  # list of (x, y, w, h, text)
 
-    def __init__(self, bitmap, language_code="ru", parent=None, *, engine="windows", cancel_check=None):
+    def __init__(self, bitmap, language_code="ru", parent=None, *, engine="windows", cancel_check=None,
+                 interface_language=None):
         super().__init__(parent)
         self.bitmap = bitmap
         self.language_code = language_code
         self.engine = engine
         self._cancel_check = cancel_check
+        self._interface_language = interface_language
 
     def _is_cancelled(self):
         return self.isInterruptionRequested() or bool(self._cancel_check and self._cancel_check())
@@ -6851,6 +6871,12 @@ class FullScreenOCRWorker(QtCore.QThread):
                 lines_data = _windows_ocr_lines_in_image(
                     recognized, self.bitmap.pixel_width, self.bitmap.pixel_height)
             logging.info(f"FullScreenOCR: found {len(lines_data)} text blocks")
+        except _MissingTesseractLanguage as error:
+            locale = self._interface_language or get_cached_ocr_config().get('interface_language', 'en')
+            language = _tesseract_language_display_name(error.tess_code, locale)
+            self.error_message = (ocr_ui_text(locale, 'tess_language_missing', language=language) + '\n\n' +
+                                  ocr_ui_text(locale, 'install_languages_first'))
+            logging.warning('%s', error)
         except Exception as e:
             self.error_message = str(e)
             _log_ocr_exception("FullScreenOCRWorker error", e)
@@ -6875,10 +6901,11 @@ def _position_ocr_bitmap(qimage, engine):
     return bitmap
 
 
-def create_position_ocr_worker(qimage, language_code, engine, *, cancel_check=None):
+def create_position_ocr_worker(qimage, language_code, engine, *, cancel_check=None, interface_language=None):
     """Share immutable pixels cheaply; defer full-frame copies/conversions."""
     engine = usable_ocr_engine(engine).lower()
-    return FullScreenOCRWorker(QtGui.QImage(qimage), language_code, engine=engine, cancel_check=cancel_check)
+    return FullScreenOCRWorker(QtGui.QImage(qimage), language_code, engine=engine, cancel_check=cancel_check,
+                               interface_language=interface_language)
 
 
 _SCREEN_TEXT_PADDING = 2.0
