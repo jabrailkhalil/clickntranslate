@@ -10,15 +10,12 @@ import dev.clickn.translate.capture.CaptureStartPreference
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.data.SettingsRepository
-import dev.clickn.translate.history.TextHistoryEntry
 import dev.clickn.translate.history.TextHistoryIssue
 import dev.clickn.translate.history.TextHistoryRepository
 import dev.clickn.translate.history.TextHistoryState
 import dev.clickn.translate.translate.RoutingTranslator
 import dev.clickn.translate.translate.TranslatorConnectionTester
 import dev.clickn.translate.translate.TestResult
-import dev.clickn.translate.translate.TranslationFailureDescriptor
-import dev.clickn.translate.translate.describeTranslationFailure
 import dev.clickn.translate.shizuku.ShizukuCapabilities
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -34,8 +31,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class MobileModelState(val checking: Boolean = true, val translationReady: Boolean? = null,
     val ocrReady: Boolean? = null, val downloadedLanguages: Set<String> = emptySet(),
     val llmReady: Set<dev.clickn.translate.llm.LlmModelKind> = emptySet(), val arabicOcrReady: Boolean = false)
-
-data class MobileTranslationState(val busy: Boolean = false, val result: String = "", val error: TranslationFailureDescriptor? = null)
 
 data class MobileShizukuState(
     val availability: ShizukuCapabilities.Availability = ShizukuCapabilities.Availability.NOT_INSTALLED,
@@ -57,17 +52,24 @@ class MobileViewModel @Inject constructor(
     private val shizukuCapabilities: ShizukuCapabilities,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
+    private val textTranslation = MobileTextTranslation(
+        scope = viewModelScope,
+        readSelection = { repo.selectionSnapshots.first() },
+        translateText = translator::translate,
+        historyGeneration = historyRepository::writeGeneration,
+        saveHistory = historyRepository::save,
+        historyUnavailable = ::historyUnavailable,
+    )
     private val selectionSnapshots = repo.selectionSnapshots
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .onEach(textTranslation::onSelectionChanged)
+        // Keep ownership up to date if the user leaves this screen while a download runs.
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
     val settings = selectionSnapshots.map { it?.settings }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     private val _history = MutableStateFlow(TextHistoryState())
     val history = _history.asStateFlow()
     private var historyJob: Job? = null
-    private val _translation = MutableStateFlow(MobileTranslationState())
-    val translation = _translation.asStateFlow()
-    private var translationJob: Job? = null
-    private var translationRequest = 0L
+    val translation = textTranslation.state
     private val _connection = MutableStateFlow<TestResult?>(null)
     val connection = _connection.asStateFlow()
     private val _testing = MutableStateFlow(false)
@@ -331,37 +333,11 @@ class MobileViewModel @Inject constructor(
     }
 
     fun translate(source: String) {
-        if (source.isBlank()) return
-        val request = ++translationRequest
-        translationJob?.cancel()
-        translationJob = viewModelScope.launch {
-            _translation.value = MobileTranslationState(busy = true)
-            try {
-                val snapshot = repo.get()
-                val historyGeneration = try {
-                    historyRepository.writeGeneration()
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { historyUnavailable(); null }
-                val result = translator.translate(source, snapshot).orEmpty()
-                if (request != translationRequest) return@launch
-                check(result.isNotBlank()) { "Empty translation" }
-                if (historyGeneration != null) {
-                    try {
-                        historyRepository.save(TextHistoryEntry(createdAtMs = System.currentTimeMillis(),
-                            source = source, translated = result, from = snapshot.sourceLang,
-                            to = snapshot.targetLang, provider = snapshot.translatorEngine.name), historyGeneration)
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { historyUnavailable() }
-                }
-                if (request == translationRequest) _translation.value = MobileTranslationState(result = result)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                if (request == translationRequest) _translation.value = MobileTranslationState(error = describeTranslationFailure(error))
-            } finally { if (request == translationRequest) _translation.value = _translation.value.copy(busy = false) }
-        }
+        selectionSnapshots.value?.let { textTranslation.translate(source, it) }
     }
 
-    fun resetTranslation() { ++translationRequest; translationJob?.cancel(); _translation.value = MobileTranslationState() }
+    fun resetTranslation() = textTranslation.reset()
+
     fun clearHistory() = viewModelScope.launch {
         try { historyRepository.clear() }
         catch (cancelled: CancellationException) { throw cancelled }
