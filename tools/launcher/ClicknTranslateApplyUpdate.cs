@@ -14,6 +14,8 @@ using System.Windows.Forms;
 
 internal static class ClicknTranslateApplyUpdate
 {
+    private const string ComponentStore = "components";
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -840,6 +842,11 @@ internal static class ClicknTranslateApplyUpdate
                 throw new InvalidDataException("The update archive does not contain the launcher.");
             }
             string payloadRoot = Path.GetDirectoryName(launcher);
+            // This store has its own signed update channel. Never import it
+            // from an application ZIP, even if it is absent from the manifest.
+            if (new DirectoryInfo(payloadRoot).GetFileSystemInfos().Any(
+                item => item.Name.Equals(ComponentStore, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The update archive includes a user component store.");
             if (!File.Exists(Path.Combine(payloadRoot, "app", "ClicknTranslateApp.exe")))
             {
                 throw new InvalidDataException("The update archive is incomplete.");
@@ -995,8 +1002,10 @@ internal static class ClicknTranslateApplyUpdate
             if (line.Length < 67 || line.Substring(64, 2) != " *")
                 throw new InvalidDataException("Invalid program manifest entry.");
             string relative = line.Substring(66).Replace('\\', '/');
+            string[] parts = relative.Split('/');
             string path = Path.GetFullPath(Path.Combine(root, relative));
-            if (relative.Contains(':') || relative.Split('/').Any(part => part == "" || part == "." || part == "..")
+            if (relative.Contains(':') || IsUserDirectory(parts[0])
+                || parts.Any(part => part == "" || part == "." || part == "..")
                 || !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !expected.Add(path))
                 throw new InvalidDataException("Invalid program manifest path: " + relative);
             if (!File.Exists(path)) throw new InvalidDataException("Missing program file: " + relative);
@@ -1049,11 +1058,17 @@ internal static class ClicknTranslateApplyUpdate
         }
     }
 
+    private static bool IsUserDirectory(string name)
+    {
+        return name.Equals("data", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("ocr", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("translators", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals(ComponentStore, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool IsPreserved(FileSystemInfo item)
     {
-        if (item.Name.Equals("data", StringComparison.OrdinalIgnoreCase) ||
-            item.Name.Equals("ocr", StringComparison.OrdinalIgnoreCase) ||
-            item.Name.Equals("translators", StringComparison.OrdinalIgnoreCase)) return true;
+        if (IsUserDirectory(item.Name)) return true;
         return item is FileInfo && item.Name.StartsWith("unins", StringComparison.OrdinalIgnoreCase) &&
             new[] { ".exe", ".dat", ".msg" }.Contains(item.Extension.ToLowerInvariant());
     }

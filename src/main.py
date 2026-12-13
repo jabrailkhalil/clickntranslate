@@ -1274,6 +1274,8 @@ def select_all_text_in_foreground(expected_target, *, expected_edit_target=None,
         return False
     if cancel_callback is not None and cancel_callback():
         return False
+    if _windows_foreground_window() != expected_target:
+        return False
     user32 = ctypes.windll.user32
     try:
         user32.keybd_event(0x11, 0, 0, 0)
@@ -1377,7 +1379,8 @@ def replace_selected_text_in_foreground(original_text, translated_text,
 
     def ready_to_verify():
         return (clipboard_preservation.owns_text(marker) and same_editor()
-                and clipboard_preservation.owns_clipboard())
+                and clipboard_preservation.owns_clipboard()
+                and (not platform_support.IS_WINDOWS or still_focused()))
 
     if not _copy_from_focused_target(ready_to_verify):
         return False, "editor_changed" if clipboard_preservation.owns_text(marker) else "clipboard_changed"
@@ -1425,7 +1428,8 @@ def replace_selected_text_in_foreground(original_text, translated_text,
         if clipboard_preservation.owns_text(translated_text):
             focused = same_editor()
             if clipboard_preservation.owns_clipboard():
-                return focused
+                # Even the final read can yield to another foreground window.
+                return focused and (not platform_support.IS_WINDOWS or still_focused())
         paste_refusal = "clipboard_changed"
         return False
 
@@ -13967,8 +13971,17 @@ class DarkThemeApp(QMainWindow):
                         return
 
                     def ready_to_copy():
-                        return (capture_target_is_active() and (cleared_sequence is None
-                                or _clipboard_sequence_number() == cleared_sequence))
+                        if not capture_target_is_active():
+                            return False
+                        # A grid cell and its inline text editor can share the
+                        # same HWND. Do not copy if releasing modifiers opened
+                        # an editor after the original selection was captured.
+                        if (platform_support.IS_WINDOWS and edit_target is None
+                                and _windows_edit_target(selection_window) is not None):
+                            return reject_focus_change()
+                        if cleared_sequence is not None and _clipboard_sequence_number() != cleared_sequence:
+                            return False
+                        return not platform_support.IS_WINDOWS or expected_target_is_active()
 
                     if not _copy_from_focused_target(ready_to_copy):
                         restore_captured_clipboard(force=True)

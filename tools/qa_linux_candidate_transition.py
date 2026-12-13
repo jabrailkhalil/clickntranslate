@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from qa_published_update import download, release
-from qa_update_transition import digest, seed_histories, verify_profile
+from qa_update_transition import digest, migration_choices, seed_histories, verify_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/linux-migrations'
@@ -84,7 +84,7 @@ def check_case(version, candidate, new_version, runtime):
                   start_minimized=False, audit_marker=version, desktop_assistant_enabled=False,
                   first_run_guide_completed=True, first_run_guide_pending=False,
                   update_check_on_launch=False, show_update_info=False,
-                  last_seen_startup_news_id='community-1000-downloads-gaming')
+                  last_seen_startup_news_id='community-1000-downloads-gaming', **migration_choices())
     (data / 'config.json').write_text(json.dumps(config), encoding='utf-8')
     histories = seed_histories(data)
     sentinel = data_root / 'ocr' / 'модель.bin'
@@ -93,6 +93,7 @@ def check_case(version, candidate, new_version, runtime):
 
     def check_data():
         verify_profile(data, config, histories)
+        report['additional_preferences_verified'] = migration_choices()
         if sentinel.read_bytes() != b'preserve this model':
             raise RuntimeError('Lost user model')
 

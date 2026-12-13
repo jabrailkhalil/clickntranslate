@@ -11,7 +11,8 @@ def package(tmp_path):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b'new program payload')
-    for relative in ['data/config.json', 'ocr/model.bin', 'translators/model.bin', 'unins000.dat']:
+    for relative in ['data/config.json', 'ocr/model.bin', 'translators/model.bin', 'unins000.dat',
+                     'components/state.sqlite', 'components/generations/abc/model.bin']:
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b'user data')
@@ -28,6 +29,8 @@ def test_manifest_covers_all_modules_and_excludes_user_data(package):
     assert not any(path.name == MANIFEST for path in (package / 'app').rglob('*'))
     assert verify_manifest(package, '1.7.1') == 8
     (package / 'data/config.json').write_bytes(b'edited settings')
+    (package / 'components/state.sqlite').write_bytes(b'updated selection')
+    (package / 'components/generations/abc/model.bin').unlink()
     assert verify_manifest(package, '1.7.1') == 8
 
 
@@ -73,7 +76,8 @@ def test_mismatched_manifest_version_is_rejected(package):
         verify_manifest(package, '1.7.2')
 
 
-@pytest.mark.parametrize('relative', ['../outside', '/absolute', 'C:/outside', 'data/config.json', 'app/../other'])
+@pytest.mark.parametrize('relative', ['../outside', '/absolute', 'C:/outside', 'data/config.json', 'app/../other',
+                                      'components/state.sqlite', r'ComPonenTS\generations\abc\model.bin'])
 def test_manifest_cannot_address_nonprogram_paths(package, relative):
     with (package / MANIFEST).open('a', encoding='utf-8') as output:
         output.write('0' * 64 + ' *' + relative + '\n')

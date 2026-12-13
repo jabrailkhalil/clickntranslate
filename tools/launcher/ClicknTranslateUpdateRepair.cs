@@ -436,6 +436,7 @@ internal static class ClicknTranslateUpdateRepair
         string name = item.Name;
         if (name.Equals("data", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("ocr", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("components", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("translators", StringComparison.OrdinalIgnoreCase))
         {
             return true;
@@ -451,7 +452,7 @@ internal static class ClicknTranslateUpdateRepair
         }
 
         string ownPath = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
-        return Path.GetFullPath(item.FullName).Equals(ownPath, StringComparison.OrdinalIgnoreCase);
+        return Path.GetFullPath(Path.Combine(installRoot, name)).Equals(ownPath, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void MoveProgramItemsToBackup(string installRoot, string backupRoot)
@@ -501,9 +502,7 @@ internal static class ClicknTranslateUpdateRepair
     {
         foreach (FileSystemInfo item in new DirectoryInfo(payloadRoot).GetFileSystemInfos())
         {
-            if (item.Name.Equals("data", StringComparison.OrdinalIgnoreCase) ||
-                item.Name.Equals("ocr", StringComparison.OrdinalIgnoreCase) ||
-                item.Name.Equals("translators", StringComparison.OrdinalIgnoreCase))
+            if (IsPreservedItem(item, installRoot))
             {
                 continue;
             }

@@ -285,7 +285,9 @@ def test_real_updater_replaces_all_files_or_restores_all_old_files(tmp_path, win
         old['zz-locked.dll'] = b'locked original module'
     user = {'data/config.json': b'my settings', 'data/history.json': b'my history',
             'data/nested/settings.json': b'my nested settings',
-            'ocr/model.bin': b'my OCR model', 'translators/model.bin': b'my translator'}
+            'ocr/model.bin': b'my OCR model', 'translators/model.bin': b'my translator',
+           'components/state.sqlite': b'component registry',
+           'components/generations/abc/models/file': b'downloaded model'}
     for relative, content in dict(old, **user).items():
         path = install / relative
         path.parent.mkdir(parents=True, exist_ok=True)

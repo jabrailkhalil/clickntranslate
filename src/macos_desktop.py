@@ -245,7 +245,8 @@ def foreground_target():
     try:
         import AppKit
         import ApplicationServices as AX
-        application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        workspace = AppKit.NSWorkspace.sharedWorkspace()
+        application = workspace.frontmostApplication()
         if application is None:
             return None
         pid = int(application.processIdentifier())
@@ -254,6 +255,11 @@ def foreground_target():
         if error or window is None:
             return None
         error, focused = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedUIElementAttribute, None)
+        # AX queries are synchronous and still answer for the original process
+        # if the user switches applications while that process is responding.
+        current = workspace.frontmostApplication()
+        if current is None or int(current.processIdentifier()) != pid:
+            return None
         return ForegroundTarget(pid, window, None if error else focused)
     except Exception:
         # AX can disappear while a window is closing. Keep capture commands

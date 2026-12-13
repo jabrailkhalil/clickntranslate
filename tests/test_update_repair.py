@@ -33,6 +33,9 @@ class TestUpdateRepair(unittest.TestCase):
             shutil.copy2(system_exe, payload_root / "ClicknTranslate.exe")
             shutil.copy2(system_exe, payload_root / "app" / "ClicknTranslateApp.exe")
             (payload_root / "README.md").write_text("new package", encoding="utf-8")
+            (payload_root / "Components").mkdir()
+            (payload_root / "Components/state.sqlite").write_bytes(b"must not replace installed engines")
+            (payload_root / "Components/unexpected.bin").write_bytes(b"must not install")
             with zipfile.ZipFile(package_path, "w", zipfile.ZIP_DEFLATED) as archive:
                 for item in payload_root.rglob("*"):
                     if item.is_file():
@@ -74,6 +77,10 @@ class TestUpdateRepair(unittest.TestCase):
             translator_root.mkdir()
             (ocr_root / "language.bin").write_text("ocr package", encoding="utf-8")
             (translator_root / "model.bin").write_text("translation model", encoding="utf-8")
+            store = install_root / "components"
+            (store / "generations/one").mkdir(parents=True)
+            (store / "state.sqlite").write_bytes(b"active model")
+            (store / "generations/one/model.bin").write_bytes(b"managed model")
             (install_root / "README.md").write_text("old package", encoding="utf-8")
             repair_path = install_root / build_path.name
             shutil.copy2(build_path, repair_path)
@@ -89,6 +96,9 @@ class TestUpdateRepair(unittest.TestCase):
             self.assertEqual(launcher_path.read_bytes(), system_exe.read_bytes())
             self.assertEqual((data_root / "config.json").read_text(encoding="utf-8"), "settings")
             self.assertEqual((ocr_root / "language.bin").read_text(encoding="utf-8"), "ocr package")
+            self.assertEqual((store / "state.sqlite").read_bytes(), b"active model")
+            self.assertEqual((store / "generations/one/model.bin").read_bytes(), b"managed model")
+            self.assertFalse((store / "unexpected.bin").exists())
             self.assertEqual(
                 (translator_root / "model.bin").read_text(encoding="utf-8"),
                 "translation model",
