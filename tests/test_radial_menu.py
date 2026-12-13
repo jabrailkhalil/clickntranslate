@@ -568,8 +568,13 @@ def _mock_foreground_api(platform, monkeypatch):
     monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(user32=user32), raising=False)
     app = SimpleNamespace(processIdentifier=foreground)
     workspace = SimpleNamespace(frontmostApplication=lambda: app)
-    monkeypatch.setitem(sys.modules, 'AppKit', SimpleNamespace(
-        NSWorkspace=SimpleNamespace(sharedWorkspace=lambda: workspace)))
+    # Keep the actual NSPanel classes when this test presents a Cocoa window.
+    workspace_class = SimpleNamespace(sharedWorkspace=lambda: workspace)
+    if sys.platform == 'darwin':
+        import AppKit
+        monkeypatch.setattr(AppKit, 'NSWorkspace', workspace_class)
+    else:
+        monkeypatch.setitem(sys.modules, 'AppKit', SimpleNamespace(NSWorkspace=workspace_class))
     monkeypatch.setitem(sys.modules, 'ApplicationServices', SimpleNamespace(
         AXUIElementCreateApplication=application, kAXFocusedWindowAttribute=1, kAXFocusedUIElementAttribute=2,
         AXUIElementCopyAttributeValue=lambda _element, key, _value: (0, key)))

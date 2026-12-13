@@ -6562,7 +6562,7 @@ def help_text(lang, theme="Темная"):
     </style>"""
     rtl = QtCore.QLocale(lang).textDirection() == Qt.RightToLeft
     direction, alignment = ('rtl', 'right') if rtl else ('ltr', 'left')
-    blocks = [f'<html><head>{style}</head><body dir="{direction}" align="{alignment}">', f'<p>{intro}</p>', f'<p>V{APP_VERSION}</p>']
+    blocks = [f'<html><head>{style}</head><body dir="{direction}" align="{alignment}">', f'<p>{intro}</p>']
     for title, items in sections:
         blocks.append(f'<h3>{title}</h3>')
         blocks.extend(f'<p>{item}</p>' for item in items)
@@ -14930,7 +14930,7 @@ class DarkThemeApp(QMainWindow):
         colors = button_palette(dark)
         dialog = CenteredFramelessDialog(self, drag_height=54)
         dialog.setObjectName('helpDialogRoot')
-        dialog.setWindowTitle(help_action_text(lang, 'title'))
+        dialog.setWindowTitle(f"{help_action_text(lang, 'title')} V {APP_VERSION}")
         dialog.setFixedSize(620, 520)
         dialog.setWindowIcon(load_icon(resource_path('icons/icon.ico')))
         outer = QVBoxLayout(dialog)
@@ -14949,7 +14949,7 @@ class DarkThemeApp(QMainWindow):
         layout.setContentsMargins(16, 12, 16, 14)
         layout.setSpacing(12)
         header = QHBoxLayout()
-        title = QLabel(help_action_text(lang, 'title'))
+        title = QLabel(dialog.windowTitle())
         title.setStyleSheet('font-size:18px; font-weight:600;')
         header.addWidget(title)
         header.addStretch(1)
