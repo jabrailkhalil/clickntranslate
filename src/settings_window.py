@@ -5408,6 +5408,92 @@ for _lang, _captions in {
     UPDATE_TEXT[_lang].update(zip(('in_app', 'github_download', 'source_prompt', 'manual_hint', 'browser_failed', 'choose_file'), _captions))
 
 
+UPDATE_TEXT['en'].update(
+    verify_unavailable="Couldn’t retrieve the SHA-256 checksum. Check your connection and choose the file again.",
+    transfer_interrupted="The download stopped. Check your connection or choose a file you already downloaded.",
+    package_invalid="The file failed verification. Download the update again or choose a different file.",
+    kept_current="Couldn’t install the update. Your current version was kept. Close other copies of the app and try again.",
+    folder_denied="Windows blocked access to the application folder. Close other copies of Click'n'Translate and approve the administrator prompt, then try again.",
+)
+UPDATE_TEXT['ru'].update(
+    verify_unavailable="Не удалось получить контрольную сумму SHA-256. Проверьте подключение и выберите файл ещё раз.",
+    transfer_interrupted="Загрузка прервалась. Проверьте подключение или выберите уже скачанный файл.",
+    package_invalid="Файл не прошёл проверку. Скачайте обновление заново или выберите другой файл.",
+    kept_current="Не удалось установить обновление. Текущая версия сохранена. Закройте другие копии программы и повторите попытку.",
+    folder_denied="Windows запретила доступ к папке программы. Закройте другие копии Click'n'Translate, подтвердите запрос администратора и повторите попытку.",
+)
+UPDATE_TEXT['es'].update(
+    verify_unavailable="No se pudo obtener la suma SHA-256. Comprueba la conexión y vuelve a elegir el archivo.",
+    transfer_interrupted="Se interrumpió la descarga. Comprueba la conexión o elige un archivo que ya hayas descargado.",
+    package_invalid="El archivo no pasó la verificación. Descarga la actualización de nuevo o elige otro archivo.",
+    kept_current="No se pudo instalar la actualización. Se conservó la versión actual. Cierra las demás copias y vuelve a intentarlo.",
+    folder_denied="Windows bloqueó el acceso a la carpeta. Cierra otras copias de Click'n'Translate, acepta el permiso de administrador e inténtalo de nuevo.",
+)
+UPDATE_TEXT['de'].update(
+    verify_unavailable="Die SHA-256-Prüfsumme ist nicht verfügbar. Prüfe die Verbindung und wähle die Datei erneut aus.",
+    transfer_interrupted="Der Download wurde unterbrochen. Prüfe die Verbindung oder wähle eine bereits heruntergeladene Datei aus.",
+    package_invalid="Die Datei hat die Prüfung nicht bestanden. Lade das Update erneut herunter oder wähle eine andere Datei aus.",
+    kept_current="Das Update konnte nicht installiert werden. Die aktuelle Version bleibt erhalten. Schließe weitere Instanzen und versuche es erneut.",
+    folder_denied="Windows hat den Zugriff auf den Programmordner blockiert. Schließen Sie weitere App-Kopien, bestätigen Sie die Administratorabfrage und versuchen Sie es erneut.",
+)
+UPDATE_TEXT['fr'].update(
+    verify_unavailable="Impossible de récupérer la somme de contrôle SHA-256. Vérifiez la connexion et sélectionnez à nouveau le fichier.",
+    transfer_interrupted="Téléchargement interrompu. Vérifiez la connexion ou sélectionnez un fichier déjà téléchargé.",
+    package_invalid="La vérification du fichier a échoué. Téléchargez à nouveau la mise à jour ou choisissez un autre fichier.",
+    kept_current="Échec de l’installation. La version actuelle a été conservée. Fermez les autres instances et réessayez.",
+    folder_denied="Windows a bloqué l’accès au dossier. Fermez les autres copies, acceptez la demande administrateur puis réessayez.",
+)
+UPDATE_TEXT['zh'].update(
+    verify_unavailable="无法获取 SHA-256 校验值。请检查网络连接，然后重新选择文件。",
+    transfer_interrupted="下载中断。请检查网络连接或选择已下载的文件。",
+    package_invalid="文件未通过验证。请重新下载更新或选择其他文件。",
+    kept_current="无法安装更新，已保留当前版本。请关闭其他应用实例后重试。",
+    folder_denied="Windows 阻止访问程序文件夹。请关闭其他 Click'n'Translate 实例，确认管理员提示后重试。",
+)
+UPDATE_TEXT['pt'].update(
+    verify_unavailable="Não foi possível obter a soma SHA-256. Verifique a conexão e escolha o arquivo novamente.",
+    transfer_interrupted="O download foi interrompido. Verifique a conexão ou escolha um arquivo já baixado.",
+    package_invalid="O arquivo não passou na verificação. Baixe a atualização novamente ou escolha outro arquivo.",
+    kept_current="Não foi possível instalar a atualização. A versão atual foi mantida. Feche outras cópias do aplicativo e tente novamente.",
+    folder_denied="Windows bloqueou o acesso à pasta do aplicativo. Feche outras cópias de Click'n'Translate, aprove o prompt do administrador e tente novamente.",
+)
+UPDATE_TEXT['it'].update(
+    verify_unavailable="Impossibile ottenere il codice di controllo SHA-256. Controlla la connessione e seleziona di nuovo il file.",
+    transfer_interrupted="Download interrotto. Controlla la connessione o scegli un file già scaricato.",
+    package_invalid="Il file non ha superato la verifica. Scarica di nuovo l’aggiornamento o scegli un altro file.",
+    kept_current="Impossibile installare l’aggiornamento. È stata mantenuta la versione attuale. Chiudi le altre istanze e riprova.",
+    folder_denied="Windows ha bloccato l'accesso alla cartella dell'applicazione. Chiudi le altre copie di Click'n'Translate e approva la richiesta dell'amministratore, quindi riprova.",
+)
+UPDATE_TEXT['ar'].update(
+    verify_unavailable="تعذّر جلب قيمة التحقق SHA-256. تحقق من اتصالك واختر الملف مرة أخرى.",
+    transfer_interrupted="توقف التنزيل. تحقق من اتصالك أو اختر ملفًا سبق تنزيله.",
+    package_invalid="لم يجتز الملف التحقق. نزّل التحديث مجددًا أو اختر ملفًا آخر.",
+    kept_current="تعذّر تثبيت التحديث. احتُفظ بالإصدار الحالي. أغلق النسخ الأخرى من التطبيق وحاول مرة أخرى.",
+    folder_denied="حظر Windows الوصول إلى مجلد التطبيق. أغلق النسخ الأخرى من Click'n'Translate ووافق على طلب المسؤول ثم حاول مجددًا.",
+)
+UPDATE_TEXT['tr'].update(
+    verify_unavailable="SHA-256 sağlama toplamı alınamadı. Bağlantınızı kontrol edip dosyayı yeniden seçin.",
+    transfer_interrupted="İndirme kesildi. Bağlantınızı kontrol edin veya önceden indirdiğiniz bir dosyayı seçin.",
+    package_invalid="Dosya doğrulanamadı. Güncellemeyi yeniden indirin veya başka bir dosya seçin.",
+    kept_current="Güncelleme yüklenemedi. Mevcut sürüm korundu. Uygulamanın diğer kopyalarını kapatıp tekrar deneyin.",
+    folder_denied="Windows uygulama klasörüne erişimi engelledi. Diğer Click'n'Translate kopyalarını kapatıp yönetici istemini onaylayın ve tekrar deneyin.",
+)
+UPDATE_TEXT['hi'].update(
+    verify_unavailable="SHA-256 चेकसम नहीं मिला। कनेक्शन जाँचें और फ़ाइल फिर से चुनें।",
+    transfer_interrupted="डाउनलोड रुक गया। कनेक्शन जाँचें या पहले से डाउनलोड की गई फ़ाइल चुनें।",
+    package_invalid="फ़ाइल की पुष्टि नहीं हो सकी। अपडेट फिर से डाउनलोड करें या दूसरी फ़ाइल चुनें।",
+    kept_current="अपडेट इंस्टॉल नहीं हुआ। मौजूदा संस्करण सुरक्षित है। ऐप की दूसरी प्रतियाँ बंद करके फिर कोशिश करें।",
+    folder_denied="Windows ने ऐप फ़ोल्डर की पहुँच रोकी। Click'n'Translate की दूसरी प्रतियाँ बंद करें, व्यवस्थापक अनुरोध स्वीकारें और फिर कोशिश करें।",
+)
+UPDATE_TEXT['id'].update(
+    verify_unavailable="Nilai SHA-256 tidak dapat diambil. Periksa koneksi lalu pilih kembali berkas.",
+    transfer_interrupted="Unduhan terputus. Periksa koneksi atau pilih berkas yang sudah diunduh.",
+    package_invalid="Berkas gagal diverifikasi. Unduh ulang pembaruan atau pilih berkas lain.",
+    kept_current="Pembaruan tidak dapat dipasang. Versi saat ini tetap tersimpan. Tutup salinan aplikasi lain lalu coba lagi.",
+    folder_denied="Windows memblokir akses folder aplikasi. Tutup salinan Click'n'Translate lain dan setujui permintaan administrator, lalu coba lagi.",
+)
+
+
 def update_text(lang, key, **values):
     texts = UPDATE_TEXT.get(lang, UPDATE_TEXT["en"])
     template = texts.get(key, UPDATE_TEXT["en"].get(key, key))
@@ -14792,7 +14878,7 @@ class SettingsWindow(QWidget):
             self._update_cancel_requested.clear()
             update_dialog.result(self, 'check_cancelled')
         elif status == 'error':
-            update_dialog.result(self, 'check_failed')
+            update_dialog.result(self, 'verify_unavailable' if local_file else 'check_failed')
         elif status == 'parse_failed':
             update_dialog.result(self, 'parse_failed')
         elif status == 'up_to_date':
@@ -15887,93 +15973,6 @@ finally {
             "current_interface_language",
             "en",
         )
-        messages = {
-            "en": {
-                "network": "The download was interrupted. Check the connection and click Update again — the app will resume safely.",
-                "checksum": "The downloaded update was incomplete or damaged. It was not installed; click Update to download it again.",
-                "permission": "Windows blocked access to the application folder. Close other copies of Click'n'Translate and approve the administrator prompt, then try again.",
-                "generic": "The update could not be installed. Your current version was kept. Close other copies of the app and try Update again.",
-            },
-            "ru": {
-                "network": "Загрузка прервалась. Проверьте интернет и снова нажмите «Обновление» — программа безопасно продолжит загрузку.",
-                "checksum": "Обновление скачалось не полностью или было повреждено. Оно не установлено; нажмите «Обновление», чтобы скачать заново.",
-                "permission": "Windows запретила доступ к папке программы. Закройте другие копии Click'n'Translate, подтвердите запрос администратора и повторите попытку.",
-                "generic": "Не удалось установить обновление. Текущая версия сохранена. Закройте другие копии программы и снова нажмите «Обновление».",
-            },
-            "es": {
-                "network": "La descarga se interrumpió. Comprueba Internet y pulsa Actualizar de nuevo; la aplicación continuará de forma segura.",
-                "checksum": "La actualización descargada está incompleta o dañada. No se instaló; pulsa Actualizar para descargarla otra vez.",
-                "permission": "Windows bloqueó el acceso a la carpeta. Cierra otras copias de Click'n'Translate, acepta el permiso de administrador e inténtalo de nuevo.",
-                "generic": "No se pudo instalar la actualización. Se conservó la versión actual. Cierra otras copias e inténtalo de nuevo.",
-            },
-            "de": {
-                "network": "Der Download wurde unterbrochen. Prüfen Sie das Internet und klicken Sie erneut auf Update; die App setzt sicher fort.",
-                "checksum": "Das Update wurde unvollständig oder beschädigt geladen und nicht installiert. Klicken Sie erneut auf Update.",
-                "permission": "Windows hat den Zugriff auf den Programmordner blockiert. Schließen Sie weitere App-Kopien, bestätigen Sie die Administratorabfrage und versuchen Sie es erneut.",
-                "generic": "Das Update konnte nicht installiert werden. Die aktuelle Version blieb erhalten. Schließen Sie weitere App-Kopien und versuchen Sie es erneut.",
-            },
-            "fr": {
-                "network": "Le téléchargement a été interrompu. Vérifiez Internet puis cliquez de nouveau sur Mettre à jour ; l’application reprendra en sécurité.",
-                "checksum": "La mise à jour téléchargée est incomplète ou endommagée. Elle n’a pas été installée ; relancez la mise à jour.",
-                "permission": "Windows a bloqué l’accès au dossier. Fermez les autres copies, acceptez la demande administrateur puis réessayez.",
-                "generic": "La mise à jour n’a pas pu être installée. La version actuelle a été conservée. Fermez les autres copies puis réessayez.",
-            },
-            "zh": {
-                "network": "下载已中断。请检查网络并再次点击“更新”，程序会安全地继续下载。",
-                "checksum": "下载的更新不完整或已损坏，因此未安装。请再次点击“更新”重新下载。",
-                "permission": "Windows 阻止访问程序文件夹。请关闭其他 Click'n'Translate 实例，确认管理员提示后重试。",
-                "generic": "无法安装更新，当前版本已保留。请关闭其他程序实例后再次点击“更新”。",
-            },
-
-            'pt': {'network': 'O download foi interrompido. Verifique a conexão e clique em Atualizar novamente – o '
-                        'aplicativo será retomado com segurança.',
-             'checksum': 'A atualização baixada estava incompleta ou danificada. Não foi instalado; clique em '
-                         'Atualizar para baixá-lo novamente.',
-             'permission': 'Windows bloqueou o acesso à pasta do aplicativo. Feche outras cópias de '
-                           "Click'n'Translate, aprove o prompt do administrador e tente novamente.",
-             'generic': 'A atualização não pôde ser instalada. Sua versão atual foi mantida. Feche outras '
-                        'cópias do aplicativo e tente atualizar novamente.'},
-            'it': {'network': 'Il download è stato interrotto. Controlla la connessione e fai di nuovo clic su '
-                        "Aggiorna: l'app riprenderà in sicurezza.",
-             'checksum': "L'aggiornamento scaricato era incompleto o danneggiato. Non è stato installato; fare "
-                         'clic su Aggiorna per scaricarlo di nuovo.',
-             'permission': "Windows ha bloccato l'accesso alla cartella dell'applicazione. Chiudi le altre "
-                           "copie di Click'n'Translate e approva la richiesta dell'amministratore, quindi "
-                           'riprova.',
-             'generic': "Impossibile installare l'aggiornamento. La tua versione attuale è stata mantenuta. "
-                        "Chiudi le altre copie dell'app e riprova ad aggiornare."},
-
-            'ar': {'network': 'انقطع التنزيل. تحقق من الاتصال واضغط تحديث مجددًا؛ سيُستأنف التنزيل بأمان.',
-             'checksum': 'التحديث الذي تم تنزيله ناقص أو تالف. لم يُثبَّت؛ اضغط تحديث لتنزيله مجددًا.',
-             'permission': "حظر Windows الوصول إلى مجلد التطبيق. أغلق النسخ الأخرى من Click'n'Translate ووافق "
-                           'على طلب المسؤول ثم حاول مجددًا.',
-             'generic': 'تعذر تثبيت التحديث. احتُفظ بالإصدار الحالي. أغلق النسخ الأخرى من التطبيق وحاول '
-                        'التحديث مجددًا.'},
-
-            'tr': {'network': "İndirme kesildi. Bağlantıyı kontrol edip tekrar Güncelle'ye tıklayın; uygulama "
-                        'güvenle sürdürür.',
-             'checksum': "İndirilen güncelleme eksik veya bozuk. Kurulmadı; yeniden indirmek için Güncelle'ye "
-                         'tıklayın.',
-             'permission': "Windows uygulama klasörüne erişimi engelledi. Diğer Click'n'Translate kopyalarını "
-                           'kapatıp yönetici istemini onaylayın ve tekrar deneyin.',
-             'generic': "Güncelleme kurulamadı. Mevcut sürüm korundu. Diğer kopyaları kapatıp Güncelle'yi "
-                        'yeniden deneyin.'},
-            'hi': {'network': 'डाउनलोड रुक गया। कनेक्शन जाँचकर अपडेट फिर दबाएँ — ऐप सुरक्षित जारी रखेगा।',
-             'checksum': 'डाउनलोड हुआ अपडेट अधूरा या खराब था। इंस्टॉल नहीं हुआ; फिर डाउनलोड के लिए अपडेट '
-                         'दबाएँ।',
-             'permission': "Windows ने ऐप फ़ोल्डर की पहुँच रोकी। Click'n'Translate की दूसरी प्रतियाँ बंद करें, "
-                           'व्यवस्थापक अनुरोध स्वीकारें और फिर कोशिश करें।',
-             'generic': 'अपडेट इंस्टॉल नहीं हुआ। मौजूदा संस्करण सुरक्षित है। ऐप की दूसरी प्रतियाँ बंद करके '
-                        'अपडेट फिर आज़माएँ।'},
-            'id': {'network': 'Unduhan terputus. Periksa koneksi dan klik Perbarui lagi — aplikasi melanjutkan '
-                        'dengan aman.',
-             'checksum': 'Pembaruan yang diunduh tidak lengkap atau rusak. Tidak dipasang; klik Perbarui untuk '
-                         'mengunduh lagi.',
-             'permission': "Windows memblokir akses folder aplikasi. Tutup salinan Click'n'Translate lain dan "
-                           'setujui permintaan administrator, lalu coba lagi.',
-             'generic': 'Pembaruan tidak dapat dipasang. Versi saat ini dipertahankan. Tutup salinan aplikasi '
-                        'lain dan coba Perbarui lagi.'},
-        }
         lowered = raw.lower()
         if not platform_support.IS_WINDOWS and any(token in lowered for token in (
                 'permission', 'not writable', 'writable application folder', 'access is denied')):
@@ -16001,15 +16000,17 @@ finally {
                  'beranda dan coba lagi. Versi saat ini dipertahankan.'),
             }
             return locations.get(language, locations['en'])
-        if any(token in lowered for token in ("incompleteread", "connection", "timeout", "interrupted repeatedly", "download")):
-            key = "network"
-        elif any(token in lowered for token in ("checksum", "sha256", "not a valid", "not a zip", "damaged")):
-            key = "checksum"
-        elif any(token in lowered for token in ("access is denied", "permission", "winerror 5", "administrator")):
-            key = "permission"
+        if any(token in lowered for token in ("access is denied", "permission", "winerror 5", "administrator")):
+            key = "folder_denied"
+        elif any(token in lowered for token in ("missing its sha256", "release checksum is invalid")):
+            key = "verify_unavailable"
+        elif any(token in lowered for token in ("checksum", "sha256", "not a valid", "not a zip", "damaged", "не является zip")):
+            key = "package_invalid"
+        elif any(token in lowered for token in ("incompleteread", "connection", "timeout", "interrupted repeatedly", "download")):
+            key = "transfer_interrupted"
         else:
-            key = "generic"
-        return messages.get(language, messages["en"])[key]
+            key = "kept_current"
+        return update_text(language, key)
 
     @pyqtSlot(str)
     def _on_update_ready_to_restart(self, latest_version):

@@ -123,6 +123,39 @@ def test_update_check_failure_keeps_private_feed_details_out_of_localized_retry(
     assert len(messages) == len(main.INTERFACE_LANGUAGE_BY_CODE)
 
 
+def test_offline_import_explains_verification_and_never_uses_an_unverified_file(window, app, monkeypatch, tmp_path):
+    window.show_settings()
+    host = window.settings_window
+    monkeypatch.setattr(host, '_start_update_download', install := mock.Mock())
+    monkeypatch.setattr(host, '_check_latest_release_worker', lambda *args: None)
+    host._start_update_check(local_file='/private/downloads/selected.zip')
+    host._expire_update_check(host._check_generation)
+    panel = host._update_progress
+    assert not host._pending_update_file and not host._update_in_progress
+    messages = set()
+    for lang in main.INTERFACE_LANGUAGE_BY_CODE:
+        window.set_interface_language(lang)
+        app.processEvents()
+        message = panel.message_label.text()
+        assert message == settings_module.update_text(lang, 'verify_unavailable')
+        assert 'private' not in message and 'SHA-256' in message
+        assert panel.message_label.heightForWidth(panel.message_label.width()) <= panel.message_label.height() + 1
+        assert all(b.isEnabled() and b.isVisible() for b in (panel.primary, panel.browser_button, panel.file_button))
+        invalid = host._friendly_update_error('The downloaded file is not a valid Windows executable.', lang)
+        assert invalid == host._friendly_update_error('checksum mismatch', lang)
+        interrupted = host._friendly_update_error('connection timeout', lang)
+        kept = host._friendly_update_error('launch failed', lang)
+        assert len({message, invalid, interrupted, kept}) == 4
+        messages.add(message)
+        if lang in ('ru', 'ar'):
+            assert panel.grab().save(str(tmp_path / f'{lang}-offline-file.png'))
+    assert len(messages) == len(main.INTERFACE_LANGUAGE_BY_CODE)
+    panel.primary.click()
+    assert host._update_phase == 'checking' and not host._pending_update_file
+    panel.secondary.click()
+    install.assert_not_called()
+
+
 def test_full_dialog_keeps_fallback_on_error_and_does_not_repeat_checks(window, offer, monkeypatch):
     window.show_settings()
     host = window.settings_window

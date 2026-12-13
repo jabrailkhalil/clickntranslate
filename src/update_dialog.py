@@ -114,7 +114,8 @@ class UpdateProgressDialog(CenteredFramelessDialog):
         self.secondary.setText(settings_text(lang, dismiss))
         self._close_button.setToolTip(tooltip_text(settings_text(lang, dismiss)))
         self._close_button.setEnabled(not locked)
-        choice = self._state in ('offer', 'manual', 'failed', 'check_failed', 'cancelled', 'check_cancelled', 'no_asset', 'launch_prompt', 'parse_failed')
+        retry_check = self._state in ('check_failed', 'verify_unavailable', 'check_cancelled', 'parse_failed')
+        choice = retry_check or self._state in ('offer', 'manual', 'failed', 'cancelled', 'no_asset', 'launch_prompt')
         if self._has_primary != choice:
             if choice:
                 self.choices.addWidget(self.browser_button, 1)
@@ -126,8 +127,7 @@ class UpdateProgressDialog(CenteredFramelessDialog):
         self.secondary.setVisible(not locked)
         self.browser_button.setText(update_text(lang, 'github_download' if offer.get('browser_url') else 'open_github'))
         self.browser_button.setEnabled(not locked)
-        allow_import = (self._state in ('check_failed', 'check_cancelled', 'parse_failed')
-                        or (busy and self.owner._update_phase == 'checking'))
+        allow_import = retry_check or (busy and self.owner._update_phase == 'checking')
         self.file_button.setVisible(bool(offer) or allow_import)
         self.file_button.setEnabled(not locked)
         self.file_button.setText(update_text(lang, 'choose_file'))
