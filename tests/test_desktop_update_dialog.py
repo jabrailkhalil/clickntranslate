@@ -191,6 +191,54 @@ def test_stalled_check_releases_ui_and_late_result_cannot_replace_local_install(
     assert host._pending_update_file is None
 
 
+@pytest.mark.parametrize('local', [False, True])
+@pytest.mark.parametrize('first_fails', [False, True])
+def test_slow_public_check_uses_each_host_once_and_keeps_the_first_valid_offer(
+        window, offer, monkeypatch, local, first_fails):
+    window.show_settings()
+    host = window.settings_window
+    monkeypatch.delenv(settings_module.UPDATE_API_ENV, raising=False)
+    calls = []
+    monkeypatch.setattr(host, '_check_latest_release_worker', lambda *args: calls.append(args))
+    monkeypatch.setattr(host, '_start_update_download', install := mock.Mock())
+    host._start_update_check(local_file='verified.zip' if local else None)
+    generation = host._check_generation
+    wait_until(lambda: len(calls) == 1)
+    failure = json.dumps(dict(status='error', generation=generation))
+    if first_fails:
+        host._on_update_check_result(failure)
+        wait_until(lambda: len(calls) == 2)
+    host._try_alternate_check(generation)
+    wait_until(lambda: len(calls) == 2)
+    if not first_fails:
+        host._on_update_check_result(failure)
+    assert host._update_in_progress and not host._check_stop.is_set()
+    host._on_update_check_result(json.dumps(dict(offer, generation=generation)))
+    assert host._check_stop.is_set() and host._update_offer == offer
+    host._on_update_check_result(failure)
+    host._try_alternate_check(generation)
+    assert host._update_offer == offer and install.call_count == int(local)
+    assert calls == [(generation, host._check_stop, local), (generation, host._check_stop, not local)]
+
+
+@pytest.mark.parametrize('private', [True, False])
+def test_only_public_check_retries_and_failure_releases_the_dialog(window, monkeypatch, private):
+    window.show_settings()
+    host = window.settings_window
+    if private:
+        monkeypatch.setenv(settings_module.UPDATE_API_ENV, 'https://updates.example.invalid/latest')
+    else:
+        monkeypatch.delenv(settings_module.UPDATE_API_ENV, raising=False)
+    check = mock.Mock(side_effect=settings_module.requests.ConnectTimeout())
+    monkeypatch.setattr(settings_module, '_check_desktop_update', check)
+    host._start_update_check()
+    wait_until(lambda: not host._update_in_progress)
+    assert host._update_progress._state == 'check_failed'
+    assert host._update_progress.primary.isEnabled()
+    assert [call.kwargs['manifest_only'] for call in check.call_args_list] == ([False] if private else [False, True])
+    assert all(not call.kwargs['fallback_on_error'] for call in check.call_args_list)
+
+
 def test_cancelling_file_picker_during_check_cannot_start_an_install(window, monkeypatch):
     window.show_settings()
     host = window.settings_window

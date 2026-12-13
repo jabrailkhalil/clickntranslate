@@ -2349,6 +2349,7 @@ def _desktop_release_offer(release, current_version, pick_asset=_desktop_update_
 
 
 def _check_desktop_update(current_version, *, timeout=(3.05, 6), cancelled=None, manifest_only=False,
+                          fallback_on_error=True,
                           pick_asset=_desktop_update_asset, pick_checksum=_desktop_checksum_url):
     url = _update_feed_api_url()
     headers = _update_request_headers(url, accept_json=True)
@@ -2376,7 +2377,7 @@ def _check_desktop_update(current_version, *, timeout=(3.05, 6), cancelled=None,
     try:
         release, _ = read(url)
     except requests.RequestException:
-        if url != GITHUB_LATEST_RELEASE_API:
+        if not fallback_on_error or url != GITHUB_LATEST_RELEASE_API:
             raise
         # github.com often works even when api.github.com is blocked or rate-limited.
         return public_manifest()
@@ -14599,6 +14600,11 @@ class SettingsWindow(QWidget):
         self._pending_update_file = local_file
         self._check_generation = generation = getattr(self, '_check_generation', 0) + 1
         self._check_stop = stop = threading.Event()
+        # Manual checks can race a slow DNS/HTTPS lookup against the other
+        # official GitHub host. Private feeds never contact a public fallback.
+        public = _update_feed_api_url() == GITHUB_LATEST_RELEASE_API
+        self._check_alternate = ('api' if local_file else 'manifest') if public else None
+        self._check_running = 1
         self._update_in_progress = True
         self._set_update_controls_enabled(False, update_text(lang, "checking_button"))
         self._show_update_progress('checking')
@@ -14608,12 +14614,27 @@ class SettingsWindow(QWidget):
                                       args=(generation, stop, bool(local_file)), daemon=True)
             worker.start()
             if isinstance(self, QWidget):
+                if public:
+                    QtCore.QTimer.singleShot(3000, lambda: self._try_alternate_check(generation))
                 # Socket timeouts do not cover DNS resolution or a stream of slow bytes.
                 QtCore.QTimer.singleShot(15000, lambda: self._expire_update_check(generation))
         except Exception as error:
             self._on_update_check_result(json.dumps({
                 'status': 'error', 'error': str(error),
             }, ensure_ascii=False))
+
+    def _try_alternate_check(self, generation):
+        if (sip.isdeleted(self) or generation != self._check_generation
+                or self._update_phase != 'checking' or not self._check_alternate):
+            return
+        route, self._check_alternate = self._check_alternate, None
+        try:
+            worker = threading.Thread(target=self._check_latest_release_worker,
+                                      args=(generation, self._check_stop, route == 'manifest'), daemon=True)
+            worker.start()
+        except RuntimeError:
+            return  # The first route still owns the terminal result.
+        self._check_running += 1
 
     def _expire_update_check(self, generation):
         if not sip.isdeleted(self) and self._check_generation == generation and self._update_phase == 'checking':
@@ -14721,6 +14742,7 @@ class SettingsWindow(QWidget):
         cancellation = stop or self._update_cancel_requested
         try:
             payload = _check_desktop_update(APP_VERSION, cancelled=cancellation.is_set, manifest_only=manifest_only,
+                                            fallback_on_error=generation is None,
                                             pick_asset=self._pick_update_asset, pick_checksum=self._pick_checksum_url)
         except UpdateCancelledError:
             payload = {"status": "cancelled"}
@@ -14748,6 +14770,13 @@ class SettingsWindow(QWidget):
         if generation is not None and (generation != getattr(self, '_check_generation', None)
                                        or self._update_phase != 'checking'):
             return
+        if generation is not None and payload.get('status') == 'error':
+            # Start the alternate immediately on failure. If it is already
+            # running, its failure alone must not dismiss a slower valid offer.
+            self._try_alternate_check(generation)
+            self._check_running -= 1
+            if self._check_running:
+                return
         stop = getattr(self, '_check_stop', None)
         if stop is not None:
             stop.set()
