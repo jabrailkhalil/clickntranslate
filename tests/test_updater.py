@@ -531,7 +531,9 @@ class TestUpdaterCommands(unittest.TestCase):
             self.assertIn("[int]$TargetPid", script_text)
             self.assertIn("taskkill.exe /PID $TargetPid /T /F", script_text)
             self.assertIn("Start-Process -FilePath $targetExe -WorkingDirectory $AppDir", script_text)
-            self.assertIn("if ($_.Name -ieq \"data\" -or $_.Name -ieq \"ocr\" -or $_.Name -ieq \"translators\") { return }", script_text)
+            for name in ('data', 'ocr', 'translators', 'components'):
+                self.assertIn(f'$_.Name -ieq "{name}"', script_text)
+                self.assertIn(f'$Item.Name -ieq "{name}"', script_text)
             self.assertNotIn("{ continue }", script_text)
             self.assertIn("Moving existing program item to backup", script_text)
             self.assertIn("Previous version restored after updater failure", script_text)

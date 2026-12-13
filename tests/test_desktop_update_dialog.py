@@ -126,7 +126,7 @@ def test_update_check_failure_keeps_private_feed_details_out_of_localized_retry(
 def test_full_dialog_keeps_fallback_on_error_and_does_not_repeat_checks(window, offer, monkeypatch):
     window.show_settings()
     host = window.settings_window
-    monkeypatch.setattr(host, '_check_latest_release_worker', lambda: None)
+    monkeypatch.setattr(host, '_check_latest_release_worker', lambda *args: None)
     with mock.patch.object(settings_module.sys, 'frozen', True, create=True):
         host.update_btn.click()
     panel = host._update_progress
@@ -157,6 +157,53 @@ def test_full_dialog_keeps_fallback_on_error_and_does_not_repeat_checks(window, 
     assert panel.isVisible() and not host._update_cancel_requested.is_set()
     host._update_in_progress = False
     panel.close()
+
+
+def test_stalled_check_releases_ui_and_late_result_cannot_replace_local_install(window, offer, monkeypatch):
+    window.show_settings()
+    host = window.settings_window
+    monkeypatch.setattr(host, '_check_latest_release_worker', lambda *args: None)
+    monkeypatch.setattr(host, '_start_update_download', start := mock.Mock())
+    host._start_update_check()
+    panel = host._update_progress
+    assert panel.isVisible() and panel.file_button.isVisible() and panel.browser_button.isEnabled()
+    old = host._check_generation
+    stop = host._check_stop
+    panel.secondary.click()
+    assert stop.is_set() and not host._update_in_progress
+    panel.primary.click()
+    check = host._check_generation
+    assert check != old and host._update_phase == 'checking'
+    host._on_update_check_result(json.dumps(dict(offer, generation=old)))
+    assert host._update_phase == 'checking' and not host._update_offer
+    host._expire_update_check(check)
+    assert not host._update_in_progress and panel.file_button.isVisible()
+    assert panel.primary.isEnabled() and panel.browser_button.isEnabled()
+    package = '/downloads/' + offer['asset_name']
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', lambda *args: (package, ''))
+    panel.file_button.click()
+    assert host._pending_update_file == package
+    host._on_update_check_result(json.dumps(dict(offer, generation=check)))
+    start.assert_not_called()
+    host._on_update_check_result(json.dumps(dict(offer, generation=host._check_generation)))
+    start.assert_called_once_with(offer['asset_url'], offer['asset_name'], offer['latest_version'],
+                                  offer['checksum_url'], package, offer['sha256'])
+    assert host._pending_update_file is None
+
+
+def test_cancelling_file_picker_during_check_cannot_start_an_install(window, monkeypatch):
+    window.show_settings()
+    host = window.settings_window
+    monkeypatch.setattr(host, '_check_latest_release_worker', lambda *args: None)
+    host._start_update_check()
+    panel = host._update_progress
+    def pick(*args):
+        assert not host._update_in_progress and host._check_stop.is_set()
+        return '', ''
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', pick)
+    panel.file_button.click()
+    assert not host._update_in_progress and panel.primary.isEnabled()
+    assert not host._pending_update_file and panel.isVisible()
 
 
 def test_automatic_offer_keeps_home_open_and_can_be_skipped(window, app, offer):

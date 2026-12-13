@@ -2343,22 +2343,38 @@ def _desktop_release_offer(release, current_version, pick_asset=_desktop_update_
     return {'status': 'no_asset', 'latest_version': latest}
 
 
-def _check_desktop_update(current_version, *, timeout=15, cancelled=None,
+def _check_desktop_update(current_version, *, timeout=(3.05, 6), cancelled=None, manifest_only=False,
                           pick_asset=_desktop_update_asset, pick_checksum=_desktop_checksum_url):
     url = _update_feed_api_url()
     headers = _update_request_headers(url, accept_json=True)
 
-    def read(endpoint):
+    def check_cancelled():
         if cancelled and cancelled():
             raise UpdateCancelledError('Update canceled by the user.')
+
+    def read(endpoint):
+        check_cancelled()
         response = requests.get(endpoint, headers=headers, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        if cancelled and cancelled():
-            raise UpdateCancelledError('Update canceled by the user.')
+        check_cancelled()
         return data, response
 
-    release, _ = read(url)
+    def public_manifest():
+        from update_manifest import published_manifest
+        release, checksum = published_manifest(GITHUB_RELEASES_PAGE, check_cancelled)
+        check_cancelled()
+        return _desktop_release_offer(release, current_version, pick_asset, lambda *_: checksum)
+
+    if manifest_only and url == GITHUB_LATEST_RELEASE_API:
+        return public_manifest()
+    try:
+        release, _ = read(url)
+    except requests.RequestException:
+        if url != GITHUB_LATEST_RELEASE_API:
+            raise
+        # github.com often works even when api.github.com is blocked or rate-limited.
+        return public_manifest()
     offer = _desktop_release_offer(release, current_version, pick_asset, pick_checksum)
     if offer['status'] != 'no_asset' or url != GITHUB_LATEST_RELEASE_API:
         return offer
@@ -14549,7 +14565,7 @@ class SettingsWindow(QWidget):
             return
         self._start_update_check()
 
-    def _start_update_check(self):
+    def _start_update_check(self, *, local_file=None):
         if self._update_in_progress:
             return
         lang = self.parent.current_interface_language
@@ -14559,17 +14575,28 @@ class SettingsWindow(QWidget):
         self._update_temp_dir = ""
         self._update_offer = None
         self._pending_update_source = None
+        self._pending_update_file = local_file
+        self._check_generation = generation = getattr(self, '_check_generation', 0) + 1
+        self._check_stop = stop = threading.Event()
         self._update_in_progress = True
         self._set_update_controls_enabled(False, update_text(lang, "checking_button"))
         self._show_update_progress('checking')
 
         try:
-            worker = threading.Thread(target=self._check_latest_release_worker, daemon=True)
+            worker = threading.Thread(target=self._check_latest_release_worker,
+                                      args=(generation, stop, bool(local_file)), daemon=True)
             worker.start()
+            if isinstance(self, QWidget):
+                # Socket timeouts do not cover DNS resolution or a stream of slow bytes.
+                QtCore.QTimer.singleShot(15000, lambda: self._expire_update_check(generation))
         except Exception as error:
             self._on_update_check_result(json.dumps({
                 'status': 'error', 'error': str(error),
             }, ensure_ascii=False))
+
+    def _expire_update_check(self, generation):
+        if not sip.isdeleted(self) and self._check_generation == generation and self._update_phase == 'checking':
+            self._on_update_check_result('{"status":"error"}')
 
     def _set_parent_update_flow_active(self, active):
         parent = getattr(self, "parent", None)
@@ -14629,6 +14656,11 @@ class SettingsWindow(QWidget):
     def _handle_update_progress_close_attempt(self):
         if not self._update_in_progress:
             return
+        if self._update_phase == 'checking':
+            # There is no installer or staged file yet. Detach from the pending
+            # read immediately and never allow its reply to overwrite a retry.
+            self._on_update_check_result('{"status":"cancelled"}')
+            return True
 
         # Serialize accepting a cancel/switch with the worker's final installer handoff.
         with self._update_handoff_lock:
@@ -14664,32 +14696,46 @@ class SettingsWindow(QWidget):
             QtCore.Q_ARG(str, payload_text)
         )
 
-    def _check_latest_release_worker(self):
+    def _check_latest_release_worker(self, generation=None, stop=None, manifest_only=False):
+        cancellation = stop or self._update_cancel_requested
         try:
-            payload = _check_desktop_update(APP_VERSION, timeout=20, cancelled=self._update_cancel_requested.is_set,
+            payload = _check_desktop_update(APP_VERSION, cancelled=cancellation.is_set, manifest_only=manifest_only,
                                             pick_asset=self._pick_update_asset, pick_checksum=self._pick_checksum_url)
         except UpdateCancelledError:
             payload = {"status": "cancelled"}
         except Exception as e:
             payload = {"status": "error", "error": str(e)}
-        if self._update_cancel_requested.is_set():
+        if stop is not None and stop.is_set():
+            return
+        if cancellation.is_set():
             payload = {"status": "cancelled"}
+        if generation is not None:
+            payload['generation'] = generation
         # Every response, including malformed JSON values, releases the UI's
         # busy state through exactly one terminal callback.
         self._post_update_check_result(payload)
 
     @QtCore.pyqtSlot(str)
     def _on_update_check_result(self, payload_text):
-        self._update_in_progress = False
-        self._update_phase = "idle"
-        self._set_update_controls_enabled(True)
-        self._set_parent_update_flow_active(False)
         try:
             payload = json.loads(payload_text)
         except (ValueError, TypeError):
             payload = None
         if not isinstance(payload, dict):
             payload = {'status': 'parse_failed'}
+        generation = payload.pop('generation', None)
+        if generation is not None and (generation != getattr(self, '_check_generation', None)
+                                       or self._update_phase != 'checking'):
+            return
+        stop = getattr(self, '_check_stop', None)
+        if stop is not None:
+            stop.set()
+        local_file = getattr(self, '_pending_update_file', None)
+        self._pending_update_file = None
+        self._update_in_progress = False
+        self._update_phase = "idle"
+        self._set_update_controls_enabled(True)
+        self._set_parent_update_flow_active(False)
         status = payload.get('status')
         self._update_offer = None
         if status == 'cancelled' or self._update_cancel_requested.is_set():
@@ -14704,7 +14750,12 @@ class SettingsWindow(QWidget):
         elif (status == 'ready' and all(payload.get(k) for k in ('asset_url', 'asset_name', 'latest_version', 'checksum_url'))
               and platform_support.supports_in_app_update()):
             self._update_offer = payload
-            update_dialog.result(self, 'offer')
+            if local_file:
+                # Use the same private snapshot and SHA-256 verification as an in-app download.
+                self._start_update_download(payload['asset_url'], payload['asset_name'], payload['latest_version'],
+                                            payload['checksum_url'], local_file, payload.get('sha256', ''))
+            else:
+                update_dialog.result(self, 'offer')
         else:
             update_dialog.result(self, 'no_asset')
 

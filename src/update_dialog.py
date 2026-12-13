@@ -126,7 +126,9 @@ class UpdateProgressDialog(CenteredFramelessDialog):
         self.secondary.setVisible(not locked)
         self.browser_button.setText(update_text(lang, 'github_download' if offer.get('browser_url') else 'open_github'))
         self.browser_button.setEnabled(not locked)
-        self.file_button.setVisible(bool(offer))
+        allow_import = (self._state in ('check_failed', 'check_cancelled', 'parse_failed')
+                        or (busy and self.owner._update_phase == 'checking'))
+        self.file_button.setVisible(bool(offer) or allow_import)
         self.file_button.setEnabled(not locked)
         self.file_button.setText(update_text(lang, 'choose_file'))
         self.file_button.setToolTip(tooltip_text(update_text(lang, 'choose_package')))
@@ -158,7 +160,11 @@ class UpdateProgressDialog(CenteredFramelessDialog):
         if self.owner._update_in_progress:
             if self.owner._is_update_apply_stage() or self.owner._update_cancel_requested.is_set():
                 return
-            if self.owner._update_phase != 'checking':
+            if self.owner._update_phase == 'checking' and source == 'file':
+                # A native file dialog runs its own event loop. Retire the old
+                # check before entering it, so it cannot change the chosen offer.
+                self.owner._handle_update_progress_close_attempt()
+            elif self.owner._update_phase != 'checking':
                 # Stop the installer handoff first. A stalled network read must
                 # never hold the browser hostage. Import waits for worker cleanup.
                 self.owner._pending_update_source = source
@@ -182,13 +188,27 @@ class UpdateProgressDialog(CenteredFramelessDialog):
                 self._browser_error = release_url
                 self._render_text()
                 self._fit_content()
-        elif source == 'file' and offer:
-            name = offer['asset_name']
-            suffix = '.tar.gz' if name.lower().endswith('.tar.gz') else Path(name).suffix
+        elif source == 'file':
+            name = offer.get('asset_name', '')
+            if name:
+                suffix = '.tar.gz' if name.lower().endswith('.tar.gz') else Path(name).suffix
+                extensions = f'*{suffix}'
+            else:
+                from settings_window import platform_support
+                if platform_support.IS_MAC:
+                    extensions = '*.zip'
+                elif platform_support.IS_WINDOWS:
+                    extensions = '*.zip *.exe'
+                else:
+                    extensions = '*.AppImage *.tar.gz'
             path, _ = QtWidgets.QFileDialog.getOpenFileName(self, update_text(self._language(), 'choose_package'),
-                QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DownloadLocation), f'{name} (*{suffix})')
+                QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DownloadLocation),
+                f'{name or "ClicknTranslate"} ({extensions})')
             if path:
-                self._install(path)
+                if offer:
+                    self._install(path)
+                else:
+                    self.owner._start_update_check(local_file=path)
 
     def show_result(self, state, *, browser_error='', **values):
         self._state, self._values = state, values
