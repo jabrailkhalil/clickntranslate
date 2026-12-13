@@ -5408,90 +5408,94 @@ for _lang, _captions in {
     UPDATE_TEXT[_lang].update(zip(('in_app', 'github_download', 'source_prompt', 'manual_hint', 'browser_failed', 'choose_file'), _captions))
 
 
-UPDATE_TEXT['en'].update(
-    verify_unavailable="Couldn’t retrieve the SHA-256 checksum. Check your connection and choose the file again.",
-    transfer_interrupted="The download stopped. Check your connection or choose a file you already downloaded.",
-    package_invalid="The file failed verification. Download the update again or choose a different file.",
-    kept_current="Couldn’t install the update. Your current version was kept. Close other copies of the app and try again.",
-    folder_denied="Windows blocked access to the application folder. Close other copies of Click'n'Translate and approve the administrator prompt, then try again.",
-)
-UPDATE_TEXT['ru'].update(
-    verify_unavailable="Не удалось получить контрольную сумму SHA-256. Проверьте подключение и выберите файл ещё раз.",
-    transfer_interrupted="Загрузка прервалась. Проверьте подключение или выберите уже скачанный файл.",
-    package_invalid="Файл не прошёл проверку. Скачайте обновление заново или выберите другой файл.",
-    kept_current="Не удалось установить обновление. Текущая версия сохранена. Закройте другие копии программы и повторите попытку.",
-    folder_denied="Windows запретила доступ к папке программы. Закройте другие копии Click'n'Translate, подтвердите запрос администратора и повторите попытку.",
-)
-UPDATE_TEXT['es'].update(
-    verify_unavailable="No se pudo obtener la suma SHA-256. Comprueba la conexión y vuelve a elegir el archivo.",
-    transfer_interrupted="Se interrumpió la descarga. Comprueba la conexión o elige un archivo que ya hayas descargado.",
-    package_invalid="El archivo no pasó la verificación. Descarga la actualización de nuevo o elige otro archivo.",
-    kept_current="No se pudo instalar la actualización. Se conservó la versión actual. Cierra las demás copias y vuelve a intentarlo.",
-    folder_denied="Windows bloqueó el acceso a la carpeta. Cierra otras copias de Click'n'Translate, acepta el permiso de administrador e inténtalo de nuevo.",
-)
-UPDATE_TEXT['de'].update(
-    verify_unavailable="Die SHA-256-Prüfsumme ist nicht verfügbar. Prüfe die Verbindung und wähle die Datei erneut aus.",
-    transfer_interrupted="Der Download wurde unterbrochen. Prüfe die Verbindung oder wähle eine bereits heruntergeladene Datei aus.",
-    package_invalid="Die Datei hat die Prüfung nicht bestanden. Lade das Update erneut herunter oder wähle eine andere Datei aus.",
-    kept_current="Das Update konnte nicht installiert werden. Die aktuelle Version bleibt erhalten. Schließe weitere Instanzen und versuche es erneut.",
-    folder_denied="Windows hat den Zugriff auf den Programmordner blockiert. Schließen Sie weitere App-Kopien, bestätigen Sie die Administratorabfrage und versuchen Sie es erneut.",
-)
-UPDATE_TEXT['fr'].update(
-    verify_unavailable="Impossible de récupérer la somme de contrôle SHA-256. Vérifiez la connexion et sélectionnez à nouveau le fichier.",
-    transfer_interrupted="Téléchargement interrompu. Vérifiez la connexion ou sélectionnez un fichier déjà téléchargé.",
-    package_invalid="La vérification du fichier a échoué. Téléchargez à nouveau la mise à jour ou choisissez un autre fichier.",
-    kept_current="Échec de l’installation. La version actuelle a été conservée. Fermez les autres instances et réessayez.",
-    folder_denied="Windows a bloqué l’accès au dossier. Fermez les autres copies, acceptez la demande administrateur puis réessayez.",
-)
-UPDATE_TEXT['zh'].update(
-    verify_unavailable="无法获取 SHA-256 校验值。请检查网络连接，然后重新选择文件。",
-    transfer_interrupted="下载中断。请检查网络连接或选择已下载的文件。",
-    package_invalid="文件未通过验证。请重新下载更新或选择其他文件。",
-    kept_current="无法安装更新，已保留当前版本。请关闭其他应用实例后重试。",
-    folder_denied="Windows 阻止访问程序文件夹。请关闭其他 Click'n'Translate 实例，确认管理员提示后重试。",
-)
-UPDATE_TEXT['pt'].update(
-    verify_unavailable="Não foi possível obter a soma SHA-256. Verifique a conexão e escolha o arquivo novamente.",
-    transfer_interrupted="O download foi interrompido. Verifique a conexão ou escolha um arquivo já baixado.",
-    package_invalid="O arquivo não passou na verificação. Baixe a atualização novamente ou escolha outro arquivo.",
-    kept_current="Não foi possível instalar a atualização. A versão atual foi mantida. Feche outras cópias do aplicativo e tente novamente.",
-    folder_denied="Windows bloqueou o acesso à pasta do aplicativo. Feche outras cópias de Click'n'Translate, aprove o prompt do administrador e tente novamente.",
-)
-UPDATE_TEXT['it'].update(
-    verify_unavailable="Impossibile ottenere il codice di controllo SHA-256. Controlla la connessione e seleziona di nuovo il file.",
-    transfer_interrupted="Download interrotto. Controlla la connessione o scegli un file già scaricato.",
-    package_invalid="Il file non ha superato la verifica. Scarica di nuovo l’aggiornamento o scegli un altro file.",
-    kept_current="Impossibile installare l’aggiornamento. È stata mantenuta la versione attuale. Chiudi le altre istanze e riprova.",
-    folder_denied="Windows ha bloccato l'accesso alla cartella dell'applicazione. Chiudi le altre copie di Click'n'Translate e approva la richiesta dell'amministratore, quindi riprova.",
-)
-UPDATE_TEXT['ar'].update(
-    verify_unavailable="تعذّر جلب قيمة التحقق SHA-256. تحقق من اتصالك واختر الملف مرة أخرى.",
-    transfer_interrupted="توقف التنزيل. تحقق من اتصالك أو اختر ملفًا سبق تنزيله.",
-    package_invalid="لم يجتز الملف التحقق. نزّل التحديث مجددًا أو اختر ملفًا آخر.",
-    kept_current="تعذّر تثبيت التحديث. احتُفظ بالإصدار الحالي. أغلق النسخ الأخرى من التطبيق وحاول مرة أخرى.",
-    folder_denied="حظر Windows الوصول إلى مجلد التطبيق. أغلق النسخ الأخرى من Click'n'Translate ووافق على طلب المسؤول ثم حاول مجددًا.",
-)
-UPDATE_TEXT['tr'].update(
-    verify_unavailable="SHA-256 sağlama toplamı alınamadı. Bağlantınızı kontrol edip dosyayı yeniden seçin.",
-    transfer_interrupted="İndirme kesildi. Bağlantınızı kontrol edin veya önceden indirdiğiniz bir dosyayı seçin.",
-    package_invalid="Dosya doğrulanamadı. Güncellemeyi yeniden indirin veya başka bir dosya seçin.",
-    kept_current="Güncelleme yüklenemedi. Mevcut sürüm korundu. Uygulamanın diğer kopyalarını kapatıp tekrar deneyin.",
-    folder_denied="Windows uygulama klasörüne erişimi engelledi. Diğer Click'n'Translate kopyalarını kapatıp yönetici istemini onaylayın ve tekrar deneyin.",
-)
-UPDATE_TEXT['hi'].update(
-    verify_unavailable="SHA-256 चेकसम नहीं मिला। कनेक्शन जाँचें और फ़ाइल फिर से चुनें।",
-    transfer_interrupted="डाउनलोड रुक गया। कनेक्शन जाँचें या पहले से डाउनलोड की गई फ़ाइल चुनें।",
-    package_invalid="फ़ाइल की पुष्टि नहीं हो सकी। अपडेट फिर से डाउनलोड करें या दूसरी फ़ाइल चुनें।",
-    kept_current="अपडेट इंस्टॉल नहीं हुआ। मौजूदा संस्करण सुरक्षित है। ऐप की दूसरी प्रतियाँ बंद करके फिर कोशिश करें।",
-    folder_denied="Windows ने ऐप फ़ोल्डर की पहुँच रोकी। Click'n'Translate की दूसरी प्रतियाँ बंद करें, व्यवस्थापक अनुरोध स्वीकारें और फिर कोशिश करें।",
-)
-UPDATE_TEXT['id'].update(
-    verify_unavailable="Nilai SHA-256 tidak dapat diambil. Periksa koneksi lalu pilih kembali berkas.",
-    transfer_interrupted="Unduhan terputus. Periksa koneksi atau pilih berkas yang sudah diunduh.",
-    package_invalid="Berkas gagal diverifikasi. Unduh ulang pembaruan atau pilih berkas lain.",
-    kept_current="Pembaruan tidak dapat dipasang. Versi saat ini tetap tersimpan. Tutup salinan aplikasi lain lalu coba lagi.",
-    folder_denied="Windows memblokir akses folder aplikasi. Tutup salinan Click'n'Translate lain dan setujui permintaan administrator, lalu coba lagi.",
-)
+_UPDATE_FAILURE_TEXT = {
+    'en': {
+        'verify_unavailable': "Couldn’t retrieve the SHA-256 checksum. Check your connection and choose the file again.",
+        'transfer_interrupted': "The download stopped. Check your connection or choose a file you already downloaded.",
+        'package_invalid': "The file failed verification. Download the update again or choose a different file.",
+        'kept_current': "Couldn’t install the update. Your current version was kept. Close other copies of the app and try again.",
+        'folder_denied': "Windows blocked access to the application folder. Close other copies of Click'n'Translate and approve the administrator prompt, then try again.",
+    },
+    'ru': {
+        'verify_unavailable': "Не удалось получить контрольную сумму SHA-256. Проверьте подключение и выберите файл ещё раз.",
+        'transfer_interrupted': "Загрузка прервалась. Проверьте подключение или выберите уже скачанный файл.",
+        'package_invalid': "Файл не прошёл проверку. Скачайте обновление заново или выберите другой файл.",
+        'kept_current': "Не удалось установить обновление. Текущая версия сохранена. Закройте другие копии программы и повторите попытку.",
+        'folder_denied': "Windows запретила доступ к папке программы. Закройте другие копии Click'n'Translate, подтвердите запрос администратора и повторите попытку.",
+    },
+    'es': {
+        'verify_unavailable': "No se pudo obtener la suma SHA-256. Comprueba la conexión y vuelve a elegir el archivo.",
+        'transfer_interrupted': "Se interrumpió la descarga. Comprueba la conexión o elige un archivo que ya hayas descargado.",
+        'package_invalid': "El archivo no pasó la verificación. Descarga la actualización de nuevo o elige otro archivo.",
+        'kept_current': "No se pudo instalar la actualización. Se conservó la versión actual. Cierra las demás copias y vuelve a intentarlo.",
+        'folder_denied': "Windows bloqueó el acceso a la carpeta. Cierra otras copias de Click'n'Translate, acepta el permiso de administrador e inténtalo de nuevo.",
+    },
+    'de': {
+        'verify_unavailable': "Die SHA-256-Prüfsumme ist nicht verfügbar. Prüfe die Verbindung und wähle die Datei erneut aus.",
+        'transfer_interrupted': "Der Download wurde unterbrochen. Prüfe die Verbindung oder wähle eine bereits heruntergeladene Datei aus.",
+        'package_invalid': "Die Datei hat die Prüfung nicht bestanden. Lade das Update erneut herunter oder wähle eine andere Datei aus.",
+        'kept_current': "Das Update konnte nicht installiert werden. Die aktuelle Version bleibt erhalten. Schließe weitere Instanzen und versuche es erneut.",
+        'folder_denied': "Windows hat den Zugriff auf den Programmordner blockiert. Schließen Sie weitere App-Kopien, bestätigen Sie die Administratorabfrage und versuchen Sie es erneut.",
+    },
+    'fr': {
+        'verify_unavailable': "Impossible de récupérer la somme de contrôle SHA-256. Vérifiez la connexion et sélectionnez à nouveau le fichier.",
+        'transfer_interrupted': "Téléchargement interrompu. Vérifiez la connexion ou sélectionnez un fichier déjà téléchargé.",
+        'package_invalid': "La vérification du fichier a échoué. Téléchargez à nouveau la mise à jour ou choisissez un autre fichier.",
+        'kept_current': "Échec de l’installation. La version actuelle a été conservée. Fermez les autres instances et réessayez.",
+        'folder_denied': "Windows a bloqué l’accès au dossier. Fermez les autres copies, acceptez la demande administrateur puis réessayez.",
+    },
+    'zh': {
+        'verify_unavailable': "无法获取 SHA-256 校验值。请检查网络连接，然后重新选择文件。",
+        'transfer_interrupted': "下载中断。请检查网络连接或选择已下载的文件。",
+        'package_invalid': "文件未通过验证。请重新下载更新或选择其他文件。",
+        'kept_current': "无法安装更新，已保留当前版本。请关闭其他应用实例后重试。",
+        'folder_denied': "Windows 阻止访问程序文件夹。请关闭其他 Click'n'Translate 实例，确认管理员提示后重试。",
+    },
+    'pt': {
+        'verify_unavailable': "Não foi possível obter a soma SHA-256. Verifique a conexão e escolha o arquivo novamente.",
+        'transfer_interrupted': "O download foi interrompido. Verifique a conexão ou escolha um arquivo já baixado.",
+        'package_invalid': "O arquivo não passou na verificação. Baixe a atualização novamente ou escolha outro arquivo.",
+        'kept_current': "Não foi possível instalar a atualização. A versão atual foi mantida. Feche outras cópias do aplicativo e tente novamente.",
+        'folder_denied': "Windows bloqueou o acesso à pasta do aplicativo. Feche outras cópias de Click'n'Translate, aprove o prompt do administrador e tente novamente.",
+    },
+    'it': {
+        'verify_unavailable': "Impossibile ottenere il codice di controllo SHA-256. Controlla la connessione e seleziona di nuovo il file.",
+        'transfer_interrupted': "Download interrotto. Controlla la connessione o scegli un file già scaricato.",
+        'package_invalid': "Il file non ha superato la verifica. Scarica di nuovo l’aggiornamento o scegli un altro file.",
+        'kept_current': "Impossibile installare l’aggiornamento. È stata mantenuta la versione attuale. Chiudi le altre istanze e riprova.",
+        'folder_denied': "Windows ha bloccato l'accesso alla cartella dell'applicazione. Chiudi le altre copie di Click'n'Translate e approva la richiesta dell'amministratore, quindi riprova.",
+    },
+    'ar': {
+        'verify_unavailable': "تعذّر جلب قيمة التحقق SHA-256. تحقق من اتصالك واختر الملف مرة أخرى.",
+        'transfer_interrupted': "توقف التنزيل. تحقق من اتصالك أو اختر ملفًا سبق تنزيله.",
+        'package_invalid': "لم يجتز الملف التحقق. نزّل التحديث مجددًا أو اختر ملفًا آخر.",
+        'kept_current': "تعذّر تثبيت التحديث. احتُفظ بالإصدار الحالي. أغلق النسخ الأخرى من التطبيق وحاول مرة أخرى.",
+        'folder_denied': "حظر Windows الوصول إلى مجلد التطبيق. أغلق النسخ الأخرى من Click'n'Translate ووافق على طلب المسؤول ثم حاول مجددًا.",
+    },
+    'tr': {
+        'verify_unavailable': "SHA-256 sağlama toplamı alınamadı. Bağlantınızı kontrol edip dosyayı yeniden seçin.",
+        'transfer_interrupted': "İndirme kesildi. Bağlantınızı kontrol edin veya önceden indirdiğiniz bir dosyayı seçin.",
+        'package_invalid': "Dosya doğrulanamadı. Güncellemeyi yeniden indirin veya başka bir dosya seçin.",
+        'kept_current': "Güncelleme yüklenemedi. Mevcut sürüm korundu. Uygulamanın diğer kopyalarını kapatıp tekrar deneyin.",
+        'folder_denied': "Windows uygulama klasörüne erişimi engelledi. Diğer Click'n'Translate kopyalarını kapatıp yönetici istemini onaylayın ve tekrar deneyin.",
+    },
+    'hi': {
+        'verify_unavailable': "SHA-256 चेकसम नहीं मिला। कनेक्शन जाँचें और फ़ाइल फिर से चुनें।",
+        'transfer_interrupted': "डाउनलोड रुक गया। कनेक्शन जाँचें या पहले से डाउनलोड की गई फ़ाइल चुनें।",
+        'package_invalid': "फ़ाइल की पुष्टि नहीं हो सकी। अपडेट फिर से डाउनलोड करें या दूसरी फ़ाइल चुनें।",
+        'kept_current': "अपडेट इंस्टॉल नहीं हुआ। मौजूदा संस्करण सुरक्षित है। ऐप की दूसरी प्रतियाँ बंद करके फिर कोशिश करें।",
+        'folder_denied': "Windows ने ऐप फ़ोल्डर की पहुँच रोकी। Click'n'Translate की दूसरी प्रतियाँ बंद करें, व्यवस्थापक अनुरोध स्वीकारें और फिर कोशिश करें।",
+    },
+    'id': {
+        'verify_unavailable': "Nilai SHA-256 tidak dapat diambil. Periksa koneksi lalu pilih kembali berkas.",
+        'transfer_interrupted': "Unduhan terputus. Periksa koneksi atau pilih berkas yang sudah diunduh.",
+        'package_invalid': "Berkas gagal diverifikasi. Unduh ulang pembaruan atau pilih berkas lain.",
+        'kept_current': "Pembaruan tidak dapat dipasang. Versi saat ini tetap tersimpan. Tutup salinan aplikasi lain lalu coba lagi.",
+        'folder_denied': "Windows memblokir akses folder aplikasi. Tutup salinan Click'n'Translate lain dan setujui permintaan administrator, lalu coba lagi.",
+    },
+}
+for _lang, _captions in _UPDATE_FAILURE_TEXT.items():
+    UPDATE_TEXT[_lang].update(_captions)
 
 
 def update_text(lang, key, **values):
