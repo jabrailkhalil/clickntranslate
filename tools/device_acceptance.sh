@@ -156,6 +156,15 @@ done
 # The fresh-install journey above runs with the normal initial permissions.
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW allow
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS allow
+adb -s "$serial" shell pm grant dev.clickn.translate.debug android.permission.POST_NOTIFICATIONS
+floating_visibility='dev.clickn.translate.capture.MediaProjectionConsentIntegrationTest#floatingButtonStaysUntilTheUserOptsInAndReturnsFromItsNotification'
+adb -s "$serial" shell run-as dev.clickn.translate.debug rm -f files/qa-floating-default.png files/qa-floating-hidden.png files/qa-floating-restored.png
+run_tests floating-default -e class "$floating_visibility" -e floatingVisibility default || failure=1
+adb -s "$serial" shell am force-stop dev.clickn.translate.debug
+run_tests floating-restart -e class "$floating_visibility" -e floatingVisibility restart || failure=1
+for frame in default hidden restored; do
+  adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/qa-floating-$frame.png" > "$report/floating-$frame.png" || failure=1
+done
 run_tests device-suite || failure=1
 mkdir -p "$report/settings-preview"
 for frame in SOLID DASHED DOTTED DOUBLE GROOVE; do
@@ -225,7 +234,7 @@ adb -s "$serial" shell wm size reset
 adb -s "$serial" shell wm density reset
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW default
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS default
-if ! run_tests screen-consent -e class dev.clickn.translate.capture.MediaProjectionConsentIntegrationTest -e projectionConsent true; then
+if ! run_tests screen-consent -e class 'dev.clickn.translate.capture.MediaProjectionConsentIntegrationTest#denyThenGrantSystemRevokeAndRestart' -e projectionConsent true; then
   failure=1
   for file in activities windows logcat failure; do
     adb -s "$serial" exec-out run-as dev.clickn.translate.debug cat "files/qa-projection-failure/$file.txt" > "$report/consent-$file.txt" || true

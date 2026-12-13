@@ -389,7 +389,7 @@
     <string name="settings_deepl_use_pro">使用 Pro 版端点 (api.deepl.com)</string>
     <string name="settings_deepl_tip">DeepL 会一次返回整段译文。免费套餐每月包含 50 万字符，繁体中文需要 Pro。套餐信息见 https://www.deepl.com/pro-api。</string>
     <string name="settings_deepl_base_url">DeepL Base URL</string>
-    <string name="settings_deepl_base_url_placeholder">填到根即可，如 http://host:port/，不需带 /translate</string>
+    <string name="settings_deepl_base_url_placeholder">服务器根地址，例如 http://host:port/</string>
     <string name="settings_deepl_base_url_hint">公网服务器请使用 HTTPS；局域网地址和回环地址可以使用 HTTP。测试时将向自定义服务器实际提交一次翻译。</string>
     <string name="settings_deepl_advanced_header">DeepL 高级（自架 / deeplx）</string>
     <string name="settings_deepl_protocol_label">协议</string>
@@ -1049,7 +1049,7 @@
     <string name="menu_open_main">返回主应用</string>
     <string name="loop_countdown_hint">即将开始自动翻译。\n点击悬浮角色可取消。</string>
     <string name="settings_floating_snap_edge_label">悬浮球吸附边缘</string>
-    <string name="settings_floating_snap_edge_hint">松手后弹性贴边并 1/3 藏到屏外（待机半透明），按下时自动唤醒拉回。关闭后松手停在原位、不藏边。</string>
+    <string name="settings_floating_snap_edge_hint">松开悬浮按钮后，它会吸附到最近的屏幕边缘并变为半透明。关闭后，按钮会停在松手的位置。</string>
     <string name="settings_floating_auto_dock_label">3 秒无操作自动贴边</string>
     <string name="settings_floating_auto_dock_hint">长按菜单关闭后若 3 秒内未再次触摸悬浮球，自动吸到最近边。仅在「悬浮球吸附边缘」开启时生效。</string>
     <string name="settings_floating_dock_inset_format">贴边距屏幕实际边缘距离：%1$d dp</string>
@@ -1362,8 +1362,8 @@
     <string name="menu_full_screen_skill">全屏翻译</string>
     <string name="menu_next_page">下一组</string>
     <string name="floating_tour_progress">悬浮球漫游 %1$d / %2$d</string>
-    <string name="floating_tour_main_title">请长按蓝色悬浮球</string>
-    <string name="floating_tour_main_body">按住高亮的悬浮按钮约一秒，菜单打开后导览便会继续。轻点会执行“%1$s”，拖动则可移动按钮。</string>
+    <string name="floating_tour_main_title">长按悬浮按钮</string>
+    <string name="floating_tour_main_body">按住一秒即可打开菜单。轻点执行“%1$s”，拖动可移动按钮。</string>
     <string name="floating_tour_hold_cue">按住 1 秒</string>
     <string name="floating_tour_skip">跳过引导</string>
     <string name="floating_tour_skip_confirm_progress">悬浮球漫游</string>
@@ -2071,4 +2071,5 @@
         <item quantity="other">%1$d 个模型</item>
     </plurals>
     <string name="region_picker_save_failed">无法保存所选区域，请重试。</string>
+    <string name="capture_select_area_again">所选区域超出屏幕范围，请重新选择。</string>
 </resources>

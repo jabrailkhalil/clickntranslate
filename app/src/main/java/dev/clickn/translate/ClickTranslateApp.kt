@@ -84,6 +84,8 @@ class ClickTranslateApp : Application(), Configuration.Provider {
                     }
                 }
                 .onFailure { Timber.w(it, "Failed to migrate legacy settings secrets") }
+            runCatching { settingsRepository.migrateBundledPromptsIfNeeded() }
+                .onFailure { Timber.w(it, "Could not refresh bundled translation templates") }
             runCatching { settingsRepository.migrateTextOrientationAutoDetectDefaultOnIfNeeded() }
                 .onSuccess { changed ->
                     if (changed) {

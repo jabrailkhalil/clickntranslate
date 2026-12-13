@@ -11,8 +11,8 @@
     <string name="library_manga_pack">Bruitages de mangas japonais</string>
     <string name="library_manga_pack_body">Pack intégré facultatif. Les bruitages japonais correspondants restent inchangés ; la liste complète ne remplit pas votre glossaire.</string>
     <string name="setup_simple_appearance">Choisissez un thème agréable. Vous pourrez le modifier plus tard.</string>
-    <string name="floating_keep_visible">Garder le bouton visible</string>
-    <string name="floating_keep_visible_body">Désactivé : le bouton disparaît après 45 secondes sans action ou à la fermeture de la fiche. Retrouvez-le depuis la notification de capture. Épingler garde une fiche ouverte.</string>
+    <string name="floating_auto_hide">Masquer automatiquement le bouton</string>
+    <string name="floating_auto_hide_body">Masquer le bouton après 45 secondes d’inactivité ou à la fermeture d’une fiche de traduction. Pour le retrouver, appuyez sur « Afficher le bouton » dans l’application ou dans la notification de capture.</string>
     <string name="floating_show_button">Afficher le bouton</string>
     <string name="overlay_pin">Épingler</string>
     <string name="overlay_unpin">Désépingler</string>

@@ -2,6 +2,7 @@ package dev.clickn.translate.overlay
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -11,6 +12,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
+import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -102,6 +105,108 @@ class OverlayAttachmentRecoveryDeviceTest {
         finally {
             runBlocking { scope.coroutineContext.job.cancelAndJoin() }
             file.delete()
+        }
+    }
+
+    private fun exerciseArc(size: Int, count: Int, right: Boolean, bottom: Boolean) = withRepository { context, repo, scope ->
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && android.provider.Settings.canDrawOverlays(context))
+        val manager = FloatingButtonManager(context, {}, {}, {}, repo, scope).apply {
+            sizeDp = size
+            arcMenuPageSize = count
+            initialX = if (right) 100_000 else 0
+            initialY = if (bottom) 100_000 else 0
+        }
+        try {
+            instrumentation.runOnMainSync { manager.show() }
+            instrumentation.waitForIdleSync()
+            SystemClock.sleep(950)
+            instrumentation.runOnMainSync {
+                val shell = WindowInspector.getGlobalWindowViews().filterIsInstance<LiquidFloatingContainer>().single()
+                assertTrue(shell.performLongClick())
+            }
+            instrumentation.waitForIdleSync()
+            SystemClock.sleep(1_100)
+            instrumentation.runOnMainSync {
+                val rows = WindowInspector.getGlobalWindowViews().filterIsInstance<ViewGroup>().flatMap { host ->
+                    (0 until host.childCount).map(host::getChildAt).filterIsInstance<android.widget.ImageView>()
+                        .filter { it.isClickable && !it.contentDescription.isNullOrBlank() }
+                }
+                assertEquals(count, rows.size)
+                val windows = context.getSystemService(WindowManager::class.java)!!.currentWindowMetrics
+                val safe = windows.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars())
+                val frame = android.graphics.Rect(windows.bounds).apply {
+                    left += safe.left
+                    top += safe.top
+                    this.right -= safe.right
+                    this.bottom -= safe.bottom
+                }
+                val bounds = rows.map { button ->
+                    val at = IntArray(2).also(button::getLocationOnScreen)
+                    val bounds = android.graphics.Rect(at[0], at[1], at[0] + button.width, at[1] + button.height)
+                    assertTrue("Action '${button.contentDescription}' at $bounds clipped by $frame", frame.contains(bounds))
+                    val visible = android.graphics.Rect()
+                    assertTrue(button.getGlobalVisibleRect(visible))
+                    assertEquals(button.width, visible.width())
+                    assertEquals(button.height, visible.height())
+                    bounds
+                }
+                for ((i, a) in bounds.withIndex()) for (b in bounds.drop(i + 1)) {
+                    val gap = kotlin.math.hypot(a.exactCenterX() - b.exactCenterX(), a.exactCenterY() - b.exactCenterY())
+                    assertTrue("Overlapping circular controls $a and $b at ${size}dp", gap >= (a.width() + b.width()) / 2f)
+                }
+                val shell = WindowInspector.getGlobalWindowViews().filterIsInstance<LiquidFloatingContainer>().single()
+                val pos = IntArray(2).also(shell::getLocationOnScreen)
+                assertEquals(android.graphics.Rect(pos[0], pos[1], pos[0] + shell.width, pos[1] + shell.height),
+                    manager.captureExclusionRect())
+            }
+        } finally {
+            instrumentation.runOnMainSync { manager.hide() }
+        }
+    }
+
+    @Test fun radialMenuStaysVisibleAtBottomRight() = exerciseArc(40, 5, right = true, bottom = true)
+    @Test fun smallButtonKeepsMenuActionsSeparate() = exerciseArc(32, 6, right = false, bottom = false)
+    @Test fun bigButtonKeepsMenuActionsSeparate() = exerciseArc(96, 6, right = true, bottom = false)
+
+    @Test fun firstUseGuideDoesNotCoverTheButtonOrHighlightedMenuItem() = withRepository { context, repo, scope ->
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && android.provider.Settings.canDrawOverlays(context))
+        val frame = context.getSystemService(WindowManager::class.java)!!.floatingFrame()
+        val manager = FloatingButtonManager(context, {}, {}, {}, repo, scope).apply {
+            initialX = 0
+            initialY = frame.height() / 2
+            firstUseTourPending = true
+        }
+        fun bounds(view: View): Rect {
+            val location = IntArray(2).also(view::getLocationOnScreen)
+            return Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        }
+        fun descendants(view: View): Sequence<View> = sequence {
+            yield(view)
+            if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
+        }
+        try {
+            instrumentation.runOnMainSync { manager.show() }
+            for (step in 0..1) {
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(1_100)
+                instrumentation.runOnMainSync {
+                    val roots = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow }
+                    val guide = roots.filterIsInstance<LinearLayout>().single { descendants(it).any { v -> v is Button } }
+                    val title = descendants(guide).filterIsInstance<TextView>().first { it.typeface?.isBold == true }
+                    val visible = Rect()
+                    assertTrue("Hidden title ${title.text}", title.getLocalVisibleRect(visible))
+                    assertEquals(title.text.toString(), title.height, visible.height())
+                    val shell = roots.filterIsInstance<LiquidFloatingContainer>().single()
+                    val target = if (step == 0) shell else roots.filterIsInstance<ViewGroup>().flatMap { host ->
+                        (0 until host.childCount).map(host::getChildAt).filterIsInstance<ImageView>()
+                    }.single { it.isClickable && it.alpha > .9f && !it.contentDescription.isNullOrBlank() }
+                    assertFalse("Covered target ${bounds(target)} guide ${bounds(guide)}",
+                        Rect.intersects(bounds(guide), bounds(target)))
+                    if (step == 0) assertTrue(shell.performLongClick())
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { manager.hide() }
         }
     }
 
@@ -337,6 +442,80 @@ class OverlayAttachmentRecoveryDeviceTest {
             }
         } finally { instrumentation.runOnMainSync { floating.hide() } }
     }
+
+    private fun tapReadingCard(
+        text: String, expected: String?, at: (android.text.Layout) -> Int,
+        progress: Float = .8f, dragAway: Boolean = false, disableBeforeUp: Boolean = false,
+    ) {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val context = windowContext()
+        val events = mutableListOf<Pair<String, android.graphics.Rect>>()
+        lateinit var panel: TranslationCardOverlay
+        androidx.test.core.app.ActivityScenario.launch(dev.clickn.translate.ui.MainActivity::class.java).use {
+            instrumentation.runOnMainSync {
+                panel = TranslationCardOverlay(context)
+                panel.show(text, "translation", null, Settings(), onEnglishWordTapped = { word, area ->
+                    events += word to area
+                })
+            }
+            try {
+                instrumentation.waitForIdleSync()
+                instrumentation.runOnMainSync {
+                    fun find(view: View): TextView? {
+                        if (view is TextView && view.text.toString() == text) return view
+                        if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+                        return null
+                    }
+                    val source = WindowInspector.getGlobalWindowViews().firstNotNullOf(::find)
+                    val layout = requireNotNull(source.layout)
+                    val offset = at(layout)
+                    val line = layout.getLineForOffset(offset)
+                    val left = layout.getPrimaryHorizontal(offset)
+                    val right = layout.getPrimaryHorizontal(offset + 1)
+                    val x = source.totalPaddingLeft - source.scrollX + left + (right - left) * progress
+                    val y = source.totalPaddingTop - source.scrollY + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+                    val started = SystemClock.uptimeMillis()
+                    fun send(action: Int, time: Long, pointX: Float) {
+                        val input = MotionEvent.obtain(started, started + time, action, pointX, y, 0)
+                        try { source.dispatchTouchEvent(input) } finally { input.recycle() }
+                    }
+                    send(MotionEvent.ACTION_DOWN, 0, x)
+                    if (dragAway) send(MotionEvent.ACTION_MOVE, 25, x + 120f)
+                    if (disableBeforeUp) panel.setSourceWordLookupEnabled(false)
+                    send(MotionEvent.ACTION_UP, 55, x)
+                    val reason = "text=$text glyph=$offset touch=$x,$y callbacks=$events"
+                    assertEquals(reason, listOfNotNull(expected), events.map { it.first })
+                    if (expected != null) {
+                        val origin = IntArray(2).also(source::getLocationInWindow)
+                        assertTrue(reason, events.single().second.contains(origin[0] + x.toInt(), origin[1] + y.toInt()))
+                    }
+                }
+            } finally { instrumentation.runOnMainSync { panel.dismiss() } }
+        }
+    }
+
+    @Test fun rightHalfOfTheLastLetterOpensTheWord() =
+        tapReadingCard("read this", "this", { 8 })
+
+    @Test fun disablingDictionaryLookupDuringATapPreventsOpeningTheWord() =
+        tapReadingCard("read this", null, { 8 }, disableBeforeUp = true)
+
+    @Test fun whitespaceNextToTheFirstLetterDoesNotOpenAWord() =
+        tapReadingCard("read this", null, { 4 })
+
+    @Test fun dragReturningToItsOriginDoesNotOpenAWord() =
+        tapReadingCard("read this", null, { 1 }, .25f, dragAway = true)
+
+    @Test fun wrappedWordPreviewStaysOnTheTappedLine() {
+        val longWord = "continuous".repeat(12)
+        tapReadingCard(longWord, longWord, { layout ->
+            assertTrue("fixture must wrap onto the next line", layout.lineCount >= 2)
+            layout.getLineStart(1) + 1
+        }, .25f)
+    }
+
+    @Test fun englishWordInsideAnRtlParagraphUsesItsOwnBounds() =
+        tapReadingCard("ابدأ reading الآن", "reading", { 7 }, .25f)
 
     @Test fun copyPanelShowsBothSelectableValuesAndCopiesTheChosenSection() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)

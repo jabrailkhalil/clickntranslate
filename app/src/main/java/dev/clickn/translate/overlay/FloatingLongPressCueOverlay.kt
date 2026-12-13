@@ -24,14 +24,14 @@ internal class FloatingLongPressCueOverlay(
     private var motion: ValueAnimator? = null
     private fun dp(n: Int) = (context.resources.displayMetrics.density * n).toInt()
 
-    fun show(ballBounds: Rect) {
+    fun show(ballBounds: Rect): Rect? {
         dismiss()
         try {
-            val bounds = if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.bounds else {
+            val bounds = if (Build.VERSION.SDK_INT >= 30) windowManager.floatingFrame() else {
                 @Suppress("DEPRECATION")
                 Rect().also { windowManager.defaultDisplay.getRectSize(it) }
             }
-            if (bounds.isEmpty) return
+            if (bounds.isEmpty) return null
             val ball = OverlayIntRect(ballBounds.left - bounds.left, ballBounds.top - bounds.top,
                 ballBounds.right - bounds.left, ballBounds.bottom - bounds.top)
             val rightOfBall = ball.left.toLong() + ball.right < bounds.width().toLong()
@@ -60,8 +60,7 @@ internal class FloatingLongPressCueOverlay(
                 gravity = Gravity.LEFT or Gravity.TOP
                 x = location.first
                 y = location.second
-                if (Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                else if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                fitFloatingFrame()
             }
             windowManager.addView(cue, params)
             shown = cue
@@ -84,9 +83,12 @@ internal class FloatingLongPressCueOverlay(
                 })
                 clock.start()
             }
+            return Rect(location.first, location.second,
+                location.first + cue.measuredWidth, location.second + cue.measuredHeight)
         } catch (unavailable: RuntimeException) {
             dismiss()
             Timber.d(unavailable, "Android could not display the long-press hint")
+            return null
         }
     }
 

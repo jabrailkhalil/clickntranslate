@@ -5,8 +5,10 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Region
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -46,6 +48,7 @@ import dev.clickn.translate.util.RuntimePerformanceSnapshot
 import dev.clickn.translate.util.RuntimePerformanceValueFormatter
 import dev.clickn.translate.util.physicalDisplaySize
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -624,33 +627,6 @@ class OverlayManager(
             // Android retains ownership of selection, native long press and scrolling.
             false
         }
-    }
-
-    private fun wordAndAnchor(textView: TextView, x: Float, y: Float): Pair<FloatingEnglishWordHit, Rect>? {
-        val layout = textView.layout ?: return null
-        val horizontal = textView.totalPaddingLeft - textView.scrollX
-        val vertical = textView.totalPaddingTop - textView.scrollY
-        val lineY = y - vertical
-        if (lineY < 0 || lineY >= layout.height) return null
-        val line = layout.getLineForVertical(lineY.toInt())
-        val touchX = x - horizontal
-        val left = layout.getLineLeft(line)
-        val right = layout.getLineRight(line)
-        val tolerance = context.resources.displayMetrics.density * 2f
-        if (touchX < minOf(left,right) - tolerance || touchX > maxOf(left,right) + tolerance) return null
-        val offset = textView.getOffsetForPosition(x, y)
-        val hit = floatingEnglishWordAt(textView.text, offset) ?: return null
-        val first = maxOf(layout.getLineStart(line), hit.start)
-        val last = minOf(layout.getLineEnd(line), hit.end)
-        if (first >= last) return null
-        val firstX = layout.getPrimaryHorizontal(first)
-        val lastX = layout.getPrimaryHorizontal(last)
-        val origin = IntArray(2).also(textView::getLocationInWindow)
-        val anchor = Rect((minOf(firstX,lastX) + origin[0] + horizontal).toInt(),
-            layout.getLineTop(line) + origin[1] + vertical,
-            ceil(maxOf(firstX,lastX) + origin[0] + horizontal).toInt(),
-            layout.getLineBottom(line) + origin[1] + vertical)
-        return hit to anchor
     }
 
     private fun startFloatingWordLookup(word: String, anchor: Rect) {
@@ -1553,7 +1529,50 @@ internal class PositionedPage(private val boxes: List<OverlayIntRect>, width: In
     }
 }
 
-/** A drag that returns to its starting position, or a multi-finger gesture, is still not a tap. */
+/**
+ * TextView returns the nearest *caret*, which can lie after a word or before the next
+ * one. Intersect the actual glyph selection with the tapped line before opening a card.
+ * The same selection path keeps mixed-direction and wrapped text anchored on that line.
+ */
+internal fun wordAndAnchor(textView: TextView, x: Float, y: Float): Pair<FloatingEnglishWordHit, Rect>? {
+    val layout = textView.layout ?: return null
+    if (x < textView.totalPaddingLeft || x >= textView.width - textView.totalPaddingRight ||
+        y < textView.totalPaddingTop || y >= textView.height - textView.totalPaddingBottom) return null
+    val horizontal = textView.totalPaddingLeft - textView.scrollX
+    val vertical = textView.totalPaddingTop - textView.scrollY
+    val localX = x - horizontal
+    val localY = y - vertical
+    if (localY < 0f || localY >= layout.height) return null
+    val line = layout.getLineForVertical(localY.toInt())
+    val start = layout.getLineStart(line)
+    val end = layout.getLineVisibleEnd(line)
+    val clip = Region(
+        maxOf(textView.scrollX, floor(layout.getLineLeft(line)).toInt()), layout.getLineTop(line),
+        minOf(textView.width - textView.totalPaddingRight - horizontal, ceil(layout.getLineRight(line)).toInt()),
+        layout.getLineBottom(line),
+    )
+    if (!clip.contains(localX.toInt(), localY.toInt())) return null
+    val path = Path()
+    val selection = Region()
+    fun select(first: Int, limit: Int): Boolean {
+        path.reset()
+        layout.getSelectionPath(first, limit, path)
+        return selection.setPath(path, clip) && selection.contains(localX.toInt(), localY.toInt())
+    }
+    val caret = textView.getOffsetForPosition(x, y)
+    for (offset in intArrayOf(caret, caret - 1)) {
+        if (offset !in start until end || !select(offset, offset + 1)) continue
+        val hit = floatingEnglishWordAt(textView.text, offset) ?: return null
+        if (!select(maxOf(start, hit.start), minOf(end, hit.end))) return null
+        val origin = IntArray(2).also(textView::getLocationInWindow)
+        return hit to selection.bounds.apply { this.offset(origin[0] + horizontal, origin[1] + vertical) }
+    }
+    return null
+}
+
+internal fun lookupTapDuration(elapsedMs: Long, longPressMs: Long) = elapsedMs in 0 until longPressMs
+
+/** Once a gesture exceeds touch slop or involves several fingers, ignore it even if it ends at its origin. */
 internal class ReadingTap(private val slop: Float, private val timeout: Long) {
     private var started: Long? = null
     private var x = 0f
@@ -1570,7 +1589,7 @@ internal class ReadingTap(private val slop: Float, private val timeout: Long) {
         move(x,y)
         val at = started ?: return false
         cancel()
-        return time - at in 0 until timeout
+        return lookupTapDuration(time - at, timeout)
     }
     fun cancel() { started = null }
 }

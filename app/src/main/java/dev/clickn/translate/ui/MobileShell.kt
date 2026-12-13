@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +101,7 @@ fun MobileShell(
     onHelp: () -> Unit,
     onImages: (List<String>) -> Unit,
     onImageHistory: () -> Unit,
+    onShowFloatingButton: () -> Unit,
     onAdvancedSection: (String) -> Unit = { onAdvanced() },
     onEngines: () -> Unit = { onAdvancedSection("translate") },
     viewModel: MobileViewModel = hiltViewModel(),
@@ -250,7 +252,10 @@ fun MobileShell(
                         onPhoto = { gallery.launch("image/*") }, onText = { tabName = MobileTab.TEXT.name },
                         checking = modelState.checking,
                         ready = mobileScreenReady(current, modelState, overlayAllowed, captureMode, shizukuReady),
-                        onShowButton = { context.startService(Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_SHOW_BUTTON)) },
+                        onShowButton = {
+                            if (AndroidSettings.canDrawOverlays(context)) onShowFloatingButton()
+                            else explanation = SetupExplanation.OVERLAY
+                        },
                         readiness = {
                             MobileReadinessPanel(readinessItems) { sheet = "readiness" }
                         },
@@ -373,7 +378,7 @@ internal fun ScreenHome(settings: Settings, running: Boolean, allowed: Boolean,
                         running -> R.string.floating_show_button
                         checking -> R.string.mobile_checking_models
                         else -> R.string.mobile_start
-                    }), fontWeight = FontWeight.SemiBold)
+                    }), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 }
                 if (running) TextButton(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.mobile_stop))

@@ -1,4 +1,9 @@
 // Modified for Click'n'Translate on October 3, 2026.
+import com.android.build.api.artifact.ScopedArtifact
+import com.android.build.api.variant.ScopedArtifacts
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -54,8 +59,8 @@ android {
         manifestPlaceholders["launcherLabel"] = "Clickn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "1.8.3"
+        versionCode = 47
+        versionName = "1.8.4"
         buildConfigField("String", "MOBILE_RELEASE_API_URL", "\"$mobileReleaseApiUrl\"")
 
         // Controlled local-LLM A/B switch. PP remains device-policy selected (6 on the
@@ -240,9 +245,99 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    // Test APKs inherit the app's dependency versions. AndroidX Test's ViewCapture
+    // requires SuspendToFutureAdapter from 1.2, including in the minified QA build.
+    constraints {
+        add("debugImplementation", "androidx.concurrent:concurrent-futures-ktx:1.2.0")
+        add("validationImplementation", "androidx.concurrent:concurrent-futures-ktx:1.2.0")
+    }
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:${libs.versions.okhttp.get()}")
+}
+
+// AndroidTest runs in a separate APK. R8 sees no callers for e.g. AndroidX
+// Trace and can delete those APIs before the instrumentation runner starts.
+// Trace only actual cross-APK references and only for -PandroidTestBuildType=validation.
+abstract class ValidationTestApi @Inject constructor(private val commands: ExecOperations) : DefaultTask() {
+    @get:Classpath abstract val appJars: ListProperty<RegularFile>
+    @get:Classpath abstract val appDirs: ListProperty<Directory>
+    @get:Classpath abstract val testJars: ListProperty<RegularFile>
+    @get:Classpath abstract val testDirs: ListProperty<Directory>
+    @get:Classpath abstract val platform: ListProperty<RegularFile>
+    @get:Classpath abstract val d8: RegularFileProperty
+    @get:OutputFile abstract val rules: RegularFileProperty
+
+    @TaskAction fun trace() {
+        // The runner also calls optional JUnit 3 and private framework APIs absent from
+        // android.jar. Report them while tracing. The two R8 builds remain strict.
+        val options = mutableListOf(
+            // External test calls cannot follow mapping entries R8 treats as synthesized
+            // (including Kotlin enum getEntries). Keep the traced API names stable.
+            "--keep-rules", "--output", rules.get().asFile.path,
+            "--map-diagnostics:MissingDefinitionsDiagnostic", "error", "warning",
+        )
+        fun input(kind: String, path: File) { options.add(kind); options.add(path.path) }
+        fun classes(kind: String, jars: ListProperty<RegularFile>, dirs: ListProperty<Directory>) {
+            jars.get().forEach { input(kind, it.asFile) }
+            // TraceReferences accepts archives, not loose class directories.
+            dirs.get().filter { it.asFile.isDirectory }.forEachIndexed { index, dir ->
+                val jar = temporaryDir.resolve("$kind-$index.jar")
+                JarOutputStream(jar.outputStream().buffered()).use { out ->
+                    dir.asFile.walkTopDown().filter { it.isFile && it.extension == "class" }.forEach { file ->
+                        out.putNextEntry(JarEntry(file.relativeTo(dir.asFile).invariantSeparatorsPath))
+                        file.inputStream().use { it.copyTo(out) }
+                        out.closeEntry()
+                    }
+                }
+                input(kind, jar)
+            }
+        }
+        platform.get().forEach { input("--lib", it.asFile) }
+        classes("--target", appJars, appDirs)
+        classes("--source", testJars, testDirs)
+        val arguments = temporaryDir.resolve("trace-options.txt")
+        arguments.writeText(options.joinToString("\n"))
+        commands.javaexec {
+            classpath(d8)
+            mainClass.set("com.android.tools.r8.tracereferences.TraceReferences")
+            args("@$arguments")
+        }
+        // Test clocks inherit getKey() as a default method. There is no direct call
+        // from the test APK for TraceReferences to find, and in some app variants
+        // the only implementation of InfiniteAnimationPolicy lives in that APK.
+        rules.get().asFile.appendText("""
+
+            -keepclassmembers interface androidx.compose.ui.platform.InfiniteAnimationPolicy { public *** getKey(); }
+            -keepclassmembers interface androidx.compose.runtime.MonotonicFrameClock { public *** getKey(); }
+
+        """.trimIndent())
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("validation")) { variant ->
+    val test = variant.androidTest ?: return@onVariants
+    val buildTools = android.buildToolsVersion
+    val d8Jar = androidComponents.sdkComponents.sdkDirectory.map {
+        it.file("build-tools/$buildTools/lib/d8.jar")
+    }
+    val task = tasks.register<ValidationTestApi>("traceValidationTestApi") {
+        d8.set(d8Jar)
+        platform.set(androidComponents.sdkComponents.bootClasspath)
+        rules.set(layout.buildDirectory.file("intermediates/validationTestApi/keep.pro"))
+    }
+    variant.artifacts.forScope(ScopedArtifacts.Scope.ALL).use(task)
+        .toGet(ScopedArtifact.CLASSES, ValidationTestApi::appJars, ValidationTestApi::appDirs)
+    test.artifacts.forScope(ScopedArtifacts.Scope.ALL).use(task)
+        .toGet(ScopedArtifact.CLASSES, ValidationTestApi::testJars, ValidationTestApi::testDirs)
+    variant.proguardFiles.add(task.flatMap { it.rules })
+}
+
+abstract class ScreenshotJavaAgent : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val agentClasspath: ConfigurableFileCollection
+
+    override fun asArguments() = listOf("-javaagent:${agentClasspath.singleFile.absolutePath}")
 }
 
 // Optional native Compose rendering; no screenshot tooling ships inside the APK.
@@ -251,10 +346,10 @@ if (providers.gradleProperty("uiSnapshots").isPresent) {
     android.sourceSets.getByName("test").java.srcDir("src/uiSnapshot/java")
     val snapshotAgent = configurations.create("snapshotAgent") { isTransitive = false }
     dependencies.add(snapshotAgent.name, "net.bytebuddy:byte-buddy-agent:1.15.10")
+    val agentArguments = objects.newInstance<ScreenshotJavaAgent>()
+    agentArguments.agentClasspath.from(snapshotAgent)
     tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-        doFirst {
-            jvmArgs("-javaagent:${snapshotAgent.singleFile.absolutePath}")
-        }
+        jvmArgumentProviders.add(agentArguments)
     }
 }
 

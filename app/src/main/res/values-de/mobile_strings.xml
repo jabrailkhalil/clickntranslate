@@ -6,10 +6,10 @@
     <string name="mobile_nav_settings">Einstellungen</string>
     <string name="mobile_hero_title">Alles verstehen.</string>
     <string name="mobile_hero_body">Apps, Spiele und Bilder mit einem Tippen übersetzen.</string>
-    <string name="mobile_start">Bildschirmübersetzung starten</string>
+    <string name="mobile_start">Bildschirm übersetzen</string>
     <string name="mobile_stop">Übersetzung beenden</string>
     <string name="mobile_ready">Bereit zum Übersetzen</string>
-    <string name="mobile_running">Bildschirmübersetzung aktiv</string>
+    <string name="mobile_running">Übersetzung läuft</string>
     <string name="mobile_running_next_step">Öffne die App, die du übersetzen möchtest. Steuere die Übersetzung über die schwebende Figur; halte sie gedrückt, um ihr Menü zu öffnen.</string>
     <string name="mobile_pair">Sprachen</string>
     <string name="mobile_source">Von</string>

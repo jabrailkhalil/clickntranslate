@@ -153,9 +153,17 @@ class GlossaryAddJourneyTest {
         compose.onNode(firstImport).assertIsEnabled()
         assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
         f.capture("05-import-preview")
-        val issues = f.text(R.string.glossary_import_filter_problem, 1)
+        val issues = actionMatcher(f.text(R.string.glossary_import_filter_problem, 1))
         val lazyList = compose.onNode(hasScrollToIndexAction())
-        visibleControl(lazyList, actionMatcher(issues)).performClick()
+        // The filters scroll horizontally inside the vertical form. Calling performScrollTo()
+        // on the nested tab can loop even when the last tab is already on screen.
+        lazyList.performScrollToNode(issues)
+        val tab = compose.onNode(issues)
+        if (!tab.isDisplayed()) {
+            val horizontal = SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange)
+            compose.onNode(horizontal and hasAnyDescendant(issues)).performTouchInput { swipeLeft() }
+        }
+        tab.assertIsDisplayed().performClick()
         compose.onNodeWithText(f.text(R.string.glossary_import_status_empty_target)).assertExists()
         f.capture("06-import-issues")
         lazyList.performScrollToIndex(0)

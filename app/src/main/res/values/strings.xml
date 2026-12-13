@@ -1036,7 +1036,7 @@
     <!-- Floating button arc menu (long press) -->
     <string name="menu_loop_translate">Auto translate</string>
     <string name="toast_skill_switched_loop">Loop mode selected. Tap the floating button when you are ready to start.</string>
-    <string name="a11y_floating_ball">Click\'n\'Translate floating ball</string>
+    <string name="a11y_floating_ball">Click\'n\'Translate floating button</string>
     <string name="a11y_floating_mode_full_screen">Full-screen translation mode</string>
     <string name="a11y_floating_mode_word_select">Word-selection translation mode</string>
     <string name="a11y_floating_mode_loop_running">Automatic translation running</string>
@@ -1052,7 +1052,7 @@
     <string name="menu_open_main">Open App</string>
     <string name="loop_countdown_hint">Translation will start shortly.\nTap your hero to cancel.</string>
     <string name="settings_floating_snap_edge_label">Snap to edge</string>
-    <string name="settings_floating_snap_edge_hint">Release the button to dock it partly offscreen at the nearest edge. Tap it to bring it back. With snapping off, it stays where you drop it.</string>
+    <string name="settings_floating_snap_edge_hint">When you release the button, it moves to the nearest screen edge and dims slightly. Turn this off to keep it where you drop it.</string>
     <string name="settings_floating_auto_dock_label">Auto-dock after 3s idle</string>
     <string name="settings_floating_auto_dock_hint">With edge snapping on, the button docks after the menu closes if you leave it untouched for 3 seconds.</string>
     <string name="settings_floating_dock_inset_format">Dock inset from physical edge: %1$d dp</string>
@@ -1364,12 +1364,12 @@
     <string name="menu_word_select">Word Select</string>
     <string name="menu_full_screen_skill">Full-screen Translate</string>
     <string name="menu_next_page">Next Page</string>
-    <string name="floating_tour_progress">Floating ball tour %1$d / %2$d</string>
-    <string name="floating_tour_main_title">Long-press the blue floating ball</string>
-    <string name="floating_tour_main_body">Hold the highlighted floating button for about a second to open its menu and continue the tour. A tap runs %1$s. Drag the button to move it.</string>
+    <string name="floating_tour_progress">Floating button %1$d / %2$d</string>
+    <string name="floating_tour_main_title">Hold for a second</string>
+    <string name="floating_tour_main_body">Hold to open the menu. Tap for %1$s. Drag to move the button.</string>
     <string name="floating_tour_hold_cue">HOLD 1 SEC</string>
     <string name="floating_tour_skip">Skip tour</string>
-    <string name="floating_tour_skip_confirm_progress">Floating ball tour</string>
+    <string name="floating_tour_skip_confirm_progress">Floating button tour</string>
     <string name="floating_tour_skip_confirm_title">Skip this tour?</string>
     <string name="floating_tour_skip_confirm_body">Leave the floating button tour? To replay it, open Help on the home screen’s capture card and finish the setup guide. If capture is off, the tour starts the next time you turn it on.</string>
     <string name="floating_tour_continue">Continue tour</string>
@@ -1377,7 +1377,7 @@
     <string name="floating_tour_next">Next</string>
     <string name="floating_tour_try_next_page">Show next page</string>
     <string name="floating_tour_done">Done</string>
-    <string name="floating_tour_complete_progress">Floating ball tour complete</string>
+    <string name="floating_tour_complete_progress">Floating button tour complete</string>
     <string name="floating_tour_complete_title">You’re ready to go!</string>
     <string name="floating_tour_complete_body">You have seen all the actions. Hold the main button to reopen the menu. Use the page button to browse the groups and return to the first one.</string>
     <string name="floating_tour_start_using">Start using</string>
@@ -1395,10 +1395,10 @@
     <string name="floating_tour_generic_item_body">Runs this arc-menu action.</string>
     <string name="floating_skill_full_screen_label">Full-screen Translate</string>
     <string name="floating_skill_word_select_label">Word Select Translate</string>
-    <string name="toast_skill_switched_full_screen">Tap the ball to translate full screen</string>
-    <string name="toast_skill_switched_word_select">Tap the ball to drag a selection</string>
+    <string name="toast_skill_switched_full_screen">Tap the floating button to translate the screen</string>
+    <string name="toast_skill_switched_word_select">Tap the floating button, then select text</string>
     <string name="menu_input_translate">Input Translation</string>
-    <string name="toast_skill_switched_input_translate">Tap the ball to translate the current input field</string>
+    <string name="toast_skill_switched_input_translate">Tap the floating button to translate the active field</string>
     <string name="a11y_floating_mode_input_translate">Input Translation mode</string>
     <string name="a11y_floating_hint_input_translate">Double-tap to translate the focused field. Touch and hold for the menu.</string>
     <string name="settings_section_input_translation">Input Translation</string>
@@ -2075,4 +2075,5 @@
         <item quantity="other">%1$d models</item>
     </plurals>
     <string name="region_picker_save_failed">Could not save the selected area. Try again.</string>
+    <string name="capture_select_area_again">The selected area no longer fits the screen. Select it again.</string>
 </resources>

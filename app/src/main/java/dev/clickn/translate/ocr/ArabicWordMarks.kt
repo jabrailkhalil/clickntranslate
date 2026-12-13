@@ -38,6 +38,16 @@ internal object ArabicWordMarks {
         return null
     }
 
+    /** A weak final fatha can belong to the preceding letter. The caller also checks
+     *  that the detector actually cut a detached stroke above that letter. */
+    internal fun shiftedFatha(original: String, finalConfidence: Float, reading: PaddleRecognitionCandidate): String? {
+        if (finalConfidence !in 0f..<.5f || !original.endsWith('َ') || original.length < 4 ||
+            reading.score !in .8f..1f || (reading.ctcTokens.getOrNull(1)?.peakConfidence ?: 0f) !in .8f..1f) return null
+        val tail = original[original.lastIndex - 1]
+        if (reading.text != original.dropLast(2) + 'َ' + tail) return null
+        return addition(original.dropLast(1), reading)
+    }
+
     class Budget {
         private var remaining = 2
         fun reserve(): Boolean {
@@ -88,7 +98,9 @@ internal object ArabicWordMarks {
                 tokens[end - 1 - shadda].takeIf { it.peakConfidence < .65f }
             } else null
             if (!vowelGap && suspect == null) continue
-            val margin = if (suspect != null) quad.height * .16f else 0f
+            // A standalone detector box can trim the end of a letter on either side.
+            // Include the nearby background before fitting the two crops to the ink.
+            val margin = if (suspect != null || before == null && after == null) quad.height * .16f else 0f
             val x0 = floor(before?.let { left + (it.step + .5f) * stepWidth } ?: (left - margin)).toInt().coerceAtLeast(0)
             val x1 = ceil(after?.let { left + (it.step + .5f) * stepWidth } ?: (right + margin)).toInt().coerceAtMost(source.width)
             val width = x1 - x0
@@ -97,7 +109,13 @@ internal object ArabicWordMarks {
             if (vowelGap && !budget.reserve()) continue
             try {
                 val shaddaX = suspect?.let { left + (it.step + .5f) * stepWidth }
-                val corrected = reread(source, Rect(x0, y0, x1, y1), quad, word, vowelGap, shaddaX, budget, checkActive, read) ?: continue
+                val lastToken = tokens[i]
+                val shiftedX = if (word.length >= 4 && word.endsWith('َ') && lastToken.peakConfidence < .5f &&
+                    arabicLetter(word[word.lastIndex - 1]) && arabicLetter(word[word.lastIndex - 2])) {
+                    left + (tokens[i + 2].step + .5f) * stepWidth
+                } else null
+                val corrected = reread(source, Rect(x0, y0, x1, y1), quad, word, vowelGap,
+                    shaddaX, shiftedX, lastToken.peakConfidence, budget, checkActive, read) ?: continue
                 val offset = tokens.subList(0, i).sumOf { it.text.length }
                 raw.replace(offset, offset + word.length, corrected.reversed())
                 changed = true
@@ -111,7 +129,7 @@ internal object ArabicWordMarks {
     }
 
     private fun reread(source: Bitmap, region: Rect, quad: DBPostprocessor.Quad, word: String,
-        vowelGap: Boolean, shaddaX: Float?, budget: Budget,
+        vowelGap: Boolean, shaddaX: Float?, shiftedX: Float?, finalConfidence: Float, budget: Budget,
         checkActive: () -> Unit, read: (Bitmap, Boolean) -> PaddleRecognitionCandidate): String? {
         checkActive()
         val width = region.width()
@@ -119,11 +137,13 @@ internal object ArabicWordMarks {
         val pixels = IntArray(width * height)
         source.getPixels(pixels, 0, width, region.left, region.top, width, height)
         val bounds = inkBounds(pixels, width, height) ?: return null
-        val clippedFatha = shaddaX != null && run {
-            val t = ((shaddaX - quad.p0.x) / (quad.p1.x - quad.p0.x)).coerceIn(0f, 1f)
+        fun clippedAt(x: Float): Boolean {
+            val t = ((x - quad.p0.x) / (quad.p1.x - quad.p0.x)).coerceIn(0f, 1f)
             val cut = quad.p0.y + t * (quad.p1.y - quad.p0.y) - region.top
-            singleClippedStroke(pixels, width, bounds, shaddaX - region.left, cut, quad.height)
+            return singleClippedStroke(pixels, width, bounds, x - region.left, cut, quad.height)
         }
+        val clippedFatha = shaddaX != null && clippedAt(shaddaX)
+        val canMoveFatha = shiftedX != null && clippedAt(shiftedX)
         if (!vowelGap && (!clippedFatha || !budget.reserve())) return null
         // A second view can recover a detached mark when the detector grazes the ink.
         val edge = maxOf(1f, quad.height * .035f)
@@ -144,13 +164,150 @@ internal object ArabicWordMarks {
                 val prediction = read(image, provisional)
                 checkActive()
                 if (clippedFatha && prediction.score >= .8f && prediction.text == word.replace("ّ", "")) prediction.text
-                else addition(word, prediction)
+                else addition(word, prediction) ?: if (canMoveFatha) shiftedFatha(word, finalConfidence, prediction) else null
             } finally {
                 image.recycle()
             }
         }
         val proposal = observe(first, provisional = true) ?: return null
         return proposal.takeIf { observe(second, provisional = false) == it }
+    }
+
+    data class DetachedMark(val index: Int, val ink: Rect)
+
+    /**
+     * At large sizes the detector can split a fatha above a shadda into a tiny "Latin"
+     * box above an Arabic word. Keep both original boxes unless the pixels and two
+     * differently scaled CTC reads confirm that they form a single marked word.
+     */
+    fun rejoinDetachedMark(source: Bitmap, quads: Map<Int, DBPostprocessor.Quad>,
+        results: MutableMap<Int, PaddleRecognitionCandidate?>, budget: Budget, checkActive: () -> Unit,
+        read: (Int, Bitmap, Boolean) -> PaddleRecognitionCandidate) {
+        if (budget.exhausted || results.size < 2 || results.values.none { it != null && 'َ' in it.text }) return
+        val potential = results.keys.filter { id ->
+            val word = results[id] ?: return@filter false
+            word.orientation == PaddleCropOrientation.ORIGINAL && !word.widthCapped &&
+                'َ' in word.text && 'ّ' !in word.text && word.text.length in 4..20 &&
+                word.text.all { it in MARKS || arabicLetter(it) }
+        }.toMutableList()
+        for ((markId, separate) in results) {
+            if (budget.exhausted || potential.isEmpty()) return
+            val ch = separate?.text?.singleOrNull() ?: continue
+            if (ch !in 'a'..'z' && ch !in 'A'..'Z') continue
+            val mark = quads.getValue(markId)
+            if (mark.height !in 6f..64f || mark.width / mark.height !in 0.65f..1.6f) continue
+            checkActive()
+            val target = potential.singleOrNull { id ->
+                val q = quads.getValue(id)
+                val height = q.height
+                height in 24f..180f && abs(q.p1.y - q.p0.y) < .16f * height &&
+                    mark.height / height in 0.12f..0.42f && mark.width / height in 0.12f..0.42f &&
+                    mark.p0.x > q.p0.x && mark.p1.x < q.p1.x &&
+                    abs(mark.centerY + mark.height / 2 - minOf(q.p0.y, q.p1.y)) < .16f * height
+            } ?: continue
+            val base = results.getValue(target) ?: continue
+            try {
+                val corrected = readStack(source, mark, quads.getValue(target), base.text, budget, checkActive) { bitmap, compact ->
+                    read(target, bitmap, compact)
+                } ?: continue
+                results[target] = base.copy(text = corrected.first, attachedMark = DetachedMark(markId, corrected.second))
+                results[markId] = null
+                potential.remove(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Could not verify a detached Arabic mark")
+            }
+        }
+    }
+
+    private fun readStack(source: Bitmap, mark: DBPostprocessor.Quad, body: DBPostprocessor.Quad,
+        word: String, budget: Budget, checkActive: () -> Unit, read: (Bitmap, Boolean) -> PaddleRecognitionCandidate): Pair<String, Rect>? {
+        val top = mark.axisAlignedBounds()
+        val base = body.axisAlignedBounds()
+        val extra = ceil(body.height * .24f).toInt()
+        val left = (base[0] - extra).coerceAtLeast(0)
+        val y = (top[1] - extra).coerceAtLeast(0)
+        val width = minOf(source.width, base[2] + extra) - left
+        val height = minOf(source.height, base[3] + extra) - y
+        if (width < 8 || height < 8 || width.toLong() * height > 130_000L) return null
+        val pixels = IntArray(width * height)
+        source.getPixels(pixels, 0, width, left, y, width, height)
+        val ink = inkBounds(pixels, width, height) ?: return null
+        // A shadda has three short teeth under the vowel, unlike a single stroke
+        // or a superscript E. Do not retry merely because a small symbol is present.
+        if (!stackedMark(pixels, width, top[0] - left, top[1] - y, top[2] - left, top[3] - y) ||
+            !budget.reserve()) return null
+        // Stop at the gap between words if our horizontal padding includes a neighbour.
+        val gap = ceil(body.height * .21f).toInt()
+        fun boundary(range: IntProgression, end: Int): Int {
+            var spaces = 0
+            for (x in range) {
+                if ((ink.top until ink.bottom).any { luma(pixels[it * width + x]) < 164 }) spaces = 0
+                else if (++spaces >= gap) return x - range.step * (gap - 1)
+            }
+            return end
+        }
+        ink.left = maxOf(ink.left, boundary(top[0] - left downTo ink.left, ink.left - 1) + 1)
+        ink.right = minOf(ink.right, boundary(top[2] - left until ink.right, ink.right))
+        if (ink.width() < 8) return null
+        val inkExtent = Rect(ink)
+        inkExtent.offset(left, y)
+        val pad = maxOf(2, (body.height * .04f).roundToInt())
+        ink.inset(-pad, -pad)
+        if (!ink.intersect(0, 0, width, height)) return null
+        val crop = Bitmap.createBitmap(pixels, ink.top * width + ink.left, width, ink.width(), ink.height(), Bitmap.Config.ARGB_8888)
+        return try {
+            // Recover the horizontal sampling density lost when the separate box increases the height.
+            val scale = ((ink.height() - 2 * pad) / body.height).coerceIn(1f, 1.7f)
+            fun observe(compact: Boolean, confirmed: String? = null): String? {
+                checkActive()
+                val target = (crop.width * scale * if (compact) 1f else 1.1f).roundToInt()
+                val probe = Bitmap.createScaledBitmap(crop, target, crop.height, true)
+                return try {
+                    val candidate = read(probe, compact)
+                    checkActive()
+                    stackedReading(word, candidate, inkExtent.bottom > base[3] + body.height * .04f, confirmed)
+                } finally { if (probe !== crop) probe.recycle() }
+            }
+            val first = observe(true) ?: return null
+            if (observe(false, first) == first) first to inkExtent else null
+        } finally { crop.recycle() }
+    }
+
+    internal fun stackedMark(pixels: IntArray, width: Int, x0: Int, y0: Int, x1: Int, y1: Int): Boolean {
+        if (x0 < 0 || y0 < 0 || width < 1 || x1 > width || y1 > pixels.size / width) return false
+        var upper = 0
+        for (row in y0 until y1) {
+            var runs = 0
+            var dark = false
+            for (col in x0 until x1) {
+                val next = luma(pixels[row * width + col]) < 128
+                if (next && !dark) runs++
+                dark = next
+            }
+            if (runs == 1 && row < (y0 + y1) / 2) upper++
+            if (upper >= 2 && runs == 3 && row >= (y0 + y1) / 2) return true
+        }
+        return false
+    }
+
+    internal fun stackedReading(original: String, candidate: PaddleRecognitionCandidate,
+        bottomCut: Boolean, confirmed: String? = null): String? {
+        if (candidate.widthCapped || candidate.score !in 0.65f..1f) return null
+        val mark = candidate.ctcTokens.singleOrNull { it.text == "ّ" } ?: return null
+        if (mark.peakConfidence !in 0.65f..1f) return null
+        val text = java.text.Normalizer.normalize(candidate.text, java.text.Normalizer.Form.NFC)
+        // The second pass may miss the fatha already seen by both the original and the
+        // first probe. It still has to place the shadda on exactly the same letter.
+        if (confirmed != null && mark.peakConfidence >= .80f && confirmed.replace("ّ", "") == original &&
+            text == confirmed.replace("َّ", "ّ")) return confirmed
+        if ("َّ" !in text) return null
+        val without = text.replace("ّ", "")
+        if (without == original) return text
+        // A clipped descender may have lost one final letter and its vowel.
+        return text.takeIf { bottomCut && without.length == original.length + 2 && without.startsWith(original) &&
+            arabicLetter(without[without.lastIndex - 1]) && without.last() in SHORT_VOWELS }
     }
 
     /** A single rising stroke cut off above a tall letter. A second detached mark below it rules this out. */

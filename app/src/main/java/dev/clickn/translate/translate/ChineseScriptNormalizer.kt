@@ -61,28 +61,38 @@ internal object ChineseScriptNormalizer {
             }
         }
 
-        fun convert(input: String): String {
-            val native = system
-            if (native != null) return native(input)
-            return buildString(input.length) {
-                var index = 0
-                while (index < input.length) {
-                    val ch = input[index]
-                    val term = words[ch]?.firstOrNull { input.startsWith(it.first, index) }
-                    if (term == null) {
-                        append(characters[ch] ?: ch)
-                        index++
-                    } else {
-                        append(term.second)
-                        index += term.first.length
-                    }
+        fun convert(input: String): String = buildString(input.length) {
+            var start = 0
+            var index = 0
+            while (index < input.length) {
+                val term = words[input[index]]?.firstOrNull { input.startsWith(it.first, index) }
+                if (term == null) {
+                    index++
+                    continue
                 }
+                appendConvertedRange(input, start, index)
+                append(term.second)
+                index += term.first.length
+                start = index
+            }
+            appendConvertedRange(input, start, input.length)
+        }
+
+        private fun StringBuilder.appendConvertedRange(input: String, start: Int, end: Int) {
+            if (start == end) return
+            // ICU needs surrounding characters to distinguish names and ambiguous words.
+            // Keep each stretch between regional vocabulary entries intact.
+            val native = system
+            if (native != null) {
+                append(native(input.substring(start, end)))
+            } else {
+                for (i in start until end) append(characters[input[i]] ?: input[i])
             }
         }
     }
 
     private const val vocabulary = """
-        後臺=后台 後台=后台 臺灣=台湾 台灣=台湾 軟體=软件 伺服器=服务器 資料=数据 資訊=资讯 網路=网络 網絡=网络
+        後臺=后台 後台=后台 臺灣=台湾 台灣=台湾 軟體=软件 伺服器=服务器 裏面=里面 裡面=里面 資料=数据 資訊=资讯 網路=网络 網絡=网络
         螢幕=屏幕 滑鼠=鼠标 檔案=文件 預設=默认 儲存=保存 設定=设置 畫面=画面 圖像=图像 圖片=图片 載入=加载
         傳送=发送 執行=执行 語言=语言 翻譯=翻译 簡體=简体 繁體=繁体 啟動=启动 關閉=关闭 開啟=开启 應用程式=应用程序
         應用=应用 視窗=窗口 視訊=视频 音訊=音频 佇列=队列 記憶體=内存 內容=内容 使用者=用户 帳號=账号 密碼=密码

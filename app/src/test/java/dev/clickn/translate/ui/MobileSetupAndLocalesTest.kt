@@ -50,6 +50,40 @@ class MobileSetupAndLocalesTest {
         }
     }
 
+    @Test fun localizedLabelsHaveReadableWordsAndNoEscapedHtmlArtifacts() {
+        val repeatedWord = Regex("""(?iu)\b(\p{L}{2,})(?:\s+\1\b){2,}""")
+        val literalEntity = Regex("""&\s*(?:#\s*\d+|quot|nbsp);""")
+        val gluedScripts = Regex("""[a-zA-Z][а-яА-ЯёЁ]|[а-яА-ЯёЁ][a-zA-Z]""")
+        val escapes = Regex("""\\[nt]|%(?:\d+\$)?[a-zA-Z]""")
+        val malformed = mutableListOf<String>()
+        for (locale in listOf("values", "values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN")) {
+            for ((key, text) in resources(locale)) {
+                if (literalEntity.containsMatchIn(text) || repeatedWord.containsMatchIn(text) ||
+                    locale == "values-ru" && gluedScripts.containsMatchIn(text.replace(escapes, " "))) {
+                    malformed += "$locale/$key"
+                }
+            }
+        }
+        assertTrue(malformed.joinToString(), malformed.isEmpty())
+    }
+
+    @Test fun translatedSetupHintsPreserveServicePathsAndModelFileNames() {
+        val literals = mapOf(
+            "settings_deepl_protocol_deeplx_hint" to listOf("/translate"),
+            "settings_tts_http_hint" to listOf("/api/tts"),
+            "err_manga_ocr_all_mirrors_failed_format" to listOf("huggingface.co"),
+            "update_dialog_failed_format" to listOf("api.github.com"),
+            "onboarding_cloud_provider_scnet" to listOf("SCNet"),
+            "settings_paddle_help" to listOf("det.onnx", "rec.onnx", "inference.yml"),
+        )
+        for (locale in listOf("values", "values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN")) {
+            val strings = resources(locale)
+            for ((key, names) in literals) {
+                for (name in names) assertTrue("$locale/$key missing $name", name in strings.getValue(key))
+            }
+        }
+    }
+
     private fun resources(directory: String): Map<String, String> = buildMap {
         val folder = File("src/main/res/$directory")
         for (file in folder.listFiles().orEmpty().filter { it.extension == "xml" }) {

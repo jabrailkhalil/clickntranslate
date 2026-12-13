@@ -41,7 +41,7 @@ class FloatingWordPreviewWiringTest {
         listOf(
             "onEnglishWordTapped",
             "attachEnglishWordTapListener",
-            "floatingEnglishWordAt(textView.text, offset)",
+            "wordAndAnchor(this, event.x, event.y)",
             "showEnglishWordPreview",
             "FloatingWordPreviewContent",
         ).forEach { marker -> assertTrue(marker, card.contains(marker)) }

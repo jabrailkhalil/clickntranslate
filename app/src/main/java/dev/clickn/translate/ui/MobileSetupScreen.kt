@@ -18,6 +18,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import dev.clickn.translate.BuildConfig
@@ -45,6 +48,28 @@ internal fun openSetupAndroidSettings(context: Context, primary: Intent, fallbac
     val opened = runCatching { context.startActivity(primary); true }.getOrDefault(false)
     if (!opened && (fallback == null || runCatching { context.startActivity(fallback); true }.getOrDefault(false).not())) {
         Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
+    }
+}
+
+/** Standard 64dp title bar, growing only when a large font or a long label wraps. */
+@Composable
+internal fun SetupTitleBar(title: String, onBack: (() -> Unit)? = null, version: String? = null) {
+    Surface {
+        Row(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
+            .heightIn(min = 64.dp).padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (onBack == null) Spacer(Modifier.width(12.dp)) else {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.setup_previous))
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            Column(if (version == null) Modifier else Modifier.testTag("help-heading")) {
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                if (version != null) Text(version, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
@@ -87,21 +112,13 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
     }
     BackHandler(step > MobileSetupSteps.LANGUAGE) { step-- }
     Scaffold(
-        topBar = { TopAppBar(title = {
-            if (showingHelp) {
-                Column(Modifier.testTag("help-heading")) {
-                    Text(stringResource(R.string.mobile_help))
-                    Text(stringResource(R.string.settings_about_version_format, BuildConfig.VERSION_NAME),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                Text(stringResource(R.string.setup_title))
-            }
-        }, navigationIcon = {
-            if (step > MobileSetupSteps.LANGUAGE) IconButton(onClick = { step-- }) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.setup_previous))
-            }
-        }) },
+        topBar = {
+            SetupTitleBar(
+                title = stringResource(if (showingHelp) R.string.mobile_help else R.string.setup_title),
+                onBack = if (step > MobileSetupSteps.LANGUAGE) ({ step-- }) else null,
+                version = if (showingHelp) stringResource(R.string.settings_about_version_format, BuildConfig.VERSION_NAME) else null,
+            )
+        },
         bottomBar = {
             Surface {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp)) {
@@ -112,7 +129,8 @@ fun MobileSetupScreen(onFinished: () -> Unit, onAdvanced: (String) -> Unit, firs
                     }, enabled = !finishing && (step != MobileSetupSteps.LANGUAGES ||
                         setupLanguagePairReady(settings) && captureModeInitialized),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("setup-next")) {
-                        Text(stringResource(if (step < MobileSetupSteps.LANGUAGES) R.string.setup_next else R.string.setup_finish))
+                        Text(stringResource(if (step < MobileSetupSteps.LANGUAGES) R.string.setup_next else R.string.setup_finish),
+                            textAlign = TextAlign.Center)
                     }
                 }
             }

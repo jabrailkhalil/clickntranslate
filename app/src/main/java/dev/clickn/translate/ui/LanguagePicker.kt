@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,7 +26,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Language
@@ -206,16 +206,16 @@ private fun LanguageRow(name: String, code: String?, selected: Boolean, pinned: 
     Row(Modifier.fillMaxWidth().background(backdrop).clickable(enabled = clickEnabled, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            if (!enabled) Icon(Icons.Default.Block, status, tint = colors.onSurfaceVariant)
+            if (!enabled && clickEnabled) Icon(Icons.Outlined.SwapHoriz, stringResource(R.string.mobile_swap), tint = colors.primary)
+            else if (!enabled) Icon(Icons.Default.Block, null, tint = colors.onSurfaceVariant)
             else if (selected) Icon(Icons.Default.Check, stringResource(R.string.lang_picker_selected), tint = colors.primary)
         }
-        Text(name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium, color = labelInk)
-        if (code != null) Text(code, Modifier.padding(end = 4.dp), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-        if (status != null) {
-            val fill = if (enabled) colors.surface else colors.onSurface.copy(alpha = .08f)
-            Text(status, Modifier.width(92.dp).background(fill, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 4.dp).padding(end = 4.dp),
-                style = MaterialTheme.typography.labelSmall, color = if (enabled) colors.primary else colors.onSurfaceVariant, textAlign = TextAlign.End)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(name, style = MaterialTheme.typography.bodyMedium, color = labelInk)
+            if (status != null) Text(status, style = MaterialTheme.typography.labelSmall,
+                color = if (enabled) colors.primary else colors.onSurfaceVariant)
         }
+        if (code != null) Text(code, Modifier.padding(end = 4.dp), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         if (onTogglePin != null) IconButton(onClick = onTogglePin) {
             Icon(if (pinned) Icons.Default.Star else Icons.Outlined.StarOutline,
                 stringResource(if (pinned) R.string.lang_picker_unpin else R.string.lang_picker_pin),

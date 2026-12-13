@@ -1,7 +1,13 @@
 package dev.clickn.translate.ui
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -12,16 +18,45 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import dev.clickn.translate.BuildConfig
 import dev.clickn.translate.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class HelpAndLanguageControlsDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun largeSetupAndEngineTitlesFitAtNarrowWidths() {
+        val title = mutableStateOf("Настроим переводчик")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.65f)) {
+                        Box(Modifier.width(320.dp)) { SetupTitleBar(title.value, onBack = {}) }
+                    }
+                }
+            }
+            for (text in listOf(title.value, "Sprachen und Übersetzungsdienste", "Langues et moteurs")) {
+                compose.runOnIdle { title.value = text }
+                val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+                val height = node.fetchSemanticsNode().boundsInRoot.height
+                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { read ->
+                    val results = mutableListOf<TextLayoutResult>()
+                    assertTrue(read(results))
+                    val layout = results.single()
+                    assertTrue(text, !layout.didOverflowHeight && layout.size.height <= height + 1)
+                }
+            }
+        }
+    }
 
     @Test fun versionAppearsInsideHelpHeadingOnly() {
         val firstRun = mutableStateOf(false)

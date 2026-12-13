@@ -87,6 +87,17 @@ class AndroidReleaseUpdateTest {
         assertFalse(UpdateInfo("1.8.2","1.8.3",apk).compareBuild)
     }
 
+    @Test fun aQueuedApkCanBecomeObsoleteWithoutOpeningTheApp() {
+        val next = select(release("v1.8.4", asset("v1.8.4", "arm64", "versionCode=47")))!!
+        assertFalse(next.isSupersededBy("1.8.3", 46))
+        assertTrue(next.isSupersededBy("1.8.4", 47))
+        assertTrue(next.isSupersededBy("1.8.4", 48))
+        assertTrue(next.copy(advertisedCode = null).isSupersededBy("1.8.5", 48))
+        // A release can be rebuilt under the same tag. Keep the existing hash comparison.
+        assertFalse(next.copy(advertisedCode = null).isSupersededBy("1.8.4", 47))
+        assertFalse(next.copy(advertisedCode = 48).isSupersededBy("1.8.4", 47))
+    }
+
     @Test fun handlesDesktopOnlyLatestAndActuallyWalksReleasePages() {
         val tag = "v2.0.0"
         val desktop = release(tag)
