@@ -361,7 +361,8 @@ def recognize_image(payload, config, source, target, cancelled):
         # Match the capture controls' configured/first-installed OCR choice.
         preferred, _target = _configured_ocr_translate_pair(config)
         ocr_source = preferred if preferred in available else available[0]
-    worker = create_position_ocr_worker(image, ocr_source, engine, cancel_check=cancelled)
+    worker = create_position_ocr_worker(image, ocr_source, engine, cancel_check=cancelled,
+                                        interface_language=config.get('interface_language', 'en'))
     if worker is None:
         raise ValueError('invalid')
     if source == 'auto' and getattr(worker, 'engine', '') == 'windows':

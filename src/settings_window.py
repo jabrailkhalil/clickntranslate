@@ -8466,7 +8466,8 @@ class OcrLanguageManagerDialog(QDialog):
         return tess_cmd, ocr._tesseract_data_directories(tess_cmd)
 
     def _tesseract_language_installed(self, tess_code, data_dirs):
-        return any(os.path.isfile(os.path.join(path, f"{tess_code}.traineddata")) for path in data_dirs)
+        import ocr
+        return any(ocr._tesseract_model_present(path, tess_code) for path in data_dirs)
 
     def _populate_tesseract_table(self, table):
         tess_cmd, data_dirs = self._tesseract_data_dirs()
