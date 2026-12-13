@@ -169,10 +169,12 @@ class RadialSettingsDialog(CenteredFramelessDialog):
             if QtWidgets.QApplication.platformName().startswith('wayland'):
                 message += ' ' + wayland_shortcut_hint(self.language)
         self.status.setText(message)
-        self.status.setVisible(self.enabled.isChecked() and bool(reason))
+        # The desktop shortcut command also works with mouse gestures turned off.
+        import platform_support
+        show_command = bool(command) and (platform_support.IS_LINUX or self.enabled.isChecked())
+        self.status.setVisible(show_command or (self.enabled.isChecked() and bool(reason)))
         if command != self.command.toPlainText():
             self.command.setPlainText(command)
-        show_command = self.enabled.isChecked() and bool(command)
         self.command.setVisible(show_command)
         screen = self.screen() if self.isVisible() else None
         available = screen.availableGeometry() if screen else window_position_context(self)[1]

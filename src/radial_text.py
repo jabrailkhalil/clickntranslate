@@ -32,6 +32,18 @@ _WAYLAND_SHORTCUT_HINT = {
 }
 
 
+_CUSTOMIZE_MENU = {
+    'en': 'Customize menu…', 'ru': 'Настроить меню…', 'es': 'Configurar menú…',
+    'de': 'Menü anpassen…', 'fr': 'Configurer le menu…', 'zh': '自定义菜单…',
+    'pt': 'Configurar menu…', 'it': 'Configura menu…', 'ar': 'تخصيص القائمة…',
+    'tr': 'Menüyü düzenle…', 'hi': 'मेन्यू बदलें…', 'id': 'Atur menu…',
+}
+
+
+def customize_menu(language):
+    return _CUSTOMIZE_MENU.get(language, _CUSTOMIZE_MENU['en'])
+
+
 def wayland_shortcut_hint(language):
     return _WAYLAND_SHORTCUT_HINT.get(language, _WAYLAND_SHORTCUT_HINT['en'])
 

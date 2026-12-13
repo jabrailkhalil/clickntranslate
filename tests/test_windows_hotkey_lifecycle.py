@@ -153,6 +153,7 @@ BINDINGS = (
     ('translate_replace_selection_hotkey', 'save_translate_replace_selection_hotkey', 'launch_translate_replace_selection', 6),
     ('toggle_window_hotkey', 'save_toggle_window_hotkey', 'toggle_window_visibility', 5),
     ('game_translate_hotkey', 'save_game_translate_hotkey', 'launch_game_translate', 7),
+    ('radial_menu_hotkey', 'save_radial_menu_hotkey', 'show_radial_menu', 8),
 )
 
 
@@ -676,6 +677,7 @@ def test_import_does_not_enable_hotkeys_in_a_preview(window):
 
 def test_import_stops_all_old_listeners_before_starting_changed_bindings(window):
     events = []
+    window.config['radial_menu_hotkey'] = 'Ctrl+Alt+F18'
     for key, *_ in BINDINGS:
         old = mock.Mock()
         old.stop.side_effect = lambda: events.append('stop')
@@ -685,7 +687,7 @@ def test_import_stops_all_old_listeners_before_starting_changed_bindings(window)
     window._hotkey_services_enabled = True
     try:
         window.restart_all_hotkey_listeners()
-        assert events == ['stop']*7 + ['start']*7
+        assert events == ['stop'] * len(BINDINGS) + ['start'] * len(BINDINGS)
         assert window.HotkeyListenerThread.call_args_list == [
             mock.call(window.config[key], getattr(window, callback), hotkey_id=identifier)
             for key, _method, callback, identifier in BINDINGS]

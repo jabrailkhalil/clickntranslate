@@ -234,6 +234,7 @@ def test_radial_setup_expands_at_the_screen_edge_when_permission_help_appears(ap
         QTest.qWait(20)
         available = form.screen().availableGeometry()
         initial = form.height()
+        assert form.command.isVisible() == platform_support.IS_LINUX
         form.move(available.left(), available.bottom() - initial + 1)
         form.enabled.click()
         for reason in ('app-only', 'mac-accessibility', 'unavailable'):
@@ -257,8 +258,10 @@ def test_radial_setup_expands_at_the_screen_edge_when_permission_help_appears(ap
             assert available.contains(form.frameGeometry())
             _image(form, f'radial-{language}-{reason}')
         form.enabled.click()
+        owner.controller.reason = 'app-only'
+        owner.controller.availability_changed.emit('app-only')
         app.processEvents()
-        assert not form.status.isVisible() and form.height() == initial
+        assert form.status.isVisible() == platform_support.IS_LINUX and form.height() == initial
     finally:
         form.close()
         form.deleteLater()
@@ -726,7 +729,7 @@ def test_queued_input_from_closed_gesture_cannot_choose_in_new_wheel(monkeypatch
         owner.deleteLater()
 
 
-def test_release_at_anchor_then_click_sector_dispatches_exactly_once(monkeypatch):
+def test_release_at_anchor_then_click_sector_dispatches_exactly_once(app, monkeypatch):
     owner = Owner()
     controller = owner.controller
     point = QtWidgets.QApplication.primaryScreen().availableGeometry().center()
@@ -738,17 +741,43 @@ def test_release_at_anchor_then_click_sector_dispatches_exactly_once(monkeypatch
     try:
         for op in ('rdown', 'ldown', 'rup', 'lup'):
             controller.gesture.feed(op, x, y)
-        QTest.qWait(20)
+        wait_until(app, controller._wheel_visible)
         assert controller.wheel.isVisible() and not owner.calls
         top = y - round(controller.wheel.width() * .35)
         controller.gesture.feed('ldown', x, top)
         controller.gesture.feed('lup', x, top)
-        QTest.qWait(20)
+        # Release, hide and dispatch are separate queued events on Cocoa.
+        wait_until(app, lambda: bool(owner.calls))
         controller._choose(QtCore.QPoint(x, top))  # A late platform release.
+        app.processEvents()
         assert not controller.wheel.isVisible() and owner.calls == ['area']
     finally:
         controller.dispose()
         owner.deleteLater()
+
+
+def test_shortcut_toggles_the_wheel_without_enabling_the_mouse_gesture(window, app, monkeypatch):
+    import main
+    point = app.primaryScreen().availableGeometry().center()
+    monkeypatch.setattr(QtGui.QCursor, 'pos', lambda: point)
+    if sys.platform == 'darwin':
+        monkeypatch.setattr('macos_desktop.foreground_target', lambda: None)
+    assert not window.config['radial_menu_enabled']
+    assert not window.config['radial_menu_hotkey']
+    shortcut = main.HotkeyListenerThread('Ctrl+Alt+R', window.show_radial_menu, hotkey_id=8)
+    monkeypatch.setattr(main, '_windows_foreground_window', lambda: 10)
+    assert shortcut.callback._capture_hotkey_window
+    for stale in (0, 11):
+        shortcut._invoke(_hotkey_window=stale)
+        assert getattr(window, '_radial_menu', None) is None
+    shortcut._invoke(_hotkey_window=10)
+    controller = window._radial_menu
+    assert controller.wheel.isVisible() and controller.monitor is None
+    shortcut._invoke()
+    assert not controller.wheel.isVisible() and not controller.timeout.isActive()
+    shortcut.stop()
+    shortcut._invoke()
+    assert not controller.wheel.isVisible()
 
 
 def test_explicit_menu_uses_popup_escape_without_monitor_or_selection_loss(monkeypatch):
@@ -835,10 +864,18 @@ def test_saving_an_enabled_gesture_retries_after_system_permission_is_granted(mo
         owner.deleteLater()
 
 
-@pytest.mark.parametrize('language', ['en', 'ru', 'de', 'ar', 'hi'])
+@pytest.mark.parametrize('language', ['en', 'ru', 'de', 'ar', 'hi', 'zh', 'it', 'es', 'fr', 'id', 'tr', 'pt'])
 def test_hotkey_footer_keeps_all_buttons_in_the_fixed_window(window, app, language):
-    window.settings_button.click()
     window.set_interface_language(language)
+    window.show_main_screen()
+    app.processEvents()
+    row = window.main_hotkey_references['radial']
+    assert row.isVisible()
+    assert row.caption_label.width() >= row.caption_label.fontMetrics().horizontalAdvance(row.caption_label.text())
+    assert window.assistant_preview.isVisible()
+    if language in ('ru', 'ar', 'de', 'en'):
+        _image(window, 'home-' + language)
+    window.settings_button.click()
     window.settings_window.show_hotkeys_screen()
     app.processEvents()
     settings = window.settings_window
@@ -850,7 +887,12 @@ def test_hotkey_footer_keeps_all_buttons_in_the_fixed_window(window, app, langua
     assert all(not rect.intersects(other) for i, rect in enumerate(rectangles) for other in rectangles[:i])
     assert all(control.fontMetrics().horizontalAdvance(control.text()) + 6 <= control.width()
                for control in controls[1:])
-    if language in ('ru', 'ar'):
+    field = settings.radial_menu_hotkey_input
+    bounds = QtCore.QRect(field.mapTo(shell, QtCore.QPoint()), field.size())
+    assert shell.rect().contains(bounds) and field.isVisible()
+    assert bounds.bottom() < min(rect.top() for rect in rectangles)
+    assert settings.hotkey_labels[-1].buddy() is field
+    if language in ('ru', 'ar', 'de', 'en'):
         _image(window, 'hotkeys-' + language)
 
 

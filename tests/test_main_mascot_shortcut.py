@@ -51,7 +51,13 @@ def test_mascot_caption_and_real_prompt_navigate_only_after_accepting(window, ap
                            cancel=main.hotkey_settings_prompt_text(language, 'cancel'), fits=True)
     if accept:
         assert window.settings_window.settings_assistant_page.isVisible()
-        assert window.settings_window.settings_assistant_page.mascot_preview.next_button.hasFocus()
+        target = window.settings_window.settings_assistant_page.mascot_preview.next_button
+        if app.platformName() == 'cocoa' and not window.isActiveWindow():
+            # A background Cocoa test process can lose its key window when the
+            # sheet closes. Verify the proxy's focus before simulating return.
+            assert window.ui_root.focusWidget() is target
+            app.setActiveWindow(window)
+        assert target.hasFocus()
     else:
         assert window.settings_window is None
         assert window.text_input.toPlainText() == 'Unsent draft'

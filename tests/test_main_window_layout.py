@@ -805,19 +805,18 @@ class MainWindowGeometryTest(unittest.TestCase):
                 index,
             )
 
-    def test_the_shortcut_legend_keeps_seven_actions_and_mascot_in_two_columns(self):
+    def test_the_shortcut_legend_keeps_eight_actions_in_two_columns_and_mascot_in_header(self):
         """Every action is visible in four aligned rows, without card frames."""
-        chips = self.window.ui_root.findChildren(QWidget, "mainHotkeyPair")
-        # The seven shortcuts and the mascot use the same row component.
+        chips = self.window.main_hotkey_area.findChildren(QWidget, "mainHotkeyPair")
         self.assertEqual(len(chips), 8)
         self.assertTrue(all(chip.toolTip() for chip in chips))
         self.assertIn(self.window.replace_hotkey_reference, chips)
         self.assertEqual(
             set(self.window.main_hotkey_references),
-            {"copy", "ocr", "fullscreen", "game", "selection", "replace", "toggle"},
+            {"copy", "ocr", "fullscreen", "game", "selection", "replace", "toggle", "radial"},
         )
-        self.assertEqual(set(self.window.main_hotkey_references.values()),
-                         set(chips) - {self.window.assistant_preview.button})
+        self.assertEqual(set(self.window.main_hotkey_references.values()), set(chips))
+        self.assertTrue(self.window.main_shortcut_section.isAncestorOf(self.window.assistant_preview))
         rows = {chip.mapTo(self.window.ui_root, chip.rect().topLeft()).y() for chip in chips}
         self.assertEqual(len(rows), 4)
         refs = self.window.main_hotkey_references
@@ -827,6 +826,7 @@ class MainWindowGeometryTest(unittest.TestCase):
         self.assertEqual(absolute_y("copy"), absolute_y("ocr"))
         self.assertEqual(absolute_y("toggle"), absolute_y("fullscreen"))
         self.assertEqual(absolute_y("game"), absolute_y("selection"))
+        self.assertEqual(absolute_y("replace"), absolute_y("radial"))
         game = self.window.main_hotkey_references["game"]
         self.assertLess(absolute_y("copy"), absolute_y("game"))
         self.assertLess(absolute_y("game"), absolute_y("replace"))
@@ -941,6 +941,7 @@ class MainWindowGeometryTest(unittest.TestCase):
             "fullscreen": "fullscreen_translate_hotkey", "selection": "translate_selection_hotkey",
             "replace": "translate_replace_selection_hotkey", "toggle": "toggle_window_hotkey",
             "game": "game_translate_hotkey",
+            "radial": "radial_menu_hotkey",
         }
         for action, row in self.window.main_hotkey_references.items():
             points = (
@@ -1368,6 +1369,7 @@ class HotkeyLegendCoverageTest(unittest.TestCase):
         "translate_replace_selection_hotkey",
         "game_translate_hotkey",
         "toggle_window_hotkey",
+        "radial_menu_hotkey",
     )
 
     def test_the_registration_list_is_what_this_test_thinks_it_is(self):
@@ -1404,8 +1406,10 @@ class HotkeyLegendCoverageTest(unittest.TestCase):
             "game_translate",
             "hotkey_toggle",
         )
-        self.assertEqual(len(captions), len(self.REGISTERED))
+        self.assertEqual(len(captions) + 1, len(self.REGISTERED))
         for language in LANGUAGES:
+            radial = main.main_hotkey_compact_caption(language, 'radial')
+            self.assertTrue(radial and radial != 'radial')
             for key in captions:
                 caption = main.ui_text(language, key)
                 self.assertTrue(caption and caption != key, (language, key))

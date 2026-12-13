@@ -373,6 +373,21 @@ def test_show_window_switches_keep_shared_ticks_and_stay_open_for_multiple_choic
     assert combo.checked_modes() == ('selection',)
 
 
+def test_result_mode_filter_does_not_query_dying_item_view_on_teardown(app, show_picker, monkeypatch):
+    from settings_window import ResultWindowModeCombo
+    combo = ResultWindowModeCombo(('main',), {'main': 'Translate'},
+        dict(all='All', none='None', count='{count} of {total}', on='On', off='Off'))
+    view, popup = show_picker(combo)
+    combo.hidePopup()
+    app.processEvents()
+    with monkeypatch.context() as patch:
+        def unexpected_view():
+            raise AssertionError('The list can already be partially destroyed on Cocoa')
+        patch.setattr(combo, 'view', unexpected_view)
+        for watched in (view, view.viewport(), popup):
+            combo.eventFilter(watched, QtCore.QEvent(QtCore.QEvent.DeferredDelete))
+
+
 def test_elided_template_exposes_complete_escaped_name_and_keeps_hover_opt_out(app):
     from unittest import mock
     from settings_window import compact_combo_style

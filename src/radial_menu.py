@@ -362,6 +362,12 @@ class RadialMenuController(QtCore.QObject):
                     return  # Released at the centre.
             self._choose(point)
 
+    def toggle_at_cursor(self):
+        if self._wheel_visible():
+            self.close()
+        else:
+            self.open_at_cursor()
+
     def open_at_cursor(self):
         if not self._closed:
             self.gesture.manual()

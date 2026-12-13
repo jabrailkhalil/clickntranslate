@@ -556,6 +556,7 @@ class DropDownCombo(QComboBox):
         self._language_popup_bounds = None
         self._popup_filter_installed = False
         self._popup_host_handle = None
+        self._popup_frame = None
         self._prepared_popup_metrics = None
         self._popup_layout_timer = QtCore.QTimer(self)
         self._popup_layout_timer.setSingleShot(True)
@@ -664,6 +665,7 @@ class DropDownCombo(QComboBox):
         popup.setMinimumSize(0, 0)
         popup.setMaximumSize(16777215, 16777215)
         view.doItemsLayout()
+        self._popup_frame = popup
         popup.installEventFilter(self)
         model = self.model()
         if model is not self._popup_model:
@@ -835,8 +837,9 @@ class DropDownCombo(QComboBox):
                 if (watched is self or watched is native_window_parent(self).window()
                         or watched.isAncestorOf(self)):
                     self._queue_popup_layout()
-        if (getattr(self, '_popup_layout_timer', None) is not None
-                and watched is self.view().window()):
+        # A filter may still receive events while Qt destroys its item view.
+        # Never ask a partially destroyed view for its window or viewport.
+        if watched is getattr(self, '_popup_frame', None):
             if event.type() == QtCore.QEvent.Paint:
                 from combo_popup import popup_scale
                 colors = self.popup_colors()
@@ -1255,17 +1258,19 @@ class ResultWindowModeCombo(DropDownCombo):
         # list stays open and no row ever looks like the chosen one.
         self.view().pressed.connect(self._toggle_pressed)
         self.view().setItemDelegate(_ResultModeDelegate(self))
-        self.view().installEventFilter(self)
-        self.view().viewport().installEventFilter(self)
+        self._mode_view = self.view()
+        self._mode_viewport = self._mode_view.viewport()
+        self._mode_view.installEventFilter(self)
+        self._mode_viewport.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if (watched is self.view() and event.type() == QtCore.QEvent.ShortcutOverride
+        if (event.type() == QtCore.QEvent.ShortcutOverride and watched is self._mode_view
                 and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)):
             # Keep Qt's single-choice popup from accepting these before the
             # existing key handler toggles an independent mode in place.
             event.accept()
             return True
-        if watched is self.view() and event.type() == QtCore.QEvent.KeyPress:
+        if event.type() == QtCore.QEvent.KeyPress and watched is self._mode_view:
             rows = [row for row in range(self.count()) if self.itemData(row) in self._modes]
             key = event.key()
             current = self.view().currentIndex().row()
@@ -1284,8 +1289,8 @@ class ResultWindowModeCombo(DropDownCombo):
                 self.view().viewport().update()
                 event.accept()
                 return True
-        elif watched is self.view().viewport() and event.type() == QtCore.QEvent.MouseMove:
-            self.view().setProperty('keyboardModeSelection', False)
+        elif event.type() == QtCore.QEvent.MouseMove and watched is self._mode_viewport:
+            self._mode_view.setProperty('keyboardModeSelection', False)
         return super().eventFilter(watched, event)
 
     # --- state ---------------------------------------------------------------
@@ -4216,6 +4221,9 @@ for _locale, _copy in RESULT_PRESENTATION_TEXT.items():
         SETTINGS_TEXT[_locale][_setting_key] = _value
 
 def settings_text(lang, key):
+    if key == 'radial_menu_label':
+        from radial_text import radial_text
+        return radial_text(lang, 'title')
     texts = SETTINGS_TEXT.get(lang, SETTINGS_TEXT["en"])
     from text_direction import ui_directional_text
     return ui_directional_text(texts.get(key, SETTINGS_TEXT["en"].get(key, key)), lang)
@@ -4366,6 +4374,7 @@ _HOTKEY_LABELS = {
     "translate_replace_selection_hotkey": "replace_selection_translate_label",
     "toggle_window_hotkey": "toggle_window_hotkey_label",
     "game_translate_hotkey": "game_translate_label",
+    "radial_menu_hotkey": "radial_menu_label",
 }
 
 
@@ -13676,23 +13685,17 @@ class SettingsWindow(QWidget):
 
         lang = self.parent.current_interface_language
         shell_layout = self._create_secondary_shell(settings_text(lang, "hotkeys"))
+        shell_layout.setContentsMargins(4, 2, 4, 2)
+        shell_layout.setSpacing(4)
 
         hotkey_card = QFrame()
         hotkey_card.setObjectName("secondaryCard")
         hotkey_grid = QGridLayout(hotkey_card)
-        hotkey_grid.setContentsMargins(12, 9, 12, 9)
+        hotkey_grid.setContentsMargins(12, 4, 12, 4)
         hotkey_grid.setHorizontalSpacing(14)
-        # The shell has 320 logical pixels in the fixed main window. Six 36 px
-        # fields plus five 7 px gaps and the card margins need 269 px, while Qt
-        # can give the card only 219 px. It consequently placed rows 34–35 px
-        # apart and their 36 px rounded frames overlapped. Keep a deliberate,
-        # visible 4 px gutter and size the card to the exact non-overlapping
-        # requirement. Seven 27 px rows plus six 3 px gaps and the card
-        # margins need 225 px; this still fits without adding a scrollbar.
         hotkey_grid.setVerticalSpacing(3)
         hotkey_grid.setColumnStretch(0, 1)
         hotkey_grid.setColumnMinimumWidth(1, 230)
-        hotkey_card.setFixedHeight(227)
         self.hotkey_card = hotkey_card
 
         self.copy_hotkey_input = ClearableKeySequenceEdit()
@@ -13723,6 +13726,13 @@ class SettingsWindow(QWidget):
         self.game_translate_hotkey_input = ClearableKeySequenceEdit()
         saved_game_hotkey = self.parent.config.get("game_translate_hotkey", "")
         self.game_translate_hotkey_input.setHotkeyText(saved_game_hotkey)
+        self.radial_menu_hotkey_input = ClearableKeySequenceEdit()
+        if not platform_support.IS_LINUX:
+            self.radial_menu_hotkey_input.setHotkeyText(self.parent.config.get('radial_menu_hotkey', ''))
+        else:
+            from radial_text import radial_text
+            self.radial_menu_hotkey_input.setEnabled(False)
+            self.radial_menu_hotkey_input.setToolTip(tooltip_text(radial_text(lang, 'app-only')))
 
         hotkey_rows = (
             (settings_text(lang, "copy_hotkey_label"), self.copy_hotkey_input),
@@ -13732,6 +13742,7 @@ class SettingsWindow(QWidget):
             (settings_text(lang, "replace_selection_translate_label"), self.translate_replace_selection_hotkey_input),
             (settings_text(lang, "game_translate_label"), self.game_translate_hotkey_input),
             (settings_text(lang, "toggle_window_hotkey_label"), self.toggle_window_hotkey_input),
+            (settings_text(lang, 'radial_menu_label'), self.radial_menu_hotkey_input),
         )
         self.hotkey_labels = []
         for row, (label_text, key_input) in enumerate(hotkey_rows):
@@ -13754,6 +13765,10 @@ class SettingsWindow(QWidget):
             if key_input is self.translate_replace_selection_hotkey_input and platform_support.IS_LINUX:
                 label.setToolTip(settings_text(lang, "replace_selection_unavailable"))
             self.hotkey_labels.append(label)
+        # Reserve the exact field and gutter heights, including both frame edges.
+        hotkey_card.setFixedHeight(len(hotkey_rows) * 27 + (len(hotkey_rows) - 1) * 3 + 8 + 2)
+        if platform_support.IS_LINUX:
+            self.radial_menu_hotkey_input.findChild(QLineEdit).setPlaceholderText('--radial-menu')
         shell_layout.addWidget(hotkey_card)
 
         self.copy_hotkey_input.editingFinished.connect(self.save_copy_hotkey)
@@ -13765,6 +13780,7 @@ class SettingsWindow(QWidget):
         )
         self.toggle_window_hotkey_input.editingFinished.connect(self.save_toggle_window_hotkey)
         self.game_translate_hotkey_input.editingFinished.connect(self.save_game_translate_hotkey)
+        self.radial_menu_hotkey_input.editingFinished.connect(self.save_radial_menu_hotkey)
 
         remove_label = QLabel(self._hotkey_edit_hint())
         remove_label.setObjectName("secondaryHint")
@@ -13781,8 +13797,8 @@ class SettingsWindow(QWidget):
         footer = QHBoxLayout()
         footer.setContentsMargins(2, 0, 2, 0)
         footer.addWidget(remove_label, 1)
-        from radial_text import radial_text
-        self.radial_settings_button = QPushButton(radial_text(lang, 'title'))
+        from radial_text import customize_menu
+        self.radial_settings_button = QPushButton(customize_menu(lang))
         self._configure_secondary_button(self.radial_settings_button, 'secondaryBackButton')
         self.radial_settings_button.clicked.connect(self._show_radial_options)
         footer.addWidget(self.radial_settings_button)
@@ -13822,6 +13838,7 @@ class SettingsWindow(QWidget):
             "translate_replace_selection_hotkey": "translate_replace_selection_hotkey_input",
             "game_translate_hotkey": "game_translate_hotkey_input",
             "toggle_window_hotkey": "toggle_window_hotkey_input",
+            "radial_menu_hotkey": "radial_menu_hotkey_input",
         }
         field = getattr(self, field_names.get(str(config_key), ""), None)
         if field is None:
@@ -14084,6 +14101,10 @@ class SettingsWindow(QWidget):
 
     def save_game_translate_hotkey(self):
         self._save_hotkey('game_translate_hotkey', 'launch_game_translate', 7)
+
+    def save_radial_menu_hotkey(self):
+        if not platform_support.IS_LINUX:
+            self._save_hotkey('radial_menu_hotkey', 'show_radial_menu', 8)
 
     def back_from_hotkeys(self):
         self._return_from_secondary_view()

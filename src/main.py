@@ -215,7 +215,7 @@ MAIN_HOTKEY_DEFAULT_ORDER = (
     "selection",
     "game",
     "replace",
-    None,
+    "radial",
 )
 MAIN_HOTKEY_HORIZONTAL_SPACING = 28
 MAIN_ENGINE_STATUS_WIDTH = 672
@@ -299,6 +299,7 @@ DEFAULT_CONFIG = {
     "selection_quick_translate_enabled": False,
     "selection_quick_translate_mode": "button",
     "radial_menu_enabled": False,
+    "radial_menu_hotkey": "",
     "radial_menu_actions": ("area", "selection", "copy", "screen"),
     "radial_menu_seconds": 5,
     "close_result_window_on_outside_click": True,
@@ -10904,6 +10905,9 @@ MAIN_HOTKEY_COMPACT_CAPTIONS = {
 
 def main_hotkey_compact_caption(language, action):
     language = normalize_interface_language(language)
+    if action == 'radial':
+        from radial_text import radial_text
+        return radial_text(language, 'title')
     return MAIN_HOTKEY_COMPACT_CAPTIONS.get(
         language, MAIN_HOTKEY_COMPACT_CAPTIONS["en"]
     ).get(action, action)
@@ -11549,6 +11553,12 @@ class DarkThemeApp(QMainWindow):
             )
             self.game_translate_hotkey_thread.start()
 
+        radial_shortcut = self.config.get("radial_menu_hotkey", "")
+        if radial_shortcut and services and not platform_support.IS_LINUX:
+            self.radial_menu_hotkey_thread = HotkeyListenerThread(
+                radial_shortcut, self.show_radial_menu, hotkey_id=8)
+            self.radial_menu_hotkey_thread.start()
+
         self.HotkeyListenerThread = HotkeyListenerThread
 
         self.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
@@ -11805,8 +11815,11 @@ class DarkThemeApp(QMainWindow):
         if enabled or getattr(self, '_radial_menu', None) is not None:
             self._ensure_radial_menu().configure(enabled)
 
-    def show_radial_menu(self):
-        self._ensure_radial_menu().open_at_cursor()
+    @_selection_hotkey
+    def show_radial_menu(self, *, _hotkey_window=None):
+        if _hotkey_window is not None and (not _hotkey_window or _windows_foreground_window() != _hotkey_window):
+            return
+        self._ensure_radial_menu().toggle_at_cursor()
 
     def _apply_translation_result_font_size(self):
         controller = getattr(self, "_selection_quick_translate", None)
@@ -14250,6 +14263,7 @@ class DarkThemeApp(QMainWindow):
             ("translate_replace_selection_hotkey_thread", "translate_replace_selection_hotkey", self.launch_translate_replace_selection, 6),
             ("toggle_window_hotkey_thread", "toggle_window_hotkey", self.toggle_window_visibility, 5),
             ("game_translate_hotkey_thread", "game_translate_hotkey", self.launch_game_translate, 7),
+            ("radial_menu_hotkey_thread", "radial_menu_hotkey", getattr(self, "show_radial_menu", None), 8),
         )
         for attribute, _key, _callback, _hotkey_id in bindings:
             thread = getattr(self, attribute, None)
@@ -14265,7 +14279,7 @@ class DarkThemeApp(QMainWindow):
         listener_class = getattr(self, "HotkeyListenerThread", HotkeyListenerThread)
         for attribute, key, callback, hotkey_id in bindings:
             shortcut = str(self.config.get(key, "") or "").strip()
-            if not shortcut:
+            if not shortcut or callback is None:
                 continue
             thread = None
             try:
@@ -15327,6 +15341,13 @@ class DarkThemeApp(QMainWindow):
         return box.clickedButton() is open_button
 
     def _offer_hotkey_settings(self, config_key, action_name):
+        if config_key == "radial_menu_hotkey" and platform_support.IS_LINUX:
+            from radial_settings import RadialSettingsDialog
+            dialog = RadialSettingsDialog(self)
+            try:
+                return dialog.exec_() == QDialog.Accepted
+            finally:
+                dialog.deleteLater()
         hotkey = str(self.config.get(config_key, "") or "").strip()
         if not self._confirm_open_hotkey_settings(action_name, hotkey):
             return False
@@ -15389,7 +15410,7 @@ class DarkThemeApp(QMainWindow):
             'ocr_engine', 'translator_engine', 'api_providers',
             'copy_hotkey', 'translate_hotkey', 'fullscreen_translate_hotkey',
             'game_translate_hotkey', 'translate_selection_hotkey',
-            'translate_replace_selection_hotkey', 'toggle_window_hotkey',
+            'translate_replace_selection_hotkey', 'toggle_window_hotkey', 'radial_menu_hotkey',
             'main_assistant_visible', 'desktop_assistant_mascot', 'desktop_assistant_reactions',
             'hotkey_language_editor_mode', 'main_translation_source_language',
             'main_translation_target_language', 'ocr_translate_source_language',
@@ -15477,7 +15498,21 @@ class DarkThemeApp(QMainWindow):
         self.mainShortcutSectionTitle.setObjectName("mainShortcutSectionTitle")
         self.mainShortcutSectionTitle.setFixedHeight(18)
         self.mainShortcutSectionTitle.setAlignment(Qt.AlignCenter)
-        shortcut_section_layout.addWidget(self.mainShortcutSectionTitle)
+        # A symmetric header keeps the title centred even with the companion hidden.
+        from assistant_preview import AssistantPreview
+        self.assistant_preview = AssistantPreview(self, self.current_interface_language, self.main_shortcut_section)
+        self.assistant_preview.settings_requested.connect(self._offer_mascot_settings)
+        self.assistant_preview.dismiss_requested.connect(lambda: self.set_main_assistant_visible(False))
+        self.assistant_preview.button.setProperty('lastShortcutRow', True)
+        self.assistant_preview.setVisible(self.config.get('main_assistant_visible', True) is True)
+        shortcut_heading = QGridLayout()
+        shortcut_heading.setContentsMargins(6, 0, 6, 0)
+        shortcut_heading.setHorizontalSpacing(0)
+        shortcut_heading.setColumnStretch(0, 1)
+        shortcut_heading.setColumnStretch(2, 1)
+        shortcut_heading.addWidget(self.mainShortcutSectionTitle, 0, 1)
+        shortcut_heading.addWidget(self.assistant_preview, 0, 2, Qt.AlignTrailing | Qt.AlignVCenter)
+        shortcut_section_layout.addLayout(shortcut_heading)
         self.main_shortcut_section_title = self.mainShortcutSectionTitle
 
         self.label = None
@@ -15775,7 +15810,9 @@ class DarkThemeApp(QMainWindow):
         game_hk = self.config.get("game_translate_hotkey", "") or not_set
         sel_hk = self.config.get("translate_selection_hotkey", "") or not_set
         toggle_hk = self.config.get("toggle_window_hotkey", "") or not_set
-        # All seven registered actions remain visible in the fixed main window.
+        from radial_text import radial_text
+        radial_caption = main_hotkey_compact_caption(lang, 'radial')
+        radial_hk = (not_set if platform_support.IS_LINUX else self.config.get("radial_menu_hotkey", "") or not_set)
         replace_hk = self.config.get("translate_replace_selection_hotkey", "") or not_set
 
         tr_names = {
@@ -15836,6 +15873,7 @@ class DarkThemeApp(QMainWindow):
         game_reference = self._create_main_hotkey_pair(
             main_hotkey_compact_caption(lang, "game"), game_hk, compact=True
         )
+        radial_reference = self._create_main_hotkey_pair(radial_caption, radial_hk, compact=True)
         self.main_hotkey_references = {
             "copy": r1_copy,
             "ocr": r1_translate,
@@ -15844,6 +15882,7 @@ class DarkThemeApp(QMainWindow):
             "game": game_reference,
             "selection": r2_selection,
             "replace": r2_replace,
+            "radial": radial_reference,
         }
         self.replace_hotkey_reference = r2_replace
         for help_key, pair in (
@@ -15854,8 +15893,10 @@ class DarkThemeApp(QMainWindow):
             ("game", game_reference),
             ("selection", r2_selection),
             ("replace", r2_replace),
+            ("radial", radial_reference),
         ):
-            help_text = f"{hotkey_settings_prompt_text(lang, 'edit_hint')}\n{main_hotkey_tooltip(lang, help_key)}"
+            hint = radial_text(lang, 'help') if help_key == 'radial' else main_hotkey_tooltip(lang, help_key)
+            help_text = f"{hotkey_settings_prompt_text(lang, 'edit_hint')}\n{hint}"
             help_value = tooltip_text(help_text)
             pair.setToolTip(help_value)
             pair.setAccessibleDescription(help_text)
@@ -15870,6 +15911,7 @@ class DarkThemeApp(QMainWindow):
             (r2_selection, "translate_selection_hotkey", ui_text(lang, "hotkey_selection")),
             (r2_replace, "translate_replace_selection_hotkey", ui_text(lang, "hotkey_replace")),
             (r1_toggle, "toggle_window_hotkey", ui_text(lang, "hotkey_toggle")),
+            (radial_reference, "radial_menu_hotkey", radial_caption),
         )
         for pair, config_key, action_name in hotkey_bindings:
             self._connect_main_hotkey_pair(pair, config_key, action_name)
@@ -15946,14 +15988,6 @@ class DarkThemeApp(QMainWindow):
                 used.add(key)
         slot_order = (slot_order + [None] * 8)[:8]
         self.main_hotkey_slot_order = list(slot_order)
-        from assistant_preview import AssistantPreview
-        self.assistant_preview = AssistantPreview(self, lang, self.main_hotkey_area)
-        self.assistant_preview.settings_requested.connect(self._offer_mascot_settings)
-        self.assistant_preview.dismiss_requested.connect(lambda: self.set_main_assistant_visible(False))
-        preview_slot = slot_order.index(None)
-        self.assistant_preview.button.setProperty('lastShortcutRow', preview_slot // 2 == 3)
-        hotkey_grid.addWidget(self.assistant_preview, preview_slot // 2, preview_slot % 2)
-        self.assistant_preview.setVisible(self.config.get('main_assistant_visible', True) is True)
         for slot, key in enumerate(slot_order):
             if key is None:
                 continue
@@ -16789,6 +16823,13 @@ class DarkThemeApp(QMainWindow):
                 thread.join(timeout=0.5)
         except Exception as e:
             print(f"Error stopping dynamic translation hotkey thread: {e}")
+        try:
+            listener = getattr(self, 'radial_menu_hotkey_thread', None)
+            if listener is not None:
+                listener.stop()
+                listener.join(timeout=0.5)
+        except Exception:
+            logging.exception("Could not stop the radial menu shortcut")
         try:
             from mode_coordinator import stop_active_mode
             stop_active_mode()
