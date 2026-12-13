@@ -157,6 +157,8 @@ jobs:
         run: python -X faulthandler tools/qa_windows_selection_target.py --output build/ui-native/selection-target/report.json
       - name: Exercise language lists, package actions and fixed dialog layout
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        env:
+          CNT_RADIAL_QA_IMAGES: ${{ github.workspace }}/build/ui-native/radial
         run: |
           prefix=()
           if [[ "$RUNNER_OS" == "Linux" ]]; then prefix=(xvfb-run -a -s '-screen 0 1920x1200x24'); fi
@@ -164,6 +166,9 @@ jobs:
             --output build/ui-native/checks --basetemp build/ui-native/tmp --durations=12 \
             tests/test_popup_design.py tests/test_language_search.py tests/test_hotkey_language_picker.py \
             tests/test_startup_monitors.py tests/test_desktop_ux.py::test_version_is_only_in_faq_heading_not_body_or_main_window \
+            tests/test_interface_language_picker.py::test_outer_contour_covers_corner_cell_fills_at_fractional_scales \
+            tests/test_interface_language_picker.py::test_toggling_companion_keeps_all_interface_languages_on_one_page \
+            tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
             tests/test_radial_menu.py::test_shortcut_toggles_the_wheel_without_enabling_the_mouse_gesture \
             tests/test_radial_menu.py::test_hotkey_footer_keeps_all_buttons_in_the_fixed_window \
             tests/test_package_presentation.py tests/test_desktop_update_dialog.py \
@@ -202,6 +207,7 @@ jobs:
             build/ui-native/widgets/
             build/ui-native/checks/results.xml
             build/ui-native/checks/run.json
+            build/ui-native/radial/
             build/ui-native/tmp/**/*.png
             build/ui-native/shadow-login/
             build/ui-native/frozen-frame/results.xml

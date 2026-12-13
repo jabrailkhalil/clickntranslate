@@ -104,10 +104,32 @@ def test_real_worker_entrypoint_runs_decoder_probes_before_reporting_success(tmp
     assert backend._try_argos_translate_local.call_count == 2
 
 
-def test_all_argos_runtime_recipes_include_the_validated_worker():
+def test_all_argos_runtime_recipes_include_the_validated_worker(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+
     root = Path(__file__).resolve().parents[1]
     recipes = [root / 'components/recipes/argos-windows-x64.json',
                *sorted((root / 'components/recipes/posix').glob('argos-*.json'))]
     assert len(recipes) == 4
+    checked = set()
     for recipe in recipes:
-        assert 'component_argos_worker.py' in json.loads(recipe.read_bytes())['adapter_files']
+        files = frozenset(json.loads(recipe.read_bytes())['adapter_files'])
+        assert 'component_argos_worker.py' in files
+        if files in checked:
+            continue
+        checked.add(files)
+        # The source checkout must not supply imports missing from the actual
+        # isolated interpreter. No model, network or Qt session is needed.
+        staged = tmp_path / recipe.stem
+        staged.mkdir()
+        for name in files:
+            shutil.copyfile(root / 'src' / name, staged / name)
+        result = subprocess.run(
+            [sys.executable, '-I', '-B', '-c',
+             'import os, sys; sys.path.insert(0, os.getcwd()); '
+             'import component_argos_worker, argos_worker; '
+             "assert 'PyQt5' not in sys.modules and 'argostranslate' not in sys.modules"],
+            cwd=staged, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, (recipe.name, result.stderr)

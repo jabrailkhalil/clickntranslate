@@ -26,6 +26,7 @@
     "component_argos_worker.py",
     "argos_worker.py",
     "translater.py",
+    "atomic_storage.py",
     "languages.py",
     "extended_languages.py",
     "translation_chunks.py",

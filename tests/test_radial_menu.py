@@ -756,6 +756,29 @@ def test_release_at_anchor_then_click_sector_dispatches_exactly_once(app, monkey
         owner.deleteLater()
 
 
+def test_x11_shape_handles_partial_bindings_and_compositor_changes(app, monkeypatch):
+    info = SimpleNamespace()
+    monkeypatch.setitem(sys.modules, 'PyQt5.QtX11Extras', SimpleNamespace(QX11Info=info))
+    wheel = ActionWheel()
+    try:
+        for side in (173, 216, 297):
+            wheel.setFixedSize(side, side)
+            for available in (None, False, True):
+                if available is None:
+                    vars(info).pop('isCompositingManagerRunning', None)
+                else:
+                    info.isCompositingManagerRunning = lambda: available
+                wheel._update_x11_shape(side)
+                region = wheel.mask()
+                assert region.isEmpty() is (available is True)
+                if not available:
+                    assert region.contains(wheel.rect().center())
+                    assert not region.contains(wheel.rect().topLeft())
+                    assert region.contains(QtCore.QPoint(side // 2, round(side * .03)))
+    finally:
+        wheel.deleteLater()
+
+
 def test_shortcut_toggles_the_wheel_without_enabling_the_mouse_gesture(window, app, monkeypatch):
     import main
     point = app.primaryScreen().availableGeometry().center()

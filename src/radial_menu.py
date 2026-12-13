@@ -180,10 +180,12 @@ class ActionWheel(QtWidgets.QWidget):
     def _update_x11_shape(self, side):
         try:
             from PyQt5.QtX11Extras import QX11Info
-            composited = QX11Info.isCompositingManagerRunning()
         except ImportError:
-            composited = False
-        if composited:
+            QX11Info = None
+        # Some PyQt5 wheels ship QtX11Extras without exposing this Qt method.
+        # Use the same conservative rim as on X11 without QtX11Extras.
+        probe = getattr(QX11Info, 'isCompositingManagerRunning', None)
+        if callable(probe) and probe():
             if not self.mask().isEmpty():
                 self.clearMask()
             return

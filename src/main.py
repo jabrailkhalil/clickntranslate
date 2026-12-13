@@ -15444,7 +15444,9 @@ class DarkThemeApp(QMainWindow):
                     widget.deleteLater()
             self._main_page_widgets = ()
         self.main_layout.setContentsMargins(14, 48, 14, 14)
-        self.main_layout.setSpacing(8)
+        # Share the extra two pixels for the companion heading between
+        # both panel gaps, retaining the full three-row language picker.
+        self.main_layout.setSpacing(7)
         self.settings_window = None
         self.set_settings_button_to_settings()
         if reuse:
@@ -15507,6 +15509,11 @@ class DarkThemeApp(QMainWindow):
         self.assistant_preview.settings_requested.connect(self._offer_mascot_settings)
         self.assistant_preview.dismiss_requested.connect(lambda: self.set_main_assistant_visible(False))
         self.assistant_preview.button.setProperty('lastShortcutRow', True)
+        # The theme measures the final row height after construction. Retain
+        # that size when hidden so the language picker never jumps by a row.
+        preview_policy = self.assistant_preview.sizePolicy()
+        preview_policy.setRetainSizeWhenHidden(True)
+        self.assistant_preview.setSizePolicy(preview_policy)
         self.assistant_preview.setVisible(self.config.get('main_assistant_visible', True) is True)
         shortcut_heading = QGridLayout()
         shortcut_heading.setContentsMargins(6, 0, 6, 0)
@@ -15538,9 +15545,6 @@ class DarkThemeApp(QMainWindow):
         hotkey_row = QHBoxLayout()
         hotkey_row.setContentsMargins(0, 0, 0, 0)
         hotkey_row.setSpacing(6)
-        shortcut_header = QHBoxLayout()
-        shortcut_header.setContentsMargins(0, 0, 0, 0)
-        shortcut_header.setSpacing(8)
         self.hotkey_language_bar.setToolTip(
             tooltip_text(hotkey_language_text(self.current_interface_language, "bar_hint"))
         )
@@ -15557,8 +15561,6 @@ class DarkThemeApp(QMainWindow):
                 Qt.ToolTipRole,
             )
         self.hotkey_mode_combo.setFixedWidth(160)
-        shortcut_header.setContentsMargins(8, 0, 8, 0)
-        shortcut_section_layout.addLayout(shortcut_header)
         self.hotkey_source_combo = OcrSourceCombo()
         self.hotkey_source_combo.packagesRequested.connect(self._open_hotkey_ocr_packages)
         self.hotkey_source_combo.setMaxVisibleItems(9)
