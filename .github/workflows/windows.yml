@@ -3,7 +3,7 @@ name: Windows build
 on:
   workflow_dispatch:
   push:
-    branches: [windows-ci, 'windows-ci/**']
+    branches: [windows-ci]
     tags: ['v*']
 
 # This workflow prepares unsigned candidates only. It cannot change a release.
@@ -57,7 +57,15 @@ jobs:
       - name: Test Windows packaging and integrity checks
         shell: pwsh
         run: |
-          ./.venv/Scripts/python.exe tools/run_regression_tests.py tests/test_build_integrity.py tests/test_installer.py tests/test_release_manifest.py tests/test_windows_portable_archive.py tests/test_windows_release_signing.py tests/test_winrt_packaging.py
+          $tests = @(
+            'tests/test_build_integrity.py'
+            'tests/test_installer.py'
+            'tests/test_release_manifest.py'
+            'tests/test_windows_portable_archive.py'
+            'tests/test_windows_release_signing.py'
+            'tests/test_winrt_packaging.py'
+          )
+          ./.venv/Scripts/python.exe tools/run_regression_tests.py @tests
 
       - name: Build application, launcher, workers and updater
         shell: pwsh
