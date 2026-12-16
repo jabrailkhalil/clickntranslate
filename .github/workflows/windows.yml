@@ -1,0 +1,123 @@
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-ci, 'windows-ci/**']
+    tags: ['v*']
+
+# This workflow prepares unsigned candidates only. It cannot change a release.
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 installer and portable ZIP
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: tools/requirements/windows.txt
+
+      - name: Check version and Inno Setup
+        shell: pwsh
+        run: |
+          $version = python -c "from src.app_version import APP_VERSION; print(APP_VERSION)"
+          if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw 'Invalid APP_VERSION' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match v$version"
+          }
+          $iscc = Join-Path "${env:ProgramFiles(x86)}" 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+          Write-Host "Building $version at $env:GITHUB_SHA with $iscc"
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m pip install -r tools/requirements/windows.txt pytest pyinstaller==6.22.3
+
+      - name: Test Windows packaging and integrity checks
+        shell: pwsh
+        run: |
+          ./.venv/Scripts/python.exe tools/run_regression_tests.py tests/test_build_integrity.py tests/test_installer.py tests/test_release_manifest.py tests/test_windows_portable_archive.py tests/test_windows_release_signing.py tests/test_winrt_packaging.py
+
+      - name: Build application, launcher, workers and updater
+        shell: pwsh
+        run: ./tools/stage_release.ps1 -Version $env:APP_VERSION -StageName windows-ci
+
+      - name: Package the same verified files as ZIP and EXE
+        shell: pwsh
+        run: |
+          $stage = (Resolve-Path releases/windows-ci/ClicknTranslate).Path
+          $out = (New-Item -ItemType Directory -Path releases/windows-unsigned).FullName
+          $base = "Click-n-Translate-$env:APP_VERSION-windows"
+          ./.venv/Scripts/python.exe tools/package_windows_portable.py $stage "$out/$base-portable-x64.zip" $env:APP_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $env:ISCC /Qp "/DMyAppVersion=$env:APP_VERSION" "/DSourceDir=$stage" "/DReleaseDir=$out" "/F$base-x64-installer" tools/installer/ClicknTranslate.iss
+
+      - name: Install in a disposable directory and exercise the installed application
+        shell: python
+        run: |
+          import json, os, subprocess, sys
+          from pathlib import Path
+          version = os.environ['APP_VERSION']
+          installer = Path(f'releases/windows-unsigned/Click-n-Translate-{version}-windows-x64-installer.exe').resolve()
+          target = Path(os.environ['RUNNER_TEMP']) / 'ClicknTranslate'
+          if target.exists():
+              raise FileExistsError(target)
+          subprocess.run([installer, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+                          '/NOCLOSEAPPLICATIONS', '/SP-', '/NOICONS', f'/DIR={target}'],
+                         check=True, timeout=300)
+          subprocess.run([sys.executable, 'src/release_manifest.py', 'verify', target, version], check=True)
+          exe = target / 'app/ClicknTranslateApp.exe'
+          report = Path('build/windows-smoke/report.json').resolve()
+          try:
+              subprocess.run([exe, '--candidate-smoke-test', report], cwd=exe.parent, check=True, timeout=300)
+          finally:
+              if report.is_file():
+                  print(report.read_text(encoding='utf-8'))
+          data = json.loads(report.read_text(encoding='utf-8'))
+          if not data['frozen'] or data['status'] != 'passed':
+              raise RuntimeError('Installed application smoke test failed')
+
+      - name: Record SHA-256 checksums
+        shell: pwsh
+        run: |
+          $base = "Click-n-Translate-$env:APP_VERSION-windows"
+          "### Unsigned Windows x64 candidates for $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($name in "$base-x64-installer.exe", "$base-portable-x64.zip") {
+            $file = Get-Item -LiteralPath "releases/windows-unsigned/$name"
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name" | Set-Content -LiteralPath "$($file.FullName).sha256" -Encoding ascii
+            "- $name ($($file.Length) bytes) — $hash" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Save unsigned candidates for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-unsigned-${{ env.APP_VERSION }}-x64
+          path: |
+            releases/windows-unsigned/*.exe
+            releases/windows-unsigned/*.zip
+            releases/windows-unsigned/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
