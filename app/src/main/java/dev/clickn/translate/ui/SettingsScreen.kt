@@ -4327,15 +4327,7 @@ fun SettingsScreen(
             // —— 译文显示 ——
             if (selectedCategory == SectionKeys.OVERLAY) item(key = SectionKeys.OVERLAY) {
             SectionCard(title = stringResource(R.string.settings_section_overlay)) {
-                val overlayThemeLabel = stringResource(
-                    when (overlayTheme) {
-                        OverlayTheme.CLASSIC_DARK -> R.string.settings_theme_classic_dark
-                        OverlayTheme.AMBER_GOLD -> R.string.settings_theme_amber_gold
-                        OverlayTheme.PAPER_LIGHT -> R.string.settings_theme_paper_light
-                        OverlayTheme.FROST_GLASS -> R.string.settings_theme_frost_glass
-                        OverlayTheme.CUSTOM -> R.string.settings_theme_custom
-                    }
-                )
+                val overlayThemeLabel = stringResource(overlayTheme.labelRes())
                 ListItem(
                     headlineContent = {
                         Text(stringResource(R.string.settings_overlay_rendering_title))
@@ -5360,29 +5352,21 @@ fun SettingsScreen(
 
             // 搜索下拉：浮在 Column 之上。匹配项点击后滚到对应 section 顶部并关闭搜索。
             if (searchActive && searchQuery.isNotBlank()) {
-                val searchCurrentValues = mapOf(
-                    R.string.settings_search_item_translator_engine to translatorEngine.name,
-                    R.string.settings_search_item_source_lang to sourceLang,
-                    R.string.settings_search_item_target_lang to targetLang,
-                    R.string.settings_search_item_ocr_switch to ocrEngine.name,
-                    R.string.settings_translation_output_layout_label to
-                        "${translationOutputLayout.name} ${translationOutputDirection.name}",
-                    R.string.settings_search_item_render_mode to renderMode.name,
-                    R.string.settings_search_item_placement to placement.name,
-                    R.string.settings_search_item_overlay_theme to overlayTheme.name,
-                    R.string.settings_search_item_loop_trigger_mode to loopTriggerMode.name,
-                    R.string.settings_search_item_loop_region to loopTextRegionMode.name,
-                    R.string.settings_search_item_llm_mirror to llmMirrorChoice.name,
-                )
                 val searchLocales = androidx.compose.ui.platform.LocalConfiguration.current.locales.toLanguageTags()
+                val searchCurrentValues = remember(presetForm, context, searchLocales) {
+                    presetForm.searchSelections(context::getString) { Languages.nameOf(context, it) }
+                }
                 val searchIndex = remember(context, searchLocales) {
                     LocalizedSettingsSearch(settingsSearchCatalogEntries(), context::getString)
                 }
                 val selectedSearchText = remember(searchCurrentValues) {
-                    searchCurrentValues.mapValues { (_, value) -> foldSettingsSearchText(value) }
+                    searchCurrentValues.mapValues { (_, value) -> foldSettingsSearchText(value.label) }
                 }
-                val matches = remember(searchIndex, searchQuery, selectedSearchText) {
-                    searchIndex.results(searchQuery, selectedSearchText)
+                val selectedSearchCodes = remember(searchCurrentValues) {
+                    searchCurrentValues.mapValues { (_, value) -> foldSettingsSearchText(value.code) }
+                }
+                val matches = remember(searchIndex, searchQuery, selectedSearchText, selectedSearchCodes) {
+                    searchIndex.results(searchQuery, selectedSearchText, foldedCodes = selectedSearchCodes)
                 }
                 Card(
                     modifier = Modifier
@@ -5406,8 +5390,8 @@ fun SettingsScreen(
                                         Text(
                                             listOfNotNull(
                                                 stringResource(entry.sectionLabelRes),
-                                                searchCurrentValues[entry.itemLabelRes]?.takeIf(String::isNotBlank),
-                                            ).joinToString(" ")
+                                                searchCurrentValues[entry.itemLabelRes]?.label?.takeIf(String::isNotBlank),
+                                            ).joinToString(" · ")
                                         )
                                     },
                                     colors = ListItemDefaults.colors(
@@ -7418,17 +7402,17 @@ internal class SettingsSearchFields(
     fun score(query: SettingsSearchQuery, currentValue: String?): Int? =
         scoreFolded(query, foldSettingsSearchText(currentValue.orEmpty()))
 
-    fun scoreFolded(query: SettingsSearchQuery, selected: String): Int? {
+    fun scoreFolded(query: SettingsSearchQuery, selected: String, code: String = ""): Int? {
         val phrase = query.phrase
         if (title == phrase) return 1000
         if (title.startsWith(phrase)) return 900
         if (query.words.all(title::contains)) return 800
-        if (selected == phrase) return 700
-        if (phrase in selected) return 650
+        if (selected == phrase || code == phrase) return 700
+        if (phrase in selected || phrase in code) return 650
         if (phrase in choices) return 550
         if (phrase in keywords) return 400
         if (phrase in group) return 200
-        return if (query.words.all { it in title || it in selected || it in choices || it in keywords || it in group }) 100 else null
+        return if (query.words.all { it in title || it in selected || it in code || it in choices || it in keywords || it in group }) 100 else null
     }
 }
 
@@ -7441,13 +7425,16 @@ internal class LocalizedSettingsSearch(entries: List<SearchEntry>, localize: (In
         entry to fields
     }.sortedBy { (_, fields) -> fields.label }
 
-    fun results(text: String, foldedCurrent: Map<Int, String>, limit: Int = 20): List<SearchEntry> {
+    fun results(
+        text: String, foldedCurrent: Map<Int, String>, limit: Int = 20, foldedCodes: Map<Int, String> = emptyMap(),
+    ): List<SearchEntry> {
         val query = SettingsSearchQuery.parse(text) ?: return emptyList()
         if (limit <= 0) return emptyList()
         // Within each relevance level, rows already have their locale's original label order.
         val byScore = mutableMapOf<Int, MutableList<SearchEntry>>()
         for ((entry, fields) in alphabetic) {
-            val score = fields.scoreFolded(query, foldedCurrent[entry.itemLabelRes].orEmpty()) ?: continue
+            val id = entry.itemLabelRes
+            val score = fields.scoreFolded(query, foldedCurrent[id].orEmpty(), foldedCodes[id].orEmpty()) ?: continue
             val ranked = byScore.getOrPut(score) { mutableListOf() }
             if (ranked.size < limit) ranked.add(entry)
         }
@@ -10074,11 +10061,7 @@ private fun SettingsNetworkSection(
             }
             NetworkSetting(registry, R.string.settings_search_item_llm_mirror, stringResource(R.string.llm_mirror_section_label)) {
                 for (choice in LlmMirrorChoice.entries) {
-                    val label = when (choice) {
-                        LlmMirrorChoice.HF_OFFICIAL -> R.string.llm_mirror_hf_official
-                        LlmMirrorChoice.HF_MIRROR -> R.string.llm_mirror_hf_mirror
-                        LlmMirrorChoice.CUSTOM -> R.string.llm_mirror_custom
-                    }
+                    val label = choice.labelRes()
                     LlmMirrorRadioRow(stringResource(label), choice == mirror, enabled = true) { chooseMirror(choice, customUrl) }
                 }
                 if (mirror == LlmMirrorChoice.CUSTOM) OutlinedTextField(customUrl, editUrl, Modifier.fillMaxWidth(), singleLine = true,

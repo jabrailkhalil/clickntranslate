@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.clickn.translate.ClickTranslateApp
 import dev.clickn.translate.R
 import dev.clickn.translate.data.AppLocalePrefs
+import dev.clickn.translate.data.Languages
 import dev.clickn.translate.onboarding.OnboardingPrefs
 import java.io.File
 import java.util.Locale
@@ -55,6 +56,32 @@ class SettingsSearchNavigationDeviceTest {
                 compose.onNode(result).assertIsDisplayed()
                 capture("provider-" + query.replace(' ', '-'))
             }
+        }
+    }
+
+    @Test fun searchDisplaysTheLocalizedSelectionAndStillAcceptsEngineCodes() {
+        withSettings { app, labels ->
+            val settings = runBlocking { app.settingsRepository.get() }
+            val search = hasContentDescription(labels.getString(R.string.settings_search_btn))
+            compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(search).performClick()
+            val input = compose.onNode(hasSetTextAction() and isFocused())
+            fun checkSelection(id: Int, expected: String, query: String = labels.getString(id)) {
+                input.performTextReplacement(query)
+                val result = hasText(labels.getString(id)) and hasClickAction() and !hasSetTextAction()
+                compose.waitUntil(8_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(result).assertIsDisplayed().assertTextContains(expected, substring = true)
+            }
+            checkSelection(R.string.settings_search_item_ocr_switch,
+                labels.getString(ocrEngineLabelRes(settings.ocrEngine)), settings.ocrEngine.name)
+            capture("selected-engine")
+            checkSelection(R.string.settings_search_item_source_lang, Languages.nameOf(labels, settings.sourceLang))
+            checkSelection(R.string.settings_search_item_target_lang, Languages.nameOf(labels, settings.targetLang))
+            if (settings.translationOutputFollowRecognition) {
+                checkSelection(R.string.settings_translation_output_layout_label,
+                    labels.getString(R.string.settings_translation_output_follow))
+            }
+            capture("selected-layout")
         }
     }
 
