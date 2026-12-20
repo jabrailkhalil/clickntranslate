@@ -155,6 +155,39 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.deps.outcome == 'success' }}
         shell: pwsh
         run: python -X faulthandler tools/qa_windows_selection_target.py --output build/ui-native/selection-target/report.json
+      - name: Check native menu placement, hover delivery and platform integration
+        if: ${{ !cancelled() && inputs.native_desktop && steps.deps.outcome == 'success' }}
+        run: |
+          prefix=()
+          cases=(
+            tests/test_owned_window_monitors.py
+            tests/test_popup_monitor_coordinates.py::test_real_native_menu_follows_window_on_each_connected_screen
+            tests/test_control_hover_hints.py::test_native_hover_help_is_visible_inside_each_monitor_and_can_be_disabled
+          )
+          case "$RUNNER_OS" in
+            Linux)
+              prefix=(xvfb-run -a -s '-screen 0 1920x1200x24')
+              cases+=(tests/test_ocr_image_recovery.py)
+              ;;
+            Windows)
+              cases+=(
+                tests/test_package_navigation.py::test_real_lower_list_follows_its_owner_on_each_connected_screen
+                tests/test_companion_window_layer.py::test_windows_native_companion_recovers_lost_topmost_without_focus
+              )
+              ;;
+            macOS)
+              cases+=(
+                tests/test_package_navigation.py::test_real_lower_list_follows_its_owner_on_each_connected_screen
+                tests/test_macos_companion.py
+                tests/test_macos_shadow_mode.py::test_native_shadow_startup_menu_hotkey_close_and_dock_minimize
+                tests/test_macos_support.py::test_native_carbon_delivers_press_release_and_reregister
+                tests/test_macos_support.py::test_native_hotkey_conflict_with_another_process_is_reported
+                tests/test_macos_shutdown.py
+              )
+              ;;
+          esac
+          "${prefix[@]}" python tools/run_regression_tests.py --qt-platform "$QT_QPA_PLATFORM" \
+            --output build/ui-native/integration --basetemp build/ui-native/integration/cases "${cases[@]}"
       - name: Exercise language lists, package actions and fixed dialog layout
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
@@ -210,6 +243,8 @@ jobs:
             build/ui-native/widgets/
             build/ui-native/checks/results.xml
             build/ui-native/checks/run.json
+            build/ui-native/integration/results.xml
+            build/ui-native/integration/run.json
             build/ui-native/radial/
             build/ui-native/tmp/**/*.png
             build/ui-native/shadow-login/
