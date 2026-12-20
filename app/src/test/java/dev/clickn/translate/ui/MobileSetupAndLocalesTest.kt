@@ -4,6 +4,11 @@ import dev.clickn.translate.R
 import dev.clickn.translate.data.PaddleModelVersion
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -163,6 +168,16 @@ class MobileSetupAndLocalesTest {
         val required = mapOf(
             "settings_baidu_lang_label" to listOf("language_type"),
             "settings_tencent_lang_label" to listOf("LanguageType"),
+            "update_dialog_failed_format" to listOf("api.github.com"),
+            "err_umi_ocr_no_url" to listOf("Umi-OCR"),
+            "err_luna_ocr_no_url" to listOf("LunaTranslator OCR"),
+            "err_openai_no_choices" to listOf("choices.message.content"),
+            "err_deepl_no_translation" to listOf("translations.text"),
+            "sakura_fallback_dialog_message_configured" to listOf("OpenAI"),
+            "sakura_fallback_dialog_message_missing" to listOf("OpenAI"),
+            "settings_dbnet_prob_desc" to listOf("DBNet", "thresh"),
+            "settings_dbnet_score_desc" to listOf("box_thresh"),
+            "settings_dbnet_unclip_desc" to listOf("unclip_ratio"),
             "settings_volc_tip" to listOf("cn-north-1", "TextList"),
             "settings_niutrans_flash" to listOf("Flash"),
             "settings_niutrans_pro" to listOf("Pro"),
@@ -223,6 +238,24 @@ class MobileSetupAndLocalesTest {
                 }
             }
         }
+    }
+
+    @Test fun localizedDictionaryExamplesRemainValidJsonWithIdenticalFieldNamesAndTypes() {
+        fun structure(value: JsonElement): JsonElement = when (value) {
+            is JsonObject -> JsonObject(value.mapValues { structure(it.value) })
+            is JsonArray -> JsonArray(value.map(::structure))
+            is JsonPrimitive -> if (value.isString) JsonPrimitive("") else value
+        }
+        fun example(locale: String): JsonElement {
+            val text = resources(locale).getValue("default_dictionary_prompt")
+                .replace("\\n", "\n").replace("\\\"", "\"")
+            val start = text.indexOf("\n{") + 1
+            val end = text.lastIndexOf("\n}") + 2
+            assertTrue("$locale dictionary example", start > 0 && end > start)
+            return structure(Json.parseToJsonElement(text.substring(start, end)))
+        }
+        val expected = example("values")
+        for (locale in translatedFolders) assertEquals(locale, expected, example(locale))
     }
 
     private fun resources(directory: String): Map<String, String> = buildMap {
