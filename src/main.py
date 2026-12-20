@@ -16334,6 +16334,7 @@ class DarkThemeApp(QMainWindow):
             return
         # Terminal close owns cancellation, unlike the tray hide above. A
         # completion already queued on Qt must not copy, save or reopen UI.
+        self.force_quit = True
         if getattr(self, '_main_translation_running', False):
             self._main_discard_result = True
             self._argos_cancel_requested.set()
@@ -16344,10 +16345,6 @@ class DarkThemeApp(QMainWindow):
             self.save_config()
             super().closeEvent(event)
             return
-        if not self.force_quit and not self.has_tray():
-            # Без трея прятать окно некуда: закрытие означает выход, иначе
-            # процесс остался бы работать без единого способа его вернуть.
-            self.force_quit = True
 
         # Если force_quit=True, то выполняем полноценный выход
         assistant = getattr(self, '_desktop_assistant', None)
