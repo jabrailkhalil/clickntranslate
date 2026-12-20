@@ -136,6 +136,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.lifecycle.viewModelScope
 import dev.clickn.translate.R
+import dev.clickn.translate.util.copyTextOrNotify
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.Settings
@@ -986,6 +987,7 @@ private fun GalleryResultTextSection(
 ) {
     val context = LocalContext.current
     var textActions by remember(text) { mutableStateOf(false) }
+    val share = shareTranslationAction(text)
     val scrollState = rememberScrollState()
     Column(
         modifier = modifier
@@ -1002,16 +1004,11 @@ private fun GalleryResultTextSection(
                 DropdownMenu(expanded = textActions, onDismissRequest = { textActions = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.gallery_text_copy)) }, onClick = {
                         textActions = false
-                        context.getSystemService(android.content.ClipboardManager::class.java)
-                            .setPrimaryClip(android.content.ClipData.newPlainText(title, text))
+                        context.copyTextOrNotify(text, title)
                     })
                     DropdownMenuItem(text = { Text(stringResource(R.string.gallery_text_share)) }, onClick = {
                         textActions = false
-                        context.startActivity(android.content.Intent.createChooser(android.content.Intent(
-                            android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_TEXT, text)
-                        }, null))
+                        share()
                     })
                 }
             }

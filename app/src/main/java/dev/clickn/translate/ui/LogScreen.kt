@@ -1,7 +1,6 @@
 package dev.clickn.translate.ui
 
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -40,6 +39,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.clickn.translate.R
 import dev.clickn.translate.data.LogRepository
 import dev.clickn.translate.util.GraphemeBreaks
+import dev.clickn.translate.util.tryCopyText
 import java.io.File
 import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
@@ -93,7 +93,8 @@ fun LogScreen(onBack: () -> Unit, viewModel: LogViewModel = hiltViewModel()) {
     val copy: (List<LogRepository.Entry>, String?) -> Unit = { selection, singleMessage ->
         scope.launch {
             val text = singleMessage ?: withContext(Dispatchers.Default) { formatLogExport(context, selection) }
-            val message = when (copyLogText(text) { copyLog(context, it) }) {
+            val label = context.getString(R.string.log_clipboard_label)
+            val message = when (copyLogText(text) { context.tryCopyText(it, label) }) {
                 LogCopyResult.FAILED -> context.getString(R.string.log_snack_copy_failed)
                 LogCopyResult.PREFIX -> context.getString(R.string.log_snack_copied_summary)
                 LogCopyResult.FULL -> if (singleMessage != null) {
@@ -427,14 +428,6 @@ private fun formatLogExport(
     }
 }
 
-private fun copyLog(context: Context, text: String): Boolean = try {
-    val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.log_clipboard_label), text))
-    clipboard != null
-} catch (_: RuntimeException) {
-    false
-}
-
 internal enum class LogCopyResult { FULL, PREFIX, FAILED }
 
 internal fun copyLogText(text: String, write: (String) -> Boolean): LogCopyResult {
@@ -464,7 +457,7 @@ internal fun previewLogText(text: String, maxChars: Int = 2048, maxLines: Int = 
     return LogPreview(text.substring(0, end), true, text.length - end)
 }
 
-internal fun shouldShareLogAsFile(text: String): Boolean = text.length > 256 * 1024
+internal fun shouldShareLogAsFile(text: String): Boolean = text.length > MAX_INLINE_TEXT_CHARS
 
 internal fun nextLogPageLimit(currentLimit: Int, totalCount: Int, pageSize: Int): Int {
     val total = totalCount.coerceAtLeast(0)

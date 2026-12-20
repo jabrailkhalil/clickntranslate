@@ -1,8 +1,6 @@
 package dev.clickn.translate.overlay
 
 import android.app.Dialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -20,6 +18,7 @@ import dev.clickn.translate.R
 import dev.clickn.translate.data.OverlayTheme
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.util.VerticalDiagnosticLog
+import dev.clickn.translate.util.copyTextOrNotify
 
 class TranslationBlockCopyOverlay(private val context: Context, private val onDismissed: () -> Unit = {}) {
     private var shown: Dialog? = null
@@ -100,7 +99,7 @@ class TranslationBlockCopyOverlay(private val context: Context, private val onDi
             }
         })
         surface.body(body)
-        fun copyButton(id: Int, enabled: Boolean, copy: () -> Unit) = text(context.getString(id), 13f, colors.accent).apply {
+        fun copyButton(id: Int, enabled: Boolean, copy: () -> Boolean) = text(context.getString(id), 13f, colors.accent).apply {
             val horizontal = surface.px(12)
             val vertical = surface.px(5)
             setPadding(horizontal, vertical, horizontal, vertical)
@@ -111,10 +110,13 @@ class TranslationBlockCopyOverlay(private val context: Context, private val onDi
             alpha = if (enabled) 1f else .45f
             val restore = Runnable { if (isAttachedToWindow) setText(id) }
             setOnClickListener {
-                copy()
-                setText(R.string.word_card_btn_copied)
                 removeCallbacks(restore)
-                postDelayed(restore, 1200)
+                if (copy()) {
+                    setText(R.string.word_card_btn_copied)
+                    postDelayed(restore, 1200)
+                } else {
+                    setText(id)
+                }
             }
         }
         val actionRow = row().apply {
@@ -159,7 +161,5 @@ class TranslationBlockCopyOverlay(private val context: Context, private val onDi
         }
     }
 
-    private fun copyToClipboard(text: String) {
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("translation", text))
-    }
+    private fun copyToClipboard(text: String) = context.copyTextOrNotify(text)
 }
