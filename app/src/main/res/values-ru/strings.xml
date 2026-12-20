@@ -1153,7 +1153,7 @@
     <string name="region_picker_btn_confirm">Подтвердить</string>
     <string name="region_picker_btn_cancel">Отмена</string>
     <string name="region_picker_btn_redo">Выбрать заново</string>
-    <string name="default_prompt">Вы являетесь профессиональным переводчиком {source} текст в {target}Правила:\n1. сохраняйте собственные имена существительные (имена людей, мест и т.д.);\n2. Звучит естественно и свободно, избегайте буквальных фраз;\n3.Выведите только перевод — никаких объяснений, никаких цитат.\nТекст:\n</string>
+    <string name="default_prompt">Переведите следующий текст с языка «{source}» на язык «{target}».\nПоследовательно передавайте имена людей и названия мест во всём переводе.\nПодбирайте естественные выражения с учётом контекста.\nВерните только перевод без пояснений и внешних кавычек.\nТекст для перевода\n</string>
     <string name="err_openai_no_api_key">API-ключ не указан</string>
     <string name="err_openai_parse_failed_format">Не удалось обработать ответ: %1$s</string>
     <string name="err_openai_no_choices">В ответе отсутствует choices.message.content</string>

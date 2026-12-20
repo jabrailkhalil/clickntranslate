@@ -814,7 +814,7 @@ internal suspend fun editorPresetId(draft: Settings, eligible: suspend (Settings
         ?: candidates.firstOrNull { it.id in allowed }?.id.orEmpty()
 }
 
-private fun localizedPromptDefaults(context: Context): List<String> {
+internal fun localizedPromptDefaults(context: Context): List<String> {
     val names = LinkedHashSet<String>()
     context.resources.getXml(R.xml.locales_config).use { parser ->
         while (parser.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
@@ -826,6 +826,8 @@ private fun localizedPromptDefaults(context: Context): List<String> {
             }
         }
     }
+    // Keep comparisons exact: even a one-character edit belongs to the user.
+    names.addAll(context.resources.getStringArray(R.array.legacy_translation_prompts))
     return names.toList()
 }
 

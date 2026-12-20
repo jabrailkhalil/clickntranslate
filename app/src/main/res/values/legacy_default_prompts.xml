@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Preserve the exact defaults shipped in 1.8.3, including spelling and whitespace.
+         Used only to recognize unedited templates during a settings upgrade. -->
+    <string-array name="legacy_translation_prompts" translatable="false">
+        <!-- de -->
+        <item>Sie sind ein professioneller Übersetzer {source} Text in {target}. Regeln:\n1. Halten Sie die richtigen Nomen (Namen der Menschen, Orte, etc.);\n2. Klingt natürlich und fließend, vermeiden wörtliche Phrasierung;\n3. Nur die Übersetzung ausgeben — keine Erklärungen, keine Zitate.\nText:\n</item>
+        <!-- fr -->
+        <item>Vous êtes un traducteur professionnel {source}  texte dans {target}. Règles :\n1. Garder les noms appropriés (noms des personnes, lieux, etc.);\n2. Saine nature et couramment, évitez les phrasés littérales;\n3. Produit la traduction seulement — pas d\'explications, pas de citations.\n Texte :\n</item>
+        <!-- es -->
+        <item>Usted es un traductor profesional. Traducir lo siguiente {source} texto en {target}Reglas:\n1. Mantener los nombres apropiados (nombres de personas, lugares, etc.);\n2. Sonido natural y fluido, evite la frase literal;\n3. Exponer la traducción solamente —sin explicaciones, sin presupuestos.\nTexto:\n</item>
+        <!-- ru -->
+        <item>Вы являетесь профессиональным переводчиком {source} текст в {target}Правила:\n1. сохраняйте собственные имена существительные (имена людей, мест и т.д.);\n2. Звучит естественно и свободно, избегайте буквальных фраз;\n3.Выведите только перевод — никаких объяснений, никаких цитат.\nТекст:\n</item>
+    </string-array>
+</resources>
