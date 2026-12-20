@@ -112,8 +112,10 @@ class MiniMaxVoiceJourneyTest {
         shot("07-design")
         fun field(label: Int) = compose.onNode(hasText(s(label)) and hasSetTextAction())
         field(R.string.settings_tts_minimax_design_prompt).performTextReplacement("A synthetic neutral narrator")
+        shot("07-prompt")
         compose.onNode(hasText(s(R.string.settings_tts_minimax_design_ai_generate)) or
-            hasContentDescription(s(R.string.settings_tts_minimax_design_ai_generate))).performClick()
+            hasContentDescription(s(R.string.settings_tts_minimax_design_ai_generate)))
+            .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.onNodeWithText("A synthetic neutral narrator, clearly articulated").assertExists()
         field(R.string.settings_tts_minimax_design_preview_text).performTextReplacement("A local test sample.")
         val create = compose.onNode(hasText(s(R.string.settings_tts_minimax_create)) and hasClickAction())

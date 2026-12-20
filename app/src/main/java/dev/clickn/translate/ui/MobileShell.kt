@@ -552,7 +552,7 @@ internal fun TextWorkspace(settings: Settings, input: String, state: MobileTrans
             // The final item is always the result card, including its empty and busy states.
             if (state.result.isNotEmpty() || state.error != null) {
                 val last = list.layoutInfo.totalItemsCount - 1
-                if (last >= 0) list.scrollToItem(last)
+                if (last >= 0) list.requestScrollToItem(last)
             }
         }
     }

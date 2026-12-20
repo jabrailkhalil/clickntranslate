@@ -93,11 +93,13 @@ private fun <T> SearchSheet(
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    LaunchedEffect(query) { list.scrollToItem(0) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
         Column(Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 600.dp).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+            OutlinedTextField(value = query, onValueChange = {
+                query = it
+                list.requestScrollToItem(0)
+            }, singleLine = true,
                 placeholder = { Text(stringResource(R.string.lang_picker_search_placeholder)) },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 modifier = Modifier.fillMaxWidth().focusRequester(requester).onGloballyPositioned { field ->

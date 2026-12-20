@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,6 +29,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -233,36 +236,44 @@ private fun VoiceManager(
     Dialog(onDismissRequest = { if (!working) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Scaffold(Modifier.fillMaxSize(), containerColor = MaterialTheme.colorScheme.background) { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).safeDrawingPadding()) {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.settings_tts_minimax_voice_manager_title)) },
-                    navigationIcon = { VoiceIcon(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, !working, close) },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SecondaryTabRow(selectedTabIndex = tab.ordinal) {
-                    VoiceTab.entries.forEach { section ->
-                        Tab(selected = tab == section, onClick = { tab = section }, text = { Text(stringResource(section.label)) })
+            BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).safeDrawingPadding()) {
+                // On short displays a tall keyboard leaves too little room for the first
+                // result. Keep Back in the search field while the header is collapsed.
+                val compactCatalog = tab == VoiceTab.CATALOG && maxHeight < 320.dp
+                Column(Modifier.fillMaxSize()) {
+                    if (!compactCatalog) {
+                        TopAppBar(
+                            title = { Text(stringResource(R.string.settings_tts_minimax_voice_manager_title)) },
+                            navigationIcon = { VoiceIcon(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, !working, close) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                }
-                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    when (tab) {
-                        VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh,
-                            onEditQuery = { messages.currentSnackbarData?.dismiss() },
-                            choose = { choice = it }) { id, language ->
-                            request {
-                                val sample = miniMaxVoicePreviewText(language, previewLocale)
-                                changeSample(sample)
-                                actions.preview(id, sample)
+                    SecondaryTabRow(selectedTabIndex = tab.ordinal) {
+                        VoiceTab.entries.forEach { section ->
+                            Tab(selected = tab == section, onClick = { tab = section }, text = { Text(stringResource(section.label)) })
+                        }
+                    }
+                    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        when (tab) {
+                            VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh,
+                                onEditQuery = { messages.currentSnackbarData?.dismiss() },
+                                inlineBack = if (compactCatalog) close else null,
+                                choose = { choice = it }) { id, language ->
+                                request {
+                                    val sample = miniMaxVoicePreviewText(language, previewLocale)
+                                    changeSample(sample)
+                                    actions.preview(id, sample)
+                                }
+                            }
+                            VoiceTab.CLONE -> CloneVoiceForm(baseUrl, apiKey, working) { choice = VoiceChoice.Clone(it) }
+                            VoiceTab.DESIGN -> DesignVoiceForm(baseUrl, apiKey, working, trial != null, playing, ::replay, actions.refine) {
+                                choice = VoiceChoice.Design(it)
                             }
                         }
-                        VoiceTab.CLONE -> CloneVoiceForm(baseUrl, apiKey, working) { choice = VoiceChoice.Clone(it) }
-                        VoiceTab.DESIGN -> DesignVoiceForm(baseUrl, apiKey, working, trial != null, playing, ::replay, actions.refine) {
-                            choice = VoiceChoice.Design(it)
-                        }
                     }
+                    // Reserve the message's own space so it cannot intercept the trial or a catalog action.
+                    SnackbarHost(messages)
                 }
-                // Reserve the message's own space so it cannot intercept the trial or a catalog action.
-                SnackbarHost(messages)
             }
         }
     }
@@ -338,9 +349,11 @@ private fun VoiceCatalog(
     busy: Boolean,
     onRefresh: () -> Unit,
     onEditQuery: () -> Unit,
+    inlineBack: (() -> Unit)?,
     choose: (VoiceChoice) -> Unit,
     preview: (String, String) -> Unit,
 ) {
+    val results = rememberLazyListState()
     var query by remember { mutableStateOf("") }
     fun editQuery(value: String) {
         if (value == query) return
@@ -348,15 +361,16 @@ private fun VoiceCatalog(
         // between the search field and the keyboard, hiding the next match.
         onEditQuery()
         query = value
+        // Apply the new filter and list position together. A synchronous
+        // scroll during the dialog's initial measure can re-enter layout.
+        results.requestScrollToItem(0)
     }
     val voices = directory.voices
     val account = remember(query, voices) { searchMiniMaxManagedVoices(query, voices) }
     val system = remember(query) { searchMiniMaxSystemVoices(query) }
-    val focus = LocalFocusManager.current
+    val resultsFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    val results = rememberLazyListState()
     val count = account.size + system.size
-    LaunchedEffect(query) { results.scrollToItem(0) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 340.dp
         val compactSearch = compact && query.isNotBlank()
@@ -367,10 +381,15 @@ private fun VoiceCatalog(
                 label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
-                    focus.clearFocus()
+                    // Clearing focus alone can reselect the editor on Android 8.
+                    // Hand navigation to the matches without choosing a paid preview.
+                    resultsFocus.requestFocus()
                     keyboard?.hide()
                 }),
-                singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
+                singleLine = true, leadingIcon = {
+                    if (inlineBack != null) VoiceIcon(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, !busy, inlineBack)
+                    else Icon(Icons.Default.Search, null)
+                },
                 trailingIcon = if (query.isEmpty()) null else {
                     { IconButton(onClick = { editQuery("") }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
                 },
@@ -384,7 +403,7 @@ private fun VoiceCatalog(
                 if (!compact) VoiceCatalogHints(canConnect)
             }
 
-            LazyColumn(Modifier.weight(1f), state = results) {
+            LazyColumn(Modifier.weight(1f).focusRequester(resultsFocus).focusable(), state = results) {
                 if (system.isEmpty() && account.isEmpty() && query.isNotBlank()) {
                     item("no-results") { Text(stringResource(R.string.settings_tts_minimax_voice_no_results), Modifier.padding(16.dp)) }
                 }

@@ -232,7 +232,7 @@ for variant in light-en dark-ru; do
   output="$report/voice-$variant"
   source="files/qa-voice-manager/regular/$variant"
   mkdir -p "$output"
-  for state in 01-field 02-catalog 03-no-results 03-search-match 04-delete 05-use 06-clone 07-design 08-create 09-designed; do
+  for state in 01-field 02-catalog 03-no-results 03-search-match 04-delete 05-use 06-clone 07-design 07-prompt 08-create 09-designed; do
     for ext in png json; do
       name="$state.$ext"
       if adb -s "$serial" shell run-as dev.clickn.translate.debug test -s "$source/$name"; then
