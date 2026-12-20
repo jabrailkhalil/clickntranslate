@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.system.Os
 import android.text.Layout
@@ -56,6 +57,38 @@ class ArabicMarksIntegrationTest {
     private val args = InstrumentationRegistry.getArguments()
     private val root get() = File(runner.targetContext.cacheDir, "arabic-marks")
     private val version = PaddleModelVersion.V5_ARABIC
+
+    @Test fun movingAnUncertainFathaRequiresAClippedStrokeAndTwoMatchingWordCrops() {
+        val bitmap = Bitmap.createBitmap(92, 82, Bitmap.Config.ARGB_8888)
+        val quad = DBPostprocessor.Quad(PointF(20f, 21f), PointF(74f, 21f), PointF(74f, 61f), PointF(20f, 61f))
+        fun candidate(word: String, endScore: Float) = PaddleRecognitionCandidate(
+            word, .95f, PaddleCropOrientation.ORIGINAL, targetWidth = 54, ctcSteps = 10,
+            ctcTokens = word.reversed().mapIndexed { i, c ->
+                PaddleCtcToken(c.toString(), i * 2 + 1, if (i == 0) endScore else .95f)
+            })
+        fun checkReading(weak: Float = .38f, second: String = "مَلَك"): String =
+            ArabicWordMarks.refine(bitmap, quad, candidate("مَلكَ", weak), ArabicWordMarks.Budget(), {}) { crop, first ->
+                // The word extends beyond the detector, including two pixels of the final letter.
+                assertTrue(crop.width >= 55)
+                candidate(if (first) "مَلَك" else second, .95f)
+            }.text
+        try {
+            bitmap.eraseColor(Color.BLACK)
+            for (x in 18..72) bitmap.setPixel(x, 54, Color.WHITE)
+            for (y in 29..54) bitmap.setPixel(50, y, Color.WHITE)
+            assertEquals("مَلكَ", checkReading())
+            for (x in 43..54) {
+                val y = 21 - (x - 43) / 2
+                bitmap.setPixel(x, y, Color.WHITE)
+                bitmap.setPixel(x, y + 1, Color.WHITE)
+            }
+            assertEquals("مَلَك", checkReading())
+            assertEquals("مَلكَ", checkReading(weak = .91f))
+            assertEquals("مَلكَ", checkReading(second = "مَلِك"))
+            for (x in 45..52) bitmap.setPixel(x, 26, Color.WHITE)
+            assertEquals("مَلكَ", checkReading())
+        } finally { bitmap.recycle() }
+    }
 
     @Test fun aSecondDetachedMarkBelowAFathaPreventsShaddaRemoval() {
         val width = 40

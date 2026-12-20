@@ -38,4 +38,29 @@ class ArabicWordMarksTest {
         assertNull(ArabicWordMarks.addition("لَك", reading("مَلَك")))
         assertNull(ArabicWordMarks.addition("َلق", reading("مَلَك")))
     }
+
+    @Test fun onlyAWeakFinalFathaWithAnEarlierVowelAndAnEmptySlotCanMove() {
+        assertEquals(true, ArabicWordMarks.mayHaveDisplacedFatha("مَلكَ", .38f))
+        assertEquals(false, ArabicWordMarks.mayHaveDisplacedFatha("مَلكَ", .5f))
+        assertEquals(false, ArabicWordMarks.mayHaveDisplacedFatha("مَلكَ", Float.NaN))
+        assertEquals(false, ArabicWordMarks.mayHaveDisplacedFatha("مَلّكَ", .35f))
+        assertEquals(false, ArabicWordMarks.mayHaveDisplacedFatha("مَلِكَ", .35f))
+        assertEquals(false, ArabicWordMarks.mayHaveDisplacedFatha("مَلكِ", .35f))
+        assertEquals(false, ArabicWordMarks.mayHaveDisplacedFatha("الملكَ", .35f))
+    }
+
+    @Test fun realignmentCannotChangeLettersVowelKindOrAnyEarlierMark() {
+        val source = "مَلكَ"
+        assertEquals("مَلَك", ArabicWordMarks.realignedFatha(source, reading("مَلَك")))
+        assertEquals("عَلَم", ArabicWordMarks.realignedFatha("عَلمَ", reading("عَلَم")))
+        for (text in listOf("مَلِك", "مُلكَ", "مَلك", "مَلَكَ", "مَلَق", "ملك", "")) {
+            assertNull(text, ArabicWordMarks.realignedFatha(source, reading(text)))
+        }
+        val predicted = reading("مَلَك")
+        val weak = predicted.ctcTokens.toMutableList()
+        weak[1] = weak[1].copy(peakConfidence = .55f)
+        assertNull(ArabicWordMarks.realignedFatha(source, predicted.copy(ctcTokens = weak)))
+        assertNull(ArabicWordMarks.realignedFatha(source, predicted.copy(score = .65f)))
+        assertNull(ArabicWordMarks.realignedFatha(source, predicted.copy(ctcTokens = emptyList())))
+    }
 }
