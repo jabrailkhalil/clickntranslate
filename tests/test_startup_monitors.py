@@ -1,4 +1,5 @@
 """The OS primary display starts the session; moving the welcome card chooses the next one."""
+import os
 from unittest.mock import patch
 
 import pytest
@@ -40,6 +41,8 @@ def main_window(tmp_path):
 def other_monitor(app):
     secondary = next((s for s in app.screens() if s != app.primaryScreen()), None)
     if secondary is None:
+        if os.environ.get("CNT_QA_NEEDS_SECOND_DISPLAY") == "1":
+            pytest.fail("The dedicated test desktop lost its second display")
         pytest.skip('A second connected monitor is required')
     return secondary
 
