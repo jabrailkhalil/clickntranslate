@@ -135,7 +135,10 @@
     <string name="gallery_tasks_title">Translation tasks</string>
     <string name="gallery_tasks_new">New task</string>
     <string name="gallery_tasks_empty">No gallery translation tasks yet.</string>
-    <string name="gallery_task_images">%1$d images</string>
+    <plurals name="gallery_task_images">
+        <item quantity="one">%1$d image</item>
+        <item quantity="other">%1$d images</item>
+    </plurals>
     <string name="gallery_task_settings_summary">Recognition engine — %1$s\nTranslator — %2$s\nLanguages — %3$s → %4$s</string>
     <string name="gallery_task_progress_label">Progress</string>
     <string name="gallery_task_duration">Duration %1$s</string>
@@ -162,8 +165,14 @@
     <string name="gallery_export_action">Save as…</string>
     <string name="gallery_export_floating_unavailable">Choose a display mode that places text on the image to export a translated image.</string>
     <string name="gallery_exporting">Exporting %1$d / %2$d</string>
-    <string name="gallery_export_success">Exported %1$d translated image(s).</string>
-    <string name="gallery_export_partial">Exported %1$d image(s); %2$d failed.</string>
+    <plurals name="gallery_export_success">
+        <item quantity="one">Saved %1$d file.</item>
+        <item quantity="other">Saved %1$d files.</item>
+    </plurals>
+    <plurals name="gallery_export_failed_count">
+        <item quantity="one">Could not save %1$d file.</item>
+        <item quantity="other">Could not save %1$d files.</item>
+    </plurals>
     <string name="gallery_export_empty">There are no successful results to export.</string>
     <string name="gallery_export_failed">Export failed: %1$s</string>
     <string name="gallery_preview_selected_name">Image %1$d</string>

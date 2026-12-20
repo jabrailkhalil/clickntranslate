@@ -133,7 +133,9 @@
     <string name="gallery_tasks_title">翻译任务</string>
     <string name="gallery_tasks_new">新建任务</string>
     <string name="gallery_tasks_empty">还没有相册翻译任务。</string>
-    <string name="gallery_task_images">%1$d 张图片</string>
+    <plurals name="gallery_task_images">
+        <item quantity="other">%1$d 张图片</item>
+    </plurals>
     <string name="gallery_task_settings_summary">OCR：%1$s\n翻译：%2$s\n语言：%3$s → %4$s</string>
     <string name="gallery_task_progress_label">进度</string>
     <string name="gallery_task_duration">耗时 %1$s</string>
@@ -160,8 +162,12 @@
     <string name="gallery_export_action">另存为…</string>
     <string name="gallery_export_floating_unavailable">悬浮窗口模式不支持导出译图</string>
     <string name="gallery_exporting">正在导出 %1$d / %2$d</string>
-    <string name="gallery_export_success">已导出 %1$d 张译图。</string>
-    <string name="gallery_export_partial">已导出 %1$d 张，失败 %2$d 张。</string>
+    <plurals name="gallery_export_success">
+        <item quantity="other">已保存 %1$d 个文件。</item>
+    </plurals>
+    <plurals name="gallery_export_failed_count">
+        <item quantity="other">未能保存 %1$d 个文件。</item>
+    </plurals>
     <string name="gallery_export_empty">没有可导出的成功结果。</string>
     <string name="gallery_export_failed">导出失败：%1$s</string>
     <string name="gallery_preview_selected_name">第 %1$d 张图片</string>

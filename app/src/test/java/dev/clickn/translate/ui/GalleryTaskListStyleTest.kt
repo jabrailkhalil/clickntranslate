@@ -121,7 +121,7 @@ class GalleryTaskListStyleTest {
             ),
             Case(
                 "summary no longer titles itself with an image count",
-                "R.string.gallery_task_images",
+                "gallery_task_images",
                 false,
             ),
             Case(

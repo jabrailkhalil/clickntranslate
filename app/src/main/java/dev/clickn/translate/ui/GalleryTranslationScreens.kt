@@ -544,7 +544,20 @@ fun GalleryTranslationTasksScreen(
 }
 
 internal class GalleryExportSession(private val scope: CoroutineScope) {
-    class Report(val task: String, val result: dev.clickn.translate.gallery.GalleryExportResult?, val error: String?)
+    class Report(val task: String, val result: dev.clickn.translate.gallery.GalleryExportResult?, val error: String?) {
+        fun message(context: Context): String {
+            val stats = result ?: return context.getString(R.string.gallery_export_failed, error)
+            if (stats.total == 0) return context.getString(R.string.gallery_export_empty)
+            // Both PNG and text-only tasks save files. Pluralize each outcome
+            // independently and never report a successful save when all failed.
+            return buildList {
+                if (stats.exported > 0) add(context.resources.getQuantityString(
+                    R.plurals.gallery_export_success, stats.exported, stats.exported))
+                if (stats.failed > 0) add(context.resources.getQuantityString(
+                    R.plurals.gallery_export_failed_count, stats.failed, stats.failed))
+            }.joinToString(" ")
+        }
+    }
     var activeTask by mutableStateOf<String?>(null)
         private set
     var progress by mutableStateOf<GalleryExportProgress?>(null)
@@ -620,13 +633,7 @@ fun GalleryTranslationTaskDetailScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(report, taskId, lifecycle) {
         if (report == null || report.task != taskId) return@LaunchedEffect
-        val stats = report.result
-        val message = when {
-            stats == null -> context.getString(R.string.gallery_export_failed, report.error)
-            stats.total == 0 -> context.getString(R.string.gallery_export_empty)
-            stats.failed > 0 -> context.getString(R.string.gallery_export_partial, stats.exported, stats.failed)
-            else -> context.getString(R.string.gallery_export_success, stats.exported)
-        }
+        val message = report.message(context)
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             exports.present(report) { snackbarHostState.showSnackbar(message) }
         }

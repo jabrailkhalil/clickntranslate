@@ -188,19 +188,19 @@ class GalleryTranslationExportContractTest {
                     renderer.contains("VerticalTextDrawer.draw"),
             ),
             Case(
-                "both locales contain complete export feedback",
-                listOf(
-                    "gallery_export_action",
-                    "gallery_export_floating_unavailable",
-                    "gallery_exporting",
-                    "gallery_export_success",
-                    "gallery_export_partial",
-                    "gallery_export_empty",
-                    "gallery_export_failed",
-                    "gallery_task_more_actions",
-                ).all { name ->
-                    """<string name="$name">""" in english &&
-                        """<string name="$name">""" in chinese
+                "all locales contain complete export feedback for partial and complete saves",
+                listOf("values", "values-zh-rCN", "values-ru", "values-de", "values-es", "values-fr").all { folder ->
+                    val strings = sourceFile("src/main/res/$folder/strings.xml").readText()
+                    listOf(
+                        "gallery_export_action",
+                        "gallery_export_floating_unavailable",
+                        "gallery_exporting",
+                        "gallery_export_empty",
+                        "gallery_export_failed",
+                        "gallery_task_more_actions",
+                    ).all { name -> """<string name="$name">""" in strings } &&
+                        listOf("gallery_task_images", "gallery_export_success", "gallery_export_failed_count")
+                            .all { name -> """<plurals name="$name">""" in strings }
                 },
             ),
             Case(

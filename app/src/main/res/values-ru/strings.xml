@@ -113,7 +113,7 @@
         <item quantity="many">Выбрано %1$d изображений</item>
         <item quantity="other">Выбрано %1$d изображения</item>
     </plurals>
-    <string name="gallery_confirm_add_photos">Добавить больше изображений</string>
+    <string name="gallery_confirm_add_photos">Добавить ещё фото</string>
     <string name="gallery_confirm_remove_photo">Удалить изображение %1$d</string>
     <string name="gallery_confirm_empty_selection">Выберите хотя бы одно изображение для создания задачи.</string>
     <string name="gallery_confirm_settings">Настройки перевода</string>
@@ -136,7 +136,12 @@
     <string name="gallery_tasks_title">Задачи перевода</string>
     <string name="gallery_tasks_new">Новая задача</string>
     <string name="gallery_tasks_empty">Задач перевода изображений пока нет.</string>
-    <string name="gallery_task_images">Изображений: %1$d</string>
+    <plurals name="gallery_task_images">
+        <item quantity="one">%1$d изображение</item>
+        <item quantity="few">%1$d изображения</item>
+        <item quantity="many">%1$d изображений</item>
+        <item quantity="other">%1$d изображения</item>
+    </plurals>
     <string name="gallery_task_settings_summary">OCR: %1$s\nПереводчик: %2$s\nЯзыки: %3$s → %4$s</string>
     <string name="gallery_task_progress_label">Прогресс</string>
     <string name="gallery_task_duration">Время обработки: %1$s</string>
@@ -147,12 +152,12 @@
     <string name="gallery_task_open">Посмотреть результаты</string>
     <string name="gallery_task_cancel">Отменить задание</string>
     <string name="gallery_task_cancel_title">Отменить это задание?</string>
-    <string name="gallery_task_cancel_message">Обработка прекратится. Уже завершенные результаты будут сохранены.</string>
-    <string name="gallery_task_retry">Повторить обработку изображений с ошибками</string>
-    <string name="gallery_task_delete">Удалить задачу</string>
+    <string name="gallery_task_cancel_message">Обработка оставшихся изображений остановится. Готовые переводы останутся в задании.</string>
+    <string name="gallery_task_retry">Повторить для изображений с ошибками</string>
+    <string name="gallery_task_delete">Удалить задание</string>
     <string name="gallery_task_more_actions">Больше действий</string>
-    <string name="gallery_task_delete_title">Удалить эту задачу?</string>
-    <string name="gallery_task_delete_message">Результаты и сохранённые приложением копии изображений будут удалены. Исходные изображения останутся в галерее.</string>
+    <string name="gallery_task_delete_title">Удалить это задание?</string>
+    <string name="gallery_task_delete_message">Задание, результаты и копии изображений в приложении будут удалены. Оригиналы останутся в галерее.</string>
     <string name="gallery_task_detail_title">Результаты заданий</string>
     <string name="gallery_task_missing">Этой задачи больше не существует.</string>
     <string name="gallery_item_source">Оригинал</string>
@@ -163,8 +168,18 @@
     <string name="gallery_export_action">Сохранить как…</string>
     <string name="gallery_export_floating_unavailable">В режиме плавающего окна нельзя сохранить перевод поверх изображения</string>
     <string name="gallery_exporting">Сохраняем: %1$d / %2$d</string>
-    <string name="gallery_export_success">Сохранено переведённых изображений: %1$d.</string>
-    <string name="gallery_export_partial">Сохранено изображений: %1$d. Не удалось сохранить: %2$d.</string>
+    <plurals name="gallery_export_success">
+        <item quantity="one">Сохранён %1$d файл.</item>
+        <item quantity="few">Сохранено %1$d файла.</item>
+        <item quantity="many">Сохранено %1$d файлов.</item>
+        <item quantity="other">Сохранено %1$d файла.</item>
+    </plurals>
+    <plurals name="gallery_export_failed_count">
+        <item quantity="one">Не удалось сохранить %1$d файл.</item>
+        <item quantity="few">Не удалось сохранить %1$d файла.</item>
+        <item quantity="many">Не удалось сохранить %1$d файлов.</item>
+        <item quantity="other">Не удалось сохранить %1$d файла.</item>
+    </plurals>
     <string name="gallery_export_empty">Нет готовых результатов для сохранения.</string>
     <string name="gallery_export_failed">Не удалось сохранить: %1$s</string>
     <string name="gallery_preview_selected_name">Изображение %1$d</string>
