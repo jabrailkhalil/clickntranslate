@@ -3,6 +3,8 @@
 import math
 import unicodedata
 
+from ocr_paragraphs import cjk_boundary
+
 
 def is_rtl_text(text):
     directions = [unicodedata.bidirectional(c) for c in text]
@@ -42,15 +44,98 @@ def inline_reading_order(items, *, position, text):
     return [item for group in reversed(groups) for item in group]
 
 
-def windows_line_text(line):
-    """WinRT can return Arabic words in visual left-to-right order."""
-    words = list(getattr(line, 'words', ()) or ())
+def windows_word_rects(words):
+    """Unpositioned text can be copied, but has no reliable overlay bounds."""
+    try:
+        rects = [word.bounding_rect for word in words]
+        if all(r.width > 0 and r.height > 0 and
+               all(math.isfinite(n) for n in (r.x, r.y, r.width, r.height)) for r in rects):
+            return rects
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        pass
+    return []
+
+
+def windows_line_text(line, *, words=None):
+    """WinRT emits individual Han and kana glyphs, and Arabic words in visual order."""
+    if words is None:
+        words = list(getattr(line, 'words', ()) or ())
     if not words:
         return str(getattr(line, 'text', '') or '')
     if is_rtl_text(' '.join(str(word.text) for word in words)):
-        words = inline_reading_order(words, position=lambda word: float(word.bounding_rect.x),
-                                     text=lambda word: word.text)
-    return ' '.join(str(word.text) for word in words if str(word.text).strip())
+        try:
+            words = inline_reading_order(words, position=lambda word: float(word.bounding_rect.x),
+                                         text=lambda word: word.text)
+        except (AttributeError, TypeError, ValueError, OSError):
+            # Some results have text only. Keep the original reading order in that case.
+            if getattr(line, 'text', ''):
+                return str(line.text)
+    parts = []
+    previous = None
+    for word in words:
+        text = str(word.text).strip()
+        if not text:
+            continue
+        if previous is not None:
+            if unicodedata.category(text[0]).startswith('M'):
+                parts[-1] += text
+                previous = word
+                continue
+            join = cjk_boundary(parts[-1], text)
+            if join:
+                # Preserve a deliberate space between separate labels.
+                a, b = getattr(previous, 'bounding_rect', None), getattr(word, 'bounding_rect', None)
+                if a is not None and b is not None:
+                    join = b.x - (a.x + a.width) <= .6 * max(a.height, b.height)
+            if not join:
+                parts.append(' ')
+        parts.append(text)
+        previous = word
+    return ''.join(parts) or str(getattr(line, 'text', '') or '')
+
+
+def _korean_fragments(first, second):
+    """Repair a WinRT line break only when the gap matches an existing word space."""
+    if not first or not second or len(first) + len(second) < 3:
+        return None
+    if not all('\uac00' <= str(words[0].text)[:1] <= '\ud7a3' for words in (first, second)):
+        return None
+    if not windows_word_rects(first) or not windows_word_rects(second):
+        return None
+    left, right = sorted((first, second), key=lambda group: group[0].bounding_rect.x)
+    a, b = left[-1].bounding_rect, right[0].bounding_rect
+    height = min(a.height, b.height)
+    gap = b.x - (a.x + a.width)
+    if (height <= 0 or max(a.height, b.height) > 1.5 * height or not 0 <= gap <= 1.2 * height
+            or abs((a.y + a.height / 2) - (b.y + b.height / 2)) > .4 * height):
+        return None
+    for group in (left, right):
+        for before, after in zip(group, group[1:]):
+            rect = before.bounding_rect
+            spacing = after.bounding_rect.x - (rect.x + rect.width)
+            if abs(spacing - gap) <= .25 * height:
+                return left + right
+    return None
+
+
+def windows_ocr_lines(lines):
+    """Keep the text and its original word rectangles together for each OCR mode."""
+    pending = None
+    for line in lines:
+        try:
+            words = list(getattr(line, 'words', ()) or ())
+            joined = _korean_fragments(pending[1], words) if pending else None
+            text = windows_line_text(line, words=joined or words)
+        except (AttributeError, TypeError, ValueError, OSError):
+            text, words, joined = str(getattr(line, 'text', '') or ''), [], None
+        if joined:
+            pending = text, joined
+            continue
+        if pending:
+            yield pending
+        pending = text, words
+    if pending:
+        yield pending
 
 
 def ocr_box_bounds(box):
