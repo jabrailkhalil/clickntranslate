@@ -1845,7 +1845,8 @@ def translate_text(
     cached = cache.get(text, engine)
     if cached:
         print(f"Using cached translation ({len(text)} chars)")
-        return cached
+        # Older cache entries can contain a provider's trimmed reply.
+        return restore_boundary_whitespace(text, cached)
 
     online_engines = ['google', 'lingva', 'mymemory', 'libretranslate']
 
@@ -1863,6 +1864,7 @@ def translate_text(
     def _cache_and_return(result, actual_engine=None):
         """Save translation to cache and return."""
         result = _validated_translation(result, actual_engine or engine)
+        result = restore_boundary_whitespace(text, result)
         cache.save(text, result, actual_engine or engine)
         return result
 
