@@ -12,6 +12,8 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.app.ActivityOptionsCompat
@@ -153,10 +155,19 @@ class GlossaryAddJourneyTest {
         compose.onNode(firstImport).assertIsEnabled()
         assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
         f.capture("05-import-preview")
-        val issues = f.text(R.string.glossary_import_filter_problem, 1)
+        val issues = actionMatcher(f.text(R.string.glossary_import_filter_problem, 1))
         val lazyList = compose.onNode(hasScrollToIndexAction())
-        visibleControl(lazyList, actionMatcher(issues)).performClick()
+        lazyList.performScrollToNode(issues)
+        // The last tab is in a horizontal scroller inside the vertical list. A generic
+        // performScrollTo can keep retrying at the edge of the tab row indefinitely.
+        val tabs = compose.onNode(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and hasAnyDescendant(issues)
+        )
+        val range = tabs.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+        tabs.performSemanticsAction(SemanticsActions.ScrollBy) { it(range.maxValue() - range.value(), 0f) }
+        compose.onNode(issues).assertIsDisplayed().performClick().assertIsSelected()
         compose.onNodeWithText(f.text(R.string.glossary_import_status_empty_target)).assertExists()
+        compose.onNodeWithText("Station").assertDoesNotExist()
         f.capture("06-import-issues")
         lazyList.performScrollToIndex(0)
         val replace = f.text(R.string.glossary_import_conflict_overwrite)
