@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="library_modes_intro">Wähle hilfreiche Funktionen. Jeder Modus ist unabhängig; beim Ausschalten bleiben deine Einträge gespeichert.</string>
+    <string name="library_modes_intro">Wählen Sie die gewünschten Funktionen. Jeder Modus lässt sich einzeln ausschalten. Ihre Einträge bleiben gespeichert.</string>
     <string name="library_terms_mode">Eigene Begriffe</string>
-    <string name="library_terms_body">Lege Übersetzungen für Namen und wiederkehrende Begriffe fest. So bleibt ein Spielcharakter immer gleich benannt.</string>
+    <string name="library_terms_body">Legen Sie die Übersetzung für Namen und Begriffe fest. So behält eine Spielfigur in jeder Szene denselben Namen.</string>
     <string name="library_memory_mode">Korrigierte Übersetzungen</string>
-    <string name="library_memory_body">Verwende Übersetzungen erneut, die du in einer Ergebniskarte korrigiert hast.</string>
+    <string name="library_memory_body">Verwenden Sie Korrekturen aus der Ergebniskarte erneut, wenn derselbe Text wieder erscheint.</string>
     <string name="library_preservation_mode">Text unverändert lassen</string>
-    <string name="library_preservation_body">Lasse eigene Wörter wie Geräusche, Beschriftungen oder Namen auf dem Bildschirm unverändert.</string>
-    <string name="library_manage_count">Einträge öffnen (%1$d)</string>
+    <string name="library_preservation_body">Legen Sie fest, welche Geräuschwörter, Beschriftungen oder Namen im Original bleiben sollen.</string>
+    <string name="library_manage_count">Einträge verwalten (%1$d)</string>
     <string name="library_manga_pack">Japanische Manga-Geräusche</string>
-    <string name="library_manga_pack_body">Optionales Paket mit japanischen Lautwörtern. Passende Texte bleiben unverändert; die vollständige Liste erscheint nicht im Glossar.</string>
+    <string name="library_manga_pack_body">Passende japanische Geräuschwörter bleiben im Bild. Die Wörter aus diesem optionalen Paket werden nicht ins Glossar eingetragen.</string>
     <string name="setup_simple_appearance">Wähle ein angenehmes Design. Du kannst es später ändern.</string>
     <string name="floating_keep_visible">Taste sichtbar lassen</string>
     <string name="floating_keep_visible_body">Aus: Die Taste verschwindet nach 45 Sekunden ohne Aktion oder nach Schließen der Übersetzungskarte. Hole sie über die Aufnahmebenachrichtigung zurück. Anheften hält eine Karte offen.</string>

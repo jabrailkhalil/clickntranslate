@@ -1475,7 +1475,7 @@
     <string name="translation_correction_remember_summary">Reuse this correction the next time the same or similar source text is recognized.</string>
     <string name="translation_correction_glossary_format">Quick-add a term for %1$s</string>
     <string name="translation_correction_glossary_global">Quick-add a global term</string>
-    <string name="translation_correction_glossary_summary">Open the term editor to give a word or phrase its own translation.</string>
+    <string name="translation_correction_glossary_summary">Select this option to enter a word or phrase and its preferred translation.</string>
     <string name="translation_correction_glossary_source_hint">Source term</string>
     <string name="translation_correction_glossary_target_hint">Preferred translation</string>
     <string name="translation_correction_glossary_source_required">Source term cannot be empty</string>
@@ -2048,11 +2048,11 @@
     <string name="source_preservation_category">Keep source</string>
     <string name="source_preservation_empty">No source-preservation entries.</string>
     <string name="source_preservation_disable_all">Disable all source preservation</string>
-    <string name="source_preservation_disable_all_description">Switch this feature off to translate normally. Your saved entries will be available when you turn it on again.</string>
-    <string name="source_preservation_add">Add source preservation</string>
-    <string name="source_preservation_edit">Edit source preservation</string>
+    <string name="source_preservation_disable_all_description">Turn this switch on to translate text normally. Your entries stay saved. Turn it off to keep matching text in the original image again.</string>
+    <string name="source_preservation_add">Add text to keep</string>
+    <string name="source_preservation_edit">Edit text to keep</string>
     <string name="source_preservation_source">Exact source text</string>
-    <string name="source_preservation_delete_title">Delete source preservation?</string>
+    <string name="source_preservation_delete_title">Remove this text from the list?</string>
     <string name="source_preservation_delete_message">Remove “%1$s” from the preservation list? The next time the app recognizes it, it can translate and replace it.</string>
     <string name="translation_library_help_preserve_title">Keep source artwork</string>
     <string name="translation_library_help_preserve_body">Save an entire recognized block to keep its original lettering on screen. Matching the whole block lets surrounding sentences translate normally. The Japanese manga sound-effect list has its own switch and starts off.</string>
