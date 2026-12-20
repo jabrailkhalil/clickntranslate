@@ -983,7 +983,7 @@
     <string name="log_copy">复制到剪贴板</string>
     <string name="log_share">分享日志</string>
     <string name="log_clear">清空日志</string>
-    <string name="log_filter_all_format">全部 %1$d</string>
+    <string name="log_filter_all_format">全部 (%1$d)</string>
     <string name="log_filter_translate">翻译</string>
     <string name="log_filter_errors">错误</string>
     <string name="log_filter_capture">截屏</string>
@@ -997,9 +997,9 @@
     <string name="log_category_crash">崩溃</string>
     <string name="log_export_header_format">Click\'n\'Translate 运行日志（%1$d 条）</string>
     <string name="log_export_export_time">导出时间：</string>
-    <string name="log_export_source">原文: </string>
-    <string name="log_export_translated">译文: </string>
-    <string name="log_export_image">OCR 截图: </string>
+    <string name="log_export_source">原文：</string>
+    <string name="log_export_translated">译文：</string>
+    <string name="log_export_image">OCR 截图：</string>
     <string name="log_card_source_format">原文：%1$s</string>
     <string name="log_card_translated_format">译文：%1$s</string>
     <string name="log_capture_image_content_description">本条日志使用的 OCR 截图</string>
@@ -1012,16 +1012,17 @@
     <string name="log_export_action">导出</string>
     <string name="log_export_cancel">取消</string>
     <string name="log_snack_copied_format">已复制 %1$d 条日志到剪贴板</string>
-    <string name="log_snack_copied_full">已复制完整日志到剪贴板</string>
-    <string name="log_snack_copied_summary">日志过大，已复制摘要。如需完整日志，请用分享保存。</string>
+    <string name="log_snack_copied_full">已复制整条记录</string>
+    <string name="log_snack_copied_summary">仅复制了开头部分。如需完整内容，请选择分享。</string>
+    <string name="log_snack_copy_failed">复制失败。请尝试分享文本。</string>
     <string name="log_share_chooser">分享 / 保存日志</string>
     <string name="log_share_subject">Click\'n\'Translate 运行日志</string>
     <string name="log_clipboard_label">Click\'n\'Translate 运行日志</string>
     <string name="log_message_pair">原文 → 译文</string>
-    <string name="log_action_expand_full">展开完整日志</string>
+    <string name="log_action_expand_full">展开整条记录</string>
     <string name="log_action_collapse">收起</string>
-    <string name="log_action_copy_full">复制完整日志</string>
-    <string name="log_action_share_full">分享完整日志</string>
+    <string name="log_action_copy_full">复制整条记录</string>
+    <string name="log_action_share_full">分享整条记录</string>
     <!-- 语言选择器 -->
     <string name="lang_picker_search_placeholder">搜索语言</string>
     <string name="lang_picker_no_match">无匹配语言</string>

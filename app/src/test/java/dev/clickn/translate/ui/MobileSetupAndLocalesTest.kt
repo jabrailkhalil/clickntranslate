@@ -40,7 +40,7 @@ class MobileSetupAndLocalesTest {
 
     @Test fun allSixInterfaceLanguagesHaveEveryTranslatedStringAndMatchingFormatArguments() {
         val base = resources("values")
-        val placeholder = Regex("%(?:\\d+\\$)?[-+# 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]")
+        val placeholder = Regex("%(?:\\d+\\$)?[-+# 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]|\\{[A-Za-z_][A-Za-z0-9_]*\\}")
         for (locale in translatedFolders) {
             val strings = resources(locale)
             base.forEach { (key, value) ->
@@ -78,8 +78,24 @@ class MobileSetupAndLocalesTest {
         }
     }
 
+    @Test fun interfaceTextDoesNotDisplayUnresolvedHtmlEntities() {
+        val entity = Regex("""&\s*(?:#\s*\d+|amp|nbsp|lt|gt|quot|apos)\s*;""")
+        val invalid = (translatedFolders + "values").flatMap { locale ->
+            resources(locale).filterValues(entity::containsMatchIn).keys.map { "$locale/$it" }
+        }
+        assertTrue("Unexpected HTML entities in $invalid", invalid.isEmpty())
+    }
+
     @Test fun customServerAndVoiceHintsPreserveTheProtocolLiterals() {
         val required = mapOf(
+            "settings_thinking_format_openai_chat" to listOf("OpenAI Chat Completions"),
+            "settings_thinking_format_openai_responses" to listOf("OpenAI Responses"),
+            "settings_thinking_custom_json_hint" to listOf("JSON", "{effort}", "model", "messages", "stream"),
+            "settings_llm_encode_text_unicode_hint" to listOf("UTF-16", "\\\\uXXXX", "Base64"),
+            "settings_openai_top_p" to listOf("top_p"),
+            "settings_openai_top_p_format" to listOf("top_p"),
+            "settings_openai_request_options_reset_confirm_message" to listOf("top_p", "max_tokens"),
+            "settings_translation_preset_missing_paddle_format" to listOf("PP-OCR"),
             "settings_deepl_protocol_deeplx" to listOf("DeepLX"),
             "settings_deepl_protocol_deeplx_hint" to listOf("/translate", "DeepLX"),
             "settings_deepl_bearer_hint" to listOf("Bearer", "DeepL-Auth-Key"),

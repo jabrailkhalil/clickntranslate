@@ -72,6 +72,11 @@ class LogScreenJourneyTest {
         compose.onNodeWithText(ctx.getString(R.string.log_capture_image_dialog_title)).assertIsDisplayed()
         capture("05-image")
         Espresso.pressBack()
+        val expired = File(image.parentFile, "expired-capture.png")
+        compose.runOnIdle {
+            repo.pair(LogRepository.Category.TRANSLATE, "fixture source", "fixture translation")
+            repo.info(LogRepository.Category.CAPTURE, "Expired capture", imagePath = expired.path)
+        }
         compose.onNodeWithContentDescription(ctx.getString(R.string.log_share)).performClick()
         val checkbox = compose.onNode(isToggleable())
         val initiallyChecked = checkbox.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] == ToggleableState.On
@@ -100,7 +105,30 @@ class LogScreenJourneyTest {
             }
             assertTrue(names.any { it.endsWith(".txt") })
             assertTrue(names.any { it.startsWith("images/") && it.endsWith(".png") })
+            val log = export.getString("clickntranslate-log.txt")
+            val included = names.single { it.startsWith("images/") }
+            val imageLabel = ctx.getString(R.string.log_export_image).trimEnd()
+            val timeLabel = ctx.getString(R.string.log_export_export_time).trimEnd()
+            assertTrue("The text should identify the attached image", log.contains("$imageLabel $included"))
+            assertFalse("Keep the cache path on the device", log.contains(image.absolutePath))
+            assertFalse("An expired image should have no attachment link", log.contains(expired.name))
+            assertTrue(log.contains("Expired capture"))
+            assertTrue(log.contains(ctx.getString(R.string.log_export_source).trimEnd() + " fixture source"))
+            assertTrue(log.contains(ctx.getString(R.string.log_export_translated).trimEnd() + " fixture translation"))
+            assertTrue("Separate the export time from its label", log.contains("$timeLabel "))
             File(output, "export-contract.json").writeText(export.toString())
+        }
+        compose.onNodeWithContentDescription(ctx.getString(R.string.log_share)).performClick()
+        if (checkbox.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] == ToggleableState.On) {
+            checkbox.performClick()
+        }
+        interceptShare { chooser ->
+            val data = sharePayload(chooser)
+            assertEquals("text/plain", data.type)
+            val text = requireNotNull(data.getStringExtra(Intent.EXTRA_TEXT))
+            assertTrue(text.contains(ctx.getString(R.string.log_export_image).trimEnd() + " " + image.name))
+            assertFalse(text.contains(image.absolutePath))
+            assertFalse(data.hasExtra(Intent.EXTRA_STREAM))
         }
         compose.onNodeWithContentDescription(ctx.getString(R.string.log_clear)).performClick()
         compose.runOnIdle { assertTrue(repo.entries.value.isEmpty()) }
@@ -248,7 +276,8 @@ class LogScreenJourneyTest {
         val mode = args.getString("journeyRun") ?: "candidate"
         val theme = args.getString("journeyTheme") ?: "light"
         val language = args.getString("journeyLocale") ?: "en"
-        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light", "dark") && language in setOf("en", "ru"))
+        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light", "dark") &&
+            language in setOf("en", "ru", "de", "es", "fr", "zh-CN"))
         val directory = File(target.filesDir, "qa-log-screen/$mode/$theme-$language")
         check(directory.isDirectory || directory.mkdirs())
         val picture = File(target.cacheDir, "qa-journey-log-image.png")

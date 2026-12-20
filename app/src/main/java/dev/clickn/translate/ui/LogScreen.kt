@@ -39,6 +39,7 @@ import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.clickn.translate.R
 import dev.clickn.translate.data.LogRepository
+import dev.clickn.translate.util.GraphemeBreaks
 import java.io.File
 import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
@@ -82,7 +83,7 @@ fun LogScreen(onBack: () -> Unit, viewModel: LogViewModel = hiltViewModel()) {
     val share: (List<LogRepository.Entry>, Boolean, String?) -> Unit = { selection, withImages, singleMessage ->
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { sendLogExport(context, singleMessage ?: formatLogExport(context, selection), selection, withImages) }
+                runCatching { sendLogExport(context, singleMessage, selection, withImages) }
             }
             result.mapCatching { context.startActivity(it) }.onFailure {
                 host.showSnackbar(context.getString(R.string.gallery_export_failed, it.localizedMessage ?: it.javaClass.simpleName))
@@ -92,14 +93,14 @@ fun LogScreen(onBack: () -> Unit, viewModel: LogViewModel = hiltViewModel()) {
     val copy: (List<LogRepository.Entry>, String?) -> Unit = { selection, singleMessage ->
         scope.launch {
             val text = singleMessage ?: withContext(Dispatchers.Default) { formatLogExport(context, selection) }
-            val copied = !shouldShareLogAsFile(text) && copyLog(context, text)
-            val message = when {
-                !copied -> {
-                    copyLog(context, text.take(64 * 1024))
-                    context.getString(R.string.log_snack_copied_summary)
+            val message = when (copyLogText(text) { copyLog(context, it) }) {
+                LogCopyResult.FAILED -> context.getString(R.string.log_snack_copy_failed)
+                LogCopyResult.PREFIX -> context.getString(R.string.log_snack_copied_summary)
+                LogCopyResult.FULL -> if (singleMessage != null) {
+                    context.getString(R.string.log_snack_copied_full)
+                } else {
+                    context.getString(R.string.log_snack_copied_format, selection.size)
                 }
-                singleMessage != null -> context.getString(R.string.log_snack_copied_full)
-                else -> context.getString(R.string.log_snack_copied_format, selection.size)
             }
             host.showSnackbar(message)
         }
@@ -337,10 +338,13 @@ private fun LogImage(path: String, maxDimension: Int, modifier: Modifier) {
     }
 }
 
-private fun sendLogExport(context: Context, text: String, entries: List<LogRepository.Entry>, withImages: Boolean): Intent {
+private fun sendLogExport(
+    context: Context, singleMessage: String?, entries: List<LogRepository.Entry>, withImages: Boolean,
+): Intent {
+    val text = if (withImages) null else singleMessage ?: formatLogExport(context, entries)
     val send = Intent(Intent.ACTION_SEND)
     send.putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.log_share_subject))
-    if (!withImages && !shouldShareLogAsFile(text)) {
+    if (text != null && !shouldShareLogAsFile(text)) {
         send.type = "text/plain"
         send.putExtra(Intent.EXTRA_TEXT, text)
     } else {
@@ -348,8 +352,8 @@ private fun sendLogExport(context: Context, text: String, entries: List<LogRepos
         check(directory.isDirectory || directory.mkdirs())
         val output = File.createTempFile("logs-", if (withImages) ".zip" else ".txt", directory)
         try {
-            if (withImages) {
-                writeLogArchive(output, text, entries)
+            if (text == null) {
+                writeLogArchive(output, context, entries)
                 send.type = "application/zip"
             } else {
                 output.writeText(text)
@@ -368,12 +372,10 @@ private fun sendLogExport(context: Context, text: String, entries: List<LogRepos
     return Intent.createChooser(send, context.getString(R.string.log_share_chooser))
 }
 
-private fun writeLogArchive(output: File, text: String, entries: List<LogRepository.Entry>) {
+private fun writeLogArchive(output: File, context: Context, entries: List<LogRepository.Entry>) {
     ZipOutputStream(output.outputStream().buffered()).use { zip ->
         val names = mutableSetOf("clickntranslate-log.txt")
-        zip.putNextEntry(ZipEntry("clickntranslate-log.txt"))
-        zip.write(text.toByteArray())
-        zip.closeEntry()
+        val included = mutableMapOf<Long, String>()
         for (entry in entries) {
             val path = entry.imagePath ?: continue
             val image = File(path)
@@ -381,41 +383,67 @@ private fun writeLogArchive(output: File, text: String, entries: List<LogReposit
             // Capture files may expire between listing a log and requesting its export.
             val source = try { image.inputStream() } catch (_: FileNotFoundException) { continue }
             source.use { stream ->
-                zip.putNextEntry(ZipEntry(uniqueZipEntryName(zipImageEntryName(entry.id, path), names)))
+                val name = uniqueZipEntryName(zipImageEntryName(entry.id, path), names)
+                zip.putNextEntry(ZipEntry(name))
                 stream.copyTo(zip)
                 zip.closeEntry()
+                included[entry.id] = name
             }
         }
+        zip.putNextEntry(ZipEntry("clickntranslate-log.txt"))
+        zip.write(formatLogExport(context, entries, included).toByteArray())
+        zip.closeEntry()
     }
 }
 
-private fun formatLogExport(context: Context, entries: List<LogRepository.Entry>): String {
+private fun formatLogExport(
+    context: Context, entries: List<LogRepository.Entry>, includedImages: Map<Long, String>? = null,
+): String {
     val locale = context.resources.configuration.locales[0]
     val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", locale)
     return buildString {
+        // Android resource compilation can discard trailing whitespace from labels.
+        fun field(label: Int, value: String, indent: Boolean = true) {
+            if (indent) append("  ")
+            append(context.getString(label).trimEnd()).append(' ').appendLine(value)
+        }
         appendLine(context.getString(R.string.log_export_header_format, entries.size))
-        append(context.getString(R.string.log_export_export_time)).appendLine(timestamp.format(Date()))
+        field(R.string.log_export_export_time, timestamp.format(Date()), indent = false)
         appendLine("─".repeat(40))
         for (entry in entries) {
             append(timestamp.format(Date(entry.timestamp))).append(" [")
             append(context.getString(categoryLabel(entry.category))).append('/').append(entry.level.name).append("] ")
             entry.elapsedMs?.let { append('[').append(formatLogElapsedMs(it)).append("] ") }
             appendLine(if (entry.source != null && entry.translated != null) context.getString(R.string.log_message_pair) else entry.message)
-            entry.source?.let { append("  ").append(context.getString(R.string.log_export_source)).appendLine(it) }
-            entry.translated?.let { append("  ").append(context.getString(R.string.log_export_translated)).appendLine(it) }
-            entry.imagePath?.let { append("  ").append(context.getString(R.string.log_export_image)).appendLine(it) }
+            entry.source?.let { field(R.string.log_export_source, it) }
+            entry.translated?.let { field(R.string.log_export_translated, it) }
+            val imageName = if (includedImages == null) {
+                entry.imagePath?.substringAfterLast('/')?.substringAfterLast('\\')
+            } else {
+                includedImages[entry.id]
+            }
+            imageName?.let { field(R.string.log_export_image, it) }
         }
     }
 }
 
-private fun copyLog(context: Context, text: String): Boolean {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    return try {
-        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.log_clipboard_label), text))
-        true
-    } catch (_: RuntimeException) {
-        false
-    }
+private fun copyLog(context: Context, text: String): Boolean = try {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.log_clipboard_label), text))
+    clipboard != null
+} catch (_: RuntimeException) {
+    false
+}
+
+internal enum class LogCopyResult { FULL, PREFIX, FAILED }
+
+internal fun copyLogText(text: String, write: (String) -> Boolean): LogCopyResult {
+    if (!shouldShareLogAsFile(text) && write(text)) return LogCopyResult.FULL
+    val limit = 64 * 1024
+    if (text.length <= limit) return LogCopyResult.FAILED
+    val end = GraphemeBreaks.prefixEnd(text, limit)
+    if (end == 0 || !write(text.substring(0, end))) return LogCopyResult.FAILED
+    return LogCopyResult.PREFIX
 }
 
 internal data class LogPreview(val text: String, val truncated: Boolean, val omittedChars: Int)
@@ -431,6 +459,7 @@ internal fun previewLogText(text: String, maxChars: Int = 2048, maxLines: Int = 
         }
     }
     if (end == text.length) return LogPreview(text, false, 0)
+    end = GraphemeBreaks.prefixEnd(text, end)
     while (end > 0 && text[end - 1].isWhitespace()) end--
     return LogPreview(text.substring(0, end), true, text.length - end)
 }

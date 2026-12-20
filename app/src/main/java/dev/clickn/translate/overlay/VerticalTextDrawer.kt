@@ -4,45 +4,12 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import dev.clickn.translate.data.OverlayTextAlignment
-import java.text.BreakIterator
-import java.util.Locale
+import dev.clickn.translate.util.GraphemeBreaks
 import kotlin.math.ceil
 
 /** A vertical cell contains one user-perceived glyph, even when represented by several code points. */
 internal class VerticalGlyphs(val text: String) {
-    private val starts: IntArray
-    init {
-        val it = BreakIterator.getCharacterInstance(Locale.ROOT)
-        it.setText(text)
-        val points = IntArray(text.length + 1)
-        var n = 0
-        var regionalStart = 0
-        var regionalEnd = 0
-        fun boundaryInsideGlyph(offset: Int): Boolean {
-            if (offset == 0 || offset == text.length) return false
-            val next = text.codePointAt(offset)
-            val previous = text.codePointBefore(offset)
-            if (previous == 0x0d && next == 0x0a) return true
-            if (previous == 0x200d || next == 0x200d || next in 0xfe00..0xfe0f ||
-                next in 0xe0100..0xe01ef || next in 0x1f3fb..0x1f3ff) return true
-            if (!isRegionalIndicator(previous) || !isRegionalIndicator(next)) return false
-            // Regional indicators are all two UTF-16 units. Inspect each run once, including
-            // on OS versions whose character iterator already skips some pair boundaries.
-            if (offset >= regionalEnd) {
-                regionalStart = offset
-                while (regionalStart > 0 && isRegionalIndicator(text.codePointBefore(regionalStart))) regionalStart -= 2
-                regionalEnd = offset
-                while (regionalEnd < text.length && isRegionalIndicator(text.codePointAt(regionalEnd))) regionalEnd += 2
-            }
-            return (offset - regionalStart) % 4 == 2
-        }
-        var end = it.first()
-        while (end != BreakIterator.DONE) {
-            if (!boundaryInsideGlyph(end)) points[n++] = end
-            end = it.next()
-        }
-        starts = points.copyOf(n)
-    }
+    private val starts = GraphemeBreaks(text).boundaries()
     val size get() = starts.size - 1
     fun start(i: Int) = starts[i]
     fun end(i: Int) = starts[i + 1]
@@ -60,8 +27,6 @@ internal class VerticalGlyphs(val text: String) {
         }
         return false
     }
-
-    private fun isRegionalIndicator(codePoint: Int): Boolean = codePoint in 0x1f1e6..0x1f1ff
 
     inline fun columns(capacity: Int, visit: (first: Int, end: Int) -> Unit) {
         var first = 0
