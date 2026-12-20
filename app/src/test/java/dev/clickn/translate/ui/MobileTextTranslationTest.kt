@@ -172,6 +172,69 @@ class MobileTextTranslationTest {
         assertTrue(fixture.history.isEmpty())
     }
 
+    @Test fun changingRouteWhileHistoryOpensDoesNotSendTextToThePreviousProvider() = runTest {
+        var selection = TranslationSelectionSnapshot(initial, 10)
+        val opened = CompletableDeferred<Long>()
+        val sent = mutableListOf<String>()
+        val controller = MobileTextTranslation(backgroundScope, { selection },
+            { source, _ -> sent += source; "Translated" }, { opened.await() },
+            { _, _ -> fail("A retired request must not be recorded"); false },
+            { fail("Unexpected history failure") })
+        controller.translate("Private draft", selection)
+        runCurrent()
+        assertTrue(controller.state.value.busy)
+        // DataStore has committed the switch, but its collector is still queued.
+        selection = TranslationSelectionSnapshot(offline, 11)
+        opened.complete(7L)
+        runCurrent()
+        assertTrue(sent.isEmpty())
+        assertEquals(MobileTranslationState(), controller.state.value)
+    }
+
+    @Test fun changingRouteWhileHistoryIsSavingDoesNotDisplayTheOldResult() = runTest {
+        var selection = TranslationSelectionSnapshot(initial, 10)
+        val saved = CompletableDeferred<Boolean>()
+        val writes = mutableListOf<TextHistoryEntry>()
+        val controller = MobileTextTranslation(backgroundScope, { selection },
+            { _, _ -> "Первый ответ" }, { 7L }, { entry, _ -> writes += entry; saved.await() },
+            { fail("Unexpected history failure") })
+        controller.translate("Text", selection)
+        runCurrent()
+        assertEquals("ru", writes.single().to)
+        selection = TranslationSelectionSnapshot(offline, 11)
+        saved.complete(true)
+        runCurrent()
+        assertEquals(MobileTranslationState(), controller.state.value)
+    }
+
+    @Test fun clearingHistoryDoesNotDiscardTheTranslationOnTheSameRoute() = runTest {
+        val selection = TranslationSelectionSnapshot(initial, 10)
+        val saved = CompletableDeferred<Boolean>()
+        val controller = MobileTextTranslation(backgroundScope, { selection },
+            { _, _ -> "Translated" }, { 7L }, { _, _ -> saved.await() },
+            { fail("Clearing history is not a storage error") })
+        controller.translate("Text", selection)
+        runCurrent()
+        assertTrue(controller.state.value.busy)
+        saved.complete(false)
+        runCurrent()
+        assertEquals(MobileTranslationState(result = "Translated"), controller.state.value)
+    }
+
+    @Test fun switchingToOfflineDuringAHistoryFailureStillRetiresTheOnlineRequest() = runTest {
+        var selection = TranslationSelectionSnapshot(initial, 10)
+        val opened = CompletableDeferred<Long>()
+        val controller = MobileTextTranslation(backgroundScope, { selection },
+            { _, _ -> throw AssertionError("The retired provider must not receive text") }, { opened.await() },
+            { _, _ -> throw AssertionError("No history generation") }, {})
+        controller.translate("Text", selection)
+        runCurrent()
+        selection = TranslationSelectionSnapshot(offline, 11)
+        opened.completeExceptionally(IOException("No storage"))
+        runCurrent()
+        assertEquals(MobileTranslationState(), controller.state.value)
+    }
+
     @Test fun userCancelAndImmediateRetryOwnDistinctRequestsWithoutSwitchingRoutes() = runTest {
         val fixture = Fixture(backgroundScope)
         val previous = fixture.submit("Previous text")

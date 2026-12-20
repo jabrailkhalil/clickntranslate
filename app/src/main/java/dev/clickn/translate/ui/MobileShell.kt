@@ -107,7 +107,10 @@ fun MobileShell(
     val context = LocalContext.current
     val updater: dev.clickn.translate.update.UpdateViewModel = hiltViewModel()
     ReleaseUpdateHost(updater)
-    val settings by viewModel.settings.collectAsState()
+    // Capture the route rendered with the button. A newer store emission may
+    // already be queued when the user taps it.
+    val selection = viewModel.selectionSnapshots.collectAsState().value
+    val settings = selection?.settings
     val translation by viewModel.translation.collectAsState()
     val history by viewModel.history.collectAsState()
     val running by CaptureServiceState.running.collectAsState()
@@ -215,9 +218,9 @@ fun MobileShell(
         bottomBar = { MobileNavigation(tab) { tabName = it.name } },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            val current = settings
-            if (current == null) CircularProgressIndicator(Modifier.padding(64.dp))
+            if (selection == null) CircularProgressIndicator(Modifier.padding(64.dp))
             else Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+                val current = selection.settings
                 Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     BrandLogo(Modifier.size(44.dp), iconChoice)
@@ -262,7 +265,10 @@ fun MobileShell(
                             viewModel.selectTranslation { it.copy(sourceLang = current.targetLang, targetLang = current.sourceLang) }
                         } },
                         onProvider = ::openService,
-                        onTranslate = { if (translation.busy) viewModel.resetTranslation() else if (preflight(current, false)) viewModel.translate(input) },
+                        onTranslate = {
+                            if (translation.busy) viewModel.resetTranslation()
+                            else if (preflight(current, false)) viewModel.translate(input, selection)
+                        },
                         checkingModels = modelState.checking,
                     )
                     MobileTab.HISTORY -> HistoryWorkspace(history, onImageHistory,
@@ -278,8 +284,8 @@ fun MobileShell(
             }
         }
     }
-    val current = settings
-    if (current != null && sheet.isNotEmpty()) {
+    if (selection != null && sheet.isNotEmpty()) {
+        val current = selection.settings
         val sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = sheet == "offline" || sheet == "source" || sheet == "target")
         ModalBottomSheet(onDismissRequest = { sheet = "" }, sheetState = sheetState) {
@@ -306,7 +312,7 @@ fun MobileShell(
                 "floating" -> FloatingAppearanceSheet(current, { viewModel.update(it) }) {
                     sheet = ""; onAdvancedSection("floating")
                 }
-                "offline" -> OfflineLibrarySheet(current, viewModel) { section -> sheet = ""; onAdvancedSection(section) }
+                "offline" -> OfflineLibrarySheet(selection, viewModel) { section -> sheet = ""; onAdvancedSection(section) }
             }
         }
     }

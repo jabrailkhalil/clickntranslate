@@ -14,7 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.clickn.translate.R
-import dev.clickn.translate.data.Settings
+import dev.clickn.translate.data.TranslationSelectionSnapshot
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.data.chineseToolsRelevant
 import dev.clickn.translate.data.languageDisplayName
@@ -30,7 +30,8 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel, onAdvanced: (String) -> Unit) {
+internal fun OfflineLibrarySheet(selection: TranslationSelectionSnapshot, viewModel: MobileViewModel, onAdvanced: (String) -> Unit) {
+    val settings = selection.settings
     val models by viewModel.modelState.collectAsState()
     val locale = LocalContext.current.resources.configuration.locales[0]
     val scope = rememberCoroutineScope()
@@ -73,7 +74,7 @@ internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel,
         item { LanguagePair(pair, { languagePicker = "source" }, { languagePicker = "target" }, {
             val oldSource = source; source = target; target = oldSource
         }) }
-        item { Button(onClick = { viewModel.downloadOfflinePair(pair) }, enabled = workSnapshot != null && !busy && pairWork.isEmpty(),
+        item { Button(onClick = { viewModel.downloadOfflinePair(pair, selection) }, enabled = workSnapshot != null && !busy && pairWork.isEmpty(),
             modifier = Modifier.fillMaxWidth().testTag("offline-pair-apply")) {
             Text(stringResource(if (pairInstalled) R.string.offline_use_installed_pair else R.string.refine_download_pair))
         } }
