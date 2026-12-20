@@ -87,13 +87,49 @@ def test_legacy_install_keeps_cooperative_cleanup_before_reporting_cancel(worker
     assert worker.children[0][0].returncode == 0
 
 
-def test_timeout_honors_fractional_budget_and_reaps_process(worker):
-    started = time.monotonic()
+@pytest.mark.parametrize("reason", ["deadline", "cancel"])
+def test_request_stopped_while_preparing_environment_never_starts_worker(worker, monkeypatch, reason):
+    import component_runtime
+
+    stopped = threading.Event()
+    environment = component_runtime.worker_environment
+
+    def prepare(**options):
+        result = environment(**options)
+        stopped.set()
+        return result
+
+    monkeypatch.setattr(component_runtime, 'worker_environment', prepare)
+    monkeypatch.setattr(tr, 'time', Mock(wraps=time, monotonic=lambda: .13 if stopped.is_set() else 0))
+    with pytest.raises(TimeoutError if reason == 'deadline' else tr.TranslationCancelledError):
+        tr._run_argos_worker_request_inner(
+            {'action': 'translate'}, _worker_path=worker.script, timeout=.12,
+            cancel_callback=stopped.is_set if reason == 'cancel' else None,
+        )
+    assert stopped.is_set()
+    assert not worker.children
+
+
+def test_timeout_honors_fractional_budget_and_reaps_process(worker, monkeypatch):
+    # Temp-file creation alone can exceed 120 ms on a cold Windows runner.
+    # Isolate the running-process case from the pre-launch deadlines above.
+    started = None
+
+    def running_time():
+        nonlocal started
+        if not worker.children:
+            return 0.
+        if started is None:
+            started = time.monotonic()
+        return time.monotonic() - started
+
+    monkeypatch.setattr(tr, 'time', Mock(wraps=time, monotonic=running_time))
     with pytest.raises(TimeoutError):
         tr._run_argos_worker_request_inner(
             {'action': 'translate', 'delay': 4}, _worker_path=worker.script, timeout=.12,
         )
-    assert time.monotonic() - started < 1
+    assert len(worker.children) == 1
+    assert .12 <= running_time() < 1
     assert worker.children[0][0].returncode not in (0, None)
 
 
