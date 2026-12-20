@@ -144,6 +144,18 @@ class MobileSetupAndLocalesTest {
     @Test fun customServerAndVoiceHintsPreserveTheProtocolLiterals() {
         val required = mapOf(
             "settings_volc_tip" to listOf("cn-north-1", "TextList"),
+            "settings_niutrans_flash" to listOf("Flash"),
+            "settings_niutrans_pro" to listOf("Pro"),
+            "settings_tts_http_hint" to listOf("JSON", "/api/tts"),
+            "settings_tts_volcengine_hint" to listOf("HTTP", "AK", "SK"),
+            "settings_tts_volcengine_preset_resource" to listOf("seed-tts-2.0"),
+            "settings_tts_volcengine_clone_resource" to listOf("seed-icl-2.0"),
+            "settings_tts_emotion_placeholder" to listOf("neutral", "happy", "sad", "angry"),
+            "settings_tts_http_base_url_placeholder" to listOf("http://192.168.0.2:2333", "https://tts.example.com"),
+            "settings_tts_http_token_placeholder" to listOf("Authorization"),
+            "settings_tts_mimo_style_help" to listOf("role=user", "role=assistant"),
+            "llm_mirror_hf_official" to listOf("huggingface.co"),
+            "llm_mirror_hf_mirror" to listOf("hf-mirror.com"),
             "settings_anthropic_compatibility_hint" to listOf("/v1/messages", "x-api-key", "Anthropic Messages"),
             "settings_ocr_chip_umi" to listOf("Umi-OCR"),
             "settings_ocr_chip_luna" to listOf("LunaTranslator"),
