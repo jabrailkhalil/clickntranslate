@@ -434,8 +434,10 @@
     <string name="settings_tts_minimax_voice_tab_search">查询</string>
     <string name="settings_tts_minimax_voice_tab_clone">复刻</string>
     <string name="settings_tts_minimax_voice_tab_design">设计</string>
-    <string name="settings_tts_minimax_voice_search_placeholder">搜索语言、音色名称或 Voice ID</string>
-    <string name="settings_tts_minimax_voice_results">共 %1$d 个音色</string>
+    <string name="settings_tts_minimax_voice_search_placeholder">语言、名称或音色 ID</string>
+    <plurals name="settings_tts_minimax_voice_results">
+        <item quantity="other">共 %1$d 个音色</item>
+    </plurals>
     <string name="settings_tts_minimax_voice_no_results">没有匹配的音色。</string>
     <string name="settings_tts_minimax_account_voices">账户音色</string>
     <string name="settings_tts_minimax_account_refresh">刷新账户音色</string>
@@ -447,8 +449,8 @@
     <string name="settings_tts_minimax_voice_use">使用音色</string>
     <string name="settings_tts_minimax_voice_use_title">使用这个音色？</string>
     <string name="settings_tts_minimax_voice_use_message">确认使用“%1$s”？对应语言的测试语也会同步替换 TTS 测试文本。</string>
-    <string name="settings_tts_minimax_voice_preview_cost_hint">音色试听会调用 MiniMax 语音合成接口并产生费用。</string>
-    <string name="settings_tts_minimax_voice_select_hint">点击音色即可填入 Voice ID。</string>
+    <string name="settings_tts_minimax_voice_preview_cost_hint">每次试听均由 MiniMax 收费。</string>
+    <string name="settings_tts_minimax_voice_select_hint">点击音色即可填入音色 ID。</string>
     <string name="settings_tts_minimax_clone_source">复刻原始音频</string>
     <string name="settings_tts_minimax_clone_source_select">选择复刻音频</string>
     <string name="settings_tts_minimax_clone_source_hint">请选择 10 秒至 5 分钟的 MP3、M4A 或 WAV 录音，文件不得超过 20 MB。使用 MiniMax 复刻音色前，需完成个人或企业认证。</string>

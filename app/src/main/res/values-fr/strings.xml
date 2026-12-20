@@ -428,11 +428,15 @@
     <string name="settings_tts_minimax_hint">Utilise le t2a_v2 synchrone HTTP API. Sélectionnez la API site qui possède la clé et le plan; les valeurs vocales_id clonées ou conçues sont prises en charge.</string>
     <string name="settings_tts_minimax_voice_search">Rechercher ou gérer MiniMax  voix</string>
     <string name="settings_tts_minimax_voice_manager_title">MiniMax  voix</string>
-    <string name="settings_tts_minimax_voice_tab_search">Rechercher</string>
-    <string name="settings_tts_minimax_voice_tab_clone">Clone</string>
-    <string name="settings_tts_minimax_voice_tab_design">Conception</string>
-    <string name="settings_tts_minimax_voice_search_placeholder">Langue de recherche, nom vocal ou ID vocal</string>
-    <string name="settings_tts_minimax_voice_results">%1$d  voix</string>
+    <string name="settings_tts_minimax_voice_tab_search">Chercher</string>
+    <string name="settings_tts_minimax_voice_tab_clone">Cloner</string>
+    <string name="settings_tts_minimax_voice_tab_design">Créer</string>
+    <string name="settings_tts_minimax_voice_search_placeholder">Langue, nom ou ID</string>
+    <plurals name="settings_tts_minimax_voice_results">
+        <item quantity="one">%1$d voix</item>
+        <item quantity="many">%1$d voix</item>
+        <item quantity="other">%1$d voix</item>
+    </plurals>
     <string name="settings_tts_minimax_voice_no_results">Pas de voix assorties.</string>
     <string name="settings_tts_minimax_account_voices">Voix des comptes</string>
     <string name="settings_tts_minimax_account_refresh">Rafraîchir les voix des comptes</string>
@@ -444,8 +448,8 @@
     <string name="settings_tts_minimax_voice_use">Utiliser la voix</string>
     <string name="settings_tts_minimax_voice_use_title">Tu utilises cette voix ?</string>
     <string name="settings_tts_minimax_voice_use_message">Confirmer l\'utilisation de %1$sL\'échantillon spécifique à la langue remplacera également le TTS  texte d\'essai.</string>
-    <string name="settings_tts_minimax_voice_preview_cost_hint">Les prévisualisations vocales appellent le MiniMax  synthèse vocale API et d\'engager des frais d\'utilisation.</string>
-    <string name="settings_tts_minimax_voice_select_hint">Appuyez sur une voix pour remplir son ID vocal.</string>
+    <string name="settings_tts_minimax_voice_preview_cost_hint">MiniMax facture chaque écoute.</string>
+    <string name="settings_tts_minimax_voice_select_hint">Touchez une voix pour utiliser son ID.</string>
     <string name="settings_tts_minimax_clone_source">Source audio</string>
     <string name="settings_tts_minimax_clone_source_select">Choisissez l\'audio source</string>
     <string name="settings_tts_minimax_clone_source_hint">MP3, M4A, ou WAV; 10 secondes à 5 minutes; au plus 20 Mo. MiniMax  exige un compte personnel ou commercial vérifié.</string>

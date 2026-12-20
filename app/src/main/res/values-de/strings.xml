@@ -428,11 +428,14 @@
     <string name="settings_tts_minimax_hint">Verwendet das synchrone t2a_v2 HTTP API. Wählen Sie die API die den Schlüssel und Plan besitzt; die klonierten oder entworfenen Sprach-ID-Werte werden unterstützt.</string>
     <string name="settings_tts_minimax_voice_search">Finden oder verwalten MiniMax Stimmen</string>
     <string name="settings_tts_minimax_voice_manager_title">MiniMax Stimmen</string>
-    <string name="settings_tts_minimax_voice_tab_search">Finden Sie hier</string>
-    <string name="settings_tts_minimax_voice_tab_clone">Clone</string>
+    <string name="settings_tts_minimax_voice_tab_search">Suche</string>
+    <string name="settings_tts_minimax_voice_tab_clone">Klonen</string>
     <string name="settings_tts_minimax_voice_tab_design">Design</string>
-    <string name="settings_tts_minimax_voice_search_placeholder">Suche Sprache, Sprachname oder Sprach-ID</string>
-    <string name="settings_tts_minimax_voice_results">%1$d Stimmen</string>
+    <string name="settings_tts_minimax_voice_search_placeholder">Sprache, Name oder ID</string>
+    <plurals name="settings_tts_minimax_voice_results">
+        <item quantity="one">%1$d Stimme</item>
+        <item quantity="other">%1$d Stimmen</item>
+    </plurals>
     <string name="settings_tts_minimax_voice_no_results">Keine passenden Stimmen.</string>
     <string name="settings_tts_minimax_account_voices">Kontoauszüge</string>
     <string name="settings_tts_minimax_account_refresh">Refresh-Account-Sprachen</string>
@@ -444,8 +447,8 @@
     <string name="settings_tts_minimax_voice_use">Verwenden Sie Stimme</string>
     <string name="settings_tts_minimax_voice_use_title">Benutze diese Stimme?</string>
     <string name="settings_tts_minimax_voice_use_message">Bestätigen Sie mit “%1$s”? Seine sprachspezifische Probe wird auch die TTS Testtext.</string>
-    <string name="settings_tts_minimax_voice_preview_cost_hint">Sprachvorschauen rufen die MiniMax Sprachsynthese API und die Nutzungsgebühren zu erheben.</string>
-    <string name="settings_tts_minimax_voice_select_hint">Tippen Sie auf eine Stimme, um die Voice-ID zu füllen.</string>
+    <string name="settings_tts_minimax_voice_preview_cost_hint">Hörproben bei MiniMax kosten Geld.</string>
+    <string name="settings_tts_minimax_voice_select_hint">Tippe auf eine Stimme, um ihre ID zu übernehmen.</string>
     <string name="settings_tts_minimax_clone_source">Quelle Audio</string>
     <string name="settings_tts_minimax_clone_source_select">Wählen Sie Quell-Audio</string>
     <string name="settings_tts_minimax_clone_source_hint">MP3, M4A oder WAV; 10 Sekunden bis 5 Minuten; höchstens 20 MB. MiniMax erfordert ein verifiziertes persönliches oder geschäftliches Konto.</string>

@@ -436,8 +436,11 @@
     <string name="settings_tts_minimax_voice_tab_search">Find</string>
     <string name="settings_tts_minimax_voice_tab_clone">Clone</string>
     <string name="settings_tts_minimax_voice_tab_design">Design</string>
-    <string name="settings_tts_minimax_voice_search_placeholder">Search language, voice name, or Voice ID</string>
-    <string name="settings_tts_minimax_voice_results">%1$d voices</string>
+    <string name="settings_tts_minimax_voice_search_placeholder">Language, name or ID</string>
+    <plurals name="settings_tts_minimax_voice_results">
+        <item quantity="one">%1$d voice</item>
+        <item quantity="other">%1$d voices</item>
+    </plurals>
     <string name="settings_tts_minimax_voice_no_results">No matching voices.</string>
     <string name="settings_tts_minimax_account_voices">Account voices</string>
     <string name="settings_tts_minimax_account_refresh">Refresh account voices</string>
@@ -449,8 +452,8 @@
     <string name="settings_tts_minimax_voice_use">Use voice</string>
     <string name="settings_tts_minimax_voice_use_title">Use this voice?</string>
     <string name="settings_tts_minimax_voice_use_message">Use “%1$s” as the voice? Its language sample will also become your speech test text.</string>
-    <string name="settings_tts_minimax_voice_preview_cost_hint">Previewing a voice sends a billable synthesis request to MiniMax.</string>
-    <string name="settings_tts_minimax_voice_select_hint">Tap a voice to fill its Voice ID.</string>
+    <string name="settings_tts_minimax_voice_preview_cost_hint">MiniMax charges for voice previews.</string>
+    <string name="settings_tts_minimax_voice_select_hint">Tap a voice to use its ID.</string>
     <string name="settings_tts_minimax_clone_source">Source audio</string>
     <string name="settings_tts_minimax_clone_source_select">Choose source audio</string>
     <string name="settings_tts_minimax_clone_source_hint">Choose an MP3, M4A, or WAV recording of 10 seconds to 5 minutes, up to 20 MB. MiniMax requires personal or business verification for voice cloning.</string>

@@ -432,11 +432,16 @@
     <string name="settings_tts_minimax_hint">Использует синхронный t2a_v2 HTTP APIВыберите API Поддерживается сайт, который владеет ключом и планом; поддерживаются клонированные или разработанные значения Voice_id.</string>
     <string name="settings_tts_minimax_voice_search">Выбрать голос MiniMax</string>
     <string name="settings_tts_minimax_voice_manager_title">Голоса MiniMax</string>
-    <string name="settings_tts_minimax_voice_tab_search">Найти</string>
-    <string name="settings_tts_minimax_voice_tab_clone">Клонирование</string>
-    <string name="settings_tts_minimax_voice_tab_design">Создание голоса</string>
-    <string name="settings_tts_minimax_voice_search_placeholder">Язык, название голоса или Voice ID</string>
-    <string name="settings_tts_minimax_voice_results">%1$d голоса</string>
+    <string name="settings_tts_minimax_voice_tab_search">Поиск</string>
+    <string name="settings_tts_minimax_voice_tab_clone">Клон</string>
+    <string name="settings_tts_minimax_voice_tab_design">Создать</string>
+    <string name="settings_tts_minimax_voice_search_placeholder">Язык, название или ID</string>
+    <plurals name="settings_tts_minimax_voice_results">
+        <item quantity="one">%1$d голос</item>
+        <item quantity="few">%1$d голоса</item>
+        <item quantity="many">%1$d голосов</item>
+        <item quantity="other">%1$d голоса</item>
+    </plurals>
     <string name="settings_tts_minimax_voice_no_results">Подходящих голосов не найдено.</string>
     <string name="settings_tts_minimax_account_voices">Голоса аккаунта</string>
     <string name="settings_tts_minimax_account_refresh">Обновить список голосов аккаунта</string>
@@ -448,8 +453,8 @@
     <string name="settings_tts_minimax_voice_use">Выбрать голос</string>
     <string name="settings_tts_minimax_voice_use_title">Выбрать этот голос?</string>
     <string name="settings_tts_minimax_voice_use_message">Выбрать «%1$s»? Образец текста на языке этого голоса заменит текст проверки озвучивания.</string>
-    <string name="settings_tts_minimax_voice_preview_cost_hint">Голосовые предварительные просмотры называют MiniMax речевой синтез API и взимать плату за пользование.</string>
-    <string name="settings_tts_minimax_voice_select_hint">Нажмите на голос, чтобы заполнить свой Voice ID.</string>
+    <string name="settings_tts_minimax_voice_preview_cost_hint">Прослушивание в MiniMax платное.</string>
+    <string name="settings_tts_minimax_voice_select_hint">Выберите голос, чтобы подставить его ID.</string>
     <string name="settings_tts_minimax_clone_source">Исходная запись</string>
     <string name="settings_tts_minimax_clone_source_select">Выбрать исходную запись</string>
     <string name="settings_tts_minimax_clone_source_hint">MP3, M4A или WAV; от 10 секунд до 5 минут; максимум 20 МБ. MiniMax Требуется проверенный личный или деловой аккаунт.</string>

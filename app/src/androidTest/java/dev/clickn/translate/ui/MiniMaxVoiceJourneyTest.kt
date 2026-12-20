@@ -64,11 +64,20 @@ class MiniMaxVoiceJourneyTest {
         compose.runOnIdle { assertEquals(1,account.loads) }
         shot("02-catalog")
         val search = compose.onNode(hasSetTextAction() and hasText(s(R.string.settings_tts_minimax_voice_search_placeholder)))
-        search.performTextReplacement("NoSuchSyntheticName")
+        search.performClick().performTextReplacement("NoSuchSyntheticName")
         compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_no_results)).assertIsDisplayed()
         shot("03-no-results")
         search.performTextReplacement("FixtureGuide")
-        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete)).performClick()
+        val delete = compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete))
+        delete.assertIsDisplayed()
+        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_preview)).assertIsDisplayed()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_preview_cost_hint)).assertIsDisplayed()
+        shot("03-search-match")
+        search.performImeAction()
+        search.assertIsNotFocused()
+        val oneVoice = ctx.resources.getQuantityString(R.plurals.settings_tts_minimax_voice_results, 1, 1)
+        compose.waitUntil(5_000) { compose.onNodeWithText(oneVoice).isDisplayed() }
+        delete.assertIsDisplayed().performClick()
         compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_delete_title)).assertIsDisplayed()
         shot("04-delete")
         Espresso.pressBack()
@@ -130,7 +139,8 @@ class MiniMaxVoiceJourneyTest {
         val mode = args.getString("journeyRun") ?: "candidate"
         val theme = args.getString("journeyTheme") ?: "light"
         val lang = args.getString("journeyLocale") ?: "en"
-        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light","dark") && lang in setOf("en","ru"))
+        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light","dark") &&
+            lang in setOf("en", "ru", "de", "es", "fr", "zh-CN"))
         val dir = File(target.filesDir,"qa-voice-manager/$mode/$theme-$lang")
         check(dir.isDirectory || dir.mkdirs())
         val prior = AppLocalePrefs.read(target)
