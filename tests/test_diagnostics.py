@@ -76,6 +76,7 @@ def test_report_identifies_separate_workers_and_cpu_without_running_engines(tmp_
     monkeypatch.setattr(diagnostics.platform, 'platform', lambda: 'QA system')
     monkeypatch.setattr(diagnostics, '_portable_root', lambda: root)
     monkeypatch.setattr(diagnostics.platform, 'processor', lambda: 'QA CPU model')
+    monkeypatch.setenv('PROCESSOR_IDENTIFIER', 'QA CPU model')
     monkeypatch.setattr(diagnostics.os, 'cpu_count', lambda: 8)
     def no_process(*args, **kwargs):
         raise AssertionError('Diagnostics must not start an OCR/translation engine')
@@ -89,6 +90,41 @@ def test_report_identifies_separate_workers_and_cpu_without_running_engines(tmp_
     assert environment['processor'] == 'QA CPU model'
     assert environment['cpu_count'] == 8
     assert 'separate workers' in environment['packages_scope']
+
+
+def test_windows_report_uses_one_snapshot_without_wmi_or_shell(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    def unexpected_probe(*args, **kwargs):
+        raise AssertionError('Windows diagnostics must not query WMI or run a command')
+
+    runtime = SimpleNamespace(
+        platform='win32', executable='ClicknTranslate.exe',
+        getwindowsversion=lambda: SimpleNamespace(platform_version=(10, 0, 26100)),
+    )
+    monkeypatch.setattr(diagnostics, 'sys', runtime)
+    monkeypatch.setattr(diagnostics, '_portable_root', lambda: tmp_path)
+    monkeypatch.setattr(diagnostics, '_package_versions', lambda: {})
+    monkeypatch.setattr(diagnostics, 'platform', SimpleNamespace(
+        platform=unexpected_probe, win32_ver=unexpected_probe, machine=unexpected_probe,
+        processor=unexpected_probe, python_version=lambda: '3.12.0',
+    ))
+    monkeypatch.setenv('PROCESSOR_ARCHITEW6432', 'ARM64')
+    monkeypatch.setenv('PROCESSOR_ARCHITECTURE', 'x86')
+    monkeypatch.setenv('PROCESSOR_IDENTIFIER', 'QA CPU api_key=privatevalue')
+    snapshots = iter([{'value': 'first'}, {'value': 'changed'}])
+    monkeypatch.setattr(diagnostics, '_safe_config', lambda _: next(snapshots))
+    report = diagnostics.create_bug_report(tmp_path / 'reports', data_dir=tmp_path)
+    with zipfile.ZipFile(report) as archive:
+        text = archive.read('report.txt').decode('utf-8')
+        environment = json.loads(archive.read('environment.json'))
+        assert json.loads(archive.read('safe-config.json')) == {'value': 'first'}
+    assert '"value": "first"' in text
+    assert '10.0.26100' in environment['windows_version']
+    assert 'privatevalue' not in environment['processor']
+    assert environment['machine'] == 'ARM64'
+    assert f"platform: {environment['platform']}" in text
+    assert f"windows_release: {environment['windows_version']}" in text
 
 
 @pytest.mark.parametrize('folder,suffix', [('app/_internal', '.exe'), ('_internal', ''), ('', '')],
