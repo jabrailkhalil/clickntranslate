@@ -53,12 +53,15 @@ class RoutingTranslator @Inject constructor(
 
         // Only Sakura's documented language-pair fallback can use the configured remote
         // provider. Incompatible hardware must produce a local error before native loading.
-        fun routedEngine(settings: Settings, deviceCapable: Boolean): TranslatorEngine {
-            if (settings.translatorEngine == TranslatorEngine.LOCAL_SAKURA && deviceCapable &&
-                (!supportsSakuraSource(settings.sourceLang) || !supportsSakuraTarget(settings.targetLang))) {
+        fun routedEngine(settings: Settings, deviceCapable: Boolean): TranslatorEngine =
+            routedEngine(settings.translatorEngine, settings.sourceLang, settings.targetLang, deviceCapable)
+
+        fun routedEngine(engine: TranslatorEngine, source: String, target: String, deviceCapable: Boolean): TranslatorEngine {
+            if (engine == TranslatorEngine.LOCAL_SAKURA && deviceCapable &&
+                (!supportsSakuraSource(source) || !supportsSakuraTarget(target))) {
                 return TranslatorEngine.OPENAI
             }
-            return settings.translatorEngine
+            return engine
         }
     }
 

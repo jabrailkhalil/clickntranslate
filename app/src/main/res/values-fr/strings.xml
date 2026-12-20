@@ -121,8 +121,8 @@
     <string name="gallery_confirm_ocr">OCR : %1$s</string>
     <string name="gallery_confirm_translator">Traducteur : %1$s</string>
     <string name="gallery_confirm_create">Traduire les images</string>
-    <string name="gallery_confirm_create_dialog_title">Avis</string>
-    <string name="gallery_confirm_create_dialog_confirm">OK</string>
+    <string name="gallery_confirm_create_dialog_title">Traduire les images ?</string>
+    <string name="gallery_confirm_create_dialog_confirm">Traduire</string>
     <plurals name="gallery_confirm_create_dialog_message">
         <item quantity="one">%1$d image sera traduite. Le traitement peut continuer en arrière-plan.</item>
         <item quantity="other">%1$d images seront traduites. Le traitement peut continuer en arrière-plan.</item>
@@ -204,11 +204,11 @@
     <string name="settings_alpha">Opacité</string>
     <string name="settings_loop_interval">Intervalle de boucle (ms)</string>
     <string name="settings_streaming">Afficher la traduction au fur et à mesure</string>
-    <string name="settings_send_screen_image">Envoyer la capture d’écran pour traduction</string>
-    <string name="settings_send_screen_image_hint">Le service de traduction reçoit la capture d’écran avec le texte reconnu. L’image l’aide à vérifier l’ordre de lecture, à identifier les interlocuteurs et à lever les ambiguïtés. Son envoi consomme plus de données et prend plus de temps.</string>
+    <string name="settings_send_screen_image">Envoyer la capture d’écran ou l’image de la galerie</string>
+    <string name="settings_send_screen_image_hint">Le service de traduction reçoit le texte reconnu et une capture d’écran ou l’image sélectionnée dans la galerie. L’image aide à retrouver l’ordre de lecture, à identifier les interlocuteurs et à lever les ambiguïtés. Son envoi prend plus de temps et consomme plus de données.</string>
     <string name="settings_image_detail">Détail de l\'image</string>
     <string name="settings_image_detail_value">Niveau de détail de l’image : %1$s (%2$s)</string>
-    <string name="settings_image_detail_hint">Avec « Selon le service », la capture est toujours envoyée. Pour envoyer uniquement du texte, désactivez l’envoi de captures d’écran. Un niveau de détail élevé aide à lire les petits caractères et à comprendre la mise en page, mais peut consommer plus de jetons et de temps. Les niveaux dépendent du modèle.</string>
+    <string name="settings_image_detail_hint">Avec « Selon le service », l’image est toujours envoyée. Pour envoyer uniquement du texte au traducteur, désactivez l’envoi d’images. Un niveau de détail élevé aide à lire les petits caractères et à comprendre la mise en page, mais peut consommer plus de jetons et de temps. Les niveaux dépendent du modèle.</string>
     <string name="settings_image_detail_omit">Selon le service</string>
     <string name="settings_image_detail_low">Faible</string>
     <string name="settings_image_detail_auto">Automatique</string>
@@ -891,7 +891,7 @@
     <string name="settings_search_item_target_lang">Langue cible</string>
     <string name="settings_search_item_prompt">Modèle d’invite</string>
     <string name="settings_search_item_streaming">Traduction en continu (streaming)</string>
-    <string name="settings_search_item_send_screen_image">Envoyer la capture d’écran pour traduction</string>
+    <string name="settings_search_item_send_screen_image">Envoyer la capture d’écran ou l’image de la galerie</string>
     <string name="settings_search_item_image_detail">Niveau de détail de l’image</string>
     <string name="settings_search_item_thinking_mode">Mode de réflexion</string>
     <string name="settings_search_item_reasoning_effort">Effort de raisonnement</string>
@@ -2052,4 +2052,6 @@
         <item quantity="other">%1$d modèles</item>
     </plurals>
     <string name="region_picker_save_failed">Impossible d’enregistrer la zone sélectionnée. Réessayez.</string>
+    <string name="gallery_confirm_image_recipients">Destinataires des images\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s (texte seul, car %2$s ne prend pas en charge cette paire de langues)</string>
 </resources>

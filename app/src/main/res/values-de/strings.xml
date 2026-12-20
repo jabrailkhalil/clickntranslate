@@ -121,8 +121,8 @@
     <string name="gallery_confirm_ocr">OCR: %1$s</string>
     <string name="gallery_confirm_translator">Übersetzer: %1$s</string>
     <string name="gallery_confirm_create">Bilder übersetzen</string>
-    <string name="gallery_confirm_create_dialog_title">Mitteilung</string>
-    <string name="gallery_confirm_create_dialog_confirm">OK</string>
+    <string name="gallery_confirm_create_dialog_title">Bilder übersetzen?</string>
+    <string name="gallery_confirm_create_dialog_confirm">Übersetzen</string>
     <plurals name="gallery_confirm_create_dialog_message">
         <item quantity="one">%1$d Bild wird übersetzt. Die Verarbeitung kann im Hintergrund fortgesetzt werden.</item>
         <item quantity="other">%1$d Bilder werden übersetzt. Die Verarbeitung kann im Hintergrund fortgesetzt werden.</item>
@@ -204,11 +204,11 @@
     <string name="settings_alpha">Unzulänglichkeiten</string>
     <string name="settings_loop_interval">Loop-Intervall (ms)</string>
     <string name="settings_streaming">Übersetzung fortlaufend anzeigen</string>
-    <string name="settings_send_screen_image">Bildschirmaufnahme zur Übersetzung senden</string>
-    <string name="settings_send_screen_image_hint">Der Übersetzungsdienst erhält einen Screenshot zusammen mit dem erkannten Text. Damit kann er die Lesereihenfolge prüfen, Sprecher zuordnen und mehrdeutige Stellen klären. Der Upload benötigt mehr Daten und Zeit.</string>
+    <string name="settings_send_screen_image">Screenshot oder Galeriebild mitsenden</string>
+    <string name="settings_send_screen_image_hint">Der Übersetzungsdienst erhält mit dem erkannten Text einen Screenshot oder das ausgewählte Galeriebild. Damit kann er die Lesereihenfolge prüfen, Sprecher zuordnen und mehrdeutige Stellen klären. Der Upload benötigt mehr Daten und Zeit.</string>
     <string name="settings_image_detail">Bilddetails</string>
     <string name="settings_image_detail_value">Bilddetails: %1$s (%2$s)</string>
-    <string name="settings_image_detail_hint">Bei „Dienstvorgabe“ wird der Screenshot weiterhin gesendet. Schalten Sie die Übermittlung der Bildschirmaufnahme aus, um nur Text zu senden. Mehr Details helfen bei kleiner Schrift und komplexem Layout, können aber mehr Token und Zeit kosten. Die Stufen hängen vom Modell ab.</string>
+    <string name="settings_image_detail_hint">Bei „Dienstvorgabe“ wird das Bild weiterhin gesendet. Schalten Sie die Bildübertragung aus, um dem Übersetzungsdienst nur Text zu senden. Mehr Details helfen bei kleiner Schrift und komplexem Layout, können aber mehr Token und Zeit kosten. Die Stufen hängen vom Modell ab.</string>
     <string name="settings_image_detail_omit">Dienstvorgabe</string>
     <string name="settings_image_detail_low">Niedrig</string>
     <string name="settings_image_detail_auto">Auto</string>
@@ -891,7 +891,7 @@
     <string name="settings_search_item_target_lang">Zielsprache</string>
     <string name="settings_search_item_prompt">Prompt-Vorlage</string>
     <string name="settings_search_item_streaming">Übersetzung im Streaming-Modus</string>
-    <string name="settings_search_item_send_screen_image">Bildschirmaufnahme zur Übersetzung senden</string>
+    <string name="settings_search_item_send_screen_image">Screenshot oder Galeriebild mitsenden</string>
     <string name="settings_search_item_image_detail">Bilddetails</string>
     <string name="settings_search_item_thinking_mode">Denkmodus</string>
     <string name="settings_search_item_reasoning_effort">Denkaufwand</string>
@@ -2052,4 +2052,6 @@
         <item quantity="other">%1$d Modelle</item>
     </plurals>
     <string name="region_picker_save_failed">Der ausgewählte Bereich konnte nicht gespeichert werden. Versuche es erneut.</string>
+    <string name="gallery_confirm_image_recipients">Empfänger der Bilder\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s (nur Text, da %2$s dieses Sprachpaar nicht unterstützt)</string>
 </resources>

@@ -121,8 +121,8 @@
     <string name="gallery_confirm_ocr">OCR: %1$s</string>
     <string name="gallery_confirm_translator">Traductor: %1$s</string>
     <string name="gallery_confirm_create">Traducir imágenes</string>
-    <string name="gallery_confirm_create_dialog_title">Aviso</string>
-    <string name="gallery_confirm_create_dialog_confirm">OK</string>
+    <string name="gallery_confirm_create_dialog_title">¿Traducir imágenes?</string>
+    <string name="gallery_confirm_create_dialog_confirm">Traducir</string>
     <plurals name="gallery_confirm_create_dialog_message">
         <item quantity="one">Se traducirá %1$d imagen. El procesamiento puede continuar en segundo plano.</item>
         <item quantity="other">Se traducirán %1$d imágenes. El procesamiento puede continuar en segundo plano.</item>
@@ -204,11 +204,11 @@
     <string name="settings_alpha">Opacity</string>
     <string name="settings_loop_interval">Intervalo de bucle (ms)</string>
     <string name="settings_streaming">Mostrar la traducción a medida que llega</string>
-    <string name="settings_send_screen_image">Enviar captura de pantalla para traducir</string>
-    <string name="settings_send_screen_image_hint">El servicio de traducción recibirá una captura de pantalla junto con el texto reconocido. Puede usar la imagen para comprobar el orden de lectura, identificar a los hablantes y aclarar frases ambiguas. Subir la captura consume más datos y tiempo.</string>
+    <string name="settings_send_screen_image">Enviar capturas de pantalla o imágenes de la galería</string>
+    <string name="settings_send_screen_image_hint">El servicio de traducción recibirá el texto reconocido junto con una captura de pantalla o la imagen seleccionada en la galería. La imagen ayuda a determinar el orden de lectura, identificar a los hablantes y aclarar frases ambiguas. El envío consume más datos y tiempo.</string>
     <string name="settings_image_detail">Detalles de la imagen</string>
     <string name="settings_image_detail_value">Detalle de la imagen: %1$s (%2$s)</string>
-    <string name="settings_image_detail_hint">Con «Según el servicio», la captura se sigue enviando. Para enviar solo texto, desactive el envío de capturas de pantalla. Un mayor nivel de detalle ayuda a leer texto pequeño y a interpretar la disposición, pero puede consumir más tokens y tiempo. Los niveles dependen del modelo.</string>
+    <string name="settings_image_detail_hint">Con «Según el servicio», la imagen se sigue enviando. Para enviar solo texto al traductor, desactive el envío de imágenes. Un mayor nivel de detalle ayuda a leer texto pequeño y a interpretar la disposición, pero puede consumir más tokens y tiempo. Los niveles dependen del modelo.</string>
     <string name="settings_image_detail_omit">Según el servicio</string>
     <string name="settings_image_detail_low">Bajo</string>
     <string name="settings_image_detail_auto">Auto</string>
@@ -891,7 +891,7 @@
     <string name="settings_search_item_target_lang">Idioma de destino</string>
     <string name="settings_search_item_prompt">Plantilla de instrucciones</string>
     <string name="settings_search_item_streaming">Traducción en tiempo real (streaming)</string>
-    <string name="settings_search_item_send_screen_image">Enviar captura de pantalla para traducir</string>
+    <string name="settings_search_item_send_screen_image">Enviar capturas de pantalla o imágenes de la galería</string>
     <string name="settings_search_item_image_detail">Nivel de detalle de la imagen</string>
     <string name="settings_search_item_thinking_mode">Modo de pensamiento</string>
     <string name="settings_search_item_reasoning_effort">Esfuerzo de razonamiento</string>
@@ -2052,4 +2052,6 @@
         <item quantity="other">%1$d modelos</item>
     </plurals>
     <string name="region_picker_save_failed">No se pudo guardar el área seleccionada. Vuelve a intentarlo.</string>
+    <string name="gallery_confirm_image_recipients">Destinatarios de las imágenes\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s (solo texto, ya que %2$s no admite este par de idiomas)</string>
 </resources>

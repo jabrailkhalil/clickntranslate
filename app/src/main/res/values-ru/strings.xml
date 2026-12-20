@@ -123,8 +123,8 @@
     <string name="gallery_confirm_ocr">OCR: %1$s</string>
     <string name="gallery_confirm_translator">Переводчик: %1$s</string>
     <string name="gallery_confirm_create">Перевести фото</string>
-    <string name="gallery_confirm_create_dialog_title">Уведомление</string>
-    <string name="gallery_confirm_create_dialog_confirm">ОК</string>
+    <string name="gallery_confirm_create_dialog_title">Перевести фото?</string>
+    <string name="gallery_confirm_create_dialog_confirm">Перевести</string>
     <plurals name="gallery_confirm_create_dialog_message">
         <item quantity="one">Будет переведено %1$d изображение. Обработка продолжится в фоне.</item>
         <item quantity="few">Будет переведено %1$d изображения. Обработка продолжится в фоне.</item>
@@ -214,11 +214,11 @@
     <string name="settings_alpha">Непрозрачность</string>
     <string name="settings_loop_interval">Интервал повторного перевода (мс)</string>
     <string name="settings_streaming">Показывать перевод по мере получения</string>
-    <string name="settings_send_screen_image">Отправлять изображение экрана для перевода</string>
-    <string name="settings_send_screen_image_hint">Сервис перевода получит снимок экрана вместе с распознанным текстом. По изображению он сможет уточнить порядок чтения, определить, кто говорит, и понять неоднозначные фразы. Отправка снимка увеличивает расход трафика и время ожидания.</string>
+    <string name="settings_send_screen_image">Отправлять снимки экрана или фото из галереи</string>
+    <string name="settings_send_screen_image_hint">При переводе экрана сервис получит снимок вместе с распознанным текстом. Для задания из галереи он получит выбранные изображения. Это помогает определить порядок чтения, понять, кто говорит, и уточнить смысл фраз, но увеличивает расход трафика и время ожидания.</string>
     <string name="settings_image_detail">Детализация изображения</string>
     <string name="settings_image_detail_value">Детализация изображения: %1$s (%2$s)</string>
-    <string name="settings_image_detail_hint">При выборе «По умолчанию» снимок всё равно отправляется. Чтобы передавать только текст, отключите отправку изображения экрана. Высокая детализация помогает различать мелкий текст и разметку, но может увеличить расход токенов и время ожидания. Доступные уровни зависят от модели.</string>
+    <string name="settings_image_detail_hint">При выборе «По умолчанию» изображение всё равно отправляется. Чтобы передавать переводчику только текст, отключите отправку изображений. Высокая детализация помогает различать мелкий текст и разметку, но может увеличить расход токенов и время ожидания. Доступные уровни зависят от модели.</string>
     <string name="settings_image_detail_omit">По умолчанию</string>
     <string name="settings_image_detail_low">Низкая</string>
     <string name="settings_image_detail_auto">Автоматически</string>
@@ -903,7 +903,7 @@
     <string name="settings_search_item_target_lang">Язык перевода</string>
     <string name="settings_search_item_prompt">Шаблон запроса к модели</string>
     <string name="settings_search_item_streaming">Потоковый перевод</string>
-    <string name="settings_search_item_send_screen_image">Отправлять изображение экрана для перевода</string>
+    <string name="settings_search_item_send_screen_image">Отправлять снимки экрана или фото из галереи</string>
     <string name="settings_search_item_image_detail">Детализация изображения</string>
     <string name="settings_search_item_thinking_mode">Режим рассуждения</string>
     <string name="settings_search_item_reasoning_effort">Глубина рассуждения</string>
@@ -2066,4 +2066,6 @@
         <item quantity="other">%1$d модели</item>
     </plurals>
     <string name="region_picker_save_failed">Не удалось сохранить выделенную область. Попробуйте ещё раз.</string>
+    <string name="gallery_confirm_image_recipients">Кто получит изображения\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s (только текст, %2$s не поддерживает эту языковую пару)</string>
 </resources>

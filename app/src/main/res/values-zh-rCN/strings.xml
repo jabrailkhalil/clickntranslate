@@ -203,11 +203,11 @@
     <string name="settings_alpha">译文透明度</string>
     <string name="settings_loop_interval">循环间隔 (ms)</string>
     <string name="settings_streaming">流式翻译（边译边显示）</string>
-    <string name="settings_send_screen_image">发送截图用于翻译</string>
-    <string name="settings_send_screen_image_hint">翻译服务会同时收到截图和识别出的文字，可结合画面判断阅读顺序、说话者和文意。上传截图会增加流量和等待时间。</string>
+    <string name="settings_send_screen_image">同时发送屏幕截图或相册图片</string>
+    <string name="settings_send_screen_image_hint">翻译服务会在收到识别文本的同时收到屏幕截图或所选相册图片。图片有助于判断阅读顺序、识别说话人和理解歧义内容，但会增加流量消耗和等待时间。</string>
     <string name="settings_image_detail">图片清晰度</string>
     <string name="settings_image_detail_value">图片清晰度：%1$s（%2$s）</string>
-    <string name="settings_image_detail_hint">选择“服务默认值”时仍会发送截图。如需只发送文字，请关闭“发送截图用于翻译”。较高的精细度有助于模型阅读小字和理解版面，但可能增加令牌用量和等待时间。可用级别取决于模型。</string>
+    <string name="settings_image_detail_hint">选择“服务默认值”时仍会发送图片。如需只向翻译服务发送文字，请关闭“同时发送屏幕截图或相册图片”。较高的精细度有助于模型阅读小字和理解版面，但可能增加令牌用量和等待时间。可用级别取决于模型。</string>
     <string name="settings_image_detail_omit">服务默认值</string>
     <string name="settings_image_detail_low">低清</string>
     <string name="settings_image_detail_auto">自动</string>
@@ -891,7 +891,7 @@
     <string name="settings_search_item_target_lang">目标语言</string>
     <string name="settings_search_item_prompt">Prompt 模板</string>
     <string name="settings_search_item_streaming">流式翻译</string>
-    <string name="settings_search_item_send_screen_image">发送截图用于翻译</string>
+    <string name="settings_search_item_send_screen_image">同时发送屏幕截图或相册图片</string>
     <string name="settings_search_item_image_detail">图片清晰度</string>
     <string name="settings_search_item_thinking_mode">思考模式</string>
     <string name="settings_search_item_reasoning_effort">推理强度</string>
@@ -2080,4 +2080,6 @@
         <item quantity="other">%1$d 个模型</item>
     </plurals>
     <string name="region_picker_save_failed">无法保存所选区域，请重试。</string>
+    <string name="gallery_confirm_image_recipients">图片接收方\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s（%2$s 不支持此语言对，仅发送文字）</string>
 </resources>

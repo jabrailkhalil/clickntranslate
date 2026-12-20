@@ -124,8 +124,8 @@
     <string name="gallery_confirm_ocr">OCR: %1$s</string>
     <string name="gallery_confirm_translator">Translator: %1$s</string>
     <string name="gallery_confirm_create">Translate images</string>
-    <string name="gallery_confirm_create_dialog_title">Notice</string>
-    <string name="gallery_confirm_create_dialog_confirm">OK</string>
+    <string name="gallery_confirm_create_dialog_title">Translate images?</string>
+    <string name="gallery_confirm_create_dialog_confirm">Translate</string>
     <plurals name="gallery_confirm_create_dialog_message">
         <item quantity="one">%1$d image will be translated. Processing can continue in the background.</item>
         <item quantity="other">%1$d images will be translated. Processing can continue in the background.</item>
@@ -208,11 +208,11 @@
     <string name="settings_alpha">Opacity</string>
     <string name="settings_loop_interval">Loop interval (ms)</string>
     <string name="settings_streaming">Streaming translation (show as it streams)</string>
-    <string name="settings_send_screen_image">Send screenshot for translation</string>
-    <string name="settings_send_screen_image_hint">Include a screen image with the recognized text. The translation service can use it to check reading order, identify speakers, and resolve unclear wording. Uploading the image uses more data and takes longer.</string>
+    <string name="settings_send_screen_image">Send screenshots or gallery images with text</string>
+    <string name="settings_send_screen_image_hint">The translation service can receive a screenshot or the selected gallery image along with recognized text. The image helps with reading order, speakers and ambiguous phrases. Sending it uses more data and takes longer.</string>
     <string name="settings_image_detail">Image detail</string>
     <string name="settings_image_detail_value">Image detail: %1$s (%2$s)</string>
-    <string name="settings_image_detail_hint">Service default still sends the screenshot. To send only text, turn off screenshot sharing. Higher detail can help the model read small text and layout, but may use more tokens and time. Available levels depend on the model.</string>
+    <string name="settings_image_detail_hint">Service default still sends the image. Turn off image sharing to send only text to the translator. Higher detail helps with small text and layout but can use more tokens and time. Available levels depend on the model.</string>
     <string name="settings_image_detail_omit">Service default</string>
     <string name="settings_image_detail_low">Low</string>
     <string name="settings_image_detail_auto">Auto</string>
@@ -898,7 +898,7 @@
     <string name="settings_search_item_target_lang">Target language</string>
     <string name="settings_search_item_prompt">Prompt template</string>
     <string name="settings_search_item_streaming">Streaming translation</string>
-    <string name="settings_search_item_send_screen_image">Send screenshot for translation</string>
+    <string name="settings_search_item_send_screen_image">Send screenshots or gallery images with text</string>
     <string name="settings_search_item_image_detail">Image detail</string>
     <string name="settings_search_item_thinking_mode">Thinking mode</string>
     <string name="settings_search_item_reasoning_effort">Reasoning effort</string>
@@ -2088,4 +2088,6 @@
         <item quantity="other">%1$d models</item>
     </plurals>
     <string name="region_picker_save_failed">Could not save the selected area. Try again.</string>
+    <string name="gallery_confirm_image_recipients">Image recipients\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s (text only, %2$s does not support this language pair)</string>
 </resources>
