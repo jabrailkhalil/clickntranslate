@@ -70,6 +70,7 @@ class GlossaryAddJourneyTest {
         val opens: AtomicInteger,
         val requestedDocument: AtomicReference<Intent?>,
         val output: File,
+        val importFile: File,
         val capture: (String) -> Unit,
     ) {
         fun text(id: Int, vararg arguments: Any) = context.getString(id, *arguments)
@@ -192,6 +193,28 @@ class GlossaryAddJourneyTest {
         File(f.output,"import-contract.json").writeText(contract.toString())
     }
 
+    @Test fun replacingAnImportWithTheSameFilenameOnlyCommitsTheLatestPreview() = withScreen(true) { f ->
+        val choose = action(f.text(R.string.glossary_import_choose_file))
+        val first = actionMatcher(f.text(R.string.glossary_import_action_count, 1))
+        val second = actionMatcher(f.text(R.string.glossary_import_action_count, 2))
+        choose.performClick()
+        compose.waitUntil(8_000) { compose.onAllNodes(first).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(first).assertIsEnabled()
+
+        f.importFile.writeText("""[{"source":"River","target":"Река"},{"source":"Forest","target":"Лес"}]""")
+        choose.performClick()
+        compose.waitUntil(8_000) { compose.onAllNodes(second).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(2, f.opens.get())
+        compose.onNode(first).assertDoesNotExist()
+        assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
+        compose.onNode(second).assertIsEnabled().performClick()
+        compose.waitUntil(8_000) { f.rows().size == 3 }
+        assertEquals(
+            mapOf("Fixture term" to "Старая запись", "River" to "Река", "Forest" to "Лес"),
+            f.rows().associate { it.sourceTerm to it.targetTerm },
+        )
+    }
+
     private fun withScreen(batch: Boolean, verify: (ScreenFixture) -> Unit) {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val target = instrument.targetContext
@@ -248,7 +271,9 @@ class GlossaryAddJourneyTest {
                     }
                 }
                 try {
-                    verify(ScreenFixture(localized, db, exits, selected.opens, selected.intent, frames) { captureUiFixture(compose, frames, it) })
+                    verify(ScreenFixture(localized, db, exits, selected.opens, selected.intent, frames, jsonFile) {
+                        captureUiFixture(compose, frames, it)
+                    })
                 } catch (failure: Throwable) {
                     runCatching { captureUiFixture(compose, frames, if (batch) "failure-import" else "failure-single") }
                     throw failure
