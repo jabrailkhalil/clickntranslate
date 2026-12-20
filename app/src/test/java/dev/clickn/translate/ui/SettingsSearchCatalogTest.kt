@@ -31,8 +31,8 @@ class SettingsSearchCatalogTest {
         val layout = R.string.settings_translation_output_layout_label
         assertEquals(label(R.string.settings_translation_output_follow), current.getValue(layout).label)
         val manual = values(settings.copy(translationOutputFollowRecognition = false))
-        assertEquals(label(R.string.settings_translation_output_vertical) + " · " +
-            label(R.string.settings_translation_output_rtl), manual.getValue(layout).label)
+        assertEquals(label(R.string.settings_translation_output_vertical) + " (" +
+            label(R.string.settings_translation_output_rtl) + ")", manual.getValue(layout).label)
     }
 
     @Test fun localizedValueAndTechnicalCodeHaveTheSameSearchPriority() {

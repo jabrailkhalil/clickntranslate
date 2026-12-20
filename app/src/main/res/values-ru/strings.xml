@@ -1207,7 +1207,7 @@
     <string name="llm_mirror_hf_official">huggingface.co (официальный сервер)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (зеркало в Китае)</string>
     <string name="llm_mirror_custom">Свой адрес…</string>
-    <string name="sakura_fallback_dialog_title">Sakura · японский → упрощённый китайский</string>
+    <string name="sakura_fallback_dialog_title">Sakura переводит с японского на упрощённый китайский</string>
     <string name="sakura_fallback_dialog_issue_source">Язык оригинала — «%1$s». Sakura переводит только японский текст на упрощённый китайский.</string>
     <string name="sakura_fallback_dialog_issue_target">Язык перевода — «%1$s». Sakura переводит с японского на упрощённый китайский.</string>
     <string name="sakura_fallback_dialog_issue_pair">Выбрано направление «%1$s» → «%2$s». Sakura поддерживает только перевод с японского на упрощённый китайский.</string>
@@ -1821,7 +1821,7 @@
     <string name="model_download_channel_name">Загрузка моделей</string>
     <string name="model_download_notification_title">Загружается модель</string>
     <string name="model_download_preparing_format">%1$s — Подготовка к загрузке (%2$d/%3$d)</string>
-    <string name="model_download_starting_format">%1$s · проверка источника загрузки (%2$d/%3$d)</string>
+    <string name="model_download_starting_format">%1$s — проверка источника загрузки (%2$d/%3$d)</string>
     <string name="model_download_progress_batch_format">%1$s %2$d%% %3$s (%4$d/%5$d)</string>
     <string name="model_download_progress_bytes_batch_format">%1$s %2$d МБ %3$s (%4$d/%5$d)</string>
     <string name="model_download_complete">Загрузка модели завершена</string>

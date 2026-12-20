@@ -5391,7 +5391,7 @@ fun SettingsScreen(
                                             listOfNotNull(
                                                 stringResource(entry.sectionLabelRes),
                                                 searchCurrentValues[entry.itemLabelRes]?.label?.takeIf(String::isNotBlank),
-                                            ).joinToString(" · ")
+                                            ).joinToString(" — ")
                                         )
                                     },
                                     colors = ListItemDefaults.colors(

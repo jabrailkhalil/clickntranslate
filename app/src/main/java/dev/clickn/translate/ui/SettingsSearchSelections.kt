@@ -50,7 +50,7 @@ internal fun Settings.searchSelections(
         val order = if (output.direction == TranslationOutputDirection.RIGHT_TO_LEFT) {
             R.string.settings_translation_output_rtl
         } else R.string.settings_translation_output_ltr
-        SettingsSearchSelection("${text(orientation)} · ${text(order)}", "${output.layout.name} ${output.direction.name}")
+        SettingsSearchSelection("${text(orientation)} (${text(order)})", "${output.layout.name} ${output.direction.name}")
     }
     return mapOf(
         R.string.settings_search_item_translator_engine to translatorEngine.selection(translatorEngineLabelRes(translatorEngine)),
