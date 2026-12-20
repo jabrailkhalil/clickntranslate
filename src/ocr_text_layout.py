@@ -83,9 +83,11 @@ def windows_line_text(line, *, words=None):
                 continue
             join = cjk_boundary(parts[-1], text)
             if join:
-                # Preserve a deliberate space between separate labels.
-                a, b = getattr(previous, 'bounding_rect', None), getattr(word, 'bounding_rect', None)
-                if a is not None and b is not None:
+                # Only a measurable gap can justify inserting a space. Invalid
+                # geometry must not hide a word that is still available for copying.
+                rects = windows_word_rects((previous, word))
+                if rects:
+                    a, b = rects
                     join = b.x - (a.x + a.width) <= .6 * max(a.height, b.height)
             if not join:
                 parts.append(' ')
