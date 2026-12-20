@@ -1347,6 +1347,7 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
             check_cancel(cancel_callback)
             time_left()
             environment = worker_environment(managed=runtime is not None)
+            command, environment = platform_support.owned_worker_command(command, environment)
             # Environment preparation can outlive a short deadline or a closed window.
             check_cancel(cancel_callback)
             time_left()
