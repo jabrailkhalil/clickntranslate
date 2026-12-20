@@ -10,6 +10,7 @@ import dev.clickn.translate.llm.LlamaEngineHolder
 import dev.clickn.translate.llm.LlamaMultiSequence
 import dev.clickn.translate.llm.LlamaPromptMetrics
 import dev.clickn.translate.llm.LlmModelKind
+import dev.clickn.translate.llm.LlmModelNotReadyException
 import dev.clickn.translate.util.InferenceTiming
 import dev.clickn.translate.util.RuntimePerformanceDiagnostics
 import kotlinx.coroutines.currentCoroutineContext
@@ -533,10 +534,11 @@ abstract class LocalLlamaTranslator(
         }
 
     override suspend fun testConnection(settings: Settings): TestResult {
-        if (!holder.isDeviceCapable()) return TestResult(false, "Android 13+ required")
         return try {
             holder.withEngineSession(modelKind, systemPrompt) { }
             TestResult(true, "Model loaded: ${modelKind.displayName}")
+        } catch (unavailable: LlmModelNotReadyException) {
+            TestResult(false, unavailable.message.orEmpty())
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

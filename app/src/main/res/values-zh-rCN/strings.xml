@@ -1177,11 +1177,11 @@
     <string name="err_manga_ocr_rename_failed_format">rename %1$s → %2$s 失败</string>
     <!-- 端侧 LLM 翻译 -->
     <string name="err_llm_not_ready">%1$s 模型未就位，请在设置 → 端侧 LLM 翻译里点「下载模型」。</string>
-    <string name="err_llm_device_unsupported">端侧 LLM 翻译需要 Android 13 及以上，当前设备不支持。</string>
+    <string name="err_llm_device_unsupported">Hy-MT2 和 Sakura 需要 ARM64 处理器及 Android 13 或更高版本。</string>
     <string name="err_llm_all_mirrors_failed_format">%1$s 所有镜像都失败: %2$s</string>
     <string name="err_llm_rename_failed_format">rename %1$s → %2$s 失败</string>
     <string name="llm_section_title">端侧 LLM 翻译</string>
-    <string name="llm_section_hint">Hy-MT2 和 Sakura 在设备上运行，需要 Android 13 或更高版本及至少 8 GB 内存。建议连接 Wi-Fi 后下载模型。</string>
+    <string name="llm_section_hint">在设备上运行 Hy-MT2 和 Sakura 需要 ARM64 处理器、Android 13 或更高版本及至少 8 GB 内存。建议通过 Wi-Fi 下载模型。</string>
     <string name="llm_download_button">下载模型</string>
     <string name="llm_delete_button">删除</string>
     <!-- 三处离线模型删除按钮共用的二次确认对话框 -->
@@ -1543,8 +1543,8 @@
     <string name="settings_translation_preset_download_models_failed_format">预设模型下载失败：%1$s</string>
     <string name="settings_translation_preset_missing_models_format">缺少必要模型：%1$s。请先下载或导入这些模型，才能应用该预设。</string>
     <string name="settings_translation_preset_local_llm_unsupported">当前设备不支持端侧 LLM</string>
-    <string name="settings_translation_preset_android_unsupported_title">当前系统版本不支持</string>
-    <string name="settings_translation_preset_android_unsupported_message">预设中的本地模型需要 Android 13 或更高版本。\n此设备运行 Android %1$s。\n\n请选择当前设备支持的 OCR 或翻译引擎。</string>
+    <string name="settings_translation_preset_android_unsupported_title">当前设备不受支持</string>
+    <string name="settings_translation_preset_android_unsupported_message">此预设中的本地模型需要 ARM64 处理器及 Android 13 或更高版本。此设备运行的是 Android %1$s。\n\n请选择此设备支持的翻译引擎。</string>
     <string name="settings_translation_preset_android_unsupported_confirm">知道了</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>

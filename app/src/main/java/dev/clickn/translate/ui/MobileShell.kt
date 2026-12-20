@@ -766,7 +766,7 @@ internal fun ServicesSheet(selected: TranslatorEngine, targetLang: String = defa
     var showAll by rememberSaveable { mutableStateOf(false) }
     val free = onlineTranslationEngines.toSet()
     val offline = offlineTranslationEngines
-    val available = mobileTranslationOptions(android.os.Build.VERSION.SDK_INT).toSet()
+    val available = remember { mobileTranslationOptions().toSet() }
     val visible = if (showAll || chineseToolsRelevant(targetLang, locale)) available
         else available - (specializedTranslationEngines - selected)
     LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.8f).testTag("translation-services"), contentPadding = PaddingValues(24.dp, 0.dp, 24.dp, 24.dp)) {

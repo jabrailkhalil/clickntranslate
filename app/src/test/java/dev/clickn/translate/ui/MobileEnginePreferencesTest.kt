@@ -10,11 +10,12 @@ import org.junit.Test
 
 class MobileEnginePreferencesTest {
     @Test fun allSupportedTranslatorsAppearOnceWithTheDefaultFirst() {
-        val options = mobileTranslationOptions(33)
+        val options = mobileTranslationOptions(localLlmSupported = true)
         assertEquals(TranslatorEngine.GOOGLE, options.first())
         assertEquals(TranslatorEngine.entries.toSet(), options.toSet())
         assertEquals(options.size, options.toSet().size)
-        assertEquals(options - setOf(TranslatorEngine.LOCAL_HY_MT2, TranslatorEngine.LOCAL_SAKURA), mobileTranslationOptions(32))
+        assertEquals(options - setOf(TranslatorEngine.LOCAL_HY_MT2, TranslatorEngine.LOCAL_SAKURA),
+            mobileTranslationOptions(localLlmSupported = false))
     }
 
     @Test fun externalOcrAsksForConfigurationWhileOnDeviceChoicesDoNot() {

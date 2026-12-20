@@ -1162,11 +1162,11 @@
     <string name="err_manga_ocr_all_mirrors_failed_format">%1$s Неудачный: %2$s.huggingface.co Unreachable - пожалуйста, включите прокси / VPNИли используйте «Импорт из файлов устройств».</string>
     <string name="err_manga_ocr_rename_failed_format">переименование %1$s → %2$s неудачный</string>
     <string name="err_llm_not_ready">Модель %1$s не установлена. Скачай её в настройках перевода на устройстве.</string>
-    <string name="err_llm_device_unsupported">Для перевода с помощью локальной ИИ-модели нужен Android 13 или новее.</string>
+    <string name="err_llm_device_unsupported">Для Hy-MT2 и Sakura нужны процессор ARM64 и Android 13 или новее.</string>
     <string name="err_llm_all_mirrors_failed_format">%1$sВсе зеркала не сработали: %2$s</string>
     <string name="err_llm_rename_failed_format">переименование %1$s → %2$s неудачный</string>
     <string name="llm_section_title">ИИ-перевод на устройстве</string>
-    <string name="llm_section_hint">Hy-MT2 и Sakura работают на телефоне. Нужны Android 13 или новее и не менее 8 ГБ оперативной памяти. Для скачивания моделей рекомендуем Wi-Fi.</string>
+    <string name="llm_section_hint">Для запуска Hy-MT2 и Sakura на устройстве нужны процессор ARM64, Android 13 или новее и не менее 8 ГБ оперативной памяти. Скачивать модели лучше по Wi-Fi.</string>
     <string name="llm_download_button">Скачать модель</string>
     <string name="llm_delete_button">Удалить</string>
     <string name="settings_model_delete_confirm_title">Удалить эту модель?</string>
@@ -1521,8 +1521,8 @@
     <string name="settings_translation_preset_download_models_failed_format">Не удалось скачать модель профиля: %1$s</string>
     <string name="settings_translation_preset_missing_models_format">Не хватает моделей: %1$s. Скачай или импортируй их перед применением профиля.</string>
     <string name="settings_translation_preset_local_llm_unsupported">локальные модели ИИ не поддерживаются на этом устройстве</string>
-    <string name="settings_translation_preset_android_unsupported_title">Версия Android не поддерживается</string>
-    <string name="settings_translation_preset_android_unsupported_message">Этот набор включает локальную модель, которая требует Android 13 или позже.\nТекущее устройство: Android %1$s\n\nиспользовать другой доступный перевод или OCR Двигатель.</string>
+    <string name="settings_translation_preset_android_unsupported_title">Устройство не поддерживается</string>
+    <string name="settings_translation_preset_android_unsupported_message">Для модели из этого набора нужны процессор ARM64 и Android 13 или новее. На устройстве установлен Android %1$s.\n\nВыберите переводчик, который поддерживает ваше устройство.</string>
     <string name="settings_translation_preset_android_unsupported_confirm">Понял</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>

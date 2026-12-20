@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources><string name="refine_add_shortcut">Bild-Verknüpfung hinzufügen</string>
-    <string name="refine_android13">Ab Android 13 verfügbar</string>
     <string name="refine_brand_logo">Logo</string>
     <string name="refine_brand_mascot">Doc</string>
     <string name="refine_capture_ready">Bildschirmaufnahme</string>
@@ -21,7 +20,7 @@
     <string name="refine_floating_body">Größe, Transparenz und Position</string>
     <string name="refine_general">Sprache und Darstellung</string>
     <string name="refine_general_body">Sprache, Designs und Farben</string>
-    <string name="refine_hymt_size">Hy-MT2, ca. 1,13 GB, mehrsprachig. Ab Android 13.</string>
+    <string name="refine_hymt_size">Hy-MT2, ca. 1,13 GB, mehrsprachig.</string>
     <string name="refine_icon">Logo und Startbildschirmsymbol</string>
     <string name="refine_icon_error">Bild oder Verknüpfung konnte nicht verwendet werden. Wähle ein anderes Bild oder prüfe den Launcher.</string>
     <string name="refine_input">Übersetzung beim Tippen</string>

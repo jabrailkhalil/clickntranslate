@@ -1181,11 +1181,11 @@
     <string name="err_manga_ocr_rename_failed_format">rename %1$s → %2$s failed</string>
     <!-- 端侧 LLM 翻译 -->
     <string name="err_llm_not_ready">Install %1$s in the on-device translation settings before using it.</string>
-    <string name="err_llm_device_unsupported">On-device language models require Android 13 or later.</string>
+    <string name="err_llm_device_unsupported">Hy-MT2 and Sakura require an ARM64 processor and Android 13 or later.</string>
     <string name="err_llm_all_mirrors_failed_format">%1$s: all mirrors failed: %2$s</string>
     <string name="err_llm_rename_failed_format">rename %1$s → %2$s failed</string>
     <string name="llm_section_title">On-device LLM translator</string>
-    <string name="llm_section_hint">Hy-MT2 and Sakura run on this device. They require Android 13 or later and at least 8 GB of RAM. Use Wi-Fi for the model download.</string>
+    <string name="llm_section_hint">Hy-MT2 and Sakura run locally on ARM64 devices with Android 13 or later and at least 8 GB of RAM. Use Wi-Fi to download the models.</string>
     <string name="llm_download_button">Download model</string>
     <string name="llm_delete_button">Delete</string>
     <!-- Shared confirm dialog for deleting any of the three on-device models -->
@@ -1546,9 +1546,9 @@
     <string name="settings_translation_preset_download_models_done_format">Preset models ready: %1$s</string>
     <string name="settings_translation_preset_download_models_failed_format">Preset model download failed: %1$s</string>
     <string name="settings_translation_preset_missing_models_format">Install the models this preset needs, then apply it. Still missing: %1$s.</string>
-    <string name="settings_translation_preset_local_llm_unsupported">on-device LLM unsupported on this device</string>
-    <string name="settings_translation_preset_android_unsupported_title">Android version not supported</string>
-    <string name="settings_translation_preset_android_unsupported_message">A local model in this preset requires Android 13 or later.\nThis device runs Android %1$s.\n\nChoose an OCR engine or translator supported on this device.</string>
+    <string name="settings_translation_preset_local_llm_unsupported">local model unavailable on this device</string>
+    <string name="settings_translation_preset_android_unsupported_title">Device not supported</string>
+    <string name="settings_translation_preset_android_unsupported_message">This preset needs an ARM64 processor and Android 13 or later. This device runs Android %1$s.\n\nChoose a translator supported by this device.</string>
     <string name="settings_translation_preset_android_unsupported_confirm">Got it</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>

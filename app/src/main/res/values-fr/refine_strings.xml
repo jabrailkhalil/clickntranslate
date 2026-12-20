@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources><string name="refine_add_shortcut">Ajouter un raccourci avec l’image</string>
-    <string name="refine_android13">Disponible à partir d’Android 13</string>
     <string name="refine_brand_logo">Logo</string>
     <string name="refine_brand_mascot">Doc</string>
     <string name="refine_capture_ready">Capture de l’écran</string>
@@ -21,7 +20,7 @@
     <string name="refine_floating_body">Taille, transparence et position</string>
     <string name="refine_general">Langue et apparence</string>
     <string name="refine_general_body">Langue, thèmes et couleurs</string>
-    <string name="refine_hymt_size">Hy-MT2, environ 1,13 Go, multilingue. Android 13 ou ultérieur.</string>
+    <string name="refine_hymt_size">Hy-MT2, environ 1,13 Go, multilingue.</string>
     <string name="refine_icon">Logo et icône d’accueil</string>
     <string name="refine_icon_error">Impossible d’utiliser l’image ou d’ajouter le raccourci. Choisis une autre image ou vérifie le lanceur.</string>
     <string name="refine_input">Traduction de la saisie</string>

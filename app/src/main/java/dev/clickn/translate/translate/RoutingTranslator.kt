@@ -35,27 +35,31 @@ class RoutingTranslator @Inject constructor(
     private val translationMemory: TranslationMemoryService,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
 ) : Translator {
-private val backends = mapOf(
+    private val backends = mapOf(
         TranslatorEngine.ANTHROPIC to anthropic, TranslatorEngine.OPENAI to openAi, TranslatorEngine.DEEPL to deepl,
         TranslatorEngine.LINGVA to community, TranslatorEngine.MYMEMORY to community, TranslatorEngine.LIBRETRANSLATE to community,
         TranslatorEngine.GOOGLE to google, TranslatorEngine.GOOGLE_ML_KIT to googleMlKit, TranslatorEngine.NIUTRANS to niuTrans,
         TranslatorEngine.VOLC to volc, TranslatorEngine.BAIDU_FANYI to baiduFanyi, TranslatorEngine.TENCENT to tencent,
         TranslatorEngine.YOUDAO_PICTRANS to youdaoPicTrans,
+        TranslatorEngine.LOCAL_HY_MT2 to hyMt2, TranslatorEngine.LOCAL_SAKURA to sakura,
     )
 
-    private fun engineFor(settings: Settings): Translator = when (settings.translatorEngine) {
-        TranslatorEngine.LOCAL_SAKURA -> if (shouldUseLocalSakura(settings.sourceLang, settings.targetLang,
-                llamaEngineHolder.isDeviceCapable())) sakura else openAi
-        TranslatorEngine.LOCAL_HY_MT2 -> if (shouldUseLocalHyMt2(llamaEngineHolder.isDeviceCapable())) hyMt2 else openAi
-        else -> backends.getValue(settings.translatorEngine)
-    }
+    private fun engineFor(settings: Settings): Translator =
+        backends.getValue(routedEngine(settings, llamaEngineHolder.isDeviceCapable()))
 
     internal companion object {
         fun supportsSakuraSource(sourceLang: String) = sourceLang.trim().substringBefore('-').equals("ja", ignoreCase = true)
         fun supportsSakuraTarget(targetLang: String) = targetLang.trim().equals("zh-CN", ignoreCase = true)
-        fun shouldUseLocalSakura(sourceLang: String, targetLang: String, deviceCapable: Boolean) =
-            deviceCapable && supportsSakuraSource(sourceLang) && supportsSakuraTarget(targetLang)
-        fun shouldUseLocalHyMt2(deviceCapable: Boolean) = deviceCapable
+
+        // Only Sakura's documented language-pair fallback can use the configured remote
+        // provider. Incompatible hardware must produce a local error before native loading.
+        fun routedEngine(settings: Settings, deviceCapable: Boolean): TranslatorEngine {
+            if (settings.translatorEngine == TranslatorEngine.LOCAL_SAKURA && deviceCapable &&
+                (!supportsSakuraSource(settings.sourceLang) || !supportsSakuraTarget(settings.targetLang))) {
+                return TranslatorEngine.OPENAI
+            }
+            return settings.translatorEngine
+        }
     }
 
     private fun localText(text: String, settings: Settings): String =

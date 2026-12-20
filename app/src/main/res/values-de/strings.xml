@@ -1156,11 +1156,11 @@
     <string name="err_manga_ocr_all_mirrors_failed_format">%1$s fehlgeschlagen: %2$s. huggingface.co unreachable — bitte aktivieren Proxy / VPN, oder verwenden Sie \"Import aus Gerätedateien\".</string>
     <string name="err_manga_ocr_rename_failed_format">Name %1$s → %2$s fehlgeschlagen</string>
     <string name="err_llm_not_ready">%1$s Modell nicht bereit. Tippen Sie auf \"Modell herunterladen\" in Einstellungen → On-device LLM Übersetzer.</string>
-    <string name="err_llm_device_unsupported">Vor-Ort LLM Übersetzer benötigen Android 13+. Ihr Gerät wird nicht unterstützt.</string>
+    <string name="err_llm_device_unsupported">Hy-MT2 und Sakura benötigen einen ARM64-Prozessor und mindestens Android 13.</string>
     <string name="err_llm_all_mirrors_failed_format">%1$s: alle Spiegel sind gescheitert: %2$s</string>
     <string name="err_llm_rename_failed_format">Name %1$s → %2$s fehlgeschlagen</string>
     <string name="llm_section_title">Vor-Ort LLM Übersetzer</string>
-    <string name="llm_section_hint">Läuft Hy-MT2 / Sakura lokal. Erforderlich Android 13+ und ≥ 8 GB RAM. Modelle werden auf Anfrage heruntergeladen (Wi-Fi empfohlen).</string>
+    <string name="llm_section_hint">Hy-MT2 und Sakura benötigen für den lokalen Betrieb einen ARM64-Prozessor, Android 13 oder höher und mindestens 8 GB RAM. Laden Sie die Modelle am besten über WLAN herunter.</string>
     <string name="llm_download_button">Modell herunterladen</string>
     <string name="llm_delete_button">Löschen</string>
     <string name="settings_model_delete_confirm_title">Dieses Modell löschen?</string>
@@ -1514,9 +1514,9 @@
     <string name="settings_translation_preset_download_models_done_format">Voreinstellungen: %1$s</string>
     <string name="settings_translation_preset_download_models_failed_format">Voreinstellungsmodell herunterladen fehlgeschlagen: %1$s</string>
     <string name="settings_translation_preset_missing_models_format">Vermisste vorgeschriebene Modelle: %1$s. Laden Sie sie herunter oder importieren Sie sie, bevor Sie diese Voreinstellung anwenden.</string>
-    <string name="settings_translation_preset_local_llm_unsupported">Vor-Ort LLM nicht unterstützt auf diesem Gerät</string>
-    <string name="settings_translation_preset_android_unsupported_title">Android Version nicht unterstützt</string>
-    <string name="settings_translation_preset_android_unsupported_message">Diese Voreinstellung beinhaltet ein lokales Modell, das benötigt Android 13 oder später.\nAktuelles Gerät: Android %1$s\n\nBetrachten Sie die Verwendung einer anderen verfügbaren Übersetzung oder OCR Motor.</string>
+    <string name="settings_translation_preset_local_llm_unsupported">lokales Modell auf diesem Gerät nicht verfügbar</string>
+    <string name="settings_translation_preset_android_unsupported_title">Gerät nicht unterstützt</string>
+    <string name="settings_translation_preset_android_unsupported_message">Diese Voreinstellung benötigt einen ARM64-Prozessor und mindestens Android 13. Auf diesem Gerät läuft Android %1$s.\n\nWählen Sie einen auf diesem Gerät unterstützten Übersetzer.</string>
     <string name="settings_translation_preset_android_unsupported_confirm">Verstanden</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PPOCR %1$s</string>

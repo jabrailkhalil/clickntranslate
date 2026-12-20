@@ -1157,11 +1157,11 @@
     <string name="err_manga_ocr_all_mirrors_failed_format">%1$s falló: %2$s. huggingface.co unreachable - por favor, active proxy / VPN, o utilizar \"Importación de archivos de dispositivo\".</string>
     <string name="err_manga_ocr_rename_failed_format">renombre %1$s → %2$s fallado</string>
     <string name="err_llm_not_ready">%1$s modelo no listo. Pulsa \"Download model\" en Ajustes → En-dispositivo LLM Traductor.</string>
-    <string name="err_llm_device_unsupported">Dispositivo en curso LLM traductor requiere Android 13+. Tu dispositivo no es compatible.</string>
+    <string name="err_llm_device_unsupported">Hy-MT2 y Sakura requieren un procesador ARM64 y Android 13 o posterior.</string>
     <string name="err_llm_all_mirrors_failed_format">%1$s: todos los espejos fallaron: %2$s</string>
     <string name="err_llm_rename_failed_format">renombre %1$s → %2$s fallado</string>
     <string name="llm_section_title">Dispositivo en curso LLM traductor</string>
-    <string name="llm_section_hint">Corre Hy-MT2 / Sakura localmente Android 13+ y ≥ 8 GB RAM. Los modelos se descargan bajo demanda (Wi-Fi recomendado).</string>
+    <string name="llm_section_hint">Para ejecutar Hy-MT2 y Sakura en el dispositivo se necesitan un procesador ARM64, Android 13 o posterior y al menos 8 GB de RAM. Descarga los modelos por Wi-Fi.</string>
     <string name="llm_download_button">Descargar modelo</string>
     <string name="llm_delete_button">Suprímase</string>
     <string name="settings_model_delete_confirm_title">¿Supir este modelo?</string>
@@ -1515,9 +1515,9 @@
     <string name="settings_translation_preset_download_models_done_format">Modelos prestécnicos listos: %1$s</string>
     <string name="settings_translation_preset_download_models_failed_format">Descarga del modelo Preset falló: %1$s</string>
     <string name="settings_translation_preset_missing_models_format">Falta de modelos requeridos: %1$s. Descargue o importe antes de aplicar este preset.</string>
-    <string name="settings_translation_preset_local_llm_unsupported">en el dispositivo LLM sin soporte en este dispositivo</string>
-    <string name="settings_translation_preset_android_unsupported_title">Android versión no compatible</string>
-    <string name="settings_translation_preset_android_unsupported_message">Este preset incluye un modelo local que requiere Android 13 o más tarde.\nDispositivo actual: Android %1$s\n\nConsiderar usar otra traducción disponible o OCR motor.</string>
+    <string name="settings_translation_preset_local_llm_unsupported">modelo local no compatible con este dispositivo</string>
+    <string name="settings_translation_preset_android_unsupported_title">Dispositivo no compatible</string>
+    <string name="settings_translation_preset_android_unsupported_message">Este ajuste requiere un procesador ARM64 y Android 13 o posterior. El dispositivo tiene Android %1$s.\n\nElige un traductor compatible con tu dispositivo.</string>
     <string name="settings_translation_preset_android_unsupported_confirm">Lo tengo</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>

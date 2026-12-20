@@ -913,12 +913,6 @@ fun SettingsScreen(
         val installed = editorInventoryOrNull(viewModel::getDownloadedMlKitLanguageModels) ?: return
         if (revision == presetMlKitInventoryRevision) presetMlKitDownloadedLanguages = installed
     }
-    fun effectiveTranslatorEngine(): TranslatorEngine =
-        if (isLocalLlmEngine(translatorEngine) && !localLlmDeviceCapable) {
-            TranslatorEngine.OPENAI
-        } else {
-            translatorEngine
-    }
     fun selectTranslatorEngine(engine: TranslatorEngine) {
         translatorEngine = engine
         if (engine == TranslatorEngine.LOCAL_SAKURA && !supportsSakuraLanguagePair(sourceLang, targetLang)) {
@@ -1190,7 +1184,7 @@ fun SettingsScreen(
         tencentOcrEndpoint = tencentEndpoint,
         tencentOcrLanguage = tencentLanguage,
         a11yVolumeTrigger = a11yVolume,
-        translatorEngine = effectiveTranslatorEngine(),
+        translatorEngine = translatorEngine,
         deeplApiKey = providers[ProviderSetting.DeepLKey],
         deeplPro = deeplPro,
         deeplProtocol = deeplProtocol,
@@ -1266,11 +1260,9 @@ fun SettingsScreen(
         requestForm.replace(s.openAiRequestOptions)
         targetLang = s.targetLang
         sourceLang = s.sourceLang
-        translatorEngine = if (isLocalLlmEngine(s.translatorEngine) && !localLlmDeviceCapable) {
-            TranslatorEngine.OPENAI
-        } else {
-            s.translatorEngine
-        }
+        // Opening and saving an unrelated preference must preserve an offline selection,
+        // including after restoring settings to an incompatible device.
+        translatorEngine = s.translatorEngine
         providers.restore(s)
         deeplPro = s.deeplPro
         deeplProtocol = s.deeplProtocol
