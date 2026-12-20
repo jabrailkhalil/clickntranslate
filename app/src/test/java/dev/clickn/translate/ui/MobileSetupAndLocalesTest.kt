@@ -80,6 +80,17 @@ class MobileSetupAndLocalesTest {
         }
     }
 
+    @Test fun omittingImageDetailStillExplainsTheScreenshotSetting() {
+        for (locale in translatedFolders + "values") {
+            val strings = resources(locale)
+            val option = strings.getValue("settings_image_detail_omit")
+            assertTrue(locale, strings.getValue("settings_image_detail_hint").contains(option))
+            assertEquals(locale, strings.getValue("settings_send_screen_image"),
+                strings.getValue("settings_search_item_send_screen_image"))
+            assertNotEquals(locale, option, strings.getValue("settings_image_detail_auto"))
+        }
+    }
+
     @Test fun captureLogDistinguishesLoopStatesAndKeepsEngineNamesInBrackets() {
         val engineTag = Regex("""\[%\d+[$]s]""")
         val base = resources("values")
