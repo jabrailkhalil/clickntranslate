@@ -66,7 +66,8 @@ class MobileViewModel @Inject constructor(
         // Keep ownership up to date if the user leaves this screen while a download runs.
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
     val settings = selectionSnapshots.map { it?.settings }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        // The shell observes the full selection. Reopening setup must still see the latest pair.
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _history = MutableStateFlow(TextHistoryState())
     val history = _history.asStateFlow()
     private var historyJob: Job? = null
