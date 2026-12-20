@@ -1,5 +1,6 @@
 """Exercise the fixed viewport with real fonts, including Linux fallbacks."""
 
+import io
 import os
 import sys
 import unittest
@@ -9,7 +10,8 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PyQt5.QtCore import QEvent, QPoint, Qt
+from PIL import Image, ImageChops
+from PyQt5.QtCore import QBuffer, QEvent, QIODevice, QPoint, Qt
 from PyQt5.QtGui import QFontDatabase, QFontMetricsF
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QStyle, QStyleOptionComboBox
@@ -60,6 +62,49 @@ class FixedWindowTextLayoutTest(unittest.TestCase):
         rect = widget.rect()
         rect.moveTopLeft(widget.mapTo(getattr(root, 'ui_root', root), QPoint()))
         return rect
+
+    @staticmethod
+    def shortcut_title_ink(label, height):
+        """Return the shaped glyph raster, ignoring its position in the label."""
+        previous_height, previous_style = label.height(), label.styleSheet()
+        previous_minimum, previous_maximum = label.minimumHeight(), label.maximumHeight()
+        try:
+            # Paint the actual styled QLabel, keeping font, alignment, width
+            # and shaping. Only contrast and the available height are varied.
+            label.setStyleSheet(previous_style + "; color: white; background: black;")
+            label.setFixedHeight(height)
+            buffer = QBuffer()
+            buffer.open(QIODevice.WriteOnly)
+            assert label.grab().save(buffer, "PNG")
+            with Image.open(io.BytesIO(bytes(buffer.data()))) as image:
+                ink = image.convert("L")
+                bbox = ink.getbbox()
+                assert bbox is not None, "shortcut title did not render any glyphs"
+                return ink.crop(bbox)
+        finally:
+            label.setStyleSheet(previous_style)
+            label.setMinimumHeight(previous_minimum)
+            label.setMaximumHeight(previous_maximum)
+            label.resize(label.width(), previous_height)
+
+    def assert_shortcut_title_ink_fits(self, label):
+        height = label.height()
+        actual = self.shortcut_title_ink(label, height)
+        # Compare with ample space, not with sizeHint's fallback-font line box.
+        unbounded = self.shortcut_title_ink(label, max(height, label.sizeHint().height()) + 16)
+        self.assertEqual(actual.size, unbounded.size, "shortcut title glyphs were clipped")
+        self.assertIsNone(ImageChops.difference(actual, unbounded).getbbox(),
+                          "shortcut title glyphs were clipped")
+
+    def test_shortcut_title_raster_check_detects_actual_clipping(self):
+        self.window.current_interface_language = "ar"
+        self.window.show_main_screen()
+        self.settle()
+        label = self.window.main_shortcut_section.findChild(QLabel, "mainShortcutSectionTitle")
+        self.assert_shortcut_title_ink_fits(label)
+        label.setFixedHeight(8)
+        with self.assertRaisesRegex(AssertionError, "glyphs were clipped"):
+            self.assert_shortcut_title_ink_fits(label)
 
     def test_main_reference_text_fits_with_the_longest_provider_name(self):
         for theme in ("Темная", "Светлая"):
@@ -121,7 +166,8 @@ class FixedWindowTextLayoutTest(unittest.TestCase):
                     for panel, name in ((self.window.main_shortcut_section, "mainShortcutSectionTitle"),):
                         label = panel.findChild(QLabel, name)
                         self.assertLessEqual(label.sizeHint().width(), label.width(), label.text())
-                        self.assertLessEqual(label.sizeHint().height(), label.height(), label.text())
+                        if label.sizeHint().height() > label.height():
+                            self.assert_shortcut_title_ink_fits(label)
                         self.assertEqual(label.alignment(), Qt.AlignCenter)
                         self.assertAlmostEqual(self.rect_in(self.window, label).center().x(), 349, delta=1)
                         picker = self.window.hotkey_mode_combo

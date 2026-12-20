@@ -1,4 +1,5 @@
 """Fullscreen replacements keep OCR coordinates, including scaled captures."""
+import json
 import os
 import threading
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -10,6 +11,7 @@ from PyQt5 import QtCore, QtWidgets, sip
 import ocr
 import translater
 from qt_layout_test_support import ensure_layout_fonts
+from test_native_worker_admission_cancel import model as resident_ocr_process
 from PyQt5.QtTest import QTest
 
 
@@ -82,6 +84,60 @@ def test_failed_fullscreen_worker_admission_allows_next_language(controlled_over
     current.start.assert_called_once_with()
     assert overlay._ocr_workers == {current}
     current.finished.emit()
+
+
+@pytest.mark.parametrize('first_outcome', ['exit', 'timeout', 'cancel'])
+def test_fullscreen_recaptures_after_native_worker_exit_timeout_or_cancellation(
+        controlled_overlay, resident_ocr_process, monkeypatch, first_outcome):
+    overlay = controlled_overlay
+    client, request, request_path, root = resident_ocr_process
+    entered = root / 'first-fullscreen-frame'
+    attempted = []
+    config = dict(ocr.get_cached_ocr_config(), ocr_engine='RapidOCR')
+    monkeypatch.setattr(ocr, 'get_cached_ocr_config', lambda: config)
+    translate = mock.Mock(return_value='Fresh translated text')
+    monkeypatch.setattr(translater, 'translate_text', translate)
+
+    def recognize(_pixels, _engine, _language, *, cancel_check):
+        attempted.append(True)
+        if len(attempted) == 1:
+            request_path.write_text(json.dumps({
+                'entered': str(entered), 'exit': first_outcome == 'exit', 'hold': first_outcome != 'exit',
+            }), encoding='utf-8')
+            reply = request(cancel=cancel_check, timeout=1 if first_outcome == 'timeout' else 5)
+        else:
+            request_path.write_text('{"text":"Fresh OCR text"}', encoding='utf-8')
+            reply = request(cancel=cancel_check)
+        return [(10, 10, 90, 20, reply['text'])]
+
+    def wait_for(predicate):
+        for _ in range(300):
+            if predicate():
+                break
+            QTest.qWait(20)
+        assert predicate()
+
+    monkeypatch.setattr(ocr, '_recognize_image_layout', recognize)
+    overlay.show()
+    overlay._restart_translation_from_controls()
+    wait_for(entered.exists)
+    if first_outcome != 'cancel':
+        wait_for(lambda: not overlay.loading and not overlay._ocr_workers)
+        assert overlay.error_message == ('OCR worker exited' if first_outcome == 'exit' else 'OCR worker timed out')
+        assert client._process is None
+    assert not overlay.translated_blocks
+    ocr.save_translation_history.assert_not_called()
+
+    # The real controls debounce intermediate choices and should start just
+    # one new scan after the failed or canceled helper has been reaped.
+    overlay.target_lang_combo.setCurrentIndex(overlay.target_lang_combo.findData('es'))
+    overlay.target_lang_combo.setCurrentIndex(overlay.target_lang_combo.findData('de'))
+    wait_for(lambda: not overlay.loading and not overlay._ocr_workers)
+    assert len(attempted) == 2 and not overlay.error_message
+    assert [block[2] for block in overlay.translated_blocks] == ['Fresh translated text']
+    translate.assert_called_once()
+    assert translate.call_args.args == ('Fresh OCR text', 'en', 'de')
+    ocr.save_translation_history.assert_called_once_with('Fresh OCR text', 'Fresh translated text', 'de')
 
 
 def test_failed_windows_bitmap_conversion_completes_with_an_initialization_error(monkeypatch):

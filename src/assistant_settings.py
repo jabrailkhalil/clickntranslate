@@ -171,6 +171,11 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         bounds = owner.screen().availableGeometry()
         factor = min(interface_scale_factor(widget=owner), max(.5, (bounds.width()-32)/420))
         scale_native_controls(self, factor)
+        for checkbox in self.checkboxes.values():
+            checkbox.ensurePolished()
+            # Let the scroll area overflow vertically instead of squeezing
+            # translated labels below their styled height.
+            checkbox.setMinimumHeight(max(checkbox.minimumHeight(), checkbox.sizeHint().height()))
         self.setMinimumWidth(round(360*factor))
         self.resize(min(round(420*factor), bounds.width()-32), min(round(420*factor), bounds.height()-32))
         install_keyboard_navigation()

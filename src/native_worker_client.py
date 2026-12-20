@@ -196,16 +196,22 @@ class NativeWorkerClient:
         if fallback_for_other_model and self._lock.locked() and self._identity != identity:
             check_cancel(cancel)
             raise WorkerBusy('A different OCR model is active')
-        while not self._lock.acquire(timeout=.05):
+        def queue_budget():
+            check_cancel(cancel)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('OCR queue timed out')
+            return remaining
+
+        while not self._lock.acquire(timeout=min(.05, queue_budget())):
             check_cancel(cancel)
             if background:
                 raise WorkerBusy('Foreground OCR has priority')
             if fallback_for_other_model and self._identity != identity:
                 raise WorkerBusy('A different OCR model is active')
-            if time.monotonic() >= deadline:
-                raise TimeoutError('OCR queue timed out')
         try:
-            check_cancel(cancel)
+            # A waiter can acquire the lock just as its deadline elapses.
+            queue_budget()
         except BaseException:
             # No request was sent; this caller does not own the retained model.
             self._lock.release()
@@ -223,6 +229,11 @@ class NativeWorkerClient:
                 return {'prepared': True, 'available': True, 'error': ''}
             for attempt in range(2):
                 try:
+                    # Reaping an exited helper takes time. Do not start a
+                    # replacement for a canceled or already expired capture.
+                    check_cancel(cancel)
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('OCR worker timed out')
                     if self._process is None:
                         self._start(command, identity, environment, deadline, cancel, on_exit, engine)
                     self._sequence += 1

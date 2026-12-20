@@ -222,6 +222,28 @@ class CommandStatusTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.client = self.factory.return_value
 
+    def test_denied_socket_creation_reports_transport_failure_without_a_command(self):
+        self.factory.side_effect = PermissionError(errno.EPERM, "socket creation denied")
+        self.assertIs(single_instance.send_command_status("show", "unused"),
+                      single_instance.CommandStatus.FAILED)
+        self.factory.assert_called_once()
+        self.client.connect.assert_not_called()
+        self.client.sendall.assert_not_called()
+
+    def test_inaccessible_runtime_path_is_not_mistaken_for_a_missing_instance(self):
+        with mock.patch.object(single_instance, "socket_path",
+                               side_effect=PermissionError(errno.EACCES, "cannot resolve runtime directory")):
+            self.assertIs(single_instance.send_command_status("show"),
+                          single_instance.CommandStatus.FAILED)
+        self.factory.assert_not_called()
+
+    def test_client_setup_failure_releases_the_socket(self):
+        self.client.settimeout.side_effect = OSError(errno.ENOTCONN, "setup failed")
+        self.assertIs(single_instance.send_command_status("show", "unused"),
+                      single_instance.CommandStatus.FAILED)
+        self.client.close.assert_called_once_with()
+        self.client.connect.assert_not_called()
+
     def test_fragmented_ack_is_accepted(self):
         self.client.recv.side_effect = [b"o", b"k"]
         self.assertIs(single_instance.send_command_status("show", "unused"),

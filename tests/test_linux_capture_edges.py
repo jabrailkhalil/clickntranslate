@@ -224,3 +224,87 @@ def test_working_x11_capture_does_not_start_or_probe_portals(app, monkeypatch):
     screen = SimpleNamespace(grabWindow=lambda value: image)
     assert capture.grab_screen(screen) is image
     portal.assert_not_called()
+
+
+@pytest.mark.parametrize('portal_result', ['restricted-frame', 'backend-unavailable'])
+def test_capture_helper_never_expands_a_successful_portal_frame(app, monkeypatch, tmp_path, portal_result):
+    """The monitor below a desktop gap is outside the frame the portal supplied."""
+    geometries = [QtCore.QRect(-120, 0, 240, 160), QtCore.QRect(-60, 220, 160, 120)]
+    screens = [SimpleNamespace(geometry=lambda rect=rect: rect) for rect in geometries]
+    monkeypatch.setattr(QtWidgets.QApplication, 'screens', lambda: screens)
+    monkeypatch.setattr(platform_support, 'IS_LINUX', True)
+    monkeypatch.setattr(capture, 'qt_platform_name', lambda: 'wayland')
+    monkeypatch.setattr(capture, 'portal_available', lambda: True)
+
+    if portal_result == 'restricted-frame':
+        frame = QtGui.QPixmap(360, 240)  # 1.5x, only the upper screen
+        frame.fill(QtGui.QColor('red'))
+        portal_path = tmp_path / 'restricted.png'
+        assert frame.save(str(portal_path))
+        monkeypatch.setattr(capture, 'capture_with_portal', mock.Mock(return_value=str(portal_path)))
+        helper = mock.Mock()
+        monkeypatch.setattr(capture, 'capture_with_helper', helper)
+        with pytest.raises(capture.CaptureError, match='does not include the requested screen'):
+            capture.grab_screen(screens[1], capture_mode='capture:translate')
+        helper.assert_not_called()
+        assert not portal_path.exists()
+    else:
+        monkeypatch.setattr(capture, 'capture_with_portal',
+                            mock.Mock(side_effect=capture.CaptureError('portal backend unavailable')))
+        full_desktop = QtGui.QPixmap(360, 510)  # 1.5x, both screens and a gap
+        full_desktop.fill(QtGui.QColor('black'))
+        painter = QtGui.QPainter(full_desktop)
+        painter.fillRect(0, 0, 360, 240, QtGui.QColor('red'))
+        painter.fillRect(90, 330, 240, 180, QtGui.QColor('lime'))
+        painter.fillRect(105, 345, 3, 5, QtGui.QColor('blue'))
+        painter.end()
+        helper_path = tmp_path / 'whole-desktop.png'
+        assert full_desktop.save(str(helper_path))
+        helper = mock.Mock(return_value=str(helper_path))
+        monkeypatch.setattr(capture, 'capture_with_helper', helper)
+        actual = capture.grab_screen(screens[1], capture_mode='capture:translate')
+        helper.assert_called_once_with()
+        assert actual.size() == QtCore.QSize(240, 180)
+        assert actual.devicePixelRatioF() == pytest.approx(1.5)
+        pixels = actual.toImage()
+        assert pixels.pixelColor(0, 0) == QtGui.QColor('lime')
+        assert pixels.pixelColor(15, 15) == QtGui.QColor('blue')
+        assert pixels.pixelColor(239, 179) == QtGui.QColor('lime')
+        assert not helper_path.exists()
+
+
+@pytest.mark.parametrize('disconnected', ['requested', 'another', 'removed-from-list'])
+def test_a_portal_frame_is_discarded_when_a_screen_is_gone_before_cropping(app, monkeypatch, tmp_path, disconnected):
+    frame = QtGui.QPixmap(480, 160)
+    frame.fill(QtGui.QColor('red'))
+    painter = QtGui.QPainter(frame)
+    painter.fillRect(240, 0, 240, 160, QtGui.QColor('blue'))
+    painter.end()
+    path = tmp_path / 'previous-layout.png'
+    assert frame.save(str(path))
+    target = SimpleNamespace(geometry=lambda: QtCore.QRect(-240, 0, 240, 160))
+    other = SimpleNamespace(geometry=lambda: QtCore.QRect(0, 0, 240, 160))
+    portal = mock.Mock()
+    monitors = [target, other]
+    def deliver(**_kwargs):
+        # Revocation of the QScreen wrapper can happen while the portal
+        # request is waiting for its reply.
+        if disconnected == 'removed-from-list':
+            monitors.remove(target)  # The wrapper still exists, but is no longer live.
+        else:
+            screen = target if disconnected == 'requested' else other
+            screen.geometry = mock.Mock(side_effect=RuntimeError('synthetic deleted QScreen'))
+        return str(path)
+    portal.side_effect = deliver
+    helper = mock.Mock()
+    monkeypatch.setattr(platform_support, 'IS_LINUX', True)
+    monkeypatch.setattr(capture, 'qt_platform_name', lambda: 'wayland')
+    monkeypatch.setattr(capture, 'portal_available', lambda: True)
+    monkeypatch.setattr(capture, 'capture_with_portal', portal)
+    monkeypatch.setattr(capture, 'capture_with_helper', helper)
+    monkeypatch.setattr(QtWidgets.QApplication, 'screens', lambda: monitors)
+    with pytest.raises(capture.CaptureError, match='does not include the requested screen'):
+        capture.grab_screen(target, capture_mode='fullscreen')
+    portal.assert_called_once_with(capture_mode='fullscreen')
+    helper.assert_not_called()
+    assert not path.exists()

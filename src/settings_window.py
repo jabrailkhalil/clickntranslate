@@ -1339,6 +1339,9 @@ class OpticallyCenteredPushButton(QPushButton):
             QtWidgets.QStyle.SE_PushButtonContents, option, self
         ).adjusted(2, 1, -2, -1)
 
+    def _label_ink_bounds(self, metrics):
+        return metrics.boundingRect(self.text())
+
     def label_layout(self):
         self.ensurePolished()
         area = self._label_area()
@@ -1361,8 +1364,8 @@ class OpticallyCenteredPushButton(QPushButton):
             font.setPixelSize(pixels)
             metrics = QtGui.QFontMetricsF(font)
             if all(
-                metrics.boundingRect(peer.text()).width() <= peer._label_area().width()
-                and metrics.boundingRect(peer.text()).height() <= peer._label_area().height()
+                peer._label_ink_bounds(metrics).width() <= peer._label_area().width()
+                and peer._label_ink_bounds(metrics).height() <= peer._label_area().height()
                 for peer in peers
             ):
                 break
@@ -1380,7 +1383,7 @@ class OpticallyCenteredPushButton(QPushButton):
         font, area = self.label_layout()
         painter.setFont(font)
         painter.setPen(self.label_color(option))
-        bounds = QtGui.QFontMetricsF(font).boundingRect(self.text())
+        bounds = self._label_ink_bounds(QtGui.QFontMetricsF(font))
         origin = QtCore.QRectF(area).center() - bounds.center()
         origin.setY(origin.y() + self._label_offset_y)
         painter.drawText(origin, self.text())
@@ -1497,6 +1500,11 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
 
     def minimumSizeHint(self):
         return self.sizeHint()
+
+    def _label_ink_bounds(self, metrics):
+        # For fallback scripts, boundingRect includes the full font line box.
+        # Centre the actual glyphs instead of shrinking an already fitting label.
+        return metrics.tightBoundingRect(self.text())
 
     def _label_area(self):
         # QSS already pads these compact tabs. Keep one additional pixel per
@@ -8458,7 +8466,8 @@ class OcrLanguageManagerDialog(QDialog):
         return tess_cmd, ocr._tesseract_data_directories(tess_cmd)
 
     def _tesseract_language_installed(self, tess_code, data_dirs):
-        return any(os.path.isfile(os.path.join(path, f"{tess_code}.traineddata")) for path in data_dirs)
+        import ocr
+        return any(ocr._tesseract_model_present(path, tess_code) for path in data_dirs)
 
     def _populate_tesseract_table(self, table):
         tess_cmd, data_dirs = self._tesseract_data_dirs()
@@ -8834,7 +8843,20 @@ class OcrLanguageManagerDialog(QDialog):
                     self._package_sizes_ready.emit(error)
                 except RuntimeError:
                     pass
-            if refresh:
+            if load_sizes and (catalog is None or
+                    (isinstance(exc, ComponentError) and exc.code == 'no_compatible_update')):
+                # An unreachable signed catalog or missing platform bundle says
+                # nothing about models already on disk. The legacy SDK's index
+                # getter may attempt a download even when refresh=False.
+                try:
+                    from translater import argos_installed_direct_pairs_fast
+                    pairs = sorted(argos_installed_direct_pairs_fast())
+                    packages = [dict(source_code=source, target_code=target, version='',
+                                     installed=True, available=False,
+                                     package_name=f'translate-{source}_{target}') for source, target in pairs]
+                except (ImportError, OSError):
+                    pass  # Still report the catalog error if local metadata is unreadable.
+            elif refresh:
                 try:
                     packages = translater.argos_package_catalog(refresh=False)
                 except Exception:
@@ -11061,6 +11083,10 @@ class SettingsWindow(QWidget):
                 apply()
         self.parent.save_config()
         _invalidate_main_config_cache()  # Сбрасываем кэш после сохранения
+        if key == 'translator_engine':
+            retire = getattr(self.parent, '_retire_main_translation_if_changed', None)
+            if callable(retire):
+                retire()
         complete = getattr(self.parent, "_complete_guide_setting", None)
         if callable(complete):
             complete(key)
@@ -13654,10 +13680,16 @@ class SettingsWindow(QWidget):
         }
         lang = self.parent.current_interface_language
         hint = getattr(self, "hotkey_hint_label", None)
+        native_identity = getattr(self.parent, "hotkey_registration_identity", None)
+        requested = native_identity(hotkey) if native_identity and hotkey else None
         for other, label in labels.items():
-            existing = ClearableKeySequenceEdit._normalize_hotkey(str(self.parent.config.get(other, "") or ""))
+            if other == key or not hotkey:
+                continue
+            raw_existing = str(self.parent.config.get(other, "") or "")
+            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
             existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
-            if other != key and hotkey and existing.casefold() == hotkey.casefold():
+            if (existing.casefold() == hotkey.casefold()
+                    or (requested is not None and requested == native_identity(raw_existing, existing_key=other))):
                 blocker = QtCore.QSignalBlocker(field)
                 field.setHotkeyText(self.parent.config.get(key, ""))
                 del blocker

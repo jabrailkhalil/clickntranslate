@@ -143,3 +143,47 @@ def test_dense_desktop_fits_the_dialog_with_wrapped_instructions(window, app, mo
         assert text.height() <= body.contentsRect().height()
     finally:
         dialog.close()
+
+
+def test_windows_shortcut_explains_single_ocr_source_and_keeps_selection_independent(
+    window, monkeypatch
+):
+    """The Japanese OCR pack alone limits images, not selected text."""
+    import ocr
+
+    tags = ['ja-JP']
+    monkeypatch.setattr(main.platform_support, 'supports_windows_ocr', lambda: True)
+    monkeypatch.setattr(main.platform_support, 'available_ocr_engines', lambda: {'windows'})
+    monkeypatch.setattr(ocr, '_get_available_windows_ocr_language_tags', lambda: tags)
+    window.current_interface_language = 'en'
+    window.config.update(
+        hotkey_language_editor_mode='ocr',
+        ocr_engine='Windows',
+        translator_engine='Google',
+        ocr_translate_source_language='ja',
+        ocr_translate_target_language='en',
+        selection_translate_source_language='en',
+        selection_translate_target_language='ja',
+    )
+    dialog = main.HotkeyLanguageDialog(window)
+    try:
+        # Keep the existing valid pair; do not pretend English OCR is installed.
+        assert (dialog.source_combo.currentData(), dialog.target_combo.currentData()) == ('ja', 'en')
+        assert dialog.source_combo.findData('en') == -1
+        assert 'Windows OCR' in dialog.status_label.text()
+        assert 'Selection' in dialog.status_label.text()
+
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData('selection'))
+        assert (dialog.source_combo.currentData(), dialog.target_combo.currentData()) == ('en', 'ja')
+        assert dialog.status_label.text() == ''
+
+        # An actually available English recognizer makes English selectable for images.
+        tags.append('en-US')
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData('ocr'))
+        assert dialog.status_label.text() == ''
+        dialog.source_combo.setCurrentIndex(dialog.source_combo.findData('en'))
+        dialog.target_combo.setCurrentIndex(dialog.target_combo.findData('ja'))
+        assert window.config['ocr_translate_source_language'] == 'en'
+        assert window.config['ocr_translate_target_language'] == 'ja'
+    finally:
+        dialog.close()

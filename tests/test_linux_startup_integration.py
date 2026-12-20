@@ -1,3 +1,4 @@
+import ast
 import os
 import shlex
 import sys
@@ -202,11 +203,37 @@ class StartupOrderTest(unittest.TestCase):
     def test_desktop_entry_is_installed_before_the_window(self):
         """The first run opens a modal welcome dialog; the launcher entry must
         not wait for the user to dismiss it."""
-        source = (ROOT / "src/main.py").read_text(encoding="utf-8")
-        install_at = source.index("_install_linux_desktop_entry()")
-        window_at = source.index("window = DarkThemeApp()")
+        tree = ast.parse((ROOT / "src/main.py").read_text(encoding="utf-8"))
+        startup = next(node for node in tree.body if isinstance(node, ast.If)
+                       and ast.unparse(node.test) == "__name__ == '__main__'")
 
-        self.assertLess(install_at, window_at)
+        def calls_desktop_install(statement):
+            return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                       and node.func.id == "_install_linux_desktop_entry" for node in ast.walk(statement))
+
+        install = next(statement for statement in startup.body if calls_desktop_install(statement))
+        create = next(statement for statement in startup.body if isinstance(statement, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == "window" for target in statement.targets))
+        self.assertIsInstance(create.value, ast.Call)
+        self.assertIsInstance(create.value.func, ast.Name)
+        self.assertIn(create.value.func.id, ("DarkThemeApp", "_open_startup_main_window"))
+        # Execute these startup steps in their real order. Looking for the
+        # name in the source also matches its definition and misses moved calls.
+        sequence = [statement for statement in startup.body if statement is install or statement is create]
+        code = compile(ast.Module(body=sequence, type_ignores=[]), str(ROOT / "src/main.py"), "exec")
+        events = []
+        created_window = object()
+
+        def open_window():
+            events.append("window")
+            return created_window
+
+        mocked = {"platform_support": mock.Mock(IS_LINUX=True),
+                  "_install_linux_desktop_entry": lambda: events.append("desktop"),
+                  create.value.func.id: open_window}
+        exec(code, mocked)
+        self.assertEqual(events, ["desktop", "window"])
+        self.assertIs(mocked["window"], created_window)
 
 
 if __name__ == "__main__":
