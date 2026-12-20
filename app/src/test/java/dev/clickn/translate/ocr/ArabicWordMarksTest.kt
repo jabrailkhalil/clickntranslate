@@ -10,6 +10,21 @@ class ArabicWordMarksTest {
             PaddleCtcToken(c.toString(), i, score)
         })
 
+    @Test fun leadingEdgeMayOnlyRestoreOneConfidentArabicLetter() {
+        assertEquals("يقرأ", ArabicWordMarks.leadingAddition("قرأ", reading("يقرأ")))
+        assertEquals("اشتريت", ArabicWordMarks.leadingAddition("شتريت", reading("اشتريت")))
+        for (text in listOf("قرأ", "يقرر", "يقرأُ", "قرأه", "سيقرأ", "ي قرأ", "Aقرأ", "َقرأ", "١قرأ")) {
+            assertNull(text, ArabicWordMarks.leadingAddition("قرأ", reading(text)))
+        }
+        val strong = reading("يقرأ")
+        val tokens = strong.ctcTokens.toMutableList()
+        tokens[tokens.lastIndex] = tokens.last().copy(confidence = .3f, peakConfidence = .35f)
+        assertNull(ArabicWordMarks.leadingAddition("قرأ", strong.copy(ctcTokens = tokens)))
+        assertNull(ArabicWordMarks.leadingAddition("قرأ", strong.copy(ctcTokens = emptyList())))
+        assertNull(ArabicWordMarks.leadingAddition("قرأ", strong.copy(score = Float.NaN)))
+        assertNull(ArabicWordMarks.leadingAddition("قرأ", strong.copy(ctcTokens = reading("نقرأ").ctcTokens)))
+    }
+
     @Test fun acceptsOnlyAnAdditionalVowelOnAPreviouslyUnmarkedLetter() {
         assertEquals("مَلَك", ArabicWordMarks.addition("مَلك", reading("مَلَك")))
         assertEquals("كُتِبَ", ArabicWordMarks.addition("كتِبَ", reading("كُتِبَ")))
