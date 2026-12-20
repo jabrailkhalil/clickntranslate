@@ -91,6 +91,15 @@ jobs:
           .venv-macos/bin/python tools/run_regression_tests.py --output build/macos/portable-tests \
             tests/test_macos_*.py tests/test_translation_chunks.py tests/test_ocr_text_layout.py \
             tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py
+      - name: Check native Cocoa capture coordinates and popup transparency
+        if: '!inputs.signing_only'
+        timeout-minutes: 5
+        env:
+          CNT_QA_MAC_FULLSCREEN: '1'
+        run: |
+          .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
+            tests/test_macos_capture_origins.py::test_native_cocoa_captures_only_the_generated_color_marker \
+            tests/test_macos_popup_rendering.py
       - name: Keep platform test results
         if: always() && !inputs.signing_only
         uses: actions/upload-artifact@v4
@@ -99,6 +108,8 @@ jobs:
           path: |
             build/macos/portable-tests/results.xml
             build/macos/portable-tests/run.json
+            build/macos/fullscreen-tests/results.xml
+            build/macos/fullscreen-tests/run.json
           if-no-files-found: ignore
       - name: Build and exercise native bundle
         if: '!inputs.signing_only'

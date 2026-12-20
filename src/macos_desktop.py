@@ -135,7 +135,8 @@ def write_permission_report(output_path, capture=False):
             if created:
                 app = QtWidgets.QApplication([])
             screen = app.primaryScreen()
-            pixmap = screen.grabWindow(0) if screen is not None else None
+            from macos_capture import grab_qt_display
+            pixmap = grab_qt_display(screen) if screen is not None else None
             report['capture'] = {
                 'attempted': True, 'nonempty': pixmap is not None and not pixmap.isNull(),
                 'width': pixmap.width() if pixmap is not None else 0,
