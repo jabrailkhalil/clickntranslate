@@ -19,7 +19,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -61,8 +60,6 @@ internal enum class ReadingCardProgress {
         fun result(loading: Boolean) = if (loading) WAITING else COMPLETE
     }
 }
-
-internal fun lookupTapDuration(elapsedMs: Long, longPressMs: Int) = elapsedMs in 0 until longPressMs.toLong()
 
 /** A reading card closes after inactivity. Pin or interact to keep reading. */
 class TranslationCardOverlay(
@@ -271,34 +268,12 @@ class TranslationCardOverlay(
         onTapped: (word: String, anchorInWindow: Rect) -> Unit,
         markerColor: Int,
     ) {
-        val slop = ViewConfiguration.get(context).scaledTouchSlop
-        var x = 0f
-        var y = 0f
-        setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                x = event.x
-                y = event.y
-            } else if (event.actionMasked == MotionEvent.ACTION_UP && sourceWordLookupEnabled &&
-                lookupTapDuration(event.eventTime - event.downTime, ViewConfiguration.getLongPressTimeout()) &&
-                kotlin.math.abs(x - event.x) <= slop && kotlin.math.abs(y - event.y) <= slop) {
-                val textView = this
-                val offset = textView.getOffsetForPosition(event.x, event.y)
-                val hit = floatingEnglishWordAt(textView.text, offset)
-                val lines = textView.layout
-                if (hit != null && lines != null) {
-                    val line = lines.getLineForOffset(hit.start)
-                    val left = lines.getPrimaryHorizontal(maxOf(hit.start, lines.getLineStart(line)))
-                    val right = lines.getPrimaryHorizontal(minOf(hit.end, lines.getLineEnd(line)))
-                    val origin = IntArray(2)
-                    textView.getLocationInWindow(origin)
-                    val xOffset = origin[0] + textView.totalPaddingLeft - textView.scrollX
-                    val yOffset = origin[1] + textView.totalPaddingTop - textView.scrollY
-                    showSourceWordHighlight(textView, hit, markerColor)
-                    onTapped(hit.word, Rect(xOffset + minOf(left, right).toInt(), yOffset + lines.getLineTop(line),
-                        xOffset + maxOf(left, right).toInt(), yOffset + lines.getLineBottom(line)))
-                }
+        observeWordTaps { result ->
+            if (sourceWordLookupEnabled && result != null) {
+                val (hit, anchor) = result
+                showSourceWordHighlight(this, hit, markerColor)
+                onTapped(hit.word, anchor)
             }
-            false
         }
     }
 
