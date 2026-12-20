@@ -161,7 +161,7 @@ class OpenAiTranslator @Inject constructor(
         val prompt = if (compact) compactDictionaryPrompt(sourceDisplay, targetDisplay) else
             fullDictionaryPrompt(sourceDisplay, targetDisplay) + settings.runtimeTranslationContext
         val messages = listOf(OpenAiRequestMessage("system", JsonPrimitive(prompt)),
-            OpenAiRequestMessage("user", buildOpenAiUserContent(word, visualContext = settings.runtimeTranslationVisualContext,
+            OpenAiRequestMessage("user", buildOpenAiUserContent(word, visualContext = session.visualContext(settings),
                 imageDetail = settings.openAiRequestOptions.imageDetailWireValue())))
         val thinking = RemoteThinkingPolicy.openAi(settings.baseUrl, settings.model, settings.openAiRequestOptions)
         val action = if (compact) RemoteLlmAction.COMPACT_DICTIONARY else RemoteLlmAction.DICTIONARY

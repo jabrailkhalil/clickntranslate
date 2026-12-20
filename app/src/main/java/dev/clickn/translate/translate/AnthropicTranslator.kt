@@ -128,7 +128,7 @@ class AnthropicTranslator @Inject constructor(
         val contract = if (compact) compactDictionaryPrompt(sourceDisplay, targetDisplay) else
             fullDictionaryPrompt(sourceDisplay, targetDisplay) + settings.runtimeTranslationContext
         val call = buildAnthropicMessageRequest(settings, contract, text, if (compact) 240 else 800, 0.0, false, json,
-            thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions), visualContext = settings.runtimeTranslationVisualContext)
+            thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions), visualContext = session.visualContext(settings))
         val action = if (compact) RemoteLlmAction.COMPACT_DICTIONARY else RemoteLlmAction.DICTIONARY
         RemoteExchange(RemoteLlmFamily.ANTHROPIC, action, false).outbound(call)
         val raw = withContext(Dispatchers.IO) {
