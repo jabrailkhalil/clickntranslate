@@ -53,6 +53,30 @@ def make_overlay(*args, **kwargs):
     return overlay
 
 
+def test_rapid_session_restart_only_starts_scanning_in_the_last_window(isolated, app, monkeypatch):
+    started = []
+    monkeypatch.setattr(game_mode.GameTranslationOverlay, '_start_scanning',
+                        lambda overlay: started.append(overlay))
+    region = QtCore.QRect(30, 240, 200, 80)
+    # Hold the deferred deletes until after the first timer is delivered.
+    pending_deletes = []
+    monkeypatch.setattr(workspace.PairedTranslationOverlay, 'deleteLater',
+                        lambda overlay: pending_deletes.append(overlay))
+    for _ in range(5):
+        overlay = make_overlay(region, 'en', 'ru', output_region=region)
+        overlay.close()
+    active = make_overlay(region, 'en', 'ru', output_region=region)
+    try:
+        QTest.qWait(300)
+        assert started == [active]
+        assert active.controls.stop_button.isVisible()
+    finally:
+        active.close()
+        for overlay in pending_deletes:
+            QtCore.QObject.deleteLater(overlay)
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
 def select(selector, rect):
     QTest.mousePress(selector, QtCore.Qt.LeftButton, pos=rect.topLeft())
     QTest.mouseRelease(selector, QtCore.Qt.LeftButton, pos=rect.bottomRight())

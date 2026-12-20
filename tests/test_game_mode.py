@@ -138,6 +138,21 @@ class GameModeWidgetTest(unittest.TestCase):
         overlay._timer.stop()
         return overlay
 
+    def test_fullscreen_close_cancels_the_initial_scan_before_deferred_delete(self):
+        scans = []
+        with mock.patch.object(game_mode.GameFullscreenOverlay, "_scan_once",
+                               lambda overlay: scans.append(overlay)):
+            previous = self._fullscreen_overlay()
+            with mock.patch.object(previous, "deleteLater"):
+                previous.close()
+            active = self._fullscreen_overlay()
+            try:
+                QTest.qWait(350)
+                self.assertEqual(scans, [active])
+            finally:
+                active.close()
+                previous.deleteLater()
+
     def test_selected_area_overlay_replaces_the_same_region_and_is_click_through(self):
         overlay = self._overlay()
         try:
