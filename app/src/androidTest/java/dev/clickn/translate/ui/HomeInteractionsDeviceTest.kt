@@ -351,7 +351,7 @@ class HomeInteractionsDeviceTest {
                     type(fresh)
                     tapInList(R.string.mobile_translate)
                     compose.waitUntil(10_000) { vm.translation.value.result == finalOutput }
-                    list.performScrollToNode(hasText(finalOutput))
+                    waitForVisible(hasText(finalOutput))
                     compose.onNodeWithText(finalOutput).assertIsDisplayed()
                     val sources = runBlocking { database.historyDao().listAll().map { it.source } }
                     assertTrue(fresh in sources)

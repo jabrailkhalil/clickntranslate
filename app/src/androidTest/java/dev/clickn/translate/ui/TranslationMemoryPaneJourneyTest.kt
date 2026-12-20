@@ -148,7 +148,7 @@ class TranslationMemoryPaneJourneyTest {
                 val revisedTranslation = "Посадка у восьмой платформы"
                 fields[0].performTextReplacement(revisedSource)
                 fields[1].performTextReplacement(revisedTranslation)
-                save.assertIsEnabled().performClick()
+                save.assertIsDisplayed().assertIsEnabled().performClick()
                 compose.onNodeWithText(label(R.string.library_write_failed)).assertIsDisplayed()
                 capture(output, "05-write-retry")
                 fields[0].assertTextContains(revisedSource)
