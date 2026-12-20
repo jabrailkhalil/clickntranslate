@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -551,9 +552,11 @@ private fun GlossaryBatchImportPane(
     commit: () -> Unit,
 ) {
     val filteredRows = remember(preview, filter) { preview?.let { GlossaryImportPreviewFilterPolicy.rows(it, filter) }.orEmpty() }
+    val list = rememberLazyListState()
+    val filtersKey = "filters"
     Column(modifier) {
         LazyColumn(
-            modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
+            state = list, modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "file") {
@@ -580,7 +583,15 @@ private fun GlossaryBatchImportPane(
             }
             if (preview != null) {
                 val currentPreview = preview
-                item(key = "filters") { GlossaryImportPreviewTabs(currentPreview, filter, onFilter) }
+                item(key = filtersKey) {
+                    GlossaryImportPreviewTabs(currentPreview, filter) { selected ->
+                        // The tabs can be the last visible row above the fixed import button.
+                        // Keep them in view and reveal the results during the next layout.
+                        val tabs = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == filtersKey }
+                        onFilter(selected)
+                        if (tabs != null) list.requestScrollToItem(tabs.index)
+                    }
+                }
                 if (currentPreview.hasFileConflicts) {
                     item(key = "resolve") {
                         Text(stringResource(R.string.glossary_import_resolve_conflicts), style = MaterialTheme.typography.bodyMedium,

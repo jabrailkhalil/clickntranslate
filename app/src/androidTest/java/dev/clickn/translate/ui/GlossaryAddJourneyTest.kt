@@ -18,8 +18,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.FileProvider
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -148,7 +146,7 @@ class GlossaryAddJourneyTest {
 
     @Test fun jsonImportPreviewsSelectableRowsBeforeWritingToTheDatabase() = withScreen(true) { f ->
         val choose = action(f.text(R.string.glossary_import_choose_file))
-        choose.assertIsDisplayed()
+        choose.assertIsDisplayed().assertIsEnabled()
         f.capture("04-import-empty")
         choose.performClick()
         compose.waitUntil(8_000) { f.opens.get() == 1 }
@@ -165,10 +163,14 @@ class GlossaryAddJourneyTest {
         val tabs = compose.onNode(
             SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and hasAnyDescendant(issues)
         )
-        val range = tabs.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
-        tabs.performSemanticsAction(SemanticsActions.ScrollBy) { it(range.maxValue() - range.value(), 0f) }
-        compose.onNode(issues).assertIsDisplayed().performClick().assertIsSelected()
-        compose.onNodeWithText(f.text(R.string.glossary_import_status_empty_target)).assertExists()
+        val tabRow = tabs.fetchSemanticsNode()
+        tabs.performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
+            val range = tabRow.config[SemanticsProperties.HorizontalScrollAxisRange]
+            scroll(range.maxValue() - range.value(), 0f)
+        }
+        compose.onNode(issues).assertIsDisplayed().performClick().assertIsSelected().assertIsDisplayed()
+        // The user should see the filtered result without another vertical swipe.
+        compose.onNodeWithText(f.text(R.string.glossary_import_status_empty_target)).assertIsDisplayed()
         compose.onNodeWithText("Station").assertDoesNotExist()
         f.capture("06-import-issues")
         lazyList.performScrollToIndex(0)
@@ -289,7 +291,6 @@ class GlossaryAddJourneyTest {
             val apps = listOf(SelectableApp("dev.fixture.reader", "Fixture Reader"))
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(WindowInsetsCompat.Type.statusBars())
                     activity.setContent {
                         CompositionLocalProvider(LocalActivityResultRegistryOwner provides selected.owner) {
                             ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {

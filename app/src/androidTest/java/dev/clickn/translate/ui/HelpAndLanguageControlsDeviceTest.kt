@@ -3,6 +3,8 @@ package dev.clickn.translate.ui
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -55,11 +57,14 @@ class HelpAndLanguageControlsDeviceTest {
                         onTogglePin = { pins.value = listOf(it) })
                 }
             }
-            compose.onNodeWithText("Pick").performClick()
-            compose.onNode(hasSetTextAction()).performTextInput("ru")
-            compose.onNodeWithContentDescription(pin).performClick()
+            compose.onNodeWithText("Pick").assertIsDisplayed().performClick()
+            val search = compose.onNode(hasSetTextAction())
+            search.assertIsDisplayed().assertIsFocused().performTextInput("ru")
+            search.assertTextContains("ru")
+            compose.onNodeWithContentDescription(pin).assertIsDisplayed().performClick()
             compose.runOnIdle { assertEquals(listOf("ru"), pins.value) }
-            compose.onNode(hasText("ru", ignoreCase = true) and hasClickAction() and !hasSetTextAction()).performClick()
+            compose.onNode(hasText("ru", ignoreCase = true) and hasClickAction() and !hasSetTextAction())
+                .assertIsDisplayed().performClick()
             compose.runOnIdle {
                 assertEquals(listOf("ru"), blocked)
                 assertEquals(emptyList<String>(), chosen)
