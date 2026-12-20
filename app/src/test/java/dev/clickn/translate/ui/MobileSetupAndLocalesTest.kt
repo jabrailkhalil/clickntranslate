@@ -6,6 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobileSetupAndLocalesTest {
+    private val translatedFolders = listOf("values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN")
+
     @Test fun initialInterfaceLanguageSetsTargetWithoutReplacingAnEditedPair() {
         val automatic = dev.clickn.translate.data.Settings(sourceLang = "auto", targetLang = "en")
         for ((tag, target) in listOf("en" to "en", "ru" to "ru", "de" to "de", "fr" to "fr", "es" to "es", "zh-CN" to "zh-CN")) {
@@ -39,13 +41,59 @@ class MobileSetupAndLocalesTest {
     @Test fun allSixInterfaceLanguagesHaveEveryTranslatedStringAndMatchingFormatArguments() {
         val base = resources("values")
         val placeholder = Regex("%(?:\\d+\\$)?[-+# 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]")
-        for (locale in listOf("values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN")) {
+        for (locale in translatedFolders) {
             val strings = resources(locale)
             base.forEach { (key, value) ->
                 assertTrue("$locale missing $key", strings[key].orEmpty().isNotBlank())
+                // The language picker must remain usable after accidentally switching languages.
+                if (key in listOf("settings_app_lang_en", "settings_app_lang_ru", "settings_app_lang_de",
+                        "settings_app_lang_fr", "settings_app_lang_es", "settings_app_lang_zh")) {
+                    assertEquals("$locale/$key", value, strings[key])
+                }
+                if (key.endsWith("_format") || key == "llm_status_ready") {
+                    for (unit in listOf("KB", "MB")) {
+                        if (!value.contains(unit)) continue
+                        val localUnit = when (locale) {
+                            "values-ru" -> if (unit == "KB") "КБ" else "МБ"
+                            "values-fr" -> if (unit == "KB") "ko" else "Mo"
+                            else -> unit
+                        }
+                        val text = strings.getValue(key)
+                        assertTrue("$locale/$key lost $unit", text.contains(unit) || text.contains(localUnit))
+                    }
+                }
                 val expected = placeholder.findAll(value).map { it.value }.toList().sorted()
                 val actual = placeholder.findAll(strings.getValue(key)).map { it.value }.toList().sorted()
                 assertEquals("$locale/$key", expected, actual)
+            }
+        }
+    }
+
+    @Test fun localizedLabelsDoNotRepeatTheSameWordIndefinitely() {
+        val repeatedWord = Regex("""\b([\p{L}]{2,})(?:\s+\1){3,}\b""", RegexOption.IGNORE_CASE)
+        for (locale in translatedFolders + "values") {
+            for ((key, text) in resources(locale)) {
+                assertFalse("$locale/$key repeats the same word", repeatedWord.containsMatchIn(text))
+            }
+        }
+    }
+
+    @Test fun customServerAndVoiceHintsPreserveTheProtocolLiterals() {
+        val required = mapOf(
+            "settings_deepl_protocol_deeplx" to listOf("DeepLX"),
+            "settings_deepl_protocol_deeplx_hint" to listOf("/translate", "DeepLX"),
+            "settings_deepl_bearer_hint" to listOf("Bearer", "DeepL-Auth-Key"),
+            "settings_tts_minimax_hint" to listOf("MiniMax", "voice_id", "t2a_v2"),
+        )
+        for (locale in translatedFolders + "values") {
+            val strings = resources(locale)
+            for ((key, literals) in required) {
+                val value = strings.getValue(key)
+                for (literal in literals) {
+                    val token = Regex("(?<![A-Za-z0-9_])" + Regex.escape(literal) + "(?![A-Za-z0-9_])",
+                        if (literal == "DeepLX") setOf(RegexOption.IGNORE_CASE) else emptySet())
+                    assertTrue("$locale/$key lost $literal", token.containsMatchIn(value))
+                }
             }
         }
     }

@@ -361,7 +361,7 @@ private fun VoiceCatalog(
         val compact = maxHeight < 340.dp
         val compactSearch = compact && query.isNotBlank()
         val showSections = !compactSearch || (account.isNotEmpty() && system.isNotEmpty())
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (compactSearch) 4.dp else 8.dp)) {
             OutlinedTextField(
                 value = query, onValueChange = ::editQuery, modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
