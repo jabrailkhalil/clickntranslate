@@ -5,14 +5,13 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -156,11 +155,10 @@ class MiniMaxVoiceJourneyTest {
             val ctx = AppLocalePrefs.wrap(target)
             ActivityScenario.launch(MainActivity::class.java).use { session ->
                 session.onActivity { activity ->
-                    WindowCompat.getInsetsController(activity.window,activity.window.decorView).hide(WindowInsetsCompat.Type.statusBars())
                     activity.setContent {
                         activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                             Surface(Modifier.fillMaxSize()) {
-                                Column(Modifier.padding(16.dp)) {
+                                Column(Modifier.safeDrawingPadding().padding(16.dp)) {
                                     MiniMaxVoiceField(
                                         value = account.selected.value, onValueChange = { account.selected.value = it },
                                         baseUrl = "https://voice.invalid", apiKey = "local-fixture",

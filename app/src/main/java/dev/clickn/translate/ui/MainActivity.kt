@@ -4,8 +4,10 @@ package dev.clickn.translate.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Window
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -219,6 +221,23 @@ internal fun MainActivity.MainWindowTheme(
 internal fun SheetSystemBars() {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
     SystemBarIcons(window, MaterialTheme.colorScheme.surface.luminance() > .5f)
+}
+
+// A full-screen Compose dialog measures its content against the whole display. If
+// the platform first fits the window between the bars, its last rows are clipped.
+// The content handles its own safe drawing and keyboard insets instead.
+@Composable
+internal fun FullScreenDialogBars(lightBackground: Boolean) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    LaunchedEffect(window) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply { setFitInsetsTypes(0) }
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+        }
+    }
+    SystemBarIcons(window, lightBackground)
 }
 
 @Composable

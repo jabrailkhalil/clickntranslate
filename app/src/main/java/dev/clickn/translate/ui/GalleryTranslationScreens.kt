@@ -36,10 +36,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -1092,14 +1091,18 @@ private fun GalleryImagePreviewDialog(
     val title = sources[galleryPreviewInitialPage(pagerState.currentPage, sources.size)].displayName
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .96f)).navigationBarsPadding()) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { i -> "${sources[i].sourceUri}#$i" }) {
-                GalleryImagePreviewPage(sources[it], imageDecoder, resultPreviewLoader)
+        FullScreenDialogBars(lightBackground = false)
+        Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, stringResource(R.string.gallery_preview_close), tint = Color.White)
+                }
             }
-            Text(title, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 16.dp, top = 16.dp, end = 64.dp),
-                color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
-                Icon(Icons.Default.Close, stringResource(R.string.gallery_preview_close), tint = Color.White)
+            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth(), key = { i -> "${sources[i].sourceUri}#$i" }) {
+                GalleryImagePreviewPage(sources[it], imageDecoder, resultPreviewLoader)
             }
         }
     }

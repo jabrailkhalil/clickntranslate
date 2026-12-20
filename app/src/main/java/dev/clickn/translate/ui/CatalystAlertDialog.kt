@@ -21,16 +21,19 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import dev.clickn.translate.overlay.FloatingMenuTourPalette
 
 internal fun catalystDialogMaxHeightDp(screenHeightDp: Int): Float =
@@ -65,6 +68,16 @@ internal fun CatalystAlertDialog(
     val surfaceModifier = Modifier.wrapContentWidth().padding(horizontal = 16.dp)
         .widthIn(max = 560.dp).fillMaxWidth().heightIn(max = maxHeight).then(modifier)
     Dialog(onDismissRequest, properties) {
+        // Android can force white system icons over the dim layer of a floating
+        // window. The standard scrim leaves them barely visible over a light page.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        if (window != null && original.background.luminance() > .5f) {
+            DisposableEffect(window) {
+                val oldDim = window.attributes.dimAmount
+                window.setDimAmount(maxOf(oldDim, .54f))
+                onDispose { window.setDimAmount(oldDim) }
+            }
+        }
         MaterialTheme(colorScheme = colors) {
             Surface(modifier = surfaceModifier, shape = RoundedCornerShape(8.dp), color = colors.surface,
                 border = BorderStroke(1.dp, colors.outline), contentColor = colors.onSurface, shadowElevation = 8.dp) {

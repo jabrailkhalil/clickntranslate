@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -235,6 +236,7 @@ private fun VoiceManager(
     LaunchedEffect(baseUrl, apiKey) { if (canConnect) refresh() }
     Dialog(onDismissRequest = { if (!working) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        FullScreenDialogBars(MaterialTheme.colorScheme.background.luminance() > .5f)
         Scaffold(Modifier.fillMaxSize(), containerColor = MaterialTheme.colorScheme.background) { insets ->
             BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).safeDrawingPadding()) {
                 // On short displays a tall keyboard leaves too little room for the first
