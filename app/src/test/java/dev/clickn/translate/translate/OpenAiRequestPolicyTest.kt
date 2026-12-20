@@ -269,8 +269,7 @@ class OpenAiRequestPolicyTest {
 
     @Test
     fun `legacy serialized request options default both text encodings off`() {
-        val decoded = Json { ignoreUnknownKeys = true }
-            .decodeFromString<OpenAiRequestOptions>("""{"userMessageTemplate":"{text}"}""")
+        val decoded = Json.decodeFromString<OpenAiRequestOptions>("""{"userMessageTemplate":"{text}"}""")
 
         assertFalse(decoded.encodeUserTextBase64)
         assertFalse(decoded.encodeUserTextUnicode)

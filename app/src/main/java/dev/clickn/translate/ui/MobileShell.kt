@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -962,7 +963,7 @@ private fun ProviderEditorBackHandler(closeEditor: () -> Unit) {
         val callback = owner?.onBackPressedDispatcher?.addCallback {
             val ime = WindowInsetsCompat.Type.ime()
             if (ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == true) {
-                ViewCompat.getWindowInsetsController(view)?.hide(ime)
+                SoftwareKeyboardControllerCompat(view).hide()
             } else {
                 close()
             }

@@ -85,7 +85,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import java.util.Locale
 import kotlin.math.roundToInt
 import androidx.compose.foundation.text.KeyboardOptions
@@ -8491,7 +8491,7 @@ internal fun SettingHelpTooltip(
             modifier = Modifier.size(32.dp)
         ) {
             Icon(
-                imageVector = Icons.Outlined.HelpOutline,
+                imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
                 contentDescription = stringResource(R.string.settings_help_content_description),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -8511,7 +8511,7 @@ private fun SettingHelpDialogButton(
         modifier = modifier.size(32.dp),
     ) {
         Icon(
-            imageVector = Icons.Outlined.HelpOutline,
+            imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
             contentDescription = stringResource(R.string.settings_help_content_description),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -8701,7 +8701,7 @@ private fun AppLanguageSelector(beforeChange: () -> Unit = {}) {
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
         )
         ExposedDropdownMenu(
             expanded = expanded,
