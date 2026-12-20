@@ -76,6 +76,29 @@ def _cut_at_boundary(window, limit):
     return boundaries[-1] if boundaries else limit
 
 
+def _hangul_type(char):
+    """Hangul syllable types used by the Unicode grapheme rules GB6–GB8."""
+    code = ord(char)
+    if 0xAC00 <= code <= 0xD7A3:
+        return 'LV' if (code - 0xAC00) % 28 == 0 else 'LVT'
+    if 0x1100 <= code <= 0x115F or 0xA960 <= code <= 0xA97C:
+        return 'L'
+    if 0x1160 <= code <= 0x11A7 or 0xD7B0 <= code <= 0xD7C6:
+        return 'V'
+    if 0x11A8 <= code <= 0x11FF or 0xD7CB <= code <= 0xD7FB:
+        return 'T'
+    return None
+
+
+def _joins_hangul(left, right):
+    before = _hangul_type(left)
+    if before == 'L':
+        return _hangul_type(right) in ('L', 'V', 'LV', 'LVT')
+    if before in ('LV', 'V'):
+        return _hangul_type(right) in ('V', 'T')
+    return before in ('LVT', 'T') and _hangul_type(right) == 'T'
+
+
 def _avoid_split_cluster(window, limit):
     """Move a hard cut left across common marks, joined emoji and flag pairs."""
     if window[limit - 1] == '\n':
@@ -89,7 +112,9 @@ def _avoid_split_cluster(window, limit):
             break
         if (unicodedata.category(right).startswith('M')
                 or unicodedata.combining(left) == 9  # Indic virama
-                or right == '\u200d' or left == '\u200d'
+                or right in ('\u0e33', '\u0eb3')  # Thai and Lao vowel signs
+                or right in ('\u200c', '\u200d') or left == '\u200d'
+                or _joins_hangul(left, right)
                 or '\U0001f3fb' <= right <= '\U0001f3ff'  # skin tones
                 or '\U000e0020' <= right <= '\U000e007f'):  # emoji tags
             cut -= 1
