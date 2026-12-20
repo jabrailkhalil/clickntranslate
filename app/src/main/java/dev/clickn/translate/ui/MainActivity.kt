@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,7 +17,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import dev.clickn.translate.ui.theme.komiPaperGrid
 import androidx.compose.runtime.Composable
@@ -205,14 +208,26 @@ internal fun MainActivity.MainWindowTheme(
     content: @Composable () -> Unit,
 ) {
     ClickTranslateTheme(themeMode, accent) {
-        val lightBars = MaterialTheme.colorScheme.background.luminance() > .5f
-        SideEffect {
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = lightBars
-                isAppearanceLightNavigationBars = lightBars
-            }
-        }
+        SystemBarIcons(window, MaterialTheme.colorScheme.background.luminance() > .5f)
         content()
+    }
+}
+
+// Material sheets own a separate window. Its default icon colors follow the device
+// even when the user has selected a different theme inside the app.
+@Composable
+internal fun SheetSystemBars() {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    SystemBarIcons(window, MaterialTheme.colorScheme.surface.luminance() > .5f)
+}
+
+@Composable
+private fun SystemBarIcons(window: Window, lightBackground: Boolean) {
+    SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = lightBackground
+            isAppearanceLightNavigationBars = lightBackground
+        }
     }
 }
 

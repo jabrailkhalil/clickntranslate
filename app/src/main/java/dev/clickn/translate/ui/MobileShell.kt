@@ -293,6 +293,7 @@ fun MobileShell(
         val sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = sheet == "offline" || sheet == "source" || sheet == "target")
         ModalBottomSheet(onDismissRequest = { sheet = "" }, sheetState = sheetState) {
+            SheetSystemBars()
             when (sheet) {
                 "source", "target" -> LanguageSheet(
                     isSource = sheet == "source", selected = if (sheet == "source") current.sourceLang else current.targetLang,
@@ -901,6 +902,7 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         dragHandle = if (pinSave) null else ({ BottomSheetDefaults.DragHandle() }),
     ) {
+        SheetSystemBars()
         val scope = rememberCoroutineScope()
         ProviderEditorBackHandler {
             if (canDismiss()) scope.launch {

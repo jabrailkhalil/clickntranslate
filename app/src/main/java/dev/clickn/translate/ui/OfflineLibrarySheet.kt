@@ -173,6 +173,7 @@ internal fun OfflineLibrarySheet(selection: TranslationSelectionSnapshot, viewMo
     }
     if (languagePicker.isNotEmpty()) ModalBottomSheet(onDismissRequest = { languagePicker = "" },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        SheetSystemBars()
         val isSource = languagePicker == "source"
         val selected = if (isSource) source else target
         LanguageSheet(isSource, selected, allowAuto = false, mlKitOnly = true, pinned = settings.pinnedLanguages,

@@ -119,6 +119,7 @@ internal fun LanguageEnginePreferences(current: Settings, viewModel: MobileViewM
         val source = it == "source"
         ModalBottomSheet(onDismissRequest = { language = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            SheetSystemBars()
             LanguageSheet(source, if (source) current.sourceLang else current.targetLang,
                 allowAuto = current.translatorEngine !in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT),
                 mlKitOnly = current.translatorEngine == TranslatorEngine.GOOGLE_ML_KIT, pinned = current.pinnedLanguages) { code ->
@@ -139,6 +140,7 @@ internal fun LanguageEnginePreferences(current: Settings, viewModel: MobileViewM
         val dismiss = { if (!saving) viewModel.closeOcrConnection() }
         ModalBottomSheet(onDismissRequest = dismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !saving || it != SheetValue.Hidden })) {
+            SheetSystemBars()
             Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(ocrChoiceName(connection.engine), style = MaterialTheme.typography.headlineSmall)

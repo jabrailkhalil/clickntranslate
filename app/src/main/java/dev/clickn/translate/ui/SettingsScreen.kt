@@ -2742,6 +2742,7 @@ fun SettingsScreen(
     }
 
     if (showFloatingPicture) ModalBottomSheet(onDismissRequest = { showFloatingPicture = false }) {
+        SheetSystemBars()
         FloatingAppearanceSheet(buildSnapshot(), onUpdate = { transform ->
             val updated = transform(buildSnapshot())
             floatingSize = updated.floatingButtonSizeDp.toFloat()
