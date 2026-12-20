@@ -10,11 +10,13 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import dev.clickn.translate.R
 import timber.log.Timber
@@ -46,8 +48,9 @@ internal class FloatingMenuTourOverlay(
             background = rounded(20, palette.surface).apply { setStroke(dp(2), palette.border) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         if (!confirming && step.celebrate) {
-            card.addView(TextView(context).apply {
+            content.addView(TextView(context).apply {
                 text = "🎉  ✨  🎊"
                 gravity = Gravity.CENTER
                 textSize = 32f
@@ -58,12 +61,12 @@ internal class FloatingMenuTourOverlay(
             })
         }
         fun label(normal: String, confirmation: Int) = if (confirming) context.getString(confirmation) else normal
-        card.addView(text(label(step.progress, R.string.floating_tour_skip_confirm_progress), 12, palette.accent))
-        card.addView(text(label(step.title, R.string.floating_tour_skip_confirm_title), 19, palette.text).apply {
+        content.addView(text(label(step.progress, R.string.floating_tour_skip_confirm_progress), 12, palette.accent))
+        content.addView(text(label(step.title, R.string.floating_tour_skip_confirm_title), 19, palette.text).apply {
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(6), 0, 0)
         })
-        card.addView(text(label(step.body, R.string.floating_tour_skip_confirm_body), 15, palette.secondaryText).apply {
+        content.addView(text(label(step.body, R.string.floating_tour_skip_confirm_body), 15, palette.secondaryText).apply {
             setLineSpacing(0f, 1.12f)
             setPadding(0, dp(8), 0, dp(8))
         })
@@ -92,7 +95,7 @@ internal class FloatingMenuTourOverlay(
                 setOnClickListener { if (attached === card) click() }
             }
             buttons.addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                if (primary) marginStart = dp(8)
+                if (buttons.childCount > 0) marginStart = dp(8)
             })
         }
         if (confirming) {
@@ -102,16 +105,18 @@ internal class FloatingMenuTourOverlay(
             if (step.skip != null) add(context.getString(R.string.floating_tour_skip), false) { action(FloatingMenuTourSkipEvent.REQUEST_SKIP) }
             step.primary?.let { add(it, true, step.advance) }
         }
-        card.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val bounds = screenBounds()
         val inset = minOf(dp(16), (bounds.width() - 1).coerceAtLeast(0) / 2)
+        val width = (bounds.width() - 2 * inset).coerceAtLeast(1)
+        val offset = dp(28)
+        layoutCard(card, content, buttons, width, bounds.height() - 2 * offset)
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        val params = WindowManager.LayoutParams((bounds.width() - 2 * inset).coerceAtLeast(1),
+        val params = WindowManager.LayoutParams(width,
             WRAP_CONTENT, overlayType, flags, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.START or if (anchor < bounds.height() / 2) Gravity.BOTTOM else Gravity.TOP
             x = inset
-            y = dp(28)
+            y = offset
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
@@ -119,6 +124,34 @@ internal class FloatingMenuTourOverlay(
             windowManager.addView(card, params)
             attached = card
         } catch (error: RuntimeException) { Timber.w(error, "Cannot attach the floating guide") }
+    }
+
+    private fun layoutCard(card: LinearLayout, content: LinearLayout, buttons: LinearLayout, width: Int, height: Int) {
+        val available = (width - card.paddingLeft - card.paddingRight).coerceAtLeast(1)
+        val exact = MeasureSpec.makeMeasureSpec(available, MeasureSpec.EXACTLY)
+        val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        // A horizontal LinearLayout gives the second action only the pixels left
+        // by the first. Measure both full captions before deciding to share a row.
+        buttons.measure(natural, natural)
+        if (buttons.childCount > 1 && buttons.measuredWidth > available) {
+            buttons.orientation = LinearLayout.VERTICAL
+            for (i in 0 until buttons.childCount) {
+                buttons.getChildAt(i).layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    if (i > 0) topMargin = dp(4)
+                }
+            }
+        }
+        buttons.measure(exact, natural)
+        content.measure(exact, natural)
+        val room = (height - card.paddingTop - card.paddingBottom - buttons.measuredHeight).coerceAtLeast(1)
+        // Keep both actions reachable in landscape and with larger system fonts.
+        if (content.measuredHeight > room) {
+            val scroll = ScrollView(context).apply { addView(content, MATCH_PARENT, WRAP_CONTENT) }
+            card.addView(scroll, MATCH_PARENT, room)
+        } else {
+            card.addView(content, MATCH_PARENT, WRAP_CONTENT)
+        }
+        card.addView(buttons, MATCH_PARENT, WRAP_CONTENT)
     }
 
     @Suppress("DEPRECATION")

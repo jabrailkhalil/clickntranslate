@@ -33,14 +33,16 @@ class FloatingTourWindowDeviceTest {
     }
 
     @Test fun skipConfirmationContinuesOrFinishesInBothThemes() {
-        for (dark in listOf(false, true)) {
+        val locales = listOf("en", "ar", "ru", "de", "fr", "es", "zh-CN")
+        for (tag in locales) for (dark in listOf(false, true)) {
             val winType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             val app = probe.targetContext
             val display = app.getSystemService(DisplayManager::class.java)!!.getDisplay(Display.DEFAULT_DISPLAY)
             val base = if (Build.VERSION.SDK_INT >= 30) app.createDisplayContext(display).createWindowContext(winType, null)
                 else app.createDisplayContext(display)
             val config = Configuration(base.resources.configuration).apply {
-                setLocale(if (dark) Locale.forLanguageTag("ar") else Locale.ENGLISH)
+                setLocale(Locale.forLanguageTag(tag))
+                if (InstrumentationRegistry.getArguments().getString("largeTourText") == "true") fontScale = 1.3f
                 uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                     if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
             }
@@ -72,14 +74,36 @@ class FloatingTourWindowDeviceTest {
                     assertTrue(window.isAttachedToWindow)
                     assertTrue(window.width > 0 && window.height > 0)
                     assertEquals(Gravity.BOTTOM, checkNotNull(params).gravity and Gravity.VERTICAL_GRAVITY_MASK)
-                    for (child in children(window).filterIsInstance<TextView>()) assertTrue(child.text.isNotBlank())
+                    val labels = children(window).filterIsInstance<TextView>()
+                    for (child in labels) assertTrue(child.text.isNotBlank())
+                    val buttons = labels.filterIsInstance<Button>()
+                    assertEquals("$tag/$dark/$stage", 2, buttons.size)
+                    val screen = android.graphics.Point()
+                    @Suppress("DEPRECATION")
+                    display.getRealSize(screen)
+                    for (button in buttons) {
+                        val detail = "$tag/$dark/$stage: " + button.text
+                        val position = IntArray(2)
+                        button.getLocationOnScreen(position)
+                        assertTrue(detail, position[0] >= 0 && position[0] + button.width <= screen.x)
+                        assertTrue(detail, position[1] >= 0 && position[1] + button.height <= screen.y)
+                        assertTrue(detail, button.width > button.paddingLeft + button.paddingRight)
+                        val layout = checkNotNull(button.layout)
+                        assertTrue(detail, layout.lineCount in 1..2)
+                        assertEquals(detail, button.text.length, layout.getLineEnd(layout.lineCount - 1))
+                        for (line in 0 until layout.lineCount) assertEquals(detail, 0, layout.getEllipsisCount(line))
+                        val visible = android.graphics.Rect()
+                        assertTrue(detail, button.getLocalVisibleRect(visible))
+                        assertEquals(detail, button.width, visible.width())
+                        assertEquals(detail, button.height, visible.height())
+                    }
                     if (export) {
                         val dir = File(app.cacheDir, "floating-container-qa")
                         check(dir.isDirectory || dir.mkdirs())
                         val image = Bitmap.createBitmap(window.width, window.height, Bitmap.Config.ARGB_8888)
                         try {
                             window.draw(Canvas(image))
-                            File(dir, "guide-" + dark + "-" + stage + ".png").outputStream().use {
+                            File(dir, "guide-$tag-$dark-$stage.png").outputStream().use {
                                 assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it))
                             }
                         } finally { image.recycle() }
@@ -87,10 +111,12 @@ class FloatingTourWindowDeviceTest {
                 }
             }
             try {
-                probe.runOnMainSync { guide.show(0, "1 / 3", "Select text", "Tap the handle, then select an area.",
-                    "Next", { advance++ }, { skip++ }) }
+                val next = context.getString(R.string.floating_tour_try_next_page)
+                probe.runOnMainSync { guide.show(0, context.getString(R.string.floating_tour_progress, 1, 3),
+                    context.getString(R.string.menu_next_page), context.getString(R.string.floating_tour_next_page_body),
+                    next, { advance++ }, { skip++ }) }
                 inspect("step")
-                click("Next")
+                click(next)
                 assertEquals(1, advance)
                 click(context.getString(R.string.floating_tour_skip))
                 inspect("confirm")
