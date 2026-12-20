@@ -29,6 +29,17 @@ def test_cjk_keeps_visible_gaps_and_spaces_between_latin_words():
     assert windows_line_text(row) == '日本 語 Windows OCR'
 
 
+@pytest.mark.parametrize('bad_x', [None, float('nan'), float('inf'), 'unknown'])
+def test_unusable_word_geometry_keeps_copyable_cjk_text_and_skips_only_its_overlay(bad_x):
+    row = line(('日', 10, 5, 24, 28), ('本', bad_x, 5, 24, 28))
+    # A provider may expose word strings without an independent line fallback.
+    row.text = ''
+    result = SimpleNamespace(lines=[row, line(('次', 40, 50, 20, 25))])
+    assert windows_line_text(row) == '日本'
+    assert ocr.OCRWorker._extract_result_text(result) == '日本\n次'
+    assert ocr._windows_ocr_lines_in_image(result, 800, 600) == [(40, 50, 20, 25, '次')]
+
+
 @pytest.mark.parametrize('reverse', [True, False])
 def test_winrt_split_korean_sentence_keeps_word_order_and_one_label(reverse):
     # WinRT reported the final word first, eleven pixels higher on the same baseline.
