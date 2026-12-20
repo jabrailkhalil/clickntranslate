@@ -44,6 +44,7 @@ import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +70,7 @@ class GlossaryAddJourneyTest {
         val exits: AtomicInteger,
         val opens: AtomicInteger,
         val requestedDocument: AtomicReference<Intent?>,
+        val cancelNext: AtomicBoolean,
         val output: File,
         val importFile: File,
         val capture: (String) -> Unit,
@@ -81,17 +83,11 @@ class GlossaryAddJourneyTest {
 
     private fun action(label: String) = compose.onNode(actionMatcher(label))
 
-    private fun visibleControl(list: SemanticsNodeInteraction, matcher: SemanticsMatcher): SemanticsNodeInteraction {
-        // The list first composes the item. Its options card can be taller than the viewport.
-        list.performScrollToNode(matcher)
-        return compose.onNode(matcher).performScrollTo().assertIsDisplayed()
-    }
-
     @Test fun singleTermRequiresBothFieldsAndConfirmsReplacingAnExistingEntry() = withScreen(false) { f ->
         val list = compose.onNode(hasScrollToIndexAction())
         val inputs = compose.onAllNodes(hasSetTextAction())
         val label = f.text(R.string.settings_save)
-        fun saveButton() = visibleControl(list, actionMatcher(label))
+        fun saveButton() = compose.scrollToControl(list, actionMatcher(label))
         inputs.assertCountEquals(2)
         f.capture("01-single-empty")
         saveButton().assertIsNotEnabled()
@@ -108,6 +104,9 @@ class GlossaryAddJourneyTest {
         compose.onNodeWithText(f.text(R.string.glossary_duplicate_title)).assertIsDisplayed()
         f.capture("03-duplicate")
         Espresso.pressBack()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        // A restored editor would bring the keyboard back and scroll the actions out of reach.
+        compose.onNode(hasSetTextAction() and isFocused()).assertDoesNotExist()
         assertEquals("Старая запись", f.rows().single().targetTerm)
         saveButton().performClick()
         action(f.text(R.string.glossary_duplicate_overwrite)).performClick()
@@ -121,17 +120,19 @@ class GlossaryAddJourneyTest {
         inputs[0].performTextReplacement("Scoped sample")
         inputs[1].performTextReplacement("Локальная запись")
         val appButton = f.text(R.string.glossary_scope_select_app)
-        visibleControl(list, actionMatcher(appButton)).performClick()
+        compose.scrollToControl(list, actionMatcher(appButton)).performClick()
         compose.onNode(hasText(f.text(R.string.glossary_app_picker_title)) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         f.capture("08-scope-picker")
         compose.onNodeWithText("Fixture Reader").performClick()
-        val category = visibleControl(list, actionMatcher(f.text(R.string.glossary_category_person)))
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(hasSetTextAction() and isFocused()).assertDoesNotExist()
+        val category = compose.scrollToControl(list, actionMatcher(f.text(R.string.glossary_category_person)))
         category.performClick()
         category.assertIsSelected()
-        val matchCase = visibleControl(list, actionMatcher(f.text(R.string.glossary_case_sensitive)) and isToggleable())
+        val matchCase = compose.scrollToControl(list, actionMatcher(f.text(R.string.glossary_case_sensitive)) and isToggleable())
         matchCase.assertIsOff().performClick()
         matchCase.assertIsOn()
-        val enabled = visibleControl(list, actionMatcher(f.text(R.string.glossary_enabled)) and isToggleable())
+        val enabled = compose.scrollToControl(list, actionMatcher(f.text(R.string.glossary_enabled)) and isToggleable())
         enabled.assertIsOn().performClick()
         enabled.assertIsOff()
         f.capture("09-scoped-term")
@@ -172,7 +173,7 @@ class GlossaryAddJourneyTest {
         f.capture("06-import-issues")
         lazyList.performScrollToIndex(0)
         val replace = f.text(R.string.glossary_import_conflict_overwrite)
-        val replaceButton = visibleControl(lazyList, hasText(replace) and isSelectable())
+        val replaceButton = compose.scrollToControl(lazyList, hasText(replace) and isSelectable())
         replaceButton.assertIsNotSelected().performClick()
         replaceButton.assertIsSelected()
         val commit = action(f.text(R.string.glossary_import_action_count, 2))
@@ -197,14 +198,15 @@ class GlossaryAddJourneyTest {
         val choose = action(f.text(R.string.glossary_import_choose_file))
         val first = actionMatcher(f.text(R.string.glossary_import_action_count, 1))
         val second = actionMatcher(f.text(R.string.glossary_import_action_count, 2))
-        choose.performClick()
+        choose.assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, f.opens.get()) }
         compose.waitUntil(8_000) { compose.onAllNodes(first).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(first).assertIsEnabled()
+        compose.onNode(first).assertIsDisplayed().assertIsEnabled()
 
         f.importFile.writeText("""[{"source":"River","target":"Река"},{"source":"Forest","target":"Лес"}]""")
-        choose.performClick()
+        choose.assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(2, f.opens.get()) }
         compose.waitUntil(8_000) { compose.onAllNodes(second).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(2, f.opens.get())
         compose.onNode(first).assertDoesNotExist()
         assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
         compose.onNode(second).assertIsEnabled().performClick()
@@ -213,6 +215,36 @@ class GlossaryAddJourneyTest {
             mapOf("Fixture term" to "Старая запись", "River" to "Река", "Forest" to "Лес"),
             f.rows().associate { it.sourceTerm to it.targetTerm },
         )
+    }
+
+    @Test fun cancelledPickerKeepsThePreviewButAnInvalidReplacementClearsIt() = withScreen(true) { f ->
+        val choose = action(f.text(R.string.glossary_import_choose_file))
+        val ready = actionMatcher(f.text(R.string.glossary_import_action_count, 1))
+        val invalid = f.text(R.string.glossary_import_invalid_file)
+        val empty = f.text(R.string.glossary_import_file_empty)
+        val original = f.importFile.readText()
+        fun pick(number: Int) {
+            choose.assertIsDisplayed().assertIsEnabled().performClick()
+            compose.runOnIdle { assertEquals(number, f.opens.get()) }
+        }
+        pick(1)
+        compose.waitUntil(8_000) { compose.onNode(ready).isDisplayed() }
+        f.cancelNext.set(true)
+        pick(2)
+        compose.onNode(ready).assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText(f.importFile.name).assertIsDisplayed()
+        f.importFile.writeText("[{")
+        pick(3)
+        compose.waitUntil(8_000) { compose.onNodeWithText(invalid).isDisplayed() }
+        compose.onNode(ready).assertDoesNotExist()
+        compose.onNodeWithText(empty).assertIsDisplayed()
+        assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
+        f.importFile.writeText(original)
+        pick(4)
+        compose.waitUntil(8_000) { compose.onNode(ready).isDisplayed() }
+        compose.onNode(ready).assertIsEnabled()
+        compose.onNodeWithText(invalid).assertDoesNotExist()
+        assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
     }
 
     private fun withScreen(batch: Boolean, verify: (ScreenFixture) -> Unit) {
@@ -271,7 +303,7 @@ class GlossaryAddJourneyTest {
                     }
                 }
                 try {
-                    verify(ScreenFixture(localized, db, exits, selected.opens, selected.intent, frames, jsonFile) {
+                    verify(ScreenFixture(localized, db, exits, selected.opens, selected.intent, selected.cancelNext, frames, jsonFile) {
                         captureUiFixture(compose, frames, it)
                     })
                 } catch (failure: Throwable) {
@@ -291,10 +323,12 @@ class GlossaryAddJourneyTest {
         }
     }
 
-    private data class PickerFixture(val owner: ActivityResultRegistryOwner, val opens: AtomicInteger, val intent: AtomicReference<Intent?>)
+    private data class PickerFixture(val owner: ActivityResultRegistryOwner, val opens: AtomicInteger,
+        val intent: AtomicReference<Intent?>, val cancelNext: AtomicBoolean)
 
     private fun fakePicker(context: Context, document: Uri): PickerFixture {
         val count = AtomicInteger()
+        val cancelNext = AtomicBoolean()
         val requestedIntent = AtomicReference<Intent?>()
         val registry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(
@@ -305,11 +339,12 @@ class GlossaryAddJourneyTest {
                 requestedIntent.set(intent)
                 count.incrementAndGet()
                 Handler(Looper.getMainLooper()).post {
-                    dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(document))
+                    if (cancelNext.getAndSet(false)) dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+                    else dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(document))
                 }
             }
         }
         val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
-        return PickerFixture(owner, count, requestedIntent)
+        return PickerFixture(owner, count, requestedIntent, cancelNext)
     }
 }

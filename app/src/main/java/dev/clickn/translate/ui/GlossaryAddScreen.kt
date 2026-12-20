@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -238,6 +239,12 @@ private fun GlossaryImportOptionsEditor(
     showConflictOptions: Boolean,
 ) {
     var chooseApp by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    fun openAppPicker() {
+        // Otherwise closing the picker scrolls back to the last focused term field.
+        focus.clearFocus()
+        chooseApp = true
+    }
     val chipsSpacing = Arrangement.spacedBy(8.dp)
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -262,7 +269,7 @@ private fun GlossaryImportOptionsEditor(
                         enabled = mode != GlossaryScopeMode.CURRENT_APP || form.currentApp != null,
                         onClick = {
                             form.scopeMode = mode
-                            if (mode == GlossaryScopeMode.SELECTED_APP) chooseApp = true
+                            if (mode == GlossaryScopeMode.SELECTED_APP) openAppPicker()
                         },
                         label = { Text(label) },
                     )
@@ -271,7 +278,7 @@ private fun GlossaryImportOptionsEditor(
             if (form.scopeMode == GlossaryScopeMode.SELECTED_APP) {
                 form.selectedApp?.let { app ->
                     val palette = MaterialTheme.colorScheme
-                    Surface(onClick = { chooseApp = true }, modifier = Modifier.fillMaxWidth(),
+                    Surface(onClick = ::openAppPicker, modifier = Modifier.fillMaxWidth(),
                         color = palette.surfaceVariant, shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, palette.outlineVariant)) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -343,10 +350,13 @@ internal fun GlossaryAddScreen(
     var duplicate by remember { mutableStateOf<Pair<GlossaryTermEntity, GlossaryTermEntity>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
     fun submit(term: GlossaryTermEntity, replace: Boolean) {
         if (busy) return
+        // Keep the save action reachable if the user dismisses the conflict dialog.
+        focus.clearFocus()
         busy = true
         scope.launch {
             try {
@@ -460,10 +470,14 @@ internal fun GlossaryImportScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || committing) return@rememberLauncherForActivityResult
         readJob?.cancel()
+        // A cancelled picker keeps the reviewed file. Once a replacement is selected,
+        // even a read error must not leave the previous file available to commit.
+        loaded = null
+        filter = GlossaryImportPreviewFilter.ALL
+        snackbar.currentSnackbarData?.dismiss()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 loaded = readGlossaryImportFile(context, uri)
-                filter = GlossaryImportPreviewFilter.ALL
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

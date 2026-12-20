@@ -332,12 +332,13 @@ class HomeInteractionsDeviceTest {
                     val list = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
                     fun tapInList(text: Int) {
                         val match = action(text) and isEnabled()
-                        list.performScrollToNode(match)
-                        compose.onNode(match).performClick()
+                        compose.scrollToControl(list, match).performClick()
                     }
                     fun type(value: String) {
                         list.performScrollToNode(hasSetTextAction())
-                        compose.onNode(hasSetTextAction()).performTextReplacement(value)
+                        val editor = compose.onNode(hasSetTextAction())
+                        editor.assertIsDisplayed().performTextReplacement(value)
+                        editor.assertTextContains(value)
                     }
                     waitForVisible(action(R.string.mobile_nav_text))
                     compose.onNode(action(R.string.mobile_nav_text)).performClick()
