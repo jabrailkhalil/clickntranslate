@@ -11194,6 +11194,8 @@ class SettingsWindow(QWidget):
         if source_combo is None or target_combo is None:
             return
         selected_target = target_combo.currentData()
+        if source_combo.currentData() == selected_target:
+            selected_target = target_combo.property('previousSource')
         self._populate_game_targets(selected_target)
         self._save_game_language_pair()
 
@@ -11204,6 +11206,7 @@ class SettingsWindow(QWidget):
             return
         source = source_combo.currentData()
         source = str(source) if source else None
+        target_combo.setProperty('previousSource', source)
         preferred = str(
             selected_target
             or self.parent.config.get("game_translate_target_language")
@@ -11262,26 +11265,20 @@ class SettingsWindow(QWidget):
         target_combo = getattr(self, "game_target_combo", None)
         if source_combo is None or target_combo is None:
             return
-        current_source = str(
-            self.parent.config.get("game_translate_source_language")
-            or "en"
-        )
+        current_source = str(self.parent.config.get("game_translate_source_language") or "en").lower()
+        current_target = str(self.parent.config.get("game_translate_target_language") or "ru").lower()
         config = dict(self.parent.config)
         empty_key = "no_installed_languages"
         if fast:
             available = {current_source}
         else:
             try:
-                from ocr import installed_ocr_language_codes
+                from ocr import _capture_translation_choice, installed_ocr_language_codes
                 available = set(installed_ocr_language_codes(config=config))
-                if str(config.get("translator_engine", "google")).lower() == "argos":
-                    if available:
-                        empty_key = "no_installed_translation_pairs"
-                    from ocr import _translation_targets_for_source
-                    available = {
-                        source for source in available
-                        if _translation_targets_for_source(source, config)
-                    }
+                if available:
+                    empty_key = "no_installed_translation_pairs"
+                available, (current_source, current_target) = _capture_translation_choice(
+                    config, available, current_source, current_target)
             except Exception:
                 logging.exception("Could not inspect dynamic OCR languages")
                 available = set()
@@ -11307,10 +11304,7 @@ class SettingsWindow(QWidget):
             source_combo.setToolTip(tooltip_text(hint))
         finally:
             source_combo.blockSignals(False)
-        self._populate_game_targets(
-            self.parent.config.get("game_translate_target_language", "ru"),
-            fast=fast,
-        )
+        self._populate_game_targets(current_target, fast=fast)
 
     def _refresh_game_language_controls(self):
         # Show the live saved pair immediately; reconcile optional packages

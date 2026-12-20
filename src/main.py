@@ -149,6 +149,7 @@ from atomic_storage import ensure_json_file, read_cached_settings, write_json
 from document_translation import TranslationChunkResult, translate_document_text
 from languages import (
     LANGUAGES as APP_LANGUAGES,
+    available_translation_pair,
     default_target_for_source,
     get_language,
     language_code_from_name,
@@ -11014,7 +11015,10 @@ class HotkeyLanguageDialog(QDialog):
         if self._loading:
             return
         preferred = self.target_combo.currentData()
-        pairs = self.owner._available_hotkey_translation_pairs(self.current_mode())
+        mode = self.current_mode()
+        pairs = self.owner._available_hotkey_translation_pairs(mode)
+        if preferred == self.source_combo.currentData():
+            preferred, _ = self.owner._configured_hotkey_translation_pair(mode, pairs)
         self._loading = True
         try:
             self._fill_targets(preferred, pairs)
@@ -11793,33 +11797,25 @@ class DarkThemeApp(QMainWindow):
 
     def _available_hotkey_translation_pairs(self, mode):
         """Pairs usable by both the translator and the OCR action, if any."""
-        pairs = set(self._available_main_translation_pairs())
         if mode not in {"ocr", "fullscreen", "game"}:
-            return pairs
+            return self._available_main_translation_pairs()
         try:
-            from ocr import installed_ocr_language_codes, direct_vision_provider
-
-            if direct_vision_provider(self.config):
-                pairs = {(source.code, target.code) for source in APP_LANGUAGES
-                         for target in APP_LANGUAGES if source.code != target.code}
-            else:
-                pairs = {(source, target) for source, target in pairs if source != 'auto'}
-
+            from ocr import installed_ocr_language_codes, direct_vision_provider, _installed_argos_translation_pairs
             engine = self.config.get(
                 "ocr_engine", platform_support.default_ocr_engine()
             )
-            installed_sources = set(
-                installed_ocr_language_codes(engine=engine, config=self.config)
-            )
-            filtered_pairs = {
-                (source, target)
-                for source, target in pairs
-                if source in installed_sources
-            }
-            # Local OCR never downloads language models from this selector.
-            # An empty inventory must stay empty instead of advertising the
-            # entire translator catalog as usable recognition languages.
-            return filtered_pairs
+            installed_sources = {code for code in installed_ocr_language_codes(engine=engine, config=self.config)
+                                 if get_language(code) is not None}
+            if not installed_sources:
+                return set()
+            # Match the capture and Dynamic pickers: Argos needs a local direction,
+            # unless the vision provider translates the image itself.
+            use_argos = str(self.config.get('translator_engine', '')).lower() == 'argos'
+            if use_argos and not direct_vision_provider(self.config):
+                return {(source, target) for source, target in _installed_argos_translation_pairs()
+                        if source in installed_sources and source != target}
+            return {(source, target.code) for source in installed_sources for target in APP_LANGUAGES
+                    if source != target.code}
         except Exception:
             logging.exception("Could not inspect hotkey language availability")
             return set()
@@ -11838,11 +11834,7 @@ class DarkThemeApp(QMainWindow):
         if (source, target) in pairs:
             return source, target
         if pairs:
-            for source_language in APP_LANGUAGES:
-                for target_language in APP_LANGUAGES:
-                    candidate = (source_language.code, target_language.code)
-                    if candidate in pairs:
-                        return candidate
+            return available_translation_pair(source, target, _hotkey_source_codes(pairs), pairs)
         if get_language(source) is None:
             source = "en"
         if get_language(target) is None or target == source:
@@ -11970,7 +11962,10 @@ class DarkThemeApp(QMainWindow):
             return
         target_combo = getattr(self, "hotkey_target_combo", None)
         preferred = target_combo.currentData() if target_combo is not None else None
-        pairs = self._available_hotkey_translation_pairs(self._hotkey_language_editor_mode())
+        mode = self._hotkey_language_editor_mode()
+        pairs = self._available_hotkey_translation_pairs(mode)
+        if preferred == self.hotkey_source_combo.currentData():
+            preferred, _ = self._configured_hotkey_translation_pair(mode, pairs)
         self._hotkey_language_controls_loading = True
         try:
             self._fill_hotkey_target_control(preferred, pairs)
