@@ -89,13 +89,30 @@ run_native_ocr() {
   done
 }
 
+stage_upgrade_fixture() {
+  local package=$1 source=$2 staged expected actual
+  # Windows adb shell may treat byte 0x1a in redirected stdin as EOF. Transfer
+  # binary data through adb sync, then stream it to the private directory on-device.
+  staged=$(adb -s "$serial" shell mktemp /data/local/tmp/cnt-upgrade.XXXXXX | tr -d '\r') || return 1
+  [[ "$staged" =~ ^/data/local/tmp/cnt-upgrade\.[a-zA-Z0-9]{6}$ ]] || return 1
+  if ! adb -s "$serial" push "$source" "$staged" ||
+     ! adb -s "$serial" shell "cat '$staged' | run-as $package sh -c 'cat > files/qa-apk-upgrade/newer.apk'"; then
+    adb -s "$serial" shell rm -f "$staged"
+    return 1
+  fi
+  adb -s "$serial" shell rm -f "$staged" || return 1
+  expected=$(sha256sum "$source" | cut -d' ' -f1) || return 1
+  actual=$(adb -s "$serial" shell run-as "$package" sha256sum files/qa-apk-upgrade/newer.apk | cut -d' ' -f1) || return 1
+  [[ "$expected" == "$actual" ]] || { echo "Upgrade APK changed during staging" >&2; return 1; }
+}
+
 run_apk_upgrade() {
   local package=dev.clickn.translate.debug
   local test_class=dev.clickn.translate.update.ApkInstallerContinuityIntegrationTest
   local current=app/build/outputs/apk/debug/app-debug.apk fixtures=build/qa-apk-upgrade
   python3 tools/prepare_update_apks.py "$current" "$fixtures" || return 1
   adb -s "$serial" shell run-as "$package" mkdir -p files/qa-apk-upgrade || return 1
-  adb -s "$serial" shell -T "run-as $package sh -c 'cat > files/qa-apk-upgrade/newer.apk'" < "$fixtures/newer.apk" || return 1
+  stage_upgrade_fixture "$package" "$fixtures/newer.apk" || return 1
   adb -s "$serial" shell cmd appops set "$package" REQUEST_INSTALL_PACKAGES allow || return 1
   run_tests apk-installer-handoff -e class "$test_class#sameSignedApkOpensAndroidInstallerAndCorruptCopyCannotStartIt" -e apkUpgradePhase inspect || return 1
   adb -s "$serial" exec-out run-as "$package" cat files/qa-apk-upgrade/installer.png > "$report/apk-installer.png" || return 1
@@ -116,6 +133,19 @@ if [[ "$mode" == native-16k ]]; then
   run_native_ocr
   exit "$failure"
 fi
+# The compact RTL fixture requires 300–340 dp. Real AVD profiles frequently
+# default to 411 dp or wider. Preserve any caller overrides, even on failure.
+initial_size=$(adb -s "$serial" shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')
+initial_density=$(adb -s "$serial" shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
+restore_display() {
+  adb -s "$serial" shell wm size "${initial_size:-reset}"
+  adb -s "$serial" shell wm density "${initial_density:-reset}"
+}
+trap restore_display EXIT
+adb -s "$serial" shell wm size 720x1280
+adb -s "$serial" shell wm density 360
+adb -s "$serial" shell wm size >> "$report/system.txt"
+adb -s "$serial" shell wm density >> "$report/system.txt"
 python3 tools/mobile_onboarding_smoke.py --serial "$serial" --output "$report/onboarding" || failure=1
 run_tests update-dialog -e class dev.clickn.translate.ui.UpdateDialogSurfaceIntegrationTest -e updateSurface true || failure=1
 if adb -s "$serial" shell run-as dev.clickn.translate.debug test -f files/qa-update-320dp-large-rtl.png; then
@@ -221,8 +251,8 @@ done
 # button out of view only on some focus/animation schedules.
 run_tests voice-trial-reopen -e class 'dev.clickn.translate.ui.MiniMaxVoiceJourneyTest#cloneOptionsAndDesignedVoiceConfirmation' \
   -e journeyRun repeat -e journeyTheme light -e journeyLocale en || failure=1
-adb -s "$serial" shell wm size reset
-adb -s "$serial" shell wm density reset
+restore_display
+trap - EXIT
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug SYSTEM_ALERT_WINDOW default
 adb -s "$serial" shell cmd appops set dev.clickn.translate.debug GET_USAGE_STATS default
 if ! run_tests screen-consent -e class dev.clickn.translate.capture.MediaProjectionConsentIntegrationTest -e projectionConsent true; then
