@@ -27,7 +27,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.clickn.translate.R
 import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.data.LogRepository
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.util.Locale
@@ -274,7 +273,7 @@ class LogScreenJourneyTest {
                 scenario.onActivity { activity ->
                     WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(WindowInsetsCompat.Type.statusBars())
                     activity.setContent {
-                        ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                        activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                             LogScreen(onBack = {}, viewModel = model)
                         }
                     }

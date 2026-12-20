@@ -38,7 +38,6 @@ import dev.clickn.translate.glossary.TranslationGlossaryDatabase
 import dev.clickn.translate.glossary.TranslationGlossaryRepository
 import dev.clickn.translate.translate.TranslationMemoryDatabase
 import dev.clickn.translate.translate.TranslationMemoryRepository
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.util.Locale
@@ -348,7 +347,7 @@ class GlossaryAddJourneyTest {
                 scenario.onActivity { activity ->
                     activity.setContent {
                         CompositionLocalProvider(LocalActivityResultRegistryOwner provides selected.owner) {
-                            ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                            activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                                 val exit: () -> Unit = { exits.incrementAndGet() }
                                 when (screen) {
                                     Screen.LIBRARY -> GlossaryScreen(exit, model)

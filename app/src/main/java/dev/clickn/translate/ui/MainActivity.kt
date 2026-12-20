@@ -52,6 +52,7 @@ import dev.clickn.translate.service.CaptureServiceState
 import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.LocalThemeMode
 import dev.clickn.translate.ui.theme.ThemeModeController
+import dev.clickn.translate.ui.theme.ThemeAccent
 import dev.clickn.translate.ui.theme.ThemeAccentPrefs
 import dev.clickn.translate.ui.theme.ThemeAccentController
 import dev.clickn.translate.ui.theme.LocalThemeAccent
@@ -137,14 +138,7 @@ class MainActivity : ComponentActivity() {
                 ThemeAccentPrefs.write(context, choice)
             }
             CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration, LocalThemeMode provides controller, LocalThemeAccent provides accentController) {
-                ClickTranslateTheme(themeMode = themeMode, accent = accent) {
-                    val lightBars = MaterialTheme.colorScheme.background.luminance() > .5f
-                    SideEffect {
-                        WindowCompat.getInsetsController(window, window.decorView).apply {
-                            isAppearanceLightStatusBars = lightBars
-                            isAppearanceLightNavigationBars = lightBars
-                        }
-                    }
+                MainWindowTheme(themeMode, accent) {
                     val recovery by settingsImportRecoveryGate.state.collectAsStateWithLifecycle()
                     if (recovery == SettingsImportRecoveryState.READY) {
                         AppRoot(routeRequest, galleryShareRequest)
@@ -200,6 +194,25 @@ class MainActivity : ComponentActivity() {
         } else {
             routeRequest.value = AppRouteRequest(launchRequestId, intent?.getStringExtra(EXTRA_START_ROUTE))
         }
+    }
+}
+
+/** Keep the system bar icons in sync with the theme of this edge-to-edge window. */
+@Composable
+internal fun MainActivity.MainWindowTheme(
+    themeMode: Int,
+    accent: ThemeAccent = ThemeAccent.LAVENDER,
+    content: @Composable () -> Unit,
+) {
+    ClickTranslateTheme(themeMode, accent) {
+        val lightBars = MaterialTheme.colorScheme.background.luminance() > .5f
+        SideEffect {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
+        }
+        content()
     }
 }
 
