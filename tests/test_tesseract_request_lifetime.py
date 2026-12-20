@@ -14,6 +14,11 @@ import component_runtime as runtime
 import ocr
 
 
+# A Windows venv launcher can leave its interpreter running when the launcher
+# is killed. Own the actual child and skip unrelated site initialization.
+_CHILD_PYTHON = (getattr(sys, '_base_executable', None) or sys.executable, '-I', '-S')
+
+
 TSV = (
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
     '5\t1\t1\t1\t1\t1\t10\t20\t40\t22\t95\t"Hello\n'
@@ -83,13 +88,12 @@ def test_cancel_reaps_busy_child_and_leaves_next_request_intact(tmp_path, monkey
 
     def redirected(command, *args, **kwargs):
         assert command[0] == engine
-        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
-        kwargs['creationflags'] = kwargs.get('creationflags', 0) | flags
+        kwargs['creationflags'] = kwargs.get('creationflags', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         if command[1] == '--version':
-            return spawn([sys.executable, '-I', str(script), '--version'], *args, **kwargs)
+            return spawn([*_CHILD_PYTHON, str(script), '--version'], *args, **kwargs)
         source = Path(command[1])
         assert source.is_file()
-        child = spawn([sys.executable, '-I', str(script), 'second' if children else 'first',
+        child = spawn([*_CHILD_PYTHON, str(script), 'second' if children else 'first',
                        'txt' if mode == 'plain' else 'tsv', command[2]], *args, **kwargs)
         children.append((child, source))
         return child
@@ -188,7 +192,7 @@ def test_timeout_reaps_hung_worker_and_closes_pipes(monkeypatch):
     monkeypatch.setattr(subprocess, 'Popen', observed)
     with pytest.raises(runtime.ComponentError, match='timeout'):
         runtime.run_cancellable(
-            [sys.executable, '-I', '-c', 'import time; time.sleep(20)'],
+            [*_CHILD_PYTHON, '-c', 'import time; time.sleep(20)'],
             timeout=.1, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
     child, = children
@@ -212,7 +216,7 @@ def test_initial_version_probe_can_be_canceled(engine, monkeypatch):
 
     def version(command, **kwargs):
         assert command == [engine, '--version']
-        process = spawn([sys.executable, '-I', '-c', 'import time; time.sleep(20)'], **kwargs)
+        process = spawn([*_CHILD_PYTHON, '-c', 'import time; time.sleep(20)'], **kwargs)
         children.append(process)
         return process
 

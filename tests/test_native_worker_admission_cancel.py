@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import threading
 import time
@@ -15,7 +14,7 @@ import native_worker_client as native
 
 
 @pytest.fixture
-def model(tmp_path, monkeypatch):
+def model(tmp_path):
     script = tmp_path / 'synthetic worker.py'
     script.write_text(
         'import json,os,sys,time\nfrom pathlib import Path\n'
@@ -30,7 +29,7 @@ def model(tmp_path, monkeypatch):
         ' once=data.get("exit_once")\n'
         ' if once and not Path(once).exists():Path(once).touch();sys.exit(5)\n'
         ' count+=1\n'
-        ' result={"pid":os.getpid(),"parent":os.getppid(),"count":count,"text":data.get("text","")}\n'
+        ' result={"pid":os.getpid(),"prefix":sys.prefix,"count":count,"text":data.get("text","")}\n'
         ' print(json.dumps({"id":message["id"],"retain":True,"result":result}),flush=True)\n',
         encoding='utf-8')
     request_path = tmp_path / 'request.json'
@@ -41,23 +40,13 @@ def model(tmp_path, monkeypatch):
     for name in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS',
                  'VECLIB_MAXIMUM_THREADS', 'BLIS_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         environment[name] = '1'
-    original_spawn = subprocess.Popen
-
-    def hidden_low_priority(*args, **kwargs):
-        kwargs['creationflags'] = kwargs.get('creationflags', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
-        return original_spawn(*args, **kwargs)
-
-    monkeypatch.setattr(native.subprocess, 'Popen', hidden_low_priority)
     client = NativeWorkerClient()
     def request(*, timeout=5, **kwargs):
         result = client.request([sys.executable, str(script)], ('synthetic-model',), request_path,
                                 environment=environment, engine='rapidocr', timeout=timeout,
                                 fallback_for_other_model=True, **kwargs)
-        # A Windows venv can launch the real Python interpreter as a child
-        # of its redirector. Verify every response against the live process.
-        parent = result.pop('parent')
-        pid = client._process.pid
-        assert result['pid'] == pid or (os.name == 'nt' and parent == pid)
+        assert result['pid'] == client._process.pid
+        assert Path(result.pop('prefix')).samefile(sys.prefix)
         return result
     try:
         yield client, request, request_path, tmp_path

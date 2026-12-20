@@ -49,7 +49,7 @@ def worker_environment(*, managed=True):
     """Scrub local children; managed runtimes use only their approved model tree."""
     import platform_support
     environment = platform_support.system_subprocess_env()
-    for name in ('PYTHONPATH', 'PYTHONHOME', 'PYTHONSTARTUP', 'PYTHONUSERBASE',
+    for name in ('PYTHONPATH', 'PYTHONHOME', 'PYTHONSTARTUP', 'PYTHONUSERBASE', '__PYVENV_LAUNCHER__',
                  'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES',
                  'DYLD_LIBRARY_PATH', 'DYLD_FRAMEWORK_PATH',
                  'CLICKNTRANSLATE_UPDATE_TOKEN',

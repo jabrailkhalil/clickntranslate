@@ -1494,6 +1494,8 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                 from component_runtime import run_cancellable
                 runner = run_cancellable
                 options['check_cancel'] = lambda: check_cancel(cancel_check)
+            command, environment = platform_support.owned_worker_command(
+                command, worker_environment(managed=runtime is not None))
             completed = runner(
                 [*command, request_path],
                 capture_output=True,
@@ -1503,7 +1505,7 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                 timeout=timeout,
                 startupinfo=startupinfo,
                 creationflags=creationflags,
-                env=worker_environment(managed=runtime is not None),
+                env=environment,
                 **options,
             )
         output = (completed.stdout or "").strip()
