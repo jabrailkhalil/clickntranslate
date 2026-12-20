@@ -246,7 +246,9 @@ private fun VoiceManager(
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                     when (tab) {
-                        VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh, { choice = it }) { id, language ->
+                        VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh,
+                            onEditQuery = { messages.currentSnackbarData?.dismiss() },
+                            choose = { choice = it }) { id, language ->
                             request {
                                 val sample = miniMaxVoicePreviewText(language, previewLocale)
                                 changeSample(sample)
@@ -335,10 +337,18 @@ private fun VoiceCatalog(
     canConnect: Boolean,
     busy: Boolean,
     onRefresh: () -> Unit,
+    onEditQuery: () -> Unit,
     choose: (VoiceChoice) -> Unit,
     preview: (String, String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    fun editQuery(value: String) {
+        if (value == query) return
+        // On a short screen the previous operation's snackbar can fill the space
+        // between the search field and the keyboard, hiding the next match.
+        onEditQuery()
+        query = value
+    }
     val voices = directory.voices
     val account = remember(query, voices) { searchMiniMaxManagedVoices(query, voices) }
     val system = remember(query) { searchMiniMaxSystemVoices(query) }
@@ -353,7 +363,7 @@ private fun VoiceCatalog(
         val showSections = !compactSearch || (account.isNotEmpty() && system.isNotEmpty())
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
-                value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                value = query, onValueChange = ::editQuery, modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
@@ -362,7 +372,7 @@ private fun VoiceCatalog(
                 }),
                 singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = if (query.isEmpty()) null else {
-                    { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
+                    { IconButton(onClick = { editQuery("") }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
                 },
             )
             if (compactSearch) {

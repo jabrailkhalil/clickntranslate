@@ -85,8 +85,12 @@ class MiniMaxVoiceJourneyTest {
         compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete)).performClick()
         confirm(s(R.string.settings_tts_minimax_voice_delete_title), s(R.string.settings_tts_minimax_voice_delete))
         compose.runOnIdle { assertEquals(listOf("FixtureGuide"),account.deleted) }
-        search.performTextReplacement("FixtureNarrator")
-        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_preview)).performClick()
+        val notice = compose.onNodeWithText(ctx.getString(R.string.settings_tts_minimax_voice_deleted, "FixtureGuide"))
+        notice.assertIsDisplayed()
+        search.performClick().performTextReplacement("FixtureNarrator")
+        val preview = compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_preview))
+        compose.waitUntil(2_000) { !notice.isDisplayed() && preview.isDisplayed() }
+        preview.assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals("FixtureNarrator",account.preview.single().first) }
         compose.onNode(hasText("FixtureNarrator") and hasClickAction() and !hasSetTextAction()).performClick()
         compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_use_title)).assertIsDisplayed()
