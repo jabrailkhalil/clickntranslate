@@ -34,6 +34,23 @@ def response(status, translated='translated'):
 
 
 @pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'])
+def test_plain_translation_preserves_indentation_line_breaks_and_cached_spacing(api_config, provider):
+    source = '\t\u00a0Hello\r\n\n '
+    expected = '\t\u00a0Привет\r\n\n '
+    with mock.patch.object(api, 'translate', return_value=' Привет\n') as request:
+        assert translater.translate_text(source, 'en', 'ru', engine=provider) == expected
+        assert translater.translate_text(source, 'en', 'ru', engine=provider) == expected
+        request.assert_called_once()
+
+
+def test_existing_stripped_api_cache_retains_the_original_format_without_a_new_request(api_config):
+    source = '  Hello\u202f\n'
+    translater._TranslationCache('en', 'ru').save(source, 'Привет', 'openai')
+    with mock.patch.object(api, 'translate', side_effect=AssertionError('should use cache')):
+        assert translater.translate_text(source, 'en', 'ru', engine='openai') == '  Привет\u202f\n'
+
+
+@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'])
 @pytest.mark.parametrize('status', [401, 403, 429])
 def test_blocked_connection_stops_remaining_api_document_requests(api_config, provider, status):
     post = mock.Mock(return_value=response(status))
