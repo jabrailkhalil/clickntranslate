@@ -1779,7 +1779,7 @@
     <string name="glossary_status_enabled">已启用</string>
     <string name="glossary_status_disabled">已禁用</string>
     <string name="glossary_delete_confirm_title">删除术语？</string>
-    <string name="glossary_delete_confirm_message">确定删除“%1$s -&gt; %2$s”吗？此操作无法撤销。</string>
+    <string name="glossary_delete_confirm_message">确定删除“%1$s → %2$s”吗？此操作无法撤销。</string>
     <string name="glossary_duplicate_title">发现重复术语</string>
     <string name="glossary_duplicate_message">相同范围、语言组合、原词和大小写规则下已有“%1$s”→“%2$s”。要把现有译法改成“%3$s”吗？</string>
     <string name="glossary_duplicate_overwrite">覆盖已有术语</string>
@@ -1797,7 +1797,7 @@
     <string name="glossary_add_menu_close">收起新增菜单</string>
     <string name="glossary_term_settings">术语设置</string>
     <string name="glossary_import_entry_title">从 JSON 文件导入</string>
-    <string name="glossary_import_entry_description">一次添加多条术语，导入前可以检查内容。</string>
+    <string name="glossary_import_entry_description">导入前可预览并选择 JSON 文件中的术语。</string>
     <string name="glossary_import_page_title">批量导入</string>
     <string name="glossary_import_file_title">从 JSON 文件导入</string>
     <string name="glossary_import_file_empty">尚未选择文件</string>
@@ -1814,7 +1814,7 @@
     <string name="glossary_import_filter_skipped">跳过 %1$d</string>
     <string name="glossary_import_filter_problem">异常 %1$d</string>
     <string name="glossary_import_filter_empty">这个分类暂时没有内容</string>
-    <string name="glossary_import_resolve_conflicts">同一原文存在不同译文，请取消其中一项后再导入。</string>
+    <string name="glossary_import_resolve_conflicts">部分原文有多个译文。请为每条原文只保留一个译文后再导入。</string>
     <string name="glossary_import_empty_value">（空）</string>
     <string name="glossary_import_existing_value">已有：%1$s</string>
     <string name="glossary_import_status_ready">可导入</string>
@@ -1822,7 +1822,7 @@
     <string name="glossary_import_status_skip">将跳过</string>
     <string name="glossary_import_status_duplicate">文件内重复</string>
     <string name="glossary_import_status_file_conflict">译文冲突</string>
-    <string name="glossary_import_status_deselected">已取消</string>
+    <string name="glossary_import_status_deselected">未选中</string>
     <string name="glossary_import_status_empty_source">原文为空</string>
     <string name="glossary_import_status_empty_target">译文为空</string>
     <string name="glossary_import_status_too_long">内容过长</string>

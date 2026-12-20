@@ -1786,9 +1786,9 @@
     <string name="glossary_status_enabled">Enabled</string>
     <string name="glossary_status_disabled">Disabled</string>
     <string name="glossary_delete_confirm_title">Delete glossary entry?</string>
-    <string name="glossary_delete_confirm_message">Delete “%1$s -&gt; %2$s”? This cannot be undone.</string>
+    <string name="glossary_delete_confirm_message">Delete “%1$s → %2$s”? This cannot be undone.</string>
     <string name="glossary_duplicate_title">Duplicate glossary entry</string>
-    <string name="glossary_duplicate_message">This scope, language pair, source term, and case setting already match “%1$s” → “%2$s”. Change the saved translation to “%3$s”?</string>
+    <string name="glossary_duplicate_message">“%1$s” already has the translation “%2$s” for the same languages, scope and case setting. Replace it with “%3$s”?</string>
     <string name="glossary_duplicate_overwrite">Replace existing</string>
     <string name="glossary_category">Category</string>
     <string name="glossary_category_person">Person</string>
@@ -1804,7 +1804,7 @@
     <string name="glossary_add_menu_close">Close add menu</string>
     <string name="glossary_term_settings">Term settings</string>
     <string name="glossary_import_entry_title">Import from a JSON file</string>
-    <string name="glossary_import_entry_description">Paste or import several terms, then review the list before adding them.</string>
+    <string name="glossary_import_entry_description">Review the terms in a JSON file before importing them.</string>
     <string name="glossary_import_page_title">Batch import</string>
     <string name="glossary_import_file_title">Import from a JSON file</string>
     <string name="glossary_import_file_empty">No file selected</string>
@@ -1836,9 +1836,9 @@
     <string name="glossary_import_action_count">Import %1$d</string>
     <string name="glossary_import_success">Import finished. Added %1$d, replaced %2$d, and skipped %3$d.</string>
     <string name="glossary_import_invalid_file">This glossary file could not be read</string>
-    <string name="glossary_import_file_too_large">File is too large; the limit is 2 MB</string>
+    <string name="glossary_import_file_too_large">The file exceeds the 2 MB limit</string>
     <string name="glossary_import_open_failed">Unable to open the selected file</string>
-    <string name="glossary_import_failed">Import failed; the glossary was not changed</string>
+    <string name="glossary_import_failed">Import failed. The glossary is unchanged.</string>
     <string name="glossary_save_failed">Unable to save the glossary term</string>
     <string name="model_download_channel_name">Model downloads</string>
     <string name="model_download_notification_title">Downloading model</string>
