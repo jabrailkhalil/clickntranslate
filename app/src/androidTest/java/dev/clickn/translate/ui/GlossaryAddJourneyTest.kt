@@ -107,7 +107,9 @@ class GlossaryAddJourneyTest {
         compose.onNode(hasSetTextAction() and isFocused()).assertDoesNotExist()
         assertEquals("Старая запись", f.rows().single().targetTerm)
         saveButton().performClick()
-        action(f.text(R.string.glossary_duplicate_overwrite)).performClick()
+        val overwrite = action(f.text(R.string.glossary_duplicate_overwrite))
+        compose.waitUntil(5_000) { overwrite.isDisplayed() }
+        overwrite.assertIsEnabled().performClick()
         compose.waitUntil(8_000) { f.exits.get() == 1 }
         val updated = f.rows().single()
         assertEquals("Новая запись", updated.targetTerm)
@@ -256,7 +258,8 @@ class GlossaryAddJourneyTest {
         val mode = args.getString("journeyRun") ?: "candidate"
         val theme = args.getString("journeyTheme") ?: "light"
         val language = args.getString("journeyLocale") ?: "en"
-        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light","dark") && language in setOf("en","ru"))
+        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light", "dark") &&
+            language in setOf("en", "ru", "de", "es", "fr", "zh-CN"))
         val frames = File(target.filesDir, "qa-glossary-add/$mode/$theme-$language")
         check(frames.isDirectory || frames.mkdirs())
         val exportDir = File(target.cacheDir, "log_exports")

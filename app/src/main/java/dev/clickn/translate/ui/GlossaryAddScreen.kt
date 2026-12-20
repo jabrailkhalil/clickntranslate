@@ -38,6 +38,7 @@ import dev.clickn.translate.glossary.*
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class GlossaryImportPreviewFilter { ALL, IMPORTABLE, OVERWRITE, SKIPPED, PROBLEM }
+
+// Keep file and Room callbacks on the UI thread even when the host uses a test clock.
+// The scope still belongs to the composition and is cancelled when the form closes.
+@Composable
+internal fun rememberGlossaryActionScope(): CoroutineScope =
+    rememberCoroutineScope { Dispatchers.Main.immediate }
 
 internal object GlossaryImportPreviewStatusPolicy {
     fun showsTrailingStatus(status: GlossaryImportRowStatus) = status != GlossaryImportRowStatus.READY
@@ -352,7 +359,7 @@ internal fun GlossaryAddScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberGlossaryActionScope()
 
     fun submit(term: GlossaryTermEntity, replace: Boolean) {
         if (busy) return
@@ -455,7 +462,7 @@ internal fun GlossaryImportScreen(
 ) {
     val form = rememberGlossaryForm(defaultSourceLang, defaultTargetLang, currentApp)
     val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val scope = rememberGlossaryActionScope()
     val context = LocalContext.current
     var loaded by remember { mutableStateOf<LoadedGlossaryImport?>(null) }
     var filter by rememberSaveable { mutableStateOf(GlossaryImportPreviewFilter.ALL) }
