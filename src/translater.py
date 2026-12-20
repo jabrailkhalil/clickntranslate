@@ -1346,6 +1346,10 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
             from component_runtime import worker_environment
             check_cancel(cancel_callback)
             time_left()
+            environment = worker_environment(managed=runtime is not None)
+            # Environment preparation can outlive a short deadline or a closed window.
+            check_cancel(cancel_callback)
+            time_left()
             process = subprocess.Popen(
                 command,
                 stdout=stdout_file,
@@ -1355,7 +1359,7 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                 errors="replace",
                 startupinfo=startupinfo,
                 creationflags=creationflags,
-                env=worker_environment(managed=runtime is not None),
+                env=environment,
             )
             while process.poll() is None:
                 if cancel_sent_at is None and cancel_callback and cancel_callback():
