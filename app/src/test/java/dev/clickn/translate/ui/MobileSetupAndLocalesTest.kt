@@ -42,6 +42,7 @@ class MobileSetupAndLocalesTest {
 
     @Test fun allSixInterfaceLanguagesHaveEveryTranslatedStringAndMatchingFormatArguments() {
         val base = resources("values")
+        val dimension = Regex("""\b(?:dp|sp|px)\b""")
         val placeholder = Regex("%(?:\\d+\\$)?[-+# 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]|\\{[A-Za-z_][A-Za-z0-9_]*\\}")
         for (locale in translatedFolders) {
             val strings = resources(locale)
@@ -53,6 +54,9 @@ class MobileSetupAndLocalesTest {
                     assertEquals("$locale/$key", value, strings[key])
                 }
                 if (key.endsWith("_format") || key == "llm_status_ready") {
+                    dimension.find(value)?.let { unit ->
+                        assertEquals("$locale/$key", unit.value, dimension.find(strings.getValue(key))?.value)
+                    }
                     for (unit in listOf("KB", "MB")) {
                         if (!value.contains(unit)) continue
                         val localUnit = when (locale) {
@@ -67,6 +71,20 @@ class MobileSetupAndLocalesTest {
                 val expected = placeholder.findAll(value).map { it.value }.toList().sorted()
                 val actual = placeholder.findAll(strings.getValue(key)).map { it.value }.toList().sorted()
                 assertEquals("$locale/$key", expected, actual)
+            }
+        }
+    }
+
+    @Test fun captureLogDistinguishesLoopStatesAndKeepsEngineNamesInBrackets() {
+        val engineTag = Regex("""\[%\d+[$]s]""")
+        val base = resources("values")
+        for (locale in translatedFolders + "values") {
+            val strings = resources(locale)
+            assertFalse("$locale loop states", strings.getValue("log_msg_loop_off") == strings.getValue("log_msg_loop_on"))
+            for ((key, text) in base) {
+                if (!key.startsWith("log_msg_")) continue
+                val tag = engineTag.find(text)?.value ?: continue
+                assertTrue("$locale/$key missing $tag", strings.getValue(key).contains(tag))
             }
         }
     }
@@ -143,6 +161,8 @@ class MobileSetupAndLocalesTest {
 
     @Test fun customServerAndVoiceHintsPreserveTheProtocolLiterals() {
         val required = mapOf(
+            "settings_baidu_lang_label" to listOf("language_type"),
+            "settings_tencent_lang_label" to listOf("LanguageType"),
             "settings_volc_tip" to listOf("cn-north-1", "TextList"),
             "settings_niutrans_flash" to listOf("Flash"),
             "settings_niutrans_pro" to listOf("Pro"),
