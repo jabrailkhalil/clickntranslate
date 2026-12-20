@@ -3,6 +3,7 @@ package dev.clickn.translate.ui
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
@@ -122,13 +123,24 @@ class SmallModelControlsJourneyTest {
             }
         }) { _, output ->
             compose.onNodeWithText("First").performClick()
-            assertTrue(requested.isNotEmpty())
-            assertTrue(resumed.isEmpty())
-            compose.runOnIdle { registry.dispatchResult(requested.last(),false) }
+            val runtimePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            if (runtimePermission) {
+                assertEquals(1, requested.size)
+                assertTrue(resumed.isEmpty())
+                compose.runOnIdle { registry.dispatchResult(requested.single(), false) }
+            } else {
+                assertTrue(requested.isEmpty())
+            }
             assertEquals(listOf("First"),resumed)
             compose.onNodeWithText("Second").performClick()
-            compose.runOnIdle { granted=true; registry.dispatchResult(requested.last(),true) }
+            if (runtimePermission) {
+                assertEquals(2, requested.size)
+                assertEquals(listOf("First"), resumed)
+                compose.runOnIdle { granted = true; registry.dispatchResult(requested.last(), true) }
+            }
+            assertEquals(listOf("First", "Second"), resumed)
             compose.onNodeWithText("Allowed").performClick()
+            assertEquals(if (runtimePermission) 2 else 0, requested.size)
             assertEquals(listOf("First","Second","Allowed"),resumed)
             File(output,"permission-contract.json").writeText(JSONObject().put("requests",requested.size).put("actions",JSONArray(resumed)).toString())
         }

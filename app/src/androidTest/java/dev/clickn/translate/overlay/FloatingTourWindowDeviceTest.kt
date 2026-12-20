@@ -33,13 +33,17 @@ class FloatingTourWindowDeviceTest {
     }
 
     @Test fun skipConfirmationContinuesOrFinishesInBothThemes() {
+        // Android 11 limits unused window contexts per process. Only the locale and
+        // theme change between cases, so keep one display and overlay window host.
+        val winType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        val app = probe.targetContext
+        val display = app.getSystemService(DisplayManager::class.java)!!.getDisplay(Display.DEFAULT_DISPLAY)
+        val screenContext = app.createDisplayContext(display)
+        val base = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) screenContext.createWindowContext(winType, null)
+            else screenContext
+        val platform = base.getSystemService(WindowManager::class.java)!!
         val locales = listOf("en", "ar", "ru", "de", "fr", "es", "zh-CN")
         for (tag in locales) for (dark in listOf(false, true)) {
-            val winType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            val app = probe.targetContext
-            val display = app.getSystemService(DisplayManager::class.java)!!.getDisplay(Display.DEFAULT_DISPLAY)
-            val base = if (Build.VERSION.SDK_INT >= 30) app.createDisplayContext(display).createWindowContext(winType, null)
-                else app.createDisplayContext(display)
             val config = Configuration(base.resources.configuration).apply {
                 setLocale(Locale.forLanguageTag(tag))
                 if (InstrumentationRegistry.getArguments().getString("largeTourText") == "true") fontScale = 1.3f
@@ -47,7 +51,6 @@ class FloatingTourWindowDeviceTest {
                     if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
             }
             val context = base.createConfigurationContext(config)
-            val platform = base.getSystemService(WindowManager::class.java)!!
             var card: View? = null
             var params: WindowManager.LayoutParams? = null
             val monitor = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(WindowManager::class.java)) { _, method, args ->

@@ -84,6 +84,8 @@ class AutoOcrSettingsJourneyTest {
                     val spanish = Languages.nameOf(localized, "es")
                     val add = label(R.string.settings_auto_ocr_add_language)
                     val delete = label(R.string.settings_paddle_btn_delete)
+                    val routes = compose.onNode(hasScrollToIndexAction())
+                    routes.performScrollToNode(hasText(english))
                     compose.onNodeWithText(english).assertIsDisplayed()
                     shot("01-languages")
                     Espresso.pressBack()
@@ -107,7 +109,8 @@ class AutoOcrSettingsJourneyTest {
                     compose.runOnIdle { assertEquals(latin, state.value.routes["en"]) }
                     shot("03-selected")
 
-                    compose.onNodeWithContentDescription(delete).performScrollTo().performClick()
+                    routes.performScrollToNode(hasContentDescription(delete))
+                    compose.onNodeWithContentDescription(delete).performScrollTo().assertIsDisplayed().performClick()
                     compose.onNodeWithText(localized.getString(R.string.settings_auto_ocr_delete_language_confirm, french))
                         .assertIsDisplayed()
                     shot("04-confirm-removal")

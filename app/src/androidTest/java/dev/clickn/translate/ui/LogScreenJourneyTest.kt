@@ -142,7 +142,8 @@ class LogScreenJourneyTest {
         compose.onNodeWithText("Synthetic line 100", substring = true).assertExists()
         compose.onNode(hasText(collapse) or hasContentDescription(collapse)).performScrollTo()
         capture("07-expanded")
-        val clipboard = requireNotNull(ctx.getSystemService(ClipboardManager::class.java))
+        // Android 8 creates a Handler when this service is first resolved.
+        val clipboard = compose.runOnIdle { requireNotNull(ctx.getSystemService(ClipboardManager::class.java)) }
         val priorClip = compose.runOnIdle { clipboard.primaryClip }
         val actions = JSONObject()
         try {

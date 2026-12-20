@@ -44,13 +44,19 @@ import org.junit.runner.RunWith
 class OverlayAttachmentRecoveryDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun windowContext(): Context {
-        val app = instrumentation.targetContext
-        val display = checkNotNull(app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY))
-        val screen = app.createDisplayContext(display)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-            screen.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) else screen
+    private companion object {
+        // Android 11 caps the number of window contexts without attached views.
+        // Share only the real display host. Each case still owns its proxy and windows.
+        val overlayContext: Context by lazy {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext
+            val display = checkNotNull(app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY))
+            val screen = app.createDisplayContext(display)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                screen.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) else screen
+        }
     }
+
+    private fun windowContext(): Context = overlayContext
 
     private class WindowFixture(base: Context) : ContextWrapper(base) {
         var reject = true
