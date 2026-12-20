@@ -6,12 +6,15 @@ from test_desktop_ux import app, window
 
 
 @pytest.mark.parametrize('theme', ['Темная', 'Светлая'])
-def test_send_arrow_has_no_tile_when_hovered_pressed_or_focused(window, app, theme):
+def test_send_arrow_has_no_tile_when_hovered_pressed_or_focused(window, app, theme, monkeypatch):
     from PyQt5.QtCore import Qt
+    from keyboard_navigation import focus_control
     window.current_theme = theme
     window.apply_theme()
     button = window.translate_button
     surface = '#121116' if theme == 'Темная' else '#f8f5fb'
+    # First check the button's own styles without an inherited Tab overlay.
+    monkeypatch.setattr(app._keyboard_navigation, 'keyboard', False)
     for hovered, pressed, focused in ((False, False, False), (True, False, False), (True, True, False), (False, False, True)):
         button.setEnabled(True)
         button.setAttribute(Qt.WA_UnderMouse, hovered)
@@ -25,6 +28,22 @@ def test_send_arrow_has_no_tile_when_hovered_pressed_or_focused(window, app, the
         ratio = image.devicePixelRatio()
         point = button.mapTo(window.ui_root, QPoint(4, 4))
         assert image.pixelColor(round(point.x()*ratio), round(point.y()*ratio)).name() == surface
+
+    # Actual keyboard navigation adds a separate antialiased ring. Its top
+    # edge must be visible while the interior still shares the editor surface.
+    focus_control(button)
+    app.processEvents()
+    ring = window.ui_root._keyboard_focus_ring
+    assert ring.isVisible() and button.property('keyboardFocus')
+    image = window.ui_root.grab().toImage()
+    ratio = image.devicePixelRatio()
+
+    def color(x, y):
+        point = button.mapTo(window.ui_root, QPoint(x, y))
+        return image.pixelColor(round(point.x()*ratio), round(point.y()*ratio)).name()
+
+    assert color(16, 4) != surface
+    assert color(16, 8) == color(16, 23) == surface
 
 
 @pytest.mark.parametrize('theme', ['Темная', 'Светлая'])
