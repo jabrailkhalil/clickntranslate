@@ -40,7 +40,7 @@ class AutoOcrSettingsJourneyTest {
         val theme = args.getString("ocrTheme") ?: "light"
         val language = args.getString("ocrLocale") ?: "en"
         require(run.matches(Regex("[A-Za-z0-9_-]{1,40}")))
-        require(theme in setOf("light", "dark") && language in setOf("en", "ru"))
+        require(theme in setOf("light", "dark") && language in setOf("en", "ru", "de", "es", "fr", "zh-CN"))
         val target = instrument.targetContext
         val directory = File(target.filesDir, "qa-auto-ocr/$run/$theme-$language")
         check(directory.isDirectory || directory.mkdirs())

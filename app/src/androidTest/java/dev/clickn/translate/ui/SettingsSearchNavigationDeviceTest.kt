@@ -12,6 +12,8 @@ import dev.clickn.translate.ClickTranslateApp
 import dev.clickn.translate.R
 import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.onboarding.OnboardingPrefs
+import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -23,6 +25,39 @@ import org.junit.runner.RunWith
 class SettingsSearchNavigationDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    private fun capture(name: String) {
+        val args = InstrumentationRegistry.getArguments()
+        val run = args.getString("searchRun") ?: return
+        val locale = requireNotNull(args.getString("searchLocale"))
+        require(run.matches(Regex("[A-Za-z0-9_-]{1,40}")))
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(target.filesDir, "qa-settings-search/$run/$locale")
+        check(directory.isDirectory || directory.mkdirs())
+        captureUiFixture(compose, directory, name)
+    }
+
+    @Test fun providerLookupFindsLocalizedLabelsByProductName() {
+        withSettings { _, labels ->
+            val search = hasContentDescription(labels.getString(R.string.settings_search_btn))
+            compose.waitUntil(15_000) { compose.onAllNodes(search).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(search).performClick()
+            val input = compose.onNode(hasSetTextAction() and isFocused())
+            val queries = listOf(
+                "Umi-OCR" to R.string.settings_search_item_umi_ocr,
+                "LunaTranslator" to R.string.settings_search_item_luna_ocr,
+                "AI Studio" to R.string.settings_search_item_paddle_ai_studio,
+                "DeepL Pro" to R.string.settings_search_item_deepl_pro,
+            )
+            for ((query, resource) in queries) {
+                input.performTextReplacement(query)
+                val result = hasText(labels.getString(resource)) and hasClickAction() and !hasSetTextAction()
+                compose.waitUntil(8_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(result).assertIsDisplayed()
+                capture("provider-" + query.replace(' ', '-'))
+            }
+        }
+    }
+
     @Test fun selectingInvertFromGeneralRevealsAndScrollsToThePreviouslyCollapsedOcrControl() {
         withSettings { _, labels ->
             val general = hasText(labels.getString(R.string.refine_general)) and hasClickAction()
@@ -31,6 +66,7 @@ class SettingsSearchNavigationDeviceTest {
             compose.onNodeWithText(labels.getString(R.string.settings_section_app_lang)).assertIsDisplayed()
             openInvert(labels).assertIsDisplayed()
             compose.onNodeWithContentDescription(labels.getString(R.string.settings_search_btn)).assertIsDisplayed()
+            capture("invert")
         }
     }
 
@@ -45,6 +81,7 @@ class SettingsSearchNavigationDeviceTest {
                 compose.onAllNodes(accessibleSave).assertCountEquals(0)
                 control.performClick()
                 compose.onAllNodes(accessibleSave).assertCountEquals(1)
+                capture("save")
                 compose.onNode(accessibleSave).assertIsDisplayed().performClick()
                 runBlocking {
                     withTimeout(10_000) { repository.settings.first { it.preprocess.invert != original } }
@@ -73,12 +110,30 @@ class SettingsSearchNavigationDeviceTest {
         val firstRun = app.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
         val hasFlag = firstRun.contains("completed_v4")
         val completed = OnboardingPrefs.isCompleted(app)
+        val locale = InstrumentationRegistry.getArguments().getString("searchLocale")
+        val previous = AppLocalePrefs.read(app)
+        val previousDefault = Locale.getDefault()
         try {
+            if (locale != null) {
+                require(locale in setOf("en", "ru", "de", "es", "fr", "zh-CN"))
+                AppLocalePrefs.write(app, locale)
+            }
             if (!completed) OnboardingPrefs.markCompleted(app)
             val intent = Intent(app, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_START_ROUTE, MainActivity.ROUTE_SETTINGS)
-            ActivityScenario.launch<MainActivity>(intent).use { block(app, AppLocalePrefs.uiContext(app)) }
+            ActivityScenario.launch<MainActivity>(intent).use {
+                try {
+                    block(app, AppLocalePrefs.uiContext(app))
+                } catch (failure: Throwable) {
+                    runCatching { capture("failure") }
+                    throw failure
+                }
+            }
         } finally {
+            if (locale != null) {
+                AppLocalePrefs.write(app, previous)
+                Locale.setDefault(previousDefault)
+            }
             if (!completed) {
                 val edit = firstRun.edit()
                 if (hasFlag) edit.putBoolean("completed_v4", false) else edit.remove("completed_v4")
