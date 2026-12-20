@@ -550,6 +550,8 @@ class DropDownCombo(QComboBox):
         self._language_popup_anchor = None
         self._language_popup_bounds = None
         self._popup_filter_installed = False
+        self._popup_host_handle = None
+        self._prepared_popup_metrics = None
         self._popup_layout_timer = QtCore.QTimer(self)
         self._popup_layout_timer.setSingleShot(True)
         self._popup_layout_timer.timeout.connect(self._layout_open_popup)
@@ -579,6 +581,8 @@ class DropDownCombo(QComboBox):
         """
         self._popup_background = str(colour or "")
         self._paint_popup_frame()
+        if self._popup_filter_installed:
+            self._queue_popup_layout()
 
     def _paint_popup_frame(self):
         view = self.view()
@@ -627,13 +631,18 @@ class DropDownCombo(QComboBox):
             popup.layout().setContentsMargins(inset, inset, inset, inset)
             popup.layout().setSpacing(max(2, round(2*factor)))
 
+    def _popup_metrics(self):
+        from combo_popup import popup_host_factor
+        surface = getattr(self, '_popup_background', '') or self.palette().color(QtGui.QPalette.Text)
+        return popup_host_factor(self), self.font(), surface, self.layoutDirection()
+
     def _prepare_popup(self):
         # Polish the list before QComboBox measures it for the first opening.
         # Its native popup lives outside the dialog's font/scale traversal.
         self.ensurePolished()
         view = self.view()
-        from combo_popup import popup_font, popup_host_factor
-        self._popup_metrics_host_factor = popup_host_factor(self)
+        from combo_popup import popup_font
+        self._prepared_popup_metrics = self._popup_metrics()
         font = popup_font(self)
         if view.font() != font:
             view.setFont(font)
@@ -694,31 +703,32 @@ class DropDownCombo(QComboBox):
             import weakref
             app._cnt_open_combo = weakref.ref(self)
             app.installEventFilter(self)
+            if not self._popup_filter_installed:
+                self._popup_host_handle = native_window_parent(self).window().windowHandle()
+                if self._popup_host_handle is not None:
+                    self._popup_host_handle.screenChanged.connect(self._queue_popup_layout)
             self._popup_filter_installed = True
         # Cocoa synchronizes a newly created QGraphicsProxyWidget after Show.
         # That can overwrite the scene position with unscaled window coordinates.
         self._queue_popup_layout()
 
     def _sync_popup_host_metrics(self):
-        from combo_popup import popup_host_factor
-        factor = popup_host_factor(self)
-        if factor != getattr(self, '_popup_metrics_host_factor', factor):
+        # An open native popup can outlive a scale change of its proxy canvas.
+        if self._uses_native_popup():
+            self._popup_native_factor = widget_global_rect(self).width() / max(1, self.width())
+        if self._popup_metrics() != self._prepared_popup_metrics:
             # Qt may attach or retain a scene proxy during Show despite the
-            # requested bypass. Rebuild chrome in the actual host's units
-            # before positioning; do not retain a previously oversized width.
+            # requested bypass. The native list and search field also need the
+            # current dialog palette and font when the theme changes in place.
             self._language_popup_size = None
             self.itemDelegate().invalidate_metrics()
-            search = getattr(self, '_language_search', None)
-            query = search.text() if search is not None else ''
             categories = getattr(self, '_provider_category_bar', None)
             category = categories.tabData(categories.currentIndex()) if categories is not None else None
             from language_search import prepare_language_search
             from provider_categories import prepare_categories
-            prepare_language_search(self)
+            prepare_language_search(self, preserve_query=True)
             prepare_categories(self)
             self._prepare_popup()
-            if query:
-                self._language_search.setText(query)
             if category is not None:
                 for index in range(categories.count()):
                     if categories.tabData(index) == category:
@@ -742,6 +752,9 @@ class DropDownCombo(QComboBox):
                 app._cnt_open_combo = lambda: None
             if self._popup_filter_installed:
                 app.removeEventFilter(self)
+        handle, self._popup_host_handle = self._popup_host_handle, None
+        if handle is not None and not sip.isdeleted(handle):
+            handle.screenChanged.disconnect(self._queue_popup_layout)
         self._popup_filter_installed = False
 
     def _combo_at_global_point(self, watched, point):
@@ -773,12 +786,15 @@ class DropDownCombo(QComboBox):
                                  event.button(), event.buttons(), event.modifiers())
         QtWidgets.QApplication.sendEvent(self, press)
 
+    def _uses_native_popup(self):
+        return sys.platform in ('win32', 'darwin') and getattr(self.window(), '_ui_native_owner', None) is not None
+
     def _prepare_native_popup(self):
         # Scene popups cannot extend below the fixed application canvas.
         # Native child popups can use the desktop space beneath lower fields.
         popup = self.view().window()
         before = getattr(self, '_popup_native_factor', 1.)
-        if sys.platform in ('win32', 'darwin') and getattr(self.window(), '_ui_native_owner', None) is not None:
+        if self._uses_native_popup():
             popup.setWindowFlag(Qt.BypassGraphicsProxyWidget, True)
             self._popup_native_factor = widget_global_rect(self).width() / max(1, self.width())
         else:
@@ -805,6 +821,15 @@ class DropDownCombo(QComboBox):
                 self.hidePopup()
             elif event_type == QtCore.QEvent.Hide and watched is self:
                 self.hidePopup()
+            elif watched is self and event_type in (QtCore.QEvent.PaletteChange, QtCore.QEvent.FontChange,
+                                                     QtCore.QEvent.StyleChange, QtCore.QEvent.LayoutDirectionChange):
+                self._queue_popup_layout()
+            elif event_type in (QtCore.QEvent.Move, QtCore.QEvent.Resize) and isinstance(watched, QtWidgets.QWidget):
+                # The native popup receives no move when a parent window or
+                # the viewport hosting a QGraphicsProxyWidget changes screens.
+                if (watched is self or watched is native_window_parent(self).window()
+                        or watched.isAncestorOf(self)):
+                    self._queue_popup_layout()
         if (getattr(self, '_popup_layout_timer', None) is not None
                 and watched is self.view().window()):
             if event.type() == QtCore.QEvent.Paint:
@@ -11002,7 +11027,10 @@ class SettingsWindow(QWidget):
             value = int(self.ui_scale_value.text().strip().rstrip('%'))
         except ValueError:
             value = controller.effective_percent if controller is not None else DEFAULT_SCALE
-        return max(MIN_SCALE, min(controller.maximum_percent if controller is not None else MAX_SCALE, value))
+        # A tiny secondary display may temporarily fit less than MIN_SCALE.
+        # Returning MIN_SCALE here would overwrite a larger saved preference
+        # even when the user simply accepts the displayed value.
+        return min(controller.maximum_percent if controller is not None else MAX_SCALE, max(MIN_SCALE, value))
 
     def _commit_ui_scale(self):
         controller = getattr(self.parent, '_ui_scale_controller', None)
@@ -11033,7 +11061,7 @@ class SettingsWindow(QWidget):
         controller = getattr(self.parent, '_ui_scale_controller', None)
         apply_scale = getattr(self.parent, 'set_ui_scale_percent', None)
         if controller is not None and callable(apply_scale):
-            value = max(MIN_SCALE, min(controller.maximum_percent, self._read_ui_scale_value() + direction * SCALE_STEP))
+            value = min(controller.maximum_percent, max(MIN_SCALE, self._read_ui_scale_value() + direction * SCALE_STEP))
             if value != controller.effective_percent:
                 apply_scale(value, anchor_widget=anchor_widget)
             else:

@@ -8,7 +8,7 @@ import weakref
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
-    QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QPushButton,
+    QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QMenu, QPushButton,
     QGraphicsProxyWidget, QStyle, QStyleOptionButton, QStyleOptionToolButton,
     QStylePainter, QToolButton, QToolTip, QWidget,
 )
@@ -255,6 +255,56 @@ def widget_popup_geometry(widget, desired, gap=2):
     return combo_popup_geometry(anchor, desired, bounds, gap, margin=4)
 
 
+class _NativeMenuAnchor(QObject):
+    """Keep an open native menu attached if its owner changes screen or size."""
+
+    def __init__(self, menu):
+        super().__init__(menu)
+        anchor = menu.parentWidget()
+        self._owner = native_window_parent(anchor).window()
+        self._button = anchor if isinstance(anchor, QToolButton) else None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._place)
+        self._owner.installEventFilter(self)
+        if self._button is not None:
+            self._button.installEventFilter(self)
+        handle = self._owner.windowHandle()
+        if handle is not None:
+            handle.screenChanged.connect(self._schedule)
+
+    def record(self, point):
+        relative = self._owner.mapFromGlobal(point)
+        self._x = relative.x() / max(1, self._owner.width())
+        self._y = relative.y() / max(1, self._owner.height())
+
+    def _schedule(self, *_):
+        if self.parent().isVisible():
+            self._timer.start(0)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Move, QEvent.Resize):
+            self._schedule()
+        elif event.type() == QEvent.Hide and self.parent().isVisible():
+            self.parent().close()
+        return False
+
+    def _place(self):
+        menu = self.parent()
+        if not menu.isVisible():
+            return
+        if self._button is not None:
+            target = widget_popup_geometry(self._button, menu.size(), gap=0).topLeft()
+        else:
+            owner = self._owner
+            point = owner.mapToGlobal(QPoint(round(self._x * owner.width()), round(self._y * owner.height())))
+            screen = QApplication.screenAt(point) or owner.screen()
+            bounds = screen.availableGeometry()
+            target = QPoint(max(bounds.left(), min(point.x(), bounds.right() - menu.width() + 1)),
+                            max(bounds.top(), min(point.y(), bounds.bottom() - menu.height() + 1)))
+        menu.move(target)
+
+
 def prepare_native_popup(popup, position):
     """Bind native popup placement to the monitor containing its anchor.
 
@@ -269,6 +319,11 @@ def prepare_native_popup(popup, position):
     if screen is not None:
         popup.winId()
         popup.windowHandle().setScreen(screen)
+    if isinstance(popup, QMenu) and popup.parentWidget() is not None:
+        # QToolButton reuses the same QMenu on every click.
+        if not hasattr(popup, '_native_anchor'):
+            popup._native_anchor = _NativeMenuAnchor(popup)
+        popup._native_anchor.record(position)
 
 
 def window_position_context(window, owner=None):
@@ -567,11 +622,19 @@ class MainWindowScaleController(QObject):
         self._window_handle = None
         self._shown = False
         self._initial_position = owner.pos()
+        self._initial_area = QRect()
         self._welcome_frame = QRect()
+        self._welcome_screen = None
+        self._hidden_screen = None
+        self._hidden_position = QPoint()
+        self._hidden_area = QRect()
         self.canvas = _InterfaceCanvas(owner)
         self._content_timer = QTimer(self)
         self._content_timer.setSingleShot(True)
         self._content_timer.timeout.connect(self._refresh_content_size)
+        self._screen_timer = QTimer(self)
+        self._screen_timer.setSingleShot(True)
+        self._screen_timer.timeout.connect(self.refresh)
         self.canvas.installEventFilter(self)
         owner.installEventFilter(self)
         self.view = _ScaleView(owner)
@@ -598,9 +661,28 @@ class MainWindowScaleController(QObject):
         self._bind_window_screen()
 
     def eventFilter(self, watched, event):
+        if watched is self.owner and event.type() == QEvent.Hide and self._shown:
+            self._hidden_screen = self._frame_screen()
+            self._hidden_position = self.owner.pos()
+            self._hidden_area = QRect(self.available_geometry())
         if watched is self.owner and event.type() == QEvent.Show:
-            self._shown = True
             self._bind_window_screen()
+            # A hidden native window can miss a work-area change without
+            # changing its handle. Refit before the first visible frame.
+            if self.owner.pos() != self._initial_position:
+                self._shown = True
+            available = self.available_geometry()
+            frame = self.owner.frameGeometry()
+            # On an unchanged desktop preserve a deliberate partial overhang
+            # as long as the user still has the title to drag the window.
+            if ((not self._shown and available != self._initial_area)
+                    or (self._hidden_screen is not None and available != self._hidden_area)
+                    or not available.contains(QPoint(frame.center().x(), frame.top()))
+                    or self.maximum_percent != maximum_ui_scale(available, self.content_size())):
+                self.refresh()
+            self._shown = True
+            self._welcome_screen = None
+            self._hidden_screen = None
         if watched is self.canvas and event.type() == QEvent.LayoutRequest:
             # Fonts, language, theme and page changes can change the layout's
             # minimum. Measure after Qt finishes laying out the new children.
@@ -617,13 +699,38 @@ class MainWindowScaleController(QObject):
     def _bind_window_screen(self):
         handle = self.owner.windowHandle()
         if handle is not None and handle is not self._window_handle:
+            if self._window_handle is not None:
+                # Changing native window flags can leave the old surface
+                # alive briefly. Ignore its late screen notifications.
+                try:
+                    self._window_handle.screenChanged.disconnect(self._screen_changed)
+                except (TypeError, RuntimeError):
+                    pass
             self._window_handle = handle
             handle.screenChanged.connect(self._screen_changed)
             self._screen_changed(handle.screen())
 
+    def _frame_screen(self):
+        # The native handle can still report its old screen for one event
+        # after a move. Clamping against it then undoes the move entirely.
+        # Wayland does not provide global positions for top-level windows.
+        if not QApplication.platformName().startswith("wayland"):
+            screen = QApplication.screenAt(self.owner.frameGeometry().center())
+            if screen is not None:
+                return screen
+        return self.owner.screen()
+
     def available_geometry(self):
-        if self._shown:
-            screen = self.owner.screen()
+        preferred = self._welcome_screen if not self._shown else None
+        if self._hidden_screen is not None and self.owner.pos() == self._hidden_position:
+            preferred = self._hidden_screen
+        if preferred is not None:
+            # A DPI change can put the old coordinates on another monitor.
+            # Preserve the chosen display until it is unplugged or the window
+            # is explicitly moved while hidden.
+            screen = next((s for s in QApplication.screens() if s is preferred), None)
+        elif self._shown:
+            screen = self._frame_screen()
         else:
             screen = QApplication.screenAt(self._welcome_frame.center()) if self._welcome_frame.isValid() else None
         screen = screen or QApplication.primaryScreen()
@@ -653,9 +760,10 @@ class MainWindowScaleController(QObject):
         screen = QApplication.screenAt(frame.center()) or dialog.screen() or QApplication.primaryScreen()
         if not self._shown:
             self._welcome_frame = frame if screen.geometry().contains(frame.center()) else screen.availableGeometry()
+            self._welcome_screen = screen
             self._initial_position = self.owner.pos()
             self.refresh()
-        elif self.owner.screen() != screen:
+        elif self._frame_screen() != screen:
             self.owner.move(centered_window_geometry(self.owner.frameGeometry(), frame,
                                                      screen.availableGeometry()).topLeft())
 
@@ -668,10 +776,12 @@ class MainWindowScaleController(QObject):
         self._screen = screen
         if screen is not None:
             screen.availableGeometryChanged.connect(self._screen_geometry_changed)
-        # Qt finishes changing screens before its new logical coordinates are used.
-        QTimer.singleShot(0, self.refresh)
+        # A move across a DPI boundary can produce multiple changes before
+        # Qt settles on the final logical coordinates. Fit only that display.
+        self._screen_timer.start(0)
 
     def _screen_geometry_changed(self, _geometry):
+        self._screen_timer.stop()
         self.refresh()
 
     def refresh(self):
@@ -687,6 +797,9 @@ class MainWindowScaleController(QObject):
         width, height = round(content_size.width() * factor), round(content_size.height() * factor)
         position = self.owner.pos()
         initial = not self._shown and anchor_widget is None and position == self._initial_position
+        restoring = self._hidden_screen is not None and position == self._hidden_position
+        if restoring:
+            position += available.topLeft() - self._hidden_area.topLeft()
         if initial:
             target = self._welcome_frame if available.intersects(self._welcome_frame) else available
             position = centered_window_geometry(QRect(0, 0, width, height), target, available).topLeft()
@@ -721,6 +834,10 @@ class MainWindowScaleController(QObject):
             self.owner.move(position)
             if initial:
                 self._initial_position = QPoint(position)
+                self._initial_area = QRect(available)
+            if restoring:
+                self._hidden_position = QPoint(position)
+                self._hidden_area = QRect(available)
         finally:
             self.owner.setUpdatesEnabled(updates_enabled)
         self.view.viewport().update()

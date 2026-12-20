@@ -98,6 +98,7 @@ jobs:
           CNT_QA_MAC_FULLSCREEN: '1'
         run: |
           .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
+            --basetemp build/macos/fullscreen-tests/cases \
             tests/test_macos_capture_origins.py::test_native_cocoa_captures_only_the_generated_color_marker \
             tests/test_macos_popup_rendering.py
       - name: Keep platform test results
@@ -110,6 +111,7 @@ jobs:
             build/macos/portable-tests/run.json
             build/macos/fullscreen-tests/results.xml
             build/macos/fullscreen-tests/run.json
+            build/macos/fullscreen-tests/cases/test_native_menu_tracks*/*.png
           if-no-files-found: ignore
       - name: Build and exercise native bundle
         if: '!inputs.signing_only'

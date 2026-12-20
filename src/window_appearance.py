@@ -94,6 +94,10 @@ class DialogAppearance(QtCore.QObject):
         self._busy = False
         self._pending = weakref.WeakSet()
         self._opening_centers = weakref.WeakKeyDictionary()
+        self._display_timer = QtCore.QTimer(self)
+        self._display_timer.setSingleShot(True)
+        self._display_timer.timeout.connect(self._recover_displaced_dialogs)
+        app.screenRemoved.connect(self._display_removed)
         app.installEventFilter(self)
         app.setProperty('ui_theme', theme)
         from styled_dialogs import install_tooltip_style
@@ -151,6 +155,36 @@ class DialogAppearance(QtCore.QObject):
         elif event.type() == QtCore.QEvent.StyleChange and window in self._windows:
             self._queue(window)
         return False
+
+    @QtCore.pyqtSlot()
+    def _display_removed(self):
+        # Wait until Qt has detached the old QScreen and rebound the native
+        # handles. No reference to the removed screen survives this event.
+        self._display_timer.start(0)
+
+    def _recover_displaced_dialogs(self):
+        if self.app.closingDown() or self.app.platformName().startswith("wayland"):
+            return
+        screens = self.app.screens()
+        if not screens:
+            return
+        for window in list(self._windows):
+            if (sip.isdeleted(window) or not isinstance(window, QtWidgets.QDialog)
+                    or not window.isVisible() or window.isMinimized()
+                    or window.windowType() == QtCore.Qt.Popup or not self._eligible(window)):
+                continue
+            frame = window.frameGeometry()
+            grip = QtCore.QPoint(frame.center().x(), frame.top() + min(16, frame.height() // 2))
+            if any(screen.availableGeometry().contains(grip) for screen in screens):
+                continue
+            target, bounds = window_position_context(window)
+            if target == bounds:
+                bounds = self.app.primaryScreen().availableGeometry()
+            # Size the dialog against the new monitor, then center the final
+            # frame. Moving before apply also updates Qt's native screen.
+            center_window(window, available=bounds)
+            self.apply(window)
+            center_window(window, available=bounds)
 
     def _finish_opening_position(self, window):
         position, reference = window.pos(), weakref.ref(window)
