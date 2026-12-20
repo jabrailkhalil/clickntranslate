@@ -1,5 +1,7 @@
 package dev.clickn.translate.ui
 
+import dev.clickn.translate.R
+import dev.clickn.translate.data.PaddleModelVersion
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
@@ -86,8 +88,76 @@ class MobileSetupAndLocalesTest {
         assertTrue("Unexpected HTML entities in $invalid", invalid.isEmpty())
     }
 
+    private val names by lazy {
+        R.string::class.java.fields.filter { it.type == Int::class.javaPrimitiveType }
+            .associate { it.getInt(null) to it.name }
+    }
+
+    @Test fun paddleLanguageListsKeepDistinctNamesAndMatchTheSelectedModel() {
+        for (locale in translatedFolders + "values") {
+            val strings = resources(locale)
+            fun languages(version: PaddleModelVersion): Set<String> {
+                val title = strings.getValue(names.getValue(version.displayNameRes))
+                val family = if (version.name.startsWith("V6_")) "PP-OCRv6" else "PP-OCRv5"
+                assertTrue("$locale $version missing $family", family in title)
+                val value = strings.getValue(names.getValue(version.supportedLanguagesRes))
+                val labels = value.split(',', '、', '，').map { it.trim().lowercase() }
+                assertEquals("$locale $version", version.languageCount, labels.size)
+                assertFalse("$locale $version has an empty name", labels.any { it.isBlank() })
+                return labels.toSet().also { assertEquals("$locale $version has repeated names", labels.size, it.size) }
+            }
+            val lists = PaddleModelVersion.entries.associateWith(::languages)
+            val tiny = lists.getValue(PaddleModelVersion.V6_TINY)
+            val full = lists.getValue(PaddleModelVersion.V6_SMALL)
+            assertEquals(locale, full, lists.getValue(PaddleModelVersion.V6_MEDIUM))
+            assertEquals(locale, full, tiny + lists.getValue(PaddleModelVersion.V5_MOBILE))
+        }
+    }
+
+    @Test fun localizedSearchFindsEveryLabelAndTheNamedIntegrations() {
+        val catalog = settingsSearchCatalogEntries()
+        val integrations = mapOf(
+            "Umi-OCR" to R.string.settings_search_item_umi_ocr,
+            "LunaTranslator" to R.string.settings_search_item_luna_ocr,
+            "DeepL Pro" to R.string.settings_search_item_deepl_pro,
+            "PaddleOCR" to R.string.settings_search_item_paddle_download,
+            "AI Studio" to R.string.settings_search_item_paddle_ai_studio,
+            "ML Kit" to R.string.settings_search_item_google_mlkit,
+            "Youdao OCR" to R.string.settings_search_item_youdao_ocr,
+        )
+        val failures = mutableListOf<String>()
+        for (locale in translatedFolders + "values") {
+            val strings = resources(locale)
+            fun label(id: Int) = strings.getValue(names.getValue(id)).replace("\\'", "'")
+            val index = LocalizedSettingsSearch(catalog, ::label)
+            fun checkResult(query: String, expected: Int) {
+                if (index.results(query, emptyMap()).none { it.itemLabelRes == expected }) {
+                    failures += "$locale: $query → ${names[expected]}"
+                }
+            }
+            for (row in catalog) checkResult(label(row.itemLabelRes), row.itemLabelRes)
+            for ((query, expected) in integrations) checkResult(query, expected)
+        }
+        assertTrue("Missing settings search results: $failures", failures.isEmpty())
+    }
+
     @Test fun customServerAndVoiceHintsPreserveTheProtocolLiterals() {
         val required = mapOf(
+            "settings_ocr_chip_umi" to listOf("Umi-OCR"),
+            "settings_ocr_chip_luna" to listOf("LunaTranslator"),
+            "settings_umi_ocr_url_hint" to listOf("Umi-OCR", "HTTP", "PNG"),
+            "settings_luna_ocr_url_hint" to listOf("LunaTranslator", "PNG", "image"),
+            "settings_ocr_chip_paddle_ai_studio" to listOf("PP-OCRv6"),
+            "settings_paddle_ai_studio_description" to listOf("PP-OCRv6", "PaddleOCR", "AI Studio"),
+            "settings_tencent_id_label" to listOf("SecretId"),
+            "settings_tencent_key_label" to listOf("SecretKey"),
+            "settings_search_item_umi_ocr" to listOf("Umi-OCR", "HTTP"),
+            "settings_search_item_luna_ocr" to listOf("LunaTranslator", "HTTP"),
+            "settings_search_item_paddle_ai_studio" to listOf("PP-OCRv6", "AI Studio"),
+            "settings_search_item_paddle_download" to listOf("PaddleOCR"),
+            "settings_search_item_deepl_pro" to listOf("DeepL Pro"),
+            "settings_search_item_youdao_ocr" to listOf("AppKey", "Secret"),
+            "settings_search_item_youdao_pictrans" to listOf("AppKey", "Secret"),
             "settings_thinking_format_openai_chat" to listOf("OpenAI Chat Completions"),
             "settings_thinking_format_openai_responses" to listOf("OpenAI Responses"),
             "settings_thinking_custom_json_hint" to listOf("JSON", "{effort}", "model", "messages", "stream"),
