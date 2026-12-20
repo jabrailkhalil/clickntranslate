@@ -62,9 +62,12 @@ import org.json.JSONObject
 class GlossaryAddJourneyTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    private enum class Screen { SINGLE, IMPORT, LIBRARY }
+
     private class ScreenFixture(
         val context: Context,
         val glossary: TranslationGlossaryDatabase,
+        val settings: SettingsRepository,
         val exits: AtomicInteger,
         val opens: AtomicInteger,
         val requestedDocument: AtomicReference<Intent?>,
@@ -81,7 +84,7 @@ class GlossaryAddJourneyTest {
 
     private fun action(label: String) = compose.onNode(actionMatcher(label))
 
-    @Test fun singleTermRequiresBothFieldsAndConfirmsReplacingAnExistingEntry() = withScreen(false) { f ->
+    @Test fun singleTermRequiresBothFieldsAndConfirmsReplacingAnExistingEntry() = withScreen(Screen.SINGLE) { f ->
         val list = compose.onNode(hasScrollToIndexAction())
         val inputs = compose.onAllNodes(hasSetTextAction())
         val label = f.text(R.string.settings_save)
@@ -148,7 +151,7 @@ class GlossaryAddJourneyTest {
         assertFalse(scoped.enabled)
     }
 
-    @Test fun jsonImportPreviewsSelectableRowsBeforeWritingToTheDatabase() = withScreen(true) { f ->
+    @Test fun jsonImportPreviewsSelectableRowsBeforeWritingToTheDatabase() = withScreen(Screen.IMPORT) { f ->
         val choose = action(f.text(R.string.glossary_import_choose_file))
         choose.assertIsDisplayed().assertIsEnabled()
         f.capture("04-import-empty")
@@ -200,7 +203,7 @@ class GlossaryAddJourneyTest {
         File(f.output,"import-contract.json").writeText(contract.toString())
     }
 
-    @Test fun replacingAnImportWithTheSameFilenameOnlyCommitsTheLatestPreview() = withScreen(true) { f ->
+    @Test fun replacingAnImportWithTheSameFilenameOnlyCommitsTheLatestPreview() = withScreen(Screen.IMPORT) { f ->
         val choose = action(f.text(R.string.glossary_import_choose_file))
         val first = actionMatcher(f.text(R.string.glossary_import_action_count, 1))
         val second = actionMatcher(f.text(R.string.glossary_import_action_count, 2))
@@ -223,7 +226,7 @@ class GlossaryAddJourneyTest {
         )
     }
 
-    @Test fun cancelledPickerKeepsThePreviewButAnInvalidReplacementClearsIt() = withScreen(true) { f ->
+    @Test fun cancelledPickerKeepsThePreviewButAnInvalidReplacementClearsIt() = withScreen(Screen.IMPORT) { f ->
         val choose = action(f.text(R.string.glossary_import_choose_file))
         val ready = actionMatcher(f.text(R.string.glossary_import_action_count, 1))
         val invalid = f.text(R.string.glossary_import_invalid_file)
@@ -253,7 +256,47 @@ class GlossaryAddJourneyTest {
         assertEquals(listOf("Fixture term"), f.rows().map { it.sourceTerm })
     }
 
-    private fun withScreen(batch: Boolean, verify: (ScreenFixture) -> Unit) {
+    @Test fun switchingPreservationFromEitherScreenKeepsEntriesAndOtherModes() = withScreen(Screen.LIBRARY) { f ->
+        val original = f.rows()
+        assertEquals(3, original.size)
+        fun toggle(id: Int) = compose.onNode(hasText(f.text(id)) and isToggleable())
+        fun awaitMode(enabled: Boolean) {
+            compose.waitUntil(5_000) {
+                runBlocking { f.settings.get() }.sourcePreservationEnabled == enabled
+            }
+            val saved = runBlocking { f.settings.get() }
+            assertTrue(saved.translationGlossaryEnabled)
+            assertTrue(saved.translationMemoryEnabled)
+            assertFalse(saved.mangaSoundEffectsEnabled)
+            assertEquals(original, f.rows())
+        }
+        val mode = R.string.source_preservation_tab
+        val disableAll = R.string.source_preservation_disable_all
+        val open = f.text(R.string.library_manage_count, 2)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(open).fetchSemanticsNodes().isNotEmpty() }
+        toggle(R.string.translation_library_terms_tab).assertIsOn()
+        toggle(R.string.translation_library_memory_tab).assertIsOn()
+        toggle(mode).performScrollTo().assertIsOn().performClick()
+        awaitMode(false)
+        toggle(mode).assertIsOff()
+        action(open).performScrollTo().assertIsDisplayed()
+        f.capture("10-modes-off")
+        action(open).performClick()
+        toggle(disableAll).assertIsDisplayed().assertIsOn()
+        compose.onNodeWithText(f.text(R.string.source_preservation_disable_all_description)).assertIsDisplayed()
+        f.capture("11-exceptions-disabled")
+        toggle(disableAll).performClick()
+        awaitMode(true)
+        toggle(disableAll).assertIsOff()
+        toggle(R.string.library_manga_pack).assertIsOff()
+        compose.onNodeWithContentDescription(f.text(R.string.common_back)).performClick()
+        toggle(mode).performScrollTo().assertIsDisplayed().assertIsOn()
+        assertEquals(0, f.exits.get())
+        assertEquals(original, f.rows())
+        f.capture("12-modes-on")
+    }
+
+    private fun withScreen(screen: Screen, verify: (ScreenFixture) -> Unit) {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val target = instrument.targetContext
         val args = InstrumentationRegistry.getArguments()
@@ -283,12 +326,19 @@ class GlossaryAddJourneyTest {
             override fun decrypt(cipherText: String): String = error("The glossary form must not read credentials")
         }
         val repository = TranslationGlossaryRepository(db.glossaryDao())
+        val settings = SettingsRepository(target, cipher, store)
         val model = GlossaryViewModel(repository, ForegroundAppResolver(target), InstalledAppCatalog(target),
-            SettingsRepository(target, cipher, store), TranslationMemoryRepository(memory.translationMemoryDao()))
+            settings, TranslationMemoryRepository(memory.translationMemoryDao()))
         try {
             val existing = runBlocking {
                 repository.upsert(GlossaryTermEntity(sourceLang = "en", targetLang = "ru", sourceTerm = "Fixture term",
                     targetTerm = "Старая запись", createdAtMs = 100, updatedAtMs = 100))
+                if (screen == Screen.LIBRARY) {
+                    for (word in listOf("Wham", "Swoosh")) {
+                        repository.upsert(GlossaryTermEntity(sourceLang = "en", targetLang = "ru", sourceTerm = word,
+                            targetTerm = word, category = GlossaryTermCategory.PRESERVE_SOURCE, enabled = word == "Wham"))
+                    }
+                }
                 db.glossaryDao().listAll()
             }
             AppLocalePrefs.write(target, language)
@@ -299,21 +349,22 @@ class GlossaryAddJourneyTest {
                     activity.setContent {
                         CompositionLocalProvider(LocalActivityResultRegistryOwner provides selected.owner) {
                             ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
-                                if (batch) {
-                                    GlossaryImportScreen(existing, null, apps, false, "en", "ru", model) { exits.incrementAndGet() }
-                                } else {
-                                    GlossaryAddScreen(null, apps, false, "en", "ru", model) { exits.incrementAndGet() }
+                                val exit: () -> Unit = { exits.incrementAndGet() }
+                                when (screen) {
+                                    Screen.LIBRARY -> GlossaryScreen(exit, model)
+                                    Screen.IMPORT -> GlossaryImportScreen(existing, null, apps, false, "en", "ru", model, exit)
+                                    Screen.SINGLE -> GlossaryAddScreen(null, apps, false, "en", "ru", model, exit)
                                 }
                             }
                         }
                     }
                 }
                 try {
-                    verify(ScreenFixture(localized, db, exits, selected.opens, selected.intent, selected.cancelNext, frames, jsonFile) {
+                    verify(ScreenFixture(localized, db, settings, exits, selected.opens, selected.intent, selected.cancelNext, frames, jsonFile) {
                         captureUiFixture(compose, frames, it)
                     })
                 } catch (failure: Throwable) {
-                    runCatching { captureUiFixture(compose, frames, if (batch) "failure-import" else "failure-single") }
+                    runCatching { captureUiFixture(compose, frames, "failure-${screen.name.lowercase()}") }
                     throw failure
                 }
             }
