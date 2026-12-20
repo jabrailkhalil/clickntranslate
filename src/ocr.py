@@ -1222,7 +1222,7 @@ def _run_tesseract_ocr_image_with_cmd(pil_image, tess_cmd, tess_lang, context, s
 
 
 def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, session_id, cancel_check=None, join_paragraphs=False):
-    from component_runtime import tesseract_generation, recognize_tesseract
+    from component_runtime import tesseract_generation, recognize_tesseract, tesseract_row_options
     generation = tesseract_generation(tess_cmd)
     options = {'cancel_check': cancel_check} if cancel_check is not None else {}
     if not generation:
@@ -1243,7 +1243,7 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
         if cancel_check and cancel_check():
             logging.info(f"[OCR:{session_id}] Tesseract interrupted before psm={psm}; context={context}")
             return ""
-        tess_config = f"--oem 3 --psm {psm}"
+        tess_config = " ".join((f"--oem 3 --psm {psm}", *tesseract_row_options(tess_lang)))
         try:
             started = time.perf_counter()
             if join_paragraphs:
@@ -6635,7 +6635,7 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
         data_dir = _configure_installed_tesseract_data(command, language)
         if not data_dir:
             raise _MissingTesseractLanguage(language)
-        from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract
+        from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract, tesseract_row_options
         generation = tesseract_generation(command)
         try:
             if generation:
@@ -6646,7 +6646,8 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
                 import pytesseract
                 _configure_pytesseract_system_environment(pytesseract)
                 with _tesseract_model_scope(data_dir, command, cancel_check):
-                    data = _system_tesseract_positions(pytesseract, image, language, timeout=60)
+                    data = _system_tesseract_positions(pytesseract, image, language, timeout=60,
+                                                       config=" ".join(tesseract_row_options(language)))
         except Exception:
             if cancel_check and cancel_check():
                 return []

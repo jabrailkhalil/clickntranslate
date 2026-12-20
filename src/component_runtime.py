@@ -221,6 +221,11 @@ def validate_tesseract(folder, receipt, check_cancel=lambda: None):
                 raise ComponentError('validation_failed', f'Tesseract {language}')
 
 
+def tesseract_row_options(language):
+    """Keep Arabic diacritics from causing an entire short row to be rejected as noise."""
+    return ('-c', 'textord_noise_rejrows=0') if language == 'ara' else ()
+
+
 def recognize_tesseract(image, command, data_dir, language, psm, positions=False, *, cancel_check=None):
     """Pass model paths as argv entries, including Windows paths with spaces.
 
@@ -238,7 +243,8 @@ def recognize_tesseract(image, command, data_dir, language, psm, positions=False
         environment = worker_environment()
         environment.pop('TESSDATA_PREFIX', None)
         result = runner([command, str(source), 'stdout', '--tessdata-dir', native_data_path(data_dir),
-            '-l', language, '--oem', '1', '--psm', str(psm), 'tsv' if positions else 'txt'],
+            '-l', language, '--oem', '1', '--psm', str(psm), *tesseract_row_options(language),
+            'tsv' if positions else 'txt'],
             capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), env=environment, **options)
         if result.returncode:
