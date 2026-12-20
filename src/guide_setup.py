@@ -711,7 +711,9 @@ class SetupGuideCard(QFrame):
         self._style_actions()
         candidates = []
         if target_rect is not None:
-            gap = 10
+            # Keep the same clearance as the card's normal row spacing. With
+            # Indic fonts the compact card can need the full remaining height.
+            gap = 8
             spaces = (
                 QRect(bounds.left(), bounds.top(), target_rect.left() - gap - bounds.left(), bounds.height()),
                 QRect(target_rect.right() + gap + 1, bounds.top(), bounds.right() - target_rect.right() - gap, bounds.height()),
