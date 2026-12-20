@@ -143,6 +143,8 @@ class MobileSetupAndLocalesTest {
 
     @Test fun customServerAndVoiceHintsPreserveTheProtocolLiterals() {
         val required = mapOf(
+            "settings_volc_tip" to listOf("cn-north-1", "TextList"),
+            "settings_anthropic_compatibility_hint" to listOf("/v1/messages", "x-api-key", "Anthropic Messages"),
             "settings_ocr_chip_umi" to listOf("Umi-OCR"),
             "settings_ocr_chip_luna" to listOf("LunaTranslator"),
             "settings_umi_ocr_url_hint" to listOf("Umi-OCR", "HTTP", "PNG"),
@@ -171,8 +173,15 @@ class MobileSetupAndLocalesTest {
             "settings_deepl_bearer_hint" to listOf("Bearer", "DeepL-Auth-Key"),
             "settings_tts_minimax_hint" to listOf("MiniMax", "voice_id", "t2a_v2"),
         )
+        val examples = listOf(
+            "settings_api_key_placeholder", "settings_model_placeholder", "settings_anthropic_base_url_placeholder",
+            "settings_anthropic_api_key_placeholder", "settings_anthropic_model_placeholder",
+            "settings_umi_ocr_url_placeholder", "settings_luna_ocr_url_placeholder",
+        )
+        val defaults = resources("values")
         for (locale in translatedFolders + "values") {
             val strings = resources(locale)
+            for (key in examples) assertEquals("$locale/$key", defaults.getValue(key), strings.getValue(key))
             for ((key, literals) in required) {
                 val value = strings.getValue(key)
                 for (literal in literals) {
