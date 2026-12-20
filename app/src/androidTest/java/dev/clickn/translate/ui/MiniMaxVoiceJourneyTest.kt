@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso
@@ -61,10 +63,35 @@ class MiniMaxVoiceJourneyTest {
         compose.onNodeWithText("FixtureNarrator").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1,account.loads) }
         shot("02-catalog")
+        for (resource in listOf(R.string.settings_tts_minimax_voice_tab_search,
+            R.string.settings_tts_minimax_voice_tab_clone, R.string.settings_tts_minimax_voice_tab_design)) {
+            val label = s(resource)
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { read ->
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(label, read(layouts))
+                    val tab = layouts.single()
+                    assertEquals(label, 1, tab.lineCount)
+                    // A centered Tab can lay out its paragraph at the full slot width.
+                    // Measure the actual line, excluding the empty alignment margins.
+                    val width = tab.getLineRight(0) - tab.getLineLeft(0)
+                    assertTrue("$label: $width in ${tab.size} at ${tab.getLineLeft(0)} to ${tab.getLineRight(0)} " +
+                        "with paragraph width ${tab.multiParagraph.width}, ${tab.layoutInput.constraints}",
+                        width > 0 && width <= tab.size.width)
+                    assertFalse(label, tab.didOverflowHeight)
+                    assertFalse(label, tab.isLineEllipsized(0))
+                    assertEquals(label, label.length, tab.getLineEnd(0, visibleEnd = true))
+                }
+        }
         val search = compose.onNode(hasSetTextAction() and hasText(s(R.string.settings_tts_minimax_voice_search_placeholder)))
         search.performClick().performTextReplacement("NoSuchSyntheticName")
-        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_no_results)).assertIsDisplayed()
+        val empty = compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_no_results)).assertIsDisplayed()
         shot("03-no-results")
+        val result = empty.fetchSemanticsNode()
+        compose.runOnUiThread {
+            assertTrue("The whole empty state must fit above the keyboard",
+                !result.boundsInWindow.isEmpty && result.boundsInWindow.height >= result.size.height)
+        }
         search.performTextReplacement("FixtureGuide")
         val delete = compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete))
         delete.assertIsDisplayed()
