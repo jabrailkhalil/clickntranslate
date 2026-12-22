@@ -1,5 +1,6 @@
-"""Build the community leaderboard using the public pull request history."""
+"""Credit public issues, solutions and pull requests using GitHub's REST API."""
 from collections import defaultdict
+from dataclasses import dataclass
 import gzip
 from http.client import HTTPException
 import json
@@ -20,6 +21,7 @@ SERVICE_USERS = {
     "github-actions", "dependabot", "renovate",
 }
 WEIGHTS = (10, 5, 3)
+IGNORED = {"skip-leaderboard", "duplicate", "invalid", "spam"}
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 SOURCE = {
     ".py", ".pyw", ".kt", ".kts", ".java", ".sh", ".ps1", ".cmd", ".bat",
@@ -61,15 +63,39 @@ def pages(endpoint):
         page += 1
 
 
-def eligible(pr):
-    author = pr.get("user") or {}
-    login = author.get("login", "").lower()
-    return (
-        pr.get("merged_at") and pr["base"]["ref"] in {"main", "android"}
-        and author.get("type") == "User" and login not in SERVICE_USERS
-        and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}", login)
-        and not any(label["name"].lower() == "skip-leaderboard" for label in pr["labels"])
-    )
+def author(item):
+    user = item.get("user") or {}
+    login = user.get("login") or ""
+    if (user.get("type") == "User" and login.lower() not in SERVICE_USERS
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", login)):
+        return login
+
+
+def eligible(item):
+    return (not item.get("draft") and item.get("state_reason") != "duplicate"
+            and item.get("active_lock_reason") != "spam"
+            and not any(label["name"].lower() in IGNORED for label in item["labels"]))
+
+
+@dataclass(frozen=True)
+class Credit:
+    number: int
+    kind: str
+    merged_points: tuple = (0, 0, 0)
+    comment_id: int = 0
+
+    @property
+    def score(self):
+        return sum(self.merged_points) if self.kind == "merged" else 1
+
+    @property
+    def url(self):
+        if self.kind == "comment":
+            return f"{URL}/issues/{self.number}#issuecomment-{self.comment_id}"
+        if self.kind == "review":
+            return f"{URL}/pull/{self.number}#discussion_r{self.comment_id}"
+        section = "issues" if self.kind == "issue" else "pull"
+        return f"{URL}/{section}/{self.number}"
 
 
 def points(files):
@@ -102,30 +128,55 @@ def points(files):
     return tuple(value if present else 0 for value, present in zip(WEIGHTS, (code, tests, docs)))
 
 
+def credit_solutions(entries, threads, path, parent, kind):
+    # A maintainer reaction distinguishes a useful answer from ordinary chatter.
+    for comment in pages(path):
+        who = author(comment)
+        reactions = comment.get("reactions", {})
+        if not who or who.lower() == OWNER or not (reactions.get("+1") or reactions.get("heart")):
+            continue
+        number = int(comment[parent].rsplit("/", 1)[-1])
+        if number not in threads or who.lower() == threads[number] or number in entries.get(who, {}):
+            continue
+        cid = int(comment["id"])
+        if any(r["content"] in {"+1", "heart"} and (author(r) or "").lower() == OWNER
+               for r in pages(f"{path}/{cid}/reactions")):
+            entries[who][number] = Credit(number, kind, comment_id=cid)
+
+
 def collect():
     entries = defaultdict(dict)
-    seen = set()
-    for pr in pages("pulls?state=closed&sort=created&direction=asc"):
-        if not eligible(pr):
+    threads = {}
+    # GitHub's issues endpoint also includes PRs. Process those only once, below.
+    for issue in pages("issues?state=all&sort=created&direction=asc"):
+        if "pull_request" in issue or not eligible(issue):
             continue
+        number, who = int(issue["number"]), author(issue)
+        threads[number] = (who or "").lower()
+        if who:
+            entries[who][number] = Credit(number, "issue")
+    for pr in pages("pulls?state=all&sort=created&direction=asc"):
         number = int(pr["number"])
-        if number in seen:
+        if number in threads or not eligible(pr) or pr["base"]["ref"] not in {"main", "android"}:
             continue
-        seen.add(number)
+        who = author(pr)
+        threads[number] = (who or "").lower()
+        if not who:
+            continue
         award = points(pages(f"pulls/{number}/files"))
         if any(award):
-            entries[pr["user"]["login"].lower()][number] = award
+            # Merging replaces the proposal point. Never pay twice for the same PR.
+            entries[who][number] = (Credit(number, "merged", award) if pr["merged_at"]
+                                    else Credit(number, "proposal"))
+    credit_solutions(entries, threads, "issues/comments", "issue_url", "comment")
+    credit_solutions(entries, threads, "pulls/comments", "pull_request_url", "review")
     return entries
 
 
-def totals(entries):
-    return tuple(map(sum, zip(*entries.values())))
-
-
 def ranked(entries):
-    scores = {who: sum(totals(prs)) for who, prs in entries.items() if who != OWNER and prs}
+    scores = {who: sum(c.score for c in work.values()) for who, work in entries.items() if work}
     previous = None
-    for i, who in enumerate(sorted(scores, key=lambda u: (-scores[u], u)), start=1):
+    for i, who in enumerate(sorted(scores, key=lambda u: (-scores[u], u.lower())), start=1):
         if scores[who] != previous:
             rank = i
             previous = scores[who]
@@ -136,47 +187,48 @@ def account(who):
     return f"[@{who}](https://github.com/{who})"
 
 
-def highlights(entries, *, rtl=False):
+def highlights(entries, *, details_path="docs/CONTRIBUTORS.md", rtl=False):
     rows = []
     for rank, who, score in ranked(entries):
         if rank > 5:
             break
-        prs = entries[who]
-        target = (f"{URL}/pull/{next(iter(prs))}" if len(prs) == 1
-                  else f"{URL}/pulls?q=is%3Apr+is%3Amerged+author%3A{who}")
+        target = f"{details_path}#user-{who.lower()}"
         # Keep the @ on the left of the GitHub handle in Arabic readers.
         handle = account(who).replace("[@", "[&lrm;@") if rtl else account(who)
-        rows.append(f"| {MEDALS.get(rank, rank)} | {handle} | [{len(prs)}]({target}) | **{score}** |")
-    return rows or ["| — | — | — | — |"]
+        rows.append(f"| {MEDALS.get(rank, rank)} | {handle} | [**{score}**]({target}) |")
+    return rows or ["| — | — | — |"]
 
 
 def details(entries, ru):
     people = list(ranked(entries))
     rows = []
     for rank, who, score in people:
-        code, tests, docs = totals(entries[who])
-        rows.append(f"| {MEDALS.get(rank, rank)} | {account(who)} | {code} | {tests} | {docs} | **{score}** |")
+        credits = entries[who].values()
+        code, tests, docs = map(sum, zip(*(c.merged_points for c in credits)))
+        ideas = score - code - tests - docs
+        rows.append(f"| {MEDALS.get(rank, rank)} | {account(who)} | {code} | {tests} | {docs} | {ideas} | [**{score}**](#user-{who.lower()}) |")
     if not rows:
-        rows.append("| — | — | — | — | — | — |")
-    rows += ["", "## За что начислены баллы" if ru else "## Points by pull request", ""]
+        rows.append("| — | — | — | — | — | — | — |")
+    rows += ["", "## За что начислены баллы" if ru else "## Points by contribution", ""]
     for _, who, _ in people:
-        rows += [f"### {account(who)}", "", *receipts(entries[who], ru), ""]
-    rows += ["## Автор проекта" if ru else "## Project maintainer", ""]
-    if ru:
-        rows.append(f"{account(OWNER)} участвует вне конкурса. В зачёт идут только принятые PR по тем же правилам.")
-    else:
-        rows.append(f"{account(OWNER)} is listed separately so contributors can compete for first place. The same scoring rules apply.")
-    if entries.get(OWNER):
-        score = sum(totals(entries[OWNER]))
-        rows += ["", f"**{'Итого' if ru else 'Total'} · {score}**", "", *receipts(entries[OWNER], ru)]
-    return rows
+        rows += [f'<a name="user-{who.lower()}"></a>', "", f"### {account(who)}", "",
+                 *receipts(entries[who], ru), ""]
+    return rows[:-1]
 
 
-def receipts(prs, ru):
+def receipts(work, ru):
     labels = ("код", "тесты", "документация и локализация") if ru else ("code", "tests", "docs and localization")
-    for number, award in sorted(prs.items(), reverse=True):
-        terms = " + ".join(f"{n} ({label})" for label, n in zip(labels, award) if n)
-        yield f"- [#{number}]({URL}/pull/{number}) · {terms} = **{sum(award)}**"
+    names = {"issue": "обращение" if ru else "issue",
+             "proposal": "предложенные изменения" if ru else "proposed change",
+             "comment": "решение в обсуждении" if ru else "helpful answer",
+             "review": "предложение в ревью" if ru else "review suggestion"}
+    for number, c in sorted(work.items(), reverse=True):
+        if c.kind == "merged":
+            terms = " + ".join(f"{n} ({label})" for label, n in zip(labels, c.merged_points) if n)
+            terms += f" = **{c.score}**"
+        else:
+            terms = f"{names[c.kind]} · **+1**"
+        yield f"- [#{number}]({c.url}) · {terms}"
 
 
 def replace_block(content, lines):
@@ -195,7 +247,10 @@ def main():
     pages_to_update = {}
     readmes = [ROOT / "README.md", *sorted((ROOT / "docs/readme").glob("README.*.md"))]
     for path in readmes:
-        pages_to_update[path] = highlights(entries, rtl=path.name == "README.ar.md")
+        destination = "docs/CONTRIBUTORS.md" if path.parent == ROOT else "../CONTRIBUTORS.md"
+        if path.name == "README.ru.md":
+            destination = "../CONTRIBUTORS.ru.md"
+        pages_to_update[path] = highlights(entries, details_path=destination, rtl=path.name == "README.ar.md")
     for ru in (False, True):
         path = ROOT / "docs" / ("CONTRIBUTORS.ru.md" if ru else "CONTRIBUTORS.md")
         pages_to_update[path] = details(entries, ru)

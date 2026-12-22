@@ -76,9 +76,19 @@
 
 <!-- contributors:start -->
 
-| Место | Участник | PR | Баллы |
-| --- | --- | ---: | ---: |
-| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+| Место | Участник | Баллы |
+| --- | --- | ---: |
+| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | [**80**](../CONTRIBUTORS.ru.md#user-jabrailkhalil) |
+| 🥈 | [@artloop](https://github.com/artloop) | [**15**](../CONTRIBUTORS.ru.md#user-artloop) |
+| 🥉 | [@DocStep](https://github.com/DocStep) | [**2**](../CONTRIBUTORS.ru.md#user-docstep) |
+| 4 | [@0Amiir0](https://github.com/0Amiir0) | [**1**](../CONTRIBUTORS.ru.md#user-0amiir0) |
+| 4 | [@ClastycX](https://github.com/ClastycX) | [**1**](../CONTRIBUTORS.ru.md#user-clastycx) |
+| 4 | [@konorobotdasseena-alt](https://github.com/konorobotdasseena-alt) | [**1**](../CONTRIBUTORS.ru.md#user-konorobotdasseena-alt) |
+| 4 | [@lifefire1](https://github.com/lifefire1) | [**1**](../CONTRIBUTORS.ru.md#user-lifefire1) |
+| 4 | [@maprand](https://github.com/maprand) | [**1**](../CONTRIBUTORS.ru.md#user-maprand) |
+| 4 | [@NebGH](https://github.com/NebGH) | [**1**](../CONTRIBUTORS.ru.md#user-nebgh) |
+| 4 | [@sbstn87](https://github.com/sbstn87) | [**1**](../CONTRIBUTORS.ru.md#user-sbstn87) |
+| 4 | [@Verelyi](https://github.com/Verelyi) | [**1**](../CONTRIBUTORS.ru.md#user-verelyi) |
 
 <!-- contributors:end -->
 

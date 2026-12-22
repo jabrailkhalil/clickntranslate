@@ -76,9 +76,19 @@ Update von 1.8.2 auf 1.8.3. Der Download ist im Zeitraffer zu sehen.
 
 <!-- contributors:start -->
 
-| Rang | Mitglied | PR | Punkte |
-| --- | --- | ---: | ---: |
-| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+| Rang | Mitglied | Punkte |
+| --- | --- | ---: |
+| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | [**80**](../CONTRIBUTORS.md#user-jabrailkhalil) |
+| 🥈 | [@artloop](https://github.com/artloop) | [**15**](../CONTRIBUTORS.md#user-artloop) |
+| 🥉 | [@DocStep](https://github.com/DocStep) | [**2**](../CONTRIBUTORS.md#user-docstep) |
+| 4 | [@0Amiir0](https://github.com/0Amiir0) | [**1**](../CONTRIBUTORS.md#user-0amiir0) |
+| 4 | [@ClastycX](https://github.com/ClastycX) | [**1**](../CONTRIBUTORS.md#user-clastycx) |
+| 4 | [@konorobotdasseena-alt](https://github.com/konorobotdasseena-alt) | [**1**](../CONTRIBUTORS.md#user-konorobotdasseena-alt) |
+| 4 | [@lifefire1](https://github.com/lifefire1) | [**1**](../CONTRIBUTORS.md#user-lifefire1) |
+| 4 | [@maprand](https://github.com/maprand) | [**1**](../CONTRIBUTORS.md#user-maprand) |
+| 4 | [@NebGH](https://github.com/NebGH) | [**1**](../CONTRIBUTORS.md#user-nebgh) |
+| 4 | [@sbstn87](https://github.com/sbstn87) | [**1**](../CONTRIBUTORS.md#user-sbstn87) |
+| 4 | [@Verelyi](https://github.com/Verelyi) | [**1**](../CONTRIBUTORS.md#user-verelyi) |
 
 <!-- contributors:end -->
 

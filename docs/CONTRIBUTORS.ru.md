@@ -2,43 +2,115 @@
 
 [English](CONTRIBUTORS.md) · **Русский** · [Как помочь](../.github/CONTRIBUTING.md) · [Открытые задачи](https://github.com/jabrailkhalil/clickntranslate/issues)
 
-Выбери задачу, которую можешь воспроизвести, и предложи исправление. За каждый пул-реквест (PR), принятый в `main` или `android`, автор получает до **18 баллов**.
+Каждый может попасть в рейтинг. [Расскажи об ошибке или предложи улучшение](https://github.com/jabrailkhalil/clickntranslate/issues/new), помоги с решением в обсуждении или отправь изменения. Нажми на баллы участника, чтобы увидеть его вклад.
 
 | Вклад | Баллы |
 | --- | ---: |
-| Изменение кода приложения, скриптов сборки или автоматизации | +10 |
-| Добавление или расширение тестов | +5 |
-| Дополнение документации или локализации | +3 |
+| Сообщение об ошибке или идея в GitHub Issues | +1 |
+| Полезный ответ или замечание к коду, которое автор проекта отметил 👍 или ❤️ | +1 |
+| Предложенные изменения в PR до слияния или после закрытия без слияния | +1 |
+| Код, скрипты сборки или автоматизация в принятом PR | +10 |
+| Новые или расширенные тесты в принятом PR | +5 |
+| Новая документация или локализация в принятом PR | +3 |
 
-Каждая категория учитывается один раз за PR. Количество строк, файлов и коммитов на баллы не влияет. За отдельный тест можно получить 5 баллов, за исправление с тестом — 15. При равном счёте участники делят место.
+**Пример.** За исправление с тестами сначала начисляется один балл. После слияния он заменяется на 15. С документацией получится 18. Каждая категория засчитывается один раз за PR.
 
-[Скрипт подсчёта](../tools/contributor_board.py) определяет категории по изменённым файлам. Он пропускает ботов, известные аккаунты ИИ, PR с меткой `skip-leaderboard` и простые переименования. За комментарии, ревью и прямые коммиты в ветку баллы не начисляются. Таблица обновляется автоматически.
+Для автора проекта действуют те же правила. При равном счёте участники делят место. За решение в чужом обсуждении можно получить один балл на человека за тему, включая комментарии к строкам кода. Реакции на собственные ответы баллов не дают.
+
+[Скрипт](../tools/contributor_board.py) пересчитывает баллы ежедневно и после изменений в `main`. Он учитывает обращения и PR в `main` или `android`, определяет категории по изменённым файлам и пропускает черновики, дубликаты, спам, ботов и известные аккаунты ИИ. Прямые коммиты и простые переименования баллов не дают. Метка `skip-leaderboard` исключает всю тему.
 
 ## Участники
 
 <!-- contributors:start -->
 
-| Место | Участник | Код | Тесты | Документы и языки | Баллы |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 🥇 | [@artloop](https://github.com/artloop) | 10 | 5 | 0 | **15** |
+| Место | Участник | Код | Тесты | Тексты | Помощь и идеи | Баллы |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | 40 | 20 | 18 | 2 | [**80**](#user-jabrailkhalil) |
+| 🥈 | [@artloop](https://github.com/artloop) | 10 | 5 | 0 | 0 | [**15**](#user-artloop) |
+| 🥉 | [@DocStep](https://github.com/DocStep) | 0 | 0 | 0 | 2 | [**2**](#user-docstep) |
+| 4 | [@0Amiir0](https://github.com/0Amiir0) | 0 | 0 | 0 | 1 | [**1**](#user-0amiir0) |
+| 4 | [@ClastycX](https://github.com/ClastycX) | 0 | 0 | 0 | 1 | [**1**](#user-clastycx) |
+| 4 | [@konorobotdasseena-alt](https://github.com/konorobotdasseena-alt) | 0 | 0 | 0 | 1 | [**1**](#user-konorobotdasseena-alt) |
+| 4 | [@lifefire1](https://github.com/lifefire1) | 0 | 0 | 0 | 1 | [**1**](#user-lifefire1) |
+| 4 | [@maprand](https://github.com/maprand) | 0 | 0 | 0 | 1 | [**1**](#user-maprand) |
+| 4 | [@NebGH](https://github.com/NebGH) | 0 | 0 | 0 | 1 | [**1**](#user-nebgh) |
+| 4 | [@sbstn87](https://github.com/sbstn87) | 0 | 0 | 0 | 1 | [**1**](#user-sbstn87) |
+| 4 | [@Verelyi](https://github.com/Verelyi) | 0 | 0 | 0 | 1 | [**1**](#user-verelyi) |
 
 ## За что начислены баллы
 
-### [@artloop](https://github.com/artloop)
+<a name="user-jabrailkhalil"></a>
 
-- [#7](https://github.com/jabrailkhalil/clickntranslate/pull/7) · 10 (код) + 5 (тесты) = **15**
+### [@jabrailkhalil](https://github.com/jabrailkhalil)
 
-## Автор проекта
-
-[@jabrailkhalil](https://github.com/jabrailkhalil) участвует вне конкурса. В зачёт идут только принятые PR по тем же правилам.
-
-**Итого · 78**
-
+- [#22](https://github.com/jabrailkhalil/clickntranslate/pull/22) · предложенные изменения · **+1**
+- [#21](https://github.com/jabrailkhalil/clickntranslate/pull/21) · предложенные изменения · **+1**
 - [#13](https://github.com/jabrailkhalil/clickntranslate/pull/13) · 10 (код) + 5 (тесты) + 3 (документация и локализация) = **18**
 - [#12](https://github.com/jabrailkhalil/clickntranslate/pull/12) · 10 (код) + 5 (тесты) + 3 (документация и локализация) = **18**
 - [#11](https://github.com/jabrailkhalil/clickntranslate/pull/11) · 3 (документация и локализация) = **3**
 - [#10](https://github.com/jabrailkhalil/clickntranslate/pull/10) · 3 (документация и локализация) = **3**
 - [#9](https://github.com/jabrailkhalil/clickntranslate/pull/9) · 10 (код) + 5 (тесты) + 3 (документация и локализация) = **18**
 - [#4](https://github.com/jabrailkhalil/clickntranslate/pull/4) · 10 (код) + 5 (тесты) + 3 (документация и локализация) = **18**
+
+<a name="user-artloop"></a>
+
+### [@artloop](https://github.com/artloop)
+
+- [#7](https://github.com/jabrailkhalil/clickntranslate/pull/7) · 10 (код) + 5 (тесты) = **15**
+
+<a name="user-docstep"></a>
+
+### [@DocStep](https://github.com/DocStep)
+
+- [#2](https://github.com/jabrailkhalil/clickntranslate/issues/2) · обращение · **+1**
+- [#1](https://github.com/jabrailkhalil/clickntranslate/issues/1) · обращение · **+1**
+
+<a name="user-0amiir0"></a>
+
+### [@0Amiir0](https://github.com/0Amiir0)
+
+- [#18](https://github.com/jabrailkhalil/clickntranslate/issues/18) · обращение · **+1**
+
+<a name="user-clastycx"></a>
+
+### [@ClastycX](https://github.com/ClastycX)
+
+- [#5](https://github.com/jabrailkhalil/clickntranslate/issues/5) · обращение · **+1**
+
+<a name="user-konorobotdasseena-alt"></a>
+
+### [@konorobotdasseena-alt](https://github.com/konorobotdasseena-alt)
+
+- [#16](https://github.com/jabrailkhalil/clickntranslate/issues/16) · обращение · **+1**
+
+<a name="user-lifefire1"></a>
+
+### [@lifefire1](https://github.com/lifefire1)
+
+- [#3](https://github.com/jabrailkhalil/clickntranslate/pull/3) · предложенные изменения · **+1**
+
+<a name="user-maprand"></a>
+
+### [@maprand](https://github.com/maprand)
+
+- [#19](https://github.com/jabrailkhalil/clickntranslate/issues/19) · обращение · **+1**
+
+<a name="user-nebgh"></a>
+
+### [@NebGH](https://github.com/NebGH)
+
+- [#8](https://github.com/jabrailkhalil/clickntranslate/issues/8) · обращение · **+1**
+
+<a name="user-sbstn87"></a>
+
+### [@sbstn87](https://github.com/sbstn87)
+
+- [#17](https://github.com/jabrailkhalil/clickntranslate/issues/17) · обращение · **+1**
+
+<a name="user-verelyi"></a>
+
+### [@Verelyi](https://github.com/Verelyi)
+
+- [#15](https://github.com/jabrailkhalil/clickntranslate/issues/15) · обращение · **+1**
 
 <!-- contributors:end -->
