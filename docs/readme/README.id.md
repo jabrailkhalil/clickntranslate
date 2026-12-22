@@ -1,16 +1,18 @@
 <a name="readme-languages"></a>
 
-[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · [Türkçe](README.tr.md) · [हिन्दी](README.hi.md) · **Bahasa Indonesia**
+<p align="center" dir="ltr"><a href="../../README.md" title="English" aria-label="English">EN</a>   <a href="README.ru.md" title="Русский" aria-label="Русский">RU</a>   <a href="README.es.md" title="Español" aria-label="Español">ES</a>   <a href="README.de.md" title="Deutsch" aria-label="Deutsch">DE</a>   <a href="README.fr.md" title="Français" aria-label="Français">FR</a>   <a href="README.zh-CN.md" title="简体中文" aria-label="简体中文">ZH</a>　<a href="README.pt.md" title="Português" aria-label="Português">PT</a>   <a href="README.it.md" title="Italiano" aria-label="Italiano">IT</a>   <a href="README.ar.md" title="العربية" aria-label="العربية">AR</a>   <a href="README.tr.md" title="Türkçe" aria-label="Türkçe">TR</a>   <a href="README.hi.md" title="हिन्दी" aria-label="हिन्दी">HI</a>   <strong>Bahasa Indonesia</strong></p>
 
 <h1 align="center">Click’n’Translate</h1>
 
-<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=unduhan&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · unduhan"></a></p>
+<p align="center"><a aria-label="GitHub · unduhan" href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=unduhan&amp;labelColor=352b46&amp;color=7955a5" alt="" title="GitHub · unduhan"></a></p>
 
-<p align="center">Penerjemah layar gratis dan bersumber terbuka untuk gim dan aplikasi. Tandai dialog di layar untuk membacanya dalam bahasa Anda. Anda bisa langsung mulai tanpa kunci API.</p>
+<p align="center">Terjemahkan teks di gim, gambar, dan aplikasi. Gratis dan bersumber terbuka. Tanpa kunci API.</p>
 
-<p align="center"><strong><a href="#download">Unduh</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cara menerjemahkan dialog gim (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">Kontributor</a></p>
+<p align="center"><strong><a href="#download">Unduh</a></strong>   <a href="#shortcuts">Pintasan</a>　<a href="#android">Android</a>   <a href="#contributors">Kontributor</a></p>
 
-<p align="center"><img src="../images/translation-demo-v2.gif" alt="Cara menerjemahkan dialog gim" width="600"></p>
+<a name="screen"></a>
+
+<p align="center"><img src="../images/demos/id/screen.gif" alt="Terjemahkan dialog gim dengan pintasan" width="700"></p>
 
 <a name="download"></a>
 
@@ -24,18 +26,18 @@
 | **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
 | **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
-## Di komputer
+<a name="shortcuts"></a>
 
-Di Windows, tekan **Ctrl + Alt + T** lalu tandai area layar. Pengenalan teks (OCR) juga dapat membaca tulisan di dalam gambar. Aktifkan terjemahan dinamis untuk mengikuti dialog yang berubah di area yang sama.
+## Pintasan
 
-### Pintasan keyboard bawaan
+Dalam mode dinamis, cukup pilih kotak dialog sekali. Terjemahan diperbarui setiap kali dialog berganti.
 
 | Tindakan | Windows | macOS |
 | --- | --- | --- |
-| Terjemahkan area layar | `Ctrl+Alt+T` | `⌘⌥T` |
-| Salin teks dari suatu area | `Ctrl+Alt+C` | `⌘⌥C` |
-| Terjemahkan seluruh layar | `Ctrl+Alt+F` | `⌘⌥F` |
-| Terjemahkan teks yang dipilih | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| [Terjemahkan area layar](#area) | `Ctrl+Alt+T` | `⌘⌥T` |
+| [Salin teks dari suatu area](#copy) | `Ctrl+Alt+C` | `⌘⌥C` |
+| [Terjemahkan seluruh layar](#screen) | `Ctrl+Alt+F` | `⌘⌥F` |
+| [Terjemahkan teks yang dipilih](#selection) | `Ctrl+Alt+Q` | `⌘⌥Q` |
 | Ganti teks yang dipilih dengan terjemahannya | `Ctrl+Shift+Q` | `⌘⇧Q` |
 | Mulai atau hentikan terjemahan dinamis | `Ctrl+Alt+G` | `⌘⌥G` |
 | Tampilkan atau sembunyikan aplikasi | `Ctrl+Shift+Space` | `⌘⇧Space` |
@@ -46,29 +48,37 @@ Di Linux, tetapkan pintasan untuk perintah di [pengaturan keyboard desktop](../L
 
 ## Android
 
-Pasang APK, pilih bahasa, lalu mulai terjemahan layar. Izinkan tampilan di atas aplikasi lain dan berbagi layar. Setelah itu, ketuk tombol mengambang saat bermain. Anda juga bisa menerjemahkan foto dari galeri.
+Instal APK dan pilih bahasa sumber serta bahasa tujuan. Mulai terjemahan layar, lalu izinkan perekaman layar dan tampilan di atas aplikasi lain. Ketuk tombol mengambang di dalam gim atau buka foto dari galeri.
 
 [Panduan pemasangan (EN)](../guides/setup.en.md) · [Panduan Android (EN)](../ANDROID.md) · [Situs web (EN)](https://translate.clickn.dev/en/)
 
 ## Contoh di komputer
 
+### Pilih bahasa dan terjemahkan teks
+
+<p align="center"><img src="../images/demos/id/text.gif" alt="Cari bahasa dan terjemahkan kalimat" width="700"></p>
+
+<a name="area"></a>
+
+### Terjemahkan area layar
+
+<p align="center"><img src="../images/demos/id/area.gif" alt="Terjemahkan teks pada tiket" width="700"></p>
+
+<a name="copy"></a>
+
 ### Salin teks dari suatu area
 
-<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Salin teks dari suatu area" width="600"></p>
+<p align="center"><img src="../images/demos/id/copy.gif" alt="Salin teks dari gambar" width="700"></p>
+
+<a name="selection"></a>
 
 ### Terjemahkan teks yang dipilih
 
-<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Terjemahkan teks yang dipilih" width="600"></p>
+<p align="center"><img src="../images/demos/id/selection.gif" alt="Terjemahkan pesan obrolan" width="700"></p>
 
-### Terjemahkan seluruh layar
+### Periksa pembaruan di Windows
 
-<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Terjemahkan seluruh layar" width="600"></p>
-
-### Pembaruan di Windows
-
-![Pembaruan di Windows](../images/update-demo.gif)
-
-Pembaruan dari 1.8.2 ke 1.8.3. Bagian pengunduhan dipercepat dalam rekaman.
+<p align="center"><img src="../images/demos/id/update.gif" alt="Periksa pembaruan di Windows" width="700"></p>
 
 <a name="contributors"></a>
 
@@ -98,6 +108,6 @@ Pembaruan dari 1.8.2 ke 1.8.3. Bagian pengunduhan dipercepat dalam rekaman.
 
 Google dapat digunakan tanpa kunci. Untuk menerjemahkan secara luring di komputer, unduh model bahasa melalui pengaturan mesin dan API. Penyedia API eksternal mungkin mengenakan biaya.
 
-[SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lisensi GPLv3](../../LICENSE)
+[Cara menerjemahkan dialog gim (EN)](https://clickn.dev/en/guides/game-translation/) · [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lisensi GPLv3](../../LICENSE)
 
 Perangkat lunak ini boleh digunakan, diubah, dan didistribusikan, termasuk untuk tujuan komersial. Jika membagikan versi yang diubah, cantumkan perubahannya dan pertahankan pemberitahuan yang berlaku. Saat membagikan berkas biner, sediakan kode sumber yang sesuai menurut ketentuan GPLv3.

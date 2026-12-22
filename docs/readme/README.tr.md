@@ -1,16 +1,18 @@
 <a name="readme-languages"></a>
 
-[English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [Português](README.pt.md) · [Italiano](README.it.md) · [العربية](README.ar.md) · **Türkçe** · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
+<p align="center" dir="ltr"><a href="../../README.md" title="English" aria-label="English">EN</a>   <a href="README.ru.md" title="Русский" aria-label="Русский">RU</a>   <a href="README.es.md" title="Español" aria-label="Español">ES</a>   <a href="README.de.md" title="Deutsch" aria-label="Deutsch">DE</a>   <a href="README.fr.md" title="Français" aria-label="Français">FR</a>   <a href="README.zh-CN.md" title="简体中文" aria-label="简体中文">ZH</a>　<a href="README.pt.md" title="Português" aria-label="Português">PT</a>   <a href="README.it.md" title="Italiano" aria-label="Italiano">IT</a>   <a href="README.ar.md" title="العربية" aria-label="العربية">AR</a>   <strong>Türkçe</strong>   <a href="README.hi.md" title="हिन्दी" aria-label="हिन्दी">HI</a>   <a href="README.id.md" title="Bahasa Indonesia" aria-label="Bahasa Indonesia">ID</a></p>
 
 <h1 align="center">Click’n’Translate</h1>
 
-<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=indirmeler&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · indirmeler"></a></p>
+<p align="center"><a aria-label="GitHub · indirmeler" href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=indirmeler&amp;labelColor=352b46&amp;color=7955a5" alt="" title="GitHub · indirmeler"></a></p>
 
-<p align="center">Oyunlar ve uygulamalar için ücretsiz ve açık kaynaklı ekran çevirmeni. Bir repliğin etrafına kutu çizerek çevirisini okuyabilirsiniz. Başlamak için API anahtarı gerekmez.</p>
+<p align="center">Oyunlardaki, görsellerdeki ve uygulamalardaki metinleri çevirin. Ücretsiz ve açık kaynaklıdır. API anahtarı gerekmez.</p>
 
-<p align="center"><strong><a href="#download">İndir</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Oyun metni nasıl çevrilir? (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">Katkıda bulunanlar</a></p>
+<p align="center"><strong><a href="#download">İndir</a></strong>   <a href="#shortcuts">Kısayollar</a>　<a href="#android">Android</a>   <a href="#contributors">Katkıda bulunanlar</a></p>
 
-<p align="center"><img src="../images/translation-demo-v2.gif" alt="Oyun metni nasıl çevrilir?" width="600"></p>
+<a name="screen"></a>
+
+<p align="center"><img src="../images/demos/tr/screen.gif" alt="Oyun diyaloğunu kısayolla çevirme" width="700"></p>
 
 <a name="download"></a>
 
@@ -24,18 +26,18 @@
 | **Linux** · x86_64 | [AppImage](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.AppImage) | [tar.gz](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/Click-n-Translate-1.8.3-linux-x86_64.tar.gz) |
 | **Android** 8.0+ · ARM64 | [APK](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) | — |
 
-## Bilgisayarda
+<a name="shortcuts"></a>
 
-Windows’ta **Ctrl + Alt + T** tuşlarına basıp bir alan seçin. Metin tanıma (OCR), resimlerdeki yazıları da okur. Aynı alanda değişen diyalogları takip etmek için dinamik çeviriyi açın.
+## Kısayollar
 
-### Varsayılan klavye kısayolları
+Dinamik modda diyalog alanını bir kez seçmeniz yeterli. Her yeni replikle birlikte çeviri de güncellenir.
 
 | İşlem | Windows | macOS |
 | --- | --- | --- |
-| Ekranın bir bölümünü çevir | `Ctrl+Alt+T` | `⌘⌥T` |
-| Bir bölgedeki metni kopyala | `Ctrl+Alt+C` | `⌘⌥C` |
-| Tüm ekranı çevir | `Ctrl+Alt+F` | `⌘⌥F` |
-| Seçili metni çevir | `Ctrl+Alt+Q` | `⌘⌥Q` |
+| [Ekranın bir bölümünü çevir](#area) | `Ctrl+Alt+T` | `⌘⌥T` |
+| [Bir bölgedeki metni kopyala](#copy) | `Ctrl+Alt+C` | `⌘⌥C` |
+| [Tüm ekranı çevir](#screen) | `Ctrl+Alt+F` | `⌘⌥F` |
+| [Seçili metni çevir](#selection) | `Ctrl+Alt+Q` | `⌘⌥Q` |
 | Seçili metni çevirisiyle değiştir | `Ctrl+Shift+Q` | `⌘⇧Q` |
 | Dinamik çeviriyi başlat veya durdur | `Ctrl+Alt+G` | `⌘⌥G` |
 | Uygulamayı göster veya gizle | `Ctrl+Shift+Space` | `⌘⇧Space` |
@@ -46,29 +48,37 @@ Linux’ta komutlara [masaüstünün klavye ayarlarından](../LINUX.md) kısayol
 
 ## Android
 
-APK’yı yükleyin, dilleri seçin ve ekran çevirisini başlatın. Diğer uygulamaların üzerinde gösterime ve ekran paylaşımına izin verdikten sonra oyundaki yüzen düğmeye dokunun. Galeriden bir fotoğraf da çevirebilirsiniz.
+APK dosyasını yükleyip kaynak ve hedef dilleri seçin. Ekran çevirisini başlatın. Ekran yakalama ve diğer uygulamaların üzerinde gösterme izinlerini verin. Oyunda yüzen düğmeye dokunun veya galeriden bir fotoğraf açın.
 
 [Kurulum kılavuzu (EN)](../guides/setup.en.md) · [Android kılavuzu (EN)](../ANDROID.md) · [Web sitesi (EN)](https://translate.clickn.dev/en/)
 
 ## Bilgisayarda kullanım örnekleri
 
+### Dil seçimi ve metin çevirisi
+
+<p align="center"><img src="../images/demos/tr/text.gif" alt="Dil arama ve cümle çevirme" width="700"></p>
+
+<a name="area"></a>
+
+### Ekranın bir bölümünü çevir
+
+<p align="center"><img src="../images/demos/tr/area.gif" alt="Biletteki metni çevirme" width="700"></p>
+
+<a name="copy"></a>
+
 ### Bir bölgedeki metni kopyala
 
-<p align="center"><img src="../images/area-ocr-demo-v2.gif" alt="Bir bölgedeki metni kopyala" width="600"></p>
+<p align="center"><img src="../images/demos/tr/copy.gif" alt="Görseldeki metni kopyalama" width="700"></p>
+
+<a name="selection"></a>
 
 ### Seçili metni çevir
 
-<p align="center"><img src="../images/selected-text-demo-v2.gif" alt="Seçili metni çevir" width="600"></p>
+<p align="center"><img src="../images/demos/tr/selection.gif" alt="Sohbet mesajını çevirme" width="700"></p>
 
-### Tüm ekranı çevir
+### Windows’ta güncellemeleri denetleme
 
-<p align="center"><img src="../images/fullscreen-translation-demo-v2.gif" alt="Tüm ekranı çevir" width="600"></p>
-
-### Windows’ta güncelleme
-
-![Windows’ta güncelleme](../images/update-demo.gif)
-
-1.8.2 sürümünden 1.8.3 sürümüne geçiş. İndirme bölümü hızlandırılmıştır.
+<p align="center"><img src="../images/demos/tr/update.gif" alt="Windows’ta güncellemeleri denetleme" width="700"></p>
 
 <a name="contributors"></a>
 
@@ -98,6 +108,6 @@ APK’yı yükleyin, dilleri seçin ve ekran çevirisini başlatın. Diğer uygu
 
 Google anahtarsız çalışır. Bilgisayarda çevrimdışı çeviri için motor ve API ayarlarından bir dil modeli indirin. Harici API sağlayıcıları ücret alabilir.
 
-[SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lisans GPLv3](../../LICENSE)
+[Oyun metni nasıl çevrilir? (EN)](https://clickn.dev/en/guides/game-translation/) · [SHA-256](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/SHA256SUMS.txt) · [GitHub Issues](https://github.com/jabrailkhalil/clickntranslate/issues) · [Telegram](https://t.me/jabrail_digital) · [Lisans GPLv3](../../LICENSE)
 
 Yazılımı ticari amaçlar dahil kullanabilir, değiştirebilir ve dağıtabilirsiniz. Değiştirilmiş sürümleri dağıtırken değişiklikleri belirtin ve geçerli bildirimleri koruyun. İkili dosyaları dağıtırken karşılık gelen kaynak kodu GPLv3 koşullarına uygun olarak sunun.
