@@ -8,7 +8,7 @@ from PyQt5.QtTest import QTest
 
 import main
 import ocr
-from engine_center import OCR_LANGUAGE_ACTION, text as engine_text
+from engine_center import OCR_LANGUAGE_ACTION, OCR_SINGLE_SOURCE, text as engine_text
 from settings_window import OcrLanguageManagerDialog
 from test_desktop_ux import app, window
 from ui_scaling import widget_global_rect
@@ -555,6 +555,27 @@ def test_screenshot_shortcuts_match_installed_argos_directions(window, monkeypat
         assert window._available_hotkey_translation_pairs(mode) == {('ja', 'en')}
 
 
+def test_single_ocr_source_points_to_the_real_package_action_only_while_needed(
+        window, app, japanese_windows_ocr):
+    window.show_hotkey_language_dialog(mode='ocr')
+    dialog = window._hotkey_language_dialog
+    try:
+        app.processEvents()
+        source = dialog.source_combo
+        assert source.currentData() == 'ja' and source.findData('en') < 0
+        assert engine_text(dialog.lang, 'add_ocr_languages') in dialog.status_label.text()
+        assert dialog.status_label.heightForWidth(dialog.status_label.width()) <= dialog.status_label.height() + 1
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData('selection'))
+        assert not dialog.status_label.text()
+        japanese_windows_ocr.append(SimpleNamespace(language_tag='en-US'))
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData('ocr'))
+        assert not dialog.status_label.text()
+        source.setCurrentIndex(source.findData('en'))
+        assert (source.currentData(), dialog.target_combo.currentData()) == ('en', 'ja')
+    finally:
+        dialog.close()
+
+
 def test_language_action_relabels_an_existing_control_for_every_interface(window, app, japanese_windows_ocr):
     source = window.hotkey_source_combo
     source.showPopup()
@@ -563,6 +584,8 @@ def test_language_action_relabels_an_existing_control_for_every_interface(window
     source.hidePopup()
     for locale in main.INTERFACE_LANGUAGE_BY_CODE:
         assert locale in OCR_LANGUAGE_ACTION
+        assert locale in OCR_SINGLE_SOURCE
         source.configure_packages('Windows', locale, '')
         assert button.text() == engine_text(locale, 'add_ocr_languages')
+        assert button.text() in source.single_source_hint
         assert source.accessibleDescription() == engine_text(locale, 'installed_ocr_languages').format(engine='Windows')

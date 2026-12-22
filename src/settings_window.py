@@ -1086,6 +1086,7 @@ class OcrSourceCombo(DropDownCombo):
     packagesRequested = QtCore.pyqtSignal()
     _package_label = ''
     _package_button = None
+    single_source_hint = ''
 
     def configure_packages(self, engine, lang, fallback_hint):
         from engine_center import text
@@ -1101,7 +1102,9 @@ class OcrSourceCombo(DropDownCombo):
             self.setEnabled(True)
         self.setPlaceholderText(self._package_label)
         hint = text(lang, 'installed_ocr_languages').format(engine=engine) if has_packages else fallback_hint
-        self.setToolTip(tooltip_text(hint))
+        self.single_source_hint = (text(lang, 'single_ocr_source')
+                                   if has_packages and self.count() == 1 and self.itemData(0) else '')
+        self.setToolTip(tooltip_text('\n'.join(filter(None, (hint, self.single_source_hint)))))
         self.setAccessibleDescription(hint)
 
     def _open_packages(self):

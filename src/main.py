@@ -11291,7 +11291,7 @@ class HotkeyLanguageDialog(QDialog):
         self.swap_button.setEnabled((self.target_combo.currentData(), self.source_combo.currentData()) in pairs)
         self.mode_combo.setToolTip(tooltip_text(main_hotkey_tooltip(self.lang, mode)))
         self.status_label.setText(
-            "" if ready else hotkey_language_text(self.lang, "no_pairs")
+            self.source_combo.single_source_hint if ready else hotkey_language_text(self.lang, "no_pairs")
         )
         # Loading a mode has the same read-only pair semantics as the inline
         # selector. Only edits to source/target may save a replacement pair.

@@ -35,6 +35,8 @@ KEYS = ('title', 'intro', 'check_updates', 'checking', 'current', 'update', 'ins
 
 
 def text(lang, key):
+    if key == 'single_ocr_source':
+        return OCR_SINGLE_SOURCE.get(lang, OCR_SINGLE_SOURCE['en']).format(action=text(lang, 'add_ocr_languages'))
     if key in ('add_ocr_languages', 'installed_ocr_languages'):
         labels = OCR_LANGUAGE_ACTION.get(lang, OCR_LANGUAGE_ACTION['en'])
         return labels[0 if key == 'add_ocr_languages' else 1]
@@ -48,6 +50,21 @@ def text(lang, key):
         return CHECK_HELP.get(lang, CHECK_HELP['en'])
     return TEXT.get(lang, TEXT['en'])[KEYS.index(key)]
 
+
+OCR_SINGLE_SOURCE = {
+    'en': 'For another OCR language, choose “{action}” in the source list.',
+    'ru': 'Нужен другой язык распознавания? Откройте список исходных языков и выберите «{action}».',
+    'es': '¿Necesitas otro idioma de OCR? Abre la lista de idiomas de origen y elige «{action}».',
+    'de': 'Andere OCR-Sprache benötigt? Öffne die Liste der Ausgangssprachen und wähle „{action}“.',
+    'fr': 'Besoin d’une autre langue de reconnaissance ? Dans la liste des langues sources, choisissez « {action} ».',
+    'zh': '需要其他识别语言？请打开源语言列表，选择“{action}”。',
+    'pt': 'Precisa de outro idioma de OCR? Abra a lista de idiomas de origem e escolha “{action}”.',
+    'it': 'Serve un’altra lingua OCR? Apri l’elenco delle lingue di origine e scegli «{action}».',
+    'ar': 'لإضافة لغة أخرى، اختر «{action}» من قائمة لغات المصدر.',
+    'tr': 'Başka bir OCR dili mi gerekiyor? Kaynak dil listesini açıp “{action}” seçeneğini seçin.',
+    'hi': 'कोई और OCR भाषा चाहिए? स्रोत भाषाओं की सूची खोलें और “{action}” चुनें।',
+    'id': 'Perlu bahasa OCR lain? Buka daftar bahasa sumber dan pilih “{action}”.',
+}
 
 OCR_LANGUAGE_ACTION = {
     'en': ('Add OCR languages…', 'This list shows the recognition languages installed for {engine}.'),
