@@ -1,18 +1,18 @@
 """Shared engine-center copy and a metadata-only update comparison."""
 MAINTENANCE_KEYS = ('more', 'refresh_list', 'connection', 'install_hint', 'remove_hint')
 MAINTENANCE = {
- 'en': ('Engine actions', 'Refresh package list', 'Connection', 'Check missing languages to install them. Installed languages are already ticked.', 'Select installed rows to remove their language packages.'),
- 'ru': ('Действия с движком', 'Обновить список пакетов', 'Подключение', 'Отметьте отсутствующие языки для установки. Уже установленные отмечены заранее.', 'Выделите строки установленных пакетов, чтобы удалить их.'),
- 'es': ('Acciones del motor', 'Actualizar lista de paquetes', 'Conexión', 'Marca los idiomas que faltan para instalarlos. Los instalados ya están marcados.', 'Selecciona las filas instaladas para eliminar sus paquetes de idiomas.'),
- 'de': ('Engine-Aktionen', 'Paketliste aktualisieren', 'Verbindung', 'Fehlende Sprachen zur Installation markieren. Installierte Sprachen sind bereits angehakt.', 'Installierte Zeilen auswählen, um ihre Sprachpakete zu entfernen.'),
- 'fr': ('Actions du moteur', 'Actualiser la liste des modules', 'Connexion', 'Cochez les langues manquantes pour les installer. Les langues installées sont déjà cochées.', 'Sélectionnez les lignes installées pour supprimer leurs modules de langue.'),
- 'zh': ('引擎操作', '刷新软件包列表', '连接', '勾选缺少的语言进行安装。已安装的语言已勾选。', '选择已安装的行以删除其语言包。'),
- 'pt': ('Ações do motor', 'Atualizar lista de pacotes', 'Conexão', 'Marque os idiomas ausentes para instalá-los. Os instalados já estão marcados.', 'Selecione as linhas instaladas para remover seus pacotes de idiomas.'),
- 'it': ('Azioni del motore', 'Aggiorna elenco pacchetti', 'Connessione', 'Seleziona le lingue mancanti da installare. Quelle installate sono già spuntate.', 'Seleziona le righe installate per rimuovere i pacchetti di lingua.'),
- 'ar': ('إجراءات المحرك', 'تحديث قائمة الحزم', 'الاتصال', 'حدّد اللغات الناقصة لتثبيتها. اللغات المثبتة محددة مسبقًا.', 'اختر صفوف الحزم المثبتة لإزالة حزم اللغات الخاصة بها.'),
- 'tr': ('Motor işlemleri', 'Paket listesini yenile', 'Bağlantı', 'Kurmak için eksik dilleri işaretleyin. Kurulu diller zaten işaretlidir.', 'Dil paketlerini kaldırmak için kurulu satırları seçin.'),
- 'hi': ('इंजन की कार्रवाइयाँ', 'पैकेज सूची रीफ़्रेश करें', 'कनेक्शन', 'इंस्टॉल करने के लिए अनुपलब्ध भाषाएँ चुनें। इंस्टॉल भाषाएँ पहले से चिह्नित हैं।', 'भाषा पैकेज हटाने के लिए इंस्टॉल की गई पंक्तियाँ चुनें।'),
- 'id': ('Tindakan mesin', 'Muat ulang daftar paket', 'Koneksi', 'Centang bahasa yang belum ada untuk memasangnya. Bahasa terpasang sudah dicentang.', 'Pilih baris terpasang untuk menghapus paket bahasanya.'),
+ 'en': ('Engine actions', 'Refresh package list', 'Download access', 'Check missing languages to install them. Installed languages are already ticked.', 'Select installed rows to remove their language packages.'),
+ 'ru': ('Действия с движком', 'Обновить список пакетов', 'Доступ к загрузкам', 'Отметьте отсутствующие языки для установки. Уже установленные отмечены заранее.', 'Выделите строки установленных пакетов, чтобы удалить их.'),
+ 'es': ('Acciones del motor', 'Actualizar lista de paquetes', 'Acceso a descargas', 'Marca los idiomas que faltan para instalarlos. Los instalados ya están marcados.', 'Selecciona las filas instaladas para eliminar sus paquetes de idiomas.'),
+ 'de': ('Engine-Aktionen', 'Paketliste aktualisieren', 'Downloadzugriff', 'Fehlende Sprachen zur Installation markieren. Installierte Sprachen sind bereits angehakt.', 'Installierte Zeilen auswählen, um ihre Sprachpakete zu entfernen.'),
+ 'fr': ('Actions du moteur', 'Actualiser la liste des modules', 'Accès aux fichiers', 'Cochez les langues manquantes pour les installer. Les langues installées sont déjà cochées.', 'Sélectionnez les lignes installées pour supprimer leurs modules de langue.'),
+ 'zh': ('引擎操作', '刷新软件包列表', '检查下载连接', '勾选缺少的语言进行安装。已安装的语言已勾选。', '选择已安装的行以删除其语言包。'),
+ 'pt': ('Ações do motor', 'Atualizar lista de pacotes', 'Acesso a downloads', 'Marque os idiomas ausentes para instalá-los. Os instalados já estão marcados.', 'Selecione as linhas instaladas para remover seus pacotes de idiomas.'),
+ 'it': ('Azioni del motore', 'Aggiorna elenco pacchetti', 'Accesso ai download', 'Seleziona le lingue mancanti da installare. Quelle installate sono già spuntate.', 'Seleziona le righe installate per rimuovere i pacchetti di lingua.'),
+ 'ar': ('إجراءات المحرك', 'تحديث قائمة الحزم', 'فحص التنزيلات', 'حدّد اللغات الناقصة لتثبيتها. اللغات المثبتة محددة مسبقًا.', 'اختر صفوف الحزم المثبتة لإزالة حزم اللغات الخاصة بها.'),
+ 'tr': ('Motor işlemleri', 'Paket listesini yenile', 'İndirme erişimi', 'Kurmak için eksik dilleri işaretleyin. Kurulu diller zaten işaretlidir.', 'Dil paketlerini kaldırmak için kurulu satırları seçin.'),
+ 'hi': ('इंजन की कार्रवाइयाँ', 'पैकेज सूची रीफ़्रेश करें', 'डाउनलोड की जाँच', 'इंस्टॉल करने के लिए अनुपलब्ध भाषाएँ चुनें। इंस्टॉल भाषाएँ पहले से चिह्नित हैं।', 'भाषा पैकेज हटाने के लिए इंस्टॉल की गई पंक्तियाँ चुनें।'),
+ 'id': ('Tindakan mesin', 'Muat ulang daftar paket', 'Akses unduhan', 'Centang bahasa yang belum ada untuk memasangnya. Bahasa terpasang sudah dicentang.', 'Pilih baris terpasang untuk menghapus paket bahasanya.'),
 }
 TEXT = {
  'en': ('Engines and API', 'Install engines and language models, or configure an API service here.', 'Check updates', 'Checking…', 'Up to date', 'Update', 'Current', 'Available', 'Already available on this computer. No separate center package was installed.', 'Installed separately through ClicknTranslate.', 'This package contains the engine and its base models. Other languages are selected separately where supported.', 'Check download access', 'Back to engines', 'Download connection', 'Checks the component catalog, GitHub API and a package file. Packages are not downloaded.', 'Check again', 'Available', 'Connection failed', 'Access restricted', 'Catalog', 'GitHub API', 'Package files', 'Not checked', 'ms', 'No verified package is available for this system.', 'Choose what this connection will do. Saving alone does not change the active engines.'),

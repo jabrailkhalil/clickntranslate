@@ -390,6 +390,7 @@ class ProviderSettingsPage(QWidget):
         self.lang = self.app.current_interface_language
         self.drafts, self.active = {}, None
         self._key_hint = None
+        self._delete_retries = set()
         self.setObjectName('apiConnectionsPage')
         tr = lambda key: provider_text(self.lang, key)
         outer = QVBoxLayout(self)
@@ -488,6 +489,8 @@ class ProviderSettingsPage(QWidget):
             button.setFixedHeight(29)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             footer.addWidget(button, 1)
+            if button is self.delete:
+                footer.addSpacing(12)
         outer.addLayout(footer)
         self.save.clicked.connect(self.save_profile)
         self.use.clicked.connect(self.select_profile)
@@ -580,6 +583,10 @@ class ProviderSettingsPage(QWidget):
         else:
             if get_key(self.active, endpoint):
                 self._key_hint = (self.active, endpoint)
+        # A draft alone is not a stored credential. Keep the footer stationary
+        # and allow retrying a failed vault deletion even after switching tabs.
+        account = (self.active, profile(self.active, self.app.config)['url'])
+        self.delete.setEnabled(self._key_hint == account or account in self._delete_retries)
         self._display_key_hint()
 
     def _refresh_routing_preview(self, *_args):
@@ -709,6 +716,11 @@ class ProviderSettingsPage(QWidget):
             self._set_status(_DELETE_STATUS.get(self.lang, _DELETE_STATUS['en'])[2])
             return
         persisted = set_key(self.active, saved_url, '')
+        if persisted:
+            self._delete_retries.discard((self.active, saved_url))
+        else:
+            self._delete_retries.add((self.active, saved_url))
+        self.delete.setEnabled(not persisted)
         self.key.clear()
         self.drafts.pop(self.active, None)
         self._key_hint = None

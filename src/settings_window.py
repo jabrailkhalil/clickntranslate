@@ -7064,10 +7064,11 @@ class OcrLanguageManagerDialog(QDialog):
         self.task_cancel_button.hide()
         bottom.addWidget(self.task_cancel_button)
         bottom.addStretch()
-        self.download_access_btn = EngineActivationButton(center_text(self.lang, 'connection'), self.content_widget)
+        self.download_access_btn = EngineActivationButton(self.content_widget)
+        # Reserve the same space for both states, including during downloads.
         self.download_access_btn.captions = tuple(center_text(self.lang, key) for key in ('connection', 'back'))
         self.download_access_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.download_access_btn.setToolTip(tooltip_text(center_text(self.lang, 'network_intro')))
+        self._set_download_access_action()
         self.download_access_btn.clicked.connect(self._toggle_download_access)
         bottom.addWidget(self.download_access_btn)
         self.refresh_btn = QtWidgets.QAction(center_text(self.lang, 'refresh_list'), self)
@@ -7242,8 +7243,14 @@ class OcrLanguageManagerDialog(QDialog):
         self.api_page.apply_theme()
         return self.api_page
 
-    def _toggle_download_access(self):
+    def _set_download_access_action(self, *, back=False):
         from engine_center import text as center_text
+        self.download_access_btn.setText(center_text(self.lang, 'back' if back else 'connection'))
+        self.download_access_btn.setAccessibleName(center_text(self.lang, 'back' if back else 'check_access'))
+        hint = center_text(self.lang, 'back' if back else 'network_intro')
+        self.download_access_btn.setToolTip(tooltip_text(hint))
+
+    def _toggle_download_access(self):
         if self.body_stack.currentWidget() is self.tabs:
             if self._download_access_page is None:
                 from download_access import DownloadAccessPage
@@ -7252,12 +7259,12 @@ class OcrLanguageManagerDialog(QDialog):
             self.body_stack.setCurrentWidget(self._download_access_page)
             self.intro_label.hide()
             self.refresh_btn.setVisible(False)
-            self.download_access_btn.setText(center_text(self.lang, 'back'))
+            self._set_download_access_action(back=True)
             catalog = self._package_sizes.catalog if self._package_sizes is not None else None
             self._download_access_page.start(catalog)
         else:
             self.body_stack.setCurrentWidget(self.tabs)
-            self.download_access_btn.setText(center_text(self.lang, 'connection'))
+            self._set_download_access_action()
             self._on_tab_changed(self.tabs.currentIndex())
 
     def _apply_package_tab_styles(self):
@@ -11210,7 +11217,244 @@ try {{
             self._finish_language_task('Argos', error_text(self.lang, exc) if isinstance(exc, ComponentError) else str(exc))
 
 
-class SettingsWindow(QWidget):
+class HotkeyBindings:
+    """Shared recorder validation and OS registration for settings and the wheel."""
+
+    _stage_first_hotkey = False
+
+    def _write_hotkey(self, key, hotkey):
+        save_preferences(self.parent, {key: hotkey})
+
+    def _hotkey_edit_hint(self):
+        lang = self.parent.current_interface_language
+        if not platform_support.IS_WINDOWS:
+            return settings_text(lang, 'remove_hotkey')
+        hints = {
+            'ru': 'Сочетание или два нажатия (Shift → Shift). Esc — убрать.',
+            'en': 'Shortcut or double tap (Shift → Shift). Esc to clear.',
+            'de': 'Tastenkürzel oder zweimal (Shift → Shift). Esc löscht.',
+            'es': 'Atajo o doble pulsación (Shift → Shift). Esc: borrar.',
+            'fr': 'Raccourci ou double appui (Shift → Shift). Échap : effacer.',
+            'zh': '组合键或双击（Shift → Shift）。Esc 清除。',
+
+            'pt': 'Atalho ou toque duplo (Shift → Shift). Esc para limpar.',
+            'it': 'Scorciatoia o doppio tocco (Maiusc → Maiusc). Esc per cancellare.',
+
+            'ar': 'اختصار أو ضغط مزدوج (Shift → Shift). اضغط Esc للمسح.',
+
+            'tr': 'Kısayol veya çift basış (Shift → Shift). Silmek için Esc.',
+            'hi': 'शॉर्टकट या दो बार दबाएँ (Shift → Shift)। साफ़ करने को Esc।',
+            'id': 'Pintasan atau ketuk dua kali (Shift → Shift). Esc untuk menghapus.',
+        }
+        return hints.get(lang, hints['en'])
+
+    @staticmethod
+    def _native_hotkey_id(hotkey, listener=None):
+        if not hotkey or platform_support.IS_LINUX:
+            return None
+        from double_tap_hotkeys import canonical_double_tap
+        if canonical_double_tap(hotkey):
+            return None
+        # A keyboard layout change must not change the identity of a shortcut
+        # already registered under the previous layout.
+        if (listener is not None and getattr(listener, 'hotkey_str', None) == hotkey
+                and isinstance(getattr(listener, 'vk', None), int) and listener.is_alive()):
+            return listener.modifiers, listener.vk
+        from main import HotkeyListenerThread
+        modifiers, vk = HotkeyListenerThread.parse_hotkey(hotkey)
+        return (modifiers, vk) if vk is not None else None
+
+    def _reject_hotkey(self, key, message, *, attempted=None):
+        field = getattr(self, key + "_input", None)
+        if (field is None or sip.isdeleted(field)
+                or (attempted is not None and field.hotkeyText() != attempted)):
+            return  # A newer edit may have begun while waiting for the OS.
+        with QtCore.QSignalBlocker(field):
+            field.setHotkeyText(self.parent.config.get(key, "") or "")
+        hint = getattr(self, "hotkey_hint_label", None)
+        if hint is not None and not sip.isdeleted(hint):
+            hint.setText(message)
+            hint.setToolTip(tooltip_text(message))
+        field.setToolTip(tooltip_text(message))
+
+    def _checked_hotkey(self, key):
+        field = getattr(self, key + "_input")
+        hotkey = field.hotkeyText()
+        from double_tap_hotkeys import canonical_double_tap
+        double = canonical_double_tap(hotkey)
+        if ((double and not platform_support.IS_WINDOWS)
+                or (not double and QKeySequence(hotkey).count() > 1)):
+            self._reject_hotkey(key, settings_text(
+                self.parent.current_interface_language, 'invalid_hotkey_format'))
+            return None
+        native = self._native_hotkey_id(hotkey)
+        if hotkey and not double and not platform_support.IS_LINUX and native is None:
+            self._reject_hotkey(key, settings_text(self.parent.current_interface_language, 'hotkey_update_failed'))
+            return None
+        hotkey = double or hotkey
+        lang = self.parent.current_interface_language
+        hint = getattr(self, "hotkey_hint_label", None)
+        for other, label in _HOTKEY_LABELS.items():
+            if other == key or not hotkey:
+                continue
+            raw_existing = str(self.parent.config.get(other, "") or "").strip()
+            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
+            existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
+            listener = getattr(self.parent, other + '_thread', None)
+            pending = getattr(self.parent, '_pending_hotkey_replacements', {}).get(other)
+            if (existing.casefold() == hotkey.casefold()
+                    or (native is not None and native == self._native_hotkey_id(raw_existing, listener))
+                    or (pending is not None and (pending.hotkey_str.casefold() == hotkey.casefold()
+                        or native == (pending.modifiers, pending.vk)))):
+                messages = {
+                    "ru": "{hotkey} уже занято: {action}",
+                    "en": "{hotkey} is already used: {action}",
+                    "de": "{hotkey} bereits belegt: {action}",
+                    "fr": "{hotkey} déjà utilisé : {action}",
+                    "es": "{hotkey} ya está en uso: {action}",
+                    "zh": "{hotkey} 已被占用：{action}",
+
+                    'pt': '{hotkey} já está em uso: {action}',
+                    'it': '{hotkey} è già utilizzato: {action}',
+
+                    'ar': 'الاختصار {hotkey} مستخدم بالفعل: {action}',
+
+                    'tr': '{hotkey} zaten kullanılıyor: {action}',
+                    'hi': '{hotkey} पहले से उपयोग में है: {action}',
+                    'id': '{hotkey} sudah digunakan: {action}',
+                }
+                message = messages.get(lang, messages["en"]).format(
+                    hotkey=hotkey, action=settings_text(lang, label).rstrip(":"))
+                self._reject_hotkey(key, message)
+                return None
+        if hint is not None:
+            hint.setText(self._hotkey_edit_hint())
+            hint.setToolTip("")
+        field.setToolTip("")
+        return hotkey
+
+    def _hotkey_registration_enabled(self):
+        return (not platform_support.IS_LINUX and bool(getattr(
+            self.parent, '_hotkey_services_enabled', getattr(self.parent, '_background_services', True))))
+
+    def _hotkey_is_unchanged_and_active(self, key, value):
+        if self.parent.config.get(key, '') != value:
+            return False
+        if not value or not self._hotkey_registration_enabled():
+            return True
+        listener = getattr(self.parent, key + '_thread', None)
+        return listener is not None and listener.is_alive()
+
+    @staticmethod
+    def _retire_hotkey(listener):
+        if listener is None:
+            return
+        try:
+            listener.stop()
+            if listener.is_alive():
+                listener.join(timeout=0.5)
+        except Exception:
+            logging.exception("Could not stop hotkey listener")
+
+    def _save_hotkey(self, key, callback_name, hotkey_id):
+        owner = self.parent
+        if getattr(owner, 'force_quit', False):
+            return
+        pending = getattr(owner, '_pending_hotkey_replacements', None)
+        if pending is None:
+            pending = owner._pending_hotkey_replacements = {}
+        hotkey = self._checked_hotkey(key)
+        if key in pending:
+            if pending[key].hotkey_str == hotkey:
+                return  # editingFinished can fire twice on focus loss.
+            pending.pop(key).stop()
+        if hotkey is None or self._hotkey_is_unchanged_and_active(key, hotkey):
+            return
+        profile = owner.config
+        previous = profile.get(key)
+        old = getattr(owner, key + '_thread', None)
+        if not self._hotkey_registration_enabled():
+            return self._commit_hotkey(key, hotkey, old, old)
+        native = self._native_hotkey_id(hotkey)
+        if (native is not None and old is not None and old.is_alive()
+                and native == self._native_hotkey_id(previous, old)):
+            return self._commit_hotkey(key, hotkey, old, old)
+        if not hotkey:
+            return self._commit_hotkey(key, hotkey, old, None)
+
+        def finish(registered):
+            if pending.get(key) is not candidate:
+                return
+            pending.pop(key)
+            if (sip.isdeleted(owner) or getattr(owner, 'force_quit', False)
+                    or owner.config is not profile or profile.get(key) != previous
+                    or getattr(owner, key + '_thread', None) is not old):
+                candidate.stop()
+                if self._stage_first_hotkey and not sip.isdeleted(owner):
+                    self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'))
+                return
+            if not registered or not candidate.is_alive():
+                self._retire_hotkey(candidate)
+                self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
+                                    attempted=hotkey)
+                return
+            self._commit_hotkey(key, hotkey, old, candidate, staged=True)
+
+        candidate = None
+        try:
+            candidate = owner.HotkeyListenerThread(
+                hotkey, getattr(owner, callback_name), hotkey_id=hotkey_id)
+            if ((self._stage_first_hotkey or (old is not None and old.is_alive()))
+                    and callable(getattr(type(candidate), 'start_pending', None))):
+                # Thread.start() does not mean that Windows granted RegisterHotKey.
+                # Keep the working binding until both native and disk writes succeed.
+                pending[key] = candidate
+                candidate.start_pending(finish)
+                return
+            # With no working binding retain the previous retry behaviour:
+            # the requested shortcut is saved and native failures are reported.
+            candidate.start()
+        except Exception:
+            logging.exception("Could not start shortcut %s", key)
+            pending.pop(key, None)
+            self._retire_hotkey(candidate)
+            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'))
+            return
+        self._commit_hotkey(key, hotkey, old, candidate)
+
+    def _commit_hotkey(self, key, hotkey, old, candidate, *, staged=False):
+        owner = self.parent
+        previous = owner.config.get(key)
+        try:
+            self._write_hotkey(key, hotkey)
+        except (OSError, UnicodeError):
+            logging.exception("Could not save shortcut %s", key)
+            if candidate is not old:
+                self._retire_hotkey(candidate)
+            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
+                                attempted=hotkey if staged else None)
+            return
+        if candidate is not old:
+            self._retire_hotkey(old)
+            setattr(owner, key + '_thread', candidate)
+            if staged:
+                candidate.activate()
+                # The editor may have been rebuilt from the old profile while
+                # the new shortcut was being registered in the background.
+                field = getattr(self, key + '_input', None)
+                if field is not None and not sip.isdeleted(field) and field.hotkeyText() == previous:
+                    with QtCore.QSignalBlocker(field):
+                        field.setHotkeyText(hotkey)
+        elif old is not None:
+            old.hotkey_str = hotkey
+        if staged and not self._stage_first_hotkey and getattr(owner, 'settings_window', None) is None:
+            owner.show_main_screen()
+        elif key == 'game_translate_hotkey' and hasattr(owner, "refresh_interface_language_ui"):
+            owner.refresh_interface_language_ui()
+        return True
+
+
+class SettingsWindow(QWidget, HotkeyBindings):
     def _read_ui_scale_value(self):
         controller = getattr(self.parent, '_ui_scale_controller', None)
         try:
@@ -13322,7 +13566,9 @@ class SettingsWindow(QWidget):
             self.game_remember_template_checkbox.setChecked(self.parent.config.get('game_remember_template') is True)
         self.game_template_combo.setEnabled(True)
         self.game_template_combo.setVisible(True)
-        self.game_delete_template_button.setEnabled(any(item['name'] == name for item in templates))
+        can_delete = any(item['name'] == name for item in templates)
+        self.game_delete_template_button.setEnabled(can_delete)
+        self.game_delete_template_button.setVisible(can_delete)
         set_widget_stylesheet(self.game_delete_template_button,
             button_qss(self.parent.current_theme != 'Светлая', 'close', 'QToolButton', icon=True))
         hint = (region_text(lang, 'dynamic_missing') if missing
@@ -13526,8 +13772,7 @@ class SettingsWindow(QWidget):
             if dialog.argos_table.isVisible():
                 dialog._start_argos_catalog_refresh(False)
         dialog.body_stack.setCurrentWidget(dialog.tabs)
-        from engine_center import text as center_text
-        dialog.download_access_btn.setText(center_text(dialog.lang, 'connection'))
+        dialog._set_download_access_action()
         dialog._on_tab_changed(dialog.tabs.currentIndex())
         dialog._apply_style()
         dialog._apply_package_tab_styles()
@@ -13775,7 +14020,8 @@ class SettingsWindow(QWidget):
         self.main_layout.setSpacing(0)
 
         lang = self.parent.current_interface_language
-        shell_layout = self._create_secondary_shell(settings_text(lang, "hotkeys"))
+        from main import hotkey_language_text, main_hotkey_compact_caption
+        shell_layout = self._create_secondary_shell(hotkey_language_text(lang, 'hotkey_section'))
         shell_layout.setContentsMargins(4, 2, 4, 2)
         shell_layout.setSpacing(4)
 
@@ -13826,17 +14072,18 @@ class SettingsWindow(QWidget):
             self.radial_menu_hotkey_input.setToolTip(tooltip_text(radial_text(lang, 'app-only')))
 
         hotkey_rows = (
-            (settings_text(lang, "copy_hotkey_label"), self.copy_hotkey_input),
-            (settings_text(lang, "translate_hotkey_label"), self.translate_hotkey_input),
-            (settings_text(lang, "fullscreen_translate_label"), self.fullscreen_translate_hotkey_input),
-            (settings_text(lang, "selection_translate_label"), self.translate_selection_hotkey_input),
-            (settings_text(lang, "replace_selection_translate_label"), self.translate_replace_selection_hotkey_input),
-            (settings_text(lang, "game_translate_label"), self.game_translate_hotkey_input),
-            (settings_text(lang, "toggle_window_hotkey_label"), self.toggle_window_hotkey_input),
-            (settings_text(lang, 'radial_menu_label'), self.radial_menu_hotkey_input),
+            ('copy', self.copy_hotkey_input),
+            ('ocr', self.translate_hotkey_input),
+            ('fullscreen', self.fullscreen_translate_hotkey_input),
+            ('selection', self.translate_selection_hotkey_input),
+            ('replace', self.translate_replace_selection_hotkey_input),
+            ('game', self.game_translate_hotkey_input),
+            ('toggle', self.toggle_window_hotkey_input),
+            ('radial', self.radial_menu_hotkey_input),
         )
         self.hotkey_labels = []
-        for row, (label_text, key_input) in enumerate(hotkey_rows):
+        for row, (action, key_input) in enumerate(hotkey_rows):
+            label_text = main_hotkey_compact_caption(lang, action)
             label = QLabel(label_text.rstrip(":"))
             label.setObjectName("secondaryFieldLabel")
             label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -13888,16 +14135,6 @@ class SettingsWindow(QWidget):
         footer = QHBoxLayout()
         footer.setContentsMargins(2, 0, 2, 0)
         footer.addWidget(remove_label, 1)
-        from radial_text import customize_menu
-        self.radial_settings_button = QPushButton(customize_menu(lang))
-        self._configure_secondary_button(self.radial_settings_button, 'secondaryBackButton')
-        self.radial_settings_button.clicked.connect(self._show_radial_options)
-        footer.addWidget(self.radial_settings_button)
-        from selection_options import TEXT as SELECTION_TEXT
-        self.selection_mode_button = QPushButton(SELECTION_TEXT.get(lang, SELECTION_TEXT['en'])[4])
-        self._configure_secondary_button(self.selection_mode_button, 'secondaryBackButton')
-        self.selection_mode_button.clicked.connect(self._show_selection_mode_options)
-        footer.addWidget(self.selection_mode_button)
         footer.addWidget(back_button, 0)
         shell_layout.addLayout(footer)
 
@@ -13947,231 +14184,6 @@ class SettingsWindow(QWidget):
         QtCore.QTimer.singleShot(0, activate_field)
         return True
 
-    def _hotkey_edit_hint(self):
-        lang = self.parent.current_interface_language
-        if not platform_support.IS_WINDOWS:
-            return settings_text(lang, 'remove_hotkey')
-        hints = {
-            'ru': 'Сочетание или два нажатия (Shift → Shift). Esc — убрать.',
-            'en': 'Shortcut or double tap (Shift → Shift). Esc to clear.',
-            'de': 'Tastenkürzel oder zweimal (Shift → Shift). Esc löscht.',
-            'es': 'Atajo o doble pulsación (Shift → Shift). Esc: borrar.',
-            'fr': 'Raccourci ou double appui (Shift → Shift). Échap : effacer.',
-            'zh': '组合键或双击（Shift → Shift）。Esc 清除。',
-
-            'pt': 'Atalho ou toque duplo (Shift → Shift). Esc para limpar.',
-            'it': 'Scorciatoia o doppio tocco (Maiusc → Maiusc). Esc per cancellare.',
-
-            'ar': 'اختصار أو ضغط مزدوج (Shift → Shift). اضغط Esc للمسح.',
-
-            'tr': 'Kısayol veya çift basış (Shift → Shift). Silmek için Esc.',
-            'hi': 'शॉर्टकट या दो बार दबाएँ (Shift → Shift)। साफ़ करने को Esc।',
-            'id': 'Pintasan atau ketuk dua kali (Shift → Shift). Esc untuk menghapus.',
-        }
-        return hints.get(lang, hints['en'])
-
-    @staticmethod
-    def _native_hotkey_id(hotkey, listener=None):
-        if not hotkey or platform_support.IS_LINUX:
-            return None
-        from double_tap_hotkeys import canonical_double_tap
-        if canonical_double_tap(hotkey):
-            return None
-        # A keyboard layout change must not change the identity of a shortcut
-        # already registered under the previous layout.
-        if (listener is not None and getattr(listener, 'hotkey_str', None) == hotkey
-                and isinstance(getattr(listener, 'vk', None), int) and listener.is_alive()):
-            return listener.modifiers, listener.vk
-        from main import HotkeyListenerThread
-        modifiers, vk = HotkeyListenerThread.parse_hotkey(hotkey)
-        return (modifiers, vk) if vk is not None else None
-
-    def _reject_hotkey(self, key, message, *, attempted=None):
-        field = getattr(self, key + "_input", None)
-        if (field is None or sip.isdeleted(field)
-                or (attempted is not None and field.hotkeyText() != attempted)):
-            return  # A newer edit may have begun while waiting for the OS.
-        with QtCore.QSignalBlocker(field):
-            field.setHotkeyText(self.parent.config.get(key, "") or "")
-        hint = getattr(self, "hotkey_hint_label", None)
-        if hint is not None and not sip.isdeleted(hint):
-            hint.setText(message)
-            hint.setToolTip(tooltip_text(message))
-        field.setToolTip(tooltip_text(message))
-
-    def _checked_hotkey(self, key):
-        field = getattr(self, key + "_input")
-        hotkey = field.hotkeyText()
-        from double_tap_hotkeys import canonical_double_tap
-        double = canonical_double_tap(hotkey)
-        if ((double and not platform_support.IS_WINDOWS)
-                or (not double and QKeySequence(hotkey).count() > 1)):
-            self._reject_hotkey(key, settings_text(
-                self.parent.current_interface_language, 'invalid_hotkey_format'))
-            return None
-        native = self._native_hotkey_id(hotkey)
-        if hotkey and not double and not platform_support.IS_LINUX and native is None:
-            self._reject_hotkey(key, settings_text(self.parent.current_interface_language, 'hotkey_update_failed'))
-            return None
-        hotkey = double or hotkey
-        lang = self.parent.current_interface_language
-        hint = getattr(self, "hotkey_hint_label", None)
-        for other, label in _HOTKEY_LABELS.items():
-            if other == key or not hotkey:
-                continue
-            raw_existing = str(self.parent.config.get(other, "") or "").strip()
-            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
-            existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
-            listener = getattr(self.parent, other + '_thread', None)
-            pending = getattr(self.parent, '_pending_hotkey_replacements', {}).get(other)
-            if (existing.casefold() == hotkey.casefold()
-                    or (native is not None and native == self._native_hotkey_id(raw_existing, listener))
-                    or (pending is not None and (pending.hotkey_str.casefold() == hotkey.casefold()
-                        or native == (pending.modifiers, pending.vk)))):
-                messages = {
-                    "ru": "{hotkey} уже занято: {action}",
-                    "en": "{hotkey} is already used: {action}",
-                    "de": "{hotkey} bereits belegt: {action}",
-                    "fr": "{hotkey} déjà utilisé : {action}",
-                    "es": "{hotkey} ya está en uso: {action}",
-                    "zh": "{hotkey} 已被占用：{action}",
-
-                    'pt': '{hotkey} já está em uso: {action}',
-                    'it': '{hotkey} è già utilizzato: {action}',
-
-                    'ar': 'الاختصار {hotkey} مستخدم بالفعل: {action}',
-
-                    'tr': '{hotkey} zaten kullanılıyor: {action}',
-                    'hi': '{hotkey} पहले से उपयोग में है: {action}',
-                    'id': '{hotkey} sudah digunakan: {action}',
-                }
-                message = messages.get(lang, messages["en"]).format(
-                    hotkey=hotkey, action=settings_text(lang, label).rstrip(":"))
-                self._reject_hotkey(key, message)
-                return None
-        if hint is not None:
-            hint.setText(self._hotkey_edit_hint())
-            hint.setToolTip("")
-        field.setToolTip("")
-        return hotkey
-
-    def _hotkey_registration_enabled(self):
-        return (not platform_support.IS_LINUX and bool(getattr(
-            self.parent, '_hotkey_services_enabled', getattr(self.parent, '_background_services', True))))
-
-    def _hotkey_is_unchanged_and_active(self, key, value):
-        if self.parent.config.get(key, '') != value:
-            return False
-        if not value or not self._hotkey_registration_enabled():
-            return True
-        listener = getattr(self.parent, key + '_thread', None)
-        return listener is not None and listener.is_alive()
-
-    @staticmethod
-    def _retire_hotkey(listener):
-        if listener is None:
-            return
-        try:
-            listener.stop()
-            if listener.is_alive():
-                listener.join(timeout=0.5)
-        except Exception:
-            logging.exception("Could not stop hotkey listener")
-
-    def _save_hotkey(self, key, callback_name, hotkey_id):
-        owner = self.parent
-        if getattr(owner, 'force_quit', False):
-            return
-        pending = getattr(owner, '_pending_hotkey_replacements', None)
-        if pending is None:
-            pending = owner._pending_hotkey_replacements = {}
-        hotkey = self._checked_hotkey(key)
-        if key in pending:
-            if pending[key].hotkey_str == hotkey:
-                return  # editingFinished can fire twice on focus loss.
-            pending.pop(key).stop()
-        if hotkey is None or self._hotkey_is_unchanged_and_active(key, hotkey):
-            return
-        profile = owner.config
-        previous = profile.get(key)
-        old = getattr(owner, key + '_thread', None)
-        if not self._hotkey_registration_enabled():
-            return self._commit_hotkey(key, hotkey, old, old)
-        native = self._native_hotkey_id(hotkey)
-        if (native is not None and old is not None and old.is_alive()
-                and native == self._native_hotkey_id(previous, old)):
-            return self._commit_hotkey(key, hotkey, old, old)
-        if not hotkey:
-            return self._commit_hotkey(key, hotkey, old, None)
-
-        def finish(registered):
-            if pending.get(key) is not candidate:
-                return
-            pending.pop(key)
-            if (sip.isdeleted(owner) or getattr(owner, 'force_quit', False)
-                    or owner.config is not profile or profile.get(key) != previous
-                    or getattr(owner, key + '_thread', None) is not old):
-                candidate.stop()
-                return
-            if not registered or not candidate.is_alive():
-                self._retire_hotkey(candidate)
-                self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
-                                    attempted=hotkey)
-                return
-            self._commit_hotkey(key, hotkey, old, candidate, staged=True)
-
-        candidate = None
-        try:
-            candidate = owner.HotkeyListenerThread(
-                hotkey, getattr(owner, callback_name), hotkey_id=hotkey_id)
-            if (old is not None and old.is_alive()
-                    and callable(getattr(type(candidate), 'start_pending', None))):
-                # Thread.start() does not mean that Windows granted RegisterHotKey.
-                # Keep the working binding until both native and disk writes succeed.
-                pending[key] = candidate
-                candidate.start_pending(finish)
-                return
-            # With no working binding retain the previous retry behaviour:
-            # the requested shortcut is saved and native failures are reported.
-            candidate.start()
-        except Exception:
-            logging.exception("Could not start shortcut %s", key)
-            pending.pop(key, None)
-            self._retire_hotkey(candidate)
-            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'))
-            return
-        self._commit_hotkey(key, hotkey, old, candidate)
-
-    def _commit_hotkey(self, key, hotkey, old, candidate, *, staged=False):
-        owner = self.parent
-        previous = owner.config.get(key)
-        try:
-            save_preferences(owner, {key: hotkey})
-        except (OSError, UnicodeError):
-            logging.exception("Could not save shortcut %s", key)
-            if candidate is not old:
-                self._retire_hotkey(candidate)
-            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
-                                attempted=hotkey if staged else None)
-            return
-        if candidate is not old:
-            self._retire_hotkey(old)
-            setattr(owner, key + '_thread', candidate)
-            if staged:
-                candidate.activate()
-                # The editor may have been rebuilt from the old profile while
-                # the new shortcut was being registered in the background.
-                field = getattr(self, key + '_input', None)
-                if field is not None and not sip.isdeleted(field) and field.hotkeyText() == previous:
-                    with QtCore.QSignalBlocker(field):
-                        field.setHotkeyText(hotkey)
-        elif old is not None:
-            old.hotkey_str = hotkey
-        if staged and getattr(owner, 'settings_window', None) is None:
-            owner.show_main_screen()
-        elif key == 'game_translate_hotkey' and hasattr(owner, "refresh_interface_language_ui"):
-            owner.refresh_interface_language_ui()
-
     def save_copy_hotkey(self):
         self._save_hotkey('copy_hotkey', 'launch_copy', 1)
 
@@ -14220,8 +14232,6 @@ class SettingsWindow(QWidget):
 
         self.history_scroll_area, self.history_cards_layout = self._create_history_scroll()
         shell_layout.addWidget(self.history_scroll_area, 1)
-        self.load_history_embedded()
-
         clear_button = QPushButton(settings_text(lang, "clear_translation_history"))
         self._configure_secondary_button(clear_button, "secondaryClearButton")
         clear_button.clicked.connect(self.clear_history)
@@ -14230,6 +14240,7 @@ class SettingsWindow(QWidget):
         back_button.clicked.connect(self.back_from_history)
         self.history_clear_button = clear_button
         self.history_back_button = back_button
+        self.load_history_embedded()
 
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 0, 0)
@@ -14429,6 +14440,9 @@ class SettingsWindow(QWidget):
         cards_layout = self.copy_history_cards_layout if copy_mode else self.history_cards_layout
         count_label = self.copy_history_count_label if copy_mode else self.history_count_label
         count_label.setText(str(len(records)))
+        count_label.setVisible(bool(records))
+        clear = self.copy_history_clear_button if copy_mode else self.history_clear_button
+        clear.setVisible(bool(records))
         previous = getattr(cards_layout, '_history_pager', None)
         language = self.parent.current_interface_language
         if (previous is not None and not sip.isdeleted(previous) and previous.current()
@@ -14442,9 +14456,9 @@ class SettingsWindow(QWidget):
             empty_label.setObjectName("historyEmptyState")
             empty_label.setAlignment(Qt.AlignCenter)
             empty_label.setWordWrap(True)
-            cards_layout.addWidget(empty_label)
-        cards_layout.addStretch(1)
+            cards_layout.addWidget(empty_label, 1)
         if records:
+            cards_layout.addStretch(1)
             from history_paging import HistoryCardPager
             name = 'copy_history_scroll_area' if copy_mode else 'history_scroll_area'
             kind = 'copy_history' if copy_mode else 'history'
@@ -14462,7 +14476,7 @@ class SettingsWindow(QWidget):
             self.history_record_cards = cards
         if records:
             pager.append_batch()
-            # The footer is created after this first population.
+            # The first layout pass can change the viewport height.
             QtCore.QTimer.singleShot(0, lambda: self._history_batch_added(pager, copy_mode)
                                      if not sip.isdeleted(pager) and pager.current() else None)
 
@@ -14521,12 +14535,13 @@ class SettingsWindow(QWidget):
             self._populate_history_cards(history)
         except Exception:
             self.history_count_label.setText("!")
+            self.history_count_label.show()
+            self.history_clear_button.hide()
             self._clear_history_cards(self.history_cards_layout)
             error_label = QLabel(settings_text(lang, "history_error"))
             error_label.setObjectName("historyEmptyState")
             error_label.setAlignment(Qt.AlignCenter)
-            self.history_cards_layout.addWidget(error_label)
-            self.history_cards_layout.addStretch(1)
+            self.history_cards_layout.addWidget(error_label, 1)
 
     def clear_history(self):
         try:
@@ -14592,8 +14607,6 @@ class SettingsWindow(QWidget):
 
         self.copy_history_scroll_area, self.copy_history_cards_layout = self._create_history_scroll()
         shell_layout.addWidget(self.copy_history_scroll_area, 1)
-        self.load_copy_history_embedded()
-
         clear_button = QPushButton(settings_text(lang, "clear_copy_history"))
         self._configure_secondary_button(clear_button, "secondaryClearButton")
         clear_button.clicked.connect(self.clear_copy_history)
@@ -14602,6 +14615,7 @@ class SettingsWindow(QWidget):
         back_button.clicked.connect(self.back_from_copy_history)
         self.copy_history_clear_button = clear_button
         self.copy_history_back_button = back_button
+        self.load_copy_history_embedded()
 
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 0, 0)
@@ -14620,12 +14634,13 @@ class SettingsWindow(QWidget):
             self._populate_history_cards(history, copy_mode=True)
         except Exception:
             self.copy_history_count_label.setText("!")
+            self.copy_history_count_label.show()
+            self.copy_history_clear_button.hide()
             self._clear_history_cards(self.copy_history_cards_layout)
             error_label = QLabel(settings_text(lang, "history_error"))
             error_label.setObjectName("historyEmptyState")
             error_label.setAlignment(Qt.AlignCenter)
-            self.copy_history_cards_layout.addWidget(error_label)
-            self.copy_history_cards_layout.addStretch(1)
+            self.copy_history_cards_layout.addWidget(error_label, 1)
 
     def clear_copy_history(self):
         try:

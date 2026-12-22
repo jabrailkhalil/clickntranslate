@@ -816,7 +816,8 @@ class MainWindowGeometryTest(unittest.TestCase):
             {"copy", "ocr", "fullscreen", "game", "selection", "replace", "toggle", "radial"},
         )
         self.assertEqual(set(self.window.main_hotkey_references.values()), set(chips))
-        self.assertTrue(self.window.main_shortcut_section.isAncestorOf(self.window.assistant_preview))
+        self.assertTrue(self.window.title_bar.geometry().contains(self.window.assistant_preview.geometry()))
+        self.assertFalse(self.window.main_shortcut_section.isAncestorOf(self.window.assistant_preview))
         rows = {chip.mapTo(self.window.ui_root, chip.rect().topLeft()).y() for chip in chips}
         self.assertEqual(len(rows), 4)
         refs = self.window.main_hotkey_references

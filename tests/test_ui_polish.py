@@ -198,7 +198,7 @@ def test_preview_reference_hover_does_not_leave_mouse_focus_highlight(app, owner
     rail.button.setFocus(QtCore.Qt.MouseFocusReason)
     rail.button.setAttribute(QtCore.Qt.WA_UnderMouse, True)
     app.sendEvent(rail.button, QtCore.QEvent(QtCore.QEvent.Enter))
-    assert isinstance(rail.button, main.HotkeyReferenceRow)
+    assert isinstance(rail.button, main.ScaledIconButton)
     assert not rail.button.property('keyboardFocus')
     app.sendEvent(rail.button, QtCore.QEvent(QtCore.QEvent.Leave))
     rail.button.clearFocus()
@@ -508,7 +508,7 @@ def test_main_scaling_uses_local_dirty_rectangles_and_full_theme_refresh(app, ow
     window.deleteLater()
 
 
-def test_main_screen_has_translation_heading_and_preview_in_shortcut_area(app, owner):
+def test_main_screen_has_translation_heading_and_preview_in_title_bar(app, owner):
     owner.resize(920, 760)
     with mock.patch.object(main.DarkThemeApp, 'sync_autostart_state', return_value=False), \
             mock.patch.object(main.DarkThemeApp, '_maybe_check_updates_on_launch'):
@@ -520,21 +520,18 @@ def test_main_screen_has_translation_heading_and_preview_in_shortcut_area(app, o
     assert len(window.main_text_section.findChildren(QtWidgets.QLabel, 'mainTextSectionTitle')) == 1
     assert title.text() == main.hotkey_language_text(window.current_interface_language, 'text_section')
     assert title.alignment() & QtCore.Qt.AlignCenter
-    assert window.assistant_preview.height() == window.main_hotkey_references['game'].height()
-    section = window.main_shortcut_section
+    assert window.assistant_preview.height() == window.theme_button.height()
     preview = window.assistant_preview.geometry()
-    heading = window.mainShortcutSectionTitle.geometry()
-    assert window.assistant_preview.parentWidget() is section
-    assert section.rect().contains(preview)
-    assert abs(preview.center().y() - heading.center().y()) <= 1
-    assert not heading.intersects(preview)
-    assert preview.bottom() < window.main_hotkey_area.geometry().top()
+    assert window.assistant_preview.parentWidget() is window.ui_root
+    assert window.title_bar.geometry().contains(preview)
+    assert preview.center().y() == window.theme_button.geometry().center().y()
+    assert preview.left() > window.theme_button.geometry().right()
+    assert preview.bottom() < window.main_text_section.geometry().top()
     assert window.main_hotkey_references['radial'].isVisible()
     assert window.assistant_preview.button.width() >= 28
-    line_y = window.assistant_preview.height() - 7
-    image = window.assistant_preview.grab().toImage()
-    non_transparent = [image.pixelColor(x, line_y).alpha() for x in range(12, max(13, image.width()-12), 8)]
-    assert any(alpha > 0 for alpha in non_transparent)
+    image = window.assistant_preview.button.icon().pixmap(window.assistant_preview.button.iconSize()).toImage()
+    assert any(image.pixelColor(x, y).alpha() > 0
+               for x in range(image.width()) for y in range(image.height()))
     window.force_quit = True
     window.close()
     window.deleteLater()

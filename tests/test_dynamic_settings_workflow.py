@@ -32,12 +32,15 @@ def create_action(combo):
                 if combo.itemData(index) == {'action': 'create_template'})
 
 
-def test_empty_template_catalog_has_an_action_instead_of_a_disabled_placeholder(window, isolated, monkeypatch):
+def test_empty_template_catalog_has_an_action_instead_of_a_disabled_placeholder(window, app, isolated, monkeypatch):
     config, store = isolated
     settings = settings_page(window, store, monkeypatch)
     assert settings.game_template_combo.count() == 1
     assert settings.game_template_combo.isVisible()
     assert settings.game_template_combo.isEnabled()
+    app.processEvents()
+    assert settings.game_delete_template_button.isHidden()
+    assert settings.game_template_combo.width() == settings.game_template_controls.width()
     assert settings.game_template_combo.itemText(create_action(settings.game_template_combo)) == dynamic_templates.text(window.current_interface_language, 'create_template')
     assert not settings.game_delete_template_button.isEnabled()
     assert dynamic_templates.text(window.current_interface_language, 'templates_empty') in settings.game_remember_template_checkbox.toolTip()

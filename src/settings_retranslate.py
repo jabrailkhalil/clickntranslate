@@ -20,7 +20,6 @@ BINDINGS = (
     ('reset_btn', 'setText', 'settings_text', 'reset'),
     ('update_btn', 'setText', 'settings_text', 'update'),
     ('ocr_languages_btn', 'setText', 'settings_text', 'ocr_language_packs'),
-    ('hotkeys_button', 'setText', 'settings_text', 'hotkeys'),
     ('translation_history_btn', 'setText', 'settings_text', 'translation_history_button'),
     ('copy_history_btn', 'setText', 'settings_text', 'copy_history_button'),
     ('dim_screen_during_ocr_checkbox', 'setText', 'settings_text', 'dim_screen_during_ocr'),
@@ -128,6 +127,8 @@ def retranslate(settings):
     settings.engines_button.setAccessibleName(center_text(lang, 'title'))
     settings.engines_button.setToolTip(tooltip_text(center_text(lang, 'intro')))
     settings.engines_button.setAccessibleDescription(center_text(lang, 'intro'))
+    from settings_categories import translate_navigation
+    translate_navigation(settings, lang)
     for control in (settings.ui_scale_label, settings.ui_scale_control):
         control.setToolTip(tooltip_text(settings_text(lang, 'ui_scale_hint')))
     for button, key in ((settings.ui_scale_decrease,'ui_scale_decrease'), (settings.ui_scale_increase,'ui_scale_increase')):

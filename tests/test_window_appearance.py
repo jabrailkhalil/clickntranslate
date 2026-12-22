@@ -38,6 +38,37 @@ def appearance():
     app.processEvents()
 
 
+@pytest.mark.parametrize('lang', ['ru', 'en', 'fr', 'de', 'ar', 'hi'])
+def test_radial_setup_stays_in_scale_when_the_mouse_gesture_changes(appearance, lang):
+    from radial_settings import RadialSettingsDialog
+    from test_radial_menu import Owner
+
+    owner = Owner(lang)
+    if platform_support.IS_MAC:
+        # This test covers a gesture that needs no new permission explanation.
+        owner.controller.monitor = mock.Mock()
+    dialog = RadialSettingsDialog(owner)
+    try:
+        dialog.show()
+        for percent in (80, 160, 200, 125, 80):
+            appearance.refresh(percent=percent)
+            appearance.app.processEvents()
+            before = (dialog.size(), dialog.preview.size())
+            dialog.enabled.click()
+            appearance.app.processEvents()
+            assert (dialog.size(), dialog.preview.size()) == before, (lang, percent)
+            assert dialog._scroll.horizontalScrollBar().maximum() == 0
+            assert dialog.preview.isVisible()
+            assert dialog.preview.width() == round(184 * percent / BASE_SCALE)
+            for control in (dialog.time, dialog.enabled, *dialog.checks.values()):
+                assert dialog._body.rect().contains(QtCore.QRect(
+                    control.mapTo(dialog._body, QtCore.QPoint()), control.size()))
+    finally:
+        dialog.close()
+        owner.controller.dispose()
+        owner.deleteLater()
+
+
 def result_dialog():
     return main.TranslationResultDialog(None, 'Hello', auto_copy=False, lang='ru',
                                         source_text='Hola', source_lang='es', target_lang='en')

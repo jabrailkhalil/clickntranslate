@@ -31,8 +31,7 @@ def _open_language_search(window, location):
             if window.settings_window is None:
                 window.show_settings()
             settings = window.settings_window
-            if not getattr(settings, 'hotkeys_mode', False):
-                settings.show_hotkeys_screen()
+            settings._set_settings_page(1)
             anchor = settings.selection_mode_button
         window.show_hotkey_language_dialog(anchor, mode='selection')
         combo = window._hotkey_language_dialog.source_combo
@@ -269,8 +268,9 @@ def test_growing_shortcut_editor_keeps_done_button_on_anchor_screen(window, app,
 def test_settings_opens_selection_at_its_button_and_persists_the_mode(window, app, monkeypatch):
     window.show_settings()
     settings = window.settings_window
-    settings.show_hotkeys_screen()
+    settings._set_settings_page(1)
     app.processEvents()
+    assert settings.selection_mode_button.isVisible()
     point = widget_global_rect(settings.selection_mode_button).center()
     window.move(window.pos() + app.primaryScreen().availableGeometry().center() - point)
     app.processEvents()

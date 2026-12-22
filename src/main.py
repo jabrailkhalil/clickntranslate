@@ -130,6 +130,7 @@ from styled_dialogs import (
 QMessageBox = StyledMessageBox
 from settings_window import (
     DropDownCombo,
+    OCR_DETAIL_TEXT,
     OcrSourceCombo,
     GITHUB_RELEASES_PAGE,
     LanguageSwapButton,
@@ -1897,7 +1898,7 @@ INTERFACE_TEXT = {
         "argos_installing": "Installing Argos package {pair}…",
         "argos_canceling": "Canceling Argos package installation…",
         "argos_install_cancelled": "Argos package installation was canceled.",
-        "install_argos_packages_hint": "Install the required Argos direction in Settings → Language packages → Argos."
+        "install_argos_packages_hint": "Install the required Argos direction in Settings → {path}."
     },
     "ru": {
         "title": "Click'n'Translate",
@@ -1950,7 +1951,7 @@ INTERFACE_TEXT = {
         "argos_installing": "Установка пакета Argos {pair}…",
         "argos_canceling": "Отмена установки пакета Argos…",
         "argos_install_cancelled": "Установка пакета Argos отменена.",
-        "install_argos_packages_hint": "Установите нужное направление Argos: Настройки → Языковые пакеты → Argos."
+        "install_argos_packages_hint": "Установите языковую пару в разделе «Настройки → {path}»."
     },
     "es": {
         "title": "Click'n'Translate",
@@ -2003,7 +2004,7 @@ INTERFACE_TEXT = {
         "argos_installing": "Instalando el paquete de Argos {pair}…",
         "argos_canceling": "Cancelando la instalación del paquete de Argos…",
         "argos_install_cancelled": "Se canceló la instalación del paquete de Argos.",
-        "install_argos_packages_hint": "Instala la dirección Argos necesaria en Ajustes → Paquetes de idioma → Argos."
+        "install_argos_packages_hint": "Instala la dirección Argos necesaria en Ajustes → {path}."
     },
     "de": {
         "title": "Click'n'Translate",
@@ -2056,7 +2057,7 @@ INTERFACE_TEXT = {
         "argos_installing": "Argos-Paket {pair} wird installiert…",
         "argos_canceling": "Installation des Argos-Pakets wird abgebrochen…",
         "argos_install_cancelled": "Die Installation des Argos-Pakets wurde abgebrochen.",
-        "install_argos_packages_hint": "Installiere die benötigte Argos-Richtung unter Einstellungen → Sprachpakete → Argos."
+        "install_argos_packages_hint": "Installiere die benötigte Argos-Richtung unter Einstellungen → {path}."
     },
     "fr": {
         "title": "Click'n'Translate",
@@ -2109,7 +2110,7 @@ INTERFACE_TEXT = {
         "argos_installing": "Installation du module Argos {pair}…",
         "argos_canceling": "Annulation de l’installation du module Argos…",
         "argos_install_cancelled": "L’installation du module Argos a été annulée.",
-        "install_argos_packages_hint": "Installez la direction Argos requise dans Réglages → Modules de langue → Argos."
+        "install_argos_packages_hint": "Installez la direction Argos requise dans Réglages → {path}."
     },
     "zh": {
         "title": "Click'n'Translate",
@@ -2162,7 +2163,7 @@ INTERFACE_TEXT = {
         "argos_installing": "正在安装 Argos 语言包 {pair}…",
         "argos_canceling": "正在取消 Argos 语言包安装…",
         "argos_install_cancelled": "Argos 语言包安装已取消。",
-        "install_argos_packages_hint": "请在设置 → 语言包 → Argos 中安装所需的翻译方向。"
+        "install_argos_packages_hint": "请在设置 → {path} 中安装所需的翻译方向。"
     },
     'pt': {'title': "Click'n'Translate",
      'select_language': 'Selecione os idiomas para tradução',
@@ -2220,8 +2221,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Instalando o pacote Argos {pair}…',
      'argos_canceling': 'Cancelando a instalação do pacote Argos …',
      'argos_install_cancelled': 'A instalação do pacoteArgos foi cancelada.',
-     'install_argos_packages_hint': 'Instale o par de idiomas do Argos em Configurações → Pacotes de '
-                                    'idiomas → Argos.'},
+     'install_argos_packages_hint': 'Instale o par de idiomas do Argos em Configurações → {path}.'},
     'it': {'title': "Click'n'Translate",
      'select_language': 'Seleziona le lingue per la traduzione',
      'start': 'Avvia',
@@ -2278,8 +2278,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Installazione del pacchetto Argos {pair}…',
      'argos_canceling': "Annullamento dell'installazione del pacchetto Argos …",
      'argos_install_cancelled': "L'installazione del pacchettoArgos è stata annullata.",
-     'install_argos_packages_hint': 'Installa la coppia di lingue Argos in Impostazioni → Pacchetti '
-                                    'lingua → Argos.'},
+     'install_argos_packages_hint': 'Installa la coppia di lingue Argos in Impostazioni → {path}.'},
 
     'ar': {'title': "Click'n'Translate",
      'select_language': 'اختر لغات الترجمة',
@@ -2336,7 +2335,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'جارٍ تثبيت حزمة Argos للاتجاه {pair}…',
      'argos_canceling': 'جارٍ إلغاء تثبيت حزمة Argos…',
      'argos_install_cancelled': 'أُلغي تثبيت حزمة Argos.',
-     'install_argos_packages_hint': 'ثبّت اتجاه Argos المطلوب من الإعدادات ← حزم اللغات ← Argos.'},
+     'install_argos_packages_hint': 'ثبّت اتجاه Argos المطلوب من الإعدادات ← {path}.'},
 
     'tr': {'title': "Click'n'Translate",
      'select_language': 'Çeviri dillerini seçin',
@@ -2393,8 +2392,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Argos paketi {pair} kuruluyor…',
      'argos_canceling': 'Argos paketinin kurulumu iptal ediliyor…',
      'argos_install_cancelled': 'Argos paketinin kurulumu iptal edildi.',
-     'install_argos_packages_hint': 'Gerekli Argos yönünü Ayarlar → Dil paketleri → Argos bölümünden '
-                                    'kurun.'},
+     'install_argos_packages_hint': 'Gerekli Argos yönünü Ayarlar → {path} bölümünden kurun.'},
     'hi': {'title': "Click'n'Translate",
      'select_language': 'अनुवाद की भाषाएँ चुनें',
      'start': 'शुरू करें',
@@ -2450,7 +2448,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Argos पैकेज {pair} इंस्टॉल हो रहा है…',
      'argos_canceling': 'Argos पैकेज का इंस्टॉलेशन रद्द हो रहा है…',
      'argos_install_cancelled': 'Argos पैकेज का इंस्टॉलेशन रद्द कर दिया गया।',
-     'install_argos_packages_hint': 'सेटिंग्स → भाषा पैकेज → Argos में ज़रूरी भाषा जोड़ी इंस्टॉल करें।'},
+     'install_argos_packages_hint': 'सेटिंग्स → {path} में ज़रूरी भाषा जोड़ी इंस्टॉल करें।'},
     'id': {'title': "Click'n'Translate",
      'select_language': 'Pilih bahasa terjemahan',
      'start': 'Mulai',
@@ -2507,13 +2505,16 @@ INTERFACE_TEXT = {
      'argos_installing': 'Memasang paket Argos {pair}…',
      'argos_canceling': 'Membatalkan pemasangan paket Argos…',
      'argos_install_cancelled': 'Pemasangan paket Argos dibatalkan.',
-     'install_argos_packages_hint': 'Pasang arah Argos yang diperlukan di Pengaturan → Paket bahasa → '
-                                    'Argos.'},
+     'install_argos_packages_hint': 'Pasang arah Argos yang diperlukan di Pengaturan → {path}.'},
 }
 
 
 def ui_text(lang, key):
-    return INTERFACE_TEXT.get(lang, INTERFACE_TEXT["en"]).get(key, INTERFACE_TEXT["en"].get(key, key))
+    text = INTERFACE_TEXT.get(lang, INTERFACE_TEXT["en"]).get(key, INTERFACE_TEXT["en"].get(key, key))
+    if key == 'install_argos_packages_hint':
+        from settings_window import language_manager_text
+        return text.format(path=engine_path(lang, language_manager_text(lang, 'translation_section'), 'Argos'))
+    return text
 
 
 HOTKEY_ERROR_TEXT = {
@@ -3172,6 +3173,14 @@ for _doc_language, _doc_cancel_text in {
     'id': ('Hentikan', 'Berhenti setelah permintaan saat ini…', 'Terjemahan dihentikan'),
 }.items():
     DOCUMENT_TEXT[_doc_language].update(zip(('cancel_translation', 'canceling_translation', 'translation_canceled'), _doc_cancel_text))
+
+
+for _doc_language, _clear_text in {
+        'en': 'Clear text', 'ru': 'Очистить текст', 'es': 'Borrar texto', 'de': 'Text löschen',
+        'fr': 'Effacer le texte', 'zh': '清空文本', 'pt': 'Limpar texto', 'it': 'Cancella testo',
+        'ar': 'مسح النص', 'tr': 'Metni temizle', 'hi': 'टेक्स्ट साफ़ करें', 'id': 'Hapus teks',
+}.items():
+    DOCUMENT_TEXT[_doc_language]['clear_text'] = _clear_text
 
 
 def doc_text(lang, key):
@@ -4606,13 +4615,24 @@ for _guide_lang, _bodies in {
         _title = GUIDE_TOUR_EXTRAS[_guide_lang][_key][0]
         GUIDE_TOUR_EXTRAS[_guide_lang][_key] = (_title, _body)
 
-from settings_guide_content import guide_updates, COPY as SETTINGS_GUIDE_COPY
+from settings_guide_content import engine_path, guide_updates, COPY as SETTINGS_GUIDE_COPY
 for _guide_language in GUIDE_TOUR_EXTRAS:
     GUIDE_TOUR_EXTRAS[_guide_language].update(guide_updates(_guide_language))
     for _action, _body_index in (('settings_page_main', 1), ('settings_page_updates', 2)):
         _title = GUIDE_TOUR_EXTRAS[_guide_language][_action][0]
         GUIDE_TOUR_EXTRAS[_guide_language][_action] = (_title, SETTINGS_GUIDE_COPY[_guide_language][_body_index])
 GUIDE_TOUR_ORDER = GUIDE_SETUP_ORDER
+
+
+def _current_settings_captions(language, text):
+    # Guide prose has plain text, while Qt may wrap Arabic labels with
+    # directional markers. Match the catalog entry before those are added.
+    from settings_window import SETTINGS_TEXT
+    from engine_center import text as center_text
+    labels = SETTINGS_TEXT.get(language, SETTINGS_TEXT['en'])
+    text = text.replace(labels['hotkeys'], hotkey_language_text(language, 'hotkey_section'))
+    # Keep ordinary mentions of packages, e.g. the Windows language packs.
+    return text.replace(labels['ocr_language_packs'] + '</span>', center_text(language, 'title') + '</span>')
 
 
 def guide_text(lang):
@@ -4632,8 +4652,12 @@ def guide_text(lang):
             title = settings_text(language, key)
             steps.append((action, title, setting_body(language, action)))
         elif action == 'language_packages':
-            from settings_sections import section_text
-            steps.append((action, section_text(language, 'offline'), section_text(language, 'offline_hint')))
+            from engine_center import text as center_text
+            steps.append((action, center_text(language, 'title'), center_text(language, 'intro')))
+        elif action == 'hotkeys' and action in existing:
+            caption = hotkey_language_text(language, 'hotkey_section')
+            body = _current_settings_captions(language, existing[action][2])
+            steps.append((action, caption, body))
         elif action in existing:
             steps.append(existing[action])
         elif action in extras:
@@ -6173,66 +6197,73 @@ BUG_REPORT_HELP_CONTENT = {
 LANGUAGE_PACKAGE_HELP_CONTENT = {
     "en": [
         ("Language packages", [
-            "Open <span class='item-title'>Settings → Language packages</span> and install languages before OCR or offline translation. Recognition and translation never download them silently.",
+            f"Open <span class='item-title'>Settings → {engine_path('en')}</span> and install languages before OCR or offline translation. Recognition and translation never download them silently.",
             "Windows installs optional OCR components with administrator permission and shows real progress. Tesseract and EasyOCR use separate local language models.",
-            "RapidOCR has one shared English + Chinese package; it does not support Russian. Argos packages are directional, such as RU→EN, and a non-English pair can require two directions through English.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["en"]["rapidocr"],
+            "Argos packages are directional, such as RU→EN, and a non-English pair can require two directions through English.",
             "Language selectors show only packages that are installed and usable by the chosen engine.",
             "To remove a package, highlight its installed row and choose Remove highlighted. Shared EasyOCR models may serve several related languages.",
         ]),
     ],
     "ru": [
         ("Языковые пакеты", [
-            "Откройте <span class='item-title'>Настройки → Языковые пакеты</span> и заранее установите языки для OCR или офлайн-перевода. Во время распознавания и перевода скрытых загрузок нет.",
+            f"Откройте <span class='item-title'>Настройки → {engine_path('ru')}</span> и заранее установите языки для OCR или офлайн-перевода. Во время распознавания и перевода скрытых загрузок нет.",
             "Windows ставит дополнительные OCR-компоненты с правами администратора и показывает реальный прогресс. Tesseract и EasyOCR используют отдельные локальные модели языков.",
-            "У RapidOCR один общий пакет для английского и китайского; русский он не поддерживает. Пакеты Argos направленные, например RU→EN, а для пары без английского могут понадобиться два направления через английский.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["ru"]["rapidocr"],
+            "Пакеты Argos направленные, например RU→EN, а для пары без английского могут понадобиться два направления через английский.",
             "В списках выбора показываются только установленные и готовые для выбранного движка языки.",
             "Чтобы удалить пакет, выделите установленную строку и нажмите «Удалить выделенные». Одна общая модель EasyOCR может обслуживать несколько родственных языков.",
         ]),
     ],
     "es": [
         ("Paquetes de idioma", [
-            "Abre <span class='item-title'>Ajustes → Paquetes de idioma</span> e instala los idiomas antes del OCR o la traducción offline. No hay descargas ocultas durante el uso.",
+            f"Abre <span class='item-title'>Ajustes → {engine_path('es')}</span> e instala los idiomas antes del OCR o la traducción offline. No hay descargas ocultas durante el uso.",
             "Windows instala componentes OCR opcionales con permiso de administrador y muestra el progreso real. Tesseract y EasyOCR usan modelos locales separados.",
-            "RapidOCR usa un paquete compartido de inglés + chino y no admite ruso. Los paquetes Argos tienen dirección; un par sin inglés puede necesitar dos direcciones a través del inglés.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["es"]["rapidocr"],
+            "Los paquetes Argos tienen dirección; un par sin inglés puede necesitar dos direcciones a través del inglés.",
             "Los selectores muestran solo idiomas instalados y utilizables por el motor elegido.",
             "Para eliminar un paquete, resalta su fila instalada y pulsa Eliminar resaltados. Un modelo EasyOCR compartido puede servir a varios idiomas relacionados.",
         ]),
     ],
     "de": [
         ("Sprachpakete", [
-            "Unter <span class='item-title'>Einstellungen → Sprachpakete</span> Sprachen vor OCR oder Offline-Übersetzung installieren. Während der Nutzung gibt es keine versteckten Downloads.",
+            f"Unter <span class='item-title'>Einstellungen → {engine_path('de')}</span> Sprachen vor OCR oder Offline-Übersetzung installieren. Während der Nutzung gibt es keine versteckten Downloads.",
             "Windows installiert optionale OCR-Komponenten mit Administratorrechten und echtem Fortschritt. Tesseract und EasyOCR verwenden getrennte lokale Sprachmodelle.",
-            "RapidOCR hat ein gemeinsames Englisch-Chinesisch-Paket und unterstützt kein Russisch. Argos-Pakete sind gerichtet; Paare ohne Englisch können zwei Richtungen über Englisch benötigen.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["de"]["rapidocr"],
+            "Argos-Pakete sind gerichtet; Paare ohne Englisch können zwei Richtungen über Englisch benötigen.",
             "Auswahllisten zeigen nur installierte und für die gewählte Engine nutzbare Sprachen.",
             "Zum Entfernen eines Pakets die installierte Zeile markieren und Markierte entfernen wählen. Ein gemeinsames EasyOCR-Modell kann mehrere verwandte Sprachen bedienen.",
         ]),
     ],
     "fr": [
         ("Modules de langue", [
-            "Ouvrez <span class='item-title'>Réglages → Modules de langue</span> et installez les langues avant l'OCR ou la traduction hors ligne. Aucun téléchargement caché pendant l'utilisation.",
+            f"Ouvrez <span class='item-title'>Réglages → {engine_path('fr')}</span> et installez les langues avant l'OCR ou la traduction hors ligne. Aucun téléchargement caché pendant l'utilisation.",
             "Windows installe les composants OCR optionnels avec autorisation administrateur et affiche la progression réelle. Tesseract et EasyOCR utilisent des modèles locaux séparés.",
-            "RapidOCR partage un module anglais + chinois et ne prend pas en charge le russe. Les modules Argos sont directionnels ; une paire sans anglais peut nécessiter deux directions via l'anglais.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["fr"]["rapidocr"],
+            "Les modules Argos sont directionnels ; une paire sans anglais peut nécessiter deux directions via l'anglais.",
             "Les listes affichent uniquement les langues installées et utilisables par le moteur choisi.",
             "Pour supprimer un module, sélectionnez sa ligne installée puis Supprimer la sélection. Un modèle EasyOCR partagé peut servir plusieurs langues proches.",
         ]),
     ],
     "zh": [
         ("语言包", [
-            "请打开 <span class='item-title'>设置 → 语言包</span>，在 OCR 或离线翻译前安装所需语言。识别和翻译过程中不会静默下载。",
+            f"请打开 <span class='item-title'>设置 → {engine_path('zh')}</span>，在 OCR 或离线翻译前安装所需语言。识别和翻译过程中不会静默下载。",
             "Windows 会在获得管理员权限后安装可选 OCR 组件，并显示真实进度。Tesseract 和 EasyOCR 使用各自的本地语言模型。",
-            "RapidOCR 只有一个英语 + 中文共享包，不支持俄语。Argos 语言包有方向，例如 RU→EN；两个非英语语言之间可能需要经英语安装两个方向。",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["zh"]["rapidocr"],
+            "Argos 语言包有方向，例如 RU→EN；两个非英语语言之间可能需要经英语安装两个方向。",
             "下拉列表只显示已安装且可由当前引擎使用的语言。",
             "如需删除语言包，请高亮已安装的行并选择“删除高亮项”。一个共享的 EasyOCR 模型可能同时用于多种相关语言。",
         ]),
     ],
 
     'pt': [('Pacotes de idiomas',
-      ["Abra Configurações <span class='item-title'>Configurações → Pacotes de idiomas</span> e "
+      [f"Abra <span class='item-title'>Configurações → {engine_path('pt')}</span> e "
        'instale os idiomas antes do OCR ou da tradução offline. O reconhecimento e a tradução nunca os '
        'baixam silenciosamente.',
        'Windows instala componentes OCR opcionais com permissão de administrador e mostra progresso '
        'real. Tesseract e EasyOCR usam modelos de idioma local separados.',
-       'RapidOCR possui um pacote compartilhado em inglês + chinês; não suporta russo. Os pacotes '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["pt"]["rapidocr"],
+       'Os pacotes '
        'Argos são direcionais, como RU→EN, e um par que não seja em inglês pode exigir duas direções '
        'através do inglês.',
        'Os seletores de idioma mostram apenas os pacotes instalados e utilizáveis pelo mecanismo '
@@ -6240,12 +6271,13 @@ LANGUAGE_PACKAGE_HELP_CONTENT = {
        'Para remover um pacote, destaque sua linha instalada e escolha Remover destacado. Os modelos '
        'EasyOCR compartilhados podem atender vários idiomas relacionados.'])],
     'it': [('Pacchetti lingua',
-      ["Apri <span class='item-title'>Impostazioni → Pacchetti lingua</span> e installa le lingue "
+      [f"Apri <span class='item-title'>Impostazioni → {engine_path('it')}</span> e installa le lingue "
        "prima dell'OCR o della traduzione offline. Il riconoscimento e la traduzione non li scaricano "
        'mai silenziosamente.',
        'Windows installa componenti OCR opzionali con autorizzazione di amministratore e mostra '
        'progressi reali. Tesseract e EasyOCR utilizzano modelli linguistici locali separati.',
-       'RapidOCR ha un pacchetto inglese + cinese condiviso; non supporta il russo. I pacchetti Argos '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["it"]["rapidocr"],
+       'I pacchetti Argos '
        'sono direzionali, come RU→EN, e una coppia non inglese può richiedere due direzioni tramite '
        "l'inglese.",
        'I selettori della lingua mostrano solo i pacchetti installati e utilizzabili dal motore '
@@ -6254,42 +6286,46 @@ LANGUAGE_PACKAGE_HELP_CONTENT = {
        'modelli EasyOCR condivisi possono supportare diverse lingue correlate.'])],
 
     'ar': [('حزم اللغات',
-      ["افتح <span class='item-title'>الإعدادات → حزم اللغات</span> وثبّت اللغات قبل التعرف على النص "
+      [f"افتح <span class='item-title'>الإعدادات ← {engine_path('ar')}</span> وثبّت اللغات قبل التعرف على النص "
        'أو الترجمة دون اتصال. لا تُنزّل الحزم خفيةً أثناء التعرف أو الترجمة.',
        'يتطلب تثبيت مكونات التعرف الاختيارية في Windows صلاحية المسؤول ويعرض تقدمًا فعليًا. يستخدم '
        'Tesseract وEasyOCR نماذج لغات محلية منفصلة.',
-       'يستخدم RapidOCR حزمة مشتركة للإنجليزية والصينية، ولا يدعم الروسية. حزم Argos خاصة باتجاه محدد، '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["ar"]["rapidocr"],
+       'حزم Argos خاصة باتجاه محدد، '
        'مثل RU→EN، وقد تحتاج الترجمة بين لغتين غير الإنجليزية إلى اتجاهين عبر الإنجليزية.',
        'تعرض قوائم اللغات الحزم المثبتة والقابلة للاستخدام بالمحرك المختار فقط.',
        'لإزالة حزمة، حدد صفها المثبت واختر «إزالة المحدد». قد يخدم نموذج EasyOCR المشترك عدة لغات '
        'متقاربة.'])],
 
     'tr': [('Dil paketleri',
-      ["OCR veya çevrimdışı çeviriden önce <span class='item-title'>Ayarlar → Dil paketleri</span> "
+      [f"OCR veya çevrimdışı çeviriden önce <span class='item-title'>Ayarlar → {engine_path('tr')}</span> "
        'bölümünden dilleri kurun. Tanıma ve çeviri bunları sessizce indirmez.',
        'Windows, isteğe bağlı OCR bileşenlerini yönetici izniyle kurar ve gerçek ilerlemeyi gösterir. '
        'Tesseract ve EasyOCR ayrı yerel modeller kullanır.',
-       'RapidOCR tek bir İngilizce + Çince paketi kullanır; Rusçayı desteklemez. Argos paketleri RU→EN '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["tr"]["rapidocr"],
+       'Argos paketleri RU→EN '
        'gibi yönlüdür; İngilizce dışındaki çiftler İngilizce üzerinden iki yön gerektirebilir.',
        'Dil seçiciler yalnızca seçilen motorun kullanabildiği kurulu paketleri gösterir.',
        "Paketi kaldırmak için kurulu satırını vurgulayıp Vurgulananı kaldır'a basın. Ortak EasyOCR "
        'modelleri birden fazla yakın dili destekleyebilir.'])],
     'hi': [('भाषा पैकेज',
-      ["OCR या ऑफ़लाइन अनुवाद से पहले <span class='item-title'>सेटिंग्स → भाषा पैकेज</span> से भाषाएँ "
+      [f"OCR या ऑफ़लाइन अनुवाद से पहले <span class='item-title'>सेटिंग्स → {engine_path('hi')}</span> से भाषाएँ "
        'इंस्टॉल करें। पहचान और अनुवाद इन्हें चुपचाप डाउनलोड नहीं करते।',
        'Windows वैकल्पिक OCR घटक व्यवस्थापक की अनुमति से इंस्टॉल करता है और वास्तविक प्रगति दिखाता है। '
        'Tesseract और EasyOCR अलग स्थानीय भाषा मॉडल इस्तेमाल करते हैं।',
-       'RapidOCR का साझा अंग्रेज़ी + चीनी पैकेज है; रूसी समर्थित नहीं है। Argos पैकेज RU→EN जैसी दिशा '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["hi"]["rapidocr"],
+       'Argos पैकेज RU→EN जैसी दिशा '
        'में होते हैं; दूसरी भाषाओं के लिए अंग्रेज़ी के रास्ते दो दिशाएँ लग सकती हैं।',
        'भाषा सूचियों में सिर्फ़ चुने इंजन के इंस्टॉल और उपयोग योग्य पैकेज दिखते हैं।',
        'पैकेज हटाने के लिए उसकी इंस्टॉल पंक्ति चुनकर चुना हटाएँ दबाएँ। साझा EasyOCR मॉडल कई संबंधित '
        'भाषाओं के लिए हो सकते हैं।'])],
     'id': [('Paket bahasa',
-      ["Buka <span class='item-title'>Pengaturan → Paket bahasa</span> dan pasang bahasa sebelum OCR "
+      [f"Buka <span class='item-title'>Pengaturan → {engine_path('id')}</span> dan pasang bahasa sebelum OCR "
        'atau terjemahan luring. Pengenalan dan terjemahan tidak mengunduhnya diam-diam.',
        'Windows memasang komponen OCR opsional dengan izin administrator dan menampilkan kemajuan '
        'nyata. Tesseract dan EasyOCR memakai model bahasa lokal terpisah.',
-       'RapidOCR memiliki satu paket Inggris + Mandarin; bahasa Rusia tidak didukung. Paket Argos '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["id"]["rapidocr"],
+       'Paket Argos '
        'berarah, seperti RU→EN; pasangan non-Inggris mungkin memerlukan dua arah melalui bahasa '
        'Inggris.',
        'Pemilih bahasa hanya menampilkan paket terpasang yang dapat digunakan mesin pilihan.',
@@ -6568,7 +6604,7 @@ def help_text(lang, theme="Темная"):
         blocks.append(f'<h3>{title}</h3>')
         blocks.extend(f'<p>{item}</p>' for item in items)
     blocks.append('</body></html>')
-    return "\n".join(blocks)
+    return _current_settings_captions(lang, "\n".join(blocks))
 
 THEMES = {
     "Темная": {
@@ -7549,11 +7585,20 @@ class TranslationResultDialog(QDialog):
         self.result_panel.caption_layout.addWidget(self.source_toggle)
         self.swap_button = LanguageSwapButton(self)
         self.swap_button.setObjectName("translationResultSwap")
-        self.swap_button.setFixedSize(34, 34)
+        self.swap_button.setFixedSize(34, self.source_combo.minimumHeight())
         self.swap_button.setToolTip(tooltip_text(self.text["swap_texts"]))
         self.swap_button.setAccessibleName(self.text["swap_texts"])
         self.swap_button.clicked.connect(self._swap_languages)
         self.editors = QWidget(self)
+        # This slot follows the language fields in the wide layout and
+        # collapses to a single button between stacked editors.
+        self._swap_slot = QWidget(self.editors)
+        self._swap_stack = QVBoxLayout(self._swap_slot)
+        self._swap_stack.setContentsMargins(0, 0, 0, 0)
+        self._swap_stack.setSpacing(0)
+        self._swap_stack.addWidget(self.swap_button, 0, Qt.AlignHCenter)
+        self._swap_stack.addStretch(1)
+        self.source_combo.installEventFilter(self)
         self.body_grid = QGridLayout(self.editors)
         self.body_grid.setContentsMargins(0, 0, 0, 0)
         self.body_grid.setSpacing(10)
@@ -7842,6 +7887,19 @@ class TranslationResultDialog(QDialog):
             self._resize_result_view(target)
         (self.text_edit if collapsed else self.source_edit).setFocus(Qt.OtherFocusReason)
 
+    def eventFilter(self, watched, event):
+        if (watched is getattr(self, 'source_combo', None) and
+                event.type() in (QtCore.QEvent.Move, QtCore.QEvent.Resize, QtCore.QEvent.Show)):
+            self._align_swap_button()
+        return super().eventFilter(watched, event)
+
+    def _align_swap_button(self):
+        offset = 0
+        if self._panel_orientation is True:
+            offset = max(0, self.source_combo.geometry().center().y() - self.swap_button.rect().center().y())
+        if self._swap_stack.contentsMargins().top() != offset:
+            self._swap_stack.setContentsMargins(0, offset, 0, 0)
+
     def _reflow_editors(self):
         if not hasattr(self, "body_grid"):
             return
@@ -7852,13 +7910,14 @@ class TranslationResultDialog(QDialog):
         if orientation == self._panel_orientation:
             return
         self._panel_orientation = orientation
-        for widget in (self.source_panel, self.swap_button, self.result_panel):
+        for widget in (self.source_panel, self._swap_slot, self.result_panel):
             self.body_grid.removeWidget(widget)
         for position in range(3):
             self.body_grid.setColumnStretch(position, 0)
             self.body_grid.setRowStretch(position, 0)
         self.source_panel.setVisible(not self._source_collapsed)
-        self.swap_button.setVisible(not self._source_collapsed)
+        self._swap_slot.setVisible(not self._source_collapsed)
+        self._align_swap_button()
         if self._source_collapsed:
             self.body_grid.addWidget(self.result_panel, 0, 0)
             self.body_grid.setColumnStretch(0, 1)
@@ -7866,13 +7925,13 @@ class TranslationResultDialog(QDialog):
             return
         self.body_grid.addWidget(self.source_panel, 0, 0)
         if horizontal:
-            self.body_grid.addWidget(self.swap_button, 0, 1, Qt.AlignCenter)
+            self.body_grid.addWidget(self._swap_slot, 0, 1)
             self.body_grid.addWidget(self.result_panel, 0, 2)
             self.body_grid.setColumnStretch(0, 1)
             self.body_grid.setColumnStretch(2, 1)
             self.body_grid.setRowStretch(0, 1)
         else:
-            self.body_grid.addWidget(self.swap_button, 1, 0, Qt.AlignCenter)
+            self.body_grid.addWidget(self._swap_slot, 1, 0, Qt.AlignCenter)
             self.body_grid.addWidget(self.result_panel, 2, 0)
             self.body_grid.setColumnStretch(0, 1)
             self.body_grid.setRowStretch(0, 1)
@@ -9118,12 +9177,12 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.open_button.clicked.connect(self.open_session)
         toolbar.addWidget(self.open_button)
 
+        toolbar.addStretch(1)
         self.remove_button = QPushButton(doc_text(self.lang, "remove_file"))
         self.remove_button.setObjectName("docDangerButton")
         self.remove_button.clicked.connect(self.remove_file)
         toolbar.addWidget(self.remove_button)
 
-        toolbar.addStretch(1)
         actions_frame.setLayout(toolbar)
         layout.addWidget(actions_frame)
 
@@ -9217,6 +9276,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             self.original_view = editor
             editor.setPlaceholderText(self._document_hint())
             editor.textChanged.connect(self._on_original_text_changed)
+            editor.selectionChanged.connect(self._sync_document_actions)
         else:
             self.translated_label = label
             self.translated_view = editor
@@ -9422,7 +9482,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.language_arrow.setAccessibleName(hotkey_language_text(self.lang, "swap"))
         self.language_arrow.setToolTip(tooltip_text(hotkey_language_text(self.lang, "swap")))
         self.attach_button.setText(doc_text(self.lang, "attach_file"))
-        self.remove_button.setText(doc_text(self.lang, "remove_file"))
+        self._sync_document_actions()
         self.translate_file_button.setText(doc_text(self.lang, "cancel_translation" if self.translation_running else "translate_file"))
         self.translate_selected_button.setText(doc_text(self.lang, "translate_selected"))
         self.save_button.setText(doc_text(self.lang, "save_translation"))
@@ -10078,13 +10138,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.provider_combo.setToolTip(tooltip_text(
             provider_display_name(self._provider_engine(), self.lang, include_kind=True) if supported
             else doc_text(self.lang, "provider_unavailable_generic")))
-        ready = supported and self.source_combo.count() > 0 and self.target_combo.count() > 0
-        for attribute in ("translate_selected_button", "translate_file_button"):
-            button = getattr(self, attribute, None)
-            if button is not None:
-                canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
-                button.setEnabled((not canceling if attribute == 'translate_file_button' else False)
-                                  if self.translation_running else ready and not self._document_loading)
+        if hasattr(self, 'original_view'):
+            self._sync_document_actions()
         self._update_document_swap_button(pairs=pairs)
 
     def _on_document_provider_changed(self):
@@ -10223,6 +10278,20 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self._set_busy(False)
         self._set_status(doc_text(self.lang, "loaded"))
 
+    def _sync_document_actions(self):
+        # A selection change must not copy a large document into Python or
+        # query installed providers on every mouse move.
+        has_source = not self.original_view.document().isEmpty()
+        busy = self._document_loading or self.translation_running
+        attached = self.current_document is not None or self.session_payload is not None
+        self.remove_button.setText(doc_text(self.lang, "remove_file" if attached else "clear_text"))
+        self.remove_button.setEnabled(not busy and bool(has_source or attached or self.translated_text))
+        ready = (not busy and has_source and self.source_combo.count() > 0
+                 and self.target_combo.count() > 0 and self._provider_supported())
+        canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
+        self.translate_file_button.setEnabled(ready or (self.translation_running and not canceling))
+        self.translate_selected_button.setEnabled(ready and self.original_view.textCursor().hasSelection())
+
     def _set_busy(self, busy, loading=False):
         loading = bool(loading or self._document_loading)
         busy = bool(busy or loading)
@@ -10230,12 +10299,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         has_translation = bool(str(self.translated_text or "").strip())
         self.attach_button.setEnabled(not busy)
         self.open_button.setEnabled(not busy)
-        self.remove_button.setEnabled(not busy)
-        canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
-        ready = not busy and self._provider_supported()
-        self.translate_file_button.setEnabled(not loading and (ready or (self.translation_running and not canceling)))
+        self._sync_document_actions()
         self.translate_file_button.setText(doc_text(self.lang, 'cancel_translation' if self.translation_running else 'translate_file'))
-        self.translate_selected_button.setEnabled(ready)
         self.save_button.setEnabled(not busy and has_translation and not self.translation_error_message_visible)
         self.source_combo.setEnabled(not busy)
         self.target_combo.setEnabled(not busy)
@@ -11384,12 +11449,14 @@ class DarkThemeApp(QMainWindow):
         self._ui_scale_controller = MainWindowScaleController(self)
         self.ui_root = self._ui_scale_controller.canvas
 
-        # Показать приветственное окно, если не отключено
+        # A modal welcome runs its own event loop before the tray or shortcut
+        # listeners exist. Decide about a silent login before creating it.
         update_restart = ('--show-after-update' in sys.argv or
                           any(arg.startswith('--update-ack=') for arg in sys.argv[1:]))
-        welcome_was_due = bool(
-            self.config.get("show_update_info", True) and services and not update_restart
-        )
+        self._shadow_start_pending = services and _should_start_in_shadow_mode(
+            self.start_minimized, update_restart)
+        interactive_start = services and not update_restart and not self._shadow_start_pending
+        welcome_was_due = interactive_start and self.config.get("show_update_info", True)
         if welcome_was_due:
             dlg = WelcomeDialog(self)
             dlg.exec_()
@@ -11457,9 +11524,9 @@ class DarkThemeApp(QMainWindow):
                     force=True,
                 ),
             )
-        if not welcome_was_due and services and not update_restart:
-            QTimer.singleShot(350, self._maybe_show_startup_news)
-        if services and not update_restart:
+        if interactive_start:
+            if not welcome_was_due:
+                QTimer.singleShot(350, self._maybe_show_startup_news)
             QTimer.singleShot(700, self._maybe_start_first_run_guide)
         # Late enough that it never competes with start-up for the network or
         # the user's attention, and after the first-run guide has had its turn.
@@ -11854,7 +11921,7 @@ class DarkThemeApp(QMainWindow):
         try_save_preferences(self, {'main_assistant_visible': bool(visible)}, keep_for_session=not visible)
         preview = getattr(self, 'assistant_preview', None)
         if preview is not None and not sip.isdeleted(preview):
-            preview.setVisible(self.config.get('main_assistant_visible', True) is True)
+            preview.setVisible(self.settings_window is None and self.config.get('main_assistant_visible', True) is True)
         settings = self.settings_window or self._cached_settings_window
         page = getattr(settings, 'settings_assistant_page', None)
         if page is not None and not sip.isdeleted(page):
@@ -11879,6 +11946,10 @@ class DarkThemeApp(QMainWindow):
         if controller is not None:
             self._set_macos_dock_visible(True)
             controller.canvas.show()
+        if getattr(self, '_shadow_start_pending', False) and not self.isMinimized():
+            self._shadow_start_pending = False
+            if getattr(self, '_pending_hotkey_registration_errors', None):
+                self._hotkey_registration_error_timer.start(100)
 
     def hideEvent(self, event):
         controller = getattr(self, '_ui_scale_controller', None)
@@ -12580,6 +12651,12 @@ class DarkThemeApp(QMainWindow):
         self.theme_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
         self.theme_button.clicked.connect(self.request_theme_change)
 
+        from assistant_preview import AssistantPreview
+        self.assistant_preview = AssistantPreview(self, self.current_interface_language, self.ui_root)
+        self.assistant_preview.hide()
+        self.assistant_preview.settings_requested.connect(self._offer_mascot_settings)
+        self.assistant_preview.dismiss_requested.connect(lambda: self.set_main_assistant_visible(False))
+
         self.minimize_button = QPushButton(self.ui_root)
         self.minimize_button.setText("‒")
         self.minimize_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "minimize")))
@@ -12644,6 +12721,7 @@ class DarkThemeApp(QMainWindow):
             for index, button in enumerate(buttons):
                 button.setGeometry(start + index * (size + gap), y, size, size)
                 button.setIconSize(QSize(20, 20) if button is self.flag_button else QSize(24, 24))
+        self.assistant_preview.move(left_inset + len(left) * (size + gap), y)
 
     def create_tray_icon(self):
         self.tray_icon = QSystemTrayIcon(load_icon(resource_path("icons/icon.ico")), self)
@@ -12659,9 +12737,14 @@ class DarkThemeApp(QMainWindow):
         # would hide into a tray that does not exist.
         self.tray_available = bool(QSystemTrayIcon.isSystemTrayAvailable())
         if not self.tray_available:
-            logging.warning("No system tray on this desktop; the window will stay visible.")
+            logging.warning("System tray is unavailable at startup.")
 
     def has_tray(self):
+        # Explorer can finish initializing after the login shortcut. Qt will
+        # add the requested icon when the tray appears. Recheck on demand.
+        if (platform_support.IS_WINDOWS and not getattr(self, 'tray_available', True)
+                and getattr(self, 'tray_icon', None) is not None):
+            self.tray_available = bool(QSystemTrayIcon.isSystemTrayAvailable())
         return bool(getattr(self, "tray_available", True))
 
     def _set_macos_dock_visible(self, visible):
@@ -12939,11 +13022,8 @@ class DarkThemeApp(QMainWindow):
             QTimer.singleShot(1500, lambda: self._on_launch_update_found(latest_version))
             return
         self._last_offered_update = latest_version
-        if self.isVisible() and not self.isMinimized():
-            self.raise_()
-            self.activateWindow()
-        else:
-            self.show_window_from_tray(force_show=True)
+        # The offer has its own top-level window. Leave the user's main
+        # window in the tray, minimized or on its current page.
         settings = self._settings_for_update()
         import update_dialog
         offer = getattr(self, '_launch_update_offer', {})
@@ -13067,7 +13147,7 @@ class DarkThemeApp(QMainWindow):
         if action == "api_connections":
             return getattr(settings_window, "translation_api_button", None)
         if action == "selection_behavior":
-            return getattr(settings_window, "hotkeys_button", None)
+            return getattr(settings_window, "selection_mode_button", None)
         if action == "language_packages":
             return getattr(settings_window, "translation_offline_button", None)
         if action == "hotkeys":
@@ -13115,13 +13195,13 @@ class DarkThemeApp(QMainWindow):
                     changed = True
                 settings = self.settings_window
                 page = GUIDE_SETTING_STEPS.get(action, (None, None, None))[1]
-                if action in {"translator", "result_behavior", "result_window"}:
+                if action in {"translator", "result_behavior", "result_window", "selection_behavior"}:
                     page = PAGE_TRANSLATION
                 elif action in {'language_packages', 'api_connections'}:
                     page = PAGE_APPLICATION
                 elif action in {"ocr_engine", "ocr_behavior"}:
                     page = PAGE_OCR
-                elif action in {"hotkeys", "result_text", "selection_behavior"}:
+                elif action in {"hotkeys", "result_text"}:
                     page = PAGE_APPLICATION
                 elif action == "game_controls":
                     page = PAGE_DYNAMIC
@@ -14451,6 +14531,8 @@ class DarkThemeApp(QMainWindow):
             control = getattr(self, name, None)
             if control is not None:
                 set_widget_stylesheet(control, styled_transparent_button_qss(is_dark))
+        if hasattr(self, 'assistant_preview'):
+            set_widget_stylesheet(self.assistant_preview.button, styled_transparent_button_qss(is_dark))
         if picker is not None:
             self.update_interface_language_button()
 
@@ -15238,9 +15320,6 @@ class DarkThemeApp(QMainWindow):
             except RuntimeError:
                 area = None
         pairs = list(getattr(self, "main_hotkey_references", {}).values())
-        preview = getattr(self, 'assistant_preview', None)
-        if preview is not None:
-            pairs.append(preview.button)
         row_heights = []
         for pair in pairs:
             try:
@@ -15257,11 +15336,8 @@ class DarkThemeApp(QMainWindow):
                 pair.value_label.setStyleSheet(
                     f"font-size: 12px; font-weight:bold; color:{shortcut}; background:transparent; border:none; padding:0; margin:0;"
                 )
-                # Measure text rows first. A mascot thumbnail must fit that
-                # height rather than enlarging the final row of the legend.
                 row_heights.append(max(pair.caption_label.sizeHint().height(),
-                    pair.value_label.fontMetrics().height() if preview is not None and pair is preview.button
-                    else pair.value_label.sizeHint().height()))
+                                       pair.value_label.sizeHint().height()))
             except RuntimeError:
                 continue
 
@@ -15271,9 +15347,6 @@ class DarkThemeApp(QMainWindow):
                 for label in (pair.caption_label, pair.value_label):
                     label.setFixedHeight(row_height)
                 pair.setFixedHeight(row_height + 1)
-            if preview is not None:
-                preview.setFixedHeight(row_height + 1)
-                preview._update_thumbnail()
 
         if isinstance(area, QFrame) and area.layout() is not None:
             area.ensurePolished()
@@ -15341,11 +15414,14 @@ class DarkThemeApp(QMainWindow):
         return box.clickedButton() is open_button
 
     def _offer_hotkey_settings(self, config_key, action_name):
-        if config_key == "radial_menu_hotkey" and platform_support.IS_LINUX:
+        if config_key == "radial_menu_hotkey":
             from radial_settings import RadialSettingsDialog
             dialog = RadialSettingsDialog(self)
             try:
-                return dialog.exec_() == QDialog.Accepted
+                accepted = dialog.exec_() == QDialog.Accepted
+                if accepted:
+                    self.show_main_screen()
+                return accepted
             finally:
                 dialog.deleteLater()
         hotkey = str(self.config.get(config_key, "") or "").strip()
@@ -15410,7 +15486,7 @@ class DarkThemeApp(QMainWindow):
             'ocr_engine', 'translator_engine', 'api_providers',
             'copy_hotkey', 'translate_hotkey', 'fullscreen_translate_hotkey',
             'game_translate_hotkey', 'translate_selection_hotkey',
-            'translate_replace_selection_hotkey', 'toggle_window_hotkey', 'radial_menu_hotkey',
+            'translate_replace_selection_hotkey', 'toggle_window_hotkey', 'radial_menu_hotkey', 'radial_menu_enabled',
             'main_assistant_visible', 'desktop_assistant_mascot', 'desktop_assistant_reactions',
             'hotkey_language_editor_mode', 'main_translation_source_language',
             'main_translation_target_language', 'ocr_translate_source_language',
@@ -15444,11 +15520,13 @@ class DarkThemeApp(QMainWindow):
                     widget.deleteLater()
             self._main_page_widgets = ()
         self.main_layout.setContentsMargins(14, 48, 14, 14)
-        # Share the extra two pixels for the companion heading between
-        # both panel gaps, retaining the full three-row language picker.
         self.main_layout.setSpacing(7)
         self.settings_window = None
         self.set_settings_button_to_settings()
+        if not reuse:
+            self.assistant_preview.language = self.current_interface_language
+            self.assistant_preview.set_mascot(self.config.get('desktop_assistant_mascot'))
+        self.assistant_preview.setVisible(self.config.get('main_assistant_visible', True) is True)
         if reuse:
             for widget in cached:
                 self.main_layout.addWidget(widget)
@@ -15499,30 +15577,9 @@ class DarkThemeApp(QMainWindow):
         )
         self.mainShortcutSectionTitle.setObjectName("mainShortcutSectionTitle")
         self.mainShortcutSectionTitle.setFixedHeight(18)
-        # The grid sizes this label to the text. Leave room for glyph overhang
-        # and a clean strip of the panel on both sides at fractional scales.
         self.mainShortcutSectionTitle.setContentsMargins(6, 0, 6, 0)
         self.mainShortcutSectionTitle.setAlignment(Qt.AlignCenter)
-        # A symmetric header keeps the title centred even with the companion hidden.
-        from assistant_preview import AssistantPreview
-        self.assistant_preview = AssistantPreview(self, self.current_interface_language, self.main_shortcut_section)
-        self.assistant_preview.settings_requested.connect(self._offer_mascot_settings)
-        self.assistant_preview.dismiss_requested.connect(lambda: self.set_main_assistant_visible(False))
-        self.assistant_preview.button.setProperty('lastShortcutRow', True)
-        # The theme measures the final row height after construction. Retain
-        # that size when hidden so the language picker never jumps by a row.
-        preview_policy = self.assistant_preview.sizePolicy()
-        preview_policy.setRetainSizeWhenHidden(True)
-        self.assistant_preview.setSizePolicy(preview_policy)
-        self.assistant_preview.setVisible(self.config.get('main_assistant_visible', True) is True)
-        shortcut_heading = QGridLayout()
-        shortcut_heading.setContentsMargins(6, 0, 6, 0)
-        shortcut_heading.setHorizontalSpacing(0)
-        shortcut_heading.setColumnStretch(0, 1)
-        shortcut_heading.setColumnStretch(2, 1)
-        shortcut_heading.addWidget(self.mainShortcutSectionTitle, 0, 1)
-        shortcut_heading.addWidget(self.assistant_preview, 0, 2, Qt.AlignTrailing | Qt.AlignVCenter)
-        shortcut_section_layout.addLayout(shortcut_heading)
+        shortcut_section_layout.addWidget(self.mainShortcutSectionTitle, 0, Qt.AlignHCenter)
         self.main_shortcut_section_title = self.mainShortcutSectionTitle
 
         self.label = None
@@ -15817,7 +15874,9 @@ class DarkThemeApp(QMainWindow):
         toggle_hk = self.config.get("toggle_window_hotkey", "") or not_set
         from radial_text import radial_text
         radial_caption = main_hotkey_compact_caption(lang, 'radial')
-        radial_hk = (not_set if platform_support.IS_LINUX else self.config.get("radial_menu_hotkey", "") or not_set)
+        radial_hk = '' if platform_support.IS_LINUX else self.config.get('radial_menu_hotkey', '')
+        if not radial_hk:
+            radial_hk = radial_text(lang, 'chord' if self.config.get('radial_menu_enabled') is True else 'setup')
         replace_hk = self.config.get("translate_replace_selection_hotkey", "") or not_set
 
         tr_names = {
@@ -15901,7 +15960,8 @@ class DarkThemeApp(QMainWindow):
             ("radial", radial_reference),
         ):
             hint = radial_text(lang, 'help') if help_key == 'radial' else main_hotkey_tooltip(lang, help_key)
-            help_text = f"{hotkey_settings_prompt_text(lang, 'edit_hint')}\n{hint}"
+            edit = radial_text(lang, 'configure') if help_key == 'radial' else hotkey_settings_prompt_text(lang, 'edit_hint')
+            help_text = f"{edit}\n{hint}"
             help_value = tooltip_text(help_text)
             pair.setToolTip(help_value)
             pair.setAccessibleDescription(help_text)
@@ -16104,6 +16164,7 @@ class DarkThemeApp(QMainWindow):
     def show_settings(self):
         self._remember_interface_language_panel()
         self._close_interface_language_picker(restore_focus=False)
+        self.assistant_preview.hide()
         importer = getattr(self, '_image_importer', None)
         if importer is not None:
             importer.cancel()
@@ -16676,6 +16737,9 @@ class DarkThemeApp(QMainWindow):
     def _flush_hotkey_registration_errors(self):
         from PyQt5 import sip
         if sip.isdeleted(self) or getattr(self, '_hotkey_error_dialog_open', False):
+            return
+        if getattr(self, '_shadow_start_pending', False):
+            # Keep ownership/cancellation information until the first open.
             return
         pending = list(dict.fromkeys(
             text for text, cancelled in self._pending_hotkey_registration_errors
@@ -17332,7 +17396,11 @@ class DarkThemeApp(QMainWindow):
     def minimize_to_tray(self, *, tray_available=None):
         if tray_available is None:
             tray_available = self.has_tray()
-        if not tray_available:
+        # At Windows login a missing tray may be temporary. Even calling
+        # showMinimized() here can flash a never-shown window. A manual
+        # shortcut still restores this instance while Explorer is starting.
+        waiting_for_shell = platform_support.IS_WINDOWS and getattr(self, '_shadow_start_pending', False)
+        if not tray_available and not waiting_for_shell:
             # Hiding without a tray icon would leave no way to bring the app
             # back, so minimize to the taskbar instead.
             self.minimize_to_taskbar()

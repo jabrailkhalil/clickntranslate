@@ -582,5 +582,13 @@ def companion_display_name(language, mascot, appearance='animated'):
 
 def assistant_action_text(language, action):
     """One localized title/description pair for menus and their preferences."""
+    if action == 'engines':
+        from engine_center import text
+        return text(language, 'title'), text(language, 'intro')
+    if action in ('history', 'copy_history', 'settings'):
+        from settings_window import settings_text
+        if action == 'settings':
+            return assistant_text(language, action), settings_text(language, 'settings_page_main')
+        return settings_text(language, action + '_title'), settings_text(language, action + '_view')
     label = assistant_text(language, action)
     return label if isinstance(label, tuple) else (label, assistant_text(language, action + '_hint'))

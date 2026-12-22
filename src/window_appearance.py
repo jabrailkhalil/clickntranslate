@@ -432,6 +432,11 @@ class DialogAppearance(QtCore.QObject):
             for widget in widgets:
                 if widget.layout() is not None:
                     widget.layout().activate()
+            # Scroll-area contents do not participate in the window's size
+            # hint. Let responsive dialogs fit them using the final metrics.
+            fit_content = getattr(window, '_fit_scaled_content', None)
+            if callable(fit_content):
+                fit_content(available)
             window.move(max(available.left(), min(window.x(), available.right() - window.width() + 1)),
                         max(available.top(), min(window.y(), available.bottom() - window.height() + 1)))
             state['last_size'] = window.size()

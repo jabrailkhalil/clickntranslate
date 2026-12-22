@@ -15,7 +15,13 @@ from ui_scaling import DEFAULT_SCALE, desktop_control_scale, native_window_paren
 
 
 DEFAULT_ACTIONS = ('area', 'selection', 'copy', 'screen')
-ALL_ACTIONS = DEFAULT_ACTIONS + ('dynamic', 'replace', 'text', 'documents')
+PANEL_ACTIONS = {
+    'history': 'show_history_view',
+    'copy_history': 'show_copy_history_view',
+    'engines': 'show_ocr_language_manager',
+    'settings': None,
+}
+ALL_ACTIONS = DEFAULT_ACTIONS + ('dynamic', 'replace', 'text', 'documents', *PANEL_ACTIONS)
 WHEEL_CANVAS = 246
 RIM_RADIUS = 120
 
@@ -89,6 +95,33 @@ def _draw_action(painter, action):
         box(-7, -10, 14, 20)
         for y in (-4, 1, 6):
             line(-3, y, 3, y)
+    elif action == 'history':
+        painter.drawArc(QtCore.QRectF(-9, -9, 18, 18), 150 * 16, -306 * 16)
+        line(-9, -10, -9, -4)
+        line(-9, -4, -3, -4)
+        line(0, -5, 0, 0)
+        line(0, 0, 4, 3)
+    elif action == 'copy_history':
+        box(-4, -10, 8, 5)
+        line(-4, -8, -8, -8)
+        line(4, -8, 8, -8)
+        line(-8, -8, -8, 10)
+        line(8, -8, 8, 10)
+        line(-8, 10, 8, 10)
+        line(-4, 0, 4, 0)
+        line(-4, 5, 1, 5)
+    elif action == 'engines':
+        box(-7, -7, 14, 14)
+        box(-3, -3, 6, 6)
+        for side in (-1, 1):
+            for pin in (-4, 0, 4):
+                line(pin, side * 7, pin, side * 10)
+                line(side * 7, pin, side * 10, pin)
+    elif action == 'settings':
+        for y, x in ((-7, 4), (0, -4), (7, 2)):
+            line(-10, y, x - 2, y)
+            painter.drawEllipse(QtCore.QPointF(x, y), 2.4, 2.4)
+            line(x + 2, y, 10, y)
 
 
 class ActionWheel(QtWidgets.QWidget):
@@ -96,7 +129,7 @@ class ActionWheel(QtWidgets.QWidget):
     dismissed = QtCore.pyqtSignal()
 
     def __init__(self, *, presentation='tool', owner=None):
-        on_surface = presentation == 'child'
+        on_surface = presentation in ('child', 'preview')
         local_popup = presentation == 'popup'
         flags = Qt.Widget
         if not on_surface:
@@ -168,6 +201,11 @@ class ActionWheel(QtWidgets.QWidget):
     def mouseMoveEvent(self, event):
         self.highlight(self.index_at(event.globalPos()))
 
+    def leaveEvent(self, event):
+        if self.presentation == 'preview':
+            self.highlight(-1)
+        super().leaveEvent(event)
+
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.clicked.emit(event.globalPos())
@@ -195,7 +233,7 @@ class ActionWheel(QtWidgets.QWidget):
         self.setMask(rounded_clip_region(self.rect(), RIM_RADIUS * scale, inset=inset, stroke_width=scale))
 
     def paintEvent(self, _event):
-        if not self.actions:
+        if not self.actions and self.presentation != 'preview':
             return
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
@@ -206,7 +244,7 @@ class ActionWheel(QtWidgets.QWidget):
         rim = QtCore.QRectF(-RIM_RADIUS, -RIM_RADIUS, 2 * RIM_RADIUS, 2 * RIM_RADIUS)
         core = QtCore.QRectF(-53, -53, 106, 106)
         count = len(self.actions)
-        angle = 360 / count
+        angle = 360 / max(1, count)
         for index, action in enumerate(self.actions):
             start = 90 - index * angle + angle/2
             path = QtGui.QPainterPath()
@@ -229,21 +267,26 @@ class ActionWheel(QtWidgets.QWidget):
         p.setPen(QtGui.QPen(colors['border'], 1))
         p.setBrush(colors['hover'])
         p.drawEllipse(core)
-        label = ('Esc' if self.hover < 0 else
-                 assistant_action_text(self.language, self.actions[self.hover])[0])
+        selected = 0 <= self.hover < count
+        if selected:
+            label = assistant_action_text(self.language, self.actions[self.hover])[0]
+        else:
+            label = f'{count} / {len(available_actions())}' if self.presentation == 'preview' else 'Esc'
         bounds = QtCore.QRectF(-43, -36, 86, 72)
         font = self.font()
         layout = QtGui.QTextOption(Qt.AlignCenter)
         layout.setWrapMode(QtGui.QTextOption.WordWrap)
-        layout.setTextDirection(self.layoutDirection())
+        layout.setTextDirection(self.layoutDirection() if selected else Qt.LeftToRight)
         for pixel_size in range(14, 8, -1):
+            if pixel_size == 11:
+                # Break long compound words before shrinking an entire label
+                # to tiny text in the centre of the wheel.
+                layout.setWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
             font.setPixelSize(pixel_size)
             p.setFont(font)
             extent = p.boundingRect(bounds, label, layout)
             if extent.width() <= bounds.width() and extent.height() <= bounds.height():
                 break
-        else:
-            layout.setWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
         p.setPen(colors['text'])
         p.drawText(bounds, label, layout)
 
@@ -503,6 +546,14 @@ class RadialMenuController(QtCore.QObject):
                 getattr(self.owner, ACTION_METHODS[action])(expected_target=target)
             elif action == 'text':
                 self.owner.open_text_translation()
+            elif action in PANEL_ACTIONS:
+                # The gesture can be used from another app with our window in
+                # the tray. A second invocation must not toggle it back off.
+                self.owner.show_window_from_tray(force_show=True)
+                self.owner.show_settings()
+                method = PANEL_ACTIONS[action]
+                if method:
+                    getattr(self.owner.settings_window, method)()
             else:
                 getattr(self.owner, ACTION_METHODS[action])()
         except Exception:

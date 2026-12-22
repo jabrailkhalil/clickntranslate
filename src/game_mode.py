@@ -779,7 +779,24 @@ def _show_dynamic_window(widget, *, activate=False, raise_window=True):
         widget.activateWindow()
 
 
-def _prepare_game_ocr_variants(qimage):
+def _large_smooth_caption(image):
+    """Detect one tall antialiased line on a light, normalized background."""
+    from PIL import Image
+
+    if image.height < 22:
+        return False
+    # A horizontal projection separates large glyphs from multiple rows of
+    # tiny dialogue. Keep pixel fonts and busy game backgrounds on the old path.
+    rows = image.resize((1, image.height), Image.Resampling.BOX).tobytes()
+    ink = [i for i, value in enumerate(rows) if value < 250]
+    if (len(ink) < 20 or ink[0] == 0 or ink[-1] == image.height - 1
+            or ink[-1] - ink[0] + 1 != len(ink)):
+        return False
+    histogram = image.histogram()
+    return 0 < sum(histogram[:224]) <= sum(histogram[32:224]) * 32
+
+
+def _prepare_game_ocr_variants(qimage, *, windows_ocr=False):
     """Prepare one low-latency, game-font-friendly OCR image."""
     from PIL import Image, ImageEnhance, ImageOps, ImageStat
 
@@ -801,7 +818,12 @@ def _prepare_game_ocr_variants(qimage):
     # Pixel dialogue fonts benefit from moderate enlargement, but continuously
     # processing a 4x image is unnecessarily expensive for ordinary subtitles.
     if image.height < 80:
-        image = image.resize((image.width * 3, image.height * 3), Image.Resampling.NEAREST)
+        # Windows can interpret the jagged edges of 3x antialiased letters as
+        # extra punctuation. A 2x smooth line is also cheaper to recognize.
+        if windows_ocr and _large_smooth_caption(image):
+            image = image.resize((image.width * 2, image.height * 2), Image.Resampling.BICUBIC)
+        else:
+            image = image.resize((image.width * 3, image.height * 3), Image.Resampling.NEAREST)
     elif image.height < 180:
         image = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
     image = ImageEnhance.Contrast(image).enhance(1.45)
@@ -1260,6 +1282,7 @@ class GameRegionSelector(QtWidgets.QWidget):
 class GameTranslationOverlay(QtWidgets.QWidget):
     """Click-through live translation painted over the selected source area."""
 
+    caption_type = QtWidgets.QLabel
     translation_ready = QtCore.pyqtSignal(int, str, str, str)
 
     def __init__(
@@ -1309,6 +1332,12 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._has_shown_translation = False
         self._startup_frame_visible = True
         self._target_suspended = False
+        # Bridge fast subtitle changes without exposing the original between
+        # frames. Never extend the deadline for a stream of superseded jobs.
+        self._caption_deadline = QtCore.QTimer(self)
+        self._caption_deadline.setSingleShot(True)
+        self._caption_deadline.setInterval(280)
+        self._caption_deadline.timeout.connect(self._expire_caption)
         self._bound_window_rect = _window_rect(self.target_window)
         self._bound_offset = (
             self.region.topLeft() - self._bound_window_rect.topLeft()
@@ -1390,7 +1419,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self.original_label.setWordWrap(True)
         self.original_label.hide()
         card_layout.addWidget(self.original_label)
-        self.translation_label = QtWidgets.QLabel("")
+        self.translation_label = self.caption_type("")
         self.translation_label.setObjectName("gameTranslation")
         self.translation_label.setTextFormat(QtCore.Qt.PlainText)
         self.translation_label.setWordWrap(True)
@@ -1512,8 +1541,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             self.status_label.setToolTip("")
         self.status_label.setVisible(visible)
         if visible:
-            # A new source hides the card before translation starts. Showing
-            # its error must not resurrect labels from a previous scene.
+            # A failed handoff must not resurrect the previous scene.
             if not self._last_source_text or self.original_label.text() != self._last_source_text:
                 self.original_label.clear()
                 self.original_label.hide()
@@ -1562,7 +1590,15 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         foreground = _foreground_window()
         return foreground in {self.target_window, int(self.winId())}
 
+    def _expire_caption(self):
+        self._caption_deadline.stop()
+        self.card.hide()
+        self.original_label.clear()
+        self.translation_label.clear()
+        self._update_capture_shape()
+
     def _discard_source(self):
+        self._caption_deadline.stop()
         self.card.hide()
         self._last_source_text = ''
         self._similar_source_text = ''
@@ -1694,6 +1730,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             direct_target = self.target_language if profile(api_provider, self.config)['direct'] else None
             worker = ApiOCRWorker(api_provider, _qimage_to_pil_rgb(qimage),
                                   self.source_language, direct_target, self.config)
+        elif engine.lower() == "windows":
+            variants = _prepare_game_ocr_variants(qimage, windows_ocr=True)
         else:
             variants = _prepare_game_ocr_variants(qimage)
         if engine.lower() == "windows":
@@ -1769,23 +1807,29 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         normalized = normalize_game_ocr_text(text, join_paragraphs=self.config.get('ocr_join_paragraphs', True) is True)
         if not normalized:
             self._empty_ocr_frames += 1
-            self._last_source_text = ''
+            # One dropped recognition is common between two identical reads.
+            # Keep the identity of a *finished* caption too, so we don't pay
+            # for the same translation again or duplicate its history entry.
+            if (self._empty_ocr_frames >= 2 or self.card.isHidden()
+                    or self.original_label.text() != self._last_source_text):
+                self._last_source_text = ''
             self._similar_source_text = ''
             self._pending_source_text = ''
             if self._translation_cancel is not None:
                 self._translation_cancel.set()
             if self._empty_ocr_frames >= 2:
-                self.card.hide()
+                self._expire_caption()
                 if self._has_shown_translation and not self._source_frame.isNull():
                     self._source_frame = QtGui.QImage()
             self._set_status("no_text", active=False)
             return
+        after_gap = self._empty_ocr_frames != 0
         self._empty_ocr_frames = 0
         if normalized == self._last_source_text:
             self._similar_source_text = ''
             self._set_status("waiting")
             return
-        if (not getattr(self, '_ocr_frame_changed', True)
+        if (not after_gap and not getattr(self, '_ocr_frame_changed', True)
                 and game_texts_are_similar(self._last_source_text, normalized, self.similarity)
                 and normalized != self._similar_source_text):
             # A small edit can stay below the pixel threshold forever. Keep
@@ -1796,7 +1840,9 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             return
         self._similar_source_text = ''
         self._last_source_text = normalized
-        self.card.hide()
+        if (self._has_shown_translation and not self.card.isHidden()
+                and self.translation_label.text() and not self._caption_deadline.isActive()):
+            self._caption_deadline.start()
         if translated is None:
             self._start_translation(normalized)
         else:
@@ -1877,12 +1923,14 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             return
         if error or not translated:
             notify_current_activity('error', f'live:{id(self)}')
+            self._expire_caption()
             self._last_source_text = ''
             self._similar_source_text = ''
             self._set_status("translation_error", active=False)
         else:
             notify_current_activity('success', f'live:{id(self)}')
             from ocr import save_translation_history
+            self._caption_deadline.stop()
             self.original_label.setText(source_text)
             self.original_label.setVisible(
                 bool(self.config.get("game_show_original_text", False))
@@ -1903,6 +1951,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         from ocr_readiness import begin_activity, end_activity
         owner = f'game-region:{id(self)}'
         if self.paused:
+            if self._caption_deadline.isActive():
+                self._expire_caption()
             _cancel_game_session(self)
             self._last_frame = ()
             self._last_source_text = ''
@@ -1946,6 +1996,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     def closeEvent(self, event):
         self._timer.stop()
+        self._caption_deadline.stop()
         self._closed = True
         self._source_frame = QtGui.QImage()
         from ocr_readiness import end_activity

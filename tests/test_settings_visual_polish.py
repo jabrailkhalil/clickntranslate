@@ -145,7 +145,8 @@ def test_section_buttons_and_longest_dynamic_names_fit_every_theme_and_zoom(wind
                 assert remember.sizeHint().width() <= remember.width(), context
                 assert template.isVisible() and template.isEnabled(), context
                 assert settings.game_template_controls.width() == settings.game_language_controls.width(), context
-                assert template.width() == 180, context
+                assert not settings.game_delete_template_button.isVisible(), context
+                assert template.width() == settings.game_template_controls.width() == 214, context
                 assert settings.game_interval_controls.width() == settings.game_opacity_controls.width() == 214, context
                 flag_rects = [rect_in(flag, settings.settings_game_page) for flag in (
                     settings.game_pause_inactive_checkbox, settings.game_manual_output_checkbox,

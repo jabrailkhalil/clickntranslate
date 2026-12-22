@@ -32,16 +32,38 @@ _WAYLAND_SHORTCUT_HINT = {
 }
 
 
-_CUSTOMIZE_MENU = {
-    'en': 'Customize menu…', 'ru': 'Настроить меню…', 'es': 'Configurar menú…',
-    'de': 'Menü anpassen…', 'fr': 'Configurer le menu…', 'zh': '自定义菜单…',
-    'pt': 'Configurar menu…', 'it': 'Configura menu…', 'ar': 'تخصيص القائمة…',
-    'tr': 'Menüyü düzenle…', 'hi': 'मेन्यू बदलें…', 'id': 'Atur menu…',
+_SETUP = {
+    'en': ('Open your favorite actions at the pointer with a keyboard shortcut or mouse gesture.',
+           'Keyboard shortcut', 'Hold the right mouse button and click the left one', 'Right + left', 'Set up…'),
+    'ru': ('Задайте клавиши или включите жест мышью для меню у курсора.',
+           'Горячая клавиша', 'Открывать мышью, зажав правую кнопку и нажав левую', 'ПКМ + ЛКМ', 'Настроить…'),
+    'es': ('Asigna un atajo o activa el gesto del ratón para abrir las acciones junto al cursor.',
+           'Atajo de teclado', 'Mantener el botón derecho y pulsar el izquierdo', 'Der. + izq.', 'Configurar…'),
+    'de': ('Öffne Aktionen am Mauszeiger mit einem Tastenkürzel oder einer Mausgeste.',
+           'Tastenkürzel', 'Rechte Maustaste halten und die linke drücken', 'Rechts + links', 'Einrichten…'),
+    'fr': ('Ouvrez vos actions au niveau du pointeur avec un raccourci clavier ou un geste de la souris.',
+           'Raccourci clavier', 'Maintenir le clic droit et appuyer sur le bouton gauche', 'Droit + gauche', 'Configurer…'),
+    'zh': ('设置快捷键或启用鼠标手势，即可在光标处打开常用操作。',
+           '快捷键', '按住鼠标右键再按左键打开', '右键 + 左键', '设置…'),
+    'pt': ('Use um atalho de teclado ou um gesto do mouse para abrir as ações junto ao cursor.',
+           'Atalho de teclado', 'Manter o botão direito pressionado e clicar com o esquerdo', 'Dir. + esq.', 'Configurar…'),
+    'it': ('Apri le azioni accanto al puntatore con una scorciatoia da tastiera o un gesto del mouse.',
+           'Scorciatoia', 'Tieni premuto il tasto destro e premi il sinistro', 'Destro + sinistro', 'Configura…'),
+    'ar': ('عيّن اختصار لوحة مفاتيح أو فعّل إيماءة الفأرة لعرض الإجراءات عند المؤشر.',
+           'اختصار لوحة المفاتيح', 'اضغط مطولًا على زر الفأرة الأيمن ثم اضغط على الزر الأيسر', 'الأيمن ثم الأيسر', 'إعداد…'),
+    'tr': ('İmleçte eylemleri açmak için bir klavye kısayolu ayarlayın veya fare hareketini etkinleştirin.',
+           'Klavye kısayolu', 'Sağ fare düğmesini basılı tutup sol düğmeye bas', 'Sağ + sol', 'Ayarla…'),
+    'hi': ('कर्सर के पास विकल्प खोलने के लिए कीबोर्ड शॉर्टकट सेट करें या माउस जेस्चर चालू करें।',
+           'कीबोर्ड शॉर्टकट', 'माउस का दायाँ बटन दबाए रखकर बायाँ बटन दबाएँ', 'दायाँ + बायाँ', 'सेट करें…'),
+    'id': ('Atur pintasan keyboard atau aktifkan gestur mouse untuk membuka tindakan di posisi kursor.',
+           'Pintasan keyboard', 'Tahan tombol kanan mouse lalu tekan tombol kiri', 'Kanan + kiri', 'Atur…'),
 }
-
-
-def customize_menu(language):
-    return _CUSTOMIZE_MENU.get(language, _CUSTOMIZE_MENU['en'])
+_SETUP_KEYS = ('configure', 'shortcut', 'mouse', 'chord', 'setup')
+_TIME_LABEL = {
+    'en': 'Duration (s)', 'ru': 'Время показа, с', 'es': 'Duración (s)', 'de': 'Dauer (s)',
+    'fr': 'Durée (s)', 'zh': '显示时长（秒）', 'pt': 'Duração (s)', 'it': 'Durata (s)',
+    'ar': 'مدة العرض (ث)', 'tr': 'Süre (sn)', 'hi': 'अवधि (सेकंड)', 'id': 'Durasi (dtk)',
+}
 
 
 def wayland_shortcut_hint(language):
@@ -49,4 +71,8 @@ def wayland_shortcut_hint(language):
 
 
 def radial_text(language, key):
+    if key == 'duration':
+        return _TIME_LABEL.get(language, _TIME_LABEL['en'])
+    if key in _SETUP_KEYS:
+        return _SETUP.get(language, _SETUP['en'])[_SETUP_KEYS.index(key)]
     return _COPY.get(language, _COPY['en'])[_KEYS.index(key)]

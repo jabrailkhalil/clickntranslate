@@ -899,12 +899,24 @@ def test_hotkey_footer_keeps_all_buttons_in_the_fixed_window(window, app, langua
     if language in ('ru', 'ar', 'de', 'en'):
         _image(window, 'home-' + language)
     window.settings_button.click()
-    window.settings_window.show_hotkeys_screen()
+    settings = window.settings_window
+    settings._set_settings_page(0)
+    app.processEvents()
+    radial = settings.radial_settings_button
+    assert radial.isVisible() and radial.text() == radial_text(language, 'title')
+    assert radial.accessibleDescription() == radial_text(language, 'configure')
+    assert radial.width() >= radial.fontMetrics().horizontalAdvance(radial.text()) + 6
+    settings._set_settings_page(1)
+    app.processEvents()
+    mode = settings.selection_mode_button
+    assert mode.isVisible() and mode.width() >= mode.fontMetrics().horizontalAdvance(mode.text()) + 6
+    settings._set_settings_page(0)
+    settings.hotkeys_button.click()
     app.processEvents()
     settings = window.settings_window
     shell = settings.secondary_view_shell
-    controls = (settings.hotkey_hint_label, settings.radial_settings_button,
-                settings.selection_mode_button, settings.hotkey_back_button)
+    controls = (settings.hotkey_hint_label, settings.hotkey_back_button)
+    assert shell.findChildren(QtWidgets.QPushButton) == [settings.hotkey_back_button]
     rectangles = [QtCore.QRect(control.mapTo(shell, QtCore.QPoint()), control.size()) for control in controls]
     assert all(shell.rect().contains(rect) for rect in rectangles)
     assert all(not rect.intersects(other) for i, rect in enumerate(rectangles) for other in rectangles[:i])

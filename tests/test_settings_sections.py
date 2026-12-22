@@ -138,17 +138,18 @@ def test_settings_controls_are_in_the_page_their_behavior_belongs_to(window, app
         (PAGE_APPLICATION, settings.settings_general_page,
          ('ui_scale_control', 'translation_font_control',
           'translation_font_preview', 'autostart_checkbox', 'start_minimized_checkbox',
-          'button_tooltips_checkbox', 'update_check_on_launch_checkbox', 'engines_button')),
+          'button_tooltips_checkbox', 'update_check_on_launch_checkbox', 'engines_button',
+          'radial_settings_button', 'hotkeys_button')),
         (PAGE_TRANSLATION, settings.settings_updates_page,
          ('translator_combo', 'result_window_control', 'copy_translated_checkbox',
           'replace_select_all_checkbox', 'restore_clipboard_checkbox',
-          'close_result_on_outside_click_checkbox', 'capture_memory_modes')),
+          'close_result_on_outside_click_checkbox', 'capture_memory_modes', 'selection_mode_button')),
         (PAGE_OCR, settings.settings_ocr_page,
          ('ocr_engine_combo', 'ocr_join_paragraphs_checkbox', 'keep_visible_checkbox',
           'freeze_screen_checkbox', 'dim_screen_during_ocr_checkbox')),
         (PAGE_DYNAMIC, settings.settings_game_page,
          ('game_source_combo', 'game_target_combo', 'game_remember_template_checkbox',
-          'game_template_combo', 'game_delete_template_button', 'game_launch_button')),
+          'game_template_combo', 'game_launch_button')),
         (PAGE_COMPANION, settings.settings_assistant_page,
          ('desktop_assistant_checkbox',)),
     )
@@ -289,7 +290,7 @@ def test_five_pages_fit_every_theme_and_scale_and_overflow_is_reachable(window, 
 
 
 @pytest.mark.parametrize('locale', tuple(main.INTERFACE_LANGUAGE_BY_CODE))
-def test_all_seven_program_tools_stay_visible_in_the_general_footer(window, app, locale):
+def test_program_tools_stay_visible_in_the_general_footer(window, app, locale):
     window.set_interface_language(locale)
     window.show_settings()
     settings = window.settings_window
@@ -305,16 +306,17 @@ def test_all_seven_program_tools_stay_visible_in_the_general_footer(window, app,
             scroll = settings.application_settings_scroll
             buttons = [getattr(settings, name) for name in (
                 'clear_cache_btn', 'reset_btn', 'update_btn', 'export_settings_btn',
-                'import_settings_btn', 'create_bug_report_btn', 'engines_button', 'hotkeys_button')]
+                'import_settings_btn', 'create_bug_report_btn', 'engines_button', 'hotkeys_button',
+                'radial_settings_button')]
             context = (locale, theme, scale)
-            # The seven program tools remain, alongside the unified Engines
-            # entry. Six grid units provide three columns, then two halves.
-            assert panel.layout().rowCount() == 3 and panel.layout().columnCount() == 6
-            assert len(panel.findChildren(QtWidgets.QAbstractButton)) == len(buttons) == 8
+            assert panel.layout().rowCount() == panel.layout().columnCount() == 3
+            assert len(panel.findChildren(QtWidgets.QAbstractButton)) == len(buttons) == 9
+            assert [panel.layout().itemAtPosition(0, i).widget() for i in range(3)] == buttons[-3:]
+            assert panel.layout().itemAtPosition(2, 2).widget() is settings.reset_btn
             for index in range(panel.layout().count()):
                 row, column, row_span, column_span = panel.layout().getItemPosition(index)
                 assert row_span == 1
-                assert column_span == (3 if row == 2 else 2)
+                assert column_span == 1
             assert page.rect().contains(rect_in(panel, page)), context
             assert not settings.application_settings_scroll.isAncestorOf(panel)
             assert scroll.horizontalScrollBar().maximum() == 0, context
@@ -345,6 +347,7 @@ def test_general_tool_buttons_keep_their_existing_connected_actions(window, app)
         ('update_btn', 'check_for_updates'), ('export_settings_btn', 'request_export_settings'),
         ('import_settings_btn', 'request_import_settings'), ('hotkeys_button', 'show_hotkeys_screen'),
         ('engines_button', 'show_ocr_language_manager'),
+        ('radial_settings_button', '_show_radial_options'),
     )
     with ExitStack() as stack:
         callbacks = [(button, stack.enter_context(mock.patch.object(SettingsWindow, handler)))

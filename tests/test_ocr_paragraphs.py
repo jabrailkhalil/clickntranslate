@@ -247,7 +247,8 @@ def test_dynamic_paragraphs_reach_the_actual_translation_call(enabled):
     owner.__dict__.update(
         _closed=False, paused=False, _target_is_active=lambda: True,
         config={'ocr_join_paragraphs': enabled, 'translator_engine': 'Google'},
-        _last_source_text='', _translation_busy=False, _revision=0,
+        _last_source_text='', _empty_ocr_frames=0, _has_shown_translation=False,
+        _translation_busy=False, _revision=0,
         source_language='en', target_language='ar', card=SimpleNamespace(hide=mock.Mock()),
         _set_status=mock.Mock(), translation_ready=mock.Mock())
     owner._start_translation = MethodType(game_mode.GameTranslationOverlay._start_translation, owner)

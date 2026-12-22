@@ -12,6 +12,7 @@ from button_styles import button_qss
 from number_controls import NumberStepper
 from settings_window import DropDownCombo, compact_combo_style
 from dynamic_templates import TemplateStore, decode_rect, encode_rect, output_style, text
+from text_direction import directional_text_flags, text_option
 from windows_overlay import configure_surface, rounded_region, set_surface_region
 
 
@@ -598,8 +599,54 @@ def open_template_builder(owner, on_saved=None):
     return selector
 
 
+class _FittedCaption(QtWidgets.QLabel):
+    """Keep the selected output rectangle and use the preferred size when it fits."""
+
+    _fit_key = None
+
+    def _fit_font(self, painter, bounds, text, options):
+        font = self.font()
+        key = (hash(text), bounds.size(), font, self.logicalDpiY(), self.devicePixelRatioF())
+        if self._fit_key == key:
+            return self._fitted_font
+        preferred = font.pixelSize()
+        candidate = QtGui.QFont(font)
+        low, high = min(10, preferred), preferred
+        while low < high:
+            # Try the actual setting first. Short subtitles only need one pass.
+            size = preferred if high == preferred else (low + high + 1) // 2
+            candidate.setPixelSize(size)
+            painter.setFont(candidate)
+            extent = painter.boundingRect(bounds, text, options)
+            if extent.width() <= bounds.width() and extent.height() <= bounds.height():
+                low = size
+            else:
+                high = size - 1
+        if low > 0:
+            candidate.setPixelSize(low)
+        self._fit_key, self._fitted_font = key, candidate
+        return candidate
+
+    def paintEvent(self, event):
+        text = self.text()
+        bounds = QtCore.QRectF(self.contentsRect())
+        if not text or bounds.isEmpty():
+            return
+        painter = QtGui.QPainter(self)
+        # The text's leading edge follows the translation, independently of
+        # the settings UI. Do not mirror the explicit right edge a second time.
+        options = text_option(text, directional_text_flags(text) | QtCore.Qt.AlignAbsolute | QtCore.Qt.AlignTop)
+        options.setWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
+        painter.setFont(self._fit_font(painter, bounds, text, options))
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(bounds, text, options)
+        painter.end()
+
+
 class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     """OCR reads region; this window paints only the translated text elsewhere."""
+
+    caption_type = _FittedCaption
 
     def __init__(self, region, source_language, target_language, target_window=0, *, output_region, style=None, start_delay_ms=0):
         self._remember_output_rect(output_region)
@@ -610,7 +657,6 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         super().__init__(region, source_language, target_language, target_window, start_delay_ms=start_delay_ms)
         self.translation_label.clear()
         self.translation_label.setTextFormat(QtCore.Qt.PlainText)
-        self.translation_label.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
         self.layout().setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
         self.translation_label.setMinimumSize(0, 0)
         self.translation_label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
@@ -762,6 +808,11 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         if self.output_rect == self.region:
             self._output_frame = image
             return True
+        # A solid locked card hides every pixel in the second rectangle.
+        # Do not keep reading another monitor just to paint over those pixels.
+        if self.output_style['locked'] and self.output_style['opacity'] == 100:
+            self._output_frame = QtGui.QImage()
+            return True
         from ocr import grab_screen_pixmap
         destination = QtCore.QRect(self.output_rect)
         screen = QtWidgets.QApplication.screenAt(destination.center())
@@ -781,8 +832,20 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         if platform_support.IS_WINDOWS:
-            if not self._output_frame.isNull():
-                painter.drawImage(self.rect(), self._output_frame)
+            solid = (not self.card.isHidden() and self.output_style['locked']
+                     and self.output_style['opacity'] == 100)
+            if not solid and not self._output_frame.isNull():
+                frame = self._output_frame
+                if self.output_rect == self.region and not self.card.isHidden():
+                    # In-place subtitles should pick up the scene colours, not
+                    # a second set of glyphs. Keep transparent and relocated
+                    # outputs sharp. The OCR worker always gets the original.
+                    step = round(32 * (self.output_style['opacity'] / 100) ** 2)
+                    if step > 1:
+                        frame = frame.scaled(max(1, self.width() // step), max(1, self.height() // step),
+                                             QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+                        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+                painter.drawImage(self.rect(), frame)
             else:
                 painter.fillRect(self.rect(), QtGui.QColor('#121016' if self.config.get('theme') != 'Светлая' else '#f5f3f7'))
         if not self.output_style['locked']:
@@ -791,12 +854,16 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         painter.end()
 
     def _update_capture_shape(self):
-        if not hasattr(self, 'card'):
+        if not platform_support.IS_WINDOWS or not hasattr(self, 'card'):
+            return
+        shape = (self.size(), self.card.isHidden(), self.output_style['locked'])
+        if shape == getattr(self, '_output_shape', None):
             return
         region = rounded_region(self.rect(), 4) if not self.card.isHidden() else QtGui.QRegion()
         if not self.output_style['locked']:
             region |= QtGui.QRegion(self.rect()) - QtGui.QRegion(self.rect().adjusted(1, 1, -1, -1))
         set_surface_region(self, region, windows=platform_support.IS_WINDOWS)
+        self._output_shape = shape
 
     def _set_status(self, key, active=True):
         self._diagnostic_status = key
@@ -855,7 +922,8 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         self._update_capture_shape()
 
     def _clear_inactive_scene(self):
-        preview = self._has_shown_translation and not self.card.isHidden() and self._can_preview_caption()
+        preview = (self._has_shown_translation and not self._caption_deadline.isActive()
+                   and not self.card.isHidden() and self._can_preview_caption())
         self._output_frame = QtGui.QImage()
         super()._clear_inactive_scene()
         if preview:
@@ -1194,6 +1262,8 @@ class OutputControls(QtWidgets.QFrame):
         if self._closing:
             return
         overlay = overlay or self.overlay
+        if not message and not self._errors and self.error_label.isHidden():
+            return
         if message:
             self._errors[overlay] = message
         else:

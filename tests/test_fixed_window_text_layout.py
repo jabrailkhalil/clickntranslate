@@ -114,11 +114,16 @@ class FixedWindowTextLayoutTest(unittest.TestCase):
                         self.assertTrue(caption.isHidden(), 'Redundant headings stay off-layout')
                     rail = self.window.assistant_preview
                     self.assertTrue(rail.isVisible())
-                    section = self.window.main_shortcut_section
-                    portrait = self.rect_in(section, rail)
-                    self.assertTrue(section.rect().contains(portrait))
-                    self.assertFalse(portrait.intersects(self.rect_in(section, self.window.main_shortcut_section_title)))
-                    self.assertLess(portrait.bottom(), self.rect_in(section, self.window.hotkey_language_bar).top())
+                    root = self.window.ui_root
+                    portrait = self.rect_in(root, rail)
+                    theme = self.rect_in(root, self.window.theme_button)
+                    flag = self.rect_in(root, self.window.flag_button)
+                    title = self.window.title_bar
+                    self.assertTrue(title.geometry().contains(portrait))
+                    self.assertEqual(portrait.left() - theme.right(), theme.left() - flag.right())
+                    self.assertLess(portrait.right(), title.geometry().center().x() -
+                                    title.fontMetrics().horizontalAdvance(title.text()) // 2)
+                    self.assertLess(portrait.bottom(), self.rect_in(root, self.window.main_text_section).top())
                     self.assertTrue(self.window.text_input.accessibleName())
                     self.assertTrue(self.window.main_result_view.accessibleName())
                     for panel, name in ((self.window.main_shortcut_section, "mainShortcutSectionTitle"),):

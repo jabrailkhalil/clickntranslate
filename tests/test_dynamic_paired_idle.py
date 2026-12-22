@@ -70,6 +70,21 @@ def test_output_border_keeps_a_live_background_after_unlocking(destination):
     assert overlay._output_frame.isNull()
 
 
+def test_solid_locked_output_needs_no_destination_capture_until_transparency_returns(destination):
+    overlay, source, capture = destination
+    overlay.change_style(opacity=100, locked=True)
+    source.fill(QtGui.QColor('#dddddd'))
+    overlay._process_frame(source)
+    overlay._consume_ocr_result('Hello', 'Привет')
+    overlay._process_frame(source)
+    assert overlay.card.isVisible() and overlay._output_frame.isNull()
+    assert capture.call_count == 2 and overlay._start_ocr.call_count == 3
+    overlay.change_style(opacity=88)
+    overlay._process_frame(source)
+    assert capture.call_count == 3 and overlay._output_frame == capture.return_value.toImage()
+    assert overlay._start_ocr.call_count == 3
+
+
 def test_moved_result_while_resuming_retries_on_the_next_tick(destination):
     overlay, source, capture = destination
     def move(*_):

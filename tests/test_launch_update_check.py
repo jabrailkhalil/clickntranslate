@@ -226,7 +226,7 @@ class LaunchPromptTest(unittest.TestCase):
         with mock.patch("update_dialog.dialog_for"):
             for _ in range(2):
                 main.DarkThemeApp._on_launch_update_found(app, "10.0.0")
-        app.show_window_from_tray.assert_called_once_with(force_show=True)
+        app.show_window_from_tray.assert_not_called()
         app.settings_window._on_update_check_result.assert_called_once_with(main.json.dumps(offer))
 
     def test_active_manual_download_is_left_alone(self):

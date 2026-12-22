@@ -304,6 +304,21 @@ def test_automatic_offer_keeps_home_open_and_can_be_skipped(window, app, offer):
     assert not panel.isVisible() and window.settings_window is None
 
 
+def test_automatic_offer_in_shadow_shows_only_the_update_dialog(window, app, offer):
+    window.minimize_to_tray(tray_available=True)
+    window._launch_update_offer = offer
+    with mock.patch.object(window, "show_window_from_tray", wraps=window.show_window_from_tray) as restore:
+        window._on_launch_update_found(offer["latest_version"])
+        app.processEvents()
+        panel = window._cached_settings_window._update_progress
+        assert panel.isVisible() and panel.extra.isVisible()
+        assert not window.isVisible()
+        restore.assert_not_called()
+        panel.reject()
+        app.processEvents()
+        assert not window.isVisible()
+
+
 def test_keyboard_browser_choice_opens_public_tag_for_a_custom_feed(window, offer, monkeypatch):
     name = offer['asset_name']
     asset = dict(name=name, browser_download_url='https://packages.example.invalid/' + name)
