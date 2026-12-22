@@ -270,7 +270,10 @@ def _hover_tooltip_document(widget, anchor):
     owner = widget.property('_q_stylesheet_parent')
     factor = interface_scale_factor(widget=owner if isinstance(owner, QtWidgets.QWidget) else widget)
     font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont)
-    font.setPixelSize(max(12, round(13 * factor)))
+    # Small CJK fallback fonts lose interior strokes on low-DPI displays.
+    # Apply the same minimum to measurement and painting.
+    minimum_px = 15 if re.search(r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]', text) else 12
+    font.setPixelSize(max(minimum_px, round(13 * factor)))
     font.setWeight(QtGui.QFont.Normal)
     font.setItalic(False)
     document = QtGui.QTextDocument()

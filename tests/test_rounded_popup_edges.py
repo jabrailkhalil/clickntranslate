@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 from unittest import mock
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtTest import QTest
 
 from classic_style import classic_palette
@@ -239,22 +239,39 @@ def test_popup_row_tooltip_respects_disabled_hover_help(app):
 
 @pytest.mark.parametrize('dark',[True,False])
 @pytest.mark.parametrize('locale',['ru','ar'])
-def test_actual_frameless_dialogs_keep_transparent_corners_and_full_frames(window,app,dark,locale):
+def test_actual_frameless_dialogs_keep_transparent_corners_and_full_frames(window,app,dark,locale,monkeypatch):
     import main
     from assistant_settings import AssistantActionsDialog
     from desktop_assistant import AssistantMenu
+    monkeypatch.setattr("ocr_readiness.selected", lambda *_args, **_kwargs: None)
     window.set_interface_language(locale)
     if (window.current_theme!='Светлая')!=dark: window.toggle_theme()
     dialogs=[AssistantActionsDialog(window),
              main.TranslationResultDialog(window,'Result',auto_copy=False,lang=locale,
                                           source_text='Source',source_lang='en',target_lang='ru'),
              main.DocumentTranslationDialog(window),
-             main.WelcomeDialog(window), main.HotkeyLanguageDialog(window),
-             AssistantMenu(locale,dark)]
-    try:
+             main.WelcomeDialog(window), AssistantMenu(locale,dark)]
+
+    def open_dialogs():
         for dialog in dialogs:
             dialog.show()
+            yield dialog
+        # Qt.Popup closes on focus loss. Finish the previous window's
+        # native deactivation before opening it through its real owner.
+        window.activateWindow()
+        if app.platformName() == 'windows':
+            assert QTest.qWaitForWindowActive(window, 3000)
+        app.processEvents()
+        window.show_hotkey_language_dialog(mode='ocr')
+        popup = window._hotkey_language_dialog
+        assert popup is not None
+        dialogs.append(popup)
+        yield popup
+
+    try:
+        for dialog in open_dialogs():
             for _ in range(6): app.processEvents()
+            assert not sip.isdeleted(dialog) and dialog.isVisible()
             mask = dialog.mask()
             if uses_alpha_surface(dialog):
                 assert mask.isEmpty()
@@ -272,7 +289,8 @@ def test_actual_frameless_dialogs_keep_transparent_corners_and_full_frames(windo
             dialog.hide()
     finally:
         for dialog in dialogs:
-            dialog.close();dialog.deleteLater()
+            if not sip.isdeleted(dialog):
+                dialog.close();dialog.deleteLater()
 
 
 def test_tooltip_copy_formatting_does_not_require_or_create_a_gui_application():
