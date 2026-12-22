@@ -25,7 +25,7 @@ from settings_window import LanguageSwapButton
 from capture_widgets import CaptureLanguageCombo as DropDownCombo
 from assistant_motion import notify_current_activity
 from window_appearance import style_capture_controls
-from ocr_text_layout import (ocr_box_bounds, ocr_text_from_items, windows_line_text,
+from ocr_text_layout import (ocr_box_bounds, ocr_text_from_items, windows_ocr_lines, windows_word_rects,
                              parse_ocr_rows as _parse_easyocr_output,
                              parse_rapidocr_output as _parse_rapidocr_output)
 
@@ -1222,7 +1222,7 @@ def _run_tesseract_ocr_image_with_cmd(pil_image, tess_cmd, tess_lang, context, s
 
 
 def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, session_id, cancel_check=None, join_paragraphs=False):
-    from component_runtime import tesseract_generation, recognize_tesseract
+    from component_runtime import tesseract_generation, recognize_tesseract, tesseract_row_options
     generation = tesseract_generation(tess_cmd)
     options = {'cancel_check': cancel_check} if cancel_check is not None else {}
     if not generation:
@@ -1243,7 +1243,7 @@ def _run_tesseract_ocr_image_leased(pil_image, tess_cmd, tess_lang, context, ses
         if cancel_check and cancel_check():
             logging.info(f"[OCR:{session_id}] Tesseract interrupted before psm={psm}; context={context}")
             return ""
-        tess_config = f"--oem 3 --psm {psm}"
+        tess_config = " ".join((f"--oem 3 --psm {psm}", *tesseract_row_options(tess_lang)))
         try:
             started = time.perf_counter()
             if join_paragraphs:
@@ -1494,6 +1494,8 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                 from component_runtime import run_cancellable
                 runner = run_cancellable
                 options['check_cancel'] = lambda: check_cancel(cancel_check)
+            command, environment = platform_support.owned_worker_command(
+                command, worker_environment(managed=runtime is not None))
             completed = runner(
                 [*command, request_path],
                 capture_output=True,
@@ -1503,7 +1505,7 @@ def _call_native_ocr_worker(request, pil_variants=None, timeout=1800, *, cancel_
                 timeout=timeout,
                 startupinfo=startupinfo,
                 creationflags=creationflags,
-                env=worker_environment(managed=runtime is not None),
+                env=environment,
                 **options,
             )
         output = (completed.stdout or "").strip()
@@ -3041,23 +3043,17 @@ def _windows_ocr_result_to_text(recognized, *, join_paragraphs=False):
 
     lines_text = []
     positioned = []
-    for line in lines:
-        try:
-            line_text = windows_line_text(line)
-            if not line_text:
-                line_text = str(line.text or "")
-        except Exception:
-            line_text = str(getattr(line, "text", "") or "")
+    for line_text, words in windows_ocr_lines(lines):
         line_text = line_text.strip()
         if line_text:
             lines_text.append(line_text)
             if join_paragraphs:
-                try:
-                    rects = [word.bounding_rect for word in line.words]
+                rects = windows_word_rects(words)
+                if rects:
                     left, top = min(r.x for r in rects), min(r.y for r in rects)
                     right, bottom = max(r.x+r.width for r in rects), max(r.y+r.height for r in rects)
                     positioned.append((left, top, right-left, bottom-top, line_text))
-                except (AttributeError, ValueError, TypeError):
+                else:
                     positioned.append((None, None, None, None, line_text))
     if join_paragraphs:
         from ocr_paragraphs import paragraph_text, merge_text_lines
@@ -3594,31 +3590,7 @@ class OCRWorker(QtCore.QThread):
 
     @staticmethod
     def _extract_result_text(recognized, *, join_paragraphs=False):
-        if join_paragraphs:
-            return _windows_ocr_result_to_text(recognized, join_paragraphs=True)
-        recognized_text = ""
-        if not recognized:
-            return recognized_text
-        try:
-            # Проверяем lines через try/except (hasattr вызывает ошибку импорта collections)
-            lines = recognized.lines
-            if lines:
-                lines_text = []
-                for line in lines:
-                    try:
-                        line_text = windows_line_text(line)
-                    except Exception:
-                        line_text = line.text
-                    lines_text.append(line_text)
-                recognized_text = "\n".join(lines_text)
-            else:
-                debug_log("recognized.lines is empty")
-                logging.warning("Windows OCR returned empty result")
-        except AttributeError:
-            debug_log("ERROR: recognized has no 'lines' attribute")
-        except Exception as e:
-            _log_ocr_exception("Error accessing recognized OCR lines", e)
-        return recognized_text
+        return _windows_ocr_result_to_text(recognized, join_paragraphs=join_paragraphs)
 
     def run(self):
         debug_log("OCRWorker.run() started")
@@ -6709,7 +6681,7 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
         data_dir = _configure_installed_tesseract_data(command, language)
         if not data_dir:
             raise _MissingTesseractLanguage(language)
-        from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract
+        from component_runtime import tesseract_generation, tesseract_lease, recognize_tesseract, tesseract_row_options
         generation = tesseract_generation(command)
         try:
             if generation:
@@ -6720,7 +6692,8 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
                 import pytesseract
                 _configure_pytesseract_system_environment(pytesseract)
                 with _tesseract_model_scope(data_dir, command, cancel_check):
-                    data = _system_tesseract_positions(pytesseract, image, language, timeout=60)
+                    data = _system_tesseract_positions(pytesseract, image, language, timeout=60,
+                                                       config=" ".join(tesseract_row_options(language)))
         except Exception:
             if cancel_check and cancel_check():
                 return []
@@ -6778,18 +6751,17 @@ def _windows_ocr_lines_in_image(recognized, width, height):
     transform.rotate(angle)
     transform.translate(-width / 2.0, -height / 2.0)
     lines = []
-    for line in recognized.lines:
-        words = list(line.words)
-        if not words:
+    for text, words in windows_ocr_lines(recognized.lines):
+        rects = windows_word_rects(words)
+        if not rects:
             continue
         boxes = []
-        for word in words:
-            rect = word.bounding_rect
+        for rect in rects:
             boxes.append(transform.mapRect(QtCore.QRectF(rect.x, rect.y, rect.width, rect.height)))
         bounds = QtCore.QRectF(boxes[0])
         for box in boxes[1:]:
             bounds = bounds.united(box)
-        text = windows_line_text(line).strip()
+        text = text.strip()
         if text:
             lines.append((*bounds.getRect(), text))
     logging.info("Windows OCR layout: angle=%.3f, image=%sx%s, lines=%s", angle, width, height, len(lines))

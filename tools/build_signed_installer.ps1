@@ -49,7 +49,9 @@ if (-not $CompilerPath) { throw 'Inno Setup 6 ISCC.exe was not found.' }
 # $f and $q are Inno Setup's filename/quote substitutions, not shell expansion.
 # Escape literal dollar signs in the script path for the Inno command parser.
 $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-$signCommand = '$q{0}$q -NoProfile -NonInteractive -File $q{1}$q -FilePath $f -CertificateThumbprint {2} -CertificateStoreLocation {3}' -f `
+# ISCC starts a new process, which does not inherit the build shell's policy.
+# Permit the local checkout while retaining signature checks for downloads.
+$signCommand = '$q{0}$q -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $q{1}$q -FilePath $f -CertificateThumbprint {2} -CertificateStoreLocation {3}' -f `
     $powershell.Replace('$', '$$'), $signScript.Replace('$', '$$'), $CertificateThumbprint, $CertificateStoreLocation
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 & (Join-Path $repoRoot '.venv\Scripts\python.exe') (Join-Path $repoRoot 'src/release_manifest.py') verify $PackageRoot $version

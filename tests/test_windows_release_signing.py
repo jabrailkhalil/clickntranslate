@@ -104,12 +104,13 @@ def test_inno_calls_the_signing_gate_and_cannot_complete_without_a_certificate(p
         pytest.skip("Inno Setup is not installed on this runner")
     # A small disposable package exercises the actual tools/installer/uninstaller
     # signing hook without building or installing the full application.
-    command = f'$q{POWERSHELL}$q -NoProfile -NonInteractive -File $q{SIGN_SCRIPT}$q -FilePath $f'
+    script = str(SIGN_SCRIPT).replace('$', '$$')
+    command = f'$q{POWERSHELL}$q -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $q{script}$q -FilePath $f'
     result = subprocess.run([
         str(compiler), f"/DSourceDir={package}", f"/DReleaseDir={tmp_path / 'output'}",
         "/DSignRelease=1", "/Fsigning-gate-test", f"/Scntsign={command}",
         str(ROOT / "tools/installer/ClicknTranslate.iss"),
-    ], capture_output=True, text=True, timeout=90)
+    ], capture_output=True, encoding="oem", timeout=90)
     assert result.returncode != 0
     output = result.stdout + result.stderr
     assert "A trusted code-signing certificate is required" in output

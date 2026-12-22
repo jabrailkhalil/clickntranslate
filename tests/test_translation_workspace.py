@@ -111,6 +111,90 @@ def test_typing_in_result_translates_that_draft_and_keeps_it_visible(workspace, 
         main.save_translation_history.assert_not_called()
 
 
+@pytest.mark.parametrize("field,code,pair,engine", [
+    ("engine_combo", "google", ("en", "ru"), "google"),
+    ("target_combo", "ja", ("en", "ja"), "lingva"),
+    ("source_combo", "ru", ("ru", "en"), "lingva"),
+])
+def test_browsing_choices_does_not_send_or_move_an_edited_result(
+        workspace, requests, monkeypatch, field, code, pair, engine):
+    translate = mock.Mock(return_value="Translated on request")
+    monkeypatch.setattr(translater, "translate_text", translate)
+    workspace.translate_button.click()
+    stale = workspace._request_id
+    cancelled = workspace._cancel_event
+    draft = "Личный черновик\n日本語\u00a0👩‍💻"
+    workspace.text_edit.setPlainText(draft)
+    assert cancelled.is_set()
+    requests.pop()()
+    assert translate.call_args.kwargs["cancel_callback"]()
+    translate.reset_mock()
+    combo = getattr(workspace, field)
+    combo.setCurrentIndex(combo.findData(code))
+    workspace._retranslated_signal.emit(stale, "Late reply", "")
+
+    assert not requests
+    assert workspace.source_edit.toPlainText() == "Hello world"
+    assert main._translation_editor_text(workspace.text_edit) == draft
+    assert workspace.translate_button.isEnabled()
+    main.save_translation_history.assert_not_called()
+    main.platform_support.copy_text.assert_not_called()
+
+    workspace.translate_button.click()
+    assert len(requests) == 1
+    requests.pop()()
+    assert translate.call_count == 1
+    assert translate.call_args.args == (draft, *pair)
+    assert translate.call_args.kwargs["engine"] == engine
+    assert workspace.text_edit.toPlainText() == "Translated on request"
+    main.save_translation_history.assert_called_once_with(draft, "Translated on request", pair[1])
+
+
+def test_declining_a_missing_model_keeps_both_drafts_for_retry(workspace, requests, monkeypatch):
+    import translation_availability
+
+    workspace.set_window_engine("argos")
+    workspace.text_edit.setPlainText("Unsaved result")
+    issue = translation_availability.MissingProvider("argos", "en", "ru")
+    monkeypatch.setattr(translation_availability, "missing_provider", lambda *_args: issue)
+    recover = mock.Mock(return_value=None)
+    monkeypatch.setattr(main, "_resolve_translation_provider", recover)
+    workspace.translate_button.click()
+    recover.assert_called_once()
+    assert not requests
+    assert workspace.source_edit.toPlainText() == "Hello world"
+    assert workspace.text_edit.toPlainText() == "Unsaved result"
+    assert workspace.translate_button.isEnabled()
+    monkeypatch.setattr(translation_availability, "missing_provider", lambda *_args: None)
+    translate = mock.Mock(return_value="Retry result")
+    monkeypatch.setattr(translater, "translate_text", translate)
+    workspace.translate_button.click()
+    requests.pop()()
+    assert translate.call_args.args == ("Unsaved result", "en", "ru")
+    assert workspace.text_edit.toPlainText() == "Retry result"
+
+
+def test_edits_made_while_choosing_another_provider_cancel_the_old_retry(workspace, requests, monkeypatch):
+    import translation_availability
+
+    workspace.set_window_engine("argos")
+    workspace.text_edit.setPlainText("First edit")
+    issue = translation_availability.MissingProvider("argos", "en", "ru")
+    monkeypatch.setattr(translation_availability, "missing_provider", lambda *_args: issue)
+
+    def choose(*_args):
+        workspace.text_edit.setPlainText("New edit while choosing")
+        return "google"
+
+    monkeypatch.setattr(main, "_resolve_translation_provider", choose)
+    workspace.translate_button.click()
+    assert not requests
+    assert workspace.source_edit.toPlainText() == "Hello world"
+    assert workspace.text_edit.toPlainText() == "New edit while choosing"
+    assert workspace.engine_combo.currentData() == "argos"
+    assert workspace.translate_button.isEnabled()
+
+
 def test_latest_source_edit_takes_priority_over_an_earlier_result_edit(workspace, requests, monkeypatch):
     translate = mock.Mock(return_value='Ответ')
     monkeypatch.setattr(translater, 'translate_text', translate)

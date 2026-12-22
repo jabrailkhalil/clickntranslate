@@ -25,6 +25,34 @@ requirements. They are the intended path for a future publicly trusted signer.
 The previous SignPath application history follows; no SignPath approval or
 sponsorship is claimed for this release.
 
+## Build unsigned Windows packages on GitHub Actions
+
+The [Windows build workflow](../.github/workflows/windows.yml) runs on a
+GitHub-hosted Windows x64 machine. To test a commit, open **Actions → Windows
+build → Run workflow** and select a branch that contains the workflow. Manual
+runs become available once the workflow is on the default branch. Pushing to
+`windows-ci` also starts a build. A `v*` tag must match the version in
+`src/app_version.py`. Use a branch for testing because tags also trigger the
+separate release workflow.
+
+The job tests packaging, builds the five executables from the checked-out
+commit and generates the program manifest. It creates a portable ZIP and an
+Inno Setup installer from the same directory. It checks the ZIP, installs the
+EXE in a temporary directory, verifies the installed files and runs the
+installed application's isolated smoke test.
+
+Download `windows-unsigned-<version>-x64` from the run's **Artifacts**
+section within 14 days. Extract the outer archive and compare each file's
+`Get-FileHash -Algorithm SHA256` output with the run summary and its
+`.sha256` file. The job has read-only repository access. It uses no signing
+key and leaves GitHub Releases and the public download table unchanged.
+
+If the project is accepted, configure the [SignPath GitHub integration](https://docs.signpath.io/trusted-build-systems/github)
+for the approved repository and signing policy. Sign the application executables
+before generating the manifest, sign the embedded uninstaller during Inno
+Setup packaging and sign the installer before computing final checksums.
+Repeat verification against those signed files before distribution.
+
 ## Obtain a trusted signing identity
 
 For this GPL-3.0 open-source project, an application has been sent to

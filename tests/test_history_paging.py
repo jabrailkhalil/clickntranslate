@@ -134,8 +134,11 @@ def test_theme_refresh_reuses_loaded_cards_and_scroll_position(history, app):
         assert (values[1]+.05)/(values[0]+.05)>=4.5
 
 
-def test_tab_from_the_last_materialized_card_loads_the_next_batch(history, app):
+def test_tab_from_the_last_materialized_card_loads_the_next_batch(history, app, monkeypatch):
     settings,prefix,_path,_records,_show=history
+    # Tab changes the application's input mode, even after this window closes.
+    # Restore the previous mode with the rest of the per-test overrides.
+    monkeypatch.setattr(app._keyboard_navigation, 'keyboard', False)
     pager=pager_for(settings,prefix)
     last=pager._last_button
     last.setFocus(QtCore.Qt.TabFocusReason)
@@ -144,6 +147,7 @@ def test_tab_from_the_last_materialized_card_loads_the_next_batch(history, app):
     assert len(pager.cards)>=2*HistoryCardPager.BATCH_SIZE
     target=pager.cards[HistoryCardPager.BATCH_SIZE].findChild(QtWidgets.QPushButton,'historyCopyButton')
     assert settings.parent.ui_root.focusWidget() is target
+    assert app._keyboard_navigation.keyboard
 
 
 def test_deleted_scroll_rejects_delayed_callbacks(history, app):

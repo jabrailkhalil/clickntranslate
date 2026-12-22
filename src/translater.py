@@ -1346,6 +1346,11 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
             from component_runtime import worker_environment
             check_cancel(cancel_callback)
             time_left()
+            environment = worker_environment(managed=runtime is not None)
+            command, environment = platform_support.owned_worker_command(command, environment)
+            # Environment preparation can outlive a short deadline or a closed window.
+            check_cancel(cancel_callback)
+            time_left()
             process = subprocess.Popen(
                 command,
                 stdout=stdout_file,
@@ -1355,7 +1360,7 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                 errors="replace",
                 startupinfo=startupinfo,
                 creationflags=creationflags,
-                env=worker_environment(managed=runtime is not None),
+                env=environment,
             )
             while process.poll() is None:
                 if cancel_sent_at is None and cancel_callback and cancel_callback():
@@ -1845,7 +1850,8 @@ def translate_text(
     cached = cache.get(text, engine)
     if cached:
         print(f"Using cached translation ({len(text)} chars)")
-        return cached
+        # Older cache entries can contain a provider's trimmed reply.
+        return restore_boundary_whitespace(text, cached)
 
     online_engines = ['google', 'lingva', 'mymemory', 'libretranslate']
 
@@ -1863,6 +1869,7 @@ def translate_text(
     def _cache_and_return(result, actual_engine=None):
         """Save translation to cache and return."""
         result = _validated_translation(result, actual_engine or engine)
+        result = restore_boundary_whitespace(text, result)
         cache.save(text, result, actual_engine or engine)
         return result
 

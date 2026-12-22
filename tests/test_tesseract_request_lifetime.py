@@ -14,6 +14,11 @@ import component_runtime as runtime
 import ocr
 
 
+# A Windows venv launcher can leave its interpreter running when the launcher
+# is killed. Own the actual child and skip unrelated site initialization.
+_CHILD_PYTHON = (getattr(sys, '_base_executable', None) or sys.executable, '-I', '-S')
+
+
 TSV = (
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
     '5\t1\t1\t1\t1\t1\t10\t20\t40\t22\t95\t"Hello\n'
@@ -83,13 +88,12 @@ def test_cancel_reaps_busy_child_and_leaves_next_request_intact(tmp_path, monkey
 
     def redirected(command, *args, **kwargs):
         assert command[0] == engine
-        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
-        kwargs['creationflags'] = kwargs.get('creationflags', 0) | flags
+        kwargs['creationflags'] = kwargs.get('creationflags', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         if command[1] == '--version':
-            return spawn([sys.executable, '-I', str(script), '--version'], *args, **kwargs)
+            return spawn([*_CHILD_PYTHON, str(script), '--version'], *args, **kwargs)
         source = Path(command[1])
         assert source.is_file()
-        child = spawn([sys.executable, '-I', str(script), 'second' if children else 'first',
+        child = spawn([*_CHILD_PYTHON, str(script), 'second' if children else 'first',
                        'txt' if mode == 'plain' else 'tsv', command[2]], *args, **kwargs)
         children.append((child, source))
         return child
@@ -135,6 +139,47 @@ def test_native_tsv_does_not_treat_recognized_quotes_as_csv(monkeypatch, tmp_pat
     assert values['left'] == [10, 55, 10]
 
 
+@pytest.mark.parametrize("language,expected", [("ar", True), ("en", False)])
+def test_short_vowelled_rows_survive_fullscreen_and_region_ocr(engine, monkeypatch, language, expected):
+    """Simulate Tesseract discarding a whole line as noise before word recognition."""
+    data = Path(engine).parent / 'tessdata'
+    (data / 'ara.traineddata').write_bytes(b'model')
+    monkeypatch.setattr(ocr, '_configure_installed_tesseract_data', lambda *_: str(data))
+    sample = 'مَلِك' if expected else 'King'
+    saw_options = []
+
+    def recognized(arguments):
+        preserve = 'textord_noise_rejrows=0' in arguments
+        saw_options.append(preserve)
+        return sample if preserve == expected else ''
+
+    if runtime.tesseract_generation(engine):
+        def run(arguments, **kwargs):
+            word = recognized(arguments)
+            if arguments[-1] == 'tsv':
+                word = TSV.splitlines()[0] + '\n5\t1\t1\t1\t1\t1\t10\t20\t40\t22\t95\t' + word + '\n'
+            return subprocess.CompletedProcess(arguments, 0, stdout=word)
+        monkeypatch.setattr(subprocess, 'run', run)
+    else:
+        import pytesseract
+
+        def positions(*args, **kwargs):
+            return dict(text=[recognized(kwargs.get('config', '').split())], left=[10], top=[20],
+                        width=[40], height=[22], block_num=[1], par_num=[1], line_num=[1])
+
+        monkeypatch.setattr(pytesseract, 'image_to_data', positions)
+        monkeypatch.setattr(pytesseract, 'image_to_string',
+                            lambda *args, **kwargs: recognized(kwargs.get('config', '').split()))
+
+    image = Image.new("RGB", (380, 190), "white")
+    assert ocr._recognize_image_layout(image, 'tesseract', language) == [(10, 20, 40, 22, sample)]
+    for paragraphs in (False, True):
+        result = ocr._run_tesseract_ocr_image_with_cmd(
+            image, engine, 'ara' if expected else 'eng', 'fixture', 'fixture', join_paragraphs=paragraphs)
+        assert result.strip() == sample
+    assert saw_options == [expected] * 3
+
+
 def test_timeout_reaps_hung_worker_and_closes_pipes(monkeypatch):
     children = []
     spawn = subprocess.Popen
@@ -147,7 +192,7 @@ def test_timeout_reaps_hung_worker_and_closes_pipes(monkeypatch):
     monkeypatch.setattr(subprocess, 'Popen', observed)
     with pytest.raises(runtime.ComponentError, match='timeout'):
         runtime.run_cancellable(
-            [sys.executable, '-I', '-c', 'import time; time.sleep(20)'],
+            [*_CHILD_PYTHON, '-c', 'import time; time.sleep(20)'],
             timeout=.1, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
     child, = children
@@ -171,7 +216,7 @@ def test_initial_version_probe_can_be_canceled(engine, monkeypatch):
 
     def version(command, **kwargs):
         assert command == [engine, '--version']
-        process = spawn([sys.executable, '-I', '-c', 'import time; time.sleep(20)'], **kwargs)
+        process = spawn([*_CHILD_PYTHON, '-c', 'import time; time.sleep(20)'], **kwargs)
         children.append(process)
         return process
 

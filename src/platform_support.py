@@ -95,6 +95,22 @@ def no_window_kwargs():
     }
 
 
+def owned_worker_command(command, environment):
+    """Keep the Popen handle attached to the worker in a Windows Python venv."""
+    if (sys.platform != "win32" or getattr(sys, "frozen", False)
+            or sys.prefix == sys.base_prefix or environment is None
+            or len(command) < 2 or command[0] != sys.executable
+            or not str(command[1]).lower().endswith(".py")):
+        return command, environment
+    interpreter = getattr(sys, "_base_executable", None)
+    if not interpreter or interpreter == sys.executable or not os.path.isfile(interpreter):
+        return command, environment
+    # CPython's Windows venv redirector starts another process. Killing the
+    # redirector alone can leave requests running with private files open.
+    # Give the interpreter the same venv location the redirector would pass.
+    return [interpreter, *command[1:]], {**environment, "__PYVENV_LAUNCHER__": sys.executable}
+
+
 def _path_is_inside(path, root):
     """Whether *path* lives below *root*, tolerating different drives."""
     if not path or not root:

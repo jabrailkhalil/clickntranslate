@@ -1279,6 +1279,16 @@ class GameRegionSelector(QtWidgets.QWidget):
         self.deleteLater()
 
 
+def _schedule_initial_scan(overlay, delay_ms, callback):
+    # Closing a session and deleting its widgets are separate Qt events.
+    # Keep a handle so closeEvent can cancel a pending first scan immediately.
+    timer = QtCore.QTimer(overlay)
+    timer.setSingleShot(True)
+    timer.timeout.connect(callback)
+    timer.start(delay_ms)
+    return timer
+
+
 class GameTranslationOverlay(QtWidgets.QWidget):
     """Click-through live translation painted over the selected source area."""
 
@@ -1453,8 +1463,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._timer.setInterval(self.interval_ms)
         self._timer.timeout.connect(self._scan_once)
         QtWidgets.QApplication.instance().screenRemoved.connect(self._screen_removed)
-        QtCore.QTimer.singleShot(
-            180 + max(0, int(start_delay_ms)), self._start_scanning
+        self._initial_scan_timer = _schedule_initial_scan(
+            self, 180 + max(0, int(start_delay_ms)), self._start_scanning
         )
 
     def _start_scanning(self):
@@ -1995,6 +2005,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             event.accept()
 
     def closeEvent(self, event):
+        self._initial_scan_timer.stop()
         self._timer.stop()
         self._caption_deadline.stop()
         self._closed = True
@@ -2354,7 +2365,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._screen.geometryChanged.connect(self._display_changed)
         self._screen.logicalDotsPerInchChanged.connect(self._display_changed)
         self._screen.physicalDotsPerInchChanged.connect(self._display_changed)
-        QtCore.QTimer.singleShot(220, self._scan_once)
+        self._initial_scan_timer = _schedule_initial_scan(self, 220, self._scan_once)
         from ocr_readiness import begin_activity
         begin_activity(f'game-fullscreen:{id(self)}', self.config.get('ocr_engine', ''))
 
@@ -2879,6 +2890,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         from ocr_readiness import end_activity
         end_activity(f'game-fullscreen:{id(self)}')
         notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
+        self._initial_scan_timer.stop()
         self._timer.stop()
         _reset_fullscreen_scene(self)
         self._closed = True
