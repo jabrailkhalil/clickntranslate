@@ -4,9 +4,11 @@
 
 <h1 align="center">Click’n’Translate</h1>
 
+<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=%E0%A4%A1%E0%A4%BE%E0%A4%89%E0%A4%A8%E0%A4%B2%E0%A5%8B%E0%A4%A1&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · डाउनलोड"></a></p>
+
 <p align="center">गेम और ऐप के लिए मुफ़्त, ओपन सोर्स स्क्रीन अनुवादक। गेम के किसी संवाद के चारों ओर बॉक्स बनाएँ और उसे अपनी भाषा में पढ़ें। शुरुआत के लिए API कुंजी की ज़रूरत नहीं है।</p>
 
-<p align="center"><strong><a href="#download">डाउनलोड करें</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">गेम के संवाद का अनुवाद कैसे करें (EN)</a> · <a href="#android">Android</a></p>
+<p align="center"><strong><a href="#download">डाउनलोड करें</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">गेम के संवाद का अनुवाद कैसे करें (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">योगदानकर्ता</a></p>
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="गेम के संवाद का अनुवाद कैसे करें" width="600"></p>
 
@@ -67,6 +69,20 @@ APK इंस्टॉल करें, भाषाएँ चुनें औ�
 ![Windows पर अपडेट](../images/update-demo.gif)
 
 1.8.2 से 1.8.3 पर अपडेट। वीडियो में डाउनलोड वाला हिस्सा तेज़ चलाया गया है।
+
+<a name="contributors"></a>
+
+## योगदानकर्ताओं की रैंकिंग
+
+<!-- contributors:start -->
+
+| स्थान | योगदानकर्ता | PR | अंक |
+| --- | --- | ---: | ---: |
+| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+
+<!-- contributors:end -->
+
+[पूरी रैंकिंग और अंक देने के नियम](../CONTRIBUTORS.md) · [योगदान कैसे दें](../../.github/CONTRIBUTING.md)
 
 ## सहायता और लिंक
 

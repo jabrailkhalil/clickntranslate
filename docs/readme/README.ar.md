@@ -4,9 +4,11 @@
 
 <h1 align="center">Click’n’Translate</h1>
 
+<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=%D8%A7%D9%84%D8%AA%D9%86%D8%B2%D9%8A%D9%84%D8%A7%D8%AA&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · التنزيلات"></a></p>
+
 <p align="center">مترجم شاشة مجاني ومفتوح المصدر للألعاب والتطبيقات. ارسم إطارًا حول جملة في اللعبة لتقرأها بلغتك. يمكنك البدء من دون مفتاح API.</p>
 
-<p align="center"><strong><a href="#download">تنزيل</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">كيفية ترجمة حوار لعبة (EN)</a> · <a href="#android">Android</a></p>
+<p align="center"><strong><a href="#download">تنزيل</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">كيفية ترجمة حوار لعبة (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">المساهمون</a></p>
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="كيفية ترجمة حوار لعبة" width="600"></p>
 
@@ -67,6 +69,20 @@
 ![التحديث على Windows](../images/update-demo.gif)
 
 تحديث من 1.8.2 إلى 1.8.3. سُرّع مقطع التنزيل في التسجيل.
+
+<a name="contributors"></a>
+
+## ترتيب المساهمين
+
+<!-- contributors:start -->
+
+| الترتيب | المساهم | PR | النقاط |
+| --- | --- | ---: | ---: |
+| 🥇 | [&lrm;@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+
+<!-- contributors:end -->
+
+[الترتيب الكامل وطريقة احتساب النقاط](../CONTRIBUTORS.md) · [كيفية المساهمة](../../.github/CONTRIBUTING.md)
 
 ## المساعدة والروابط
 

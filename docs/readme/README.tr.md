@@ -4,9 +4,11 @@
 
 <h1 align="center">Click’n’Translate</h1>
 
+<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=indirmeler&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · indirmeler"></a></p>
+
 <p align="center">Oyunlar ve uygulamalar için ücretsiz ve açık kaynaklı ekran çevirmeni. Bir repliğin etrafına kutu çizerek çevirisini okuyabilirsiniz. Başlamak için API anahtarı gerekmez.</p>
 
-<p align="center"><strong><a href="#download">İndir</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Oyun metni nasıl çevrilir? (EN)</a> · <a href="#android">Android</a></p>
+<p align="center"><strong><a href="#download">İndir</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Oyun metni nasıl çevrilir? (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">Katkıda bulunanlar</a></p>
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Oyun metni nasıl çevrilir?" width="600"></p>
 
@@ -67,6 +69,20 @@ APK’yı yükleyin, dilleri seçin ve ekran çevirisini başlatın. Diğer uygu
 ![Windows’ta güncelleme](../images/update-demo.gif)
 
 1.8.2 sürümünden 1.8.3 sürümüne geçiş. İndirme bölümü hızlandırılmıştır.
+
+<a name="contributors"></a>
+
+## Katkı sıralaması
+
+<!-- contributors:start -->
+
+| Sıra | Katılımcı | PR | Puan |
+| --- | --- | ---: | ---: |
+| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+
+<!-- contributors:end -->
+
+[Tam sıralama ve puanlama](../CONTRIBUTORS.md) · [Nasıl katkı sağlanır?](../../.github/CONTRIBUTING.md)
 
 ## Yardım ve bağlantılar
 

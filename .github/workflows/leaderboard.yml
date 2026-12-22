@@ -1,0 +1,41 @@
+name: Refresh community leaderboard
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 3 * * *'
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: community-leaderboard
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'jabrailkhalil/clickntranslate' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Score merged contributions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/contributor_board.py
+      - name: Update standings when scores change
+        run: |
+          git add -- README.md docs/readme/README.*.md docs/CONTRIBUTORS.md docs/CONTRIBUTORS.ru.md
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name jabrailkhalil
+          git config user.email 78273416+jabrailkhalil@users.noreply.github.com
+          git commit -m 'Refresh contributor standings'
+          git push origin HEAD:main

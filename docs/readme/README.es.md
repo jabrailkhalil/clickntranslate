@@ -4,9 +4,11 @@
 
 <h1 align="center">Click’n’Translate</h1>
 
+<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=descargas&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · descargas"></a></p>
+
 <p align="center">Traductor de pantalla gratuito y de código abierto para juegos y aplicaciones. Enmarca un diálogo y léelo en tu idioma. Puedes empezar sin clave de API.</p>
 
-<p align="center"><strong><a href="#download">Descargar</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cómo traducir un juego (EN)</a> · <a href="#android">Android</a></p>
+<p align="center"><strong><a href="#download">Descargar</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cómo traducir un juego (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">Colaboradores</a></p>
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Cómo traducir un juego" width="600"></p>
 
@@ -67,6 +69,20 @@ Instala el APK, elige los idiomas e inicia la traducción de pantalla. Autoriza 
 ![Actualizar en Windows](../images/update-demo.gif)
 
 Actualización de 1.8.2 a 1.8.3. La descarga se muestra a cámara rápida.
+
+<a name="contributors"></a>
+
+## Clasificación de colaboradores
+
+<!-- contributors:start -->
+
+| Puesto | Colaborador | PR | Puntos |
+| --- | --- | ---: | ---: |
+| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+
+<!-- contributors:end -->
+
+[Clasificación y puntuación](../CONTRIBUTORS.md) · [Cómo colaborar](../../.github/CONTRIBUTING.md)
 
 ## Ayuda y enlaces
 

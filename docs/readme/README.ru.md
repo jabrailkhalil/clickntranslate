@@ -4,9 +4,11 @@
 
 <h1 align="center">Click’n’Translate</h1>
 
+<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=%D0%B7%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · загрузки"></a></p>
+
 <p align="center">Бесплатный переводчик экрана с открытым исходным кодом для игр и приложений. Обведите реплику персонажа, и на экране появится перевод. Начать можно без API-ключа.</p>
 
-<p align="center"><strong><a href="#download">Скачать</a></strong> · <a href="https://clickn.dev/ru/guides/game-translation/">Как переводить текст в игре</a> · <a href="#android">Android</a></p>
+<p align="center"><strong><a href="#download">Скачать</a></strong> · <a href="https://clickn.dev/ru/guides/game-translation/">Как переводить текст в игре</a> · <a href="#android">Android</a> · <a href="#contributors">Участники</a></p>
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Как переводить текст в игре" width="600"></p>
 
@@ -67,6 +69,20 @@
 ![Как проходит обновление на Windows](../images/update-demo.gif)
 
 Обновление с 1.8.2 до 1.8.3. Ожидание загрузки на записи ускорено.
+
+<a name="contributors"></a>
+
+## Рейтинг участников
+
+<!-- contributors:start -->
+
+| Место | Участник | PR | Баллы |
+| --- | --- | ---: | ---: |
+| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+
+<!-- contributors:end -->
+
+[Как начисляются баллы](../CONTRIBUTORS.ru.md) · [Как помочь](../../.github/CONTRIBUTING.md)
 
 ## Помощь и ссылки
 

@@ -4,9 +4,11 @@
 
 <h1 align="center">Click’n’Translate</h1>
 
+<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=unduhan&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · unduhan"></a></p>
+
 <p align="center">Penerjemah layar gratis dan bersumber terbuka untuk gim dan aplikasi. Tandai dialog di layar untuk membacanya dalam bahasa Anda. Anda bisa langsung mulai tanpa kunci API.</p>
 
-<p align="center"><strong><a href="#download">Unduh</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cara menerjemahkan dialog gim (EN)</a> · <a href="#android">Android</a></p>
+<p align="center"><strong><a href="#download">Unduh</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">Cara menerjemahkan dialog gim (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">Kontributor</a></p>
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="Cara menerjemahkan dialog gim" width="600"></p>
 
@@ -67,6 +69,20 @@ Pasang APK, pilih bahasa, lalu mulai terjemahan layar. Izinkan tampilan di atas 
 ![Pembaruan di Windows](../images/update-demo.gif)
 
 Pembaruan dari 1.8.2 ke 1.8.3. Bagian pengunduhan dipercepat dalam rekaman.
+
+<a name="contributors"></a>
+
+## Peringkat kontributor
+
+<!-- contributors:start -->
+
+| Posisi | Kontributor | PR | Poin |
+| --- | --- | ---: | ---: |
+| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+
+<!-- contributors:end -->
+
+[Peringkat lengkap dan aturan poin](../CONTRIBUTORS.md) · [Cara berkontribusi](../../.github/CONTRIBUTING.md)
 
 ## Bantuan dan tautan
 

@@ -4,9 +4,11 @@
 
 <h1 align="center">Click’n’Translate</h1>
 
+<p align="center"><a href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=%E4%B8%8B%E8%BD%BD%E6%AC%A1%E6%95%B0&amp;labelColor=352b46&amp;color=7955a5" alt="GitHub · 下载次数"></a></p>
+
 <p align="center">免费开源的屏幕翻译工具，适用于游戏和应用。框选一句游戏对白，即可看到译文。无需 API 密钥即可开始使用。</p>
 
-<p align="center"><strong><a href="#download">下载</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">如何翻译游戏对白 (EN)</a> · <a href="#android">Android</a></p>
+<p align="center"><strong><a href="#download">下载</a></strong> · <a href="https://clickn.dev/en/guides/game-translation/">如何翻译游戏对白 (EN)</a> · <a href="#android">Android</a> · <a href="#contributors">贡献者</a></p>
 
 <p align="center"><img src="../images/translation-demo-v2.gif" alt="如何翻译游戏对白" width="600"></p>
 
@@ -67,6 +69,20 @@
 ![在 Windows 上更新](../images/update-demo.gif)
 
 从 1.8.2 更新到 1.8.3。下载过程已加速播放。
+
+<a name="contributors"></a>
+
+## 贡献者排行榜
+
+<!-- contributors:start -->
+
+| 排名 | 贡献者 | PR | 积分 |
+| --- | --- | ---: | ---: |
+| 🥇 | [@artloop](https://github.com/artloop) | [1](https://github.com/jabrailkhalil/clickntranslate/pull/7) | **15** |
+
+<!-- contributors:end -->
+
+[完整排名与积分规则](../CONTRIBUTORS.md) · [参与贡献](../../.github/CONTRIBUTING.md)
 
 ## 帮助与链接
 
