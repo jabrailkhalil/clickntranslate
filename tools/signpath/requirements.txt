@@ -1,0 +1,2 @@
+# Authenticode validation on the Windows x64 CI runner, outside the app venv.
+lief==0.17.6 --hash=sha256:5a34d651eb82e24a113f837b1a961d23e155be41d72bf39a37407854c6597a8b

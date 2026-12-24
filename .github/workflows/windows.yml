@@ -2,13 +2,20 @@ name: Windows build
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Windows candidate (never publishes a release)
+        type: choice
+        options: [unsigned, signpath-prepare, signpath-test]
+        default: unsigned
   push:
     branches: [windows-ci]
     tags: ['v*']
 
-# This workflow prepares unsigned candidates only. It cannot change a release.
+# Test signing is opt-in. No write permission, tags or releases.
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -18,11 +25,31 @@ jobs:
   windows:
     name: Windows x64 installer and portable ZIP
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 75
+    environment: ${{ inputs.mode == 'signpath-test' && 'signpath-test' || '' }}
     env:
+      MODE: ${{ inputs.mode || 'unsigned' }}
+      OUTPUT_NAME: ${{ inputs.mode == 'signpath-test' && 'windows-signpath-test' || 'windows-unsigned' }}
       PYTHONUTF8: '1'
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
     steps:
+      - name: Require an authorized manual run on the signing branch
+        if: env.MODE == 'signpath-test'
+        shell: pwsh
+        env:
+          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          CERT: ${{ vars.SIGNPATH_TEST_CERT_SHA256 }}
+          HAS_TOKEN: ${{ secrets.SIGNPATH_TEST_API_TOKEN != '' }}
+        run: |
+          if ($env:GITHUB_REPOSITORY -ne 'jabrailkhalil/clickntranslate' -or
+              $env:GITHUB_REF -ne 'refs/heads/windows-signpath-test' -or
+              $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or
+              $env:GITHUB_ACTOR -ne 'jabrailkhalil') { throw 'Test signing is restricted to the maintainer.' }
+          if (!$env:ORG -or !$env:PROJECT -or $env:CERT -notmatch '^[a-f0-9]{64}$' -or $env:HAS_TOKEN -ne 'true') {
+            throw 'Configure the signpath-test environment before requesting signatures.'
+          }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -63,6 +90,7 @@ jobs:
             'tests/test_release_manifest.py'
             'tests/test_windows_portable_archive.py'
             'tests/test_windows_release_signing.py'
+            'tests/test_signpath_candidate.py'
             'tests/test_winrt_packaging.py'
           )
           ./.venv/Scripts/python.exe tools/run_regression_tests.py @tests
@@ -71,23 +99,115 @@ jobs:
         shell: pwsh
         run: ./tools/stage_release.ps1 -Version $env:APP_VERSION -StageName windows-ci
 
+      - name: Prepare the uninstaller and collect only our own programs
+        if: env.MODE != 'unsigned'
+        shell: pwsh
+        run: |
+          python -m pip install --no-deps --only-binary=:all: --require-hashes -r tools/signpath/requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $inno = (New-Item -ItemType Directory -Path build/signpath/inno -Force).FullName
+          $stage = (Resolve-Path releases/windows-ci/ClicknTranslate).Path
+          # With no SignTool, Inno stops on the first pass to request an offline signature.
+          & $env:ISCC "/DMyAppVersion=$env:APP_VERSION" "/DSourceDir=$stage" "/DReleaseDir=$inno" "/DSignPathUninstallerDir=$inno" tools/installer/ClicknTranslate.iss
+          if ($LASTEXITCODE -eq 0) { throw 'Inno did not request the offline uninstaller signature.' }
+          python tools/signpath/candidate.py prepare-program
+
+      - name: Upload the exact program input for SignPath
+        if: env.MODE != 'unsigned'
+        id: program
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signpath-program-input-${{ github.run_attempt }}
+          path: build/signpath/program-input/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+      - name: Request test signature for program
+        if: env.MODE == 'signpath-test'
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_TEST_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: test-signing
+          artifact-configuration-slug: windows-program
+          github-artifact-id: ${{ steps.program.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1200
+          output-artifact-directory: build/signpath/program-signed
+
+      - name: Verify and apply the program signatures
+        if: env.MODE == 'signpath-test'
+        shell: pwsh
+        env:
+          SIGNPATH_TEST_CERT_SHA256: ${{ vars.SIGNPATH_TEST_CERT_SHA256 }}
+        run: |
+          python tools/signpath/candidate.py apply-program
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Package the same verified files as ZIP and EXE
         shell: pwsh
         run: |
           $stage = (Resolve-Path releases/windows-ci/ClicknTranslate).Path
-          $out = (New-Item -ItemType Directory -Path releases/windows-unsigned).FullName
+          $out = (New-Item -ItemType Directory -Path releases/$env:OUTPUT_NAME).FullName
           $base = "Click-n-Translate-$env:APP_VERSION-windows"
           ./.venv/Scripts/python.exe tools/package_windows_portable.py $stage "$out/$base-portable-x64.zip" $env:APP_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $env:ISCC /Qp "/DMyAppVersion=$env:APP_VERSION" "/DSourceDir=$stage" "/DReleaseDir=$out" "/F$base-x64-installer" tools/installer/ClicknTranslate.iss
+          $extra = @()
+          if ($env:MODE -eq 'signpath-test') {
+            $extra += "/DSignPathUninstallerDir=$((Resolve-Path build/signpath/inno).Path)"
+          }
+          & $env:ISCC @extra /Qp "/DMyAppVersion=$env:APP_VERSION" "/DSourceDir=$stage" "/DReleaseDir=$out" "/F$base-x64-installer" tools/installer/ClicknTranslate.iss
+
+      - name: Isolate the completed installer for the second signing request
+        if: env.MODE != 'unsigned'
+        shell: pwsh
+        run: python tools/signpath/candidate.py prepare-installer
+
+      - name: Upload the exact installer input for SignPath
+        if: env.MODE != 'unsigned'
+        id: installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signpath-installer-input-${{ github.run_attempt }}
+          path: build/signpath/installer-input/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+      - name: Request test signature for installer
+        if: env.MODE == 'signpath-test'
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_TEST_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: test-signing
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1200
+          output-artifact-directory: build/signpath/installer-signed
+
+      - name: Verify and apply the installer signatures
+        if: env.MODE == 'signpath-test'
+        shell: pwsh
+        env:
+          SIGNPATH_TEST_CERT_SHA256: ${{ vars.SIGNPATH_TEST_CERT_SHA256 }}
+        run: |
+          python tools/signpath/candidate.py apply-installer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Install in a disposable directory and exercise the installed application
         shell: python
+        env:
+          SIGNPATH_TEST_CERT_SHA256: ${{ vars.SIGNPATH_TEST_CERT_SHA256 }}
         run: |
           import json, os, subprocess, sys
           from pathlib import Path
           version = os.environ['APP_VERSION']
-          installer = Path(f'releases/windows-unsigned/Click-n-Translate-{version}-windows-x64-installer.exe').resolve()
+          installer = Path(f'releases/{os.environ["OUTPUT_NAME"]}/Click-n-Translate-{version}-windows-x64-installer.exe').resolve()
           target = Path(os.environ['RUNNER_TEMP']) / 'ClicknTranslate'
           if target.exists():
               raise FileExistsError(target)
@@ -95,6 +215,8 @@ jobs:
                           '/NOCLOSEAPPLICATIONS', '/SP-', '/NOICONS', f'/DIR={target}'],
                          check=True, timeout=300)
           subprocess.run([sys.executable, 'src/release_manifest.py', 'verify', target, version], check=True)
+          if os.environ['MODE'] == 'signpath-test':
+              subprocess.run([sys.executable, 'tools/signpath/candidate.py', 'verify-install'], check=True)
           exe = target / 'app/ClicknTranslateApp.exe'
           report = Path('build/windows-smoke/report.json').resolve()
           try:
@@ -110,22 +232,22 @@ jobs:
         shell: pwsh
         run: |
           $base = "Click-n-Translate-$env:APP_VERSION-windows"
-          "### Unsigned Windows x64 candidates for $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          "### $env:OUTPUT_NAME x64 candidates for $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
           foreach ($name in "$base-x64-installer.exe", "$base-portable-x64.zip") {
-            $file = Get-Item -LiteralPath "releases/windows-unsigned/$name"
+            $file = Get-Item -LiteralPath "releases/$env:OUTPUT_NAME/$name"
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $name" | Set-Content -LiteralPath "$($file.FullName).sha256" -Encoding ascii
             "- $name ($($file.Length) bytes) — $hash" >> $env:GITHUB_STEP_SUMMARY
           }
 
-      - name: Save unsigned candidates for review
+      - name: Save verified candidates for review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-unsigned-${{ env.APP_VERSION }}-x64
+          name: ${{ env.OUTPUT_NAME }}-${{ env.APP_VERSION }}-x64
           path: |
-            releases/windows-unsigned/*.exe
-            releases/windows-unsigned/*.zip
-            releases/windows-unsigned/*.sha256
+            releases/${{ env.OUTPUT_NAME }}/*.exe
+            releases/${{ env.OUTPUT_NAME }}/*.zip
+            releases/${{ env.OUTPUT_NAME }}/*.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
