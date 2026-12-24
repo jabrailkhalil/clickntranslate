@@ -25,30 +25,30 @@ def test_mascot_caption_and_real_prompt_navigate_only_after_accepting(window, ap
     reference = window.main_hotkey_references['game']
     assert button.caption_label.styleSheet() == reference.caption_label.styleSheet()
     window.text_input.setPlainText('Unsent draft')
-    observed = {}
-    original_exec = main.QMessageBox.exec_
-
-    def execute_prompt(box):
-        primary = next(button for button in box.findChildren(QtWidgets.QPushButton)
-                       if box.buttonRole(button) == main.QMessageBox.AcceptRole)
-        cancel = next(button for button in box.findChildren(QtWidgets.QPushButton)
-                      if box.buttonRole(button) == main.QMessageBox.RejectRole)
-
-        def choose():
-            observed.update(title=box.windowTitle(), visible=box.isVisible(),
-                            primary=primary.text(), cancel=cancel.text(),
-                            fits=primary.fontMetrics().horizontalAdvance(primary.text()) <= primary.width() - 12)
-            (primary if accept else cancel).click()
-
-        QtCore.QTimer.singleShot(0, choose)
-        return original_exec(box)
-
-    with mock.patch.object(main.QMessageBox, 'exec_', execute_prompt):
-        button.click()
+    button.click()
+    app.processEvents()
+    box = window._mascot_settings_prompt
+    primary = next(button for button in box.findChildren(QtWidgets.QPushButton)
+                   if box.buttonRole(button) == main.QMessageBox.AcceptRole)
+    cancel = next(button for button in box.findChildren(QtWidgets.QPushButton)
+                  if box.buttonRole(button) == main.QMessageBox.RejectRole)
+    observed = dict(title=box.windowTitle(), visible=box.isVisible(),
+                    primary=primary.text(), cancel=cancel.text(),
+                    fits=primary.fontMetrics().horizontalAdvance(primary.text()) <= primary.width() - 12)
+    # The prompt is optional: OCR selection must remain usable without a
+    # modal input block or an OS error beep while it is visible.
+    assert not box.isModal()
+    assert box.windowModality() == QtCore.Qt.NonModal
+    assert window.isEnabled()
+    (primary if accept else cancel).click()
     app.processEvents()
     assert observed == dict(title=assistant_text(language, 'companion_section'), visible=True,
                            primary=assistant_text(language, 'preview_open_settings'),
                            cancel=main.hotkey_settings_prompt_text(language, 'cancel'), fits=True)
+    assert assistant_text(language, 'preview_open_settings')
+    if language == 'en':
+        assert assistant_text(language, 'preview_open_settings') == 'Open companion settings'
+        assert assistant_text(language, 'preview_hint') == 'Open companion settings'
     if accept:
         assert window.settings_window.settings_assistant_page.isVisible()
         assert window.settings_window.settings_assistant_page.mascot_preview.next_button.hasFocus()
@@ -77,12 +77,11 @@ def test_home_companion_is_recognizable_without_animation_or_full_atlas_cache(wi
 
 
 def test_closing_mascot_prompt_keeps_the_main_window(window, app):
-    original_exec = main.QMessageBox.exec_
-
-    def close_prompt(box):
-        QtCore.QTimer.singleShot(0, box.close)
-        return original_exec(box)
-
-    with mock.patch.object(main.QMessageBox, 'exec_', close_prompt):
-        window.assistant_preview.button.click()
+    window.assistant_preview.button.click()
+    app.processEvents()
+    prompt = window._mascot_settings_prompt
+    assert prompt is not None and prompt.isVisible()
+    prompt.close()
+    app.processEvents()
+    assert window._mascot_settings_prompt is None
     assert window.settings_window is None

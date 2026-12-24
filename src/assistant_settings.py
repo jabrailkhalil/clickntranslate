@@ -1,4 +1,5 @@
 """Desktop companion preferences; independent of its enabled runtime instance."""
+from theme_presets import chrome_tokens, is_dark_theme
 from PyQt5 import QtCore, QtWidgets, sip
 
 from assistant_text import assistant_text
@@ -11,6 +12,7 @@ from pathlib import Path
 
 
 from number_controls import NumberStepper as AssistantNumberBox
+from ui_scaling import ScaledIconToolButton
 
 
 BEHAVIORS = ('idle',)
@@ -88,7 +90,7 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         from classic_style import classic_palette
         self.language = owner.current_interface_language
         tr = lambda key: assistant_text(self.language, key)
-        dark = owner.current_theme != 'Светлая'
+        dark = is_dark_theme(owner.current_theme)
         self.setWindowTitle(tr('menu_buttons').rstrip('…'))
         self.setWindowModality(QtCore.Qt.WindowModal)
         self.setLayoutDirection(QtCore.Qt.RightToLeft if self.language == 'ar' else QtCore.Qt.LeftToRight)
@@ -105,7 +107,7 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         title.setObjectName('assistantActionsTitle')
         title.setWordWrap(True)
         header.addWidget(title, 1)
-        self.close_button = QtWidgets.QToolButton()
+        self.close_button = ScaledIconToolButton()
         self.close_button.setText('×')
         self.close_button.setAccessibleName(dialog_action_text(self, 'Close'))
         self.close_button.setToolTip(self.close_button.accessibleName())
@@ -154,7 +156,7 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         self.done_button.clicked.connect(self.accept)
         footer.addWidget(self.done_button)
         panel.addLayout(footer)
-        palette = classic_palette(dark)
+        palette = classic_palette(dark, theme=owner.current_theme)
         background, ink, border, muted = (palette[key] for key in ('background', 'text', 'border', 'muted'))
         self.setStyleSheet(f'''
             QFrame#assistantActionsSurface {{ background:{background}; border:1px solid {border}; border-radius:8px; }}
@@ -237,7 +239,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.mode_combo.currentIndexChanged.connect(lambda: self.choose_appearance(self.mode_combo.currentData()))
         self.values = {}
         for key, low, high in (('size', 60, 180), ('opacity', 40, 100)):
-            field = AssistantNumberBox(dark=self.owner.current_theme != 'Светлая', font_size=14)
+            field = AssistantNumberBox(dark=is_dark_theme(self.owner.current_theme), font_size=14)
             field.setRange(low, high)
             field.setSuffix('%')
             field.setKeyboardTracking(False)
@@ -299,7 +301,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.image_combo.setFixedHeight(28)
         self.image_combo.currentIndexChanged.connect(self._select_saved_image)
         image_row.addWidget(self.image_combo, 1)
-        self.remove_image = QtWidgets.QToolButton()
+        self.remove_image = ScaledIconToolButton()
         self.remove_image.setText('×')
         self.remove_image.setFixedSize(28, 28)
         self.remove_image.clicked.connect(self._remove_saved_image)
@@ -436,13 +438,17 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         from settings_window import compact_combo_style
         from styled_dialogs import set_widget_stylesheet
         from button_styles import button_qss
-        dark = self.owner.current_theme != 'Светлая'
+        dark = is_dark_theme(self.owner.current_theme)
         self.appearance_buttons['custom'].setIcon(header_icon('image_add', self.owner.current_theme))
         for combo in (self.mode_combo, self.image_combo):
             set_widget_stylesheet(combo, compact_combo_style(dark))
+            # Qt recalculates a combo's minimum height from the new QSS and
+            # would otherwise let the Display field collapse to 24px.
+            combo.setFixedHeight(SETTINGS_ROW_HEIGHT)
         set_widget_stylesheet(self.remove_image, button_qss(dark, 'close', 'QToolButton', icon=True))
-        surface = '#302938' if dark else '#e2d8ec'
-        border = '#8c739f' if dark else '#927aa8'
+        tokens = chrome_tokens(self.owner.current_theme)
+        surface = tokens['shadow_surface']
+        border = tokens['shadow_border']
         set_widget_stylesheet(self.menu_buttons,
             button_qss(dark, selector='QPushButton#assistantMenuButton', compact=True)
             + f'''QPushButton#assistantMenuButton {{ background:{surface}; border-color:{border};

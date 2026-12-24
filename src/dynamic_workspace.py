@@ -1,5 +1,6 @@
 """Paired capture/output selection and compact controls for live text windows."""
 
+from theme_presets import chrome_tokens, is_dark_theme
 import html
 import logging
 
@@ -13,6 +14,7 @@ from number_controls import NumberStepper
 from settings_window import DropDownCombo, compact_combo_style
 from dynamic_templates import TemplateStore, decode_rect, encode_rect, output_style, text
 from windows_overlay import configure_surface, rounded_region, set_surface_region
+from ui_scaling import ScaledIconToolButton
 
 
 def make_template(name, sources, outputs, styles, source_language, target_language):
@@ -56,7 +58,7 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             bounds = bounds.united(screen.geometry())
         self.setGeometry(bounds)
         factor = float(self.property('ui_effective_scale') or 1.0)
-        dark = self._config.get('theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(self._config.get('theme', 'Темная'))
         self.toolbar = QtWidgets.QFrame(self)
         self.toolbar.setObjectName('dynamicSelectionToolbar')
         self.toolbar.setCursor(QtCore.Qt.ArrowCursor)
@@ -587,7 +589,7 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         self._update_capture_shape()
 
     def _apply_style(self):
-        dark = self.config.get('theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(self.config.get('theme', 'Темная'))
         alpha = round(255*self.output_style['opacity']/100)
         background = f'rgba(18,16,22,{alpha})' if dark else f'rgba(245,243,247,{alpha})'
         color = '#fbf9fd' if dark else '#251f2b'
@@ -711,7 +713,10 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             if not self._output_frame.isNull():
                 painter.drawImage(self.rect(), self._output_frame)
             else:
-                painter.fillRect(self.rect(), QtGui.QColor('#121016' if self.config.get('theme') != 'Светлая' else '#f5f3f7'))
+                _cfg_theme = self.config.get('theme')
+                painter.fillRect(self.rect(), QtGui.QColor(
+                    chrome_tokens(_cfg_theme)['overlay_bg'] if _cfg_theme in ('midnight', 'frost', 'ember', 'sand')
+                    else ('#121016' if is_dark_theme(_cfg_theme) else '#f5f3f7')))
         if not self.output_style['locked']:
             painter.setPen(QtGui.QPen(QtGui.QColor('#79c9ae'), 1, QtCore.Qt.DashLine))
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
@@ -771,7 +776,7 @@ class OutputControls(QtWidgets.QFrame):
         if platform_support.IS_MAC:
             self.setAttribute(QtCore.Qt.WA_MacAlwaysShowToolWindow, True)
         self.setObjectName('outputControls')
-        dark = self.overlay.config.get('theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(self.overlay.config.get('theme', 'Темная'))
         self._dark = dark
         self.setStyleSheet(f"""
             QFrame#outputControls {{ background:{'#121212' if dark else '#f0edf3'};
@@ -872,7 +877,7 @@ class OutputControls(QtWidgets.QFrame):
         self.save_button.setStyleSheet(button_qss(dark, 'primary', compact=True))
         self.save_button.setFixedHeight(30)
         templates.addWidget(self.save_button)
-        self.delete_button = QtWidgets.QToolButton()
+        self.delete_button = ScaledIconToolButton()
         self.delete_button.setText('×')
         self.delete_button.setToolTip(text(self.language, 'delete'))
         self.delete_button.setAccessibleName(text(self.language, 'delete'))

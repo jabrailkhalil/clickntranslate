@@ -1,4 +1,5 @@
 """API connection editor embedded in the language package manager."""
+from theme_presets import chrome_tokens, is_dark_theme
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
                             QLineEdit, QPushButton, QScrollArea, QFrame)
@@ -511,7 +512,7 @@ class ProviderSettingsPage(QWidget):
         from styled_dialogs import install_accent_controls, set_widget_stylesheet
         from button_styles import standard_buttons
         from classic_style import classic_palette
-        dark = self.app.current_theme != 'Светлая'
+        dark = is_dark_theme(self.app.current_theme)
         colors = classic_palette(dark)
         field, text, border, muted = (colors[key] for key in ('field', 'text', 'border', 'muted'))
         if not dark:

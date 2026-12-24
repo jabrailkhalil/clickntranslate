@@ -85,8 +85,7 @@ def test_translation_controls_fit_all_languages_and_scales(window, language, the
         assert not hasattr(settings, 'interface_language_button')
         for control in (settings.translation_font_control,
                         settings.translation_font_preview, settings.ui_scale_control,
-                        settings.copy_history_checkbox, settings.history_checkbox,
-                        settings.always_on_top_checkbox):
+                        settings.copy_history_checkbox, settings.history_checkbox):
             rect = QRect(control.mapTo(page, QPoint()), control.size())
             assert page.rect().contains(rect), (language, scale, control.objectName(), rect)
             assert control.isVisible()
@@ -118,7 +117,7 @@ def test_flags_persist_and_ocr_options_are_reachable(window):
     assert settings.toggle_window_hotkey_input.isVisible()
 
 
-def test_auto_translate_delay_and_always_on_top_persist_independently(window):
+def test_auto_translate_delay_persists_without_conflicting_with_dynamic_interval(window):
     window.show_settings()
     settings = window.settings_window
     settings._set_settings_page(1)
@@ -131,21 +130,9 @@ def test_auto_translate_delay_and_always_on_top_persist_independently(window):
     assert window.config['game_capture_interval_ms'] == dynamic_interval
     assert window.config['auto_translate_delay_ms'] != dynamic_interval
 
-    settings._set_settings_page(0)
-    QApplication.processEvents()
-    flag = settings.always_on_top_checkbox
-    assert flag.isVisible() and flag.isChecked() is False
+    assert not hasattr(settings, 'always_on_top_checkbox')
+    assert 'always_on_top' not in window.config
     assert not bool(window.windowFlags() & Qt.WindowStaysOnTopHint)
-    flag.click()
-    QApplication.processEvents()
-    assert flag.isChecked() is True
-    assert window.config['always_on_top'] is True
-    assert bool(window.windowFlags() & Qt.WindowStaysOnTopHint)
-    flag.click()
-    QApplication.processEvents()
-    assert window.config['always_on_top'] is False
-    assert not bool(window.windowFlags() & Qt.WindowStaysOnTopHint)
-
 
 def test_update_flow_uses_one_embedded_page_and_no_message_boxes(window):
     window.show_settings()

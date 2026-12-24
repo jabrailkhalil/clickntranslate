@@ -1,3 +1,4 @@
+from theme_presets import chrome_tokens, is_dark_theme
 import sys
 import asyncio
 import os
@@ -15,6 +16,7 @@ import functools
 import threading
 import math
 
+from ui_scaling import ScaledIconToolButton
 from button_styles import button_qss
 from settings_window import LanguageSwapButton
 from capture_widgets import CaptureLanguageCombo as DropDownCombo
@@ -4189,7 +4191,7 @@ class ScreenCaptureOverlay(QWidget):
         self.repeat_area_button.setAutoDefault(False)
         self.memory_grid.addWidget(self.remember_area_checkbox, 0, 0)
         self.memory_grid.addWidget(self.repeat_area_button, 0, 1)
-        self.capture_close_button = QtWidgets.QToolButton(self.capture_toolbar)
+        self.capture_close_button = ScaledIconToolButton(self.capture_toolbar)
         self.capture_close_button.setText('×')
         self.capture_close_button.clicked.connect(self.close)
         self.memory_hint = QtWidgets.QLabel(self)
@@ -4221,7 +4223,7 @@ class ScreenCaptureOverlay(QWidget):
         self.remember_area_checkbox.setToolTip(text(locale, 'hint'))
         self.repeat_area_button.setText(text(locale, 'repeat'))
         self.repeat_area_button.setToolTip(text(locale, 'ready'))
-        dark = config.get('theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(config.get('theme', 'Темная'))
         from styled_dialogs import install_accent_controls
         from ui_scaling import desktop_control_scale
         factor = self.property('ui_effective_scale') or desktop_control_scale(self._active_screen or self.screen)
@@ -5190,7 +5192,7 @@ class ScreenCaptureOverlay(QWidget):
 
     @staticmethod
     def _apply_message_box_theme(msg, theme):
-        if theme == "Темная":
+        if is_dark_theme(theme):
             msg.setStyleSheet("""
                 QMessageBox {
                     background-color: #111216;
@@ -6114,7 +6116,7 @@ class ScreenCaptureOverlay(QWidget):
 
             msg.setStandardButtons(QMessageBox.Ok)
 
-            if theme == "Темная":
+            if is_dark_theme(theme):
                 msg.setStyleSheet("""
                     QMessageBox {
                         background-color: #1a1a2e;

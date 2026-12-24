@@ -1,7 +1,11 @@
 """The restrained colours of the original application settings screen."""
 
 
-def classic_palette(dark):
+def classic_palette(dark, theme=None):
+    from theme_presets import custom_classic_palette
+    custom = custom_classic_palette(dark, theme)
+    if custom is not None:
+        return custom
     return {
         'background': '#111111' if dark else '#f0ecf3',
         'surface': '#111111' if dark else '#f0ecf3',

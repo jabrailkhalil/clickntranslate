@@ -44,7 +44,7 @@ def test_failed_default_serialization_leaves_the_file_available_for_a_retry(tmp_
 
 FACTORY_FLAGS = {
     'history': True, 'copy_history': True,
-    'autostart': False, 'start_minimized': False, 'always_on_top': False,
+    'autostart': False, 'start_minimized': False,
     'button_tooltips_enabled': True, 'update_check_on_launch': True,
     'copy_translated_text': False, 'replace_selection_select_all': False,
     'restore_clipboard_after_selection': False,

@@ -661,7 +661,7 @@ class SetupGuideCard(QFrame):
             self.layout().insertWidget(4, self.hint)
             self.footer.setStretch(1, 1)
         self.layout().setSpacing(4 if compact else 8)
-        self.layout().setContentsMargins(16, 6 if compact else 12, 16, 6 if compact else 12)
+        self.layout().setContentsMargins(16, 5 if compact else 12, 16, 5 if compact else 12)
         self._style_actions()
 
     def _style_actions(self):

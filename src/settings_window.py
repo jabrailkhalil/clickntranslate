@@ -1,4 +1,8 @@
 from icon_rendering import load_icon
+from theme_presets import (
+    PRESET_ORDER, PRESETS, chrome_tokens, is_dark_theme, main_theme_for,
+    normalize_theme,
+)
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
 from number_controls import ChoiceStepper, StepperFrame
 from atomic_storage import ensure_json_file
@@ -493,37 +497,51 @@ class DropDownCombo(QComboBox):
                                            QtWidgets.QStyle.SC_ComboBoxArrow, self)
         option.subControls &= ~QtWidgets.QStyle.SC_ComboBoxArrow
         painter.drawComplexControl(QtWidgets.QStyle.CC_ComboBox, option)
+        field = self.style().subControlRect(QtWidgets.QStyle.CC_ComboBox, option,
+                                            QtWidgets.QStyle.SC_ComboBoxEditField, self)
+        rtl = option.direction == Qt.RightToLeft
+        # Centre the value by its optical ink rather than the taller native
+        # line box, which sits uppercase codes and short labels one pixel low.
+        text_rect = field.adjusted(0, -1, 0, -1)
+        colour = option.palette.color(
+            QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled,
+            QtGui.QPalette.ButtonText)
         if not option.currentIcon.isNull():
             # Paint both parts within one measured field. Native stylesheet
             # icon labels can consume the text space inside a proxy widget.
-            field = self.style().subControlRect(QtWidgets.QStyle.CC_ComboBox, option,
-                                                QtWidgets.QStyle.SC_ComboBoxEditField, self)
             icon_size = option.iconSize.boundedTo(field.size())
-            rtl = option.direction == Qt.RightToLeft
-            icon_rect = QtCore.QRect(field.right()-icon_size.width()+1 if rtl else field.left(),
-                field.center().y()-icon_size.height()//2, icon_size.width(),icon_size.height())
-            text_rect = (field.adjusted(0,0,-icon_size.width()-6,0) if rtl
-                         else field.adjusted(icon_size.width()+6,0,0,0))
+            icon_left = (field.right()-icon_size.width()+1 if rtl else field.left())
+            # Integer QRect centres round down when a field has odd height;
+            # measure from the field edge so flags share the value's centre.
+            icon_top = field.top() + (field.height()-icon_size.height())//2
+            icon_rect = QtCore.QRect(icon_left, icon_top,
+                                     icon_size.width(), icon_size.height())
+            text_rect = (text_rect.adjusted(0,0,-icon_size.width()-6,0) if rtl
+                         else text_rect.adjusted(icon_size.width()+6,0,0,0))
             painter.save()
             painter.setClipRect(field)
             from icon_rendering import paint_icon
             paint_icon(painter, option.currentIcon, icon_rect,
                        QIcon.Normal if self.isEnabled() else QIcon.Disabled)
             painter.setFont(self.font())
-            painter.setPen(option.palette.color(QtGui.QPalette.Active if self.isEnabled()
-                                               else QtGui.QPalette.Disabled,QtGui.QPalette.Text))
+            painter.setPen(colour)
             value = self.fontMetrics().elidedText(option.currentText,Qt.ElideRight,max(0,text_rect.width()))
             painter.drawText(text_rect,(Qt.AlignRight if rtl else Qt.AlignLeft)
                              |Qt.AlignVCenter|Qt.AlignAbsolute,value)
             painter.restore()
         else:
-            field = self.style().subControlRect(QtWidgets.QStyle.CC_ComboBox, option,
-                                                QtWidgets.QStyle.SC_ComboBoxEditField, self)
             # The style's label leaves one pixel on either side of the field.
             # Fit the complete elision glyph rather than clipping the raw text.
             option.currentText = self.fontMetrics().elidedText(
                 option.currentText, Qt.ElideRight, max(0, field.width()-2))
+            # Keep the native label painting so styles and accessibility hooks
+            # see CE_ComboBoxLabel, but shift its line box up by the same pixel
+            # used for the icon path's optical centre.
+            painter.save()
+            painter.translate(0, -1)
+            painter.setFont(self.font())
             painter.drawControl(QtWidgets.QStyle.CE_ComboBoxLabel, option)
+            painter.restore()
         dark = option.palette.color(QtGui.QPalette.Text).lightness() > 128
         color = QtGui.QColor(button_palette(dark)['text' if self.isEnabled() else 'disabled'])
         factor = float(self.window().property('ui_effective_scale') or 1)
@@ -962,14 +980,24 @@ class DropDownCombo(QComboBox):
 def modern_combo_style(dark, font_size=15):
     """Return the shared modern selector style used throughout the app."""
     is_dark = bool(dark)
-    bg = "#17181d" if is_dark else "#e9e4ed"
-    bg_lit = "#221f2c" if is_dark else "#ded7e5"
-    text = "#f4f6fb" if is_dark else "#202124"
-    border = "#3d3948" if is_dark else "#d7cde7"
-    border_hover = "#6f598d" if is_dark else "#ad97cb"
-    accent = "#9A7FC1" if is_dark else "#8063a8"
+    from theme_presets import active_theme, chrome_tokens, custom_classic_palette, is_dark_theme
+    custom = custom_classic_palette(is_dark)
+    if custom is not None:
+        tokens = chrome_tokens(active_theme())
+        bg, bg_lit, text, border = (custom['field'], custom['hover'],
+                                    custom['text'], custom['border'])
+        border_hover = tokens['combo_border_hover']
+        accent = tokens['combo_accent']
+        selection = tokens['combo_selection']
+    else:
+        bg = "#17181d" if is_dark else "#e9e4ed"
+        bg_lit = "#221f2c" if is_dark else "#ded7e5"
+        text = "#f4f6fb" if is_dark else "#202124"
+        border = "#3d3948" if is_dark else "#d7cde7"
+        border_hover = "#6f598d" if is_dark else "#ad97cb"
+        accent = "#9A7FC1" if is_dark else "#8063a8"
+        selection = "#5f4a88" if is_dark else "#cfc1df"
     popup_bg = bg
-    selection = "#5f4a88" if is_dark else "#cfc1df"
     return f"""
         QComboBox {{
             /* Keep the fixed 32px row, but inset the painted field vertically.
@@ -1380,7 +1408,7 @@ class OpticallyCenteredPushButton(QPushButton):
         font, area = self.label_layout()
         painter.setFont(font)
         painter.setPen(self.label_color(option))
-        bounds = QtGui.QFontMetricsF(font).boundingRect(self.text())
+        bounds = QtGui.QFontMetricsF(font).tightBoundingRect(self.text())
         origin = QtCore.QRectF(area).center() - bounds.center()
         origin.setY(origin.y() + self._label_offset_y)
         painter.drawText(origin, self.text())
@@ -1471,7 +1499,8 @@ class LanguageSwapButton(ScaledIconToolButton):
 
 def window_header_color(dark):
     """The title bar and its attached navigation use one continuous surface."""
-    return "#1e1e1e" if dark else "#ddd7e2"
+    from classic_style import classic_palette
+    return classic_palette(dark)['header']
 
 
 class SettingsPageTabButton(OpticallyCenteredPushButton):
@@ -1920,13 +1949,13 @@ class UpdateProgressDialog(QDialog):
         self._title_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #c5b3e9;")
         title_row.addWidget(self._title_label)
         title_row.addStretch()
-        self._minimize_button = QToolButton(self)
+        self._minimize_button = ScaledIconToolButton(self)
         self._minimize_button.setText("-")
         self._minimize_button.setToolTip(tooltip_text(settings_text(self._lang, "minimize")))
         self._minimize_button.setFixedSize(28, 24)
         self._minimize_button.clicked.connect(self._minimize_to_taskbar)
         title_row.addWidget(self._minimize_button)
-        self._close_button = QToolButton(self)
+        self._close_button = ScaledIconToolButton(self)
         self._close_button.setObjectName("progressClose")
         self._close_button.setText("x")
         self._close_button.setToolTip(tooltip_text(settings_text(self._lang, "cancel")))
@@ -2086,13 +2115,13 @@ class TesseractInstallProgressDialog(QDialog):
         self.title_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #c5b3e9;")
         title_row.addWidget(self.title_label)
         title_row.addStretch()
-        self.minimize_button = QToolButton(self)
+        self.minimize_button = ScaledIconToolButton(self)
         self.minimize_button.setText("–")
         self.minimize_button.setToolTip(tooltip_text(settings_text(self._lang, "minimize")))
         self.minimize_button.setFixedSize(28, 24)
         self.minimize_button.clicked.connect(self._minimize_to_taskbar)
         title_row.addWidget(self.minimize_button)
-        self.close_button = QToolButton(self)
+        self.close_button = ScaledIconToolButton(self)
         self.close_button.setObjectName("progressClose")
         self.close_button.setText("×")
         self.close_button.setToolTip(tooltip_text(settings_text(self._lang, "cancel")))
@@ -4315,6 +4344,39 @@ for _scale_lang, (_caption, _hint) in {
      'skala sebesar 1%.'),
 }.items():
     SETTINGS_TEXT[_scale_lang].update(ui_scale_caption=_caption, ui_scale_edit_hint=_hint)
+
+
+for _theme_lang, _theme_labels in {
+    'en': ('Theme', 'Choose the application color theme.',
+           ('Classic Dark', 'Classic Light', 'Midnight', 'Frost', 'Ember', 'Sand')),
+    'ru': ('Тема', 'Выберите цветовую тему приложения.',
+           ('Классическая тёмная', 'Классическая светлая', 'Полночь', 'Иней', 'Угли', 'Песок')),
+    'es': ('Tema', 'Elige el tema de color de la aplicación.',
+           ('Oscuro clásico', 'Claro clásico', 'Medianoche', 'Escarcha', 'Brasa', 'Arena')),
+    'de': ('Thema', 'Wähle das Farbthema der Anwendung.',
+           ('Klassisch dunkel', 'Klassisch hell', 'Mitternacht', 'Frost', 'Glut', 'Sand')),
+    'fr': ('Thème', 'Choisissez le thème de couleur de l’application.',
+           ('Sombre classique', 'Clair classique', 'Minuit', 'Givre', 'Braise', 'Sable')),
+    'zh': ('主题', '选择应用主题配色',
+           ('经典深色', '经典浅色', '星空', '冰白', '大地', '沙色')),
+    'pt': ('Tema', 'Escolha o tema de cores do aplicativo.',
+           ('Escuro clássico', 'Claro clássico', 'Meia-noite', 'Geada', 'Brasa', 'Areia')),
+    'it': ('Tema', 'Scegli il tema colori dell’applicazione.',
+           ('Scuro classico', 'Chiaro classico', 'Mezzanotte', 'Brina', 'Brace', 'Sabbia')),
+    'ar': ('السمة', 'اختر سمة ألوان التطبيق.',
+           ('داكن كلاسيكي', 'فاتح كلاسيكي', 'منتصف الليل', 'صقيع', 'جمر', 'رمل')),
+    'tr': ('Tema', 'Uygulama renk temasını seçin.',
+           ('Klasik koyu', 'Klasik açık', 'Gece yarısı', 'Ayaz', 'Kor', 'Kum')),
+    'hi': ('थीम', 'ऐप की रंग थीम चुनें।',
+           ('क्लासिक गहरा', 'क्लासिक हल्का', 'मध्यरात्रि', 'तुषार', 'अंगार', 'रेत')),
+    'id': ('Tema', 'Pilih tema warna aplikasi.',
+           ('Gelap klasik', 'Terang klasik', 'Tengah malam', 'Embun beku', 'Bara', 'Pasir')),
+}.items():
+    SETTINGS_TEXT[_theme_lang].update(
+        theme_label=_theme_labels[0], theme_tooltip=_theme_labels[1],
+        **{key: label for key, label in zip(
+            ('theme_classic_dark', 'theme_classic_light', 'theme_midnight',
+             'theme_frost', 'theme_ember', 'theme_sand'), _theme_labels[2])})
 
 
 for _refresh_lang, _refresh_text in {
@@ -6717,7 +6779,7 @@ class OcrLanguageManagerDialog(QDialog):
         self.title_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         title_layout.addWidget(self.title_label, 1)
 
-        self.title_close_btn = QToolButton()
+        self.title_close_btn = ScaledIconToolButton()
         self.title_close_btn.setObjectName("languageManagerTitleClose")
         self.title_close_btn.setText("×")
         self.title_close_btn.setAccessibleName(settings_text(self.lang, "close"))
@@ -6969,7 +7031,7 @@ class OcrLanguageManagerDialog(QDialog):
         # their controls. Transparent child pages must not retain old pixels.
         from classic_style import classic_palette
         painter = QtGui.QPainter(self)
-        colors = classic_palette(self._is_dark_theme())
+        colors = classic_palette(self._is_dark_theme(), theme=self._theme_key())
         painter.fillRect(self.rect(), QColor(colors['background']))
         painter.setPen(QColor(colors['border']))
         painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
@@ -7012,15 +7074,22 @@ class OcrLanguageManagerDialog(QDialog):
             menu.addSeparator()
         menu.addAction(self.refresh_btn)
 
+    def _theme_key(self):
+        return getattr(self._owner_app(), "current_theme", "Темная")
+
     def _is_dark_theme(self):
-        theme = str(getattr(self._owner_app(), "current_theme", "") or "").strip().lower()
-        return bool(theme) and theme not in {"светлая", "light", "white"}
+        return is_dark_theme(self._theme_key())
+
+    def _popup_surface_color(self):
+        theme = getattr(self._owner_app(), "current_theme", "")
+        return chrome_tokens(theme)['font_preview_bg']
 
     def _apply_style(self):
         from classic_style import classic_palette
-        dark = self._is_dark_theme()
+        theme = getattr(self._owner_app(), "current_theme", "")
+        dark = is_dark_theme(theme)
         self.content_widget.set_dark(dark)
-        c = classic_palette(dark)
+        c = classic_palette(dark, theme=theme)
         set_widget_stylesheet(self, f"""
             QDialog#languageManagerDialog {{ background:{c['background']}; color:{c['text']}; border:1px solid {c['border']}; font-family:'Segoe UI'; font-size:13px; }}
             QWidget#languageManagerContent {{ background:{c['background']}; }}
@@ -7116,7 +7185,7 @@ class OcrLanguageManagerDialog(QDialog):
             tabs.tabBar().apply_theme(self._is_dark_theme())
         for picker in self._engine_selectors:
             picker.setStyleSheet(compact_combo_style(self._is_dark_theme()))
-            picker.set_popup_background('#17181d' if self._is_dark_theme() else '#e9e4ed')
+            picker.set_popup_background(self._popup_surface_color())
             picker.ensurePolished()
             picker.setFixedHeight(30)
         for table in (self.windows_table, self.tesseract_table, self.easyocr_table, self.rapidocr_table,
@@ -7142,11 +7211,12 @@ class OcrLanguageManagerDialog(QDialog):
         frame = getattr(table, "_package_missing_frame", None)
         if frame is None:
             return
-        dark = self._is_dark_theme()
-        card = "#111111" if dark else "#f0ecf3"
-        border = "#34313f" if dark else "#d8d2e2"
-        text = "#f4f6fb" if dark else "#202124"
-        muted = "#b7b0c2" if dark else "#675f72"
+        theme = self._theme_key()
+        tokens = chrome_tokens(theme)
+        card = tokens['missing_card_bg']
+        border = tokens['missing_card_border']
+        text = tokens['missing_card_text']
+        muted = tokens['missing_card_muted']
         frame.setStyleSheet(f"""
             QFrame#languagePackageEmptyState {{
                 background-color: {card};
@@ -7167,7 +7237,7 @@ class OcrLanguageManagerDialog(QDialog):
                 font-family: 'Segoe UI';
                 font-size: 13px;
             }}
-        """ + standard_buttons(dark, compact=False) + """
+        """ + standard_buttons(is_dark_theme(theme), compact=False) + """
             QFrame#languagePackageEmptyState QPushButton#languagePackageAction {
                 min-height:32px; padding:0 18px;
             }
@@ -7560,10 +7630,10 @@ class OcrLanguageManagerDialog(QDialog):
         header.setSectionResizeMode(2, QHeaderView.Fixed)
         header.setSectionResizeMode(3, QHeaderView.Fixed)
         header.setSectionResizeMode(4, QHeaderView.Fixed)
-        if self._is_dark_theme():
-            header.setStyleSheet("QHeaderView::section { background-color: #24212e; color: #f4f6fb; border: 0; padding: 5px; }")
-        else:
-            header.setStyleSheet("QHeaderView::section { background-color: #f0eef7; color: #202124; border: 0; padding: 5px; }")
+        theme_tokens = chrome_tokens(self._theme_key())
+        header.setStyleSheet(
+            "QHeaderView::section { background-color: " + theme_tokens['table_header_bg']
+            + "; color: " + theme_tokens['settings_text'] + "; border: 0; padding: 5px; }")
         table.setColumnWidth(0, 34)
         table.setColumnHidden(2, True)
         table._package_filter_edit = filter_edit
@@ -7949,18 +8019,18 @@ class OcrLanguageManagerDialog(QDialog):
             )
         ]
         table.setRowCount(len(rows))
-        dark = self._is_dark_theme()
-        header_bg = QColor("#24212e" if dark else "#f0eef7")
-        header_fg = QColor("#f4f6fb" if dark else "#202124")
+        theme_tokens = chrome_tokens(self._theme_key())
+        header_bg = QColor(theme_tokens['table_header_bg'])
+        header_fg = QColor(theme_tokens['settings_text'])
         for column in range(table.columnCount()):
             header_item = table.horizontalHeaderItem(column)
             if header_item is not None:
                 header_item.setBackground(QBrush(header_bg))
                 header_item.setForeground(QBrush(header_fg))
-        even_bg = QColor("#17181d" if dark else "#ffffff")
-        odd_bg = QColor("#20212a" if dark else "#f7f6fb")
-        fg = QColor("#f4f6fb" if dark else "#202124")
-        muted_fg = QColor("#aeb2bf" if dark else "#777777")
+        even_bg = QColor(theme_tokens['table_even_bg'])
+        odd_bg = QColor(theme_tokens['table_odd_bg'])
+        fg = QColor(theme_tokens['settings_text'])
+        muted_fg = QColor(theme_tokens['table_muted'])
         for row, data in enumerate(rows):
             bg = odd_bg if row % 2 else even_bg
             check_item = QTableWidgetItem()
@@ -11074,10 +11144,6 @@ class SettingsWindow(QWidget):
                     toolbar.set_toolbar_visible(bool(value))
         if key == "start_minimized":
             self.parent.start_minimized = value
-        if key == "always_on_top":
-            apply = getattr(self.parent, "set_always_on_top", None)
-            if callable(apply):
-                apply(bool(value))
         if key == "autostart":
             self.parent.autostart = value
         if key in ("selection_quick_translate_enabled", "selection_quick_translate_mode"):
@@ -11542,8 +11608,8 @@ class SettingsWindow(QWidget):
             merged["interface_language"] = normalize_interface_language(
                 merged.get("interface_language")
             )
-            merged["theme"] = (
-                "Светлая" if merged.get("theme") == "Светлая" else "Темная"
+            merged["theme"] = normalize_theme(
+                merged.get("theme"), DEFAULT_CONFIG["theme"]
             )
             # Dynamic translation has one supported workflow in this release.
             merged["game_capture_mode"] = "region"
@@ -11809,7 +11875,7 @@ class SettingsWindow(QWidget):
         from provider_catalog import provider_id
         lang = self.parent.current_interface_language
         local, translators = self._ready_engine_inventory(refresh=True)
-        color = '#f4f6fb' if self.parent.current_theme != 'Светлая' else '#202124'
+        color = chrome_tokens(self.parent.current_theme)['settings_text']
         with QtCore.QSignalBlocker(self.ocr_engine_combo), QtCore.QSignalBlocker(self.translator_combo):
             _populate_grouped_ocr_combo(self.ocr_engine_combo, lang, color, local, ready_only=True)
             self._translator_engines = _populate_grouped_translator_combo(
@@ -11883,7 +11949,7 @@ class SettingsWindow(QWidget):
         # below the field instead of covering it.
         self.ocr_engine_combo = DropDownCombo()
         engine_group_color = (
-            "#f4f6fb" if self.parent.current_theme != "Светлая" else "#202124"
+            chrome_tokens(self.parent.current_theme)['settings_text']
         )
         installed_ocr_engines, installed_translator_engines = self._ready_engine_inventory()
         _populate_grouped_ocr_combo(
@@ -11939,17 +12005,6 @@ class SettingsWindow(QWidget):
         self.start_minimized_checkbox.setStyleSheet("margin:0; padding:0;")
         self.start_minimized_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.start_minimized_checkbox, 1, 0)
-
-        self.always_on_top_checkbox = QCheckBox(settings_text(lang, "always_on_top"))
-        self.always_on_top_checkbox.setChecked(
-            self.parent.config.get("always_on_top", False) is True
-        )
-        self.always_on_top_checkbox.toggled.connect(
-            lambda state: self.auto_save_setting("always_on_top", bool(state))
-        )
-        self.always_on_top_checkbox.setStyleSheet("margin:0; padding:0;")
-        self.always_on_top_checkbox.setFixedHeight(fixed_height)
-        form_grid.addWidget(self.always_on_top_checkbox, 7, 0, alignment=Qt.AlignLeft)
 
         # Блок переводчика повторяет ту же сетку, чтобы колонки не сдвигались.
         self.translator_engine_label = QLabel(settings_text(lang, "translator_label"))
@@ -12044,11 +12099,11 @@ class SettingsWindow(QWidget):
                 "off": settings_text(lang, "result_window_summary_off"),
                 "count": settings_text(lang, "result_window_summary_count"),
             },
-            dark=self.parent.current_theme != "Светлая",
+            dark=is_dark_theme(self.parent.current_theme),
             short_labels={mode: settings_text(lang, f"result_window_mode_{mode}")
                           for mode in RESULT_WINDOW_MODES},
             header=settings_text(lang, "result_window_modes_header"),
-            header_color="#f4f6fb" if self.parent.current_theme != "Светлая" else "#202124",
+            header_color=chrome_tokens(self.parent.current_theme)['settings_text'],
             footer=settings_text(lang, 'result_window_footer'),
         )
         self.result_window_control.setObjectName("resultWindowModes")
@@ -12073,7 +12128,7 @@ class SettingsWindow(QWidget):
         # runs before this control exists. Style it here, at its source.
         install_accent_controls(
             self.result_window_control.view(),
-            dark=self.parent.current_theme != "Светлая",
+            dark=is_dark_theme(self.parent.current_theme),
         )
         self.result_window_control.setAccessibleName(settings_text(lang, "result_window_label"))
         # Sets both the tooltip and the accessible description, and keeps the
@@ -12132,7 +12187,7 @@ class SettingsWindow(QWidget):
         scale_outer = QHBoxLayout(self.ui_scale_control)
         scale_outer.setContentsMargins(0, 0, 0, 0)
         self.ui_scale_value = ScalePercentEdit()
-        self.ui_scale_field = StepperFrame(self.ui_scale_value, dark=self.parent.current_theme != 'Светлая', font_size=14)
+        self.ui_scale_field = StepperFrame(self.ui_scale_value, dark=is_dark_theme(self.parent.current_theme), font_size=14)
         self.ui_scale_field.setObjectName('uiScaleField')
         scale_outer.addWidget(self.ui_scale_field)
         self.ui_scale_decrease = self.ui_scale_field.decrease
@@ -12173,7 +12228,7 @@ class SettingsWindow(QWidget):
         self.translation_font_control = ChoiceStepper(
             [(key, settings_text(lang, f'translation_result_font_{key}'))
              for key in TRANSLATION_RESULT_FONT_SIZE_KEYS],
-            dark=self.parent.current_theme != 'Светлая', font_size=14)
+            dark=is_dark_theme(self.parent.current_theme), font_size=14)
         self.translation_font_control.setObjectName("translationResultFontSize")
         saved_font = normalize_translation_result_font_size(
             self.parent.config.get("translation_result_font_size")
@@ -12206,6 +12261,33 @@ class SettingsWindow(QWidget):
         form_grid.addWidget(self.translation_font_control, 4, 2, Qt.AlignVCenter)
         form_grid.addWidget(self.translation_font_preview, 5, 2, 2, 1, Qt.AlignVCenter)
 
+        self.theme_label = QLabel(settings_text(lang, "theme_label"))
+        self.theme_label.setObjectName('themeLabel')
+        self.theme_label.setStyleSheet("margin:0; padding:0;")
+        self.theme_label.setFixedHeight(engine_control_height)
+        self.theme_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.theme_combo = DropDownCombo()
+        self.theme_combo.setObjectName('themeCombo')
+        for key in PRESET_ORDER:
+            self.theme_combo.addItem(
+                settings_text(lang, PRESETS[key]['label_key']), key)
+        current_theme = normalize_theme(self.parent.current_theme)
+        with QtCore.QSignalBlocker(self.theme_combo):
+            self.theme_combo.setCurrentIndex(
+                max(0, self.theme_combo.findData(current_theme)))
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
+        self._apply_engine_combo_style(self.theme_combo)
+        self.theme_combo.setFixedWidth(engine_combo_width)
+        self.theme_combo.setFixedHeight(engine_control_height)
+        theme_tooltip = tooltip_text(settings_text(lang, 'theme_tooltip'))
+        self.theme_label.setBuddy(self.theme_combo)
+        self.theme_label.setToolTip(theme_tooltip)
+        self.theme_combo.setToolTip(theme_tooltip)
+        self.theme_combo.setAccessibleName(settings_text(lang, 'theme_label'))
+        self.theme_combo.setAccessibleDescription(settings_text(lang, 'theme_tooltip'))
+        form_grid.addWidget(self.theme_label, 7, 1, Qt.AlignVCenter)
+        form_grid.addWidget(self.theme_combo, 7, 2, Qt.AlignVCenter)
+
         self.auto_translate_delay_label = QLabel(settings_text(lang, "auto_translate_delay"), self)
         self.auto_translate_delay_label.setStyleSheet("margin:0; padding:0;")
         self.auto_translate_delay_label.setFixedHeight(engine_control_height)
@@ -12216,7 +12298,7 @@ class SettingsWindow(QWidget):
             auto_delay = 600
         auto_delay = max(200, min(5000, auto_delay))
         self.auto_translate_delay_controls = NumericStepper(
-            self, dark=self.parent.current_theme != 'Светлая', decimals=2
+            self, dark=is_dark_theme(self.parent.current_theme), decimals=2
         )
         self.auto_translate_delay_controls.setObjectName('autoTranslateDelayControls')
         self.auto_translate_delay_controls.setRange(.2, 5)
@@ -12403,7 +12485,7 @@ class SettingsWindow(QWidget):
         except (TypeError, ValueError):
             dim_strength = 60
         dim_strength = max(0, min(80, dim_strength))
-        self.ocr_dim_strength_control = NumericStepper(dark=self.parent.current_theme != 'Светлая')
+        self.ocr_dim_strength_control = NumericStepper(dark=is_dark_theme(self.parent.current_theme))
         self.ocr_dim_strength_control.setObjectName('ocrDimStrengthControl')
         self.ocr_dim_strength_control.setRange(0, 80)
         self.ocr_dim_strength_control.setSingleStep(5)
@@ -12625,7 +12707,7 @@ class SettingsWindow(QWidget):
             game_interval = 850
         game_interval = max(450, min(10000, game_interval))
         self.game_interval_controls = NumericStepper(self.settings_game_page,
-            dark=self.parent.current_theme != 'Светлая', decimals=2)
+            dark=is_dark_theme(self.parent.current_theme), decimals=2)
         self.game_scan_interval_control = self.game_interval_controls
         self.game_interval_controls.setObjectName('gameIntervalControls')
         self.game_interval_controls.setRange(.45, 10)
@@ -12646,7 +12728,7 @@ class SettingsWindow(QWidget):
             game_opacity = 88
         game_opacity = max(45, min(100, game_opacity))
         self.game_opacity_controls = NumericStepper(self.settings_game_page,
-            dark=self.parent.current_theme != 'Светлая')
+            dark=is_dark_theme(self.parent.current_theme))
         self.game_overlay_opacity_control = self.game_opacity_controls
         self.game_opacity_controls.setObjectName('gameOpacityControls')
         self.game_opacity_controls.setRange(45, 100)
@@ -12730,7 +12812,7 @@ class SettingsWindow(QWidget):
         self.game_template_label.setToolTip(self.game_template_combo.toolTip())
         self.game_template_label.setBuddy(self.game_template_combo)
         self.game_template_label.hide()
-        self.game_delete_template_button = QToolButton(self.settings_game_page)
+        self.game_delete_template_button = ScaledIconToolButton(self.settings_game_page)
         self.game_delete_template_button.setText('×')
         self.game_delete_template_button.setFixedSize(28, 28)
         self.game_delete_template_button.setObjectName('gameDeleteTemplate')
@@ -12798,7 +12880,7 @@ class SettingsWindow(QWidget):
         # --- Переключатель страниц ---
         # Named tabs expose each destination before the user opens it.
         # Keep the old attribute aliases for guide/editor integrations.
-        dark = self.parent.current_theme != "Светлая"
+        dark = is_dark_theme(self.parent.current_theme)
         self.settings_page_footer = SettingsPageNavigation(self, dark=dark)
         self.settings_page_footer.setProperty('keyboardTabs', True)
         self.settings_page_navigation = self.settings_page_footer
@@ -12870,7 +12952,6 @@ class SettingsWindow(QWidget):
                 control.setToolTip(tooltip_text(setting_body(lang, action)))
         for name, key in (
             ('button_tooltips_checkbox', 'hover_tips'), ('clear_cache_btn', 'clear_cache'),
-            ('always_on_top_checkbox', 'always_on_top'),
             ('auto_translate_delay_label', 'auto_translate_delay'),
             ('auto_translate_delay_controls', 'auto_translate_delay'),
             ('reset_btn', 'reset'), ('update_btn', 'update'),
@@ -13094,7 +13175,7 @@ class SettingsWindow(QWidget):
         self.game_template_combo.setVisible(True)
         self.game_delete_template_button.setEnabled(any(item['name'] == name for item in templates))
         set_widget_stylesheet(self.game_delete_template_button,
-            button_qss(self.parent.current_theme != 'Светлая', 'close', 'QToolButton', icon=True))
+            button_qss(is_dark_theme(self.parent.current_theme), 'close', 'QToolButton', icon=True))
         hint = (region_text(lang, 'dynamic_missing') if missing
                 else region_text(lang, 'dynamic_hint') if templates
                 else dynamic_text(lang, 'templates_empty'))
@@ -13313,38 +13394,59 @@ class SettingsWindow(QWidget):
         except RuntimeError:
             pass
 
+    def _popup_surface_color(self):
+        theme = getattr(getattr(self, "parent", None), "current_theme", "")
+        return chrome_tokens(theme)['font_preview_bg']
+
+    def _on_theme_combo_changed(self, index):
+        if index < 0:
+            return
+        key = self.theme_combo.itemData(index)
+        if not key:
+            return
+        parent = self.parent
+        if normalize_theme(key) == normalize_theme(parent.current_theme):
+            return
+        request = getattr(parent, 'request_theme_selection', None)
+        if callable(request):
+            if request(key) is False:
+                with QtCore.QSignalBlocker(self.theme_combo):
+                    current = normalize_theme(parent.current_theme)
+                    index = self.theme_combo.findData(current)
+                    if index >= 0:
+                        self.theme_combo.setCurrentIndex(index)
+
     def _apply_engine_combo_style(self, combo):
         if combo is None:
             return
         set_widget_stylesheet(combo, self._engine_combo_style())
         if isinstance(combo, DropDownCombo):
-            dark = getattr(getattr(self, "parent", None), "current_theme", "") != "Светлая"
-            combo.set_popup_background("#17181d" if dark else "#e9e4ed")
+            combo.set_popup_background(self._popup_surface_color())
 
     def _apply_game_language_combo_style(self, combo):
         """Use the same readable field chrome without exceeding a 28px row."""
         if combo is None:
             return
-        dark = getattr(getattr(self, "parent", None), "current_theme", "") != "Светлая"
+        dark = is_dark_theme(getattr(getattr(self, "parent", None), "current_theme", ""))
         style = compact_combo_style(dark)
         if isinstance(combo, CompactDynamicLanguageCombo):
             style += '''QComboBox {padding:0 3px 0 7px;}
                         QComboBox::drop-down {width:18px;}'''
         set_widget_stylesheet(combo, style)
         if isinstance(combo, DropDownCombo):
-            combo.set_popup_background("#17181d" if dark else "#e9e4ed")
+            combo.set_popup_background(self._popup_surface_color())
         if combo is getattr(self, 'game_template_combo', None):
             delete_button = getattr(self, 'game_delete_template_button', None)
             if delete_button is not None:
                 set_widget_stylesheet(delete_button, button_qss(dark, 'close', 'QToolButton', icon=True))
 
     def _engine_combo_style(self):
-        is_dark = getattr(getattr(self, "parent", None), "current_theme", "") != "Светлая"
+        is_dark = is_dark_theme(getattr(getattr(self, "parent", None), "current_theme", ""))
         return compact_combo_style(is_dark)
 
     def _secondary_palette(self):
         from classic_style import classic_palette
-        return classic_palette(self.parent.current_theme != "Светлая")
+        return classic_palette(is_dark_theme(self.parent.current_theme), theme=self.parent.current_theme)
 
     def _secondary_view_stylesheet(self):
         colors = self._secondary_palette()
@@ -13480,7 +13582,7 @@ class SettingsWindow(QWidget):
                 padding: 44px 12px;
             }}
 
-        """ + standard_buttons(self.parent.current_theme != "Светлая", compact=True)
+        """ + standard_buttons(is_dark_theme(self.parent.current_theme), compact=True)
 
     def _create_secondary_shell(self, title, count_label=None):
         shell = QFrame()
@@ -13654,7 +13756,7 @@ class SettingsWindow(QWidget):
         shell_layout.addLayout(footer)
 
         self._refresh_secondary_view_theme()
-        install_accent_controls(self, dark=self.parent.current_theme != "Светлая")
+        install_accent_controls(self, dark=is_dark_theme(self.parent.current_theme))
         if hasattr(self.parent, "_complete_guide_step"):
             self.parent._complete_guide_step("hotkeys")
 
@@ -15873,7 +15975,7 @@ finally {
     def _apply_action_panel_style(self):
         """Connected actions use the same palette and states as dialog buttons."""
         from button_styles import connected_action_panel
-        dark = self.parent.current_theme != "Светлая"
+        dark = is_dark_theme(self.parent.current_theme)
         panel_names = ('settings_action_panel', 'translation_action_panel',
                        'ocr_action_panel', 'game_action_panel')
         for name in panel_names + ('settings_transfer_panel',):
@@ -15884,21 +15986,13 @@ finally {
                 'danger' if button is getattr(self, 'reset_btn', None) else 'secondary')
 
     def apply_theme(self):
-        THEMES_LOCAL = {
-            "Темная": {
-                "background": "#121212",
-                "text_color": "#ffffff",
-            },
-            "Светлая": {
-                "background": "#f0edf3",
-                "text_color": "#241f2a",
-            }
-        }
-        theme = THEMES_LOCAL.get(self.parent.current_theme) or next(iter(THEMES_LOCAL.values()))
-        self._ui_theme = self.parent.current_theme
-        dark = self.parent.current_theme != "Светлая"
-        disabled_text = "#756B80" if dark else "#7c7087"
-        report_hover = "#211b29" if dark else "#ded6e5"
+        theme_key = self.parent.current_theme
+        theme = main_theme_for(theme_key)
+        tokens = chrome_tokens(theme_key)
+        self._ui_theme = theme_key
+        dark = is_dark_theme(theme_key)
+        disabled_text = tokens['settings_disabled_text']
+        report_hover = tokens['report_hover']
         style = f"""
             QWidget {{
                 background-color: {theme['background']};
@@ -15910,8 +16004,8 @@ finally {
             }}
             QCheckBox {{
                 color: {theme['text_color']};
-                font-size: 16px;
-                spacing: 10px;
+                font-size: 14px;
+                spacing: 8px;
             }}
             QCheckBox::indicator {{
                 /* Only the size is set here. Colouring the indicator through
@@ -15928,22 +16022,22 @@ finally {
             QWidget#assistantOptions QLabel:disabled {{
                 color: {disabled_text};
             }}
-            QLabel#assistantSection {{ color: #a88bcc; font-size: 13px; font-weight: 700; }}
-            QLabel#assistantNote {{ color: {'#aaa0b8' if dark else '#71667d'}; font-size: 12px; }}
+            QLabel#assistantSection {{ color: {tokens['assistant_section']}; font-size: 13px; font-weight: 700; }}
+            QLabel#assistantNote {{ color: {tokens['assistant_note']}; font-size: 12px; }}
             QLabel#assistantFieldLabel {{ font-size:13px; }}
             QLabel#assistantMascotPreview {{
-                background:{'#19171d' if dark else '#f8f6fb'};
-                border:1px solid {'#403749' if dark else '#ded5e8'};
+                background:{tokens['assistant_preview_bg']};
+                border:1px solid {tokens['assistant_preview_border']};
                 border-radius:8px;
             }}
             QWidget#assistantVisibility QCheckBox {{ font-size:14px; spacing:8px; }}
             QWidget#assistantOptions QSpinBox {{
-                color:{theme['text_color']}; background:{'#211d28' if dark else '#f2edf6'};
-                border:1px solid {'#584963' if dark else '#bcaacb'};
+                color:{theme['text_color']}; background:{tokens['spin_bg']};
+                border:1px solid {tokens['spin_border']};
                 border-radius:6px; padding:2px 6px; font-size:13px;
             }}
             QLabel#gameSettingsHeading {{
-                color: #A97BDD;
+                color: {tokens['game_heading']};
                 font-size: 16px;
                 font-weight: 800;
             }}
@@ -15965,9 +16059,9 @@ finally {
         style += button_qss(dark, 'secondary', 'QPushButton#assistantCategory', compact=True)
         style += 'QWidget#uiScaleControl { background:transparent; }'
         style += f'''QLabel#translationResultFontPreview {{
-            background:{'#17181d' if dark else '#e9e4ed'};
-            color:{'#f4f6fb' if dark else '#202124'};
-            border:1px solid {'#3d3948' if dark else '#d7cde7'};
+            background:{tokens['font_preview_bg']};
+            color:{tokens['font_preview_text']};
+            border:1px solid {tokens['font_preview_border']};
             border-radius:7px; padding:2px 6px;
         }}'''
         set_widget_stylesheet(self, style)
@@ -15977,26 +16071,33 @@ finally {
         if assistant_page is not None:
             assistant_page.refresh_custom_icon()
         self._apply_action_panel_style()
-        install_accent_controls(self, dark=self.parent.current_theme != "Светлая")
+        install_accent_controls(self, dark=is_dark_theme(self.parent.current_theme))
         from settings_categories import fit_dynamic_flags
         fit_dynamic_flags(self)
         navigation = getattr(self, "settings_page_navigation", None)
         if navigation is not None:
             try:
-                navigation.set_dark(self.parent.current_theme != "Светлая")
+                navigation.set_dark(is_dark_theme(self.parent.current_theme))
             except RuntimeError:
                 pass
         for dot in getattr(self, "settings_page_dots", ()):
             try:
-                dot.set_dark(self.parent.current_theme != "Светлая")
+                dot.set_dark(is_dark_theme(self.parent.current_theme))
             except RuntimeError:
                 pass
         # The theme sets the font this box is measured with, so its width can
         # only be worked out here.
         self._fit_copy_translated_checkbox()
+        theme_combo = getattr(self, "theme_combo", None)
+        if theme_combo is not None and not sip.isdeleted(theme_combo):
+            with QtCore.QSignalBlocker(theme_combo):
+                index = theme_combo.findData(normalize_theme(theme_key))
+                if index >= 0:
+                    theme_combo.setCurrentIndex(index)
         for combo_name in (
             "ocr_engine_combo",
             "translator_combo",
+            "theme_combo",
             "selection_quick_translate_mode_combo",
             "game_source_combo",
             "game_target_combo",
@@ -16021,11 +16122,11 @@ finally {
                 self._apply_engine_combo_style(result_control)
                 # The row ticks are painted pixmaps, so they have to be redrawn
                 # for the new palette rather than restyled.
-                result_control.set_dark(self.parent.current_theme != "Светлая")
+                result_control.set_dark(is_dark_theme(self.parent.current_theme))
                 # The popup is its own top-level widget and misses the sweep
                 # install_accent_controls does over this window.
                 install_accent_controls(
-                    result_control.view(), dark=self.parent.current_theme != "Светлая"
+                    result_control.view(), dark=is_dark_theme(self.parent.current_theme)
                 )
             except RuntimeError:
                 pass
@@ -18627,9 +18728,6 @@ finally {
         previous_autostart = bool(getattr(self.parent, 'autostart', False))
         requested_autostart = bool(default_config['autostart'])
         self.parent.config = default_config
-        apply_top = getattr(self.parent, "set_always_on_top", None)
-        if callable(apply_top):
-            apply_top(bool(default_config.get("always_on_top", False)))
         app = QApplication.instance()
         if app is not None:
             app.setProperty(

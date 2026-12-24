@@ -129,4 +129,5 @@ class _HeaderIcon(QtGui.QIconEngine):
 def header_icon(kind, theme):
     if kind not in ('help', 'home', 'document', 'settings', 'image_add'):
         raise ValueError(f'Unknown header icon: {kind}')
-    return QtGui.QIcon(_HeaderIcon(kind, theme == 'Темная'))
+    from theme_presets import is_dark_theme
+    return QtGui.QIcon(_HeaderIcon(kind, is_dark_theme(theme)))

@@ -130,3 +130,6 @@ data/**/*.log
 /components/state.sqlite*
 /components/install.lock
 /components/gc-pending
+
+# Local scratch prompt
+/prompt.md

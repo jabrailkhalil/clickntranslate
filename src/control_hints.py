@@ -2,13 +2,6 @@
 
 LANGUAGES = ('en', 'ru', 'es', 'de', 'fr', 'zh', 'pt', 'it', 'ar', 'tr', 'hi', 'id')
 HINTS = {
-    'always_on_top': (
-        'Keep the main window above other application windows.',
-        'Держать главное окно поверх окон других приложений.',
-        'Mantiene la ventana principal por encima de otras aplicaciones.',
-        'Hauptfenster über anderen Anwendungsfenstern anzeigen.',
-        'Garder la fenêtre principale au-dessus des autres applications.',
-        '让主窗口显示在其他应用窗口上方。', 'Manter a janela principal acima das outras janelas.', 'Mantieni la finestra principale sopra le altre finestre.', 'إبقاء النافذة الرئيسية فوق نوافذ التطبيقات الأخرى.', 'Ana pencereyi diğer uygulamaların üstünde tutar.', 'मुख्य विंडो अन्य ऐप की विंडो के ऊपर रखें।', 'Tetap tampilkan jendela utama di atas jendela aplikasi lain.'),
     'auto_translate_delay': (
         'Wait this long after source text changes before translating automatically. Offline engines use this delay; online engines wait at least one second.',
         'Ждать столько после изменения исходного текста перед автопереводом. Офлайн-движки используют эту задержку; онлайн-движки ждут не менее секунды.',

@@ -7,6 +7,7 @@ paints translations over the source location instead of a separate result UI.
 
 from __future__ import annotations
 
+from theme_presets import chrome_tokens, is_dark_theme
 import ctypes
 import difflib
 from functools import partial
@@ -27,6 +28,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets, sip
 
 import platform_support
 from settings_window import LanguageSwapButton
+from ui_scaling import ScaledIconToolButton
 
 try:
     from ctypes import wintypes
@@ -1181,13 +1183,13 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         header.addSpacing(5)
         header.addWidget(self.pair_label)
         header.addStretch()
-        self.reselect_button = QtWidgets.QToolButton()
+        self.reselect_button = ScaledIconToolButton()
         self.reselect_button.setText("⌖")
         self.reselect_button.setToolTip(game_text(self.language, "reselect"))
-        self.pause_button = QtWidgets.QToolButton()
+        self.pause_button = ScaledIconToolButton()
         self.pause_button.setText("Ⅱ")
         self.pause_button.setToolTip(game_text(self.language, "pause"))
-        self.close_button = QtWidgets.QToolButton()
+        self.close_button = ScaledIconToolButton()
         self.close_button.setText("×")
         self.close_button.setToolTip(game_text(self.language, "close"))
         for button in (self.reselect_button, self.pause_button, self.close_button):
@@ -1287,7 +1289,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         set_surface_region(self, region, windows=True)
 
     def _apply_style(self):
-        dark = self.config.get("theme", "Темная") == "Темная"
+        dark = is_dark_theme(self.config.get("theme", "Темная"))
         opacity = max(45, min(100, int(self.config.get("game_overlay_opacity", 88))))
         alpha = round(255 * opacity / 100)
         background = (
@@ -1901,7 +1903,7 @@ class GameSessionControls(QtWidgets.QFrame):
         from windows_overlay import configure_surface
         configure_surface(self, windows=platform_support.IS_WINDOWS)
         _keep_overlay_visible_without_focus(self)
-        dark = overlay.config.get('theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(overlay.config.get('theme', 'Темная'))
         background, foreground, border = ('#201d28', '#f5f0fa', '#746087') if dark else ('#f7f3fa', '#302837', '#a18bb9')
         self._surface = QtGui.QColor(background)
         self._border = QtGui.QColor(border)

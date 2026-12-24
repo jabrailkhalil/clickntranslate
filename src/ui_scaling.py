@@ -185,9 +185,12 @@ class ScaleArrowButton(QToolButton):
         super().hideEvent(event)
 
     def paintEvent(self, event):
+        self.ensurePolished()
         option = QStyleOptionToolButton()
         self.initStyleOption(option)
         option.direction = Qt.LeftToRight
+        text = option.text
+        option.text = ''
         if not self.property('keyboardFocus'):
             option.state &= ~QStyle.State_HasFocus
         if not self.property('pointerHover'):
@@ -195,6 +198,9 @@ class ScaleArrowButton(QToolButton):
         painter = QStylePainter(self)
         painter.setLayoutDirection(Qt.LeftToRight)
         painter.drawComplexControl(QStyle.CC_ToolButton, option)
+        group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+        paint_centered_glyph(painter, self.rect(), text, self.font(),
+                             option.palette.color(group, QPalette.ButtonText))
 
     def mouseDoubleClickEvent(self, event):
         self.mousePressEvent(event)
@@ -304,6 +310,28 @@ def center_window(window, owner=None, offset=None, available=None):
     window.move(frame.topLeft())
 
 
+def paint_centered_glyph(painter, rect, text, font, color):
+    """Draw a single UI glyph at its ink center, independent of font baseline.
+
+    Symbol fonts reserve different ascent/descent and line gap around glyphs
+    such as ×, ‹, ›, ? and −. AlignCenter uses the font's line box, which makes
+    these controls look low or high inside fixed square buttons. The tight ink
+    bounds keep every close button, stepper arrow and status icon centered.
+    """
+    if not text:
+        return
+    from PyQt5.QtGui import QFontMetricsF
+    bounds = QFontMetricsF(font).tightBoundingRect(text)
+    center = QRectF(rect).center()
+    painter.save()
+    painter.setLayoutDirection(Qt.LeftToRight)
+    painter.setFont(font)
+    painter.setPen(color)
+    painter.drawText(QPointF(center.x() - bounds.center().x(),
+                             center.y() - bounds.center().y()), text)
+    painter.restore()
+
+
 def paint_scaled_icon(painter, button, option):
     """Request source pixels for the final size, not a stretched 24px preview."""
     from icon_rendering import paint_icon
@@ -318,6 +346,17 @@ def paint_scaled_icon(painter, button, option):
 
 class ScaledIconButton(QPushButton):
     def paintEvent(self, event):
+        if self.icon().isNull() and self.text():
+            self.ensurePolished()
+            option = QStyleOptionButton()
+            self.initStyleOption(option)
+            option.text = ''
+            painter = QStylePainter(self)
+            painter.drawControl(QStyle.CE_PushButton, option)
+            group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+            paint_centered_glyph(painter, self.rect(), self.text(), self.font(),
+                                 option.palette.color(group, QPalette.ButtonText))
+            return
         if self.icon().isNull() or self.text():
             return super().paintEvent(event)
         option = QStyleOptionButton()
@@ -332,6 +371,22 @@ class ScaledIconButton(QPushButton):
 
 class ScaledIconToolButton(QToolButton):
     def paintEvent(self, event):
+        if self.icon().isNull() and self.text():
+            self.ensurePolished()
+            option = QStyleOptionToolButton()
+            self.initStyleOption(option)
+            option.direction = Qt.LeftToRight
+            text = option.text
+            option.text = ''
+            if not self.property('keyboardFocus'):
+                option.state &= ~QStyle.State_HasFocus
+            painter = QStylePainter(self)
+            painter.setLayoutDirection(Qt.LeftToRight)
+            painter.drawComplexControl(QStyle.CC_ToolButton, option)
+            group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+            paint_centered_glyph(painter, self.rect(), text, self.font(),
+                                 option.palette.color(group, QPalette.ButtonText))
+            return
         if self.icon().isNull() or self.text():
             return super().paintEvent(event)
         option = QStyleOptionToolButton()

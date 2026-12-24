@@ -1,10 +1,10 @@
 """Relabel existing settings controls without recreating pages or signals."""
 
 # Explicit catalog bindings, matching the initial settings form.
+from theme_presets import chrome_tokens, is_dark_theme
 BINDINGS = (
     ('autostart_checkbox', 'setText', 'settings_text', 'autostart'),
     ('start_minimized_checkbox', 'setText', 'settings_text', 'start_minimized'),
-    ('always_on_top_checkbox', 'setText', 'settings_text', 'always_on_top'),
     ('translator_engine_label', 'setText', 'settings_text', 'translator_label'),
     ('copy_translated_checkbox', 'setText', 'settings_text', 'copy_translated_text'),
     ('result_window_label', 'setText', 'settings_text', 'result_window_label'),
@@ -16,6 +16,7 @@ BINDINGS = (
     ('ui_scale_label', 'setText', 'settings_text', 'ui_scale_caption'),
     ('translation_font_label', 'setText', 'settings_text', 'translation_result_font_label'),
     ('translation_font_preview', 'setText', 'settings_text', 'translation_result_font_sample'),
+    ('theme_label', 'setText', 'settings_text', 'theme_label'),
     ('keep_visible_checkbox', 'setText', 'settings_text', 'keep_visible_on_ocr'),
     ('freeze_screen_checkbox', 'setText', 'settings_text', 'freeze_screen_on_ocr'),
     ('clear_cache_btn', 'setText', 'settings_text', 'clear_cache'),
@@ -48,6 +49,10 @@ BINDINGS = (
     ('replace_select_all_checkbox', 'setToolTip', 'settings_text', 'replace_select_all_hint'),
     ('replace_select_all_checkbox', 'setAccessibleDescription', 'settings_text', 'replace_select_all_hint'),
     ('ui_scale_value', 'setAccessibleName', 'settings_text', 'ui_scale'),
+    ('theme_combo', 'setAccessibleName', 'settings_text', 'theme_label'),
+    ('theme_combo', 'setToolTip', 'settings_text', 'theme_tooltip'),
+    ('theme_combo', 'setAccessibleDescription', 'settings_text', 'theme_tooltip'),
+    ('theme_label', 'setToolTip', 'settings_text', 'theme_tooltip'),
     ('ui_scale_value', 'setToolTip', 'settings_text', 'ui_scale_edit_hint'),
     ('translation_font_control', 'setAccessibleName', 'settings_text', 'translation_result_font_label'),
     ('translation_font_control', 'setAccessibleDescription', 'settings_text', 'translation_result_font_tooltip'),
@@ -130,6 +135,15 @@ def retranslate(settings):
     settings.engines_button.setAccessibleDescription(center_text(lang, 'intro'))
     for control in (settings.ui_scale_label, settings.ui_scale_control):
         control.setToolTip(tooltip_text(settings_text(lang, 'ui_scale_hint')))
+    theme_combo = getattr(settings, 'theme_combo', None)
+    if theme_combo is not None:
+        from theme_presets import PRESETS
+        with QtCore.QSignalBlocker(theme_combo):
+            for row in range(theme_combo.count()):
+                key = theme_combo.itemData(row)
+                if key in PRESETS:
+                    theme_combo.setItemText(
+                        row, settings_text(lang, PRESETS[key]['label_key']))
     for button, key in ((settings.ui_scale_decrease,'ui_scale_decrease'), (settings.ui_scale_increase,'ui_scale_increase')):
         label = settings_text(lang, key)
         button.setAccessibleName(label)
@@ -153,7 +167,7 @@ def retranslate(settings):
         button.setAccessibleName(caption)
         button.setToolTip(tooltip_text(caption))
     local, translators = settings._ready_engine_inventory()
-    color = '#f4f6fb' if settings.parent.current_theme != 'Светлая' else '#202124'
+    color = chrome_tokens(settings.parent.current_theme)['settings_text']
     with QtCore.QSignalBlocker(settings.ocr_engine_combo), QtCore.QSignalBlocker(settings.translator_combo):
         _populate_grouped_ocr_combo(settings.ocr_engine_combo, lang, color, local, ready_only=True)
         settings._translator_engines = _populate_grouped_translator_combo(

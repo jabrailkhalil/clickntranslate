@@ -30,8 +30,7 @@ def assert_standard_settings_rows(settings, page_id, context):
     controls = {
         PAGE_APPLICATION: (settings.autostart_checkbox, settings.start_minimized_checkbox,
                            settings.copy_history_checkbox, settings.history_checkbox,
-                           settings.button_tooltips_checkbox, settings.update_check_on_launch_checkbox,
-                           settings.always_on_top_checkbox),
+                           settings.button_tooltips_checkbox, settings.update_check_on_launch_checkbox),
         PAGE_TRANSLATION: (settings.copy_translated_checkbox, settings.replace_select_all_checkbox,
                            settings.restore_clipboard_checkbox, settings.close_result_on_outside_click_checkbox),
         PAGE_OCR: (settings.ocr_join_paragraphs_checkbox, settings.keep_visible_checkbox,
@@ -68,9 +67,10 @@ def test_settings_controls_are_in_the_page_their_behavior_belongs_to(window, app
     owners = (
         (PAGE_APPLICATION, settings.settings_general_page,
          ('ui_scale_control', 'translation_font_control',
-          'translation_font_preview', 'autostart_checkbox', 'start_minimized_checkbox',
+          'translation_font_preview', 'theme_label', 'theme_combo',
+          'autostart_checkbox', 'start_minimized_checkbox',
           'button_tooltips_checkbox', 'update_check_on_launch_checkbox',
-          'always_on_top_checkbox', 'engines_button')),
+          'engines_button')),
         (PAGE_TRANSLATION, settings.settings_updates_page,
          ('translator_combo', 'result_window_control', 'copy_translated_checkbox',
           'replace_select_all_checkbox', 'restore_clipboard_checkbox',
@@ -115,7 +115,6 @@ def test_factory_preferences_have_matching_visible_checkboxes(window, app, local
         (PAGE_APPLICATION, (
             ('autostart', settings.autostart_checkbox),
             ('start_minimized', settings.start_minimized_checkbox),
-            ('always_on_top', settings.always_on_top_checkbox),
             ('copy_history', settings.copy_history_checkbox),
             ('history', settings.history_checkbox),
             ('button_tooltips_enabled', settings.button_tooltips_checkbox),

@@ -12,6 +12,9 @@ if "--candidate-smoke-test" in sys.argv:
     prepare_profile()
 
 from button_styles import button_qss, standard_buttons
+from theme_presets import (
+    DEFAULT_THEME, chrome_tokens, is_dark_theme, normalize_theme, paired_theme,
+)
 import json
 import getpass
 import warnings  # suppress noisy third-party warnings
@@ -100,7 +103,7 @@ try:
     from PyQt5.QtGui import QIcon, QColor, QPixmap, QPainter, QPainterPath, QPen, QBrush, QFontMetrics
 except Exception:
     _show_dependency_error()
-from ui_scaling import (BASE_SCALE, DEFAULT_SCALE, MIN_SCALE, MAX_SCALE, ScaledIconButton,
+from ui_scaling import (BASE_SCALE, DEFAULT_SCALE, MIN_SCALE, MAX_SCALE, ScaledIconButton, ScaledIconToolButton,
                         configure_qt_platform, widget_global_point, widget_global_rect, widget_popup_geometry,
                         prepare_native_popup)
 from settings_sections import PAGE_APPLICATION, PAGE_TRANSLATION, PAGE_OCR, PAGE_DYNAMIC, PAGE_COMPANION
@@ -247,7 +250,6 @@ DEFAULT_CONFIG = {
     "button_tooltips_enabled": True,
     "history": True,
     "start_minimized": False,
-    "always_on_top": False,
     "show_update_info": True,  # Показывать Welcome окно при первом запуске
     "first_run_guide_completed": False,
     "first_run_guide_pending": False,
@@ -3129,8 +3131,11 @@ def document_translation_icon(theme_name):
 
 def send_arrow_icon(theme_name):
     """Messenger-style solid arrow with a concave tail, rendered sharply."""
-    dark = theme_name == "Темная"
-    color = QColor("#8db6e8" if dark else "#587faa")
+    dark = is_dark_theme(theme_name)
+    from theme_presets import custom_classic_palette
+    custom = custom_classic_palette(dark, theme_name)
+    color = QColor(custom['accent_text'] if custom is not None
+                   else ("#8db6e8" if dark else "#587faa"))
     pixmap = QPixmap(96, 96)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
@@ -3153,8 +3158,11 @@ def send_arrow_icon(theme_name):
 
 def document_expand_icon(theme_name):
     """Quiet four-corner icon used to move long input into document mode."""
-    dark = theme_name == "Темная"
-    color = QColor("#c5b3e9" if dark else "#674586")
+    dark = is_dark_theme(theme_name)
+    from theme_presets import custom_classic_palette
+    custom = custom_classic_palette(dark, theme_name)
+    color = QColor(custom['accent_text'] if custom is not None
+                   else ("#c5b3e9" if dark else "#674586"))
     pixmap = QPixmap(96, 96)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
@@ -3194,7 +3202,11 @@ def clipboard_copy_icon(theme_name):
     painter = QPainter(pixmap)
     painter.scale(4, 4)
     painter.setRenderHint(QPainter.Antialiasing)
-    pen = QPen(QColor("#c5b3e9" if theme_name == "Темная" else "#674586"), 1.8)
+    dark = is_dark_theme(theme_name)
+    from theme_presets import custom_classic_palette
+    custom = custom_classic_palette(dark, theme_name)
+    pen = QPen(QColor(custom['accent_text'] if custom is not None
+                      else ("#c5b3e9" if dark else "#674586")), 1.8)
     pen.setJoinStyle(Qt.RoundJoin)
     painter.setPen(pen)
     painter.setBrush(Qt.NoBrush)
@@ -6401,9 +6413,11 @@ def help_text(lang, theme="Темная"):
         + BUG_REPORT_HELP_CONTENT.get(lang, BUG_REPORT_HELP_CONTENT["en"])
     )
     intro = HELP_INTRO.get(lang, HELP_INTRO["en"])
-    dark = theme != 'Светлая'
-    ink = '#eee7f5' if dark else '#302639'
-    accent = '#b9a1d5' if dark else '#755397'
+    dark = is_dark_theme(theme)
+    from theme_presets import custom_classic_palette
+    custom = custom_classic_palette(dark, theme)
+    ink = custom['text'] if custom is not None else ('#eee7f5' if dark else '#302639')
+    accent = custom['accent_text'] if custom is not None else ('#b9a1d5' if dark else '#755397')
     style = f"""<style>
         body {{ color:{ink}; font-family:'Segoe UI'; font-size:13px; }}
         h3 {{ color:{accent}; font-size:14px; font-weight:600; margin:16px 0 6px; }}
@@ -6420,30 +6434,8 @@ def help_text(lang, theme="Темная"):
     blocks.append('</body></html>')
     return "\n".join(blocks)
 
-THEMES = {
-    "Темная": {
-        "background": "#121212",
-        "text_color": "#ffffff",
-        "button_background": "#1e1e1e",
-        "button_border": "#550000",
-        "button_hover": "#333333",
-        "item_hover_background": "#333333",
-        "item_hover_color": "#ffffff",
-        "item_selected_background": "#444444",
-        "item_selected_color": "#ffffff",
-    },
-    "Светлая": {
-        "background": "#f0edf3",
-        "text_color": "#241f2a",
-        "button_background": "#e7e1eb",
-        "button_border": "#bcb2c7",
-        "button_hover": "#dcd4e2",
-        "item_hover_background": "#ddd5e3",
-        "item_hover_color": "#241f2a",
-        "item_selected_background": "#cec3d8",
-        "item_selected_color": "#241f2a",
-    }
-}
+from theme_presets import all_main_themes
+THEMES = all_main_themes()
 
 def resource_path(relative_path):
     """ Получить абсолютный путь к ресурсу, работает для dev и для PyInstaller """
@@ -6642,8 +6634,8 @@ class ArgosPackageInstallDialog(QDialog):
         layout.addLayout(buttons)
 
         from classic_style import classic_feedback_style
-        self.setStyleSheet(classic_feedback_style(theme != "Светлая")
-                          + standard_buttons(theme != "Светлая", compact=True))
+        self.setStyleSheet(classic_feedback_style(is_dark_theme(theme))
+                          + standard_buttons(is_dark_theme(theme), compact=True))
 
 
 ARGOS_ERROR_DIALOG_TEXT = {
@@ -6823,8 +6815,8 @@ class ArgosTranslationErrorDialog(QDialog):
         layout.addLayout(buttons)
 
         from classic_style import classic_feedback_style
-        self.setStyleSheet(classic_feedback_style(theme != "Светлая")
-                          + standard_buttons(theme != "Светлая", compact=True))
+        self.setStyleSheet(classic_feedback_style(is_dark_theme(theme))
+                          + standard_buttons(is_dark_theme(theme), compact=True))
 
 TRANSLATION_RESULT_DIALOG_TEXT = {
     "en": {
@@ -7316,7 +7308,7 @@ class TranslationResultDialog(QDialog):
         self.scale_value.setObjectName("translationResultScale")
         self.scale_value.setAccessibleName(settings_text(self.lang, "ui_scale"))
         self.scale_value.setToolTip(tooltip_text(settings_text(self.lang, "ui_scale_edit_hint")))
-        self.scale_control = StepperFrame(self.scale_value, self, dark=theme != 'Светлая')
+        self.scale_control = StepperFrame(self.scale_value, self, dark=is_dark_theme(theme))
         self.scale_control.setObjectName("translationResultScaleControl")
         self.scale_control.setFixedSize(112, 28)
         self.scale_decrease = self.scale_control.decrease
@@ -7333,7 +7325,7 @@ class TranslationResultDialog(QDialog):
         self.scale_value.editingFinished.connect(self._commit_scale)
         self.scale_value.cancel_requested.connect(self._refresh_scale_caption)
         self.scale_value.step_requested.connect(self._step_scale)
-        self.title_close_button = QToolButton(self)
+        self.title_close_button = ScaledIconToolButton(self)
         self.title_close_button.setObjectName("translationResultTitleClose")
         self.title_close_button.setText("×")
         self.title_close_button.setFixedSize(32, 32)
@@ -7776,7 +7768,10 @@ class TranslationResultDialog(QDialog):
             from translation_availability import recovery_text
             self.status_label.setTextFormat(Qt.RichText)
             label = f'{"Argos" if issue.engine == "argos" else "Hy-MT"}: {recovery_text(self.lang, "install")}'
-            accent = '#c5b3df' if self.theme != 'Светлая' else '#74558f'
+            from theme_presets import custom_classic_palette
+            _custom = custom_classic_palette(is_dark_theme(self.theme), self.theme)
+            accent = _custom['accent_text'] if _custom is not None else (
+                '#c5b3df' if is_dark_theme(self.theme) else '#74558f')
             self.status_label.setText(f'<a href="install" style="color:{accent}">{escape(label)}</a>')
             self.status_label.setAccessibleDescription(self._status_message)
             self.status_label.setToolTip(tooltip_text(self._status_message))
@@ -8249,9 +8244,9 @@ class TranslationResultDialog(QDialog):
 
     def refresh_theme(self, theme):
         self.theme = theme
-        dark = theme != "Светлая"
+        dark = is_dark_theme(theme)
         from classic_style import classic_palette
-        colors = classic_palette(dark)
+        colors = classic_palette(dark, theme=theme)
         background, surface = colors['background'], colors['field']
         ink, muted, edge = colors['text'], colors['muted'], colors['border']
         font_px = translation_result_font_px(self._current_config())
@@ -8262,10 +8257,10 @@ class TranslationResultDialog(QDialog):
             QLabel#translationResultEngine, QLabel#translationResultStatus {{ color:{muted}; font-size:12px; }}
             QFrame#translationEditorPanel {{ background:transparent; border:0; }}
             QLabel#translationEditorCaption {{ color:{ink}; font-size:14px; font-weight:400; }}
-            QTextEdit#translationSourceText, QTextEdit#translationResultText {{ background:{surface}; color:{ink}; border:1px solid {edge}; border-radius:7px; padding:6px; font-size:{font_px}px; selection-background-color:#7a5fa1; }}
+            QTextEdit#translationSourceText, QTextEdit#translationResultText {{ background:{surface}; color:{ink}; border:1px solid {edge}; border-radius:7px; padding:6px; font-size:{font_px}px; selection-background-color:{colors['accent']}; }}
             QComboBox#translationResultCombo {{ background:{surface}; color:{ink}; border:1px solid {edge}; border-radius:7px; padding:0 27px 0 9px; font-size:14px; font-weight:400; }}
             QComboBox#translationResultCombo::drop-down {{ border:0; width:24px; }}
-            QComboBox#translationResultCombo QAbstractItemView {{ background:{surface}; color:{ink}; border:1px solid {edge}; selection-background-color:#7a5fa1; outline:0; }}
+            QComboBox#translationResultCombo QAbstractItemView {{ background:{surface}; color:{ink}; border:1px solid {edge}; selection-background-color:{colors['accent']}; outline:0; }}
         """ + standard_buttons(dark, compact=False))
         self.scale_control.set_theme(dark)
         self.source_toggle.setStyleSheet(
@@ -8419,8 +8414,8 @@ class WelcomeDialog(QDialog):
         from interface_direction import apply_interface_direction
         apply_interface_direction(self.lang, self)
         from classic_style import classic_palette
-        dark = getattr(self.parent, 'current_theme', DEFAULT_CONFIG['theme']) != 'Светлая'
-        colors = classic_palette(dark)
+        dark = is_dark_theme(getattr(self.parent, 'current_theme', DEFAULT_CONFIG['theme']))
+        colors = classic_palette(dark, theme=getattr(self.parent, 'current_theme', DEFAULT_CONFIG['theme']))
         self.setWindowTitle(text["window"])
         self.setStyleSheet(f"""
             QDialog {{
@@ -8881,7 +8876,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.status_pill.setWordWrap(True)
         self.status_pill.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
-        self.doc_minimize_button = QToolButton(self)
+        self.doc_minimize_button = ScaledIconToolButton(self)
         self.doc_minimize_button.setObjectName("docWindowButton")
         self.doc_minimize_button.setText("−")
         self.doc_minimize_button.setToolTip(tooltip_text(ui_text(self.lang, "minimize")))
@@ -8890,7 +8885,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.doc_minimize_button.clicked.connect(self.showMinimized)
         header_top.addWidget(self.doc_minimize_button, alignment=Qt.AlignVCenter)
 
-        self.doc_close_button = QToolButton(self)
+        self.doc_close_button = ScaledIconToolButton(self)
         self.doc_close_button.setObjectName("docWindowClose")
         self.doc_close_button.setText("×")
         self.doc_close_button.setToolTip(tooltip_text(ui_text(self.lang, "close")))
@@ -9082,9 +9077,9 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         return frame
 
     def _apply_dialog_theme(self):
-        is_dark = self.theme_name == "Темная"
+        is_dark = is_dark_theme(self.theme_name)
         from classic_style import classic_palette
-        colors = classic_palette(is_dark)
+        colors = classic_palette(is_dark, theme=self.theme_name)
         bg = top = colors['background']
         pane = editor = control = colors['field']
         control_hover = colors['hover']
@@ -9234,7 +9229,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             editor_widget.setPalette(palette)
 
     def _apply_native_frame_theme(self):
-        apply_windows_dark_frame(self, self.theme_name == "Темная")
+        apply_windows_dark_frame(self, is_dark_theme(self.theme_name))
 
     def refresh_theme(self, theme_name):
         self.setUpdatesEnabled(False)
@@ -10846,7 +10841,7 @@ class HotkeyLanguageDialog(QDialog):
         title = QLabel(hotkey_language_text(self.lang, "title"))
         title.setObjectName("hotkeyLanguageTitle")
         title_row.addWidget(title, 1)
-        close_button = QToolButton()
+        close_button = ScaledIconToolButton()
         close_button.setObjectName("hotkeyLanguageClose")
         close_button.setAccessibleName(ui_text(self.lang, "close"))
         close_button.setToolTip(tooltip_text(ui_text(self.lang, "close")))
@@ -10918,10 +10913,10 @@ class HotkeyLanguageDialog(QDialog):
         self._load_mode()
 
     def _apply_theme(self):
-        dark = self.owner.current_theme != "Светлая"
+        dark = is_dark_theme(self.owner.current_theme)
         from classic_style import classic_palette
         from settings_window import compact_combo_style
-        c = classic_palette(dark)
+        c = classic_palette(dark, theme=self.owner.current_theme)
         card, text, muted, border = (c[key] for key in ('background', 'text', 'muted', 'border'))
         self.setStyleSheet(f"""
             QFrame#hotkeyLanguageCard {{ background: {card}; border: 1px solid {border}; border-radius: 7px; }}
@@ -11147,7 +11142,6 @@ class DarkThemeApp(QMainWindow):
         self._init_status_tooltip()
 
         self.load_config()
-        self.set_always_on_top(self.config.get("always_on_top", False))
         QApplication.instance().setProperty(
             "buttonTooltipsEnabled", bool(self.config.get("button_tooltips_enabled", True))
         )
@@ -11340,19 +11334,6 @@ class DarkThemeApp(QMainWindow):
         self.HotkeyListenerThread = HotkeyListenerThread
 
         self.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
-
-    def set_always_on_top(self, enabled):
-        """Apply and remember whether the main window stays above other apps."""
-        enabled = bool(enabled)
-        if isinstance(getattr(self, "config", None), dict):
-            self.config["always_on_top"] = enabled
-        if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) == enabled:
-            return
-        was_visible = self.isVisible()
-        self.setWindowFlag(Qt.WindowStaysOnTopHint, enabled)
-        if was_visible:
-            self.show()
-            self.raise_()
 
     def load_config(self):
         config_path = get_data_file("config.json")
@@ -12300,20 +12281,20 @@ class DarkThemeApp(QMainWindow):
         self.title_bar.setAlignment(Qt.AlignCenter)
 
         self.flag_button = ScaledIconButton(self.ui_root)
-        self.flag_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
+        self.flag_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
         self.flag_button.clicked.connect(self.show_interface_language_menu)
         self.update_interface_language_button()
 
         self.theme_button = ScaledIconButton(self.ui_root)
         self.update_theme_icon()
         self.theme_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "theme")))
-        self.theme_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
+        self.theme_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
         self.theme_button.clicked.connect(self.request_theme_change)
 
-        self.minimize_button = QPushButton(self.ui_root)
+        self.minimize_button = ScaledIconButton(self.ui_root)
         self.minimize_button.setText("‒")
         self.minimize_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "minimize")))
-        self.minimize_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
+        self.minimize_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
         self.minimize_button.clicked.connect(self.minimize_to_taskbar)
 
         self.document_button = ScaledIconButton(self.ui_root)
@@ -12323,7 +12304,7 @@ class DarkThemeApp(QMainWindow):
         self.document_button.setToolTip(
             tooltip_text(doc_text(self.current_interface_language, "title"))
         )
-        self.document_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
+        self.document_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
         self.document_button.clicked.connect(
             lambda _checked=False: self.open_document_translation()
         )
@@ -12334,20 +12315,20 @@ class DarkThemeApp(QMainWindow):
         self.help_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "help")
                                                 + '\nF1 — ' + keyboard_text(self.current_interface_language, 'title')))
         self.help_button.setAccessibleDescription('F1 — ' + keyboard_text(self.current_interface_language, 'title'))
-        self.help_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
+        self.help_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
         self.help_button.clicked.connect(self.show_help_dialog)
         self.update_help_icon()
 
         self.settings_button = ScaledIconButton(self.ui_root)
         self.settings_button.setToolTip(tooltip_text(INTERFACE_TEXT[self.current_interface_language]['settings']))
-        self.settings_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
+        self.settings_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
         self.settings_button.clicked.connect(self.show_settings)
 
         self.close_button = TitleCloseButton(self.ui_root)
         self.close_button.setText("×")
         self.close_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "close")))
         self.close_button.setAccessibleName(ui_text(self.current_interface_language, "close"))
-        self.close_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
+        self.close_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
         self.close_button.clicked.connect(self.close)
 
         self._layout_title_buttons()
@@ -12922,7 +12903,7 @@ class DarkThemeApp(QMainWindow):
         self._highlight_guide_target(target, action)
         self._ensure_guide_bubble()
         labels = setup_labels(self.current_interface_language)
-        self._guide_bubble.set_dark(self.current_theme != "Светлая")
+        self._guide_bubble.set_dark(is_dark_theme(self.current_theme))
         chapter = ('startup' if action in {'language', 'theme'} else
                    'translation' if action in CHAT_STEPS else
                    'capture' if action in {'shortcut_ocr', 'shortcut_fullscreen', 'shortcut_selection'} else
@@ -13122,7 +13103,7 @@ class DarkThemeApp(QMainWindow):
         self.skip_first_run_guide()
         self._ensure_guide_bubble()
         labels = setup_labels(self.current_interface_language)
-        self._guide_bubble.set_dark(self.current_theme != "Светлая")
+        self._guide_bubble.set_dark(is_dark_theme(self.current_theme))
         self._guide_bubble.chapter.setText(labels["completed"])
         # Progress measures steps, not how many optional settings were enabled.
         step_count = len(self._guide_steps())
@@ -13942,7 +13923,7 @@ class DarkThemeApp(QMainWindow):
     def apply_theme(self):
         if hasattr(self, 'config'):
             self._sync_desktop_assistant()
-        theme = THEMES[self.current_theme]
+        theme = THEMES.get(self.current_theme) or THEMES[DEFAULT_THEME]
         from window_appearance import refresh_window_appearance
         refresh_window_appearance(percent=self.config.get('ui_scale_percent', DEFAULT_SCALE), theme=self.current_theme)
         # Remember the stylesheet already installed on the fixed main window.
@@ -13951,9 +13932,10 @@ class DarkThemeApp(QMainWindow):
         self._applied_main_theme = self.current_theme
         # Настроим стиль скроллбара в зависимости от темы
         # Настроим стиль скроллбара в зависимости от темы (как в FAQ)
-        is_dark = self.current_theme != "Светлая"
-        shadow_surface = "#302938" if is_dark else "#e2d8ec"
-        shadow_border = "#8c739f" if is_dark else "#927aa8"
+        is_dark = is_dark_theme(self.current_theme)
+        tokens = chrome_tokens(self.current_theme)
+        shadow_surface = tokens['shadow_surface']
+        shadow_border = tokens['shadow_border']
         status_label = getattr(self, '_status_label', None)
         if status_label is not None:
             status_label.setStyleSheet(
@@ -13962,10 +13944,10 @@ class DarkThemeApp(QMainWindow):
         # This is passive status information, not another control. A single
         # quiet divider separates it from the shortcuts without creating a
         # button- or card-shaped target.
-        engine_panel_divider = "#494550" if is_dark else "#d9d2e0"
-        engine_panel_text = "#b9adc8" if is_dark else "#71657d"
-        input_border = "#3a3547" if is_dark else "#cfc8df"
-        input_border_focus = "#a985d2" if is_dark else "#8f7ab8"
+        engine_panel_divider = tokens['engine_panel_divider']
+        engine_panel_text = tokens['engine_panel_text']
+        input_border = tokens['input_border']
+        input_border_focus = tokens['input_border_focus']
         style_sheet = f"""
             QMainWindow {{
                 background-color: {theme['background']};
@@ -14083,7 +14065,7 @@ class DarkThemeApp(QMainWindow):
         # Hidden home controls retain the theme they actually have. Refresh
         # only if it differs when returning home (two toggles need no work).
         if hasattr(self, "title_bar"):
-            header_bg = window_header_color(self.current_theme != "Светлая")
+            header_bg = window_header_color(is_dark_theme(self.current_theme))
             set_widget_stylesheet(self.title_bar,
                 f"font-size: 18px; font-weight: bold; color: {theme['text_color']}; background-color: {header_bg};"
             )
@@ -14116,7 +14098,8 @@ class DarkThemeApp(QMainWindow):
         already gone. Touching one raises RuntimeError and used to abort the
         theme switch halfway through, producing a light title over dark blocks.
         """
-        popup_background = "#20212a" if is_dark else "#f1edf4"
+        tokens = chrome_tokens(getattr(self, 'current_theme', "Темная" if is_dark else "Светлая"))
+        popup_background = tokens['combo_popup_bg']
         hotkey_bar = getattr(self, "hotkey_language_bar", None)
         if isinstance(hotkey_bar, QFrame):
             try:
@@ -14139,10 +14122,10 @@ class DarkThemeApp(QMainWindow):
                 try:
                     font_size = 13
                     combo_style = modern_combo_style(is_dark, font_size=font_size)
-                    field = "#25212c" if is_dark else "#f0ebf5"
-                    field_border = "#62566e" if is_dark else "#a999bb"
-                    hover = "#312938" if is_dark else "#e7ddee"
-                    focus = "#c5ace3" if is_dark else "#79569b"
+                    field = tokens['combo_field']
+                    field_border = tokens['combo_field_border']
+                    hover = tokens['combo_hover']
+                    focus = tokens['combo_focus']
                     combo_style += f"""
                         QComboBox {{ background:{field}; border:1px solid {field_border};
                             margin:0; min-height:22px; max-height:22px; }}
@@ -14171,13 +14154,17 @@ class DarkThemeApp(QMainWindow):
             return
         try:
             composer = getattr(self, "main_composer", None)
-            background = "#1d1922" if is_dark else "#ffffff"
-            border = "#62566e" if is_dark else "#927cab"
-            work_surface = "#121116" if is_dark else "#f8f5fb"
-            work_edge = "#62566e" if is_dark else "#a999bb"
-            divider = "#433a4c" if is_dark else "#d7cde3"
-            input_text = "#f2eff6" if is_dark else "#27222d"
-            muted = "#b5acbf" if is_dark else "#655b70"
+            theme_name = getattr(self, 'current_theme', "Темная" if is_dark else "Светлая")
+            tokens = chrome_tokens(theme_name)
+            from classic_style import classic_palette
+            palette = classic_palette(is_dark, theme=theme_name)
+            background = tokens['composer_bg']
+            border = tokens['composer_border']
+            work_surface = tokens['work_surface']
+            work_edge = tokens['work_edge']
+            divider = tokens['work_divider']
+            input_text = tokens['input_text']
+            muted = tokens['muted_text']
             section = getattr(self, "main_text_section", None)
             if isinstance(section, QFrame):
                 section.setStyleSheet(
@@ -14206,7 +14193,7 @@ class DarkThemeApp(QMainWindow):
                     " background:transparent; border:0; }"
                     "QTextEdit#mainComposerInput, QTextEdit#mainComposerResult {"
                     f" background: transparent; color: {input_text};"
-                    f" selection-background-color: #7A5FA1; border: none;"
+                    f" selection-background-color: {palette['accent']}; border: none;"
                     " padding: 7px 9px; font-size: 14px; }"
                     "QTextEdit#mainComposerInput:disabled {"
                     f" color: {muted}; }}"
@@ -14236,7 +14223,7 @@ class DarkThemeApp(QMainWindow):
                     if name == 'main_result_copy_button':
                         # A disabled quiet button normally gets a framed tile.
                         # Copy stays an unframed icon, including before a result.
-                        focus_background = '#302737' if is_dark else '#e7ddee'
+                        focus_background = palette['selected']
                         style += (
                             'QPushButton { border:0; }'
                             'QPushButton:disabled { background:transparent; border:0; }'
@@ -14244,7 +14231,7 @@ class DarkThemeApp(QMainWindow):
                             f' background:{focus_background}; border:0; }}'
                         )
                     action.setStyleSheet(style + tooltip_stylesheet(is_dark))
-                    action.setIcon(icon("Темная" if is_dark else "Светлая"))
+                    action.setIcon(icon(theme_name))
                     action.setIconSize(QSize(24, 24))
             image_action = getattr(self, 'main_image_button', None)
             if isinstance(image_action, QPushButton):
@@ -14257,11 +14244,11 @@ class DarkThemeApp(QMainWindow):
                   'QPushButton[keyboardFocus="true"]:focus { background:transparent; border:0; }'
                 + tooltip_stylesheet(is_dark)
             )
-            button.setIcon(send_arrow_icon("Темная" if is_dark else "Светлая"))
+            button.setIcon(send_arrow_icon(theme_name))
             button.setIconSize(QSize(24, 24))
             heading = getattr(self, "direction_summary", None)
             if isinstance(heading, QLabel):
-                heading_color = "#c4a3e8" if is_dark else "#674586"
+                heading_color = tokens['heading']
                 heading.setStyleSheet(
                     "QLabel#mainDirectionSummary {"
                     f" color: {heading_color}; background: transparent;"
@@ -14277,7 +14264,7 @@ class DarkThemeApp(QMainWindow):
         if icons is None:
             icons = self._theme_icons = {}
         if self.current_theme not in icons:
-            icon_path = resource_path("icons/sun.png") if self.current_theme == "Темная" else resource_path("icons/moon.png")
+            icon_path = resource_path("icons/sun.png") if is_dark_theme(self.current_theme) else resource_path("icons/moon.png")
             icons[self.current_theme] = QIcon(icon_path)
         self.theme_button.setIcon(icons[self.current_theme])
 
@@ -14308,7 +14295,19 @@ class DarkThemeApp(QMainWindow):
         return operation_for(self).start('theme', steps=lambda _value: self._theme_change_steps(keep_header_live=True),
             failed=lambda error: show_operation_error(self, error))
 
-    def _theme_change_steps(self, *, keep_header_live=False):
+    def request_theme_selection(self, theme):
+        """Switch to a specific preset chosen in the Application page."""
+        target = normalize_theme(theme, self.current_theme)
+        if target == self.current_theme:
+            return False
+        from ui_operations import operation_for, show_operation_error
+        return operation_for(self).start(
+            'theme',
+            steps=lambda _value: self._theme_change_steps(
+                keep_header_live=True, target_theme=target),
+            failed=lambda error: show_operation_error(self, error))
+
+    def _theme_change_steps(self, *, keep_header_live=False, target_theme=None):
         from PyQt5 import sip
         # Apply the parent and every open child as one paint transaction.  Qt
         # otherwise exposes the parent with the new palette while cached child
@@ -14331,7 +14330,8 @@ class DarkThemeApp(QMainWindow):
         try:
             previous_theme = self.current_theme
             previous_config_theme = self.config.get('theme')
-            self.current_theme = "Светлая" if self.current_theme == "Темная" else "Темная"
+            requested = target_theme if target_theme is not None else paired_theme(previous_theme)
+            self.current_theme = normalize_theme(requested, previous_theme)
             try:
                 self.save_config()
             except Exception:
@@ -14394,7 +14394,7 @@ class DarkThemeApp(QMainWindow):
         self.flag_button.setCheckable(True)
         self.flag_button.setChecked(expanded)
         self.flag_button.setProperty('languagePickerExpanded', expanded)
-        style = styled_transparent_button_qss(self.current_theme != 'Светлая')
+        style = styled_transparent_button_qss(is_dark_theme(self.current_theme))
         self.flag_button.setStyleSheet(style)
         label = (PICKER_TEXT[self.current_interface_language][3] if expanded
                  else ui_text(self.current_interface_language, "choose_interface_language"))
@@ -14460,7 +14460,7 @@ class DarkThemeApp(QMainWindow):
         from interface_language_picker import InterfaceLanguagePicker
         picker = InterfaceLanguagePicker(INTERFACE_LANGUAGE_OPTIONS, self.current_interface_language,
                                          resource_path, self.central_widget,
-                                         dark=self.current_theme != 'Светлая')
+                                         dark=is_dark_theme(self.current_theme))
         self._interface_language_picker = picker
         self._interface_language_return_target = restore_to
         navigator = getattr(QApplication.instance(), '_keyboard_navigation', None)
@@ -14572,12 +14572,12 @@ class DarkThemeApp(QMainWindow):
 
     def show_help_dialog(self):
         lang, theme = self.current_interface_language, self.current_theme
-        dark = theme != 'Светлая'
+        dark = is_dark_theme(theme)
         from button_styles import button_palette
         from ui_details import social_icon
         from rounded_windows import clip_rounded_window
         from window_appearance import set_scalable_browser_html
-        colors = button_palette(dark)
+        colors = button_palette(dark, theme=theme)
         dialog = CenteredFramelessDialog(self, drag_height=54)
         dialog.setObjectName('helpDialogRoot')
         dialog.setWindowTitle(help_action_text(lang, 'title'))
@@ -14603,7 +14603,7 @@ class DarkThemeApp(QMainWindow):
         title.setStyleSheet('font-size:18px; font-weight:600;')
         header.addWidget(title)
         header.addStretch(1)
-        close = QToolButton()
+        close = ScaledIconToolButton()
         close.setObjectName('helpTitleClose')
         close.setText('×')
         close.setFixedSize(28, 28)
@@ -14618,7 +14618,7 @@ class DarkThemeApp(QMainWindow):
         browser.setOpenExternalLinks(True)
         set_scalable_browser_html(browser, help_text(lang, theme))
         browser.setStyleSheet(f"""
-            QTextBrowser {{ background:{'#18171c' if dark else '#faf8fc'};
+            QTextBrowser {{ background:{chrome_tokens(theme)['help_bg']};
                 color:{colors['text']}; border:1px solid {colors['border']}; border-radius:6px;
                 padding:10px; font-size:13px; }}
         """)
@@ -14852,18 +14852,19 @@ class DarkThemeApp(QMainWindow):
         return pair
 
     def _apply_main_hotkey_theme(self):
-        dark = self.current_theme != "Светлая"
-        caption = "#b9b1c2" if dark else "#62566e"
-        shortcut = "#c5b3df" if dark else "#74558f"
-        divider = "#312b39" if dark else "#d9d0e1"
-        hover = "#282230" if dark else "#e4dcea"
-        pressed = "#382c45" if dark else "#d7c8e3"
-        focus = "#b99adb" if dark else "#8057a5"
+        dark = is_dark_theme(self.current_theme)
+        tokens = chrome_tokens(self.current_theme)
+        caption = tokens['hotkey_caption']
+        shortcut = tokens['hotkey_accent']
+        divider = tokens['hotkey_divider']
+        hover = tokens['hotkey_hover']
+        pressed = tokens['hotkey_pressed']
+        focus = tokens['hotkey_focus']
         area = getattr(self, "main_hotkey_area", None)
         if isinstance(area, QFrame):
             try:
-                surface = "#121116" if dark else "#f8f5fb"
-                edge = "#62566e" if dark else "#a999bb"
+                surface = tokens['work_surface']
+                edge = tokens['combo_field_border']
                 area.setStyleSheet(f"""
                     QFrame#mainHotkeyArea {{ background:{surface}; border:none;
                         border-top:1px solid {edge};
@@ -14982,8 +14983,14 @@ class DarkThemeApp(QMainWindow):
         return True
 
     def _offer_mascot_settings(self):
+        from PyQt5 import sip
         from assistant_text import assistant_text
         lang = self.current_interface_language
+        existing = getattr(self, '_mascot_settings_prompt', None)
+        if existing is not None and not sip.isdeleted(existing) and existing.isVisible():
+            existing.raise_()
+            existing.activateWindow()
+            return False
         box = QMessageBox(self)
         box.setWindowTitle(assistant_text(lang, 'companion_section'))
         box.setWindowIcon(load_icon(resource_path('icons/icon.ico')))
@@ -14992,13 +14999,27 @@ class DarkThemeApp(QMainWindow):
         open_button = box.addButton(assistant_text(lang, 'preview_open_settings'), QMessageBox.AcceptRole)
         box.addButton(hotkey_settings_prompt_text(lang, 'cancel'), QMessageBox.RejectRole)
         box.setDefaultButton(open_button)
-        box.exec_()
-        accepted = box.clickedButton() is open_button
-        box.deleteLater()
-        if accepted:
-            self.activateWindow()
-            self.show_desktop_assistant_settings()
-        return accepted
+        # This is a suggestion, not a required step: keeping it non-modal lets
+        # an OCR area selection run while the prompt is still on screen. The
+        # Windows modal input block otherwise beeps on every overlay click.
+        box.setModal(False)
+        box.setWindowModality(Qt.NonModal)
+
+        def finish(current, accept_button):
+            if getattr(self, '_mascot_settings_prompt', None) is current:
+                self._mascot_settings_prompt = None
+            accepted = current.clickedButton() is accept_button
+            current.deleteLater()
+            if accepted:
+                self.activateWindow()
+                self.show_desktop_assistant_settings()
+
+        box.finished.connect(lambda _result: finish(box, open_button))
+        self._mascot_settings_prompt = box
+        box.show()
+        box.raise_()
+        box.activateWindow()
+        return True
 
     def _open_hotkey_setting(self, config_key):
         self.show_settings()
@@ -15079,7 +15100,7 @@ class DarkThemeApp(QMainWindow):
                 self.main_layout.addWidget(widget)
                 widget.show()
             if getattr(self, '_main_controls_theme', None) != self.current_theme:
-                self._apply_main_combo_theme(self.current_theme != 'Светлая')
+                self._apply_main_combo_theme(is_dark_theme(self.current_theme))
                 self._apply_main_hotkey_theme()
                 self._fit_hotkey_mode_combo()
                 self._main_controls_theme = self.current_theme
@@ -15202,7 +15223,7 @@ class DarkThemeApp(QMainWindow):
                            (self.hotkey_target_combo, 'target_language')):
             combo.setToolTip(tooltip_text(control_hint(self.current_interface_language, key)))
             combo.setAccessibleName(control_hint(self.current_interface_language, key))
-        self._apply_main_combo_theme(self.current_theme == "Темная")
+        self._apply_main_combo_theme(is_dark_theme(self.current_theme))
         # Side by side with an arrow between them, so it reads as one direction
         # rather than two unrelated drop-downs — and it costs one row instead of
         # two, which is what the text box below gets back.
@@ -15232,7 +15253,7 @@ class DarkThemeApp(QMainWindow):
         language_picker_layout.addWidget(self.main_language_swap)
         language_picker_layout.addWidget(self.target_lang, 1)
         text_toolbar_layout.addLayout(language_picker_layout)
-        self._apply_main_combo_theme(self.current_theme == "Темная")
+        self._apply_main_combo_theme(is_dark_theme(self.current_theme))
         self._restore_main_translation_languages()
         self._refresh_selection_pair_hint()
         self.hotkey_mode_combo.currentIndexChanged.connect(
@@ -15323,7 +15344,7 @@ class DarkThemeApp(QMainWindow):
         self.main_image_button = ScaledIconButton()
         self.main_image_button.setObjectName('mainImageButton')
         self.main_image_button.setFixedSize(28, 28)
-        self.main_image_button.setIcon(browse_icon(self.current_theme != 'Светлая'))
+        self.main_image_button.setIcon(browse_icon(is_dark_theme(self.current_theme)))
         self.main_image_button.setAccessibleName(attachment_text(self.current_interface_language, 'browse'))
         self.main_image_button.setToolTip(tooltip_text(attachment_text(self.current_interface_language, 'hint')))
         self.main_image_button.clicked.connect(self._choose_main_attachment)
@@ -15395,7 +15416,7 @@ class DarkThemeApp(QMainWindow):
         # text column, so it cannot lift Copy above Send.
         result_layout.addWidget(self.main_result_actions, 0, 1, 2, 1)
         self._restore_main_result_widgets()
-        self._apply_main_translate_button_theme(self.current_theme == "Темная")
+        self._apply_main_translate_button_theme(is_dark_theme(self.current_theme))
         has_translation_pair = self.source_lang.count() > 0 and self.target_lang.count() > 0
         self._update_main_translate_button()
         if not has_translation_pair:
@@ -15408,7 +15429,7 @@ class DarkThemeApp(QMainWindow):
         self.main_layout.addWidget(self.main_text_section, 1)
 
         self._refresh_direction_summary()
-        self._apply_main_translate_button_theme(self.current_theme == "Темная")
+        self._apply_main_translate_button_theme(is_dark_theme(self.current_theme))
 
         shortcut_section_layout.addWidget(self.hotkey_language_bar)
 
@@ -16001,7 +16022,26 @@ class DarkThemeApp(QMainWindow):
         return dialog
 
     def _apply_main_context_menu_style(self, menu):
-        if self.current_theme == "Темная":
+        if self.current_theme not in ("Темная", "Светлая"):
+            from classic_style import classic_palette
+            colors = classic_palette(is_dark_theme(self.current_theme), theme=self.current_theme)
+            menu.setStyleSheet(f"""
+                QMenu {{
+                    background-color: {colors['field']};
+                    color: {colors['text']};
+                    border: 1px solid {colors['border']};
+                    border-radius: 8px;
+                    padding: 6px;
+                }}
+                QMenu::item {{
+                    padding: 7px 20px 7px 10px;
+                    border-radius: 6px;
+                }}
+                QMenu::item:selected {{
+                    background-color: {colors['hover']};
+                }}
+            """)
+        elif is_dark_theme(self.current_theme):
             menu.setStyleSheet("""
                 QMenu {
                     background-color: #11151d;
@@ -16309,20 +16349,15 @@ class DarkThemeApp(QMainWindow):
         dialog.setIcon(QMessageBox.Warning)
         dialog.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
 
-        if theme == "Темная":
-            dialog.setStyleSheet("""
-                QMessageBox { background-color: #121212; }
-                QLabel { color: #ffffff; font-size: 14px; }
-                QPushButton { background-color: #1e1e1e; color: #ffffff; border: 1px solid #550000; padding: 6px 16px; min-width: 80px; }
-                QPushButton:hover { background-color: #333333; }
-            """)
-        else:
-            dialog.setStyleSheet("""
-                QMessageBox { background-color: #f0edf3; }
-                QLabel { color: #241f2a; font-size: 14px; }
-                QPushButton { background-color: #e5dfe9; color: #241f2a; border: 1px solid #bcb2c7; padding: 6px 16px; min-width: 80px; }
-                QPushButton:hover { background-color: #d8d0df; }
-            """)
+        tokens = chrome_tokens(theme)
+        theme_colors = THEMES.get(theme) or THEMES[DEFAULT_THEME]
+        dialog.setStyleSheet(f"""
+            QMessageBox {{ background-color: {tokens['error_bg']}; }}
+            QLabel {{ color: {tokens['error_text']}; font-size: 14px; }}
+            QPushButton {{ background-color: {tokens['error_button']}; color: {tokens['error_text']};
+                border: 1px solid {theme_colors['button_border']}; padding: 6px 16px; min-width: 80px; }}
+            QPushButton:hover {{ background-color: {tokens['error_button_hover']}; }}
+        """)
 
         dialog.exec_()
 
