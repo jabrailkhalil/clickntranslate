@@ -5,12 +5,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
-from release_manifest import verify_manifest, write_manifest
+from release_manifest import MANIFEST, verify_manifest, write_manifest
 
 PROGRAM = (
     'ClicknTranslate.exe', 'app/ClicknTranslateApp.exe', 'app/_internal/ArgosWorker.exe',
@@ -30,7 +32,8 @@ def uninstaller(directory):
 
 def check_set(directory, expected):
     paths = list(directory.rglob('*'))
-    if any(p.is_symlink() or p.is_junction() for p in paths):
+    if any(p.is_symlink() or getattr(p.lstat(), 'st_file_attributes', 0) &
+           stat.FILE_ATTRIBUTE_REPARSE_POINT for p in paths):
         raise ValueError('Links are not allowed in signing artifacts')
     actual = {p.relative_to(directory).as_posix() for p in paths if p.is_file()}
     if actual != set(expected):
@@ -88,6 +91,20 @@ def apply(files, unsigned, signed, fingerprint):
         shutil.copyfile(signed / name, dest)
 
 
+def refresh_manifest(stage, version):
+    # Windows refuses to truncate the hidden manifest created by stage_release.
+    path = stage / MANIFEST
+    hidden = getattr(path.stat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_HIDDEN
+    if hidden:
+        subprocess.run(['attrib.exe', '-H', str(path)], check=True)
+    try:
+        write_manifest(stage, version)
+    finally:
+        if hidden:
+            subprocess.run(['attrib.exe', '+H', str(path)], check=True)
+    verify_manifest(stage, version)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['prepare-program', 'apply-program', 'prepare-installer',
@@ -116,8 +133,7 @@ def main():
     else:
         apply(files, unsigned, BUILD / (kind + '-signed'), fingerprint)
         if kind == 'program':
-            write_manifest(STAGE, version)
-            verify_manifest(STAGE, version)
+            refresh_manifest(STAGE, version)
 
 
 if __name__ == '__main__':

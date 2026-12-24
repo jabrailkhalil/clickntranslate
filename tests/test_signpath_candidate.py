@@ -1,6 +1,8 @@
 from pathlib import Path
 import hashlib
 import shutil
+import stat
+import subprocess
 import sys
 
 import pytest
@@ -47,6 +49,23 @@ def test_invalid_response_cannot_partially_replace_stage(tmp_path, monkeypatch, 
     with pytest.raises(ValueError):
         sp.apply(files, tmp_path / 'input', new, 'test')
     assert all(file.read_bytes() == name.encode() for name, file in files.items())
+
+
+def test_refresh_updates_checksums_and_preserves_manifest_attributes(tmp_path):
+    files = inputs(tmp_path)
+    stage = tmp_path / 'stage'
+    (stage / 'app/_internal/base_library.zip').write_bytes(b'base')
+    sp.write_manifest(stage, '1.8.3')
+    manifest = stage / sp.MANIFEST
+    if sys.platform == 'win32':
+        subprocess.run(['attrib.exe', '+H', str(manifest)], check=True)
+    files['ClicknTranslate.exe'].write_bytes(b'changed by signing')
+    with pytest.raises(ValueError):
+        sp.verify_manifest(stage, '1.8.3')
+    sp.refresh_manifest(stage, '1.8.3')
+    assert sp.verify_manifest(stage, '1.8.3') == 7
+    if sys.platform == 'win32':
+        assert manifest.stat().st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN
 
 
 def test_authenticode_verification_checks_signer_and_content(tmp_path):
