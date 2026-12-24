@@ -104,8 +104,8 @@ try:
 except Exception:
     _show_dependency_error()
 from ui_scaling import (BASE_SCALE, DEFAULT_SCALE, MIN_SCALE, MAX_SCALE, ScaledIconButton, ScaledIconToolButton,
-                        configure_qt_platform, widget_global_point, widget_global_rect, widget_popup_geometry,
-                        prepare_native_popup)
+                        configure_qt_platform, paint_centered_glyph, widget_global_point, widget_global_rect,
+                        widget_popup_geometry, prepare_native_popup)
 from settings_sections import PAGE_APPLICATION, PAGE_TRANSLATION, PAGE_OCR, PAGE_DYNAMIC, PAGE_COMPANION
 from header_icons import header_icon
 from icon_rendering import load_icon
@@ -10067,14 +10067,9 @@ class TitleCloseButton(QPushButton):
         text = self.text()
         if text:
             font = QtGui.QFont(self.font())
-            painter.setFont(font)
             group = QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled
-            painter.setPen(option.palette.color(group, QtGui.QPalette.ButtonText))
-            bounds = QtGui.QFontMetricsF(font).tightBoundingRect(text)
-            center = QtCore.QRectF(self.rect()).center()
-            painter.drawText(QtCore.QPointF(
-                center.x() - bounds.center().x(),
-                center.y() - bounds.center().y()), text)
+            paint_centered_glyph(painter, self.rect(), text, font,
+                                 option.palette.color(group, QtGui.QPalette.ButtonText))
         painter.end()
 
 
@@ -12343,9 +12338,9 @@ class DarkThemeApp(QMainWindow):
             return
         size, gap = 30, 6
         left_inset, right_inset = 6, 10
-        left = (self.flag_button, self.theme_button)
-        right = (self.document_button, self.help_button, self.settings_button,
-                 self.minimize_button, self.close_button)
+        left = (self.settings_button, self.document_button, self.help_button)
+        right = (self.theme_button, self.flag_button, self.minimize_button,
+                 self.close_button)
         self.title_bar.setGeometry(0, 0, self.ui_root.width(), self.title_bar.height())
         right_width = len(right) * size + (len(right) - 1) * gap
         y = (self.title_bar.height() - size) // 2

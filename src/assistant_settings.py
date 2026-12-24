@@ -7,7 +7,7 @@ from assistant_art import APPEARANCES, LEGACY_APPEARANCES, MASCOTS, DEFAULT_MASC
 from header_icons import header_icon
 from control_hints import control_hint
 from styled_dialogs import CenteredFramelessDialog
-from settings_metrics import SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
+from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE, SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
 from pathlib import Path
 
 
@@ -161,7 +161,7 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         self.setStyleSheet(f'''
             QFrame#assistantActionsSurface {{ background:{background}; border:1px solid {border}; border-radius:8px; }}
             QScrollArea, QScrollArea > QWidget > QWidget {{ background:transparent; border:0; }}
-            QLabel, QCheckBox {{ color:{ink}; background:transparent; border:0; font-size:14px; }}
+            QLabel, QCheckBox {{ color:{ink}; background:transparent; border:0; font-size:{SETTINGS_FONT_SIZE}px; }}
             QLabel#assistantActionsTitle {{ font-size:16px; font-weight:600; }}
             QLabel#assistantActionsNote {{ color:{muted}; font-size:12px; }}
             QCheckBox {{ spacing:8px; }}
@@ -228,7 +228,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.reactions.toggled.connect(lambda checked: self.save('reactions', checked))
         for row, checkbox in enumerate((self.main_visible, self.toggle, self.topmost, self.reactions)):
             checkbox.setFixedHeight(SETTINGS_ROW_HEIGHT)
-            checkbox.setStyleSheet('margin:0; padding:0;')
+            checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
             form.addWidget(checkbox, row, 0)
 
         self.mode_combo = DropDownCombo()
@@ -239,7 +239,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.mode_combo.currentIndexChanged.connect(lambda: self.choose_appearance(self.mode_combo.currentData()))
         self.values = {}
         for key, low, high in (('size', 60, 180), ('opacity', 40, 100)):
-            field = AssistantNumberBox(dark=is_dark_theme(self.owner.current_theme), font_size=14)
+            field = AssistantNumberBox(dark=is_dark_theme(self.owner.current_theme), font_size=SETTINGS_FONT_SIZE)
             field.setRange(low, high)
             field.setSuffix('%')
             field.setKeyboardTracking(False)
@@ -252,7 +252,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
             label = QtWidgets.QLabel(tr(name))
             label.setFixedHeight(SETTINGS_ROW_HEIGHT)
             label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-            label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+            label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
             label.setBuddy(field)
             label.setToolTip(field.toolTip())
             field.setAccessibleName(tr(name))

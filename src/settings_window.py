@@ -4,6 +4,7 @@ from theme_presets import (
     normalize_theme,
 )
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
+from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE
 from number_controls import ChoiceStepper, StepperFrame
 from atomic_storage import ensure_json_file
 from numeric_stepper import NumericStepper
@@ -1053,9 +1054,9 @@ def modern_combo_style(dark, font_size=15):
     """
 
 
-def compact_combo_style(dark):
+def compact_combo_style(dark, font_size=14):
     """One full-height field outline for the 28px settings rows."""
-    return modern_combo_style(dark, font_size=14) + """
+    return modern_combo_style(dark, font_size=font_size) + """
         QComboBox { margin:0; min-height:0; padding:0 27px 0 9px; }
         QComboBox::drop-down { width:24px; }
     """
@@ -1408,10 +1409,15 @@ class OpticallyCenteredPushButton(QPushButton):
         font, area = self.label_layout()
         painter.setFont(font)
         painter.setPen(self.label_color(option))
-        bounds = QtGui.QFontMetricsF(font).tightBoundingRect(self.text())
-        origin = QtCore.QRectF(area).center() - bounds.center()
-        origin.setY(origin.y() + self._label_offset_y)
-        painter.drawText(origin, self.text())
+        metrics = QtGui.QFontMetricsF(font)
+        bounds = metrics.tightBoundingRect(self.text())
+        center = QtCore.QRectF(area).center()
+        # Share one baseline with every peer instead of centring each string's
+        # ink box: descenders would lift a word and ascenders would sink it,
+        # making neighbouring tabs and buttons look rowed at different heights.
+        baseline = center.y() + (metrics.ascent() - metrics.descent()) / 2.0
+        painter.drawText(QtCore.QPointF(center.x() - bounds.center().x(),
+                                        baseline + self._label_offset_y), self.text())
         painter.end()
 
 
@@ -11934,7 +11940,7 @@ class SettingsWindow(QWidget):
         self.autostart_checkbox = QCheckBox(settings_text(lang, "autostart"))
         self.autostart_checkbox.setChecked(self.parent.config.get("autostart", False))
         self.autostart_checkbox.clicked.connect(self.switch_startup)
-        self.autostart_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.autostart_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.autostart_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.autostart_checkbox, 0, 0)
 
@@ -12002,7 +12008,7 @@ class SettingsWindow(QWidget):
         self.start_minimized_checkbox = QCheckBox(settings_text(lang, "start_minimized"))
         self.start_minimized_checkbox.setChecked(self.parent.config.get("start_minimized", False))
         self.start_minimized_checkbox.toggled.connect(self._on_start_minimized_toggled)
-        self.start_minimized_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.start_minimized_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.start_minimized_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.start_minimized_checkbox, 1, 0)
 
@@ -12072,7 +12078,7 @@ class SettingsWindow(QWidget):
         self.copy_translated_checkbox.toggled.connect(
             lambda state: self.auto_save_setting("copy_translated_text", state)
         )
-        self.copy_translated_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.copy_translated_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.copy_translated_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.copy_translated_checkbox, 2, 0)
 
@@ -12144,14 +12150,14 @@ class SettingsWindow(QWidget):
         self.copy_history_checkbox = QCheckBox(settings_text(lang, "copy_history"))
         self.copy_history_checkbox.setChecked(self.parent.config.get("copy_history", True))
         self.copy_history_checkbox.toggled.connect(lambda state: self.auto_save_setting("copy_history", state))
-        self.copy_history_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.copy_history_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.copy_history_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.copy_history_checkbox, 3, 0, alignment=Qt.AlignLeft)
 
         self.history_checkbox = QCheckBox(settings_text(lang, "history"))
         self.history_checkbox.setChecked(self.parent.config.get("history", True))
         self.history_checkbox.toggled.connect(self.on_history_checkbox_toggled)
-        self.history_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.history_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.history_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.history_checkbox, 4, 0, alignment=Qt.AlignLeft)
 
@@ -12162,7 +12168,7 @@ class SettingsWindow(QWidget):
         self.button_tooltips_checkbox.toggled.connect(
             lambda enabled: self.auto_save_setting("button_tooltips_enabled", bool(enabled))
         )
-        self.button_tooltips_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.button_tooltips_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.button_tooltips_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.button_tooltips_checkbox, 5, 0, alignment=Qt.AlignLeft)
 
@@ -12170,7 +12176,7 @@ class SettingsWindow(QWidget):
         self.replace_select_all_checkbox.setChecked(self.parent.config.get("replace_selection_select_all") is True)
         self.replace_select_all_checkbox.setToolTip(tooltip_text(settings_text(lang, "replace_select_all_hint")))
         self.replace_select_all_checkbox.setAccessibleDescription(settings_text(lang, "replace_select_all_hint"))
-        self.replace_select_all_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.replace_select_all_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.replace_select_all_checkbox.setFixedHeight(fixed_height)
         self.replace_select_all_checkbox.setEnabled(not platform_support.IS_LINUX)
         self.replace_select_all_checkbox.toggled.connect(
@@ -12187,7 +12193,7 @@ class SettingsWindow(QWidget):
         scale_outer = QHBoxLayout(self.ui_scale_control)
         scale_outer.setContentsMargins(0, 0, 0, 0)
         self.ui_scale_value = ScalePercentEdit()
-        self.ui_scale_field = StepperFrame(self.ui_scale_value, dark=is_dark_theme(self.parent.current_theme), font_size=14)
+        self.ui_scale_field = StepperFrame(self.ui_scale_value, dark=is_dark_theme(self.parent.current_theme), font_size=SETTINGS_FONT_SIZE)
         self.ui_scale_field.setObjectName('uiScaleField')
         scale_outer.addWidget(self.ui_scale_field)
         self.ui_scale_decrease = self.ui_scale_field.decrease
@@ -12228,7 +12234,7 @@ class SettingsWindow(QWidget):
         self.translation_font_control = ChoiceStepper(
             [(key, settings_text(lang, f'translation_result_font_{key}'))
              for key in TRANSLATION_RESULT_FONT_SIZE_KEYS],
-            dark=is_dark_theme(self.parent.current_theme), font_size=14)
+            dark=is_dark_theme(self.parent.current_theme), font_size=SETTINGS_FONT_SIZE)
         self.translation_font_control.setObjectName("translationResultFontSize")
         saved_font = normalize_translation_result_font_size(
             self.parent.config.get("translation_result_font_size")
@@ -12326,7 +12332,7 @@ class SettingsWindow(QWidget):
         self.keep_visible_checkbox = QCheckBox(settings_text(lang, "keep_visible_on_ocr"))
         self.keep_visible_checkbox.setChecked(self.parent.config.get("keep_visible_on_ocr", True))
         self.keep_visible_checkbox.toggled.connect(lambda state: self.auto_save_setting("keep_visible_on_ocr", state))
-        self.keep_visible_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.keep_visible_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.keep_visible_checkbox.setFixedHeight(fixed_height)
         self.main_layout.addWidget(self.keep_visible_checkbox, alignment=Qt.AlignLeft)
 
@@ -12334,7 +12340,7 @@ class SettingsWindow(QWidget):
         self.freeze_screen_checkbox = QCheckBox(settings_text(lang, "freeze_screen_on_ocr"))
         self.freeze_screen_checkbox.setChecked(self.parent.config.get("freeze_screen_on_ocr", True))
         self.freeze_screen_checkbox.toggled.connect(lambda state: self.auto_save_setting("freeze_screen_on_ocr", state))
-        self.freeze_screen_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.freeze_screen_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.freeze_screen_checkbox.setFixedHeight(fixed_height)
         self.main_layout.addWidget(self.freeze_screen_checkbox, alignment=Qt.AlignLeft)
 
@@ -12454,7 +12460,7 @@ class SettingsWindow(QWidget):
             self.main_layout.removeWidget(checkbox)
             checkbox.setParent(self.settings_updates_page)
             checkbox.setObjectName("settingsPageCheckbox")
-            checkbox.setStyleSheet("margin:0; padding:0;")
+            checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
             checkbox.setFixedHeight(page_checkbox_height)
             updates_layout.addWidget(checkbox, alignment=Qt.AlignLeft)
 
@@ -12464,9 +12470,7 @@ class SettingsWindow(QWidget):
         self.dim_screen_during_ocr_checkbox.setChecked(
             bool(self.parent.config.get("dim_screen_during_ocr", False))
         )
-        self.dim_screen_during_ocr_checkbox.setStyleSheet(
-            "margin:0; padding:0;"
-        )
+        self.dim_screen_during_ocr_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.dim_screen_during_ocr_checkbox.setObjectName("settingsPageCheckbox")
         self.dim_screen_during_ocr_checkbox.setFixedHeight(page_checkbox_height)
         dim_tooltip = settings_text(lang, "ocr_dim_strength_tooltip")
@@ -12514,9 +12518,7 @@ class SettingsWindow(QWidget):
         self.restore_clipboard_checkbox.setToolTip(
             tooltip_text(settings_text(lang, "restore_clipboard_tooltip"))
         )
-        self.restore_clipboard_checkbox.setStyleSheet(
-            "margin:0; padding:0;"
-        )
+        self.restore_clipboard_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.restore_clipboard_checkbox.setObjectName("settingsPageCheckbox")
         self.restore_clipboard_checkbox.setFixedHeight(page_checkbox_height)
         self.restore_clipboard_checkbox.toggled.connect(
@@ -12535,9 +12537,7 @@ class SettingsWindow(QWidget):
         self.copy_notification_checkbox.setToolTip(
             tooltip_text(settings_text(lang, "copy_notification_tooltip"))
         )
-        self.copy_notification_checkbox.setStyleSheet(
-            "margin:0; padding:0;"
-        )
+        self.copy_notification_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.copy_notification_checkbox.setObjectName("settingsPageCheckbox")
         self.copy_notification_checkbox.setFixedHeight(page_checkbox_height)
         def set_copy_notifications(checked):
@@ -12564,9 +12564,7 @@ class SettingsWindow(QWidget):
         self.update_check_on_launch_checkbox.toggled.connect(
             lambda state: self.auto_save_setting("update_check_on_launch", bool(state))
         )
-        self.update_check_on_launch_checkbox.setStyleSheet(
-            "margin:0; padding:0;"
-        )
+        self.update_check_on_launch_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.update_check_on_launch_checkbox.setObjectName("settingsPageCheckbox")
         self.update_check_on_launch_checkbox.setFixedHeight(page_checkbox_height)
         updates_layout.addWidget(
@@ -12751,7 +12749,7 @@ class SettingsWindow(QWidget):
         )
         self.game_pause_inactive_checkbox.setFixedHeight(page_checkbox_height)
         self.game_pause_inactive_checkbox.setObjectName("settingsPageCheckbox")
-        self.game_pause_inactive_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.game_pause_inactive_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         game_layout.addWidget(
             self.game_pause_inactive_checkbox, 5, 0, 1, 2, Qt.AlignLeft | Qt.AlignVCenter
         )
@@ -12764,7 +12762,7 @@ class SettingsWindow(QWidget):
         )
         self.game_show_original_checkbox.setFixedHeight(page_checkbox_height)
         self.game_show_original_checkbox.setObjectName("settingsPageCheckbox")
-        self.game_show_original_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.game_show_original_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         game_layout.addWidget(
             self.game_show_original_checkbox, 5, 0, 1, 2, Qt.AlignLeft | Qt.AlignVCenter
         )
@@ -12781,7 +12779,7 @@ class SettingsWindow(QWidget):
             checkbox.setChecked(bool(self.parent.config.get(key, default)))
             checkbox.setFixedHeight(page_checkbox_height)
             checkbox.setObjectName('settingsPageCheckbox')
-            checkbox.setStyleSheet('margin:0; padding:0;')
+            checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
             checkbox.toggled.connect(lambda state, setting=key: self.auto_save_setting(setting, bool(state)))
             game_layout.addWidget(checkbox, row, 0, 1, 2, Qt.AlignLeft | Qt.AlignVCenter)
         self.game_toolbar_checkbox.setToolTip(tooltip_text(dynamic_text(lang, 'toolbar_hint').format(
@@ -12790,7 +12788,7 @@ class SettingsWindow(QWidget):
         self.game_remember_template_checkbox = QCheckBox(region_text(lang, 'dynamic_remember'), self.settings_game_page)
         self.game_remember_template_checkbox.setObjectName('settingsPageCheckbox')
         self.game_remember_template_checkbox.setFixedHeight(page_checkbox_height)
-        self.game_remember_template_checkbox.setStyleSheet('margin:0; padding:0;')
+        self.game_remember_template_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.game_remember_template_checkbox.setToolTip(tooltip_text(region_text(lang, 'dynamic_hint')))
         self.game_remember_template_checkbox.setChecked(self.parent.config.get('game_remember_template') is True)
         self.game_template_combo = TemplatePickerCombo(self.settings_game_page)
@@ -13428,10 +13426,9 @@ class SettingsWindow(QWidget):
         if combo is None:
             return
         dark = is_dark_theme(getattr(getattr(self, "parent", None), "current_theme", ""))
-        style = compact_combo_style(dark)
+        style = compact_combo_style(dark, font_size=SETTINGS_FONT_SIZE)
         if isinstance(combo, CompactDynamicLanguageCombo):
-            style += '''QComboBox {padding:0 3px 0 7px;}
-                        QComboBox::drop-down {width:18px;}'''
+            style += 'QComboBox {padding:0 3px 0 7px;}'
         set_widget_stylesheet(combo, style)
         if isinstance(combo, DropDownCombo):
             combo.set_popup_background(self._popup_surface_color())
@@ -13442,7 +13439,7 @@ class SettingsWindow(QWidget):
 
     def _engine_combo_style(self):
         is_dark = is_dark_theme(getattr(getattr(self, "parent", None), "current_theme", ""))
-        return compact_combo_style(is_dark)
+        return compact_combo_style(is_dark, font_size=SETTINGS_FONT_SIZE)
 
     def _secondary_palette(self):
         from classic_style import classic_palette
@@ -16004,7 +16001,7 @@ finally {
             }}
             QCheckBox {{
                 color: {theme['text_color']};
-                font-size: 14px;
+                font-size: {SETTINGS_FONT_SIZE}px;
                 spacing: 8px;
             }}
             QCheckBox::indicator {{
@@ -16030,7 +16027,7 @@ finally {
                 border:1px solid {tokens['assistant_preview_border']};
                 border-radius:8px;
             }}
-            QWidget#assistantVisibility QCheckBox {{ font-size:14px; spacing:8px; }}
+            QWidget#assistantVisibility QCheckBox {{ font-size:{SETTINGS_FONT_SIZE}px; spacing:8px; }}
             QWidget#assistantOptions QSpinBox {{
                 color:{theme['text_color']}; background:{tokens['spin_bg']};
                 border:1px solid {tokens['spin_border']};
@@ -16043,7 +16040,7 @@ finally {
             }}
             QLabel#gameSettingsLabel {{
                 color: {theme['text_color']};
-                font-size: 14px;
+                font-size: {SETTINGS_FONT_SIZE}px;
                 font-weight: 400;
             }}
             QLabel#gameWorkflowNote {{

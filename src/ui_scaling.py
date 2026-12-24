@@ -315,13 +315,19 @@ def paint_centered_glyph(painter, rect, text, font, color):
 
     Symbol fonts reserve different ascent/descent and line gap around glyphs
     such as ×, ‹, ›, ? and −. AlignCenter uses the font's line box, which makes
-    these controls look low or high inside fixed square buttons. The tight ink
-    bounds keep every close button, stepper arrow and status icon centered.
+    these controls look low or high inside fixed square buttons. Measure the
+    outlined glyph itself: a tight text box still follows the line's ascent
+    and descent for some fonts, while the vector outline is the ink that lands
+    on screen.
     """
     if not text:
         return
-    from PyQt5.QtGui import QFontMetricsF
-    bounds = QFontMetricsF(font).tightBoundingRect(text)
+    from PyQt5.QtGui import QFontMetricsF, QPainterPath
+    path = QPainterPath()
+    path.addText(0, 0, font, text)
+    bounds = path.boundingRect()
+    if bounds.isEmpty():
+        bounds = QFontMetricsF(font).tightBoundingRect(text)
     center = QRectF(rect).center()
     painter.save()
     painter.setLayoutDirection(Qt.LeftToRight)

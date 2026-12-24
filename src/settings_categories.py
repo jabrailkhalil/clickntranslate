@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from settings_sections import PAGE_OCR, section_text
-from settings_metrics import SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
+from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE, SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
 
 
 CAPTIONS = {
@@ -184,7 +184,7 @@ def _new_action(settings, key, hint, callback):
 def _flag(control):
     control.setObjectName('settingsPageCheckbox')
     control.setFixedHeight(SETTINGS_ROW_HEIGHT)
-    control.setStyleSheet('margin:0; padding:0;')
+    control.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
     return control
 
 
@@ -307,7 +307,7 @@ def _wrap_mode_pages(settings):
     labels = (settings.game_languages_label, settings.game_scan_interval_label,
               settings.game_overlay_opacity_label, settings.game_template_label)
     for label in labels:
-        label.setStyleSheet('font-size:14px; margin:0; padding:0;')
+        label.setStyleSheet(f'font-size:{SETTINGS_FONT_SIZE}px; margin:0; padding:0;')
         label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         label.setFixedSize(128, SETTINGS_ROW_HEIGHT)
     header.addWidget(settings.game_languages_label)
@@ -410,15 +410,16 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
             settings.history_checkbox, settings.button_tooltips_checkbox,
             settings.update_check_on_launch_checkbox)):
         control.setParent(content)
-        # The display fields end above these rows. Let long localized help /
-        # update captions use the free space instead of widening column zero.
-        form.addWidget(_flag(control), row, 0, 1, 3 if row >= 4 else 1, Qt.AlignLeft)
+        # The display fields end above these rows. Let the long localized
+        # hover-help caption use the free space instead of widening column zero;
+        # the shorter update label shares its row with the theme field.
+        form.addWidget(_flag(control), row, 0, 1, 3 if row == 4 else 1, Qt.AlignLeft)
     for row, label, control in (
             (0, settings.ui_scale_label, settings.ui_scale_control),
             (1, settings.translation_font_label, settings.translation_font_control)):
         label.setParent(content)
         control.setParent(content)
-        label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+        label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
         label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.addWidget(label, row, 1)
         form.addWidget(control, row, 2)
@@ -429,12 +430,12 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     if theme_label is not None and theme_combo is not None:
         theme_label.setParent(content)
         theme_combo.setParent(content)
-        theme_label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+        theme_label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
         theme_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         theme_combo.setFixedSize(180, 28)
-        form.addWidget(theme_label, 6, 1)
-        form.addWidget(theme_combo, 6, 2)
-    form.setRowStretch(7, 1)
+        form.addWidget(theme_label, 5, 1)
+        form.addWidget(theme_combo, 5, 2)
+    form.setRowStretch(6, 1)
     settings.application_settings_content = content
     settings.application_settings_scroll = _scroll(general, content, 'applicationSettingsScroll')
     general_layout.addWidget(settings.application_settings_scroll, 1)
@@ -470,7 +471,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         label.setParent(content)
         control.setParent(content)
         label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+        label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
         control.setFixedSize(180, 28)
         grid.addWidget(label, row, 1)
         grid.addWidget(control, row, 2)
@@ -489,7 +490,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     from capture_memory_settings import make_control, text as memory_text
     settings.capture_memory_label = QLabel(memory_text(lang, 'label'), content)
     settings.capture_memory_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    settings.capture_memory_label.setStyleSheet('font-size:14px; margin:0; padding:0;')
+    settings.capture_memory_label.setStyleSheet(f'font-size:{SETTINGS_FONT_SIZE}px; margin:0; padding:0;')
     settings.capture_memory_modes = make_control(settings, content)
     settings.capture_memory_modes.setFixedSize(180, 28)
     settings.capture_memory_label.setBuddy(settings.capture_memory_modes)
@@ -499,7 +500,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     for control in (settings.auto_translate_delay_label, settings.auto_translate_delay_controls):
         control.setParent(content)
     settings.auto_translate_delay_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    settings.auto_translate_delay_label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+    settings.auto_translate_delay_label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
     settings.auto_translate_delay_controls.setFixedSize(180, 28)
     grid.addWidget(settings.auto_translate_delay_label, 3, 1)
     grid.addWidget(settings.auto_translate_delay_controls, 3, 2)
@@ -539,7 +540,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     settings.ocr_engine_label.setText('OCR:')
     settings.ocr_engine_label.setToolTip(section_text(lang, 'recognition').rstrip(':： '))
     settings.ocr_engine_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    settings.ocr_engine_label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+    settings.ocr_engine_label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
     settings.ocr_engine_combo.setParent(content)
     settings.ocr_engine_combo.setFixedSize(180, 28)
     grid.addWidget(settings.ocr_engine_label, 0, 1)
@@ -565,7 +566,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     dim_layout.setContentsMargins(0 if rtl else 30, 0, 30 if rtl else 0, 0)
     dim_layout.setSpacing(8)
     settings.ocr_dim_strength_label = QLabel(section_text(lang, 'dim_strength'), dim_controls)
-    settings.ocr_dim_strength_label.setStyleSheet('font-size:14px; margin:0; padding:0;')
+    settings.ocr_dim_strength_label.setStyleSheet(f'font-size:{SETTINGS_FONT_SIZE}px; margin:0; padding:0;')
     settings.ocr_dim_strength_label.setBuddy(settings.ocr_dim_strength_control)
     settings.ocr_dim_strength_label.setToolTip(settings.ocr_dim_strength_control.toolTip())
     dim_layout.addWidget(settings.ocr_dim_strength_label)

@@ -702,8 +702,13 @@ class MainWindowGeometryTest(unittest.TestCase):
             button.accessibleName(),
             main.doc_text(self.window.current_interface_language, "title"),
         )
+        # Title bar groups: home/settings, document and help lead on the left,
+        # while the finish window controls sit together on the right.
+        self.assertLess(self.window.settings_button.x(), button.x())
         self.assertLess(button.x(), self.window.help_button.x())
-        self.assertLess(self.window.help_button.x(), self.window.settings_button.x())
+        self.assertLess(self.window.theme_button.x(), self.window.flag_button.x())
+        self.assertLess(self.window.flag_button.x(), self.window.minimize_button.x())
+        self.assertLess(self.window.minimize_button.x(), self.window.close_button.x())
 
     def test_document_icon_uses_black_and_white_contours(self):
         def visible_rgb(icon):

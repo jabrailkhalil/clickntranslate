@@ -124,7 +124,7 @@ class StepperFrame(QtWidgets.QFrame):
             QFrame[numberStepper="true"] {{ background:{background}; border:1px solid {border};
                 border-radius:7px; margin:{'1px 3px' if inset else '0'}; }}
             QLineEdit, QSpinBox {{ color:{ink}; background:transparent; border:0;
-                padding:0; margin:0; min-height:0; font-size:{self._editor_font_size}px; font-weight:400; }}
+                padding:0 0 3px 0; margin:0; min-height:0; font-size:{self._editor_font_size}px; font-weight:400; }}
             QLineEdit:disabled, QSpinBox:disabled {{ color:{disabled}; }}
         ''' + button_qss(dark, 'quiet', 'QToolButton', icon=True, radius=4) + '''
             QToolButton { padding:0; margin:0; min-width:0; min-height:0; font-size:15px; }
