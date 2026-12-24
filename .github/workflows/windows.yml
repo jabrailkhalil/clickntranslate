@@ -105,6 +105,10 @@ jobs:
         run: |
           python -m pip install --no-deps --only-binary=:all: --require-hashes -r tools/signpath/requirements.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe -m pip install --no-deps --only-binary=:all: --require-hashes -r tools/signpath/requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.venv/Scripts/python.exe tools/run_regression_tests.py tests/test_signpath_candidate.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $inno = (New-Item -ItemType Directory -Path build/signpath/inno -Force).FullName
           $stage = (Resolve-Path releases/windows-ci/ClicknTranslate).Path
           # With no SignTool, Inno stops on the first pass to request an offline signature.

@@ -21,8 +21,9 @@ BUILD = ROOT / 'build/signpath'
 
 
 def uninstaller(directory):
-    files = list(directory.glob('unins*.exe'))
-    if len(files) != 1 or not files[0].name.lower().startswith('unins'):
+    # Inno 6.7 uses .e32 for the unsigned PE stub and .exe after installation.
+    files = [*directory.glob('uninst-*.e32'), *directory.glob('unins*.exe')]
+    if len(files) != 1:
         raise ValueError(f'Expected one Inno uninstaller in {directory}, found {files}')
     return files[0]
 

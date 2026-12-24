@@ -10,7 +10,7 @@ from tools.signpath import candidate as sp
 
 def inputs(tmp_path):
     files = {name: tmp_path / 'stage' / name for name in sp.PROGRAM}
-    files['Uninstaller.exe'] = tmp_path / 'inno/uninst-123.exe'
+    files['Uninstaller.exe'] = tmp_path / 'inno/uninst-6.7.1-419e692798.e32'
     for name, file in files.items():
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(name.encode())
