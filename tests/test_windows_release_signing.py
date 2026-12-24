@@ -99,11 +99,13 @@ def test_signtool_rejects_an_actual_unsigned_executable(executable):
 
 
 def test_inno_calls_the_signing_gate_and_cannot_complete_without_a_certificate(package, tmp_path):
-    compiler = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Inno Setup 6/ISCC.exe"
-    if not compiler.exists():
+    compiler = Path(os.environ.get("ISCC") or shutil.which("ISCC.exe") or
+                    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Inno Setup 6/ISCC.exe")
+    if not compiler.is_file():
         pytest.skip("Inno Setup is not installed on this runner")
     # A small disposable package exercises the actual tools/installer/uninstaller
     # signing hook without building or installing the full application.
+    (package / "program-files.sha256").write_text("# Signing test\n", encoding="utf-8")
     command = f'$q{POWERSHELL}$q -NoProfile -NonInteractive -File $q{SIGN_SCRIPT}$q -FilePath $f'
     result = subprocess.run([
         str(compiler), f"/DSourceDir={package}", f"/DReleaseDir={tmp_path / 'output'}",

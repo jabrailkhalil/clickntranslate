@@ -55,6 +55,14 @@ Use `signpath-prepare` to validate packaging without issuing signing requests.
 Use `signpath-test` for the two test signatures below. Neither mode creates
 a release or tag. Test certificates do not establish public trust.
 
+Link GitHub.com under the project's trusted build systems. The connector
+for this organization also checks the installation of the
+[SignPath GitHub App](https://github.com/apps/signpath) on the repository.
+If the connector reports that it cannot retrieve a GitHub App token, check
+the app's selected repository and installation status before changing the CI
+secret. Review its requested administration permissions with the repository
+owner. Access to unrelated repositories is unnecessary.
+
 The `signpath-test` GitHub environment allows only this branch. Set
 `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and
 `SIGNPATH_TEST_CERT_SHA256` as environment variables. The fingerprint is the

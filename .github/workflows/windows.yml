@@ -90,7 +90,6 @@ jobs:
             'tests/test_release_manifest.py'
             'tests/test_windows_portable_archive.py'
             'tests/test_windows_release_signing.py'
-            'tests/test_signpath_candidate.py'
             'tests/test_winrt_packaging.py'
           )
           ./.venv/Scripts/python.exe tools/run_regression_tests.py @tests
@@ -103,8 +102,7 @@ jobs:
         if: env.MODE != 'unsigned'
         shell: pwsh
         run: |
-          python -m pip install --no-deps --only-binary=:all: --require-hashes -r tools/signpath/requirements.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Install verification tooling only after freezing the application.
           ./.venv/Scripts/python.exe -m pip install --no-deps --only-binary=:all: --require-hashes -r tools/signpath/requirements.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./.venv/Scripts/python.exe tools/run_regression_tests.py tests/test_signpath_candidate.py
@@ -114,7 +112,7 @@ jobs:
           # With no SignTool, Inno stops on the first pass to request an offline signature.
           & $env:ISCC "/DMyAppVersion=$env:APP_VERSION" "/DSourceDir=$stage" "/DReleaseDir=$inno" "/DSignPathUninstallerDir=$inno" tools/installer/ClicknTranslate.iss
           if ($LASTEXITCODE -eq 0) { throw 'Inno did not request the offline uninstaller signature.' }
-          python tools/signpath/candidate.py prepare-program
+          ./.venv/Scripts/python.exe tools/signpath/candidate.py prepare-program
 
       - name: Upload the exact program input for SignPath
         if: env.MODE != 'unsigned'
@@ -147,7 +145,7 @@ jobs:
         env:
           SIGNPATH_TEST_CERT_SHA256: ${{ vars.SIGNPATH_TEST_CERT_SHA256 }}
         run: |
-          python tools/signpath/candidate.py apply-program
+          ./.venv/Scripts/python.exe tools/signpath/candidate.py apply-program
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package the same verified files as ZIP and EXE
@@ -167,7 +165,7 @@ jobs:
       - name: Isolate the completed installer for the second signing request
         if: env.MODE != 'unsigned'
         shell: pwsh
-        run: python tools/signpath/candidate.py prepare-installer
+        run: ./.venv/Scripts/python.exe tools/signpath/candidate.py prepare-installer
 
       - name: Upload the exact installer input for SignPath
         if: env.MODE != 'unsigned'
@@ -200,7 +198,7 @@ jobs:
         env:
           SIGNPATH_TEST_CERT_SHA256: ${{ vars.SIGNPATH_TEST_CERT_SHA256 }}
         run: |
-          python tools/signpath/candidate.py apply-installer
+          ./.venv/Scripts/python.exe tools/signpath/candidate.py apply-installer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Install in a disposable directory and exercise the installed application
@@ -220,7 +218,7 @@ jobs:
                          check=True, timeout=300)
           subprocess.run([sys.executable, 'src/release_manifest.py', 'verify', target, version], check=True)
           if os.environ['MODE'] == 'signpath-test':
-              subprocess.run([sys.executable, 'tools/signpath/candidate.py', 'verify-install'], check=True)
+              subprocess.run(['.venv/Scripts/python.exe', 'tools/signpath/candidate.py', 'verify-install'], check=True)
           exe = target / 'app/ClicknTranslateApp.exe'
           report = Path('build/windows-smoke/report.json').resolve()
           try:
