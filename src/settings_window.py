@@ -2475,6 +2475,8 @@ SETTINGS_TEXT = {
         "invalid_hotkey_format": "Use a single key combination. Double-tap shortcuts are available on Windows.",
         "history_view": "View translation history",
         "start_minimized": "Start in shadow mode",
+        "always_on_top": "Always on top",
+        "auto_translate_delay": "Auto-translate:",
         "copy_history_view": "Show copy history",
         "copy_history": "Save copy history",
         "clear_copy_history": "Clear copy history",
@@ -2538,8 +2540,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Translate immediately after selecting",
         "close_result_window_on_outside_click": "Close translation window on outside click",
         "close_result_window_on_outside_click_tooltip": "Closes the translation window when you click another app or anywhere outside it, so you do not need the close button.",
-        "copy_hotkey_label": "Copy Selected Hotkey:",
-        "translate_hotkey_label": "Translate Hotkey:",
+        "copy_hotkey_label": "Copy Selected:",
+        "translate_hotkey_label": "Translate:",
         "remove_local_tesseract": "Remove local Tesseract",
         "remove_local_rapidocr": "Remove local RapidOCR",
         "remove_local_easyocr": "Remove local EasyOCR",
@@ -2615,6 +2617,8 @@ SETTINGS_TEXT = {
         "invalid_hotkey_format": "Используйте одно сочетание клавиш. Двойное нажатие одной клавиши доступно в Windows.",
         "history_view": "Посмотреть историю переводов",
         "start_minimized": "Запускать в режиме тени",
+        "always_on_top": "Поверх других окон",
+        "auto_translate_delay": "Автоперевод:",
         "copy_history_view": "Показать историю копирований",
         "copy_history": "Сохранять историю копирований",
         "clear_copy_history": "Очистить историю копирований",
@@ -2678,7 +2682,7 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Переводить сразу после выделения",
         "close_result_window_on_outside_click": "Закрывать результат кликом снаружи",
         "close_result_window_on_outside_click_tooltip": "Окно перевода закроется, если кликнуть другое приложение или мимо него — нажимать крестик не нужно.",
-        "copy_hotkey_label": "Горячая клавиша для копирования",
+        "copy_hotkey_label": "Копировать выделенное:",
         "translate_hotkey_label": "Перевод выделенного (OCR)",
         "remove_local_tesseract": "Удалить локальный Tesseract",
         "remove_local_rapidocr": "Удалить локальный RapidOCR",
@@ -2753,6 +2757,8 @@ SETTINGS_TEXT = {
         "invalid_hotkey_format": "Usa una sola combinación de teclas. Los atajos de doble pulsación están disponibles en Windows.",
         "history_view": "Ver historial de traducciones",
         "start_minimized": "Iniciar en modo sombra",
+        "always_on_top": "Siempre encima",
+        "auto_translate_delay": "Traducción automática:",
         "copy_history_view": "Mostrar historial de copias",
         "copy_history": "Guardar historial de copias",
         "clear_copy_history": "Borrar historial de copias",
@@ -2816,8 +2822,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Traducir inmediatamente tras seleccionar",
         "close_result_window_on_outside_click": "Cerrar la ventana de traducción al hacer clic fuera",
         "close_result_window_on_outside_click_tooltip": "Cierra la ventana de traducción al hacer clic en otra app o fuera de ella, sin usar el botón de cierre.",
-        "copy_hotkey_label": "Atajo para copiar selección:",
-        "translate_hotkey_label": "Atajo de traducción:",
+        "copy_hotkey_label": "Copiar selección:",
+        "translate_hotkey_label": "Traducir:",
         "remove_local_tesseract": "Eliminar Tesseract local",
         "remove_local_rapidocr": "Eliminar RapidOCR local",
         "remove_local_easyocr": "Eliminar EasyOCR local",
@@ -2891,6 +2897,8 @@ SETTINGS_TEXT = {
         "invalid_hotkey_format": "Verwenden Sie eine einzelne Tastenkombination. Doppeltipp-Tastenkürzel sind unter Windows verfügbar.",
         "history_view": "Übersetzungsverlauf anzeigen",
         "start_minimized": "Im Schattenmodus starten",
+        "always_on_top": "Immer im Vordergrund",
+        "auto_translate_delay": "Auto-Übersetzung:",
         "copy_history_view": "Kopierverlauf anzeigen",
         "copy_history": "Kopierverlauf speichern",
         "clear_copy_history": "Kopierverlauf leeren",
@@ -2954,8 +2962,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Sofort nach der Auswahl übersetzen",
         "close_result_window_on_outside_click": "Übersetzungsfenster bei Klick außerhalb schließen",
         "close_result_window_on_outside_click_tooltip": "Schließt das Übersetzungsfenster, wenn Sie eine andere App oder außerhalb klicken. Der Schließen-Knopf ist dann nicht nötig.",
-        "copy_hotkey_label": "Tastenkürzel zum Kopieren:",
-        "translate_hotkey_label": "Tastenkürzel zum Übersetzen:",
+        "copy_hotkey_label": "Auswahl kopieren:",
+        "translate_hotkey_label": "Übersetzen:",
         "remove_local_tesseract": "Lokales Tesseract entfernen",
         "remove_local_rapidocr": "Lokales RapidOCR entfernen",
         "remove_local_easyocr": "Lokales EasyOCR entfernen",
@@ -3029,6 +3037,8 @@ SETTINGS_TEXT = {
         "invalid_hotkey_format": "Utilisez une seule combinaison de touches. Les raccourcis par double appui sont disponibles sous Windows.",
         "history_view": "Voir l'historique des traductions",
         "start_minimized": "Démarrer en mode ombre",
+        "always_on_top": "Toujours au premier plan",
+        "auto_translate_delay": "Traduction auto :",
         "copy_history_view": "Afficher l'historique des copies",
         "copy_history": "Enregistrer l'historique des copies",
         "clear_copy_history": "Effacer l'historique des copies",
@@ -3092,8 +3102,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Traduire immédiatement après la sélection",
         "close_result_window_on_outside_click": "Fermer la fenêtre de traduction en cliquant à l’extérieur",
         "close_result_window_on_outside_click_tooltip": "Ferme la fenêtre de traduction si vous cliquez une autre app ou à l’extérieur, sans le bouton de fermeture.",
-        "copy_hotkey_label": "Raccourci de copie :",
-        "translate_hotkey_label": "Raccourci de traduction :",
+        "copy_hotkey_label": "Copier la sélection :",
+        "translate_hotkey_label": "Traduire :",
         "remove_local_tesseract": "Supprimer Tesseract local",
         "remove_local_rapidocr": "Supprimer RapidOCR local",
         "remove_local_easyocr": "Supprimer EasyOCR local",
@@ -3167,6 +3177,8 @@ SETTINGS_TEXT = {
         "invalid_hotkey_format": "请使用单个组合键。Windows 支持连续按两次同一按键的快捷方式。",
         "history_view": "查看翻译历史",
         "start_minimized": "以阴影模式启动",
+        "always_on_top": "始终在最前",
+        "auto_translate_delay": "自动翻译：",
         "copy_history_view": "显示复制历史",
         "copy_history": "保存复制历史",
         "clear_copy_history": "清除复制历史",
@@ -3230,8 +3242,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "选中后立即翻译",
         "close_result_window_on_outside_click": "点击窗口外时关闭翻译窗口",
         "close_result_window_on_outside_click_tooltip": "点击其他应用或翻译窗口外时自动关闭，无需点关闭按钮。",
-        "copy_hotkey_label": "复制选区快捷键：",
-        "translate_hotkey_label": "翻译快捷键：",
+        "copy_hotkey_label": "复制选区：",
+        "translate_hotkey_label": "翻译：",
         "remove_local_tesseract": "删除本地 Tesseract",
         "remove_local_rapidocr": "删除本地 RapidOCR",
         "remove_local_easyocr": "删除本地 EasyOCR",
@@ -3319,6 +3331,8 @@ SETTINGS_TEXT = {
                               'disponíveis em Windows.',
      'history_view': 'Ver histórico de tradução',
      'start_minimized': 'Iniciar no modo sombra',
+     'always_on_top': 'Sempre no topo',
+     'auto_translate_delay': 'Tradução automática:',
      'copy_history_view': 'Mostrar histórico de cópias',
      'copy_history': 'Salvar histórico de cópias',
      'clear_copy_history': 'Limpar histórico de cópias',
@@ -3393,8 +3407,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click_tooltip': 'Fecha a janela de tradução quando você clica em '
                                                      'outro aplicativo ou em qualquer lugar fora dele, '
                                                      'portanto você não precisa do botão Fechar.',
-     'copy_hotkey_label': 'Atalho para copiar texto:',
-     'translate_hotkey_label': 'Atalho para traduzir área:',
+     'copy_hotkey_label': 'Copiar seleção:',
+     'translate_hotkey_label': 'Traduzir:',
      'remove_local_tesseract': 'Remover Tesseractlocal',
      'remove_local_rapidocr': 'Remover RapidOCRlocal',
      'remove_local_easyocr': 'Remover EasyOCRlocal',
@@ -3480,6 +3494,8 @@ SETTINGS_TEXT = {
                               'tocco sono disponibili su Windows.',
      'history_view': 'Visualizza la cronologia delle traduzioni',
      'start_minimized': 'Avvia in modalità ombra',
+     'always_on_top': 'Sempre in primo piano',
+     'auto_translate_delay': 'Traduzione automatica:',
      'copy_history_view': 'Mostra la cronologia delle copie',
      'copy_history': 'Salva la cronologia delle copie',
      'clear_copy_history': 'Cancella la cronologia delle copie',
@@ -3556,8 +3572,8 @@ SETTINGS_TEXT = {
                                                      "su un'altra app o in qualsiasi punto al di fuori "
                                                      'di essa, quindi non è necessario il pulsante di '
                                                      'chiusura.',
-     'copy_hotkey_label': 'Scorciatoia copia testo:',
-     'translate_hotkey_label': 'Scorciatoia traduci area:',
+     'copy_hotkey_label': 'Copia selezione:',
+     'translate_hotkey_label': 'Traduci:',
      'remove_local_tesseract': 'Rimuovere Tesseractlocale',
      'remove_local_rapidocr': 'Rimuovere RapidOCRlocale',
      'remove_local_easyocr': 'Rimuovere EasyOCRlocale',
@@ -3638,6 +3654,8 @@ SETTINGS_TEXT = {
      'invalid_hotkey_format': 'استخدم مجموعة مفاتيح واحدة. تتوفر اختصارات الضغط المزدوج في Windows.',
      'history_view': 'عرض سجل الترجمات',
      'start_minimized': 'البدء بالوضع المصغر',
+     'always_on_top': 'دائمًا في المقدمة',
+     'auto_translate_delay': 'الترجمة التلقائية:',
      'copy_history_view': 'عرض سجل النسخ',
      'copy_history': 'حفظ سجل النسخ',
      'clear_copy_history': 'مسح سجل النسخ',
@@ -3708,8 +3726,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click': 'إغلاق نافذة الترجمة بالنقر خارجها',
      'close_result_window_on_outside_click_tooltip': 'يغلق نافذة الترجمة عند النقر على تطبيق آخر أو في '
                                                      'أي مكان خارجها، فلا تحتاج إلى زر الإغلاق.',
-     'copy_hotkey_label': 'اختصار نسخ التحديد:',
-     'translate_hotkey_label': 'اختصار الترجمة:',
+     'copy_hotkey_label': 'نسخ التحديد:',
+     'translate_hotkey_label': 'ترجمة:',
      'remove_local_tesseract': 'إزالة Tesseract المحلي',
      'remove_local_rapidocr': 'إزالة RapidOCR المحلي',
      'remove_local_easyocr': 'إزالة EasyOCR المحلي',
@@ -3790,6 +3808,8 @@ SETTINGS_TEXT = {
                               'kullanılabilir.',
      'history_view': 'Çeviri geçmişini görüntüle',
      'start_minimized': 'Gölge modunda başlat',
+     'always_on_top': 'Her zaman üstte',
+     'auto_translate_delay': 'Otomatik çeviri:',
      'copy_history_view': 'Kopyalama geçmişini göster',
      'copy_history': 'Kopyalama geçmişini kaydet',
      'clear_copy_history': 'Kopyalama geçmişini temizle',
@@ -3862,8 +3882,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click_tooltip': 'Başka uygulamaya veya dışarı tıkladığınızda '
                                                      'çeviri penceresini kapatır; kapatma düğmesi '
                                                      'gerekmez.',
-     'copy_hotkey_label': 'Seçimi kopyalama kısayolu:',
-     'translate_hotkey_label': 'Çeviri kısayolu:',
+     'copy_hotkey_label': 'Seçimi kopyala:',
+     'translate_hotkey_label': 'Çevir:',
      'remove_local_tesseract': "Yerel Tesseract'ı kaldır",
      'remove_local_rapidocr': "Yerel RapidOCR'ı kaldır",
      'remove_local_easyocr': "Yerel EasyOCR'ı kaldır",
@@ -3942,6 +3962,8 @@ SETTINGS_TEXT = {
      'invalid_hotkey_format': 'एक कुंजी जोड़ी इस्तेमाल करें। दो बार दबाने वाले शॉर्टकट Windows पर हैं।',
      'history_view': 'अनुवाद इतिहास देखें',
      'start_minimized': 'छाया मोड में शुरू करें',
+     'always_on_top': 'हमेशा ऊपर रखें',
+     'auto_translate_delay': 'स्वचालित अनुवाद:',
      'copy_history_view': 'कॉपी इतिहास दिखाएँ',
      'copy_history': 'कॉपी इतिहास सहेजें',
      'clear_copy_history': 'कॉपी इतिहास साफ़ करें',
@@ -4011,8 +4033,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click': 'बाहर क्लिक पर अनुवाद विंडो बंद करें',
      'close_result_window_on_outside_click_tooltip': 'दूसरे ऐप या बाहर क्लिक पर अनुवाद विंडो बंद करता '
                                                      'है, इसलिए बंद करें बटन नहीं चाहिए।',
-     'copy_hotkey_label': 'चयन कॉपी शॉर्टकट:',
-     'translate_hotkey_label': 'अनुवाद शॉर्टकट:',
+     'copy_hotkey_label': 'चयन कॉपी करें:',
+     'translate_hotkey_label': 'अनुवाद करें:',
      'remove_local_tesseract': 'स्थानीय Tesseract हटाएँ',
      'remove_local_rapidocr': 'स्थानीय RapidOCR हटाएँ',
      'remove_local_easyocr': 'स्थानीय EasyOCR हटाएँ',
@@ -4094,6 +4116,8 @@ SETTINGS_TEXT = {
                               'Windows.',
      'history_view': 'Lihat riwayat terjemahan',
      'start_minimized': 'Mulai dalam mode bayangan',
+     'always_on_top': 'Selalu di atas',
+     'auto_translate_delay': 'Terjemahan otomatis:',
      'copy_history_view': 'Tampilkan riwayat salinan',
      'copy_history': 'Simpan riwayat salinan',
      'clear_copy_history': 'Hapus riwayat salinan',
@@ -4165,8 +4189,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click': 'Tutup jendela terjemahan saat klik di luar',
      'close_result_window_on_outside_click_tooltip': 'Tutup jendela terjemahan saat mengklik aplikasi '
                                                      'lain atau di luarnya tanpa tombol tutup.',
-     'copy_hotkey_label': 'Pintasan salin pilihan:',
-     'translate_hotkey_label': 'Pintasan terjemahan:',
+     'copy_hotkey_label': 'Salin pilihan:',
+     'translate_hotkey_label': 'Terjemahkan:',
      'remove_local_tesseract': 'Hapus Tesseract lokal',
      'remove_local_rapidocr': 'Hapus RapidOCR lokal',
      'remove_local_easyocr': 'Hapus EasyOCR lokal',
@@ -4485,6 +4509,7 @@ def validated_import_settings(payload, defaults):
         "desktop_assistant_opacity": (40, 100),
         "ui_scale_percent": (MIN_SCALE, MAX_SCALE),
         "ocr_dim_strength": (0, 80),
+        "auto_translate_delay_ms": (200, 5000),
         "game_capture_interval_ms": (450, 10000),
         "game_overlay_opacity": (45, 100),
         "game_text_similarity": (0.50, 1.0),
@@ -11049,6 +11074,10 @@ class SettingsWindow(QWidget):
                     toolbar.set_toolbar_visible(bool(value))
         if key == "start_minimized":
             self.parent.start_minimized = value
+        if key == "always_on_top":
+            apply = getattr(self.parent, "set_always_on_top", None)
+            if callable(apply):
+                apply(bool(value))
         if key == "autostart":
             self.parent.autostart = value
         if key in ("selection_quick_translate_enabled", "selection_quick_translate_mode"):
@@ -11157,6 +11186,12 @@ class SettingsWindow(QWidget):
     def _save_game_scan_interval(self, value):
         interval = max(450, min(10000, round(float(value) * 1000)))
         self.auto_save_setting("game_capture_interval_ms", interval)
+
+    def _save_auto_translate_delay(self, value):
+        delay = max(200, min(5000, round(float(value) * 1000)))
+        if self.parent.config.get("auto_translate_delay_ms") == delay:
+            return
+        self.auto_save_setting("auto_translate_delay_ms", delay)
 
     def _save_game_overlay_opacity(self, value):
         opacity = max(45, min(100, int(value)))
@@ -11905,6 +11940,17 @@ class SettingsWindow(QWidget):
         self.start_minimized_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.start_minimized_checkbox, 1, 0)
 
+        self.always_on_top_checkbox = QCheckBox(settings_text(lang, "always_on_top"))
+        self.always_on_top_checkbox.setChecked(
+            self.parent.config.get("always_on_top", False) is True
+        )
+        self.always_on_top_checkbox.toggled.connect(
+            lambda state: self.auto_save_setting("always_on_top", bool(state))
+        )
+        self.always_on_top_checkbox.setStyleSheet("margin:0; padding:0;")
+        self.always_on_top_checkbox.setFixedHeight(fixed_height)
+        form_grid.addWidget(self.always_on_top_checkbox, 7, 0, alignment=Qt.AlignLeft)
+
         # Блок переводчика повторяет ту же сетку, чтобы колонки не сдвигались.
         self.translator_engine_label = QLabel(settings_text(lang, "translator_label"))
         self.translator_engine_label.setStyleSheet("margin:0; padding:0;")
@@ -12160,12 +12206,43 @@ class SettingsWindow(QWidget):
         form_grid.addWidget(self.translation_font_control, 4, 2, Qt.AlignVCenter)
         form_grid.addWidget(self.translation_font_preview, 5, 2, 2, 1, Qt.AlignVCenter)
 
+        self.auto_translate_delay_label = QLabel(settings_text(lang, "auto_translate_delay"), self)
+        self.auto_translate_delay_label.setStyleSheet("margin:0; padding:0;")
+        self.auto_translate_delay_label.setFixedHeight(engine_control_height)
+        self.auto_translate_delay_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        try:
+            auto_delay = int(self.parent.config.get("auto_translate_delay_ms", 600))
+        except (TypeError, ValueError):
+            auto_delay = 600
+        auto_delay = max(200, min(5000, auto_delay))
+        self.auto_translate_delay_controls = NumericStepper(
+            self, dark=self.parent.current_theme != 'Светлая', decimals=2
+        )
+        self.auto_translate_delay_controls.setObjectName('autoTranslateDelayControls')
+        self.auto_translate_delay_controls.setRange(.2, 5)
+        self.auto_translate_delay_controls.setSingleStep(.05)
+        self.auto_translate_delay_controls.setSuffix(' s')
+        self.auto_translate_delay_controls.setValue(auto_delay / 1000)
+        self.auto_translate_delay_controls.setFixedSize(engine_combo_width, engine_control_height)
+        self.auto_translate_delay_controls.setAccessibleName(
+            settings_text(lang, "auto_translate_delay")
+        )
+        self.auto_translate_delay_controls.editor.setAccessibleName(
+            settings_text(lang, "auto_translate_delay")
+        )
+        self.auto_translate_delay_label.setBuddy(self.auto_translate_delay_controls)
+        self.auto_translate_delay_controls.valueChanged.connect(
+            self._save_auto_translate_delay
+        )
+        form_grid.addWidget(self.auto_translate_delay_label, 8, 1, Qt.AlignVCenter)
+        form_grid.addWidget(self.auto_translate_delay_controls, 8, 2, Qt.AlignVCenter)
+
         # Companion preferences have their own page, not a hidden general row.
         from assistant_text import assistant_text
 
         # Чекбокс "Не сворачивать при OCR"
         self.keep_visible_checkbox = QCheckBox(settings_text(lang, "keep_visible_on_ocr"))
-        self.keep_visible_checkbox.setChecked(self.parent.config.get("keep_visible_on_ocr", False))
+        self.keep_visible_checkbox.setChecked(self.parent.config.get("keep_visible_on_ocr", True))
         self.keep_visible_checkbox.toggled.connect(lambda state: self.auto_save_setting("keep_visible_on_ocr", state))
         self.keep_visible_checkbox.setStyleSheet("margin:0; padding:0;")
         self.keep_visible_checkbox.setFixedHeight(fixed_height)
@@ -12173,7 +12250,7 @@ class SettingsWindow(QWidget):
 
         # Последний чекбокс в фиксированном окне: заморозка экрана при OCR
         self.freeze_screen_checkbox = QCheckBox(settings_text(lang, "freeze_screen_on_ocr"))
-        self.freeze_screen_checkbox.setChecked(self.parent.config.get("freeze_screen_on_ocr", False))
+        self.freeze_screen_checkbox.setChecked(self.parent.config.get("freeze_screen_on_ocr", True))
         self.freeze_screen_checkbox.toggled.connect(lambda state: self.auto_save_setting("freeze_screen_on_ocr", state))
         self.freeze_screen_checkbox.setStyleSheet("margin:0; padding:0;")
         self.freeze_screen_checkbox.setFixedHeight(fixed_height)
@@ -12793,6 +12870,9 @@ class SettingsWindow(QWidget):
                 control.setToolTip(tooltip_text(setting_body(lang, action)))
         for name, key in (
             ('button_tooltips_checkbox', 'hover_tips'), ('clear_cache_btn', 'clear_cache'),
+            ('always_on_top_checkbox', 'always_on_top'),
+            ('auto_translate_delay_label', 'auto_translate_delay'),
+            ('auto_translate_delay_controls', 'auto_translate_delay'),
             ('reset_btn', 'reset'), ('update_btn', 'update'),
             ('copy_history_btn', 'copy_history'), ('translation_history_btn', 'translation_history'),
             ('hotkeys_button', 'hotkeys'), ('keep_visible_checkbox', 'keep_visible'),
@@ -12806,6 +12886,9 @@ class SettingsWindow(QWidget):
             control = getattr(self, name)
             control.setToolTip(tooltip_text(control_hint(lang, key)))
             control.setAccessibleDescription(control_hint(lang, key))
+        for scroll_bar in self.findChildren(QtWidgets.QScrollBar):
+            scroll_bar.setToolTip(tooltip_text(control_hint(lang, 'scroll')))
+            scroll_bar.setAccessibleDescription(control_hint(lang, 'scroll'))
         self.game_help_button.setToolTip(tooltip_text(settings_text(lang, 'game_workflow_note')))
 
     def _launch_dynamic_translation(self):
@@ -18544,6 +18627,9 @@ finally {
         previous_autostart = bool(getattr(self.parent, 'autostart', False))
         requested_autostart = bool(default_config['autostart'])
         self.parent.config = default_config
+        apply_top = getattr(self.parent, "set_always_on_top", None)
+        if callable(apply_top):
+            apply_top(bool(default_config.get("always_on_top", False)))
         app = QApplication.instance()
         if app is not None:
             app.setProperty(

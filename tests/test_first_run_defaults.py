@@ -44,18 +44,18 @@ def test_failed_default_serialization_leaves_the_file_available_for_a_retry(tmp_
 
 FACTORY_FLAGS = {
     'history': True, 'copy_history': True,
-    'autostart': False, 'start_minimized': False,
+    'autostart': False, 'start_minimized': False, 'always_on_top': False,
     'button_tooltips_enabled': True, 'update_check_on_launch': True,
     'copy_translated_text': False, 'replace_selection_select_all': False,
     'restore_clipboard_after_selection': False,
     'close_result_window_on_outside_click': True, 'ocr_join_paragraphs': True,
-    'keep_visible_on_ocr': False, 'freeze_screen_on_ocr': False,
+    'keep_visible_on_ocr': True, 'freeze_screen_on_ocr': True,
     'dim_screen_during_ocr': False, 'notifications': False,
     'remember_copy_area': False, 'remember_translate_area': False,
     'game_pause_when_inactive': True, 'game_show_toolbar': True,
     'game_manual_output': False, 'game_remember_template': False,
     'desktop_assistant_enabled': False, 'main_assistant_visible': True,
-    'desktop_assistant_reactions': True,
+    'desktop_assistant_reactions': True, 'desktop_assistant_topmost': False,
 }
 
 
@@ -70,6 +70,7 @@ def test_fresh_settings_translate_into_interface_language(language):
         assert config[key] is expected, (language, key)
     assert not memory_control_modes(config)
     assert config['game_capture_interval_ms'] == 850
+    assert config['auto_translate_delay_ms'] == 600
     assert config['game_overlay_opacity'] == 88
     assert config['update_check_on_launch'] is True
     for source, target in main.TRANSLATION_PAIR_KEYS:

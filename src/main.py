@@ -247,6 +247,7 @@ DEFAULT_CONFIG = {
     "button_tooltips_enabled": True,
     "history": True,
     "start_minimized": False,
+    "always_on_top": False,
     "show_update_info": True,  # Показывать Welcome окно при первом запуске
     "first_run_guide_completed": False,
     "first_run_guide_pending": False,
@@ -258,8 +259,8 @@ DEFAULT_CONFIG = {
     "copy_translated_text": False,
     # Restoring the previous clipboard after selected-text workflows is opt-in.
     "restore_clipboard_after_selection": False,
-    "keep_visible_on_ocr": False,
-    "freeze_screen_on_ocr": False,
+    "keep_visible_on_ocr": True,
+    "freeze_screen_on_ocr": True,
     "dim_screen_during_ocr": False,
     "ocr_dim_strength": 60,
     "debug_ocr_artifacts": False,
@@ -298,6 +299,10 @@ DEFAULT_CONFIG = {
     "close_result_window_on_outside_click": True,
     "ocr_join_paragraphs": True,
     "translation_result_font_size": "medium",
+    # Pause after a source edit before translating automatically. Offline
+    # providers use this delay directly; online/API providers are clamped to
+    # at most one automatic request per second.
+    "auto_translate_delay_ms": 600,
     "game_translate_hotkey": DEFAULT_GAME_HOTKEY,
     "toggle_window_hotkey": DEFAULT_TOGGLE_WINDOW_HOTKEY,
     "hotkey_defaults_revision": HOTKEY_DEFAULTS_REVISION,
@@ -320,6 +325,9 @@ DEFAULT_CONFIG = {
 # The three modes that actually open the result window.  Screen-area OCR and
 # plain copy never open it, so they are deliberately absent.
 RESULT_WINDOW_MODES = ("selection", "area", "main")
+AUTO_TRANSLATE_DELAY_MIN_MS = 200
+AUTO_TRANSLATE_DELAY_MAX_MS = 5000
+AUTO_TRANSLATE_ONLINE_INTERVAL_MS = 1000
 
 
 def result_window_hidden_modes(config):
@@ -7247,6 +7255,11 @@ class TranslationResultDialog(QDialog):
         self._request_id = 0
         self._pending_request = None
         self._cancel_event = None
+        self._pending_automatic = False
+        self._auto_translate_last_dispatch = None
+        self._auto_translate_timer = QTimer(self)
+        self._auto_translate_timer.setSingleShot(True)
+        self._auto_translate_timer.timeout.connect(self._run_auto_translation)
         self._panel_orientation = None
         self._source_collapsed = False
         self._status_message = ""
@@ -7725,6 +7738,8 @@ class TranslationResultDialog(QDialog):
         self.image_importer.start(payload, self._current_config(), *self._image_pair)
 
     def _image_busy_changed(self, busy):
+        if busy:
+            self._stop_auto_translation()
         self.source_edit.setReadOnly(busy)
         self.text_edit.setReadOnly(busy)
         for control in (self.source_combo, self.target_combo, self.engine_combo, self.swap_button):
@@ -7822,8 +7837,55 @@ class TranslationResultDialog(QDialog):
                 break
         self._set_status(status, getattr(self, '_provider_issue', None))
 
+    def _stop_auto_translation(self):
+        timer = getattr(self, '_auto_translate_timer', None)
+        if timer is not None:
+            timer.stop()
+
+    def _auto_translate_delay_ms(self):
+        config = self._current_config() or {}
+        raw = config.get('auto_translate_delay_ms', DEFAULT_CONFIG.get('auto_translate_delay_ms', 600))
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            delay = round(float(raw))
+        except (TypeError, ValueError, OverflowError):
+            delay = 600
+        return max(AUTO_TRANSLATE_DELAY_MIN_MS, min(AUTO_TRANSLATE_DELAY_MAX_MS, delay))
+
+    def _auto_translate_interval_ms(self):
+        from provider_catalog import provider_kind
+        engine = self.engine_combo.currentData() or self.window_engine
+        delay = self._auto_translate_delay_ms()
+        if provider_kind(engine) == 'offline':
+            return delay
+        return max(delay, AUTO_TRANSLATE_ONLINE_INTERVAL_MS)
+
+    def _schedule_auto_translation(self):
+        if self._closed or not self.source_text.strip():
+            self._stop_auto_translation()
+            return
+        self._auto_translate_timer.start(self._auto_translate_interval_ms())
+
+    def _run_auto_translation(self):
+        if self._closed or self._retranslating or self.image_importer.busy:
+            return
+        if not self.source_text.strip() or getattr(self, '_translate_edited_result', False):
+            return
+        from provider_catalog import provider_kind
+        engine = self.engine_combo.currentData() or self.window_engine
+        if provider_kind(engine) != 'offline' and self._auto_translate_last_dispatch is not None:
+            elapsed_ms = (time.monotonic() - self._auto_translate_last_dispatch) * 1000
+            remaining = self._auto_translate_interval_ms() - elapsed_ms
+            if remaining > 1:
+                self._auto_translate_timer.start(max(1, round(remaining)))
+                return
+        self._start_retranslate(automatic=True)
+
     def _invalidate_request(self):
         self._following_main_translation = False
+        self._stop_auto_translation()
+        self._pending_automatic = False
         self._request_id += 1
         if self._cancel_event is not None:
             self._cancel_event.set()
@@ -7831,7 +7893,7 @@ class TranslationResultDialog(QDialog):
         self._pending_request = None
         self._retranslating = False
 
-    def _edited_source(self):
+    def _edited_source(self, *, allow_auto=True):
         current = self.source_edit.toPlainText()
         if current == self.source_text:
             return  # Font/theme changes can notify the document without editing its text.
@@ -7847,6 +7909,8 @@ class TranslationResultDialog(QDialog):
             return
         self._update_actions()
         self._set_status(self.text["source_edited"])
+        if allow_auto:
+            self._schedule_auto_translation()
 
     def _edited_result(self):
         current = self.text_edit.toPlainText()
@@ -7905,12 +7969,13 @@ class TranslationResultDialog(QDialog):
         self._update_actions()
         self._start_retranslate()
 
-    def _start_retranslate(self, *, validate_selected_engine=False):
+    def _start_retranslate(self, *, validate_selected_engine=False, automatic=False):
         if self._closed or self._retranslating or self.image_importer.busy:
             return
+        self._stop_auto_translation()
         # Finish an input-method composition before taking the editable draft.
         QApplication.inputMethod().commit()
-        self._edited_source()
+        self._edited_source(allow_auto=False)
         if getattr(self, '_translate_edited_result', False):
             # The user's latest typed draft can be in either editable pane.
             # Keep it visible as the source before replacing the result.
@@ -7928,6 +7993,8 @@ class TranslationResultDialog(QDialog):
                  if has_source or validate_selected_engine else None)
         if issue is not None:
             self._set_status(issue.message(self.lang), provider_issue=issue)
+            if automatic:
+                return
             chosen = _resolve_translation_provider(self, engine, self.source_code, self.target_code, self.lang)
             if not chosen:
                 return
@@ -7944,6 +8011,9 @@ class TranslationResultDialog(QDialog):
         engine = self.engine_combo.currentData() or self.window_engine
         source_text, source_code, target_code = self.source_text, self.source_code, self.target_code
         self._pending_request = (source_text, source_code, target_code)
+        self._pending_automatic = bool(automatic)
+        if automatic:
+            self._auto_translate_last_dispatch = time.monotonic()
         self._received_partial = False
         self._retranslating = True
         self._update_actions()
@@ -7981,11 +8051,15 @@ class TranslationResultDialog(QDialog):
     def _on_provider_unavailable(self, request_id, issue):
         if self._closed or request_id != self._request_id or self._pending_request is None:
             return
+        automatic = getattr(self, '_pending_automatic', False)
+        self._pending_automatic = False
         self._retranslating = False
         self._pending_request = None
         self._cancel_event = None
         self._update_actions()
         self._set_status(issue.message(self.lang), provider_issue=issue)
+        if automatic:
+            return
         from translation_availability import offer_provider_recovery
         chosen = offer_provider_recovery(self, issue, TRANSLATION_PROVIDER_OPTIONS, self.lang)
         if chosen == 'install':
@@ -8006,6 +8080,8 @@ class TranslationResultDialog(QDialog):
         self._set_status(_translation_progress_message(self.text['live_translation'], done, total))
 
     def _follow_main_translation(self, request, progress=None):
+        self._stop_auto_translation()
+        self._pending_automatic = False
         self._following_main_translation = True
         self._request_id += 1
         self._pending_request = request
@@ -8032,6 +8108,8 @@ class TranslationResultDialog(QDialog):
         if self._closed or request_id != self._request_id or self._pending_request is None:
             return
         original, _source, target = self._pending_request
+        automatic = getattr(self, '_pending_automatic', False)
+        self._pending_automatic = False
         self._retranslating = False
         self._pending_request = None
         self._cancel_event = None
@@ -8043,6 +8121,10 @@ class TranslationResultDialog(QDialog):
                                    reset=not getattr(self, '_received_partial', False))
         self.translated_text = translated_text
         self._update_actions()
+        if automatic:
+            # Background edits must not flood history or replace the clipboard.
+            self._set_status(self.text['ready'])
+            return
         save_translation_history(original, translated_text, target)
         copied = self.auto_copy and copy_result_text(translated_text)
         self._set_status(self.text['copy_failed'] if self.auto_copy and not copied
@@ -9973,6 +10055,34 @@ def styled_transparent_button_qss(dark=True):
     return button_qss(dark, "quiet", icon=True)
 
 
+class TitleCloseButton(QPushButton):
+    """Paint the title-bar close glyph by its ink bounds, not font metrics.
+
+    Platform fonts reserve different descent/line-gap space above and below
+    the multiplication sign, which made a regular QPushButton label sit low
+    inside the 30 px title control.
+    """
+
+    def paintEvent(self, event):
+        self.ensurePolished()
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        painter = QtWidgets.QStylePainter(self)
+        painter.drawControl(QtWidgets.QStyle.CE_PushButtonBevel, option)
+        text = self.text()
+        if text:
+            font = QtGui.QFont(self.font())
+            painter.setFont(font)
+            group = QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled
+            painter.setPen(option.palette.color(group, QtGui.QPalette.ButtonText))
+            bounds = QtGui.QFontMetricsF(font).tightBoundingRect(text)
+            center = QtCore.QRectF(self.rect()).center()
+            painter.drawText(QtCore.QPointF(
+                center.x() - bounds.center().x(),
+                center.y() - bounds.center().y()), text)
+        painter.end()
+
+
 class GuideSpotlight(QWidget):
     """Dims the window except for the control the guide is talking about.
 
@@ -11025,7 +11135,7 @@ class DarkThemeApp(QMainWindow):
         self._main_active_request = ("", "", "")
         self._argos_progress = None
         self._argos_cancel_requested = threading.Event()
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setWindowFlags(Qt.FramelessWindowHint)
         self.setWindowTitle(APP_WINDOW_TITLE)
         self.setFixedSize(700, 400)
         self._is_dragging = False
@@ -11037,6 +11147,7 @@ class DarkThemeApp(QMainWindow):
         self._init_status_tooltip()
 
         self.load_config()
+        self.set_always_on_top(self.config.get("always_on_top", False))
         QApplication.instance().setProperty(
             "buttonTooltipsEnabled", bool(self.config.get("button_tooltips_enabled", True))
         )
@@ -11229,6 +11340,19 @@ class DarkThemeApp(QMainWindow):
         self.HotkeyListenerThread = HotkeyListenerThread
 
         self.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
+
+    def set_always_on_top(self, enabled):
+        """Apply and remember whether the main window stays above other apps."""
+        enabled = bool(enabled)
+        if isinstance(getattr(self, "config", None), dict):
+            self.config["always_on_top"] = enabled
+        if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) == enabled:
+            return
+        was_visible = self.isVisible()
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, enabled)
+        if was_visible:
+            self.show()
+            self.raise_()
 
     def load_config(self):
         config_path = get_data_file("config.json")
@@ -12219,7 +12343,7 @@ class DarkThemeApp(QMainWindow):
         self.settings_button.setStyleSheet(styled_transparent_button_qss(self.current_theme != "Светлая"))
         self.settings_button.clicked.connect(self.show_settings)
 
-        self.close_button = QPushButton(self.ui_root)
+        self.close_button = TitleCloseButton(self.ui_root)
         self.close_button.setText("×")
         self.close_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "close")))
         self.close_button.setAccessibleName(ui_text(self.current_interface_language, "close"))
@@ -13120,7 +13244,7 @@ class DarkThemeApp(QMainWindow):
         try:
             from ocr import run_screen_capture
             # Проверяем настройку - сворачивать ли окно
-            if not self.config.get("keep_visible_on_ocr", False):
+            if not self.config.get("keep_visible_on_ocr", True):
                 self.hide()
             run_screen_capture(mode="copy")
         except Exception as e:
@@ -13129,7 +13253,7 @@ class DarkThemeApp(QMainWindow):
                 self._start_external("ocr.py", "copy")
             else:
                 self._start_external("ocr.py", "copy")
-            if not self.config.get("keep_visible_on_ocr", False):
+            if not self.config.get("keep_visible_on_ocr", True):
                 self.hide()
 
     def launch_translate(self):
@@ -13139,7 +13263,7 @@ class DarkThemeApp(QMainWindow):
         try:
             from ocr import run_screen_capture
             # Проверяем настройку - сворачивать ли окно
-            if not self.config.get("keep_visible_on_ocr", False):
+            if not self.config.get("keep_visible_on_ocr", True):
                 self.hide()
             run_screen_capture(mode="translate")
         except Exception as e:
@@ -13148,7 +13272,7 @@ class DarkThemeApp(QMainWindow):
                 self._start_external("ocr.py", "translate")
             else:
                 self._start_external("ocr.py", "translate")
-            if not self.config.get("keep_visible_on_ocr", False):
+            if not self.config.get("keep_visible_on_ocr", True):
                 self.hide()
 
     def launch_fullscreen_translate(self):
@@ -13161,7 +13285,7 @@ class DarkThemeApp(QMainWindow):
             token = defer_mode_request("fullscreen")
             if token is None:
                 return
-            if not self.config.get("keep_visible_on_ocr", False):
+            if not self.config.get("keep_visible_on_ocr", True):
                 self.hide()
 
             def _do_translate():
@@ -13193,7 +13317,7 @@ class DarkThemeApp(QMainWindow):
                 return
 
             already_active = game_mode_active()
-            if not already_active and not self.config.get("keep_visible_on_ocr", False):
+            if not already_active and not self.config.get("keep_visible_on_ocr", True):
                 self.hide()
             # Give the game focus back before binding the region to its window.
             def start_if_current():

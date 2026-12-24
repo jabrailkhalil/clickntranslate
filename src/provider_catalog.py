@@ -18,3 +18,10 @@ def provider_id(value):
     normalized = str(value or '').strip().lower()
     return next((key for key, name, _kind in TRANSLATION_PROVIDERS
                  if normalized in (key, name.lower())), normalized)
+
+
+def provider_kind(value):
+    """Return online/offline/api for a provider key or display name."""
+    key = provider_id(value)
+    return next((kind for key_, _name, kind in TRANSLATION_PROVIDERS
+                 if key_ == key), 'online')

@@ -400,7 +400,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     _empty(dim_row)
     _empty(general_layout)
 
-    # Application: six program preferences and one coherent display column.
+    # Application: seven program preferences and one coherent display column.
     general = settings.settings_general_page
     content = QWidget()
     content.setLayout(form)
@@ -408,7 +408,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     for row, control in enumerate((settings.autostart_checkbox,
             settings.start_minimized_checkbox, settings.copy_history_checkbox,
             settings.history_checkbox, settings.button_tooltips_checkbox,
-            settings.update_check_on_launch_checkbox)):
+            settings.update_check_on_launch_checkbox, settings.always_on_top_checkbox)):
         control.setParent(content)
         # The display fields end above these rows. Let long localized help /
         # update captions use the free space instead of widening column zero.
@@ -424,7 +424,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         form.addWidget(control, row, 2)
     settings.translation_font_preview.setParent(content)
     form.addWidget(settings.translation_font_preview, 2, 2, 2, 1, Qt.AlignVCenter)
-    form.setRowStretch(6, 1)
+    form.setRowStretch(7, 1)
     settings.application_settings_content = content
     settings.application_settings_scroll = _scroll(general, content, 'applicationSettingsScroll')
     general_layout.addWidget(settings.application_settings_scroll, 1)
@@ -486,6 +486,13 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     settings.capture_memory_label.setToolTip(tooltip_text(memory_text(lang, 'hint')))
     grid.addWidget(settings.capture_memory_label, 2, 1)
     grid.addWidget(settings.capture_memory_modes, 2, 2)
+    for control in (settings.auto_translate_delay_label, settings.auto_translate_delay_controls):
+        control.setParent(content)
+    settings.auto_translate_delay_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    settings.auto_translate_delay_label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+    settings.auto_translate_delay_controls.setFixedSize(180, 28)
+    grid.addWidget(settings.auto_translate_delay_label, 4, 1)
+    grid.addWidget(settings.auto_translate_delay_controls, 4, 2)
     settings.provider_routing_note = QLabel(content)
     settings.provider_routing_note.setObjectName('assistantNote')
     settings.provider_routing_note.setFixedHeight(28)
@@ -495,8 +502,8 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         from provider_settings import show_provider_settings
         show_provider_settings(settings, VISION_ENGINES.get(settings.parent.config.get('ocr_engine')))
     settings.provider_routing_note.linkActivated.connect(open_image_api)
-    grid.addWidget(settings.provider_routing_note, 4, 0, 1, 3)
-    grid.setRowStretch(5, 1)
+    grid.addWidget(settings.provider_routing_note, 5, 0, 1, 3)
+    grid.setRowStretch(6, 1)
     settings.translation_settings_content = content
     settings.translation_settings_scroll = _scroll(page, content, 'translationSettingsScroll')
     updates_layout.setSpacing(4)

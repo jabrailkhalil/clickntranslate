@@ -22,7 +22,7 @@ ASSISTANT_DEFAULTS = {
     'desktop_assistant_size': 100,
     'desktop_assistant_speed': 40,
     'desktop_assistant_opacity': 100,
-    'desktop_assistant_topmost': True,
+    'desktop_assistant_topmost': False,
     'desktop_assistant_appearance': 'animated',
     'desktop_assistant_mascot': DEFAULT_MASCOT,
     'desktop_assistant_reactions': True,

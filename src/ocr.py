@@ -4057,7 +4057,7 @@ class ScreenCaptureOverlay(QWidget):
         self._last_ocr_capture_meta = {}
         # Загрузка последнего выбранного языка из конфигурации
         config = get_cached_ocr_config()
-        self._freeze_screen_on_ocr = config.get("freeze_screen_on_ocr", False)
+        self._freeze_screen_on_ocr = config.get("freeze_screen_on_ocr", True)
         self._dim_screen_during_ocr = bool(config.get("dim_screen_during_ocr", False))
         self._ocr_dim_strength = ocr_dim_strength(config)
         if self.mode == "translate":
@@ -4623,7 +4623,7 @@ class ScreenCaptureOverlay(QWidget):
             self._last_ocr_capture_meta = {}
             logging.info(f"[OCR:{self._session_id}] Showing overlay; mode={self.mode}")
             config = get_cached_ocr_config()
-            self._freeze_screen_on_ocr = config.get("freeze_screen_on_ocr", False)
+            self._freeze_screen_on_ocr = config.get("freeze_screen_on_ocr", True)
             self._dim_screen_during_ocr = bool(config.get("dim_screen_during_ocr", False))
             self._ocr_dim_strength = ocr_dim_strength(config)
             self._refresh_language_controls_from_config(config)

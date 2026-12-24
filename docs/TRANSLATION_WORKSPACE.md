@@ -7,11 +7,20 @@ unbroken words and URLs, wrap inside their own scrollable editor.
 
 The language selectors belong to their respective fields. Swap exchanges both
 languages **and the current edited texts**, then translates the new source.
-Typing does not automatically send text to a provider. The Translate button and
-Ctrl+Enter (Command+Enter on macOS through Qt's native mapping) translate the
-current source; ordinary Enter inserts a new line. Copy always copies the
-current output. Editing source and output no longer requires changing tabs or
-guessing why the bottom action changed from Google search to translation.
+Source edits are translated automatically after a short quiet period. The
+delay is configured separately on the Translation settings page
+(`auto_translate_delay_ms`, 0.2–5 s, default 0.6 s) and is independent of the
+Dynamic translation interval. Offline engines use that delay directly; online
+and API providers wait at least one second between automatic requests, and
+repeated edits debounce the timer. Automatic requests do not write translation
+history, replace the clipboard, or open provider-recovery dialogs; they report
+missing providers in the status line instead. Editing the result or clearing
+the source cancels the pending timer. The Translate button and Ctrl+Enter
+(Command+Enter on macOS through Qt's native mapping) translate the current
+source immediately and cancel a pending automatic request; ordinary Enter
+inserts a new line. Copy always copies the current output. Editing source and
+output no longer requires changing tabs or guessing why the bottom action
+changed from Google search to translation.
 
 Every request captures its source text, language pair and selected engine. An
 edit, another language selection, a swap or closing the window cancels that

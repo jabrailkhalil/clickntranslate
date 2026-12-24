@@ -157,7 +157,7 @@ GUIDE_SETTING_STEPS = {
     "copy_translated_text": ("copy_translated_checkbox", PAGE_TRANSLATION, True),
     "history": ("history_checkbox", PAGE_APPLICATION, True),
     "copy_history": ("copy_history_checkbox", PAGE_APPLICATION, True),
-    "keep_visible_on_ocr": ("keep_visible_checkbox", PAGE_OCR, False),
+    "keep_visible_on_ocr": ("keep_visible_checkbox", PAGE_OCR, True),
     "freeze_screen_on_ocr": ("freeze_screen_checkbox", PAGE_OCR, True),
     "dim_screen_during_ocr": ("dim_screen_during_ocr_checkbox", PAGE_OCR, True),
     "restore_clipboard_after_selection": ("restore_clipboard_checkbox", PAGE_TRANSLATION, True),
