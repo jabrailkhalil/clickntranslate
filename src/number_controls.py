@@ -1,10 +1,10 @@
 """Compact value controls with bounded arrows and a centered value."""
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui_scaling import ScaleArrowButton
+from ui_scaling import AlignedLineEdit, ScaleArrowButton
 
 
-class _NumberEdit(QtWidgets.QLineEdit):
+class _NumberEdit(AlignedLineEdit):
     def focusOutEvent(self, event):
         self._select_after_click = False
         super().focusOutEvent(event)
@@ -124,7 +124,7 @@ class StepperFrame(QtWidgets.QFrame):
             QFrame[numberStepper="true"] {{ background:{background}; border:1px solid {border};
                 border-radius:7px; margin:{'1px 3px' if inset else '0'}; }}
             QLineEdit, QSpinBox {{ color:{ink}; background:transparent; border:0;
-                padding:0 0 3px 0; margin:0; min-height:0; font-size:{self._editor_font_size}px; font-weight:400; }}
+                padding:0; margin:0; min-height:0; font-size:{self._editor_font_size}px; font-weight:400; }}
             QLineEdit:disabled, QSpinBox:disabled {{ color:{disabled}; }}
         ''' + button_qss(dark, 'quiet', 'QToolButton', icon=True, radius=4) + '''
             QToolButton { padding:0; margin:0; min-width:0; min-height:0; font-size:15px; }
@@ -141,7 +141,7 @@ class ChoiceStepper(StepperFrame):
         if not self._choices:
             raise ValueError('ChoiceStepper needs at least one choice')
         self._index = 0
-        editor = QtWidgets.QLineEdit()
+        editor = _NumberEdit()
         editor.setReadOnly(True)
         editor.setAlignment(QtCore.Qt.AlignCenter)
         editor.setFocusPolicy(QtCore.Qt.NoFocus)

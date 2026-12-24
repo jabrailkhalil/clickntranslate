@@ -6,10 +6,10 @@ import sys
 import weakref
 
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QRegularExpressionValidator
+from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
     QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QPushButton,
-    QGraphicsProxyWidget, QStyle, QStyleOptionButton, QStyleOptionToolButton,
+    QGraphicsProxyWidget, QStyle, QStyleOptionButton, QStyleOptionFrame, QStyleOptionToolButton,
     QStylePainter, QToolButton, QToolTip, QWidget,
 )
 
@@ -329,6 +329,10 @@ def paint_centered_glyph(painter, rect, text, font, color):
     if bounds.isEmpty():
         bounds = QFontMetricsF(font).tightBoundingRect(text)
     center = QRectF(rect).center()
+    if text in ('\u2012', '\u2013', '\u2014', '\u2212', '-'):
+        # Window minimize dashes sit on the line box, slightly below the
+        # geometric centre, as native push buttons draw them.
+        center.setY(center.y() + 1.0)
     painter.save()
     painter.setLayoutDirection(Qt.LeftToRight)
     painter.setFont(font)
@@ -405,7 +409,102 @@ class ScaledIconToolButton(QToolButton):
         paint_scaled_icon(painter, self, option)
 
 
-class ScalePercentEdit(QLineEdit):
+class AlignedLineEdit(QLineEdit):
+    """Value text aligned with its settings row label and dropdown values.
+
+    Native line edits and spin boxes centre their line box inside an inset
+    field. At fractional UI scales that drifts 1-2 px from the neighbouring
+    label depending on the row's pixel phase. Draw the value inside the
+    enclosing stepper's row rectangle and lift it one device pixel, the same
+    optical shift DropDownCombo applies to its label.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cursor_visible = True
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.timeout.connect(self._blink_cursor)
+
+    def _restart_cursor_blink(self):
+        self._cursor_visible = True
+        self._cursor_timer.start(max(200, QApplication.cursorFlashTime() or 1000))
+
+    def _blink_cursor(self):
+        self._cursor_visible = not self._cursor_visible
+        self.update()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self._restart_cursor_blink()
+
+    def focusOutEvent(self, event):
+        self._cursor_timer.stop()
+        self._cursor_visible = False
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        self._restart_cursor_blink()
+        super().keyPressEvent(event)
+
+    def _value_rect(self):
+        frame = self.parentWidget()
+        while frame is not None and frame.property('numberStepper') is not True:
+            frame = frame.parentWidget()
+        if frame is None:
+            return QRectF(self.rect())
+        frame_top = self.mapFrom(frame, QPoint(0, 0)).y()
+        return QRectF(self.rect().left(), frame_top, self.width(), frame.height())
+
+    def _draw_value(self, painter, rect, flags, text, color):
+        painter.setFont(self.font())
+        painter.setPen(color)
+        painter.drawText(rect, int(flags), text)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        option = QStyleOptionFrame()
+        self.initStyleOption(option)
+        self.style().drawPrimitive(QStyle.PE_PanelLineEdit, option, painter, self)
+        rect = self._value_rect()
+        scale = painter.worldTransform().m22()
+        if scale:
+            painter.translate(0.0, -1.0 / scale)
+        metrics = QFontMetricsF(self.font())
+        palette = self.palette()
+        group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+        color = palette.color(group, QPalette.Text)
+        text = self.displayText()
+        flags = int(self.alignment() & (Qt.AlignLeft | Qt.AlignRight | Qt.AlignHCenter))
+        flags |= int(Qt.AlignVCenter)
+        width = metrics.horizontalAdvance(text)
+        text_left = rect.left() + (rect.width() - width) / 2.0
+        baseline = rect.top() + (rect.height() - metrics.height()) / 2.0 + metrics.ascent()
+        self._draw_value(painter, rect, flags, text, color)
+        if text and self.hasSelectedText():
+            start = self.selectionStart()
+            selected = self.selectedText()
+            if start >= 0 and selected:
+                sel_left = text_left + metrics.horizontalAdvance(text[:start])
+                sel_width = metrics.horizontalAdvance(selected)
+                sel_rect = QRectF(sel_left, baseline - metrics.ascent(),
+                                  sel_width, metrics.height())
+                painter.fillRect(sel_rect, palette.color(QPalette.Active, QPalette.Highlight))
+                painter.save()
+                painter.setClipRect(sel_rect)
+                self._draw_value(painter, rect, flags, text,
+                                 palette.color(QPalette.Active, QPalette.HighlightedText))
+                painter.restore()
+        if self.hasFocus() and self._cursor_visible and not self.hasSelectedText():
+            position = self.cursorPosition()
+            cursor_x = text_left + metrics.horizontalAdvance(text[:position])
+            cursor_width = 1.0 / scale if scale else 1.0
+            painter.fillRect(QRectF(cursor_x, baseline - metrics.ascent(),
+                                    cursor_width, metrics.height()),
+                             palette.color(group, QPalette.Text))
+        painter.end()
+
+
+class ScalePercentEdit(AlignedLineEdit):
     step_requested = pyqtSignal(int)
     cancel_requested = pyqtSignal()
 

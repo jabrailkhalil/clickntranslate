@@ -1412,12 +1412,14 @@ class OpticallyCenteredPushButton(QPushButton):
         metrics = QtGui.QFontMetricsF(font)
         bounds = metrics.tightBoundingRect(self.text())
         center = QtCore.QRectF(area).center()
-        # Share one baseline with every peer instead of centring each string's
-        # ink box: descenders would lift a word and ascenders would sink it,
-        # making neighbouring tabs and buttons look rowed at different heights.
+        # Share one baseline with every peer so descenders do not lift a word
+        # off the row, then lift the line box optically to match the value
+        # and combo text alignment above the label baseline.
         baseline = center.y() + (metrics.ascent() - metrics.descent()) / 2.0
-        painter.drawText(QtCore.QPointF(center.x() - bounds.center().x(),
-                                        baseline + self._label_offset_y), self.text())
+        scale = painter.worldTransform().m22() or 1.0
+        painter.drawText(QtCore.QPointF(
+            center.x() - bounds.center().x(),
+            baseline + self._label_offset_y - 1.5 / scale), self.text())
         painter.end()
 
 

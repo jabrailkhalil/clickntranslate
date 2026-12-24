@@ -14259,7 +14259,7 @@ class DarkThemeApp(QMainWindow):
         if icons is None:
             icons = self._theme_icons = {}
         if self.current_theme not in icons:
-            icon_path = resource_path("icons/sun.png") if is_dark_theme(self.current_theme) else resource_path("icons/moon.png")
+            icon_path = resource_path("icons/moon.png") if is_dark_theme(self.current_theme) else resource_path("icons/sun.png")
             icons[self.current_theme] = QIcon(icon_path)
         self.theme_button.setIcon(icons[self.current_theme])
 

@@ -77,7 +77,7 @@ class NumericStepper(StepperFrame):
         colors = classic_palette(dark)
         self.setStyleSheet(self.styleSheet() + f'''
             QDoubleSpinBox {{ color:{colors['text']}; background:transparent; border:0;
-                padding:0 0 3px 0; margin:0; min-height:0; font-size:{self._editor_font_size}px; font-weight:400; }}
+                padding:0; margin:0; min-height:0; font-size:{self._editor_font_size}px; font-weight:400; }}
             QDoubleSpinBox:disabled {{ color:{colors['muted']}; }}
         ''')
 
