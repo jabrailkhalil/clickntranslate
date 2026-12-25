@@ -517,6 +517,9 @@ def check_documents():
         with (
             tempfile.TemporaryDirectory(prefix="cnt_document_") as profile,
             mock.patch.object(translator, "get_portable_dir", return_value=profile),
+            # Always exercise the provider, even after another platform probe.
+            mock.patch.object(translator._TranslationCache, "get", return_value=None),
+            mock.patch.object(translator._TranslationCache, "save"),
             mock.patch.object(translator, "_argos_document_worker_supported", return_value=False),
             mock.patch.object(translator, "argos_runtime_available", return_value=True),
             mock.patch.object(translator, "_try_argos_translate", side_effect=fake_argos),
