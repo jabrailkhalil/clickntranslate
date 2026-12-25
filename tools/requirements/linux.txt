@@ -10,7 +10,8 @@
 # (~2 GB) purely for sentence splitting, which translater.py replaces with its
 # own splitter.
 
-PyQt5~=5.15.11
+# 5.15.12 can crash on QApplication startup or fail to locate platform plugins.
+PyQt5==5.15.11
 Pillow
 pyperclip
 pytesseract
