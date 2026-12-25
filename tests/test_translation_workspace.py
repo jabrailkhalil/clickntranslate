@@ -150,6 +150,83 @@ def test_browsing_choices_does_not_send_or_move_an_edited_result(
     main.save_translation_history.assert_called_once_with(draft, "Translated on request", pair[1])
 
 
+@pytest.mark.parametrize("field,code,pair,engine", [
+    ("engine_combo", "google", ("en", "ru"), "google"),
+    ("target_combo", "ja", ("en", "ja"), "lingva"),
+    ("source_combo", "ru", ("ru", "en"), "lingva"),
+])
+def test_source_draft_stays_local_until_submit_then_refreshes_normally(
+        workspace, requests, monkeypatch, field, code, pair, engine):
+    translate = mock.Mock(return_value="Translated on request")
+    monkeypatch.setattr(translater, "translate_text", translate)
+    workspace.translate_button.click()
+    stale = workspace._request_id
+    cancelled = workspace._cancel_event
+    requests.pop()  # A previous response may already be queued for delivery.
+    draft = "Личный черновик\n日本語\u00a0👩‍💻"
+    workspace.source_edit.setPlainText(draft)
+    combo = getattr(workspace, field)
+    combo.setCurrentIndex(combo.findData(code))
+    workspace._retranslated_signal.emit(stale, "Late reply", "")
+
+    assert cancelled.is_set()
+    assert not requests
+    assert main._translation_editor_text(workspace.source_edit) == draft
+    assert workspace.text_edit.toPlainText() == "Привет, мир"
+    assert workspace.status_label.text().startswith(workspace.text["source_edited"][:8])
+    main.save_translation_history.assert_not_called()
+    main.platform_support.copy_text.assert_not_called()
+
+    workspace.translate_button.click()
+    assert len(requests) == 1
+    requests.pop()()
+    assert translate.call_args.args == (draft, *pair)
+    assert translate.call_args.kwargs["engine"] == engine
+    assert workspace.text_edit.toPlainText() == "Translated on request"
+    workspace.target_combo.setCurrentIndex(workspace.target_combo.findData("de"))
+    assert len(requests) == 1
+    requests.pop()()
+    assert translate.call_args.args == (draft, pair[0], "de")
+
+
+def test_expanded_unsent_source_is_not_sent_on_provider_selection(app, requests, monkeypatch):
+    import translation_availability
+
+    monkeypatch.setattr(main, "get_cached_config", lambda: dict(main.DEFAULT_CONFIG, translator_engine="Google"))
+    unavailable = mock.Mock(return_value=None)
+    monkeypatch.setattr(translation_availability, "missing_provider", unavailable)
+    dialog = main.TranslationResultDialog(None, "", auto_copy=False, source_text="Private draft",
+                                         source_lang="en", target_lang="ru")
+    try:
+        dialog.engine_combo.setCurrentIndex(dialog.engine_combo.findData("lingva"))
+        dialog.target_combo.setCurrentIndex(dialog.target_combo.findData("fr"))
+        assert not requests
+        unavailable.assert_not_called()
+        assert dialog.translate_button.isEnabled()
+        assert dialog.source_edit.toPlainText() == "Private draft"
+        assert not dialog.text_edit.toPlainText()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_failed_manual_draft_is_not_retried_on_a_different_provider_without_submit(
+        workspace, requests, monkeypatch):
+    translate = mock.Mock(side_effect=[RuntimeError("Offline"), "Retry succeeded"])
+    monkeypatch.setattr(translater, "translate_text", translate)
+    workspace.text_edit.setPlainText("Private edit")
+    workspace.translate_button.click()
+    requests.pop()()
+    workspace.engine_combo.setCurrentIndex(workspace.engine_combo.findData("google"))
+    assert not requests
+    assert workspace.source_edit.toPlainText() == "Private edit"
+    assert workspace.text_edit.toPlainText() == "Private edit"
+    workspace.translate_button.click()
+    requests.pop()()
+    assert translate.call_args.kwargs["engine"] == "google"
+    assert workspace.text_edit.toPlainText() == "Retry succeeded"
+
+
 def test_declining_a_missing_model_keeps_both_drafts_for_retry(workspace, requests, monkeypatch):
     import translation_availability
 
