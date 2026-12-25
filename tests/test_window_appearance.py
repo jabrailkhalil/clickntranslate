@@ -294,11 +294,14 @@ def test_faq_scales_authored_paragraphs_once_and_preserves_their_direction(appea
             appearance.apply(dialog)
             appearance.app.processEvents()
             factor = dialog.property('ui_effective_scale')
-            intro = browser.document().begin()
+            document = browser.document()
+            intro = document.begin()
             # The version is a body paragraph, not a section heading.
             version = intro.next()
             assert version.text() == f'V{main.APP_VERSION}'
-            heading = version.next()
+            heading_cursor = document.find(main.HELP_CONTENT[lang][0][0])
+            assert not heading_cursor.isNull()
+            heading = heading_cursor.block()
             assert heading.blockFormat().headingLevel() == 3
             body_style = intro.begin().fragment().charFormat()
             version_style = version.begin().fragment().charFormat()

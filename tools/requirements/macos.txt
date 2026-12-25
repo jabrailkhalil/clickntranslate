@@ -1,5 +1,6 @@
 # macOS 13.4+, native arm64 or x86_64, Python 3.12. No Windows dependencies.
-PyQt5~=5.15.11
+# 5.15.12 can crash on QApplication startup or fail to locate platform plugins.
+PyQt5==5.15.11
 Pillow
 pyperclip
 pytesseract
