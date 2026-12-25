@@ -1,7 +1,7 @@
 name: Android checks
 on:
   push:
-    branches: [android, 'codex/android-rewrite', android-1.8.4-candidate]
+    branches: [android, 'codex/android-rewrite']
   pull_request:
     branches: [android]
 permissions:

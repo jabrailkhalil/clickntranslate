@@ -1,7 +1,7 @@
 name: Android device acceptance
 on:
   push:
-    branches: [android-release-updater, android-1.8.4-candidate]
+    branches: [android-release-updater]
     paths-ignore:
       - 'docs/**'
       - '**.md'
