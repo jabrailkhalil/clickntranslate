@@ -1,4 +1,4 @@
-from theme_presets import chrome_tokens, is_dark_theme
+from theme_presets import SOFT_WHITE, chrome_tokens, is_dark_theme
 import sys
 import asyncio
 import os
@@ -4234,7 +4234,7 @@ class ScreenCaptureOverlay(QWidget):
         self.capture_languages.layout().setSpacing(round(6*factor))
         self.memory_grid.setContentsMargins(0, 0, 0, 0)
         self.memory_grid.setSpacing(round(6*factor))
-        ink, field, border, accent = (('#f5f0fc', '#211d29', '#544760', '#c3a5eb') if dark
+        ink, field, border, accent = ((SOFT_WHITE, '#211d29', '#544760', '#c3a5eb') if dark
                                       else ('#302638', '#faf7fd', '#c8b9d7', '#765099'))
         self.capture_toolbar.setStyleSheet(f'''
             QFrame#captureToolbar {{ background:{'#121212' if dark else '#f0edf3'};
@@ -4259,7 +4259,7 @@ class ScreenCaptureOverlay(QWidget):
         close_label = dialog_action_text(self, 'Cancel')
         self.capture_close_button.setToolTip(close_label + ' · Esc')
         self.capture_close_button.setAccessibleName(close_label)
-        self.memory_hint.setStyleSheet(f'color:{"#f1edf5" if dark else "#302837"}; background:{"#20212a" if dark else "#f1edf4"}; border-radius:4px; padding:4px; font-size:{round(12*factor)}px;')
+        self.memory_hint.setStyleSheet(f'color:{SOFT_WHITE if dark else "#302837"}; background:{"#20212a" if dark else "#f1edf4"}; border-radius:4px; padding:4px; font-size:{round(12*factor)}px;')
         self.memory_hint.clear()
         self._update_memory_actions()
 
@@ -5196,16 +5196,16 @@ class ScreenCaptureOverlay(QWidget):
             msg.setStyleSheet("""
                 QMessageBox {
                     background-color: #111216;
-                    color: #f4f6fb;
+                    color: #eee7f5;
                 }
                 QMessageBox QLabel {
-                    color: #f4f6fb;
+                    color: #eee7f5;
                     font-size: 13px;
                     line-height: 1.35;
                 }
                 QPushButton {
                     background-color: #7A5FA1;
-                    color: #ffffff;
+                    color: #eee7f5;
                     border: 1px solid #9b7fca;
                     border-radius: 7px;
                     padding: 7px 16px;
@@ -5228,7 +5228,7 @@ class ScreenCaptureOverlay(QWidget):
                 }
                 QPushButton {
                     background-color: #7A5FA1;
-                    color: #ffffff;
+                    color: #eee7f5;
                     border: none;
                     border-radius: 7px;
                     padding: 7px 16px;
@@ -6122,12 +6122,12 @@ class ScreenCaptureOverlay(QWidget):
                         background-color: #1a1a2e;
                     }
                     QMessageBox QLabel {
-                        color: #ffffff;
+                        color: #eee7f5;
                         font-size: 14px;
                     }
                     QPushButton {
                         background-color: #7A5FA1;
-                        color: #ffffff;
+                        color: #eee7f5;
                         border: none;
                         border-radius: 6px;
                         padding: 8px 24px;
@@ -6149,7 +6149,7 @@ class ScreenCaptureOverlay(QWidget):
                     }
                     QPushButton {
                         background-color: #7A5FA1;
-                        color: #ffffff;
+                        color: #eee7f5;
                         border: none;
                         border-radius: 6px;
                         padding: 8px 24px;

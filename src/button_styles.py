@@ -232,7 +232,8 @@ def button_qss(dark, role="secondary", selector="QPushButton", *, compact=False,
     ink, border = colors["text"], colors["border"]
     if role == "primary":
         background, hover, pressed = colors["accent"], colors["accent_hover"], colors["accent_pressed"]
-        ink = "#ffffff"
+        from theme_presets import SOFT_WHITE
+        ink = SOFT_WHITE
         border = colors["accent"]
     elif role == "danger":
         ink = colors["danger"]

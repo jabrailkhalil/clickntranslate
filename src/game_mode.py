@@ -7,7 +7,7 @@ paints translations over the source location instead of a separate result UI.
 
 from __future__ import annotations
 
-from theme_presets import chrome_tokens, is_dark_theme
+from theme_presets import SOFT_WHITE, chrome_tokens, is_dark_theme
 import ctypes
 import difflib
 from functools import partial
@@ -748,13 +748,13 @@ class GameRegionSelector(QtWidgets.QWidget):
         self._fill_targets(target)
 
         combo_qss = """
-            QComboBox { background: rgba(20, 23, 30, 248); color: #f7f8fb;
+            QComboBox { background: rgba(20, 23, 30, 248); color: #eee7f5;
                 border: 1px solid rgba(142, 116, 178, 210); border-radius: 11px;
                 padding: 6px 9px; font: 700 14px 'Segoe UI'; }
             QComboBox:hover { border-color: #b596dd; background: rgba(31, 35, 45, 252); }
             QComboBox::drop-down { width: 0; border: none; }
             QComboBox::down-arrow { image: none; width: 0; }
-            QComboBox QAbstractItemView { background: #15131a; color: #fff;
+            QComboBox QAbstractItemView { background: #15131a; color: #eee7f5;
                 border: 1px solid #725b8d; selection-background-color: #5d4777;
                 outline: none; padding: 5px; }
             QComboBox QAbstractItemView::item { min-height: 30px; padding: 3px 7px; }
@@ -1297,7 +1297,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             if dark else f"rgba(235, 230, 239, {alpha})"
         )
         border = "#6b587d" if dark else "#c5b2d7"
-        text = "#fbf9fd" if dark else "#251f2b"
+        text = SOFT_WHITE if dark else "#251f2b"
         muted = "#a79caf" if dark else "#716879"
         source = "#bba6ce" if dark else "#745b88"
         hover = "#352b40" if dark else "#e9dff0"

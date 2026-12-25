@@ -4523,7 +4523,7 @@ _HELP_STYLE = """
         padding: 13px;
         margin-bottom: 14px;
     }
-    .hero-title { color: #ffffff; font-size: 20px; font-weight: 900; margin-bottom: 6px; }
+    .hero-title { color: #eee7f5; font-size: 20px; font-weight: 900; margin-bottom: 6px; }
     .hero-subtitle { color: #cfc4e8; font-size: 13px; line-height: 1.45; }
     .section {
         background-color: transparent;
@@ -4613,7 +4613,7 @@ _HELP_STYLE_LIGHT = """
         font-size: 13px;
     }
     .kbd {
-        color: #ffffff;
+        color: #eee7f5;
         background-color: #76599d;
         border-radius: 7px;
         padding: 2px 6px;
@@ -9086,7 +9086,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         border = colors['border']
         soft_border = colors['soft_border']
         fg, muted = colors['text'], colors['muted']
-        accent, accent_text = colors['accent'], '#ffffff'
+        accent, accent_text = colors['accent'], '#eee7f5'
         if hasattr(self, "doc_icon_label"):
             self.doc_icon_label.setPixmap(document_translation_icon(self.theme_name).pixmap(24, 24))
         self.setStyleSheet(f"""
@@ -16056,7 +16056,7 @@ class DarkThemeApp(QMainWindow):
             menu.setStyleSheet("""
                 QMenu {
                     background-color: #11151d;
-                    color: #ffffff;
+                    color: #eee7f5;
                     border: 1px solid #54617a;
                     border-radius: 8px;
                     padding: 6px;

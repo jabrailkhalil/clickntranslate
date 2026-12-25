@@ -6,7 +6,7 @@ from classic_style import classic_palette
 from styled_dialogs import tooltip_text
 from languages import LANGUAGES, LOCALIZED_LANGUAGE_NAMES
 from language_search import SEARCH_TEXT, language_search_key
-from ui_scaling import ScaledIconToolButton
+from ui_scaling import AlignedLabel, ScaledIconToolButton
 
 
 _PICKER_LABELS = {
@@ -179,7 +179,7 @@ class InterfaceLanguagePicker(QtWidgets.QFrame):
             flag.setFixedSize(18, 18)
             flag.setAlignment(QtCore.Qt.AlignCenter)
             content.addWidget(flag)
-            label = QtWidgets.QLabel(name, cell)
+            label = AlignedLabel(name, cell)
             label.setObjectName('interfaceLanguageName')
             label.setLayoutDirection(QtCore.Qt.RightToLeft if code.split('-')[0] in ('ar', 'he', 'fa', 'ur')
                                      else QtCore.Qt.LeftToRight)

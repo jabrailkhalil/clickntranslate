@@ -55,7 +55,8 @@ def themed_stylesheet(style, dark):
                     if not dark and light > 140:
                         return '#302837'
                     if dark and light < 120:
-                        return '#f1edf5'
+                        from theme_presets import SOFT_WHITE
+                        return SOFT_WHITE
                 return token.group()
             return name + ':' + _COLOUR.sub(colour, value)
         return '{' + re.sub(r'([\w-]+)\s*:\s*([^;{}]+)', declaration, body) + '}'
@@ -79,6 +80,8 @@ def _customize_theme_output(style, dark):
         '#1d1a22': colors['field'], '#141217': colors['background'],
         '#9684a6': colors['border'], '#776585': colors['border'],
         '#302837': colors['text'], '#f1edf5': colors['text'],
+        '#f4f6fb': colors['text'], '#f2f2f2': colors['text'],
+        '#f7f7f7': colors['text'], '#f2eff6': colors['text'],
     }
     for source, target in replacements.items():
         style = re.sub(re.escape(source), target, style, flags=re.IGNORECASE)

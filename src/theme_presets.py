@@ -9,6 +9,10 @@ LEGACY_DARK = "Темная"
 LEGACY_LIGHT = "Светлая"
 DEFAULT_THEME = LEGACY_DARK
 
+# Dark-theme ink: a soft off-white instead of pure #ffffff so headings, labels
+# and button captions do not glare against the near-black surfaces.
+SOFT_WHITE = "#eee7f5"
+
 # Display order in the Application settings picker: dark presets first, then
 # the light one that belongs to each pair.
 PRESET_ORDER = (
@@ -53,14 +57,14 @@ PRESETS = {
 LEGACY_MAIN_THEMES = {
     LEGACY_DARK: {
         "background": "#121212",
-        "text_color": "#ffffff",
+        "text_color": SOFT_WHITE,
         "button_background": "#1e1e1e",
         "button_border": "#550000",
         "button_hover": "#333333",
         "item_hover_background": "#333333",
-        "item_hover_color": "#ffffff",
+        "item_hover_color": SOFT_WHITE,
         "item_selected_background": "#444444",
-        "item_selected_color": "#ffffff",
+        "item_selected_color": SOFT_WHITE,
     },
     LEGACY_LIGHT: {
         "background": "#f0edf3",
@@ -85,7 +89,7 @@ _CUSTOM = {
         "item_hover_background": "#1b2b45",
         "item_hover_color": "#f2f6ff",
         "item_selected_background": "#28426c",
-        "item_selected_color": "#ffffff",
+        "item_selected_color": SOFT_WHITE,
         "classic": {
             "background": "#0d1422",
             "surface": "#0f1829",
@@ -183,7 +187,7 @@ _CUSTOM = {
         "item_hover_background": "#30231b",
         "item_hover_color": "#fff5ec",
         "item_selected_background": "#493224",
-        "item_selected_color": "#ffffff",
+        "item_selected_color": SOFT_WHITE,
         "classic": {
             "background": "#191310",
             "surface": "#1c1511",
@@ -400,7 +404,7 @@ def chrome_tokens(theme):
             "work_surface": "#121116",
             "work_edge": "#62566e",
             "work_divider": "#433a4c",
-            "input_text": "#f2eff6",
+            "input_text": SOFT_WHITE,
             "muted_text": "#b5acbf",
             "hotkey_caption": "#b9b1c2",
             "hotkey_accent": "#c5b3df",
@@ -419,10 +423,10 @@ def chrome_tokens(theme):
             "game_heading": "#A97BDD",
             "dialog_window": "#161319",
             "dialog_base": "#201c25",
-            "dialog_text": "#f1edf5",
-            "settings_text": "#f4f6fb",
+            "dialog_text": SOFT_WHITE,
+            "settings_text": SOFT_WHITE,
             "font_preview_bg": "#17181d",
-            "font_preview_text": "#f4f6fb",
+            "font_preview_text": SOFT_WHITE,
             "font_preview_border": "#3d3948",
             "help_bg": "#18171c",
             "overlay_bg": "#121016",
@@ -432,16 +436,16 @@ def chrome_tokens(theme):
             "table_muted": "#aeb2bf",
             "missing_card_bg": "#111111",
             "missing_card_border": "#34313f",
-            "missing_card_text": "#f4f6fb",
+            "missing_card_text": SOFT_WHITE,
             "missing_card_muted": "#b7b0c2",
             "popup_border": "#584963",
             "tooltip_bg": "#303030",
-            "tooltip_text": "#f2f2f2",
+            "tooltip_text": SOFT_WHITE,
             "tooltip_border": "#505050",
             "feedback_button": "#211f28",
             "feedback_button_hover": "#322d3d",
             "error_bg": "#121212",
-            "error_text": "#ffffff",
+            "error_text": SOFT_WHITE,
             "error_button": "#1e1e1e",
             "error_button_hover": "#333333",
         }

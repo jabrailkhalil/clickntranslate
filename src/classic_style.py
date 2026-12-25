@@ -2,7 +2,7 @@
 
 
 def classic_palette(dark, theme=None):
-    from theme_presets import custom_classic_palette
+    from theme_presets import SOFT_WHITE, custom_classic_palette
     custom = custom_classic_palette(dark, theme)
     if custom is not None:
         return custom
@@ -12,7 +12,7 @@ def classic_palette(dark, theme=None):
         'card': '#17181d' if dark else '#e9e4ed',
         'field': '#17181d' if dark else '#e9e4ed',
         'field_alt': '#17181d' if dark else '#e9e4ed',
-        'text': '#f4f6fb' if dark else '#202124',
+        'text': SOFT_WHITE if dark else '#202124',
         'muted': '#9b92a6' if dark else '#766d80',
         'border': '#3d3948' if dark else '#d7cde7',
         'soft_border': '#3d3948' if dark else '#d7cde7',

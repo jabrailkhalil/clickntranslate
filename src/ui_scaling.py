@@ -8,9 +8,9 @@ import weakref
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
-    QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QPushButton,
-    QGraphicsProxyWidget, QStyle, QStyleOptionButton, QStyleOptionFrame, QStyleOptionToolButton,
-    QStylePainter, QToolButton, QToolTip, QWidget,
+    QApplication, QGraphicsScene, QGraphicsView, QLabel, QLineEdit, QMainWindow, QPushButton,
+    QGraphicsProxyWidget, QStyle, QStyleOption, QStyleOptionButton, QStyleOptionFrame,
+    QStyleOptionToolButton, QStylePainter, QToolButton, QToolTip, QWidget,
 )
 
 
@@ -407,6 +407,35 @@ class ScaledIconToolButton(QToolButton):
         painter = QStylePainter(self)
         painter.drawComplexControl(QStyle.CC_ToolButton, option)
         paint_scaled_icon(painter, self, option)
+
+
+class AlignedLabel(QLabel):
+    """Settings row label whose visible ink matches its control's value.
+
+    Native QLabel centres the full line box (ascent plus descent), so the
+    glyphs sit one device pixel below the value text painted by
+    AlignedLineEdit and DropDownCombo. Lift plain single-line labels by one
+    device pixel regardless of the fractional proxy scale; rich text, wrapped
+    text and pixmaps keep Qt's own multi-line rendering.
+    """
+
+    lift_device_pixels = 1.0
+
+    def paintEvent(self, event):
+        if (not self.text() or self.pixmap() is not None or self.wordWrap()
+                or self.textFormat() == Qt.RichText
+                or Qt.mightBeRichText(self.text())):
+            super().paintEvent(event)
+            return
+        option = QStyleOption()
+        option.initFrom(self)
+        painter = QPainter(self)
+        self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
+        scale = painter.worldTransform().m22() or 1.0
+        painter.translate(0.0, -self.lift_device_pixels / scale)
+        self.style().drawItemText(
+            painter, self.contentsRect(), int(self.alignment()), self.palette(),
+            self.isEnabled(), self.text(), self.foregroundRole())
 
 
 class AlignedLineEdit(QLineEdit):

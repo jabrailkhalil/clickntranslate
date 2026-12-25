@@ -1,7 +1,7 @@
 from icon_rendering import load_icon
 from theme_presets import (
-    PRESET_ORDER, PRESETS, chrome_tokens, is_dark_theme, main_theme_for,
-    normalize_theme,
+    PRESET_ORDER, PRESETS, SOFT_WHITE, chrome_tokens, is_dark_theme,
+    main_theme_for, normalize_theme,
 )
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
 from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE
@@ -15,7 +15,7 @@ from settings_sections import (
 )
 from package_table import PackageTable
 from engine_center_widgets import EngineCenterSurface, EngineActivationButton, EngineTaskLabel
-from ui_scaling import DEFAULT_SCALE, MAX_SCALE, MIN_SCALE, SCALE_STEP, ScalePercentEdit, ScaleArrowButton, ScaledIconToolButton, native_window_parent, position_embedded_combo_popup, combo_popup_geometry, widget_global_point, widget_global_rect
+from ui_scaling import AlignedLabel, DEFAULT_SCALE, MAX_SCALE, MIN_SCALE, SCALE_STEP, ScalePercentEdit, ScaleArrowButton, ScaledIconToolButton, native_window_parent, position_embedded_combo_popup, combo_popup_geometry, widget_global_point, widget_global_rect
 from PyQt5 import sip
 import os
 import json
@@ -342,7 +342,7 @@ TRANSLATOR_GROUP_TEXT = {
 }
 
 
-def _configure_engine_group_header(combo, index, foreground="#f4f6fb"):
+def _configure_engine_group_header(combo, index, foreground=SOFT_WHITE):
     header_item = combo.model().item(index)
     if header_item is None:
         return
@@ -353,14 +353,14 @@ def _configure_engine_group_header(combo, index, foreground="#f4f6fb"):
     header_item.setData(True, DropDownCombo.GROUP_HEADER_ROLE)
     background = getattr(combo, '_popup_background', '')
     if background:
-        foreground = '#f4f6fb' if QColor(background).lightness() < 128 else '#202124'
+        foreground = SOFT_WHITE if QColor(background).lightness() < 128 else '#202124'
     header_item.setForeground(QBrush(QColor(foreground)))
 
 
 def _populate_grouped_translator_combo(
     combo,
     lang,
-    foreground="#f4f6fb",
+    foreground=SOFT_WHITE,
     installed_engines=None,
     ready_only=False,
 ):
@@ -993,7 +993,7 @@ def modern_combo_style(dark, font_size=15):
     else:
         bg = "#17181d" if is_dark else "#e9e4ed"
         bg_lit = "#221f2c" if is_dark else "#ded7e5"
-        text = "#f4f6fb" if is_dark else "#202124"
+        text = SOFT_WHITE if is_dark else "#202124"
         border = "#3d3948" if is_dark else "#d7cde7"
         border_hover = "#6f598d" if is_dark else "#ad97cb"
         accent = "#9A7FC1" if is_dark else "#8063a8"
@@ -1036,7 +1036,7 @@ def modern_combo_style(dark, font_size=15):
             background-color: {popup_bg};
             color: {text};
             selection-background-color: {selection};
-            selection-color: #ffffff;
+            selection-color: {SOFT_WHITE};
             outline: none;
             border: 1px solid {border};
             border-radius: 7px;
@@ -1134,7 +1134,7 @@ class ResultWindowModeCombo(DropDownCombo):
     ROW_HEIGHT = 28
 
     def __init__(self, modes, labels, summaries, dark=True, parent=None,
-                 short_labels=None, header="", header_color="#f4f6fb", footer=""):
+                 short_labels=None, header="", header_color=SOFT_WHITE, footer=""):
         super().__init__(parent)
         self._modes = tuple(modes)
         self._summaries = dict(summaries)
@@ -1544,7 +1544,7 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
         self._dark = bool(dark)
         colors = button_palette(dark)
         text = "#9b92a6" if dark else "#766d80"
-        active = "#f5efff" if dark else "#41275f"
+        active = colors['text'] if dark else "#41275f"
         self.setStyleSheet(f"""
             QPushButton {{ background:transparent; color:{text};
                 border:1px solid transparent; border-radius:0;
@@ -1566,7 +1566,7 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
             return QtGui.QColor(colors['disabled'])
         hover = self.property('pointerHover')
         if self.isChecked():
-            return QtGui.QColor("#f5efff" if self._dark else "#41275f")
+            return QtGui.QColor(button_palette(self._dark)['text'] if self._dark else "#41275f")
         hovered = self.underMouse() if hover is None else bool(hover)
         if hovered:
             return QtGui.QColor(colors['text'])
@@ -1662,7 +1662,7 @@ class SettingsPageDotButton(QToolButton):
 def _populate_grouped_ocr_combo(
     combo,
     lang,
-    foreground="#f4f6fb",
+    foreground=SOFT_WHITE,
     installed_engines=None,
     ready_only=False,
 ):
@@ -1861,12 +1861,12 @@ PROGRESS_DIALOG_STYLE = """
     }
     QWidget#progressDialogFrame {
         background-color: #111111;
-        color: #ffffff;
+        color: #eee7f5;
         border: 1px solid #7a61b3;
         border-radius: 10px;
     }
     QLabel {
-        color: #ffffff;
+        color: #eee7f5;
         font-size: 15px;
         background: transparent;
     }
@@ -1876,7 +1876,7 @@ PROGRESS_DIALOG_STYLE = """
         border-radius: 6px;
         text-align: center;
         background: #1d1d1d;
-        color: #ffffff;
+        color: #eee7f5;
         min-height: 20px;
     }
     QProgressBar::chunk {
@@ -6890,7 +6890,7 @@ class OcrLanguageManagerDialog(QDialog):
             form = QHBoxLayout(row)
             form.setContentsMargins(8, 4, 8, 8)
             form.setSpacing(10)
-            label = QLabel(package_text(self.lang, 'engine') + ':', row)
+            label = AlignedLabel(package_text(self.lang, 'engine') + ':', row)
             picker = DropDownCombo(row)
             label.setBuddy(picker)
             picker.setAccessibleName(package_text(self.lang, 'engine'))
@@ -11948,7 +11948,7 @@ class SettingsWindow(QWidget):
 
         # Правые блоки обеих строк имеют одинаковую высоту и разметку.
         # Кнопка удаления живёт в расширенной правой секции самого списка.
-        self.ocr_engine_label = QLabel("OCR:")
+        self.ocr_engine_label = AlignedLabel("OCR:")
         self.ocr_engine_label.setStyleSheet("margin:0; padding:0;")
         self.ocr_engine_label.setFixedHeight(engine_control_height)
         self.ocr_engine_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -12015,7 +12015,7 @@ class SettingsWindow(QWidget):
         form_grid.addWidget(self.start_minimized_checkbox, 1, 0)
 
         # Блок переводчика повторяет ту же сетку, чтобы колонки не сдвигались.
-        self.translator_engine_label = QLabel(settings_text(lang, "translator_label"))
+        self.translator_engine_label = AlignedLabel(settings_text(lang, "translator_label"))
         self.translator_engine_label.setStyleSheet("margin:0; padding:0;")
         self.translator_engine_label.setFixedHeight(engine_control_height)
         self.translator_engine_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -12084,7 +12084,7 @@ class SettingsWindow(QWidget):
         self.copy_translated_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.copy_translated_checkbox, 2, 0)
 
-        self.result_window_label = QLabel(settings_text(lang, "result_window_label"))
+        self.result_window_label = AlignedLabel(settings_text(lang, "result_window_label"))
         self.result_window_label.setStyleSheet("margin:0; padding:0;")
         self.result_window_label.setFixedHeight(engine_control_height)
         self.result_window_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -12185,7 +12185,7 @@ class SettingsWindow(QWidget):
             lambda state: self.auto_save_setting("replace_selection_select_all", bool(state)))
         form_grid.addWidget(self.replace_select_all_checkbox, 6, 0, alignment=Qt.AlignLeft)
 
-        self.ui_scale_label = QLabel(settings_text(lang, 'ui_scale_caption'))
+        self.ui_scale_label = AlignedLabel(settings_text(lang, 'ui_scale_caption'))
         self.ui_scale_label.setObjectName('uiScaleLabel')
         self.ui_scale_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.ui_scale_label.setFixedHeight(engine_control_height)
@@ -12225,7 +12225,7 @@ class SettingsWindow(QWidget):
         self.ui_scale_label.setToolTip(scale_tooltip)
         self._refresh_ui_scale()
 
-        self.translation_font_label = QLabel(settings_text(lang, "translation_result_font_label"))
+        self.translation_font_label = AlignedLabel(settings_text(lang, "translation_result_font_label"))
         self.translation_font_label.setStyleSheet("margin:0; padding:0;")
         self.translation_font_label.setFixedHeight(engine_control_height)
         self.translation_font_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -12269,7 +12269,7 @@ class SettingsWindow(QWidget):
         form_grid.addWidget(self.translation_font_control, 4, 2, Qt.AlignVCenter)
         form_grid.addWidget(self.translation_font_preview, 5, 2, 2, 1, Qt.AlignVCenter)
 
-        self.theme_label = QLabel(settings_text(lang, "theme_label"))
+        self.theme_label = AlignedLabel(settings_text(lang, "theme_label"))
         self.theme_label.setObjectName('themeLabel')
         self.theme_label.setStyleSheet("margin:0; padding:0;")
         self.theme_label.setFixedHeight(engine_control_height)
@@ -12296,7 +12296,7 @@ class SettingsWindow(QWidget):
         form_grid.addWidget(self.theme_label, 7, 1, Qt.AlignVCenter)
         form_grid.addWidget(self.theme_combo, 7, 2, Qt.AlignVCenter)
 
-        self.auto_translate_delay_label = QLabel(settings_text(lang, "auto_translate_delay"), self)
+        self.auto_translate_delay_label = AlignedLabel(settings_text(lang, "auto_translate_delay"), self)
         self.auto_translate_delay_label.setStyleSheet("margin:0; padding:0;")
         self.auto_translate_delay_label.setFixedHeight(engine_control_height)
         self.auto_translate_delay_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -12653,7 +12653,7 @@ class SettingsWindow(QWidget):
         self.game_settings_heading.hide()
 
         def game_row(label_text):
-            label = QLabel(label_text, self.settings_game_page)
+            label = AlignedLabel(label_text, self.settings_game_page)
             label.setObjectName("gameSettingsLabel")
             label.setFixedHeight(32)
             label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -12807,7 +12807,7 @@ class SettingsWindow(QWidget):
         self.game_template_combo.setToolTip(tooltip_text(region_text(lang, 'dynamic_hint')))
         self.game_template_combo.setAccessibleName(region_text(lang, 'template_label'))
         self.game_template_combo.setPlaceholderText(dynamic_text(lang, 'choose_template'))
-        self.game_template_label = QLabel(region_text(lang, 'template_label'), self.settings_game_page)
+        self.game_template_label = AlignedLabel(region_text(lang, 'template_label'), self.settings_game_page)
         self.game_template_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.game_template_label.setToolTip(self.game_template_combo.toolTip())
         self.game_template_label.setBuddy(self.game_template_combo)
@@ -13518,7 +13518,7 @@ class SettingsWindow(QWidget):
                 font-size: 14px;
                 font-weight: 400;
                 selection-background-color: {colors['accent']};
-                selection-color: #ffffff;
+                selection-color: {SOFT_WHITE};
             }}
             QKeySequenceEdit#secondaryHotkeyInput QLineEdit:focus {{
                 border: 1px solid {colors['accent']};

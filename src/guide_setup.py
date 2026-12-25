@@ -679,7 +679,7 @@ class SetupGuideCard(QFrame):
             return
         self._dark = dark
         background, ink, muted, border, accent, track = (
-            ("#20202d", "#f8f5ff", "#beb8cf", "#605374", "#d0b7fa", "#3d354c")
+            ("#20202d", "#eee7f5", "#beb8cf", "#605374", "#d0b7fa", "#3d354c")
             if dark else
             ("#ffffff", "#272133", "#665d76", "#cdbde2", "#7145aa", "#eae1f5")
         )

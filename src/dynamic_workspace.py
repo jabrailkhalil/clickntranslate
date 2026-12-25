@@ -592,7 +592,7 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         dark = is_dark_theme(self.config.get('theme', 'Темная'))
         alpha = round(255*self.output_style['opacity']/100)
         background = f'rgba(18,16,22,{alpha})' if dark else f'rgba(245,243,247,{alpha})'
-        color = '#fbf9fd' if dark else '#251f2b'
+        color = '#eee7f5' if dark else '#251f2b'
         self.setStyleSheet(f'QFrame#gameTranslationCard {{ background:{background}; border:0; border-radius:4px; }}'
                           f'QLabel {{ background:transparent; border:0; color:{color}; }}'
                           f'QLabel#gameTranslation {{ font:{self.output_style["font_size"]}px "Segoe UI"; }}')

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from button_styles import standard_buttons
+from theme_presets import SOFT_WHITE
 from scrollbar_styles import scrollbar_stylesheet, install_scrollbar_theme
 from ui_scaling import native_window_parent, interface_scale_factor, ScaledIconToolButton
 from dialog_text import LANGUAGES as DIALOG_LANGUAGES, dialog_action_text
@@ -66,7 +67,7 @@ def tooltip_stylesheet(dark=None, *, use_palette=False) -> str:
     if dark is None:
         dark = _uses_dark_theme()
     background, foreground, border = (
-        ("#303030", "#f2f2f2", "#505050") if dark else
+        ("#303030", SOFT_WHITE, "#505050") if dark else
         ("#f7f7f7", "#252525", "#c9c9c9")
     )
     from theme_presets import active_theme, chrome_tokens, is_dark_theme
@@ -315,7 +316,7 @@ def _paint_hover_tooltip(widget):
     owner = widget.property('_q_stylesheet_parent')
     dark = _uses_dark_theme(owner if isinstance(owner, QtWidgets.QWidget) else widget)
     background, foreground, border = (
-        ('#303030', '#f2f2f2', '#505050') if dark else
+        ('#303030', SOFT_WHITE, '#505050') if dark else
         ('#f7f7f7', '#252525', '#c9c9c9')
     )
     painter = QtGui.QPainter(widget)
@@ -548,7 +549,7 @@ def install_tooltip_style(app=None, dark=None) -> None:
     install_scrollbar_theme(app, _uses_dark_theme)
     palette = QtWidgets.QToolTip.palette()
     palette.setColor(QtGui.QPalette.ToolTipBase, QtGui.QColor('#303030' if dark else '#f7f7f7'))
-    palette.setColor(QtGui.QPalette.ToolTipText, QtGui.QColor('#f2f2f2' if dark else '#252525'))
+    palette.setColor(QtGui.QPalette.ToolTipText, QtGui.QColor(SOFT_WHITE if dark else '#252525'))
     palette.setColor(QtGui.QPalette.Mid, QtGui.QColor('#505050' if dark else '#c9c9c9'))
     QtWidgets.QToolTip.setPalette(palette)
     font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont)
@@ -1097,7 +1098,7 @@ class StyledMessageBox(QtWidgets.QMessageBox):
                 border-bottom: 1px solid #29292d;
             }}
             QLabel#styledMessageTitle {{
-                color: #f7f7f7;
+                color: {SOFT_WHITE};
                 background: transparent;
                 border: none;
                 font-size: 13px;
@@ -1116,7 +1117,7 @@ class StyledMessageBox(QtWidgets.QMessageBox):
                 font-weight: 300;
             }}
             QToolButton#styledMessageClose:hover {{
-                color: #ffffff;
+                color: {SOFT_WHITE};
                 background: #c42b1c;
             }}
             QWidget#styledMessageBox QLabel {{
@@ -1146,11 +1147,11 @@ class StyledMessageBox(QtWidgets.QMessageBox):
             }}
             QWidget#styledMessageBox QPushButton:pressed {{
                 background: #735397;
-                color: #ffffff;
+                color: {SOFT_WHITE};
             }}
             QWidget#styledMessageBox QPushButton:default {{
                 background: #7959a0;
-                color: #ffffff;
+                color: {SOFT_WHITE};
                 border-color: #a985d2;
             }}
         """

@@ -8,7 +8,7 @@ from PyQt5 import QtCore, QtGui
 # Title-bar glyphs sit on the header stripe, one shade quieter than body text:
 # pure white glares on dark presets and pure black feels harsher than the
 # rest of a light header, so both are blended a little toward that surface.
-_INK_MIX = {True: 0.2, False: 0.16}
+_INK_MIX = {True: 0.05, False: 0.16}
 
 _SOURCE_IMAGES = {}
 

@@ -6,6 +6,7 @@ from PyQt5.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from settings_sections import PAGE_OCR, section_text
+from ui_scaling import AlignedLabel
 from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE, SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
 
 
@@ -488,7 +489,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         control.setParent(content)
         grid.addWidget(_flag(control), row, 0, 1, 1, Qt.AlignLeft)
     from capture_memory_settings import make_control, text as memory_text
-    settings.capture_memory_label = QLabel(memory_text(lang, 'label'), content)
+    settings.capture_memory_label = AlignedLabel(memory_text(lang, 'label'), content)
     settings.capture_memory_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     settings.capture_memory_label.setStyleSheet(f'font-size:{SETTINGS_FONT_SIZE}px; margin:0; padding:0;')
     settings.capture_memory_modes = make_control(settings, content)
@@ -565,7 +566,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     rtl = settings.layoutDirection() == Qt.RightToLeft
     dim_layout.setContentsMargins(0 if rtl else 30, 0, 30 if rtl else 0, 0)
     dim_layout.setSpacing(8)
-    settings.ocr_dim_strength_label = QLabel(section_text(lang, 'dim_strength'), dim_controls)
+    settings.ocr_dim_strength_label = AlignedLabel(section_text(lang, 'dim_strength'), dim_controls)
     settings.ocr_dim_strength_label.setStyleSheet(f'font-size:{SETTINGS_FONT_SIZE}px; margin:0; padding:0;')
     settings.ocr_dim_strength_label.setBuddy(settings.ocr_dim_strength_control)
     settings.ocr_dim_strength_label.setToolTip(settings.ocr_dim_strength_control.toolTip())

@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 from number_controls import NumberStepper as AssistantNumberBox
-from ui_scaling import ScaledIconToolButton
+from ui_scaling import AlignedLabel, ScaledIconToolButton
 
 
 BEHAVIORS = ('idle',)
@@ -249,7 +249,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.field_labels = {}
         for row, (name, field) in enumerate((('display_mode', self.mode_combo),
                                               ('size', self.values['size']), ('opacity', self.values['opacity']))):
-            label = QtWidgets.QLabel(tr(name))
+            label = AlignedLabel(tr(name))
             label.setFixedHeight(SETTINGS_ROW_HEIGHT)
             label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
             label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
