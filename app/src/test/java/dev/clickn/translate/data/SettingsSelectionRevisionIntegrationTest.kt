@@ -238,7 +238,7 @@ class SettingsSelectionRevisionIntegrationTest {
             }
         } finally {
             storage.closeAndJoin()
-            check(root.canonicalFile.parentFile == File(System.getProperty("java.io.tmpdir")).canonicalFile)
+            check(root.canonicalFile.parentFile == File(checkNotNull(System.getProperty("java.io.tmpdir"))).canonicalFile)
             check(root.name.startsWith("translation-selection-revision"))
             root.deleteRecursively()
         }

@@ -1,11 +1,51 @@
 package dev.clickn.translate.ui
 
 import dev.clickn.translate.R
+import dev.clickn.translate.data.OverlayPlacement
+import dev.clickn.translate.data.Settings
+import dev.clickn.translate.data.TranslationOutputDirection
+import dev.clickn.translate.data.TranslationOutputLayout
 import dev.clickn.translate.data.TranslatorEngine
 import org.junit.Assert.*
 import org.junit.Test
 
 class SettingsSearchCatalogTest {
+    @Test fun currentValuesUseLabelsAndDoNotIncludePrivateConfiguration() {
+        val settings = Settings(
+            sourceLang = "ja", targetLang = "ru", overlayPlacement = OverlayPlacement.ABOVE,
+            translationOutputFollowRecognition = true,
+            translationOutputLayout = TranslationOutputLayout.VERTICAL,
+            translationOutputDirection = TranslationOutputDirection.RIGHT_TO_LEFT,
+            deeplApiKey = "private-example-token", localLlmMirrorUrl = "https://private.example",
+        )
+        fun label(id: Int) = "label-$id"
+        fun values(form: Settings) = form.searchSelections(::label) { "language-$it" }
+        val current = values(settings)
+        assertEquals(11, current.size)
+        assertTrue(settingsSearchItemLabelResIds().containsAll(current.keys))
+        assertTrue(current.values.all { it.label.startsWith("label-") || it.label.startsWith("language-") })
+        assertTrue(current.values.none { "private" in it.code || "private" in it.label })
+        assertEquals("language-ja", current.getValue(R.string.settings_search_item_source_lang).label)
+        assertEquals("language-ru", current.getValue(R.string.settings_search_item_target_lang).label)
+        assertEquals(label(R.string.settings_placement_above_chip), current.getValue(R.string.settings_search_item_placement).label)
+        val layout = R.string.settings_translation_output_layout_label
+        assertEquals(label(R.string.settings_translation_output_follow), current.getValue(layout).label)
+        val manual = values(settings.copy(translationOutputFollowRecognition = false))
+        assertEquals(label(R.string.settings_translation_output_vertical) + " (" +
+            label(R.string.settings_translation_output_rtl) + ")", manual.getValue(layout).label)
+    }
+
+    @Test fun localizedValueAndTechnicalCodeHaveTheSameSearchPriority() {
+        val fields = SettingsSearchFields("Движок", "Распознавание", emptyList(), emptyList())
+        fun score(text: String) = fields.scoreFolded(requireNotNull(SettingsSearchQuery.parse(text)),
+            "автоматически", "ml kit auto")
+        assertEquals(700, score("Автоматически"))
+        assertEquals(700, score("ML_KIT_AUTO"))
+        assertEquals(650, score("ml kit"))
+        assertEquals(100, score("движок auto"))
+        assertNull(score("справочник"))
+    }
+
     @Test fun everySearchRowHasOneStableRouteAndVisibleSection() {
         val items = settingsSearchCatalogEntries()
         assertEquals(112, items.size)

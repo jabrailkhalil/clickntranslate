@@ -27,7 +27,6 @@ import dev.clickn.translate.data.MenuItemId
 import dev.clickn.translate.translate.BalanceAmount
 import dev.clickn.translate.translate.ConnectionBalance
 import dev.clickn.translate.translate.TestResult
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.math.BigDecimal
@@ -226,7 +225,7 @@ class TranslatorSettingsJourneyTest {
                 scenario.onActivity { activity ->
                     WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(WindowInsetsCompat.Type.statusBars())
                     activity.setContent {
-                        ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                        activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                             Surface(Modifier.fillMaxSize()) { Column(Modifier.padding(16.dp)) { content() } }
                         }
                     }

@@ -4,7 +4,10 @@ package dev.clickn.translate.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.Window
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,7 +19,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import dev.clickn.translate.ui.theme.komiPaperGrid
 import androidx.compose.runtime.Composable
@@ -52,6 +57,7 @@ import dev.clickn.translate.service.CaptureServiceState
 import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.LocalThemeMode
 import dev.clickn.translate.ui.theme.ThemeModeController
+import dev.clickn.translate.ui.theme.ThemeAccent
 import dev.clickn.translate.ui.theme.ThemeAccentPrefs
 import dev.clickn.translate.ui.theme.ThemeAccentController
 import dev.clickn.translate.ui.theme.LocalThemeAccent
@@ -137,14 +143,7 @@ class MainActivity : ComponentActivity() {
                 ThemeAccentPrefs.write(context, choice)
             }
             CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration, LocalThemeMode provides controller, LocalThemeAccent provides accentController) {
-                ClickTranslateTheme(themeMode = themeMode, accent = accent) {
-                    val lightBars = MaterialTheme.colorScheme.background.luminance() > .5f
-                    SideEffect {
-                        WindowCompat.getInsetsController(window, window.decorView).apply {
-                            isAppearanceLightStatusBars = lightBars
-                            isAppearanceLightNavigationBars = lightBars
-                        }
-                    }
+                MainWindowTheme(themeMode, accent) {
                     val recovery by settingsImportRecoveryGate.state.collectAsStateWithLifecycle()
                     if (recovery == SettingsImportRecoveryState.READY) {
                         AppRoot(routeRequest, galleryShareRequest, onShowFloatingButton = { moveTaskToBack(true) })
@@ -199,6 +198,54 @@ class MainActivity : ComponentActivity() {
             routeRequest.value = AppRouteRequest(launchRequestId, Route.GalleryConfirm.name)
         } else {
             routeRequest.value = AppRouteRequest(launchRequestId, intent?.getStringExtra(EXTRA_START_ROUTE))
+        }
+    }
+}
+
+/** Keep the system bar icons in sync with the theme of this edge-to-edge window. */
+@Composable
+internal fun MainActivity.MainWindowTheme(
+    themeMode: Int,
+    accent: ThemeAccent = ThemeAccent.LAVENDER,
+    content: @Composable () -> Unit,
+) {
+    ClickTranslateTheme(themeMode, accent) {
+        SystemBarIcons(window, MaterialTheme.colorScheme.background.luminance() > .5f)
+        content()
+    }
+}
+
+// Material sheets own a separate window. Its default icon colors follow the device
+// even when the user has selected a different theme inside the app.
+@Composable
+internal fun SheetSystemBars() {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    SystemBarIcons(window, MaterialTheme.colorScheme.surface.luminance() > .5f)
+}
+
+// A full-screen Compose dialog measures its content against the whole display. If
+// the platform first fits the window between the bars, its last rows are clipped.
+// The content handles its own safe drawing and keyboard insets instead.
+@Composable
+internal fun FullScreenDialogBars(lightBackground: Boolean) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    LaunchedEffect(window) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply { setFitInsetsTypes(0) }
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+        }
+    }
+    SystemBarIcons(window, lightBackground)
+}
+
+@Composable
+private fun SystemBarIcons(window: Window, lightBackground: Boolean) {
+    SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = lightBackground
+            isAppearanceLightNavigationBars = lightBackground
         }
     }
 }

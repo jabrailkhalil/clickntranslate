@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="library_modes_intro">Elige las funciones útiles. Cada modo es independiente; tus entradas se guardan aunque lo desactives.</string>
+    <string name="library_modes_intro">Elija las funciones que necesite. Cada modo se puede desactivar por separado sin perder las entradas guardadas.</string>
     <string name="library_terms_mode">Mis términos</string>
-    <string name="library_terms_body">Define traducciones para nombres y términos repetidos. Así, un personaje siempre conserva el mismo nombre.</string>
+    <string name="library_terms_body">Defina una traducción para los nombres y términos recurrentes. Así, un personaje conservará el mismo nombre en todas las escenas.</string>
     <string name="library_memory_mode">Traducciones corregidas</string>
-    <string name="library_memory_body">Reutiliza las traducciones que corregiste en una tarjeta de resultados.</string>
+    <string name="library_memory_body">Reutilice las traducciones que haya corregido en la tarjeta de resultado cuando el texto vuelva a aparecer.</string>
     <string name="library_preservation_mode">Mantener el texto original</string>
-    <string name="library_preservation_body">Deja sin traducir las palabras que añadas: sonidos, etiquetas o nombres.</string>
-    <string name="library_manage_count">Abrir entradas (%1$d)</string>
-    <string name="library_manga_pack">Sonidos de manga japonés</string>
-    <string name="library_manga_pack_body">Paquete opcional integrado. Los sonidos japoneses coincidentes se mantienen; la lista completa no llena tu glosario.</string>
+    <string name="library_preservation_body">Indique qué onomatopeyas, rótulos o nombres deben permanecer sin traducir.</string>
+    <string name="library_manage_count">Gestionar entradas (%1$d)</string>
+    <string name="library_manga_pack">Onomatopeyas de manga japonés</string>
+    <string name="library_manga_pack_body">Las onomatopeyas japonesas del paquete se conservan en la imagen. Activarlo no añade palabras al glosario.</string>
     <string name="setup_simple_appearance">Elige un tema cómodo. Puedes cambiarlo más adelante.</string>
     <string name="floating_auto_hide">Ocultar el botón automáticamente</string>
     <string name="floating_auto_hide_body">Oculta el botón tras 45 segundos de inactividad o al cerrar una tarjeta de traducción. Para recuperarlo, pulsa «Mostrar botón» en la aplicación o en la notificación de captura.</string>

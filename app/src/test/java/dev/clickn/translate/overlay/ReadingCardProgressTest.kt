@@ -1,5 +1,6 @@
 package dev.clickn.translate.overlay
 
+import dev.clickn.translate.util.TapGesture
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,10 +20,15 @@ class ReadingCardProgressTest {
         assertEquals(ReadingCardProgress.WAITING, ReadingCardProgress.result(loading = true))
     }
     @Test fun nativeLongPressSelectionIsNeverDispatchedAsDictionaryTap() {
-        assertFalse(lookupTapDuration(-1, 500))
-        assertTrue(lookupTapDuration(90, 500))
-        assertTrue(lookupTapDuration(499, 500))
-        assertFalse(lookupTapDuration(500, 500))
-        assertFalse(lookupTapDuration(950, 500))
+        fun tap(elapsed: Long): Boolean {
+            val gesture = TapGesture(8f, 500)
+            gesture.begin(10f, 10f, 0)
+            return gesture.end(10f, 10f, elapsed)
+        }
+        assertFalse(tap(-1))
+        assertTrue(tap(90))
+        assertTrue(tap(499))
+        assertFalse(tap(500))
+        assertFalse(tap(950))
     }
 }

@@ -46,9 +46,6 @@ internal class MobileTextTranslation(
         mutableState.value = MobileTranslationState(busy = true)
         val operation = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val current = readSelection()
-                if (!accepts(id, expected, current)) return@launch
-                val settings = current.settings
                 val history = try {
                     historyGeneration()
                 } catch (cancelled: CancellationException) {
@@ -58,6 +55,12 @@ internal class MobileTextTranslation(
                     null
                 }
                 currentCoroutineContext().ensureActive()
+                // Opening Room can suspend long enough for an online route to be
+                // replaced by an offline one. Check the store just before dispatch.
+                val current = readSelection()
+                currentCoroutineContext().ensureActive()
+                if (!accepts(id, expected, current)) return@launch
+                val settings = current.settings
                 val response = try {
                     Result.success(translateText(source, settings).orEmpty())
                 } catch (cancelled: CancellationException) {
@@ -82,6 +85,9 @@ internal class MobileTextTranslation(
                     } catch (_: Exception) {
                         if (id == request) historyUnavailable()
                     }
+                    // The write can also outlive the displayed language pair.
+                    currentCoroutineContext().ensureActive()
+                    if (!accepts(id, expected, readSelection())) return@launch
                 }
                 currentCoroutineContext().ensureActive()
                 if (id == request) mutableState.value = MobileTranslationState(result = result)

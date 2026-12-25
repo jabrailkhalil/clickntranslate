@@ -2,6 +2,7 @@ package dev.clickn.translate.capture
 
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.os.Build
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -69,7 +70,11 @@ internal object ShizukuRawScreencapDecoder {
         // Android can return the unused X byte as alpha from getPixel even on an opaque bitmap.
         // Only copy byte-for-byte when the frame and bitmap really have the same pixel layout.
         val sameLayout = frame.pixelFormat == PixelFormat.RGBA_8888 || frame.pixelFormat == PixelFormat.RGB_565
-        if (sameLayout && bitmap.rowBytes == frame.width * frame.bytesPerPixel) {
+        // Older Bitmap JNI can release the slice's offset pointer instead of the
+        // original array. On Android 8 this aborts the process even for a 1x2 frame.
+        // Reuse the bounded row conversion there, without copying a whole screen.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && sameLayout &&
+            bitmap.rowBytes == frame.width * frame.bytesPerPixel) {
             bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(bytes, frame.headerBytes, frame.pixelByteCount).slice())
         } else {
             copyPackedRows(bytes, frame, bitmap)

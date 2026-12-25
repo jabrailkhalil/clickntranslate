@@ -5,10 +5,8 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.Region
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -21,7 +19,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -48,8 +45,6 @@ import dev.clickn.translate.util.RuntimePerformanceSnapshot
 import dev.clickn.translate.util.RuntimePerformanceValueFormatter
 import dev.clickn.translate.util.physicalDisplaySize
 import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -604,28 +599,15 @@ class OverlayManager(
         return contentView
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun configureFloatingEnglishWordTap(textView: TextView) {
-        val gesture = ReadingTap(ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
-            ViewConfiguration.getLongPressTimeout().toLong())
-        textView.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> gesture.begin(event.x, event.y, event.eventTime)
-                MotionEvent.ACTION_MOVE -> gesture.move(event.x, event.y)
-                MotionEvent.ACTION_UP -> if (gesture.end(event.x, event.y, event.eventTime) && !textView.hasSelection()) {
-                    if (!dictionaryTapLookupEnabled) cancelFloatingWordLookup(dismissPreview = true) else {
-                        val result = wordAndAnchor(textView, event.x, event.y)
-                        if (result == null) cancelFloatingWordLookup(dismissPreview = true) else {
-                            val (hit, anchor) = result
-                            showFloatingWordHighlight(textView, hit)
-                            startFloatingWordLookup(hit.word, anchor)
-                        }
-                    }
-                }
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> gesture.cancel()
+        textView.observeWordTaps { result ->
+            if (!dictionaryTapLookupEnabled || result == null) {
+                cancelFloatingWordLookup(dismissPreview = true)
+            } else {
+                val (hit, anchor) = result
+                showFloatingWordHighlight(textView, hit)
+                startFloatingWordLookup(hit.word, anchor)
             }
-            // Android retains ownership of selection, native long press and scrolling.
-            false
         }
     }
 
@@ -1527,69 +1509,4 @@ internal class PositionedPage(private val boxes: List<OverlayIntRect>, width: In
         }
         return Space(lineWidth, lower)
     }
-}
-
-/**
- * TextView returns the nearest *caret*, which can lie after a word or before the next
- * one. Intersect the actual glyph selection with the tapped line before opening a card.
- * The same selection path keeps mixed-direction and wrapped text anchored on that line.
- */
-internal fun wordAndAnchor(textView: TextView, x: Float, y: Float): Pair<FloatingEnglishWordHit, Rect>? {
-    val layout = textView.layout ?: return null
-    if (x < textView.totalPaddingLeft || x >= textView.width - textView.totalPaddingRight ||
-        y < textView.totalPaddingTop || y >= textView.height - textView.totalPaddingBottom) return null
-    val horizontal = textView.totalPaddingLeft - textView.scrollX
-    val vertical = textView.totalPaddingTop - textView.scrollY
-    val localX = x - horizontal
-    val localY = y - vertical
-    if (localY < 0f || localY >= layout.height) return null
-    val line = layout.getLineForVertical(localY.toInt())
-    val start = layout.getLineStart(line)
-    val end = layout.getLineVisibleEnd(line)
-    val clip = Region(
-        maxOf(textView.scrollX, floor(layout.getLineLeft(line)).toInt()), layout.getLineTop(line),
-        minOf(textView.width - textView.totalPaddingRight - horizontal, ceil(layout.getLineRight(line)).toInt()),
-        layout.getLineBottom(line),
-    )
-    if (!clip.contains(localX.toInt(), localY.toInt())) return null
-    val path = Path()
-    val selection = Region()
-    fun select(first: Int, limit: Int): Boolean {
-        path.reset()
-        layout.getSelectionPath(first, limit, path)
-        return selection.setPath(path, clip) && selection.contains(localX.toInt(), localY.toInt())
-    }
-    val caret = textView.getOffsetForPosition(x, y)
-    for (offset in intArrayOf(caret, caret - 1)) {
-        if (offset !in start until end || !select(offset, offset + 1)) continue
-        val hit = floatingEnglishWordAt(textView.text, offset) ?: return null
-        if (!select(maxOf(start, hit.start), minOf(end, hit.end))) return null
-        val origin = IntArray(2).also(textView::getLocationInWindow)
-        return hit to selection.bounds.apply { this.offset(origin[0] + horizontal, origin[1] + vertical) }
-    }
-    return null
-}
-
-internal fun lookupTapDuration(elapsedMs: Long, longPressMs: Long) = elapsedMs in 0 until longPressMs
-
-/** Once a gesture exceeds touch slop or involves several fingers, ignore it even if it ends at its origin. */
-internal class ReadingTap(private val slop: Float, private val timeout: Long) {
-    private var started: Long? = null
-    private var x = 0f
-    private var y = 0f
-    fun begin(x: Float, y: Float, time: Long) {
-        this.x = x
-        this.y = y
-        started = time
-    }
-    fun move(x: Float, y: Float) {
-        if (abs(x-this.x) > slop || abs(y-this.y) > slop) cancel()
-    }
-    fun end(x: Float, y: Float, time: Long): Boolean {
-        move(x,y)
-        val at = started ?: return false
-        cancel()
-        return lookupTapDuration(time - at, timeout)
-    }
-    fun cancel() { started = null }
 }

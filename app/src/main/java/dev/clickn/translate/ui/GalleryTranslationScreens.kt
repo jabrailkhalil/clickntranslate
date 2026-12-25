@@ -31,15 +31,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -84,6 +85,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -120,6 +122,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -136,6 +140,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.lifecycle.viewModelScope
 import dev.clickn.translate.R
+import dev.clickn.translate.util.copyTextOrNotify
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.Settings
@@ -205,7 +210,6 @@ internal class GalleryImportSession(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GalleryTranslationConfirmScreen(
     selectedUris: List<String>,
@@ -216,6 +220,20 @@ fun GalleryTranslationConfirmScreen(
     presetViewModel: MainViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsState(initial = null)
+    GalleryTranslationConfirmContent(settings, selectedUris, onSelectionChanged, onBack, onCreated, viewModel, presetViewModel)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GalleryTranslationConfirmContent(
+    settings: Settings?,
+    selectedUris: List<String>,
+    onSelectionChanged: (List<String>) -> Unit,
+    onBack: () -> Unit,
+    onCreated: (String) -> Unit,
+    viewModel: GalleryTranslationViewModel,
+    presetViewModel: MainViewModel,
+) {
     val context = LocalContext.current
     val importSession = viewModel.importSession
     val preparation = importSession.preparation
@@ -302,7 +320,9 @@ fun GalleryTranslationConfirmScreen(
                         Languages.nameOf(context, submission.settings.sourceLang),
                         Languages.nameOf(context, submission.settings.targetLang)))
                     Text(stringResource(R.string.gallery_confirm_translator,
-                        stringResource(translatorEngineLabelRes(submission.settings.translatorEngine))))
+                        galleryTranslatorName(submission.settings.translatorEngine,
+                            submission.settings.sourceLang, submission.settings.targetLang)))
+                    GalleryImageNotice(submission.settings)
                 }
             },
             confirmButton = {
@@ -323,7 +343,7 @@ fun GalleryTranslationConfirmScreen(
     }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.gallery_confirm_title)) }, navigationIcon = { GalleryBack(::leave) })
+        GalleryTopBar(stringResource(R.string.gallery_confirm_title), ::leave)
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).padding(16.dp)) {
             LazyColumn(modifier = Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
@@ -339,8 +359,11 @@ fun GalleryTranslationConfirmScreen(
                             if (current == null) CircularProgressIndicator(Modifier.size(24.dp)) else {
                                 Text(stringResource(R.string.gallery_confirm_language, Languages.nameOf(context, current.sourceLang),
                                     Languages.nameOf(context, current.targetLang)))
-                                Text(stringResource(R.string.gallery_confirm_ocr, stringResource(ocrEngineLabelRes(current.ocrEngine))))
-                                Text(stringResource(R.string.gallery_confirm_translator, stringResource(translatorEngineLabelRes(current.translatorEngine))))
+                                Text(stringResource(R.string.gallery_confirm_ocr,
+                                    galleryRecognizerName(current.ocrEngine, current.translatorEngine)))
+                                Text(stringResource(R.string.gallery_confirm_translator,
+                                    galleryTranslatorName(current.translatorEngine, current.sourceLang, current.targetLang)))
+                                GalleryImageNotice(current)
                             }
                             GalleryPresetDisclosure(showPresetSwitcher, !creating, content = {
                                 GalleryPresetSwitcher(settings, presetViewModel, snackbarHostState, !creating)
@@ -385,7 +408,7 @@ fun GalleryTranslationConfirmScreen(
                 if (submission.uris.size >= GalleryTranslationWorkPolicy.FOREGROUND_IMAGE_THRESHOLD)
                     importSession.pendingSubmission = submission
                 else startSubmission(submission)
-            }, modifier = Modifier.fillMaxWidth().height(56.dp), enabled = !creating && selectedUris.isNotEmpty() && settings != null) {
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !creating && selectedUris.isNotEmpty() && settings != null) {
                 if (creating) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.gallery_confirm_creating), Modifier.padding(start = 10.dp))
@@ -395,6 +418,33 @@ fun GalleryTranslationConfirmScreen(
     }
 }
 
+@Composable
+private fun galleryTranslatorName(selected: TranslatorEngine, source: String, target: String): String {
+    val actual = GalleryTranslationWorkPolicy.resolvedTranslator(selected, source, target)
+    val name = stringResource(translatorEngineLabelRes(actual))
+    return if (actual == selected) name else stringResource(R.string.gallery_translator_text_fallback,
+        name, stringResource(translatorEngineLabelRes(selected)))
+}
+
+@Composable
+private fun galleryRecognizerName(ocr: OcrEngineKind, translator: TranslatorEngine?): String =
+    if (translator == TranslatorEngine.YOUDAO_PICTRANS) stringResource(translatorEngineLabelRes(translator))
+    else stringResource(ocrEngineLabelRes(ocr))
+
+@Composable
+private fun GalleryImageNotice(settings: Settings) {
+    val recipients = listOfNotNull(
+        if (GalleryTranslationWorkPolicy.sendsImageToOcr(settings)) stringResource(ocrEngineLabelRes(settings.ocrEngine)) else null,
+        if (GalleryTranslationWorkPolicy.sendsImageToTranslator(settings))
+            stringResource(translatorEngineLabelRes(settings.translatorEngine)) else null,
+    )
+    if (recipients.isEmpty()) return
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val names = remember(locale, recipients) { android.icu.text.ListFormatter.getInstance(locale).format(recipients) }
+    Text(stringResource(R.string.gallery_confirm_image_recipients, names), style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.Medium)
+}
+
 internal tailrec fun galleryHostActivity(value: Context): Activity? = when (value) {
     is Activity -> value
     is ContextWrapper -> if (value.baseContext === value) null else galleryHostActivity(value.baseContext)
@@ -402,8 +452,45 @@ internal tailrec fun galleryHostActivity(value: Context): Activity? = when (valu
 }
 
 @Composable
-private fun GalleryBack(back: () -> Unit) {
-    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back)) }
+private fun GalleryTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    val density = LocalDensity.current
+    val minimum = TopAppBarDefaults.TopAppBarExpandedHeight
+    var height by remember(title, density) { mutableStateOf(minimum) }
+    TopAppBar(
+        expandedHeight = height,
+        title = {
+            Text(title, style = MaterialTheme.typography.titleLarge.copy(hyphens = Hyphens.Auto), onTextLayout = {
+                // The app bar constrains the label box. The paragraph retains its full line height.
+                val lines = with(density) { it.multiParagraph.height.toDp() }
+                height = maxOf(minimum, lines + 8.dp)
+            })
+        },
+        navigationIcon = {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_back)) }
+        },
+        actions = actions,
+    )
+}
+
+@Composable
+private fun GalleryTasksBar(onBack: () -> Unit, onCreate: () -> Unit) {
+    val title = stringResource(R.string.gallery_tasks_title)
+    val add = stringResource(R.string.gallery_tasks_new)
+    val measure = rememberTextMeasurer()
+    val labels = measure.measure(title, MaterialTheme.typography.titleLarge, softWrap = false).size.width +
+        measure.measure(add, MaterialTheme.typography.labelLarge, softWrap = false).size.width
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Reserve the navigation slot, icon and button padding before showing both labels.
+        val showLabel = with(LocalDensity.current) { labels.toDp() + 116.dp <= maxWidth }
+        GalleryTopBar(title, onBack) {
+            if (showLabel) TextButton(onClick = onCreate) {
+                Icon(Icons.Default.AddPhotoAlternate, null)
+                Text(add, Modifier.padding(start = 4.dp))
+            } else IconButton(onClick = onCreate) {
+                Icon(Icons.Default.AddPhotoAlternate, add)
+            }
+        }
+    }
 }
 
 @Composable
@@ -523,11 +610,7 @@ fun GalleryTranslationTasksScreen(
     }
     BackHandler(onBack = onBack)
     Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.gallery_tasks_title)) }, navigationIcon = { GalleryBack(onBack) },
-            actions = { TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                Icon(Icons.Default.AddPhotoAlternate, null)
-                Text(stringResource(R.string.gallery_tasks_new), Modifier.padding(start = 4.dp))
-            } })
+        GalleryTasksBar(onBack) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             GalleryExportRecoverySection(viewModel, modifier = Modifier.padding(horizontal = 16.dp))
@@ -544,7 +627,20 @@ fun GalleryTranslationTasksScreen(
 }
 
 internal class GalleryExportSession(private val scope: CoroutineScope) {
-    class Report(val task: String, val result: dev.clickn.translate.gallery.GalleryExportResult?, val error: String?)
+    class Report(val task: String, val result: dev.clickn.translate.gallery.GalleryExportResult?, val error: String?) {
+        fun message(context: Context): String {
+            val stats = result ?: return context.getString(R.string.gallery_export_failed, error)
+            if (stats.total == 0) return context.getString(R.string.gallery_export_empty)
+            // Both PNG and text-only tasks save files. Pluralize each outcome
+            // independently and never report a successful save when all failed.
+            return buildList {
+                if (stats.exported > 0) add(context.resources.getQuantityString(
+                    R.plurals.gallery_export_success, stats.exported, stats.exported))
+                if (stats.failed > 0) add(context.resources.getQuantityString(
+                    R.plurals.gallery_export_failed_count, stats.failed, stats.failed))
+            }.joinToString(" ")
+        }
+    }
     var activeTask by mutableStateOf<String?>(null)
         private set
     var progress by mutableStateOf<GalleryExportProgress?>(null)
@@ -620,13 +716,7 @@ fun GalleryTranslationTaskDetailScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(report, taskId, lifecycle) {
         if (report == null || report.task != taskId) return@LaunchedEffect
-        val stats = report.result
-        val message = when {
-            stats == null -> context.getString(R.string.gallery_export_failed, report.error)
-            stats.total == 0 -> context.getString(R.string.gallery_export_empty)
-            stats.failed > 0 -> context.getString(R.string.gallery_export_partial, stats.exported, stats.failed)
-            else -> context.getString(R.string.gallery_export_success, stats.exported)
-        }
+        val message = report.message(context)
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             exports.present(report) { snackbarHostState.showSnackbar(message) }
         }
@@ -667,7 +757,7 @@ fun GalleryTranslationTaskDetailScreen(
         galleryCanExport(currentTask.status, currentTask.successCount, exportRenderMode)
 
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.gallery_task_detail_title)) }, navigationIcon = { GalleryBack(onBack) },
+        GalleryTopBar(stringResource(R.string.gallery_task_detail_title), onBack,
             actions = { Box {
                 IconButton(onClick = { actionsExpanded = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.gallery_task_more_actions)) }
                 DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
@@ -852,12 +942,11 @@ private fun GalleryTaskSettingsSummary(task: GalleryTranslationTaskEntity) {
     val context = LocalContext.current
     val recognizer = remember(task.ocrEngine) { OcrEngineKind.entries.find { it.name == task.ocrEngine } }
     val translator = remember(task.translatorEngine) { TranslatorEngine.entries.find { it.name == task.translatorEngine } }
-    val engine = recognizer?.let { stringResource(ocrEngineLabelRes(it)) } ?: task.ocrEngine
-    val backend = translator?.let { stringResource(translatorEngineLabelRes(it)) } ?: task.translatorEngine
+    val engine = recognizer?.let { galleryRecognizerName(it, translator) } ?: task.ocrEngine
+    val backend = translator?.let { galleryTranslatorName(it, task.sourceLang, task.targetLang) } ?: task.translatorEngine
     Text(stringResource(R.string.gallery_task_settings_summary, engine, backend,
         Languages.nameOf(context, task.sourceLang), Languages.nameOf(context, task.targetLang)),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 3, overflow = TextOverflow.Ellipsis)
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -979,6 +1068,7 @@ private fun GalleryResultTextSection(
 ) {
     val context = LocalContext.current
     var textActions by remember(text) { mutableStateOf(false) }
+    val share = shareTranslationAction(text)
     val scrollState = rememberScrollState()
     Column(
         modifier = modifier
@@ -995,16 +1085,11 @@ private fun GalleryResultTextSection(
                 DropdownMenu(expanded = textActions, onDismissRequest = { textActions = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.gallery_text_copy)) }, onClick = {
                         textActions = false
-                        context.getSystemService(android.content.ClipboardManager::class.java)
-                            .setPrimaryClip(android.content.ClipData.newPlainText(title, text))
+                        context.copyTextOrNotify(text, title)
                     })
                     DropdownMenuItem(text = { Text(stringResource(R.string.gallery_text_share)) }, onClick = {
                         textActions = false
-                        context.startActivity(android.content.Intent.createChooser(android.content.Intent(
-                            android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_TEXT, text)
-                        }, null))
+                        share()
                     })
                 }
             }
@@ -1088,14 +1173,18 @@ private fun GalleryImagePreviewDialog(
     val title = sources[galleryPreviewInitialPage(pagerState.currentPage, sources.size)].displayName
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .96f)).navigationBarsPadding()) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { i -> "${sources[i].sourceUri}#$i" }) {
-                GalleryImagePreviewPage(sources[it], imageDecoder, resultPreviewLoader)
+        FullScreenDialogBars(lightBackground = false)
+        Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, stringResource(R.string.gallery_preview_close), tint = Color.White)
+                }
             }
-            Text(title, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 16.dp, top = 16.dp, end = 64.dp),
-                color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
-                Icon(Icons.Default.Close, stringResource(R.string.gallery_preview_close), tint = Color.White)
+            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxWidth(), key = { i -> "${sources[i].sourceUri}#$i" }) {
+                GalleryImagePreviewPage(sources[it], imageDecoder, resultPreviewLoader)
             }
         }
     }

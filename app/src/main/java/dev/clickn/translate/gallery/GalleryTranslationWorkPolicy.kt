@@ -2,7 +2,11 @@ package dev.clickn.translate.gallery
 
 import android.content.Intent
 import dev.clickn.translate.data.OcrEngineKind
+import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslatorEngine
+import dev.clickn.translate.llm.LocalLlmDeviceCapability
+import dev.clickn.translate.translate.RoutingTranslator
+import dev.clickn.translate.translate.TranslationVisualContextPolicy
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
@@ -66,6 +70,19 @@ internal object GalleryTranslationWorkPolicy {
 
     fun requiresNetwork(ocrEngine: OcrEngineKind, translatorEngine: TranslatorEngine) =
         ocrEngine in networkOcr || translatorEngine in remoteTranslators
+
+    fun resolvedTranslator(
+        engine: TranslatorEngine, source: String, target: String,
+        deviceCapable: Boolean = LocalLlmDeviceCapability.supportsNativeInference(),
+    ): TranslatorEngine = RoutingTranslator.routedEngine(engine, source, target, deviceCapable)
+
+    // PicTrans reads the image directly and bypasses the selected OCR engine.
+    // Other network translators receive only text unless visual context is enabled.
+    fun sendsImageToOcr(settings: Settings): Boolean =
+        settings.translatorEngine != TranslatorEngine.YOUDAO_PICTRANS && settings.ocrEngine in networkOcr
+
+    fun sendsImageToTranslator(settings: Settings): Boolean =
+        settings.translatorEngine == TranslatorEngine.YOUDAO_PICTRANS || TranslationVisualContextPolicy.shouldPrepare(settings)
 
     fun shouldUseForeground(imageCount: Int, translatorEngine: TranslatorEngine): Boolean =
         imageCount >= FOREGROUND_IMAGE_THRESHOLD || translatorEngine == TranslatorEngine.LOCAL_HY_MT2 ||

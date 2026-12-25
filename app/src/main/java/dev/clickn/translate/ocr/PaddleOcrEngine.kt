@@ -591,6 +591,16 @@ class PaddleOcrEngine @Inject constructor(
                 ArabicWordMarks.rejoinDetachedMark(src, byId, results, markBudget, checkActive) { index, bitmap, compact ->
                     recognizeCrop(bitmap, PaddleCropOrientation.ORIGINAL, model.recognizer, model.environment, runId, index, compact)
                 }
+                // Vowels take priority. Use only remaining word probes for clipped leading letters.
+                for (row in prepared) {
+                    if (markBudget.exhausted) break
+                    checkActive()
+                    val line = results[row.boxIndex] ?: continue
+                    results[row.boxIndex] = ArabicWordMarks.restoreInitial(src, byId.getValue(row.boxIndex), line,
+                        markBudget, checkActive) { word, compact ->
+                        recognizeCrop(word, row.orientation, model.recognizer, model.environment, runId, row.boxIndex, compact)
+                    }
+                }
             }
             results
         }

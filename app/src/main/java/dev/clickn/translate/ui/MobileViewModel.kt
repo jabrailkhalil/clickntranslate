@@ -10,6 +10,7 @@ import dev.clickn.translate.capture.CaptureStartPreference
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.data.SettingsRepository
+import dev.clickn.translate.data.TranslationSelectionSnapshot
 import dev.clickn.translate.history.TextHistoryIssue
 import dev.clickn.translate.history.TextHistoryRepository
 import dev.clickn.translate.history.TextHistoryState
@@ -60,12 +61,13 @@ class MobileViewModel @Inject constructor(
         saveHistory = historyRepository::save,
         historyUnavailable = ::historyUnavailable,
     )
-    private val selectionSnapshots = repo.selectionSnapshots
+    internal val selectionSnapshots = repo.selectionSnapshots
         .onEach(textTranslation::onSelectionChanged)
         // Keep ownership up to date if the user leaves this screen while a download runs.
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
     val settings = selectionSnapshots.map { it?.settings }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        // The shell observes the full selection. Reopening setup must still see the latest pair.
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _history = MutableStateFlow(TextHistoryState())
     val history = _history.asStateFlow()
     private var historyJob: Job? = null
@@ -179,7 +181,7 @@ class MobileViewModel @Inject constructor(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* The shared download queue displays failures and retry. */ }
-            finally { settings.value?.let(::refreshModels) }
+            finally { refreshCurrentModels() }
         }
     }
 
@@ -192,12 +194,12 @@ class MobileViewModel @Inject constructor(
         try { modelDownloads.enqueueAndAwait(listOf(dev.clickn.translate.download.ModelDownloadSpec.tesseractArabic()), {}) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Queue/store state is displayed by the package hub. */ }
-        finally { settings.value?.let(::refreshModels) }
+        finally { refreshCurrentModels() }
     }
     fun cancelTesseractModels() = modelDownloads.cancel(dev.clickn.translate.download.ModelDownloadSpec.tesseractArabic())
     fun deleteTesseractModels() = viewModelScope.launch {
         tesseractModels.delete()
-        settings.value?.let(::refreshModels)
+        refreshCurrentModels()
     }
 
     init {
@@ -215,9 +217,13 @@ class MobileViewModel @Inject constructor(
         }
         viewModelScope.launch {
             tesseractModels.state.map { it.ready }.distinctUntilChanged().drop(1).collect {
-                settings.value?.let(::refreshModels)
+                refreshCurrentModels()
             }
         }
+    }
+
+    private fun refreshCurrentModels() {
+        selectionSnapshots.value?.settings?.let(::refreshModels)
     }
 
     fun refreshModels(s: Settings) {
@@ -255,8 +261,7 @@ class MobileViewModel @Inject constructor(
             catch (_: Exception) { if (request == readinessRequest) _models.value = MobileModelState(checking = false, translationReady = false, ocrReady = false) }
         }
     }
-    fun downloadOfflinePair(s: Settings) {
-        val baseline = selectionSnapshots.value ?: return
+    internal fun downloadOfflinePair(s: Settings, baseline: TranslationSelectionSnapshot) {
         if (!_offlineBusy.compareAndSet(false, true)) return
         _offlineError.value = false
         offlineJob = viewModelScope.launch {
@@ -273,7 +278,7 @@ class MobileViewModel @Inject constructor(
                 )
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { _offlineError.value = true }
-            finally { offlineSpec = null; _offlineBusy.value = false; settings.value?.let(::refreshModels) }
+            finally { offlineSpec = null; _offlineBusy.value = false; refreshCurrentModels() }
         }
     }
     fun cancelOfflineDownload() { offlineSpec?.let(modelDownloads::cancel); offlineJob?.cancel() }
@@ -332,8 +337,8 @@ class MobileViewModel @Inject constructor(
         resetTranslation()
     }
 
-    fun translate(source: String) {
-        selectionSnapshots.value?.let { textTranslation.translate(source, it) }
+    internal fun translate(source: String, displayed: TranslationSelectionSnapshot) {
+        textTranslation.translate(source, displayed)
     }
 
     fun resetTranslation() = textTranslation.reset()

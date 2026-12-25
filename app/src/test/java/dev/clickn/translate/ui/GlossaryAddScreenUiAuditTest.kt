@@ -63,8 +63,11 @@ class GlossaryAddScreenUiAuditTest {
         assertTrue(
             "batch settings must be visible before a JSON file is selected",
             batchPane.indexOf("GlossaryImportOptionsEditor(") <
-                batchPane.indexOf("if (document != null)"),
+                batchPane.indexOf("if (preview != null)"),
         )
+        assertFalse("the preview pane must not observe a separate document", "document:" in batchPane)
+        assertFalse("a pending preview must not crash the lazy list", "requireNotNull(preview)" in batchPane)
+        assertTrue("the action must reject a replaced or pending file", "readJob == null && loaded === file" in addScreen)
         assertTrue(
             "the JSON file card must use the standard surface style",
             "CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)" in batchPane &&

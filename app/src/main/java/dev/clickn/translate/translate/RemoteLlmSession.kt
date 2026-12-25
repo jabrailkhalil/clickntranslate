@@ -1,6 +1,7 @@
 package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.Settings
+import dev.clickn.translate.data.TranslatorEngine
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,9 @@ import kotlinx.serialization.json.Json
 import okhttp3.Request
 import timber.log.Timber
 
-internal enum class RemoteLlmFamily { OPENAI, ANTHROPIC }
+internal enum class RemoteLlmFamily(val engine: TranslatorEngine) {
+    OPENAI(TranslatorEngine.OPENAI), ANTHROPIC(TranslatorEngine.ANTHROPIC)
+}
 internal enum class RemoteLlmAction(val wireName: String) {
     TEXT("translation"), PAGE("translation_batch"), DICTIONARY("dictionary"), COMPACT_DICTIONARY("dictionary_compact")
 }
@@ -38,7 +41,17 @@ internal class RemoteLlmSession(
     private val validate: (Settings) -> Unit,
     private val send: ExchangeText,
 ) {
-    fun shared(settings: Settings): Boolean = settings.runtimeTranslationVisualContext != null ||
+    // Copied settings may keep a prepared image across a route or switch change.
+    // Check both before using the image in a payload or cache key.
+    fun visualContext(settings: Settings) = settings.runtimeTranslationVisualContext?.takeIf {
+        settings.translatorEngine == family.engine && TranslationVisualContextPolicy.shouldPrepare(settings)
+    }
+
+    private fun forRequest(settings: Settings): Settings =
+        if (settings.runtimeTranslationVisualContext == null || visualContext(settings) != null) settings
+        else settings.copy(runtimeTranslationVisualContext = null)
+
+    fun shared(settings: Settings): Boolean = visualContext(settings) != null ||
         settings.runtimeTranslationPromptContext.currentPage.isNotEmpty()
 
     private fun resolve(text: String, settings: Settings, suffix: String, prepared: Boolean): ResolvedOpenAiRequest {
@@ -54,9 +67,10 @@ internal class RemoteLlmSession(
     suspend fun translate(text: String, settings: Settings): String? = withContext(Dispatchers.IO) { one(text, settings, null) }
     fun stream(text: String, settings: Settings) = flow { one(text, settings) { emit(it) } }.flowOn(Dispatchers.IO)
 
-    private suspend fun one(source: String, settings: Settings, emit: (suspend (String) -> Unit)?): String? {
+    private suspend fun one(source: String, supplied: Settings, emit: (suspend (String) -> Unit)?): String? {
         val text = source.trim()
         if (text.isEmpty()) return null
+        val settings = forRequest(supplied)
         validate(settings)
         val prompt = resolve(text, settings, settings.runtimeTranslationContext, false)
         val key = if (TranslationCachePolicy.isEnabled(settings)) {
@@ -73,8 +87,9 @@ internal class RemoteLlmSession(
         return value
     }
 
-    suspend fun page(sources: List<String>, settings: Settings, onUpdate: (BatchTranslationUpdate) -> Unit): List<String?> {
+    suspend fun page(sources: List<String>, supplied: Settings, onUpdate: (BatchTranslationUpdate) -> Unit): List<String?> {
         if (sources.isEmpty()) return emptyList()
+        val settings = forRequest(supplied)
         validate(settings)
         val capability = when (family) {
             RemoteLlmFamily.OPENAI -> RemoteStructuredOutputCapability.openAiKey(settings)

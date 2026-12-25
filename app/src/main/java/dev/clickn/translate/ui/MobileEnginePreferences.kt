@@ -1,6 +1,5 @@
 package dev.clickn.translate.ui
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,14 +15,17 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import dev.clickn.translate.R
 import dev.clickn.translate.data.*
+import dev.clickn.translate.llm.LocalLlmDeviceCapability
 
 internal val onlineTranslationEngines = listOf(TranslatorEngine.GOOGLE, TranslatorEngine.LINGVA,
     TranslatorEngine.MYMEMORY, TranslatorEngine.LIBRETRANSLATE)
 
-internal fun mobileTranslationOptions(sdk: Int): List<TranslatorEngine> =
+internal fun mobileTranslationOptions(
+    localLlmSupported: Boolean = LocalLlmDeviceCapability.supportsNativeInference(),
+): List<TranslatorEngine> =
     (onlineTranslationEngines + offlineTranslationEngines +
         TranslatorEngine.entries.filterNot { it in onlineTranslationEngines || it in offlineTranslationEngines })
-        .filter { sdk >= 33 || it != TranslatorEngine.LOCAL_HY_MT2 && it != TranslatorEngine.LOCAL_SAKURA }
+        .filter { localLlmSupported || !isLocalLlmEngine(it) }
 
 @Composable
 internal fun ocrChoiceName(engine: OcrEngineKind): String {
@@ -53,7 +55,7 @@ internal fun MobileEngineFields(current: Settings, onTranslation: (TranslatorEng
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val engine = current.translatorEngine
         EngineDropdown(stringResource(R.string.mobile_provider), engine,
-            remember { mobileTranslationOptions(Build.VERSION.SDK_INT) }, { providerName(it) }, { translationGroup(it) },
+            remember { mobileTranslationOptions() }, { providerName(it) }, { translationGroup(it) },
             "translation-engine", onTranslation)
         if (engine in offlineTranslationEngines) {
             TextButton(onClick = { onAdvanced("translate") }) { Text(stringResource(R.string.mobile_manage_models)) }
@@ -115,6 +117,7 @@ internal fun LanguageEnginePreferences(current: Settings, viewModel: MobileViewM
         val source = it == "source"
         ModalBottomSheet(onDismissRequest = { language = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            SheetSystemBars()
             LanguageSheet(source, if (source) current.sourceLang else current.targetLang,
                 allowAuto = current.translatorEngine !in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT),
                 mlKitOnly = current.translatorEngine == TranslatorEngine.GOOGLE_ML_KIT, pinned = current.pinnedLanguages) { code ->
@@ -135,6 +138,7 @@ internal fun LanguageEnginePreferences(current: Settings, viewModel: MobileViewM
         val dismiss = { if (!saving) viewModel.closeOcrConnection() }
         ModalBottomSheet(onDismissRequest = dismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !saving || it != SheetValue.Hidden })) {
+            SheetSystemBars()
             Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(ocrChoiceName(connection.engine), style = MaterialTheme.typography.headlineSmall)

@@ -4,6 +4,7 @@ package dev.clickn.translate
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import dagger.Lazy
 import dev.clickn.translate.data.CrashRecorder
 import dev.clickn.translate.data.LogRepository
 import dev.clickn.translate.data.SettingsRepository
@@ -29,9 +30,9 @@ class ClickTranslateApp : Application(), Configuration.Provider {
     @Inject lateinit var logRepository: LogRepository
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var settingsStorage: SettingsStorage
-    @Inject lateinit var settingsBundleImporter: SettingsBundleImporter
+    @Inject lateinit var settingsBundleImporter: Lazy<SettingsBundleImporter>
     @Inject lateinit var settingsImportRecoveryGate: SettingsImportRecoveryGate
-    @Inject lateinit var galleryExportReceipts: GalleryExportReceipts
+    @Inject lateinit var galleryExportReceipts: Lazy<GalleryExportReceipts>
     @Inject lateinit var cleartextInterceptor: PrivateCleartextInterceptor
     @Inject lateinit var screenWakeNetworkRecovery: ScreenWakeNetworkRecovery
     @Inject lateinit var workerFactory: HiltWorkerFactory
@@ -50,8 +51,8 @@ class ClickTranslateApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        // Start on IO; repository gates prevent first consumers from seeing a partial prior import.
-        settingsImportRecoveryGate.start(appScope, settingsBundleImporter::recoverPendingImport)
+        // Register the barrier immediately. Only an interrupted import needs the glossary database.
+        settingsImportRecoveryGate.start(appScope) { settingsBundleImporter.get().recoverPendingImport() }
         // 仅 debug 包 plant DebugTree。release 包不打 logcat —— 避免线上日志泄漏；
         // 用户能在 app 内日志页（LogRepository）看到 OCR / 翻译关键信息已经够诊断。
         if (BuildConfig.DEBUG) {
@@ -67,7 +68,7 @@ class ClickTranslateApp : Application(), Configuration.Provider {
         screenWakeNetworkRecovery.start()
         appScope.launch(Dispatchers.IO) {
             try {
-                galleryExportReceipts.recoverPending()
+                galleryExportReceipts.get().recoverPending()
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {

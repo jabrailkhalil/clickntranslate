@@ -121,7 +121,7 @@ class GalleryTaskListStyleTest {
             ),
             Case(
                 "summary no longer titles itself with an image count",
-                "R.string.gallery_task_images",
+                "gallery_task_images",
                 false,
             ),
             Case(
@@ -153,13 +153,22 @@ class GalleryTaskListStyleTest {
             source.indexOf("private fun GalleryTaskSummary("),
         )
         listOf(
-            "OCR display label" to "ocrEngineLabelRes",
-            "translator display label" to "translatorEngineLabelRes",
+            "OCR display label" to "galleryRecognizerName(it, translator)",
+            "translator display label" to "galleryTranslatorName(it, task.sourceLang, task.targetLang)",
             "source language display label" to "Languages.nameOf(context, task.sourceLang)",
             "target language display label" to "Languages.nameOf(context, task.targetLang)",
         ).forEach { (name, marker) ->
             assertTrue(name, marker in settingsSummary)
         }
+        val ocrLabel = source.substringAfter("private fun galleryRecognizerName(").substringBefore("@Composable")
+        val translatorLabel = source.substringAfter("private fun galleryTranslatorName(").substringBefore("@Composable")
+        assertTrue("ordinary OCR uses the recognizer label", "stringResource(ocrEngineLabelRes(ocr))" in ocrLabel)
+        assertTrue("direct image recognition uses the PicTrans label",
+            "translator == TranslatorEngine.YOUDAO_PICTRANS" in ocrLabel &&
+                "stringResource(translatorEngineLabelRes(translator))" in ocrLabel)
+        assertTrue("the translation label follows the actual language route",
+            "GalleryTranslationWorkPolicy.resolvedTranslator(selected, source, target)" in translatorLabel &&
+                "stringResource(translatorEngineLabelRes(actual))" in translatorLabel)
         val detailScreen = source.substring(
             source.indexOf("fun GalleryTranslationTaskDetailScreen("),
             source.indexOf("private fun GalleryTaskCard("),

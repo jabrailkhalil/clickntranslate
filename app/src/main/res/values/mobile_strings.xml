@@ -34,6 +34,8 @@
     <string name="mobile_clear">Clear</string>
     <string name="mobile_copy">Copy</string>
     <string name="mobile_copied">Copied</string>
+    <string name="mobile_copy_failed">Couldn’t copy the text.</string>
+    <string name="mobile_share_failed">Couldn’t share the text.</string>
     <string name="mobile_share">Share</string>
     <string name="mobile_result">Translation</string>
     <string name="mobile_result_empty">Your translation appears here</string>

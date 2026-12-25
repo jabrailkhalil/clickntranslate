@@ -133,7 +133,9 @@
     <string name="gallery_tasks_title">翻译任务</string>
     <string name="gallery_tasks_new">新建任务</string>
     <string name="gallery_tasks_empty">还没有相册翻译任务。</string>
-    <string name="gallery_task_images">%1$d 张图片</string>
+    <plurals name="gallery_task_images">
+        <item quantity="other">%1$d 张图片</item>
+    </plurals>
     <string name="gallery_task_settings_summary">OCR：%1$s\n翻译：%2$s\n语言：%3$s → %4$s</string>
     <string name="gallery_task_progress_label">进度</string>
     <string name="gallery_task_duration">耗时 %1$s</string>
@@ -160,8 +162,12 @@
     <string name="gallery_export_action">另存为…</string>
     <string name="gallery_export_floating_unavailable">悬浮窗口模式不支持导出译图</string>
     <string name="gallery_exporting">正在导出 %1$d / %2$d</string>
-    <string name="gallery_export_success">已导出 %1$d 张译图。</string>
-    <string name="gallery_export_partial">已导出 %1$d 张，失败 %2$d 张。</string>
+    <plurals name="gallery_export_success">
+        <item quantity="other">已保存 %1$d 个文件。</item>
+    </plurals>
+    <plurals name="gallery_export_failed_count">
+        <item quantity="other">未能保存 %1$d 个文件。</item>
+    </plurals>
     <string name="gallery_export_empty">没有可导出的成功结果。</string>
     <string name="gallery_export_failed">导出失败：%1$s</string>
     <string name="gallery_preview_selected_name">第 %1$d 张图片</string>
@@ -197,25 +203,25 @@
     <string name="settings_alpha">译文透明度</string>
     <string name="settings_loop_interval">循环间隔 (ms)</string>
     <string name="settings_streaming">流式翻译（边译边显示）</string>
-    <string name="settings_send_screen_image">随翻译发送画面</string>
-    <string name="settings_send_screen_image_hint">翻译服务会同时收到截图和识别出的文字，可结合画面判断阅读顺序、说话者和文意。上传截图会增加流量和等待时间。</string>
+    <string name="settings_send_screen_image">同时发送屏幕截图或相册图片</string>
+    <string name="settings_send_screen_image_hint">翻译服务会在收到识别文本的同时收到屏幕截图或所选相册图片。图片有助于判断阅读顺序、识别说话人和理解歧义内容，但会增加流量消耗和等待时间。</string>
     <string name="settings_image_detail">图片清晰度</string>
     <string name="settings_image_detail_value">图片清晰度：%1$s（%2$s）</string>
-    <string name="settings_image_detail_hint">为兼容服务设置图像精细度。较高精细度有助于模型阅读小字和版面，也会增加令牌用量和等待时间。可用取值取决于模型。</string>
-    <string name="settings_image_detail_omit">不发送</string>
+    <string name="settings_image_detail_hint">选择“服务默认值”时仍会发送图片。如需只向翻译服务发送文字，请关闭“同时发送屏幕截图或相册图片”。较高的精细度有助于模型阅读小字和理解版面，但可能增加令牌用量和等待时间。可用级别取决于模型。</string>
+    <string name="settings_image_detail_omit">服务默认值</string>
     <string name="settings_image_detail_low">低清</string>
     <string name="settings_image_detail_auto">自动</string>
     <string name="settings_image_detail_high">高清</string>
     <string name="settings_image_detail_custom">自定义</string>
     <string name="settings_image_detail_custom_hint">填写服务商要求的清晰度值，只能使用字母、数字、点、下划线和连字符。</string>
-    <string name="settings_request_value_omitted">未指定</string>
+    <string name="settings_request_value_omitted">省略参数</string>
     <string name="settings_thinking_mode">思考模式</string>
     <string name="settings_thinking_mode_hint">遇到难以理解的段落时可开启推理。模型会在作答前花更多时间思考，令牌用量也可能增加；日常翻译通常可保持关闭。</string>
     <string name="settings_reasoning_effort">推理强度</string>
     <string name="settings_reasoning_effort_value">推理强度：%1$s</string>
     <string name="settings_reasoning_effort_value_with_wire">推理强度：%1$s（%2$s）</string>
     <string name="settings_reasoning_effort_hint">强度越高，通常等待越久、消耗越多。可用档位由服务和模型决定；“不发送”不指定强度，使用服务默认值。</string>
-    <string name="settings_reasoning_effort_auto">不发送</string>
+    <string name="settings_reasoning_effort_auto">服务默认值</string>
     <string name="settings_reasoning_effort_low">低</string>
     <string name="settings_reasoning_effort_medium">中</string>
     <string name="settings_reasoning_effort_high">高</string>
@@ -434,8 +440,10 @@
     <string name="settings_tts_minimax_voice_tab_search">查询</string>
     <string name="settings_tts_minimax_voice_tab_clone">复刻</string>
     <string name="settings_tts_minimax_voice_tab_design">设计</string>
-    <string name="settings_tts_minimax_voice_search_placeholder">搜索语言、音色名称或 Voice ID</string>
-    <string name="settings_tts_minimax_voice_results">共 %1$d 个音色</string>
+    <string name="settings_tts_minimax_voice_search_placeholder">语言、名称或音色 ID</string>
+    <plurals name="settings_tts_minimax_voice_results">
+        <item quantity="other">共 %1$d 个音色</item>
+    </plurals>
     <string name="settings_tts_minimax_voice_no_results">没有匹配的音色。</string>
     <string name="settings_tts_minimax_account_voices">账户音色</string>
     <string name="settings_tts_minimax_account_refresh">刷新账户音色</string>
@@ -447,8 +455,8 @@
     <string name="settings_tts_minimax_voice_use">使用音色</string>
     <string name="settings_tts_minimax_voice_use_title">使用这个音色？</string>
     <string name="settings_tts_minimax_voice_use_message">确认使用“%1$s”？对应语言的测试语也会同步替换 TTS 测试文本。</string>
-    <string name="settings_tts_minimax_voice_preview_cost_hint">音色试听会调用 MiniMax 语音合成接口并产生费用。</string>
-    <string name="settings_tts_minimax_voice_select_hint">点击音色即可填入 Voice ID。</string>
+    <string name="settings_tts_minimax_voice_preview_cost_hint">每次试听均由 MiniMax 收费。</string>
+    <string name="settings_tts_minimax_voice_select_hint">点击音色即可填入音色 ID。</string>
     <string name="settings_tts_minimax_clone_source">复刻原始音频</string>
     <string name="settings_tts_minimax_clone_source_select">选择复刻音频</string>
     <string name="settings_tts_minimax_clone_source_hint">请选择 10 秒至 5 分钟的 MP3、M4A 或 WAV 录音，文件不得超过 20 MB。使用 MiniMax 复刻音色前，需完成个人或企业认证。</string>
@@ -883,7 +891,7 @@
     <string name="settings_search_item_target_lang">目标语言</string>
     <string name="settings_search_item_prompt">Prompt 模板</string>
     <string name="settings_search_item_streaming">流式翻译</string>
-    <string name="settings_search_item_send_screen_image">随翻译发送画面</string>
+    <string name="settings_search_item_send_screen_image">同时发送屏幕截图或相册图片</string>
     <string name="settings_search_item_image_detail">图片清晰度</string>
     <string name="settings_search_item_thinking_mode">思考模式</string>
     <string name="settings_search_item_reasoning_effort">推理强度</string>
@@ -975,7 +983,7 @@
     <string name="log_copy">复制到剪贴板</string>
     <string name="log_share">分享日志</string>
     <string name="log_clear">清空日志</string>
-    <string name="log_filter_all_format">全部 %1$d</string>
+    <string name="log_filter_all_format">全部 (%1$d)</string>
     <string name="log_filter_translate">翻译</string>
     <string name="log_filter_errors">错误</string>
     <string name="log_filter_capture">截屏</string>
@@ -989,9 +997,9 @@
     <string name="log_category_crash">崩溃</string>
     <string name="log_export_header_format">Click\'n\'Translate 运行日志（%1$d 条）</string>
     <string name="log_export_export_time">导出时间：</string>
-    <string name="log_export_source">原文: </string>
-    <string name="log_export_translated">译文: </string>
-    <string name="log_export_image">OCR 截图: </string>
+    <string name="log_export_source">原文：</string>
+    <string name="log_export_translated">译文：</string>
+    <string name="log_export_image">OCR 截图：</string>
     <string name="log_card_source_format">原文：%1$s</string>
     <string name="log_card_translated_format">译文：%1$s</string>
     <string name="log_capture_image_content_description">本条日志使用的 OCR 截图</string>
@@ -1004,16 +1012,17 @@
     <string name="log_export_action">导出</string>
     <string name="log_export_cancel">取消</string>
     <string name="log_snack_copied_format">已复制 %1$d 条日志到剪贴板</string>
-    <string name="log_snack_copied_full">已复制完整日志到剪贴板</string>
-    <string name="log_snack_copied_summary">日志过大，已复制摘要。如需完整日志，请用分享保存。</string>
+    <string name="log_snack_copied_full">已复制整条记录</string>
+    <string name="log_snack_copied_summary">仅复制了开头部分。如需完整内容，请选择分享。</string>
+    <string name="log_snack_copy_failed">复制失败。请尝试分享文本。</string>
     <string name="log_share_chooser">分享 / 保存日志</string>
     <string name="log_share_subject">Click\'n\'Translate 运行日志</string>
     <string name="log_clipboard_label">Click\'n\'Translate 运行日志</string>
     <string name="log_message_pair">原文 → 译文</string>
-    <string name="log_action_expand_full">展开完整日志</string>
+    <string name="log_action_expand_full">展开整条记录</string>
     <string name="log_action_collapse">收起</string>
-    <string name="log_action_copy_full">复制完整日志</string>
-    <string name="log_action_share_full">分享完整日志</string>
+    <string name="log_action_copy_full">复制整条记录</string>
+    <string name="log_action_share_full">分享整条记录</string>
     <!-- 语言选择器 -->
     <string name="lang_picker_search_placeholder">搜索语言</string>
     <string name="lang_picker_no_match">无匹配语言</string>
@@ -1175,11 +1184,11 @@
     <string name="err_manga_ocr_rename_failed_format">rename %1$s → %2$s 失败</string>
     <!-- 端侧 LLM 翻译 -->
     <string name="err_llm_not_ready">%1$s 模型未就位，请在设置 → 端侧 LLM 翻译里点「下载模型」。</string>
-    <string name="err_llm_device_unsupported">端侧 LLM 翻译需要 Android 13 及以上，当前设备不支持。</string>
+    <string name="err_llm_device_unsupported">Hy-MT2 和 Sakura 需要 ARM64 处理器及 Android 13 或更高版本。</string>
     <string name="err_llm_all_mirrors_failed_format">%1$s 所有镜像都失败: %2$s</string>
     <string name="err_llm_rename_failed_format">rename %1$s → %2$s 失败</string>
     <string name="llm_section_title">端侧 LLM 翻译</string>
-    <string name="llm_section_hint">Hy-MT2 和 Sakura 在设备上运行，需要 Android 13 或更高版本及至少 8 GB 内存。建议连接 Wi-Fi 后下载模型。</string>
+    <string name="llm_section_hint">在设备上运行 Hy-MT2 和 Sakura 需要 ARM64 处理器、Android 13 或更高版本及至少 8 GB 内存。建议通过 Wi-Fi 下载模型。</string>
     <string name="llm_download_button">下载模型</string>
     <string name="llm_delete_button">删除</string>
     <!-- 三处离线模型删除按钮共用的二次确认对话框 -->
@@ -1541,8 +1550,8 @@
     <string name="settings_translation_preset_download_models_failed_format">预设模型下载失败：%1$s</string>
     <string name="settings_translation_preset_missing_models_format">缺少必要模型：%1$s。请先下载或导入这些模型，才能应用该预设。</string>
     <string name="settings_translation_preset_local_llm_unsupported">当前设备不支持端侧 LLM</string>
-    <string name="settings_translation_preset_android_unsupported_title">当前系统版本不支持</string>
-    <string name="settings_translation_preset_android_unsupported_message">预设中的本地模型需要 Android 13 或更高版本。\n此设备运行 Android %1$s。\n\n请选择当前设备支持的 OCR 或翻译引擎。</string>
+    <string name="settings_translation_preset_android_unsupported_title">当前设备不受支持</string>
+    <string name="settings_translation_preset_android_unsupported_message">此预设中的本地模型需要 ARM64 处理器及 Android 13 或更高版本。此设备运行的是 Android %1$s。\n\n请选择此设备支持的翻译引擎。</string>
     <string name="settings_translation_preset_android_unsupported_confirm">知道了</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>
@@ -1771,7 +1780,7 @@
     <string name="glossary_status_enabled">已启用</string>
     <string name="glossary_status_disabled">已禁用</string>
     <string name="glossary_delete_confirm_title">删除术语？</string>
-    <string name="glossary_delete_confirm_message">确定删除“%1$s -&gt; %2$s”吗？此操作无法撤销。</string>
+    <string name="glossary_delete_confirm_message">确定删除“%1$s → %2$s”吗？此操作无法撤销。</string>
     <string name="glossary_duplicate_title">发现重复术语</string>
     <string name="glossary_duplicate_message">相同范围、语言组合、原词和大小写规则下已有“%1$s”→“%2$s”。要把现有译法改成“%3$s”吗？</string>
     <string name="glossary_duplicate_overwrite">覆盖已有术语</string>
@@ -1789,7 +1798,7 @@
     <string name="glossary_add_menu_close">收起新增菜单</string>
     <string name="glossary_term_settings">术语设置</string>
     <string name="glossary_import_entry_title">从 JSON 文件导入</string>
-    <string name="glossary_import_entry_description">一次添加多条术语，导入前可以检查内容。</string>
+    <string name="glossary_import_entry_description">导入前可预览并选择 JSON 文件中的术语。</string>
     <string name="glossary_import_page_title">批量导入</string>
     <string name="glossary_import_file_title">从 JSON 文件导入</string>
     <string name="glossary_import_file_empty">尚未选择文件</string>
@@ -1806,7 +1815,7 @@
     <string name="glossary_import_filter_skipped">跳过 %1$d</string>
     <string name="glossary_import_filter_problem">异常 %1$d</string>
     <string name="glossary_import_filter_empty">这个分类暂时没有内容</string>
-    <string name="glossary_import_resolve_conflicts">同一原文存在不同译文，请取消其中一项后再导入。</string>
+    <string name="glossary_import_resolve_conflicts">部分原文有多个译文。请为每条原文只保留一个译文后再导入。</string>
     <string name="glossary_import_empty_value">（空）</string>
     <string name="glossary_import_existing_value">已有：%1$s</string>
     <string name="glossary_import_status_ready">可导入</string>
@@ -1814,7 +1823,7 @@
     <string name="glossary_import_status_skip">将跳过</string>
     <string name="glossary_import_status_duplicate">文件内重复</string>
     <string name="glossary_import_status_file_conflict">译文冲突</string>
-    <string name="glossary_import_status_deselected">已取消</string>
+    <string name="glossary_import_status_deselected">未选中</string>
     <string name="glossary_import_status_empty_source">原文为空</string>
     <string name="glossary_import_status_empty_target">译文为空</string>
     <string name="glossary_import_status_too_long">内容过长</string>
@@ -2071,5 +2080,7 @@
         <item quantity="other">%1$d 个模型</item>
     </plurals>
     <string name="region_picker_save_failed">无法保存所选区域，请重试。</string>
+    <string name="gallery_confirm_image_recipients">图片接收方\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s（%2$s 不支持此语言对，仅发送文字）</string>
     <string name="capture_select_area_again">所选区域超出屏幕范围，请重新选择。</string>
 </resources>

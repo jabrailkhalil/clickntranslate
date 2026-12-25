@@ -1,9 +1,5 @@
 package dev.clickn.translate.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,30 +21,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.clickn.translate.AppBrand
 import dev.clickn.translate.R
+import dev.clickn.translate.util.copyTextOrNotify
 
 /** The same copy/share behaviour for a live result and an already saved translation. */
 @Composable
 internal fun TextOutputActions(text: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    val share = shareTranslationAction(text)
     var copied by remember(text) { mutableStateOf(false) }
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         TextButton(onClick = {
-            clipboard?.setPrimaryClip(ClipData.newPlainText(AppBrand.DISPLAY_NAME, text))
-            copied = clipboard != null
+            copied = context.copyTextOrNotify(text)
         }, contentPadding = PaddingValues(horizontal = 8.dp)) {
             Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(if (copied) R.string.mobile_copied else R.string.mobile_copy))
         }
-        TextButton(onClick = {
-            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, text)
-            }, null))
-        }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        TextButton(onClick = share, contentPadding = PaddingValues(horizontal = 8.dp)) {
             Icon(Icons.Outlined.Share, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.mobile_share))

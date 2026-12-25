@@ -75,9 +75,15 @@ class LanguageQuickSwitchOverlay(context: Context) {
         }
         val source = slotChip()
         val target = slotChip()
+        val direction = panel.text("→", colors.muted, 18).apply { gravity = Gravity.CENTER }
         selectors.addView(source, panel.flexible())
-        selectors.addView(panel.text("→", colors.muted, 18).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(panel.px(34), -2))
+        selectors.addView(direction, LinearLayout.LayoutParams(panel.px(34), -2))
         selectors.addView(target, panel.flexible())
+        // LinearLayout mirrors the chips in RTL. The arrow glyph has no automatic mirroring.
+        selectors.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val arrow = if (source.left > target.left) "←" else "→"
+            if (direction.text != arrow) direction.text = arrow
+        }
 
         val search = EditText(locale).apply {
             setSingleLine(true)

@@ -3,8 +3,6 @@ package dev.clickn.translate.service
 
 import android.app.AppOpsManager
 import android.app.Service
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -24,6 +22,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import dev.clickn.translate.R
+import dev.clickn.translate.util.tryCopyText
 import dev.clickn.translate.capture.CaptureCoordinateRelation
 import dev.clickn.translate.capture.CaptureGeometryBarrier
 import dev.clickn.translate.capture.MainCaptureUiVisibility
@@ -988,11 +987,11 @@ class CaptureService : Service() {
                     InputApplyOutcome.CLIPBOARD_REJECTED -> R.string.input_translation_replace_failed_copied
                     else -> error("Unexpected replacement outcome")
                 }
-                val message = getString(reason)
-                withContext(Dispatchers.Main.immediate) {
-                    val clip = ClipData.newPlainText(getString(R.string.input_translation_clip_label), result)
-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                    overlay?.showInfoHint(message, durationMs = 6000L)
+                val message = withContext(Dispatchers.Main.immediate) {
+                    val copied = tryCopyText(result, getString(R.string.input_translation_clip_label))
+                    val hint = getString(if (copied) reason else R.string.mobile_copy_failed)
+                    overlay?.showInfoHint(hint, durationMs = 6000L)
+                    hint
                 }
                 logRepository.warn(LogRepository.Category.TRANSLATE, message)
             }

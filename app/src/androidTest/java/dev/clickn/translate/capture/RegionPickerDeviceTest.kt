@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.Button
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -107,5 +108,63 @@ class RegionPickerDeviceTest {
         event(picker, MotionEvent.ACTION_CANCEL, 500, 600, start + 530)
         assertNull(picker.currentRect())
         assertEquals(0, translated)
+    }
+
+    @Test fun rejectedSwipesAndLongPressesCannotClearASavedCaptureArea() = instrument.runOnMainSync {
+        var clears = 0
+        val picker = RegionPickerView(context, null, {}, { clears++ })
+        picker.layout(0, 0, 800, 1000)
+        var time = SystemClock.uptimeMillis()
+        fun gesture(startX: Int, moveX: Int, duration: Long = 30) {
+            event(picker, MotionEvent.ACTION_DOWN, startX, 300, time)
+            event(picker, MotionEvent.ACTION_MOVE, moveX, 300, time + 10)
+            event(picker, MotionEvent.ACTION_UP, 300, 300, time + duration)
+            time += duration + 80
+        }
+        gesture(60, 300)
+        gesture(300, 300)
+        assertEquals("a horizontal swipe followed by a tap", 0, clears)
+        gesture(300, 650)
+        assertEquals("dragging back to the starting point", 0, clears)
+        gesture(300, 300, ViewConfiguration.getLongPressTimeout().toLong() + 10)
+        gesture(300, 300)
+        assertEquals("a long press followed by a tap", 0, clears)
+        gesture(300, 300)
+        assertEquals("two ordinary taps", 1, clears)
+    }
+
+    @Test fun cancelledAdjustmentRestoresTheLastConfirmedRectangle() = instrument.runOnMainSync {
+        val original = Rect(120, 100, 670, 720)
+        val picker = RegionPickerView(context, original, {})
+        picker.layout(0, 0, 800, 1000)
+        val start = SystemClock.uptimeMillis()
+        event(picker, MotionEvent.ACTION_DOWN, 350, 360, start)
+        event(picker, MotionEvent.ACTION_MOVE, 390, 410, start + 30)
+        assertNotEquals(original, picker.currentRect())
+        event(picker, MotionEvent.ACTION_CANCEL, 390, 410, start + 50)
+        assertEquals(original, picker.currentRect())
+        assertEquals(RegionPickerView.Mode.ADJUSTING, picker.currentMode())
+    }
+
+    @Test fun secondFingerCancelsQuickSelectionUntilTheNextFreshPress() = instrument.runOnMainSync {
+        val submitted = mutableListOf<Rect>()
+        val picker = RegionPickerView(context, null, {}, skipAdjustment = true)
+        picker.layout(0, 0, 800, 1000)
+        picker.onDrawingComplete = { submitted += it }
+        val start = SystemClock.uptimeMillis()
+        event(picker, MotionEvent.ACTION_DOWN, 100, 200, start)
+        event(picker, MotionEvent.ACTION_MOVE, 350, 600, start + 10)
+        val pointers = Array(2) { MotionEvent.PointerProperties().apply { id = it } }
+        val coords = Array(2) { MotionEvent.PointerCoords().apply { x = 350f + 50f * it; y = 600f } }
+        for (action in intArrayOf(MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP)) {
+            val touch = MotionEvent.obtain(start, start + 20, action or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2, pointers, coords, 0, 0, 1f, 1f, 0, 0, 0, 0)
+            try { assertTrue(picker.dispatchTouchEvent(touch)) } finally { touch.recycle() }
+        }
+        event(picker, MotionEvent.ACTION_UP, 350, 600, start + 40)
+        assertTrue(submitted.isEmpty())
+        assertNull(picker.currentRect())
+        drag(picker, 100, 200, 400, 650)
+        assertEquals(listOf(Rect(100, 200, 400, 650)), submitted)
     }
 }

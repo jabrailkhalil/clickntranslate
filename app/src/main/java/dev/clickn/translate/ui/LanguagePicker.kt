@@ -93,11 +93,14 @@ private fun <T> SearchSheet(
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    LaunchedEffect(query) { list.scrollToItem(0) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surface) {
+        SheetSystemBars()
         Column(Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 600.dp).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+            OutlinedTextField(value = query, onValueChange = {
+                query = it
+                list.requestScrollToItem(0)
+            }, singleLine = true,
                 placeholder = { Text(stringResource(R.string.lang_picker_search_placeholder)) },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 modifier = Modifier.fillMaxWidth().focusRequester(requester).onGloballyPositioned { field ->
@@ -210,10 +213,13 @@ private fun LanguageRow(name: String, code: String?, selected: Boolean, pinned: 
             else if (!enabled) Icon(Icons.Default.Block, null, tint = colors.onSurfaceVariant)
             else if (selected) Icon(Icons.Default.Check, stringResource(R.string.lang_picker_selected), tint = colors.primary)
         }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(name, style = MaterialTheme.typography.bodyMedium, color = labelInk)
-            if (status != null) Text(status, style = MaterialTheme.typography.labelSmall,
-                color = if (enabled) colors.primary else colors.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(name, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = labelInk)
+            if (status != null) {
+                val fill = if (enabled) colors.surface else colors.onSurface.copy(alpha = .08f)
+                Text(status, Modifier.background(fill, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall, color = if (enabled) colors.primary else colors.onSurfaceVariant)
+            }
         }
         if (code != null) Text(code, Modifier.padding(end = 4.dp), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         if (onTogglePin != null) IconButton(onClick = onTogglePin) {

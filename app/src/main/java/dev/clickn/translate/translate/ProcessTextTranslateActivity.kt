@@ -2,8 +2,6 @@
 package dev.clickn.translate.translate
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
@@ -27,6 +25,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.clickn.translate.ClickTranslateApp
 import dev.clickn.translate.R
+import dev.clickn.translate.util.tryCopyText
 import dev.clickn.translate.data.LogRepository
 import dev.clickn.translate.data.SettingsRepository
 import dev.clickn.translate.overlay.TranslationCardOverlay
@@ -174,12 +173,10 @@ class ProcessTextTranslateActivity : ComponentActivity() {
 
     private fun copyReviewTranslation() {
         val translated = reviewModel.session.copyText() ?: return
-        try {
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText(getString(R.string.process_text_label), translated))
+        if (tryCopyText(translated, getString(R.string.process_text_label))) {
             Toast.makeText(this, R.string.word_card_btn_copied, Toast.LENGTH_SHORT).show()
             finishReview()
-        } catch (_: Exception) {
+        } else {
             Toast.makeText(this, R.string.process_text_copy_failed, Toast.LENGTH_LONG).show()
         }
     }

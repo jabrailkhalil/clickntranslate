@@ -92,16 +92,21 @@ class DictionaryLibraryWiringTest {
             SourceExpectation(
                 "floating window tap",
                 "app/src/main/java/dev/clickn/translate/overlay/OverlayManager.kt",
-                listOf("dictionaryTapLookupEnabled", "if (!dictionaryTapLookupEnabled)"),
+                listOf(
+                    "textView.observeWordTaps",
+                    "if (!dictionaryTapLookupEnabled || result == null)",
+                    "cancelFloatingWordLookup(dismissPreview = true)",
+                    "startFloatingWordLookup(hit.word, anchor)",
+                ),
             ),
             SourceExpectation(
                 "translation card tap",
                 "app/src/main/java/dev/clickn/translate/overlay/TranslationCardOverlay.kt",
                 listOf(
                     "setSourceWordLookupEnabled",
-                    "MotionEvent.ACTION_UP -> if (gesture.end(",
-                    "sourceWordLookupEnabled && !hasSelection()",
-                    "wordAndAnchor(this, event.x, event.y)",
+                    "observeWordTaps",
+                    "if (sourceWordLookupEnabled && result != null)",
+                    "onTapped(hit.word, anchor)",
                     "settings.dictionaryTapLookupEnabled",
                 ),
             ),

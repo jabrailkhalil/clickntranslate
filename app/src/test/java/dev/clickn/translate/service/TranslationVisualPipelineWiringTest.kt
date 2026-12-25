@@ -54,7 +54,16 @@ class TranslationVisualPipelineWiringTest {
                 path = "app/src/main/java/dev/clickn/translate/translate/OpenAiTranslator.kt",
                 requiredMarkers = listOf(
                     "buildOpenAiUserContent(",
-                    "visualContext = settings.runtimeTranslationVisualContext",
+                    "visualContext = session.visualContext(settings)",
+                ),
+            ),
+            Case(
+                name = "image permission for requests and dictionary lookups",
+                path = "app/src/main/java/dev/clickn/translate/translate/RemoteLlmSession.kt",
+                requiredMarkers = listOf(
+                    "settings.translatorEngine == family.engine",
+                    "TranslationVisualContextPolicy.shouldPrepare(settings)",
+                    "val settings = forRequest(supplied)",
                 ),
             ),
             Case(
@@ -71,7 +80,7 @@ class TranslationVisualPipelineWiringTest {
                 path = "app/src/main/java/dev/clickn/translate/translate/AnthropicTranslator.kt",
                 requiredMarkers = listOf(
                     "override suspend fun translateWord",
-                    "visualContext = settings.runtimeTranslationVisualContext",
+                    "visualContext = session.visualContext(settings)",
                 ),
             ),
             Case(

@@ -27,6 +27,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SettingsImportRecoveryGateTest {
+    @Test fun cleanStartupDefersOpeningTheImporterUntilRecoveryIsActuallyRequired() = runBlocking {
+        val gate = SettingsImportRecoveryGate.readyForIsolatedStore()
+        var calls = 0
+        gate.start(this) { calls++ }
+        yield()
+        assertTrue(gate.isReady())
+        assertEquals(0, calls)
+        gate.requireRecovery()
+        gate.retry()
+        withTimeout(5_000) { gate.awaitReady() }
+        assertTrue(gate.isReady())
+        assertEquals(1, calls)
+    }
+
     @Test fun queuedOrdinaryWriteRetriesOutsideTheStoreAfterRecoveryClosesItsGate() = runBlocking {
         val gate = SettingsImportRecoveryGate.readyForIsolatedStore()
         val actor = Mutex(locked = true)

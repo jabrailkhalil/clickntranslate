@@ -56,7 +56,7 @@ class GalleryTranslationManager @Inject constructor(@ApplicationContext context:
     private val scheduler = WorkManager.getInstance(context)
 
     suspend fun enqueue(task: GalleryPreparedTask) {
-        schedule(GalleryWorkTicket(task.id), task.ocrEngine, task.translatorEngine)
+        schedule(GalleryWorkTicket(task.id), task.ocrEngine, task.translatorEngine, task.sourceLang, task.targetLang)
     }
 
     /** A completed Room result may be visible before its worker returns. An explicit retry follows its predecessor. */
@@ -65,12 +65,14 @@ class GalleryTranslationManager @Inject constructor(@ApplicationContext context:
         val task = repository.getTask(taskId) ?: return false
         val ocr = OcrEngineKind.entries.find { it.name == task.ocrEngine } ?: OcrEngineKind.entries.first()
         val translator = TranslatorEngine.entries.find { it.name == task.translatorEngine } ?: TranslatorEngine.entries.first()
-        schedule(GalleryWorkTicket(taskId, selection), ocr, translator)
+        schedule(GalleryWorkTicket(taskId, selection), ocr, translator, task.sourceLang, task.targetLang)
         return true
     }
 
-    private suspend fun schedule(ticket: GalleryWorkTicket, ocr: OcrEngineKind, translator: TranslatorEngine) {
-        val needsNetwork = GalleryTranslationWorkPolicy.requiresNetwork(ocr, translator)
+    private suspend fun schedule(ticket: GalleryWorkTicket, ocr: OcrEngineKind, translator: TranslatorEngine,
+                                 source: String, target: String) {
+        val route = GalleryTranslationWorkPolicy.resolvedTranslator(translator, source, target)
+        val needsNetwork = GalleryTranslationWorkPolicy.requiresNetwork(ocr, route)
         val network = if (needsNetwork) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED
         val request = OneTimeWorkRequestBuilder<GalleryTranslationWorker>()
             .addTag(GalleryTranslationWorkPolicy.WORK_TAG).addTag(ticket.taskId)

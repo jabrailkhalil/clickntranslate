@@ -19,7 +19,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -31,6 +30,7 @@ import dev.clickn.translate.data.OverlayTheme
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.translate.WordResult
 import dev.clickn.translate.util.VerticalDiagnosticLog
+import dev.clickn.translate.util.copyTextOrNotify
 
 internal fun shouldShowTranslationCardTranslationSection(
     translation: String?,
@@ -269,22 +269,12 @@ class TranslationCardOverlay(
         onTapped: (word: String, anchorInWindow: Rect) -> Unit,
         markerColor: Int,
     ) {
-        val gesture = ReadingTap(ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
-            ViewConfiguration.getLongPressTimeout().toLong())
-        setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> gesture.begin(event.x, event.y, event.eventTime)
-                MotionEvent.ACTION_MOVE -> gesture.move(event.x, event.y)
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> gesture.cancel()
-                MotionEvent.ACTION_UP -> if (gesture.end(event.x, event.y, event.eventTime) &&
-                    sourceWordLookupEnabled && !hasSelection()) {
-                    wordAndAnchor(this, event.x, event.y)?.let { (hit, anchor) ->
-                        showSourceWordHighlight(this, hit, markerColor)
-                        onTapped(hit.word, anchor)
-                    }
-                }
+        observeWordTaps { result ->
+            if (sourceWordLookupEnabled && result != null) {
+                val (hit, anchor) = result
+                showSourceWordHighlight(this, hit, markerColor)
+                onTapped(hit.word, anchor)
             }
-            false
         }
     }
 
@@ -450,13 +440,19 @@ class TranslationCardOverlay(
         val actionRow = LinearLayout(context).apply { gravity = Gravity.END; setPadding(0, surface.px(10), 0, 0) }
         val srcCopy = context.getString(if (textOnly) android.R.string.copy else R.string.word_card_btn_copy_source)
         copySourceButton = buildPillButton(srcCopy, accent, density).apply {
-            setOnClickListener { if (currentSource.isNotBlank()) { copyToClipboard(currentSource); flashCopied(this, srcCopy) } }
+            setOnClickListener {
+                if (currentSource.isNotBlank() && copyToClipboard(currentSource)) flashCopied(this, srcCopy)
+                else text = srcCopy
+            }
         }.also { actionRow.addView(it) }
         val dstCopy = context.getString(R.string.word_card_btn_copy_translation)
         copyTranslationButton = buildPillButton(dstCopy, accent, density).apply {
             setOnClickListener {
-                currentTranslation.takeIf(String::isNotBlank)?.let(::copyToClipboard)
-                flashCopied(this, dstCopy)
+                if (currentTranslation.takeIf(String::isNotBlank)?.let(::copyToClipboard) == true) {
+                    flashCopied(this, dstCopy)
+                } else {
+                    text = dstCopy
+                }
             }
         }.also { actionRow.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = surface.px(8) }) }
         card.addView(actionRow)
@@ -633,11 +629,7 @@ class TranslationCardOverlay(
         }, 1200)
     }
 
-    private fun copyToClipboard(text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
-            as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("translation", text))
-    }
+    private fun copyToClipboard(text: String) = context.copyTextOrNotify(text)
 
     private fun settingsTypeface(settings: Settings) = resultTypeface(context, settings)
 

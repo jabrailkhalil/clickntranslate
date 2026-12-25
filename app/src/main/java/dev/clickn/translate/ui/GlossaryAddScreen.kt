@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -36,12 +38,20 @@ import dev.clickn.translate.glossary.*
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class GlossaryImportPreviewFilter { ALL, IMPORTABLE, OVERWRITE, SKIPPED, PROBLEM }
+
+// Keep file and Room callbacks on the UI thread even when the host uses a test clock.
+// The scope still belongs to the composition and is cancelled when the form closes.
+@Composable
+internal fun rememberGlossaryActionScope(): CoroutineScope =
+    rememberCoroutineScope { Dispatchers.Main.immediate }
 
 internal object GlossaryImportPreviewStatusPolicy {
     fun showsTrailingStatus(status: GlossaryImportRowStatus) = status != GlossaryImportRowStatus.READY
@@ -73,7 +83,13 @@ internal object GlossaryImportPreviewFilterPolicy {
 
 private class GlossaryFileError(val messageId: Int) : IOException()
 
-private suspend fun readGlossaryImportFile(context: Context, uri: Uri): Pair<String, GlossaryImportDocument> =
+private data class LoadedGlossaryImport(
+    val name: String,
+    val document: GlossaryImportDocument,
+    val selected: Set<Int> = GlossaryImportPreviewPolicy.defaultSelection(document),
+)
+
+private suspend fun readGlossaryImportFile(context: Context, uri: Uri): LoadedGlossaryImport =
     withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val name = runCatching {
@@ -95,7 +111,7 @@ private suspend fun readGlossaryImportFile(context: Context, uri: Uri): Pair<Str
             }
             output.toByteArray()
         }
-        name to GlossaryImportJson.parse(decodeGlossaryImportUtf8(bytes))
+        LoadedGlossaryImport(name, GlossaryImportJson.parse(decodeGlossaryImportUtf8(bytes)))
     }
 
 internal class GlossaryFormState(
@@ -231,6 +247,12 @@ private fun GlossaryImportOptionsEditor(
     showConflictOptions: Boolean,
 ) {
     var chooseApp by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    fun openAppPicker() {
+        // Otherwise closing the picker scrolls back to the last focused term field.
+        focus.clearFocus()
+        chooseApp = true
+    }
     val chipsSpacing = Arrangement.spacedBy(8.dp)
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -255,7 +277,7 @@ private fun GlossaryImportOptionsEditor(
                         enabled = mode != GlossaryScopeMode.CURRENT_APP || form.currentApp != null,
                         onClick = {
                             form.scopeMode = mode
-                            if (mode == GlossaryScopeMode.SELECTED_APP) chooseApp = true
+                            if (mode == GlossaryScopeMode.SELECTED_APP) openAppPicker()
                         },
                         label = { Text(label) },
                     )
@@ -264,7 +286,7 @@ private fun GlossaryImportOptionsEditor(
             if (form.scopeMode == GlossaryScopeMode.SELECTED_APP) {
                 form.selectedApp?.let { app ->
                     val palette = MaterialTheme.colorScheme
-                    Surface(onClick = { chooseApp = true }, modifier = Modifier.fillMaxWidth(),
+                    Surface(onClick = ::openAppPicker, modifier = Modifier.fillMaxWidth(),
                         color = palette.surfaceVariant, shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, palette.outlineVariant)) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -336,10 +358,13 @@ internal fun GlossaryAddScreen(
     var duplicate by remember { mutableStateOf<Pair<GlossaryTermEntity, GlossaryTermEntity>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val scope = rememberGlossaryActionScope()
 
     fun submit(term: GlossaryTermEntity, replace: Boolean) {
         if (busy) return
+        // Keep the save action reachable if the user dismisses the conflict dialog.
+        focus.clearFocus()
         busy = true
         scope.launch {
             try {
@@ -437,28 +462,30 @@ internal fun GlossaryImportScreen(
 ) {
     val form = rememberGlossaryForm(defaultSourceLang, defaultTargetLang, currentApp)
     val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val scope = rememberGlossaryActionScope()
     val context = LocalContext.current
-    var document by remember { mutableStateOf<GlossaryImportDocument?>(null) }
-    var filename by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var loaded by remember { mutableStateOf<LoadedGlossaryImport?>(null) }
     var filter by rememberSaveable { mutableStateOf(GlossaryImportPreviewFilter.ALL) }
     var committing by remember { mutableStateOf(false) }
     var readJob by remember { mutableStateOf<Job?>(null) }
     val options = form.forImport()
-    val preview = remember(document, existingTerms, options, selected) {
-        document?.let { GlossaryImportPreviewPolicy.preview(it, existingTerms, options, selected) }
+    // Keep the file name, rows and action in one snapshot, even if a nested composition
+    // runs before its parent after the document picker returns.
+    val file = loaded
+    val preview = remember(file, existingTerms, options) {
+        file?.let { GlossaryImportPreviewPolicy.preview(it.document, existingTerms, options, it.selected) }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || committing) return@rememberLauncherForActivityResult
         readJob?.cancel()
-        readJob = scope.launch {
+        // A cancelled picker keeps the reviewed file. Once a replacement is selected,
+        // even a read error must not leave the previous file available to commit.
+        loaded = null
+        filter = GlossaryImportPreviewFilter.ALL
+        snackbar.currentSnackbarData?.dismiss()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val (name, incoming) = readGlossaryImportFile(context, uri)
-                filename = name
-                document = incoming
-                selected = GlossaryImportPreviewPolicy.defaultSelection(incoming)
-                filter = GlossaryImportPreviewFilter.ALL
+                loaded = readGlossaryImportFile(context, uri)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -467,13 +494,18 @@ internal fun GlossaryImportScreen(
                     is GlossaryImportFormatException -> R.string.glossary_import_invalid_file
                     else -> R.string.glossary_import_open_failed
                 }
-                snackbar.showSnackbar(context.getString(reason))
+                scope.launch { snackbar.showSnackbar(context.getString(reason)) }
+            } finally {
+                if (readJob === coroutineContext[Job]) readJob = null
             }
         }
+        readJob = job
+        job.start()
     }
     val commit = {
         val currentPreview = preview
-        if (currentPreview != null && currentPreview.canImport && form.validScope && !committing) {
+        if (currentPreview != null && currentPreview.canImport && form.validScope && !committing &&
+            readJob == null && loaded === file && form.forImport() == options) {
             committing = true
             scope.launch {
                 try {
@@ -495,11 +527,18 @@ internal fun GlossaryImportScreen(
     }
     GlossaryFormScaffold(stringResource(R.string.glossary_import_page_title), onBack, snackbar) { modifier ->
         GlossaryBatchImportPane(
-            modifier = modifier, document = document, fileName = filename, form = form, apps = selectableApps,
+            modifier = modifier, fileName = file?.name.orEmpty(), form = form, apps = selectableApps,
             appsLoading = appsLoading, preview = preview, filter = filter, onFilter = { filter = it },
             onFile = { if (!committing) picker.launch(arrayOf("application/json", "text/json", "text/plain")) },
-            onToggle = { index -> selected = if (index in selected) selected - index else selected + index },
-            canImport = preview?.canImport == true && !committing && form.validScope, commit = commit,
+            onToggle = { index ->
+                val active = loaded
+                if (active != null && active.document === file?.document && readJob == null && !committing) {
+                    val selected = active.selected
+                    loaded = active.copy(selected = if (index in selected) selected - index else selected + index)
+                }
+            },
+            canImport = preview?.canImport == true && readJob == null && !committing && form.validScope,
+            commit = commit,
         )
     }
 }
@@ -507,7 +546,6 @@ internal fun GlossaryImportScreen(
 @Composable
 private fun GlossaryBatchImportPane(
     modifier: Modifier,
-    document: GlossaryImportDocument?,
     fileName: String,
     form: GlossaryFormState,
     apps: List<SelectableApp>,
@@ -521,9 +559,11 @@ private fun GlossaryBatchImportPane(
     commit: () -> Unit,
 ) {
     val filteredRows = remember(preview, filter) { preview?.let { GlossaryImportPreviewFilterPolicy.rows(it, filter) }.orEmpty() }
+    val list = rememberLazyListState()
+    val filtersKey = "filters"
     Column(modifier) {
         LazyColumn(
-            modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
+            state = list, modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "file") {
@@ -548,9 +588,17 @@ private fun GlossaryBatchImportPane(
                 GlossaryImportOptionsEditor(title = stringResource(R.string.glossary_term_settings), form = form,
                     apps = apps, appsLoading = appsLoading, showConflictOptions = true)
             }
-            if (document != null) {
-                val currentPreview = requireNotNull(preview)
-                item(key = "filters") { GlossaryImportPreviewTabs(currentPreview, filter, onFilter) }
+            if (preview != null) {
+                val currentPreview = preview
+                item(key = filtersKey) {
+                    GlossaryImportPreviewTabs(currentPreview, filter) { selected ->
+                        // The tabs can be the last visible row above the fixed import button.
+                        // Keep them in view and reveal the results during the next layout.
+                        val tabs = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == filtersKey }
+                        onFilter(selected)
+                        if (tabs != null) list.requestScrollToItem(tabs.index)
+                    }
+                }
                 if (currentPreview.hasFileConflicts) {
                     item(key = "resolve") {
                         Text(stringResource(R.string.glossary_import_resolve_conflicts), style = MaterialTheme.typography.bodyMedium,

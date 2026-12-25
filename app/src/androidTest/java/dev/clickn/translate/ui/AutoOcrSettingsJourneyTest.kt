@@ -20,7 +20,6 @@ import dev.clickn.translate.data.AutoOcrSettings
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.Settings
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.util.Locale
@@ -41,7 +40,7 @@ class AutoOcrSettingsJourneyTest {
         val theme = args.getString("ocrTheme") ?: "light"
         val language = args.getString("ocrLocale") ?: "en"
         require(run.matches(Regex("[A-Za-z0-9_-]{1,40}")))
-        require(theme in setOf("light", "dark") && language in setOf("en", "ru"))
+        require(theme in setOf("light", "dark") && language in setOf("en", "ru", "de", "es", "fr", "zh-CN"))
         val target = instrument.targetContext
         val directory = File(target.filesDir, "qa-auto-ocr/$run/$theme-$language")
         check(directory.isDirectory || directory.mkdirs())
@@ -62,7 +61,7 @@ class AutoOcrSettingsJourneyTest {
                     WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                         .hide(WindowInsetsCompat.Type.statusBars())
                     activity.setContent {
-                        ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                        activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                             AutoOcrSettingsScreen(
                                 settings = Settings(autoOcr = state.value),
                                 loadAvailable = { setOf(paddle) },
@@ -84,6 +83,8 @@ class AutoOcrSettingsJourneyTest {
                     val spanish = Languages.nameOf(localized, "es")
                     val add = label(R.string.settings_auto_ocr_add_language)
                     val delete = label(R.string.settings_paddle_btn_delete)
+                    val routes = compose.onNode(hasScrollToIndexAction())
+                    routes.performScrollToNode(hasText(english))
                     compose.onNodeWithText(english).assertIsDisplayed()
                     shot("01-languages")
                     Espresso.pressBack()
@@ -107,7 +108,8 @@ class AutoOcrSettingsJourneyTest {
                     compose.runOnIdle { assertEquals(latin, state.value.routes["en"]) }
                     shot("03-selected")
 
-                    compose.onNodeWithContentDescription(delete).performScrollTo().performClick()
+                    routes.performScrollToNode(hasContentDescription(delete))
+                    compose.onNodeWithContentDescription(delete).performScrollTo().assertIsDisplayed().performClick()
                     compose.onNodeWithText(localized.getString(R.string.settings_auto_ocr_delete_language_confirm, french))
                         .assertIsDisplayed()
                     shot("04-confirm-removal")
