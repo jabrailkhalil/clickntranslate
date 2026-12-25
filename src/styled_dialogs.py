@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from button_styles import standard_buttons
 from scrollbar_styles import scrollbar_stylesheet, install_scrollbar_theme
-from ui_scaling import native_window_parent, interface_scale_factor
+from ui_scaling import native_window_parent, interface_scale_factor, paint_centered_glyph
 from dialog_text import LANGUAGES as DIALOG_LANGUAGES, dialog_action_text
 
 import ctypes
@@ -1041,6 +1041,27 @@ class _TitleBar(QtWidgets.QFrame):
         super().mouseReleaseEvent(event)
 
 
+def _message_status_pixmap(color, glyph, size, ratio):
+    if color is None:
+        return QtGui.QPixmap()
+    pixels = round(size * ratio)
+    pixmap = QtGui.QPixmap(pixels, pixels)
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pixmap)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    painter.setPen(QtCore.Qt.NoPen)
+    painter.setBrush(QtGui.QColor(color))
+    bounds = QtCore.QRectF(0, 0, pixels / ratio, pixels / ratio)
+    painter.drawEllipse(bounds.adjusted(2, 2, -2, -2))
+    font = QtGui.QFont("Segoe UI")
+    font.setBold(True)
+    font.setPixelSize(round(size * 2 / 3))
+    paint_centered_glyph(painter, bounds, glyph, font, QtGui.QColor("#ffffff"))
+    painter.end()
+    return pixmap
+
+
 class StyledMessageBox(QtWidgets.QMessageBox):
     """Drop-in QMessageBox with the same chrome as Click'n'Translate windows."""
 
@@ -1214,26 +1235,7 @@ class StyledMessageBox(QtWidgets.QMessageBox):
         return None, ""
 
     def _status_pixmap(self, size=42):
-        color, glyph = self._status_color_and_glyph()
-        if color is None:
-            return QtGui.QPixmap()
-        ratio = max(1.0, float(self.devicePixelRatioF()))
-        px = int(size * ratio)
-        pixmap = QtGui.QPixmap(px, px)
-        pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(pixmap)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(color))
-        painter.drawEllipse(QtCore.QRectF(2, 2, size - 4, size - 4))
-        font = QtGui.QFont("Segoe UI", 21)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QtGui.QColor("#ffffff"))
-        painter.drawText(QtCore.QRectF(0, 0, size, size), QtCore.Qt.AlignCenter, glyph)
-        painter.end()
-        return pixmap
+        return _message_status_pixmap(*self._status_color_and_glyph(), size, max(1.0, self.devicePixelRatioF()))
 
     def _refresh_status_icon(self):
         label = self.findChild(QtWidgets.QLabel, "qt_msgboxex_icon_label")
@@ -1589,24 +1591,7 @@ class SilentStyledMessageBox(QtWidgets.QDialog):
         return None, ""
 
     def _status_pixmap(self, size=42):
-        color, glyph = self._status_color_and_glyph()
-        if color is None:
-            return QtGui.QPixmap()
-        ratio = max(1.0, float(self.devicePixelRatioF()))
-        pixmap = QtGui.QPixmap(int(size * ratio), int(size * ratio))
-        pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(pixmap)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(color))
-        painter.drawEllipse(QtCore.QRectF(2, 2, size - 4, size - 4))
-        font = QtGui.QFont("Segoe UI", 21, QtGui.QFont.Bold)
-        painter.setFont(font)
-        painter.setPen(QtGui.QColor("#ffffff"))
-        painter.drawText(QtCore.QRectF(0, 0, size, size), QtCore.Qt.AlignCenter, glyph)
-        painter.end()
-        return pixmap
+        return _message_status_pixmap(*self._status_color_and_glyph(), size, max(1.0, self.devicePixelRatioF()))
 
     def _refresh_status_icon(self):
         pixmap = self._status_pixmap()

@@ -34,6 +34,25 @@ def test_message_box_uses_custom_chrome_and_status_icon():
     assert "styledMessageTitleBar" in box.styleSheet()
 
 
+def test_status_glyphs_stay_centered_in_the_colored_disc(monkeypatch):
+    _app()
+    box = StyledMessageBox()
+    try:
+        for scale in (1, 1.25, 2):
+            monkeypatch.setattr(box, 'devicePixelRatioF', lambda: scale)
+            for icon in (box.Question, box.Warning, box.Critical, box.Information):
+                box.setIcon(icon)
+                image = box._status_pixmap().toImage()
+                white = [(x, y) for x in range(image.width()) for y in range(image.height())
+                         if image.pixelColor(x, y).lightness() > 240]
+                assert white, (scale, icon)
+                for values in zip(*white):
+                    center = (min(values) + max(values) + 1) / 2
+                    assert abs(center - image.width() / 2) <= 1, (scale, icon, center)
+    finally:
+        box.deleteLater()
+
+
 def test_external_message_style_cannot_remove_shared_chrome():
     _app()
     box = StyledMessageBox()

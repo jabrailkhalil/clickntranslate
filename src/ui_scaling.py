@@ -6,7 +6,7 @@ import sys
 import weakref
 
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QRegularExpressionValidator
+from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
     QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QMenu, QPushButton,
     QGraphicsProxyWidget, QStyle, QStyleOptionButton, QStyleOptionToolButton,
@@ -148,6 +148,18 @@ def desktop_control_scale(screen=None):
     return max(1.0, min(3.0, dpi / baseline))
 
 
+def paint_centered_glyph(painter, rect, text, font, color):
+    """Center the visible outline of a symbol, independent of the font baseline."""
+    path = QPainterPath()
+    # The single chevron is a physical direction, even in an RTL interface.
+    path.addText(0, 0, font, '\u200e' + text)
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.translate(QRectF(rect).center() - path.boundingRect().center())
+    painter.fillPath(path, color)
+    painter.restore()
+
+
 class ScaleArrowButton(QToolButton):
     """Every rapid click counts; remember the real pointer through proxy events."""
     click_global = None
@@ -188,6 +200,8 @@ class ScaleArrowButton(QToolButton):
         option = QStyleOptionToolButton()
         self.initStyleOption(option)
         option.direction = Qt.LeftToRight
+        glyph = option.text
+        option.text = ''
         if not self.property('keyboardFocus'):
             option.state &= ~QStyle.State_HasFocus
         if not self.property('pointerHover'):
@@ -195,6 +209,9 @@ class ScaleArrowButton(QToolButton):
         painter = QStylePainter(self)
         painter.setLayoutDirection(Qt.LeftToRight)
         painter.drawComplexControl(QStyle.CC_ToolButton, option)
+        group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+        paint_centered_glyph(painter, self.rect(), glyph, self.font(),
+                             option.palette.color(group, QPalette.ButtonText))
 
     def mouseDoubleClickEvent(self, event):
         self.mousePressEvent(event)
