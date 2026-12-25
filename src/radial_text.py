@@ -43,7 +43,7 @@ _SETUP = {
            'Tastenkürzel', 'Rechte Maustaste halten und die linke drücken', 'Rechts + links', 'Einrichten…'),
     'fr': ('Ouvrez vos actions au niveau du pointeur avec un raccourci clavier ou un geste de la souris.',
            'Raccourci clavier', 'Maintenir le clic droit et appuyer sur le bouton gauche', 'Droit + gauche', 'Configurer…'),
-    'zh': ('设置快捷键或启用鼠标手势，即可在光标处打开常用操作。',
+    'zh': ('用快捷键或鼠标手势在鼠标所在位置打开环形菜单。',
            '快捷键', '按住鼠标右键再按左键打开', '右键 + 左键', '设置…'),
     'pt': ('Use um atalho de teclado ou um gesto do mouse para abrir as ações junto ao cursor.',
            'Atalho de teclado', 'Manter o botão direito pressionado e clicar com o esquerdo', 'Dir. + esq.', 'Configurar…'),
