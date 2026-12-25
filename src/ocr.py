@@ -1852,11 +1852,11 @@ def _recognize_rapidocr_variants(pil_variants, context, session_id, cancel_check
             image = pil_image.convert("RGB") if getattr(pil_image, "mode", "") != "RGB" else pil_image
             started = time.perf_counter()
             output = engine(image)
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
             if cancel_check and cancel_check():
                 logging.info(f"[OCR:{session_id}] RapidOCR interrupted after variant={label}; context={context}")
                 break
-            items = _parse_rapidocr_output(output)
+            items = _parse_rapidocr_output(output, image=image, engine=engine, language_code=language_code)
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
             text = ocr_text_from_items(items, join_paragraphs=join_paragraphs)
             confidences = [item[2] for item in items if item[2] > 0]
             avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0

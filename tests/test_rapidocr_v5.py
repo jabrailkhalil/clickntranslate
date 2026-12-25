@@ -41,6 +41,42 @@ def test_empty_modern_result_is_not_an_error():
     assert ocr_worker._parse_rapidocr_output(SimpleNamespace(boxes=None, txts=None, scores=None)) == []
 
 
+@pytest.mark.parametrize("language,right_start,reading,score,expected,retries", [
+    ("en", 37, "Translate", .9999, "Translate", 1),
+    ("en", 37, "Translate", .8, "Tr ranslate", 1),
+    ("en", 37, "Tr ranslate", .9999, "Tr ranslate", 1),
+    ("en", 37, "Translato", .9999, "Tr ranslate", 1),
+    ("en", 58, "Translate", .9999, "Tr ranslate", 0),
+    ("ar", 37, "Translate", .9999, "Tr ranslate", 0),
+])
+def test_overlapping_english_fragments_require_confirmation(language, right_start, reading, score, expected, retries):
+    from PIL import Image
+    result = SimpleNamespace(
+        boxes=[[[24, 34], [57, 34], [57, 66], [24, 66]],
+               [[right_start, 24], [215, 24], [215, 72], [right_start, 72]]],
+        txts=("Tr", "ranslate"), scores=(.96, .999))
+    # A shallow copy must share the recognizer but not the engine flags.
+    class Engine:
+        use_det = True
+        recognize = mock.Mock(return_value=SimpleNamespace(txts=(reading,), scores=(score,)))
+
+        def __call__(self, crop, **kwargs):
+            self.use_det = kwargs["use_det"]
+            return self.recognize(crop, **kwargs)
+
+    engine = Engine()
+    items = ocr_worker._parse_rapidocr_output(
+        result, image=Image.new("RGB", (240, 96)), engine=engine, language_code=language)
+    assert ocr_text_from_items(items) == expected
+    assert engine.use_det
+    assert engine.recognize.call_count == retries
+    if retries:
+        assert engine.recognize.call_args.kwargs == {"use_det": False, "use_cls": False}
+        assert engine.recognize.call_args.args[0].size == (191, 48)
+    if len(items) == 1:
+        assert items[0][0] == [[24, 24], [215, 24], [215, 72], [24, 72]]
+
+
 def test_availability_probe_exercises_lazy_recognizer_and_detector():
     instance = mock.Mock()
     instance.use_det = True
