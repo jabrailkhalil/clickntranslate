@@ -43,11 +43,18 @@ VersionInfoCompany=Jabrail Digital
 VersionInfoDescription=Click'n'Translate Windows installer
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
+#ifdef SignPathUninstallerDir
+; Let Inno prepare and later reuse the exact same uninstaller for cloud signing.
+SignedUninstaller=yes
+SignedUninstallerDir={#SignPathUninstallerDir}
+#else
 #ifdef SignRelease
 ; Sign both the installer and its embedded uninstaller before compression.
 ; The build_signed_installer.ps1 wrapper supplies and verifies cntsign.
 SignTool=cntsign
 SignedUninstaller=yes
+#endif
+
 #endif
 
 [Languages]
