@@ -322,9 +322,38 @@ def test_swap_exchanges_the_edited_texts_as_well_as_languages(workspace, request
     assert workspace.source_edit.toPlainText() == 'Отредактированный перевод'
     assert workspace.text_edit.toPlainText() == 'An edited original'
     assert (workspace.source_code, workspace.target_code) == ('ru', 'en')
+    assert not requests
+    workspace.translate_button.click()
+    assert len(requests) == 1
     requests.pop()()
     assert translate.call_args.args == ('Отредактированный перевод', 'ru', 'en')
     assert workspace.text_edit.toPlainText() == 'Back translation'
+
+
+@pytest.mark.parametrize("field", ["source_edit", "text_edit"])
+def test_swapping_back_after_a_provider_change_keeps_unsent_edits_local(
+        workspace, requests, monkeypatch, field):
+    translate = mock.Mock(return_value="Translated on request")
+    monkeypatch.setattr(translater, "translate_text", translate)
+    if field == "source_edit":
+        workspace.source_edit.clear()  # First swap has no previous result to translate.
+    getattr(workspace, field).setPlainText("Private edit")
+    before = workspace.source_edit.toPlainText(), workspace.text_edit.toPlainText()
+    workspace.swap_button.click()
+    assert not requests
+    assert (workspace.source_edit.toPlainText(), workspace.text_edit.toPlainText()) == before[::-1]
+    workspace.engine_combo.setCurrentIndex(workspace.engine_combo.findData("google"))
+    workspace.swap_button.click()
+    assert not requests
+    assert (workspace.source_edit.toPlainText(), workspace.text_edit.toPlainText()) == before
+    main.save_translation_history.assert_not_called()
+    main.platform_support.copy_text.assert_not_called()
+    workspace.translate_button.click()
+    assert len(requests) == 1
+    requests.pop()()
+    assert translate.call_args.args == (before[0], "en", "ru")
+    assert translate.call_args.kwargs["engine"] == "google"
+    assert workspace.text_edit.toPlainText() == "Translated on request"
 
 
 @pytest.mark.parametrize('field', ['source_edit', 'text_edit'])

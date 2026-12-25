@@ -7434,7 +7434,7 @@ class TranslationResultDialog(QDialog):
         self.translated_text = str(translated_text or "")
         self.source_text = str(source_text or "")
         # Expand can open the main editor before its first translation.
-        self._source_is_draft = bool(self.source_text.strip() and not self.translated_text.strip())
+        self._draft_editor = 'source' if self.source_text.strip() and not self.translated_text.strip() else None
         self.auto_copy = bool(auto_copy)
         self.lang = lang if lang in TRANSLATION_RESULT_DIALOG_TEXT else "en"
         self.text = TRANSLATION_RESULT_DIALOG_TEXT[self.lang]
@@ -7672,7 +7672,7 @@ class TranslationResultDialog(QDialog):
         self._reflow_editors()
         self._refresh_scale_caption()
         self._update_actions()
-        self._set_status(self.text["source_edited"] if self._source_is_draft else
+        self._set_status(self.text["source_edited"] if self._draft_editor else
                          self.text["auto_copied"] if auto_copy else self.text["ready"])
         self.source_edit.setFocus(Qt.OtherFocusReason)
         if self._mode_preferences.get('source_collapsed') is True:
@@ -7988,7 +7988,7 @@ class TranslationResultDialog(QDialog):
             return
         self._replace_editor_text(self.source_edit, original)
         self.source_text = original
-        self._translate_edited_result = False
+        self._draft_editor = None
         if translated is None:
             self._start_retranslate()
         else:
@@ -8025,7 +8025,7 @@ class TranslationResultDialog(QDialog):
         self._provider_settings_window = _open_translation_packages(self, engine, self.source_code, self.target_code)
 
     def _update_actions(self):
-        draft = self.translated_text if getattr(self, '_translate_edited_result', False) and self.translated_text.strip() else self.source_text
+        draft = self.translated_text if self._draft_editor == 'result' and self.translated_text.strip() else self.source_text
         image_busy = getattr(getattr(self, 'image_importer', None), 'busy', False)
         self.translate_button.setEnabled(bool(draft.strip()) and not self._retranslating and not image_busy)
         self.copy_button.setEnabled(bool(self.translated_text))
@@ -8085,9 +8085,8 @@ class TranslationResultDialog(QDialog):
             return  # Font/theme changes can notify the document without editing its text.
         self._invalidate_request()
         self.source_text = current
-        self._source_is_draft = bool(current.strip())
-        self._translate_edited_result = False
-        if not self._source_is_draft:
+        self._draft_editor = 'source' if current.strip() else None
+        if not self._draft_editor:
             self.translated_text = ''
             with QtCore.QSignalBlocker(self.text_edit):
                 self.text_edit.clear()
@@ -8103,7 +8102,7 @@ class TranslationResultDialog(QDialog):
             return
         self._invalidate_request()
         self.translated_text = current
-        self._translate_edited_result = True
+        self._draft_editor = 'result'
         self._update_actions()
         self._set_status(self.text["edited"])
 
@@ -8142,18 +8141,19 @@ class TranslationResultDialog(QDialog):
         # Re-translate a completed result, never a draft from either editor.
         # Commit any active composition before checking which pane they edited.
         QApplication.inputMethod().commit()
-        edited_result = getattr(self, "_translate_edited_result", False)
-        if edited_result or self._source_is_draft:
+        if self._draft_editor:
             if not validate_selected_engine:
                 self._remember_language_pair()
             self._update_actions()
-            self._set_status(self.text["edited" if edited_result else "source_edited"])
+            status = "edited" if self._draft_editor == 'result' else "source_edited"
+            self._set_status(self.text[status if self.translate_button.isEnabled() else "source_placeholder"])
             return
         self._start_retranslate(validate_selected_engine=validate_selected_engine)
 
     def _swap_languages(self):
         if self.source_code == 'auto':
             return
+        QApplication.inputMethod().commit()
         self._invalidate_request()
         source = _translation_editor_text(self.source_edit)
         result = _translation_editor_text(self.text_edit)
@@ -8165,9 +8165,11 @@ class TranslationResultDialog(QDialog):
             self.source_edit.setPlainText(result)
             self.text_edit.setPlainText(source)
         self.source_text, self.translated_text = result, source
-        self._translate_edited_result = False
-        self._update_actions()
-        self._start_retranslate()
+        # Swapping makes the new source the input, but does not submit a
+        # private edit. Keep this true even if one of the editors was empty.
+        if self._draft_editor:
+            self._draft_editor = 'source'
+        self._translation_choice_changed()
 
     def _start_retranslate(self, *, validate_selected_engine=False):
         if self._closed or self._retranslating or self.image_importer.busy:
@@ -8175,7 +8177,7 @@ class TranslationResultDialog(QDialog):
         # Finish an input-method composition before taking the editable draft.
         QApplication.inputMethod().commit()
         self._edited_source()
-        draft = _translation_editor_text(self.text_edit) if getattr(self, '_translate_edited_result', False) else ''
+        draft = _translation_editor_text(self.text_edit) if self._draft_editor == 'result' else ''
         self._remember_language_pair()
         self._update_actions()
         from translation_availability import missing_provider
@@ -8198,8 +8200,8 @@ class TranslationResultDialog(QDialog):
         if draft.strip():
             self._replace_editor_text(self.source_edit, draft)
             self.source_text = draft
-            self._source_is_draft = True
-        self._translate_edited_result = False
+        if self._draft_editor:
+            self._draft_editor = 'source'
         self._request_id += 1
         request_id = self._request_id
         cancelled = threading.Event()
@@ -8289,7 +8291,7 @@ class TranslationResultDialog(QDialog):
         if text is not None and not error:
             _update_translation_editor(self.text_edit, text, reset=not self._received_partial)
             self.translated_text = text
-            self._source_is_draft = False
+            self._draft_editor = None
         self._update_actions()
         # The originating main request owns history and automatic copying.
         self._set_status(error or self.text['ready'])
@@ -8309,7 +8311,7 @@ class TranslationResultDialog(QDialog):
         _update_translation_editor(self.text_edit, translated_text,
                                    reset=not getattr(self, '_received_partial', False))
         self.translated_text = translated_text
-        self._source_is_draft = False
+        self._draft_editor = None
         self._update_actions()
         save_translation_history(original, translated_text, target)
         copied = self.auto_copy and copy_result_text(translated_text)
