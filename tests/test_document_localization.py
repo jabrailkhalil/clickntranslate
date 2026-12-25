@@ -101,6 +101,9 @@ def test_document_gui_passes_ui_language_separately_from_translation_languages(d
     document.lang = locale
     document.load_plain_text('Source text')
     monkeypatch.setattr(main, '_resolve_translation_provider', lambda _owner, engine, *args: engine)
+    # The translation worker runs through the mocked Thread below; keep history
+    # saving from queueing a worker that would never be started.
+    monkeypatch.setattr(main, 'save_translation_history', mock.Mock())
     monkeypatch.setattr(main.threading, 'Thread', lambda target, **kwargs: SimpleNamespace(start=lambda: jobs.append(target)))
     with mock.patch.object(main, 'translate_document_text', return_value=('Translated', [])) as translate:
         document._start_translation('Source text')

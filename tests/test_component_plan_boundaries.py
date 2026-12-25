@@ -59,7 +59,7 @@ def archive_with_nul_member(path, member, *, worker=False):
 
 @pytest.mark.parametrize('member', ['runtime.bin\x00hidden', 'nested\x00hidden/worker.py'])
 def test_nul_archive_name_is_rejected_instead_of_extracting_its_truncated_alias(tmp_path, member):
-    archive = archive_with_nul_member(tmp_path / 'nul.zip', member)
+    archive = archive_with_nul_member(tmp_path / 'embedded-nul-member.zip', member)
     with pytest.raises(ComponentError, match='invalid_path|unsafe_archive'):
         ComponentStore.extract(archive, tmp_path / 'candidate', 1024)
 

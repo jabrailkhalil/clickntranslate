@@ -91,6 +91,7 @@ data/settings.json
 data/dynamic_templates.json
 data/cache/
 data/logs/
+data/*.lock
 data/**/*.png
 data/**/*.log
 

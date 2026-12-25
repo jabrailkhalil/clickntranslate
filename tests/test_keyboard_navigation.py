@@ -411,7 +411,7 @@ def test_arrows_from_closed_combos_navigate_without_changing_the_selected_engine
 def test_arrows_from_title_bar_navigate_through_the_scaled_native_view(window):
     keyboard.focus_control(window.flag_button)
     QTest.keyClick(window._ui_scale_controller.view, QtCore.Qt.Key_Right)
-    assert focused(window.ui_root) is window.theme_button
+    assert focused(window.ui_root) is window.minimize_button
 
 
 @pytest.mark.parametrize('locale', keyboard.LANGUAGES)

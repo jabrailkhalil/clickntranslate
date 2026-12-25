@@ -558,12 +558,12 @@ def test_desktop_dismissal_preserves_main_preview_and_saves_disabled_preference(
     owner.save_config.assert_called_once()
 
 
-def test_title_flag_is_smaller_and_left_aligned(app, monkeypatch):
+def test_title_flag_is_smaller_and_sits_with_window_controls(app, monkeypatch):
     with mock.patch.object(main.DarkThemeApp, 'sync_autostart_state', return_value=False), \
             mock.patch.object(main.DarkThemeApp, '_maybe_check_updates_on_launch'):
         window = main.DarkThemeApp()
     try:
-        assert window.flag_button.geometry().left() == 6
+        assert window.flag_button.geometry().left() == window.minimize_button.geometry().left() - 36
         assert window.flag_button.iconSize() == QtCore.QSize(20, 20)
         assert window.theme_button.iconSize() == QtCore.QSize(24, 24)
     finally:

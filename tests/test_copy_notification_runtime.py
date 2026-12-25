@@ -20,7 +20,7 @@ def settle(app):
 
 @pytest.fixture
 def runtime(window, app, monkeypatch):
-    window.config.update(notifications=True, copy_translated_text=False)
+    window.config.update(notifications=True, copy_translated_text=False, copy_history=False)
     monkeypatch.setattr(main, 'get_cached_config', lambda: window.config)
     monkeypatch.setattr(main.threading, 'Thread', mock.Mock())
     monkeypatch.setattr(main, 'save_translation_history', mock.Mock())

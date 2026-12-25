@@ -710,7 +710,9 @@ class MainWindowGeometryTest(unittest.TestCase):
         self.assertLess(self.window.flag_button.x(), self.window.minimize_button.x())
         self.assertLess(self.window.minimize_button.x(), self.window.close_button.x())
 
-    def test_document_icon_uses_black_and_white_contours(self):
+    def test_document_icon_uses_header_ink_contours(self):
+        from header_icons import header_icon_color
+
         def visible_rgb(icon):
             image = icon.pixmap(64, 64).toImage().convertToFormat(
                 QImage.Format_ARGB32
@@ -722,8 +724,14 @@ class MainWindowGeometryTest(unittest.TestCase):
                         return color.red(), color.green(), color.blue()
             self.fail("Document icon produced no opaque pixels")
 
-        self.assertEqual(visible_rgb(main.document_translation_icon("Светлая")), (0, 0, 0))
-        self.assertEqual(visible_rgb(main.document_translation_icon("Темная")), (255, 255, 255))
+        light_ink = header_icon_color("Светлая")
+        dark_ink = header_icon_color("Темная")
+        self.assertEqual(visible_rgb(main.document_translation_icon("Светлая")),
+                         (light_ink.red(), light_ink.green(), light_ink.blue()))
+        self.assertEqual(visible_rgb(main.document_translation_icon("Темная")),
+                         (dark_ink.red(), dark_ink.green(), dark_ink.blue()))
+        self.assertLess(max(light_ink.red(), light_ink.green(), light_ink.blue()), 100)
+        self.assertGreater(min(dark_ink.red(), dark_ink.green(), dark_ink.blue()), 200)
 
     def test_the_hotkey_bar_comes_after_the_translate_button(self):
         self.assertGreater(
@@ -774,7 +782,8 @@ class MainWindowGeometryTest(unittest.TestCase):
             self.assertGreater(first_opaque_rgb(), 200)
             self.window.current_theme = "Светлая"
             self.window.set_settings_button_to_home()
-            self.assertLess(first_opaque_rgb(), 55)
+            # Light header ink is blended 16% toward the pale header stripe.
+            self.assertLess(first_opaque_rgb(), 80)
         finally:
             self.window.current_theme = original_theme
             self.window.set_settings_button_to_settings()

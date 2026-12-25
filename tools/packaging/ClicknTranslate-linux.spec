@@ -398,8 +398,6 @@ coll = COLLECT(
 # and the app died at startup. Read the output back rather than trusting the
 # exit code. See the same check in tools/packaging/ClicknTranslate.spec.
 def _verify_frozen_executables(dist_root):
-    from PyInstaller.archive.readers import CArchiveReader
-
     executables = [
         _os.path.join(dist_root, 'clickntranslate'),
         _os.path.join(dist_root, '_internal', 'ArgosWorker'),
@@ -412,6 +410,7 @@ def _verify_frozen_executables(dist_root):
             problems.append(f'{_os.path.basename(path)}: missing from the build')
             continue
         try:
+            from PyInstaller.archive.readers import CArchiveReader
             reader = CArchiveReader(path)
         except Exception as exc:
             problems.append(f'{_os.path.basename(path)}: unreadable archive ({exc})')

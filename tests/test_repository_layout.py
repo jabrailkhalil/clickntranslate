@@ -11,9 +11,24 @@ import project_paths
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _ignored_by_git(path):
+    """Local scratch files excluded by .gitignore are not part of the checkout."""
+    if not (ROOT / '.git').exists():
+        return False
+    import subprocess
+    try:
+        result = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', str(path)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
 def test_repository_root_has_only_the_five_public_entry_files():
     allowed = {'.gitattributes', '.gitignore', 'AGENTS.md', 'LICENSE', 'README.md'}
-    actual = {path.name for path in ROOT.iterdir() if path.is_file() and path.name not in {'.git', '.DS_Store'}}
+    actual = {path.name for path in ROOT.iterdir()
+              if path.is_file() and path.name not in {'.git', '.DS_Store'}
+              and not _ignored_by_git(path)}
     assert actual <= allowed
     assert len(actual) <= 5
     for path in ('src/main.py', 'src/app_version.py', 'tools/requirements/windows.txt',
