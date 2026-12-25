@@ -20,8 +20,11 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
@@ -502,32 +505,38 @@ def check_documents():
     def document_pipeline():
         seen = []
 
-        def fake_translate(text, source, target, status_callback=None, engine=None, cancel_callback=None):
-            seen.append(engine)
+        def fake_argos(text, source, target, *, allow_install, status_callback=None, **kwargs):
+            seen.append((source, target, allow_install))
             if status_callback:
                 status_callback("working")
             return text.upper()
 
-        original = document_translation.translater.translate_text
-        document_translation.translater.translate_text = fake_translate
-        try:
+        # Exercise the provider and chunk pipeline without depending on an
+        # installed model or allowing any background package download.
+        translator = document_translation.translater
+        with (
+            tempfile.TemporaryDirectory(prefix="cnt_document_") as profile,
+            mock.patch.object(translator, "get_portable_dir", return_value=profile),
+            mock.patch.object(translator, "_argos_document_worker_supported", return_value=False),
+            mock.patch.object(translator, "argos_runtime_available", return_value=True),
+            mock.patch.object(translator, "_try_argos_translate", side_effect=fake_argos),
+        ):
             translated, results = document_translation.translate_document_text(
                 "first paragraph\n\nsecond paragraph", "en", "ru", provider_engine="argos"
             )
-        finally:
-            document_translation.translater.translate_text = original
-        assert "FIRST PARAGRAPH" in translated, translated
-        assert seen and seen[0] == "argos", seen
+        assert translated == "FIRST PARAGRAPH\n\nSECOND PARAGRAPH", translated
+        assert seen and all(route == ("en", "ru", False) for route in seen), seen
+        assert results and not any(chunk.error for chunk in results), results
         return f"{len(results)} chunks translated"
 
     check(title, "document translation pipeline", document_pipeline)
 
     def cache_round_trip():
-        data_dir = tempfile.mkdtemp(prefix="cnt_cache_")
-        cache_manager.invalidate_translation_cache()
-        cache_manager.save_cached_translation(data_dir, "hello", "en", "ru", "привет", engine="google")
-        hit = cache_manager.get_cached_translation(data_dir, "hello", "en", "ru", engine="google")
-        miss = cache_manager.get_cached_translation(data_dir, "hello", "en", "ru", engine="hymt")
+        with tempfile.TemporaryDirectory(prefix="cnt_cache_") as data_dir:
+            cache_manager.invalidate_translation_cache()
+            cache_manager.save_cached_translation(data_dir, "hello", "en", "ru", "привет", engine="google")
+            hit = cache_manager.get_cached_translation(data_dir, "hello", "en", "ru", engine="google")
+            miss = cache_manager.get_cached_translation(data_dir, "hello", "en", "ru", engine="hymt")
         assert hit == "привет" and miss is None, (hit, miss)
         return "hit and engine-scoped miss"
 
@@ -645,9 +654,48 @@ def check_updates():
     check(title, "self-update only where helpers exist",
           lambda: f"in-app update: {platform_support.supports_in_app_update()}")
     if not platform_support.IS_WINDOWS:
-        source = (ROOT / "src/settings_window.py").read_text(encoding="utf-8")
-        check(title, "linux is offered the release page instead",
-              lambda: "webbrowser.open(GITHUB_RELEASES_PAGE)" in source or _fail("no link path"))
+        check(title, "POSIX update controls respect install ownership", _check_posix_update_actions)
+
+
+def _check_posix_update_actions():
+    """Run the same offer through distro-owned and self-updating installs."""
+    import posix_update
+    import settings_window
+    import update_dialog
+
+    kind, suffix = ("macos", "zip") if platform_support.IS_MAC else ("appimage", "AppImage")
+    asset = f"synthetic.{suffix}"
+    url = f"https://example.test/{asset}"
+    payload = json.dumps(dict(status="ready", latest_version="9.9.9", asset_name=asset,
+                              asset_url=url, checksum_url=url + ".sha256"))
+    owner = SimpleNamespace(
+        _update_cancel_requested=threading.Event(),
+        _set_update_controls_enabled=mock.Mock(),
+        _set_parent_update_flow_active=mock.Mock(),
+        _start_update_download=mock.Mock(),
+    )
+    with (
+        mock.patch.object(update_dialog, "result") as shown,
+        mock.patch.object(posix_update, "update_target", return_value=None) as target,
+        mock.patch.object(update_dialog.QtGui.QDesktopServices, "openUrl", return_value=True) as opened,
+    ):
+        settings_window.SettingsWindow._on_update_check_result(owner, payload)
+        shown.assert_called_once_with(owner, "no_asset")
+        assert owner._update_offer is None
+
+        target.return_value = (kind, Path(asset))
+        settings_window.SettingsWindow._on_update_check_result(owner, payload)
+        shown.assert_called_with(owner, "offer")
+        owner._start_update_download.assert_not_called()
+        opened.assert_not_called()
+        panel = SimpleNamespace(owner=owner, _offer=lambda: owner._update_offer, show_result=mock.Mock())
+        update_dialog.UpdateProgressDialog.open_source(panel, "browser")
+        opened.assert_called_once()
+        assert opened.call_args.args[0].toString() == settings_window.GITHUB_RELEASES_PAGE + "tag/v9.9.9"
+        owner._start_update_download.assert_not_called()
+        update_dialog.UpdateProgressDialog._install(panel)
+        owner._start_update_download.assert_called_once_with(url, asset, "9.9.9", url + ".sha256", None, "")
+    return "managed install defers; portable install offers an explicit download or browser link"
 
 
 def main():
