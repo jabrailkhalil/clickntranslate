@@ -469,8 +469,6 @@ coll = COLLECT(
 # build now reads its own output back and refuses to finish if an executable
 # cannot serve its archive.
 def _verify_frozen_executables(dist_root):
-    from PyInstaller.archive.readers import CArchiveReader
-
     executables = [
         _os.path.join(dist_root, 'ClicknTranslate.exe'),
         _os.path.join(dist_root, '_internal', 'ArgosWorker.exe'),
@@ -483,6 +481,7 @@ def _verify_frozen_executables(dist_root):
             problems.append(f'{_os.path.basename(path)}: missing from the build')
             continue
         try:
+            from PyInstaller.archive.readers import CArchiveReader
             reader = CArchiveReader(path)
         except Exception as exc:
             problems.append(f'{_os.path.basename(path)}: unreadable archive ({exc})')
