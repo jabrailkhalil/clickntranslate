@@ -104,6 +104,7 @@ def test_actions_dialog_translations_layout_theme_and_keyboard(app, companion, l
             title, hint = assistant_action_text(language, action)
             assert checkbox.text() == title and checkbox.accessibleDescription() == hint
             assert checkbox.toolTip()
+            assert checkbox.height() >= checkbox.sizeHint().height(), (language, title)
             option = QtWidgets.QStyleOptionButton()
             checkbox.initStyleOption(option)
             style = checkbox.style()

@@ -173,6 +173,11 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         bounds = owner.screen().availableGeometry()
         factor = min(interface_scale_factor(widget=owner), max(.5, (bounds.width()-32)/420))
         scale_native_controls(self, factor)
+        for checkbox in self.checkboxes.values():
+            # The list can scroll. Keep the fully styled line height even
+            # when the screen is short and Qt picked a taller fallback font.
+            checkbox.ensurePolished()
+            checkbox.setMinimumHeight(max(checkbox.minimumHeight(), checkbox.sizeHint().height()))
         self.setMinimumWidth(round(360*factor))
         self.resize(min(round(420*factor), bounds.width()-32), min(round(420*factor), bounds.height()-32))
         install_keyboard_navigation()

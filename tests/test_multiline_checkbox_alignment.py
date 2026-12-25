@@ -23,7 +23,7 @@ def test_indicator_aligns_with_first_line_without_changing_single_line_rows(app,
     font.setPixelSize(16)
     checkbox.setFont(font)
     checkbox.setChecked(True)
-    checkbox.resize(340, 28 + (lines-1)*checkbox.fontMetrics().lineSpacing())
+    checkbox.resize(340, checkbox.sizeHint().height() + 2)
     checkbox.show()
     app.processEvents()
     try:
@@ -33,8 +33,14 @@ def test_indicator_aligns_with_first_line_without_changing_single_line_rows(app,
         contents = checkbox.style().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, checkbox)
         text = option.fontMetrics.boundingRect(contents,
             QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter | QtCore.Qt.TextShowMnemonic, checkbox.text())
-        first_center = text.top() + option.fontMetrics.lineSpacing()/2
+        first = option.fontMetrics.boundingRect(contents,
+            QtCore.Qt.AlignLeading | QtCore.Qt.AlignVCenter | QtCore.Qt.TextShowMnemonic,
+            checkbox.text().splitlines()[0])
+        first_center = text.top() + first.height()/2
         assert abs(indicator.center().y() - first_center) <= 2, (lines, rtl, indicator, text)
+        if lines == 1:
+            assert indicator == style.baseStyle().subElementRect(
+                QtWidgets.QStyle.SE_CheckBoxIndicator, option, checkbox)
         assert checkbox.rect().contains(indicator)
         image = checkbox.grab()
         if lines == 2:

@@ -1456,6 +1456,14 @@ class OpticallyCenteredPushButton(QPushButton):
             QtWidgets.QStyle.SE_PushButtonContents, option, self
         ).adjusted(2, 1, -2, -1)
 
+    def _label_ink_bounds(self, metrics):
+        return metrics.boundingRect(self.text())
+
+    def _label_fits(self, metrics):
+        bounds = self._label_ink_bounds(metrics)
+        area = self._label_area()
+        return bounds.width() <= area.width() and bounds.height() <= area.height()
+
     def label_layout(self):
         self.ensurePolished()
         area = self._label_area()
@@ -1477,11 +1485,7 @@ class OpticallyCenteredPushButton(QPushButton):
         for pixels in range(size, 11, -1):
             font.setPixelSize(pixels)
             metrics = QtGui.QFontMetricsF(font)
-            if all(
-                metrics.boundingRect(peer.text()).width() <= peer._label_area().width()
-                and metrics.boundingRect(peer.text()).height() <= peer._label_area().height()
-                for peer in peers
-            ):
+            if all(peer._label_fits(metrics) for peer in peers):
                 break
         return font, area
 
@@ -1497,7 +1501,7 @@ class OpticallyCenteredPushButton(QPushButton):
         font, area = self.label_layout()
         painter.setFont(font)
         painter.setPen(self.label_color(option))
-        bounds = QtGui.QFontMetricsF(font).boundingRect(self.text())
+        bounds = self._label_ink_bounds(QtGui.QFontMetricsF(font))
         origin = QtCore.QRectF(area).center() - bounds.center()
         origin.setY(origin.y() + self._label_offset_y)
         painter.drawText(origin, self.text())
@@ -1614,6 +1618,11 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
 
     def minimumSizeHint(self):
         return self.sizeHint()
+
+    def _label_ink_bounds(self, metrics):
+        # A fallback font's line box can include several unused pixels above
+        # the caption. Centre the painted glyphs in the fixed tab instead.
+        return metrics.tightBoundingRect(self.text())
 
     def _label_area(self):
         # QSS already pads these compact tabs. Keep one additional pixel per

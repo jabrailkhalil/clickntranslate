@@ -132,7 +132,8 @@ def test_section_buttons_and_longest_dynamic_names_fit_every_theme_and_zoom(wind
                     assert tab.width() == tab.sizeHint().width(), (context, tab.text(), tab.geometry())
                     assert metrics.horizontalAdvance(tab.text()) <= area.width(), (context, tab.text())
                     assert metrics.height() <= area.height(), (context, tab.text())
-                    ink = QtGui.QFontMetricsF(font).boundingRect(tab.text())
+                    ink = QtGui.QFontMetricsF(font).tightBoundingRect(tab.text())
+                    assert tab._label_ink_bounds(QtGui.QFontMetricsF(font)) == ink
                     assert ink.width() <= area.width(), (context, tab.text(), ink, area)
                     assert ink.height() <= area.height(), (context, tab.text(), ink, area)
                 for left, right in zip(tabs, tabs[1:]):

@@ -4346,11 +4346,23 @@ class ScreenCaptureOverlay(QWidget):
                 spacing:{round(8*factor)}px; padding:0 {round(10*factor)}px; }}
             QCheckBox:hover, QCheckBox:checked {{ border-color:{accent}; }}
         ''')
+        # The language toolbar reserves one square of the original control
+        # size for Close, even if a translated caption needs a taller row.
+        self.capture_close_button.setFixedSize(height, height)
+        install_accent_controls(self.memory_panel, dark=dark)
+        if self._area_memory_available:
+            # Arabic fallback fonts can be taller than the usual language
+            # selector. Keep both fields and the checkbox on the same row.
+            self.remember_area_checkbox.ensurePolished()
+            caption_height = self.remember_area_checkbox.sizeHint().height()
+            if caption_height > height:
+                height = caption_height
+                self.lang_combo.setFixedHeight(height)
+                if self.target_lang_combo is not None:
+                    self.target_lang_combo.setFixedHeight(height)
         self.capture_separator.setFixedHeight(max(1, height-round(8*factor)))
         self.remember_area_checkbox.setFixedHeight(height)
         self.repeat_area_button.setFixedHeight(height)
-        self.capture_close_button.setFixedSize(height, height)
-        install_accent_controls(self.memory_panel, dark=dark)
         from window_appearance import scaled_stylesheet
         self.repeat_area_button.setStyleSheet(scaled_stylesheet(button_qss(dark, 'primary', compact=True), factor))
         self.capture_close_button.setStyleSheet(scaled_stylesheet(button_qss(dark, 'close', 'QToolButton', icon=True), factor))

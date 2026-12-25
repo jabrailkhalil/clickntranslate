@@ -729,11 +729,14 @@ class AccentControlStyle(QtWidgets.QProxyStyle):
         rect = super().subElementRect(element, option, widget)
         if (element == QtWidgets.QStyle.SE_CheckBoxIndicator
                 and isinstance(widget, QtWidgets.QCheckBox) and '\n' in widget.text()):
-            # A wrapped description belongs to the first text line. Centering
-            # its indicator over the complete two/three-line paragraph made
-            # the row appear to start at a different height from its neighbour.
-            lines = widget.text().count('\n') + 1
-            offset = round((lines - 1) * option.fontMetrics.lineSpacing() / 2)
+            # Match the first rendered line. The primary font's line spacing
+            # can be smaller than the fallback glyphs used for Arabic or Hindi.
+            text = widget.text()
+            contents = super().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, widget)
+            flags = QtCore.Qt.AlignVCenter | QtCore.Qt.TextShowMnemonic
+            full = option.fontMetrics.boundingRect(contents, flags, text).height()
+            first = option.fontMetrics.boundingRect(contents, flags, text.partition('\n')[0] or ' ').height()
+            offset = round(max(0, full - first) / 2)
             rect.moveTop(max(option.rect.top(), rect.top() - offset))
         return rect
 

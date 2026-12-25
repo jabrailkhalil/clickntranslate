@@ -711,15 +711,17 @@ class SetupGuideCard(QFrame):
         self._style_actions()
         candidates = []
         if target_rect is not None:
-            gap = 10
-            spaces = (
-                QRect(bounds.left(), bounds.top(), target_rect.left() - gap - bounds.left(), bounds.height()),
-                QRect(target_rect.right() + gap + 1, bounds.top(), bounds.right() - target_rect.right() - gap, bounds.height()),
-                QRect(bounds.left(), bounds.top(), bounds.width(), target_rect.top() - gap - bounds.top()),
-                QRect(bounds.left(), target_rect.bottom() + gap + 1, bounds.width(), bounds.bottom() - target_rect.bottom() - gap),
-            )
             for compact in (False, True):
                 self._set_compact(compact)
+                # Leave a full row gap for compact cards. Taller fallback
+                # scripts can otherwise push the card onto the target itself.
+                gap = 8 if compact else 10
+                spaces = (
+                    QRect(bounds.left(), bounds.top(), target_rect.left() - gap - bounds.left(), bounds.height()),
+                    QRect(target_rect.right() + gap + 1, bounds.top(), bounds.right() - target_rect.right() - gap, bounds.height()),
+                    QRect(bounds.left(), bounds.top(), bounds.width(), target_rect.top() - gap - bounds.top()),
+                    QRect(bounds.left(), target_rect.bottom() + gap + 1, bounds.width(), bounds.bottom() - target_rect.bottom() - gap),
+                )
                 minimum_width = max(520 if compact else 230, self.layout().totalMinimumSize().width())
                 for region in spaces:
                     width = min(bounds.width() if compact else 420, region.width())
