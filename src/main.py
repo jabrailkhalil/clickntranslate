@@ -10046,8 +10046,17 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         super().dropEvent(event)
 
 
-def styled_transparent_button_qss(dark=True):
-    return button_qss(dark, "quiet", icon=True)
+def styled_transparent_button_qss(dark=True, role="quiet", theme=None):
+    """Title-bar control style: borderless, with the softer header ink.
+
+    The glyph colour matches the vector title icons and the theme toggle in
+    ``header_icons`` so every control on the header shares one tone instead of
+    stark white on dark or pure black on light.
+    """
+    from header_icons import header_icon_color
+    style = button_qss(dark, role, icon=True, theme=theme)
+    ink = header_icon_color(theme if theme is not None else dark).name()
+    return style + f"\nQPushButton {{ color: {ink}; }}"
 
 
 class TitleCloseButton(QPushButton):
@@ -12276,20 +12285,20 @@ class DarkThemeApp(QMainWindow):
         self.title_bar.setAlignment(Qt.AlignCenter)
 
         self.flag_button = ScaledIconButton(self.ui_root)
-        self.flag_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
+        self.flag_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.flag_button.clicked.connect(self.show_interface_language_menu)
         self.update_interface_language_button()
 
         self.theme_button = ScaledIconButton(self.ui_root)
         self.update_theme_icon()
         self.theme_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "theme")))
-        self.theme_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
+        self.theme_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.theme_button.clicked.connect(self.request_theme_change)
 
         self.minimize_button = ScaledIconButton(self.ui_root)
         self.minimize_button.setText("‒")
         self.minimize_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "minimize")))
-        self.minimize_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
+        self.minimize_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.minimize_button.clicked.connect(self.minimize_to_taskbar)
 
         self.document_button = ScaledIconButton(self.ui_root)
@@ -12299,7 +12308,7 @@ class DarkThemeApp(QMainWindow):
         self.document_button.setToolTip(
             tooltip_text(doc_text(self.current_interface_language, "title"))
         )
-        self.document_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
+        self.document_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.document_button.clicked.connect(
             lambda _checked=False: self.open_document_translation()
         )
@@ -12310,20 +12319,20 @@ class DarkThemeApp(QMainWindow):
         self.help_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "help")
                                                 + '\nF1 — ' + keyboard_text(self.current_interface_language, 'title')))
         self.help_button.setAccessibleDescription('F1 — ' + keyboard_text(self.current_interface_language, 'title'))
-        self.help_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
+        self.help_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.help_button.clicked.connect(self.show_help_dialog)
         self.update_help_icon()
 
         self.settings_button = ScaledIconButton(self.ui_root)
         self.settings_button.setToolTip(tooltip_text(INTERFACE_TEXT[self.current_interface_language]['settings']))
-        self.settings_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
+        self.settings_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.settings_button.clicked.connect(self.show_settings)
 
         self.close_button = TitleCloseButton(self.ui_root)
         self.close_button.setText("×")
         self.close_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "close")))
         self.close_button.setAccessibleName(ui_text(self.current_interface_language, "close"))
-        self.close_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme)))
+        self.close_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.close_button.clicked.connect(self.close)
 
         self._layout_title_buttons()
@@ -14068,13 +14077,16 @@ class DarkThemeApp(QMainWindow):
         for name in ("flag_button", "theme_button", "document_button", "help_button", "settings_button"):
             control = getattr(self, name, None)
             if control is not None:
-                set_widget_stylesheet(control, styled_transparent_button_qss(is_dark))
+                set_widget_stylesheet(control, styled_transparent_button_qss(
+                    is_dark, theme=self.current_theme))
         if picker is not None:
             self.update_interface_language_button()
 
         if hasattr(self, "minimize_button") and hasattr(self, "close_button"):
-            set_widget_stylesheet(self.minimize_button, button_qss(is_dark, "quiet", icon=True))
-            set_widget_stylesheet(self.close_button, button_qss(is_dark, "close", icon=True))
+            set_widget_stylesheet(self.minimize_button, styled_transparent_button_qss(
+                is_dark, theme=self.current_theme))
+            set_widget_stylesheet(self.close_button, styled_transparent_button_qss(
+                is_dark, role="close", theme=self.current_theme))
         # Обновить иконку кнопки помощи
         self.update_help_icon()
         self.update_theme_icon()
@@ -14259,8 +14271,12 @@ class DarkThemeApp(QMainWindow):
         if icons is None:
             icons = self._theme_icons = {}
         if self.current_theme not in icons:
-            icon_path = resource_path("icons/moon.png") if is_dark_theme(self.current_theme) else resource_path("icons/sun.png")
-            icons[self.current_theme] = QIcon(icon_path)
+            from header_icons import theme_toggle_icon
+            icons[self.current_theme] = theme_toggle_icon(
+                self.current_theme,
+                resource_path("icons/moon.png"),
+                resource_path("icons/sun.png"),
+            )
         self.theme_button.setIcon(icons[self.current_theme])
 
     def update_help_icon(self):
@@ -14389,7 +14405,7 @@ class DarkThemeApp(QMainWindow):
         self.flag_button.setCheckable(True)
         self.flag_button.setChecked(expanded)
         self.flag_button.setProperty('languagePickerExpanded', expanded)
-        style = styled_transparent_button_qss(is_dark_theme(self.current_theme))
+        style = styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme)
         self.flag_button.setStyleSheet(style)
         label = (PICKER_TEXT[self.current_interface_language][3] if expanded
                  else ui_text(self.current_interface_language, "choose_interface_language"))
