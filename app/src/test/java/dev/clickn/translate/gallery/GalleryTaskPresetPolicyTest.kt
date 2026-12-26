@@ -3,6 +3,7 @@ package dev.clickn.translate.gallery
 
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslationPresetCatalog
+import dev.clickn.translate.data.TranslatorEngine
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -11,7 +12,7 @@ class GalleryTaskPresetPolicyTest {
     @Test
     fun `task preset is recorded only when current settings match`() {
         val builtIn = TranslationPresetCatalog.builtIns().single()
-        val customSettings = Settings(model = "custom-model")
+        val customSettings = Settings(translatorEngine = TranslatorEngine.OPENAI, model = "custom-model")
         val custom = TranslationPresetCatalog.fromSettings(
             id = "custom-1",
             name = "Custom",
@@ -40,9 +41,34 @@ class GalleryTaskPresetPolicyTest {
                 expectedPresetId = builtIn.id,
             ),
             Case(
-                name = "modified active preset becomes unsaved",
+                name = "changing the active Sakura target makes the preset unsaved",
                 settings = builtIn.applyTo(Settings()).copy(
                     activeTranslationPresetId = builtIn.id,
+                    targetLang = "ru",
+                ),
+                expectedPresetId = null,
+            ),
+            Case(
+                name = "changing the active Sakura token limit makes the preset unsaved",
+                settings = builtIn.applyTo(Settings()).copy(
+                    activeTranslationPresetId = builtIn.id,
+                    localLlmMaxNewTokens = builtIn.localLlmMaxNewTokens + 64,
+                ),
+                expectedPresetId = null,
+            ),
+            Case(
+                name = "changing the inactive OpenAI model preserves the active Sakura preset",
+                settings = builtIn.applyTo(Settings()).copy(
+                    activeTranslationPresetId = builtIn.id,
+                    model = "modified-after-applying",
+                ),
+                expectedPresetId = builtIn.id,
+            ),
+            Case(
+                name = "changing the active OpenAI model makes the preset unsaved",
+                settings = custom.applyTo(Settings()).copy(
+                    translationPresets = listOf(custom),
+                    activeTranslationPresetId = custom.id,
                     model = "modified-after-applying",
                 ),
                 expectedPresetId = null,
