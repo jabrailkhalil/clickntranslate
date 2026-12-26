@@ -1371,7 +1371,7 @@
     <string name="floating_tour_language_body">Cambia el idioma de origen o de destino desde el menú flotante.</string>
     <string name="floating_tour_preset_body">Carga un perfil con los ajustes de reconocimiento, traducción, idiomas, voz y aspecto.</string>
     <string name="floating_tour_settings_body">Abre los ajustes para personalizar la aplicación.</string>
-    <string name="floating_tour_home_body">Vuelve al inicio de Click’n’Translate.</string>
+    <string name="floating_tour_home_body">Vuelve al inicio de Click\'n\'Translate.</string>
     <string name="floating_tour_word_select_body">Activa la selección de texto. Toca el botón principal y rodea el texto que quieras traducir.</string>
     <string name="floating_tour_full_screen_body">Activa la traducción de pantalla. Toca el botón principal para capturar y traducir la zona configurada.</string>
     <string name="floating_tour_input_translation_body">Activa la traducción de entrada. Toca el botón principal para traducir el texto del campo activo.</string>
@@ -1493,7 +1493,7 @@
     <string name="process_text_label">Click\'n\'Translate</string>
     <string name="process_text_translating">Traduciendo…</string>
     <string name="process_text_translate_failed">La traducción falló</string>
-    <string name="process_text_need_overlay">Permite que Click’n’Translate se muestre sobre otras aplicaciones.</string>
+    <string name="process_text_need_overlay">Permite que Click\'n\'Translate se muestre sobre otras aplicaciones.</string>
     <string name="toast_word_select_ocr_failed_format">Error de reconocimiento (%1$s) — %2$s</string>
     <string name="toast_word_select_translate_failed_format">No se pudo traducir «%1$s». %2$s</string>
     <string name="toast_tts_failed_format">Error de lectura en voz alta (%1$s)</string>

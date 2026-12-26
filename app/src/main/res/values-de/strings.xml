@@ -1371,7 +1371,7 @@
     <string name="floating_tour_language_body">Ändern Sie die Ausgangs- oder Zielsprache im schwebenden Menü.</string>
     <string name="floating_tour_preset_body">Laden Sie ein Profil für Texterkennung, Übersetzung, Sprachen, Sprachausgabe und Darstellung.</string>
     <string name="floating_tour_settings_body">Öffnen Sie die Einstellungen, um die App anzupassen.</string>
-    <string name="floating_tour_home_body">Zurück zur Startseite von Click’n’Translate.</string>
+    <string name="floating_tour_home_body">Zurück zur Startseite von Click\'n\'Translate.</string>
     <string name="floating_tour_word_select_body">Wählen Sie die Textauswahl. Tippen Sie auf die Haupttaste und markieren Sie den gewünschten Text.</string>
     <string name="floating_tour_full_screen_body">Wählen Sie die Bildschirmübersetzung. Tippen Sie auf die Haupttaste, um den festgelegten Bereich zu übersetzen.</string>
     <string name="floating_tour_input_translation_body">Wählen Sie die Eingabeübersetzung. Tippen Sie auf die Haupttaste, um den Text im aktiven Feld zu übersetzen.</string>
@@ -1493,7 +1493,7 @@
     <string name="process_text_label">Click\'n\'Translate</string>
     <string name="process_text_translating">Wird übersetzt…</string>
     <string name="process_text_translate_failed">Übersetzung fehlgeschlagen</string>
-    <string name="process_text_need_overlay">Erlauben Sie Click’n’Translate, über anderen Apps zu erscheinen.</string>
+    <string name="process_text_need_overlay">Erlauben Sie Click\'n\'Translate, über anderen Apps zu erscheinen.</string>
     <string name="toast_word_select_ocr_failed_format">OCR (%1$s) fehlgeschlagen: %2$s</string>
     <string name="toast_word_select_translate_failed_format">Übersetzung von „%1$s“ fehlgeschlagen. %2$s</string>
     <string name="toast_tts_failed_format">Sprachausgabe fehlgeschlagen (%1$s)</string>

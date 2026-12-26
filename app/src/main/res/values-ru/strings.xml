@@ -1505,7 +1505,7 @@
     <string name="process_text_label">Click\'n\'Translate</string>
     <string name="process_text_translating">Переводим…</string>
     <string name="process_text_translate_failed">Не удалось перевести</string>
-    <string name="process_text_need_overlay">Разрешите Click’n’Translate показывать окна поверх других приложений.</string>
+    <string name="process_text_need_overlay">Разрешите Click\'n\'Translate показывать окна поверх других приложений.</string>
     <string name="toast_word_select_ocr_failed_format">Ошибка распознавания (%1$s) — %2$s</string>
     <string name="toast_word_select_translate_failed_format">Не удалось перевести «%1$s». %2$s</string>
     <string name="toast_tts_failed_format">Не удалось озвучить текст (%1$s).</string>
@@ -2036,7 +2036,7 @@
     <string name="settings_search_item_floating_alpha">Непрозрачность плавающей кнопки</string>
     <string name="brand_community_label">Сообщество в Telegram</string>
     <string name="brand_join_community">Открыть Telegram</string>
-    <string name="brand_downloads_label">Посетить Clickn.dev</string>
+    <string name="brand_downloads_label">Посетить clickn.dev</string>
     <string name="settings_import_recovering">Восстанавливаем настройки</string>
     <string name="settings_import_recovery_failed">Не удалось восстановить настройки</string>
     <string name="settings_import_recovery_help">Повторите попытку, чтобы продолжить работу.</string>

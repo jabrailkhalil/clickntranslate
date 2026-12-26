@@ -34,13 +34,13 @@
     <string name="setup_ocr">Choose OCR and download models</string>
     <string name="setup_models">Translation models and API settings</string>
     <string name="setup_background">Keep translation available</string>
-    <string name="setup_background_body">If your phone stops the overlay in the background, allow background activity or remove battery restrictions for Click’n’Translate. Android settings vary by device.</string>
+    <string name="setup_background_body">If your phone stops the overlay in the background, allow background activity or remove battery restrictions for Click\'n\'Translate. Android settings vary by device.</string>
     <string name="setup_battery">Battery settings</string>
     <string name="setup_ready">Ready to try</string>
     <string name="setup_ready_body">On the Screen tab, tap Start and confirm screen sharing. Open another app and use the floating logo button to select text. Text and photo translation are available without screen capture.</string>
     <string name="setup_shortcuts">Floating button and shortcuts</string>
     <string name="setup_reopen">Run setup again</string>
-    <string name="setup_settings_unavailable">Your phone did not open that setting. Open Android settings and find Click’n’Translate manually.</string>
+    <string name="setup_settings_unavailable">Your phone did not open that setting. Open Android settings and find Click\'n\'Translate manually.</string>
     <string name="setup_restricted_settings">App info: restricted settings</string>
     <string name="language_list_pinned">Pinned languages</string>
     <string name="language_list_recent">Recently used</string>

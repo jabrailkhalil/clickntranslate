@@ -5,7 +5,7 @@
     <string name="shizuku_start_body">Capture without repeated screen sharing prompts. Install and start Shizuku separately.</string>
     <string name="shizuku_start_checking">Checking Shizuku…</string>
     <string name="shizuku_start_ready">Shizuku is ready. You can capture the screen.</string>
-    <string name="shizuku_start_permission">Shizuku is running. Allow access for Click’n’Translate.</string>
+    <string name="shizuku_start_permission">Shizuku is running. Allow access for Click\'n\'Translate.</string>
     <string name="shizuku_start_no_privilege">The service is connected, but ADB or root access is not confirmed. Restart it in Shizuku.</string>
     <string name="shizuku_start_compatibility">The compatibility service is not connected. Open the installed Shizuku manager.</string>
     <string name="shizuku_start_not_installed">Shizuku is not installed. System capture is available now.</string>

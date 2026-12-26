@@ -16,11 +16,11 @@
     <string name="floating_show_button">Afficher le bouton</string>
     <string name="overlay_pin">Épingler</string>
     <string name="overlay_unpin">Désépingler</string>
-    <string name="ocr_empty_capture_help">La zone capturée est vide ou protégée. Autorisez la capture de tout l’écran puis réessayez. Vous pouvez aussi partager le texte du message avec Clickn.</string>
-    <string name="ocr_no_text_help">Aucun texte reconnu. Sélectionnez une zone plus grande et vérifiez la langue OCR. Pour le cyrillique, utilisez un service OCR compatible ou partagez le texte avec Clickn.</string>
+    <string name="ocr_empty_capture_help">La zone capturée est vide ou protégée. Autorisez la capture de tout l’écran puis réessayez. Vous pouvez aussi partager le texte du message avec Click\'n\'Translate.</string>
+    <string name="ocr_no_text_help">Aucun texte reconnu. Sélectionnez une zone plus grande et vérifiez la langue OCR. Pour le cyrillique, utilisez un service OCR compatible ou partagez le texte avec Click\'n\'Translate.</string>
     <string name="logo_original">Original</string>
     <string name="logo_ocean">Océan</string>
     <string name="logo_mint">Menthe</string>
     <string name="logo_sunset">Coucher de soleil</string>
-    <string name="logo_choices_body">Choisissez un logo ClicknTranslate pour l’écran d’accueil. Android peut actualiser l’icône avec un léger délai.</string>
+    <string name="logo_choices_body">Choisissez un logo Click\'n\'Translate pour l’écran d’accueil. Android peut actualiser l’icône avec un léger délai.</string>
 </resources>

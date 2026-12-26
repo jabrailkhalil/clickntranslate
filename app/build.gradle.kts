@@ -56,7 +56,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.clickn.translate"
-        manifestPlaceholders["launcherLabel"] = "Clickn"
+        manifestPlaceholders["launcherLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 35
         versionCode = 47
@@ -118,7 +118,6 @@ android {
         }
         debug {
             applicationIdSuffix = if (providers.gradleProperty("previewBuild").isPresent) ".preview" else ".debug"
-            manifestPlaceholders["launcherLabel"] = "Clickn"
             isDebuggable = true
         }
         // Exercise the minified release code on-device without using a production key.
@@ -126,7 +125,7 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".validation"
             versionNameSuffix = "-validation"
-            manifestPlaceholders["launcherLabel"] = "Clickn QA"
+            manifestPlaceholders["launcherLabel"] = "@string/validation_app_name"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }

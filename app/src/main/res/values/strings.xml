@@ -14,6 +14,7 @@
     <string name="settings_auto_ocr_delete_language_confirm">Confirm deletion of %1$s?</string>
     <string name="settings_auto_ocr_description">Choose which engine Auto OCR uses for each language.</string>
     <string name="app_name">Click\'n\'Translate</string>
+    <string name="validation_app_name" translatable="false">Click\'n\'Translate QA</string>
     <!-- Common -->
     <string name="common_back">Back</string>
     <string name="common_close">Close</string>

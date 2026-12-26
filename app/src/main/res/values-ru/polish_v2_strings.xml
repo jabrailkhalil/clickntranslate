@@ -16,11 +16,11 @@
     <string name="floating_show_button">Показать кнопку</string>
     <string name="overlay_pin">Закрепить</string>
     <string name="overlay_unpin">Открепить</string>
-    <string name="ocr_empty_capture_help">В захвате пустая или защищённая область. Разрешите захват всего экрана и повторите. Также можно поделиться текстом сообщения в Clickn.</string>
-    <string name="ocr_no_text_help">Текст не распознан. Выделите область побольше и проверьте язык OCR. Для кириллицы нужен OCR с поддержкой русского; также можно поделиться текстом сообщения в Clickn.</string>
+    <string name="ocr_empty_capture_help">В захвате пустая или защищённая область. Разрешите захват всего экрана и повторите. Также можно поделиться текстом сообщения в Click\'n\'Translate.</string>
+    <string name="ocr_no_text_help">Текст не распознан. Выделите область побольше и проверьте язык OCR. Для кириллицы нужен OCR с поддержкой русского; также можно поделиться текстом сообщения в Click\'n\'Translate.</string>
     <string name="logo_original">Оригинал</string>
     <string name="logo_ocean">Океан</string>
     <string name="logo_mint">Мята</string>
     <string name="logo_sunset">Закат</string>
-    <string name="logo_choices_body">Выберите логотип ClicknTranslate для рабочего стола. Android может обновить значок с небольшой задержкой.</string>
+    <string name="logo_choices_body">Выберите логотип Click\'n\'Translate для рабочего стола. Android может обновить значок с небольшой задержкой.</string>
 </resources>

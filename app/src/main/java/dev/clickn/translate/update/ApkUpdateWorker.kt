@@ -183,7 +183,7 @@ class ApkUpdateWorker @AssistedInject constructor(
             NotificationChannel(CHANNEL, context.getString(R.string.update_notification_channel), NotificationManager.IMPORTANCE_LOW))
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("ClicknTranslate ${apk.version}")
+            .setContentTitle("${context.getString(R.string.app_name)} ${apk.version}")
             .setContentText(context.getString(R.string.update_download_progress, percent))
             .setProgress(100, percent, false).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.model_download_cancel),

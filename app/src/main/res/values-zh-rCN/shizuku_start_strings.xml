@@ -5,7 +5,7 @@
     <string name="shizuku_start_body">无需重复确认屏幕共享。需要另行安装并启动 Shizuku。</string>
     <string name="shizuku_start_checking">正在检查 Shizuku…</string>
     <string name="shizuku_start_ready">Shizuku 已就绪，可以翻译屏幕。</string>
-    <string name="shizuku_start_permission">Shizuku 正在运行，请允许 Click’n’Translate 访问。</string>
+    <string name="shizuku_start_permission">Shizuku 正在运行，请允许 Click\'n\'Translate 访问。</string>
     <string name="shizuku_start_no_privilege">服务已连接，但尚未确认 ADB 或 root 权限。请在 Shizuku 中重新启动服务。</string>
     <string name="shizuku_start_compatibility">兼容服务尚未连接，请打开已安装的 Shizuku 管理器。</string>
     <string name="shizuku_start_not_installed">尚未安装 Shizuku，系统截图方式已可使用。</string>

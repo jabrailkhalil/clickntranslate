@@ -34,13 +34,13 @@
     <string name="setup_ocr">OCR auswählen und Modelle herunterladen</string>
     <string name="setup_models">Übersetzungsmodelle und API-Einstellungen</string>
     <string name="setup_background">Übersetzung im Hintergrund</string>
-    <string name="setup_background_body">Falls dein Telefon den Übersetzer im Hintergrund beendet, erlaube die Hintergrundaktivität oder entferne die Akkubeschränkungen für Click’n’Translate. Die Bezeichnungen unterscheiden sich je nach Telefon.</string>
+    <string name="setup_background_body">Falls dein Telefon den Übersetzer im Hintergrund beendet, erlaube die Hintergrundaktivität oder entferne die Akkubeschränkungen für Click\'n\'Translate. Die Bezeichnungen unterscheiden sich je nach Telefon.</string>
     <string name="setup_battery">Akkueinstellungen</string>
     <string name="setup_ready">Bereit zum Übersetzen</string>
     <string name="setup_ready_body">Tippe im Tab Bildschirm auf Starten und bestätige die Bildschirmfreigabe. Öffne eine andere App und wähle Text über die schwebende Schaltfläche mit dem Logo aus. Text und Bilder lassen sich ohne Bildschirmaufnahme übersetzen.</string>
     <string name="setup_shortcuts">Schwebende Schaltfläche und Kurzbefehle</string>
     <string name="setup_reopen">Einrichtung erneut starten</string>
-    <string name="setup_settings_unavailable">Diese Einstellung konnte nicht geöffnet werden. Öffne die Android-Einstellungen und wähle Click’n’Translate manuell.</string>
+    <string name="setup_settings_unavailable">Diese Einstellung konnte nicht geöffnet werden. Öffne die Android-Einstellungen und wähle Click\'n\'Translate manuell.</string>
     <string name="setup_restricted_settings">App-Info: eingeschränkte Einstellungen</string>
     <string name="language_list_pinned">Angeheftete Sprachen</string>
     <string name="language_list_recent">Zuletzt verwendet</string>
