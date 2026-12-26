@@ -166,6 +166,13 @@ def _verify_mac_replacement(current, payload, env):
     _command(['/usr/bin/codesign', '--verify', '--strict', '-R', '=' + match[1], str(payload)], env)
 
 
+def _bundle_relative_executable(info):
+    executable = info.get('CFBundleExecutable')
+    if not isinstance(executable, str) or not executable or '/' in executable or executable in ('.', '..'):
+        raise ValueError('Invalid application executable')
+    return 'Contents/MacOS/' + executable
+
+
 def prepare(package, version, target=None):
     """Stage next to the target so replacement is an atomic same-volume rename."""
     import platform_support
@@ -185,6 +192,7 @@ def prepare(package, version, target=None):
     env = platform_support.system_subprocess_env()
     try:
         package = Path(package)
+        recovery_executable = None
         if kind == 'macos':
             _validate_zip(package)
             _command(['/usr/bin/ditto', '-x', '-k', str(package), str(stage)], env)
@@ -199,10 +207,10 @@ def prepare(package, version, target=None):
             if (info.get('CFBundleIdentifier') != old_info.get('CFBundleIdentifier')
                     or info.get('CFBundleShortVersionString') != version):
                 raise ValueError('The update bundle identity or version does not match')
-            executable = info.get('CFBundleExecutable', '')
-            if not executable or '/' in executable or executable in ('.', '..'):
-                raise ValueError('Invalid application executable')
-            relative_executable = 'Contents/MacOS/' + executable
+            relative_executable = _bundle_relative_executable(info)
+            recovery_executable = _bundle_relative_executable(old_info)
+            if not (current / recovery_executable).is_file():
+                raise ValueError('The installed app is missing its recovery executable')
             _verify_mac_replacement(current, payload, env)
         elif kind == 'linux-dir':
             _extract_linux(package, stage)
@@ -222,7 +230,9 @@ def prepare(package, version, target=None):
                 header = stream.read(12)
             if header[:4] != b'\x7fELF' or header[8:11] != b'AI\x02':
                 raise ValueError('The download is not a valid AppImage')
-            payload = stage / current.name
+            # The user may rename the installed AppImage to any filename,
+            # including one used by the runner, its log or recovery copy.
+            payload = stage / 'replacement.AppImage'
             shutil.copyfile(package, payload)
             payload.chmod(current.stat().st_mode | stat.S_IXUSR)
             relative_executable = ''
@@ -232,7 +242,7 @@ def prepare(package, version, target=None):
         if not launch.is_file() or (kind != 'appimage' and not os.access(launch, os.X_OK)):
             raise ValueError('The update is missing its application executable')
         return dict(kind=kind, target=str(current), payload=str(payload), stage=str(stage),
-                    executable=relative_executable, version=version)
+                    executable=relative_executable, recovery_executable=recovery_executable, version=version)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
@@ -250,10 +260,10 @@ version=$5
 parent_pid=$6
 kind=$7
 result=$8
+recovery_relative=${9-$relative}
 ack="$stage/ready"
 backup="$stage/previous"
 new_pid=
-swapped=0
 restore() {
     trap - EXIT HUP INT TERM
     if [ -n "$new_pid" ]; then
@@ -265,22 +275,33 @@ restore() {
         wait "$new_pid" 2>/dev/null || true
     fi
     if [ -e "$backup" ]; then
+        # A termination signal can arrive between mv and the next shell
+        # statement. Determine which path we own from the rename itself.
+        if [ -e "$payload" ]; then folder=$payload; else folder=$target; fi
         if [ "$kind" = linux-dir ]; then
-            for folder in "$target" "$payload"; do
-              for entry in "$folder"/* "$folder"/.[!.]* "$folder"/..?*; do
+            for entry in "$folder"/* "$folder"/.[!.]* "$folder"/..?*; do
                 if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
                 item=${entry##*/}
                 case "$item" in clickntranslate|_internal|.cnt-portable-install) continue;; esac
                 if [ ! -e "$backup/$item" ] && [ ! -L "$backup/$item" ]; then mv "$entry" "$backup/$item"; fi
-              done
             done
         fi
-        if [ "$swapped" = 1 ]; then mv "$target" "$stage/failed"; fi
+        if [ "$folder" = "$target" ] && [ -e "$target" ]; then mv "$target" "$stage/failed"; fi
+        if [ -e "$target" ] || [ -L "$target" ]; then
+            # A different process recreated the path. Do not nest the old
+            # version inside it or start an unknown program from that path.
+            printf 'Update interrupted. Previous version saved at %s\n' "$backup" > "$result" || true
+            exit 1
+        fi
         mv "$backup" "$target"
-        printf '%s\n' 'Update failed; the previous version was restored.' > "$result"
+        # Failure to write a diagnostic must not prevent recovery.
+        printf '%s\n' 'Update failed; the previous version was restored.' > "$result" || true
         launch=$target
-        if [ -n "$relative" ]; then launch="$target/$relative"; fi
-        "$launch" --show-after-update >> "$stage/recovery.log" 2>&1 &
+        if [ -n "$recovery_relative" ]; then launch="$target/$recovery_relative"; fi
+        # Open the diagnostic before spawning. If opening it fails, still
+        # start the restored app, without ever retrying an app that exits.
+        relaunch() { "$launch" --show-after-update & }
+        relaunch >> "$stage/recovery.log" 2>&1 || relaunch > /dev/null 2>&1
     else
         printf '%s\n' 'Update preparation failed; the current version was kept.' > "$result"
     fi
@@ -306,8 +327,9 @@ if [ "$kind" = linux-dir ]; then
         mv "$entry" "$payload/$item"
     done
 fi
+if [ -e "$target" ] || [ -L "$target" ]; then exit 1; fi
 mv "$payload" "$target"
-swapped=1
+if [ ! -e "$target" ]; then exit 1; fi
 launch=$target
 if [ -n "$relative" ]; then launch="$target/$relative"; fi
 "$launch" --show-after-update "--update-ack=$ack" >> "$stage/launch.log" 2>&1 &
@@ -351,7 +373,8 @@ def launch(plan, result_path):
     env['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin'
     # A new AppImage must not inherit the old one's mount or runtime flags.
     args = ['/bin/sh', str(runner), plan['target'], plan['payload'], plan['stage'],
-            plan['executable'], plan['version'], str(os.getpid()), plan['kind'], str(result_path)]
+            plan['executable'], plan['version'], str(os.getpid()), plan['kind'], str(result_path),
+            plan.get('recovery_executable') or plan['executable']]
     with (stage / 'updater.log').open('ab') as log:
         subprocess.Popen(args, cwd=stage.parent, env=env, stdin=subprocess.DEVNULL,
                          stdout=log, stderr=log, close_fds=True, start_new_session=True)

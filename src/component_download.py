@@ -68,10 +68,12 @@ class ComponentDownloader:
                         raise requests.RequestException('The saved download range was rejected')
                     response.raise_for_status()
                     if response.status_code == 206:
-                        match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', response.headers.get('Content-Range', ''))
+                        match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',
+                                             response.headers.get('Content-Range', ''), re.ASCII | re.IGNORECASE)
+                        coding = response.headers.get('Content-Encoding', 'identity').strip().lower()
                         if (not offset or not match or int(match[1]) != offset
                                 or int(match[2]) != expected - 1 or int(match[3]) != expected
-                                or response.headers.get('Content-Encoding', 'identity') != 'identity'):
+                                or coding != 'identity'):
                             path.unlink(missing_ok=True)
                             metadata.unlink(missing_ok=True)
                             raise requests.RequestException('Invalid resume response')

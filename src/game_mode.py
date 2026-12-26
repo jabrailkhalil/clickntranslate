@@ -665,6 +665,7 @@ class GameRegionSelector(QtWidgets.QWidget):
         super().__init__()
         from ocr import (
             _cached_qt_icon,
+            _capture_translation_choice,
             _translation_targets_for_source,
             get_cached_ocr_config,
             installed_ocr_language_codes,
@@ -717,12 +718,13 @@ class GameRegionSelector(QtWidgets.QWidget):
         self.undo_button.setAccessibleName(game_text(self._language, "undo_hint"))
         self.start_button.setToolTip(game_text(self._language, "start"))
         self.start_button.setAccessibleName(game_text(self._language, "start"))
-        available = set(installed_ocr_language_codes(config=self._config))
-        if str(self._config.get("translator_engine", "Google")).lower() == "argos":
-            available = {
-                code for code in available
-                if _translation_targets_for_source(code, self._config)
-            }
+        source = str(self._config.get("game_translate_source_language")
+                     or self._config.get("ocr_translate_source_language") or "en").lower()
+        target = str(self._config.get("game_translate_target_language")
+                     or self._config.get("ocr_translate_target_language") or default_target_for_source(source)).lower()
+        installed = installed_ocr_language_codes(config=self._config)
+        available, pair = _capture_translation_choice(self._config, installed, source, target)
+        self._temporary_pair = pair if pair != (source, target) else None
         for language in LANGUAGES:
             if language.code not in available:
                 continue
@@ -731,19 +733,11 @@ class GameRegionSelector(QtWidgets.QWidget):
                 language.short_label,
                 language.code,
             )
-        source = str(
-            self._config.get("game_translate_source_language")
-            or self._config.get("ocr_translate_source_language")
-            or "en"
-        )
-        source_index = self.source_combo.findData(source)
-        self.source_combo.setCurrentIndex(source_index if source_index >= 0 else 0)
-        target = str(
-            self._config.get("game_translate_target_language")
-            or self._config.get("ocr_translate_target_language")
-            or default_target_for_source(source)
-        )
-        self._fill_targets(target)
+        if not available:
+            missing_key = "no_installed_translation_pairs" if installed else "no_installed_languages"
+            self.source_combo.set_unavailable_reason(ocr_ui_text(self._language, missing_key))
+        self.source_combo.setCurrentIndex(self.source_combo.findData(pair[0]))
+        self._fill_targets(pair[1])
 
         combo_qss = """
             QComboBox { background: rgba(20, 23, 30, 248); color: #f7f8fb;
@@ -780,6 +774,7 @@ class GameRegionSelector(QtWidgets.QWidget):
                                (self.source_combo, self.swap_button, self.target_combo, self.undo_button, self.start_button))
         self._layout_controls()
         self.source_combo.currentIndexChanged.connect(self._source_changed)
+        self.target_combo.currentIndexChanged.connect(self._update_swap_enabled)
         self.target_combo.currentIndexChanged.connect(self._persist_pair)
         self.swap_button.clicked.connect(self._swap)
         self.undo_button.clicked.connect(self._undo_last_region)
@@ -878,7 +873,8 @@ class GameRegionSelector(QtWidgets.QWidget):
 
     def _fill_targets(self, selected=None):
         source = self.source_combo.currentData()
-        targets = set(self._translation_targets_for_source(str(source), self._config))
+        self.target_combo.setProperty('previousSource', source)
+        targets = set(self._translation_targets_for_source(str(source), self._config)) if source else set()
         self.target_combo.blockSignals(True)
         self.target_combo.clear()
         for language in self._available_languages:
@@ -893,35 +889,49 @@ class GameRegionSelector(QtWidgets.QWidget):
         if index < 0:
             index = self.target_combo.findData(self._default_target(str(source), selected))
         self.target_combo.setCurrentIndex(index if index >= 0 else 0)
+        if self.target_combo.currentData() is None:
+            from ocr import ocr_ui_text
+            self.target_combo.set_unavailable_reason(ocr_ui_text(self._language, "no_installed_translation_pairs"))
+        else:
+            self.target_combo.set_unavailable_reason()
         self.target_combo.blockSignals(False)
-        self._persist_pair()
+        self._update_swap_enabled()
         self._update_selection_controls()
 
     def _source_changed(self):
-        self._fill_targets(self.target_combo.currentData())
+        preferred = self.target_combo.currentData()
+        if preferred == self.source_combo.currentData():
+            preferred = self.target_combo.property('previousSource')
+        self._fill_targets(preferred)
+        self._persist_pair()
 
     def _persist_pair(self):
         source, target = self.source_combo.currentData(), self.target_combo.currentData()
-        if not source or not target or source == target:
+        if not source or not target or source == target or (source, target) == self._temporary_pair:
             return
+        self._temporary_pair = None
         from ocr import _write_ocr_config_updates
         _write_ocr_config_updates({
             "game_translate_source_language": str(source),
             "game_translate_target_language": str(target),
         })
 
+    def _update_swap_enabled(self):
+        source, target = self.source_combo.currentData(), self.target_combo.currentData()
+        enabled = bool(source and target and self.source_combo.findData(target) >= 0 and
+                       source in self._translation_targets_for_source(target, self._config))
+        self.swap_button.setEnabled(enabled)
+        return enabled
+
     def _swap(self):
+        if not self._update_swap_enabled():
+            return
         source, target = self.source_combo.currentData(), self.target_combo.currentData()
         target_index = self.source_combo.findData(target)
-        if target_index < 0:
-            return
         self.source_combo.blockSignals(True)
         self.source_combo.setCurrentIndex(target_index)
         self.source_combo.blockSignals(False)
         self._fill_targets(source)
-        reverse_index = self.target_combo.findData(source)
-        if reverse_index >= 0:
-            self.target_combo.setCurrentIndex(reverse_index)
         self._persist_pair()
 
     def paintEvent(self, _event):
@@ -1081,6 +1091,16 @@ class GameRegionSelector(QtWidgets.QWidget):
                 pass
         super().closeEvent(event)
         self.deleteLater()
+
+
+def _schedule_initial_scan(overlay, delay_ms, callback):
+    # Closing a session and deleting its widgets are separate Qt events.
+    # Keep a handle so closeEvent can cancel a pending first scan immediately.
+    timer = QtCore.QTimer(overlay)
+    timer.setSingleShot(True)
+    timer.timeout.connect(callback)
+    timer.start(delay_ms)
+    return timer
 
 
 class GameTranslationOverlay(QtWidgets.QWidget):
@@ -1246,8 +1266,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(self.interval_ms)
         self._timer.timeout.connect(self._scan_once)
-        QtCore.QTimer.singleShot(
-            180 + max(0, int(start_delay_ms)), self._start_scanning
+        self._initial_scan_timer = _schedule_initial_scan(
+            self, 180 + max(0, int(start_delay_ms)), self._start_scanning
         )
 
     def _start_scanning(self):
@@ -1735,6 +1755,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             event.accept()
 
     def closeEvent(self, event):
+        self._initial_scan_timer.stop()
         self._timer.stop()
         self._closed = True
         from ocr_readiness import end_activity
@@ -2066,7 +2087,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._timer.setInterval(self.interval_ms)
         self._timer.timeout.connect(self._scan_once)
         self._timer.start()
-        QtCore.QTimer.singleShot(220, self._scan_once)
+        self._initial_scan_timer = _schedule_initial_scan(self, 220, self._scan_once)
         from ocr_readiness import begin_activity
         begin_activity(f'game-fullscreen:{id(self)}', self.config.get('ocr_engine', ''))
 
@@ -2314,6 +2335,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         notify_current_activity('busy', f'live:{id(self)}')
         cancelled = self._translation_cancel = threading.Event()
         engine = self.engine
+        source_language, target_language = self.source_language, self.target_language
         self._revision += 1
         revision = self._revision
         self._set_status("translating")
@@ -2321,17 +2343,11 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         def work():
             error = ""
             try:
-                from ocr import _translate_screen_texts
-                from translater import translate_text
+                from ocr import _translate_screen_with_engine
 
                 ordered_texts = [normalize_game_ocr_text(item[4]) for item in lines]
-                translated_values = _translate_screen_texts(
-                    ordered_texts,
-                    lambda text, source, target: translate_text(
-                        text, source, target, engine=engine, cancel_callback=cancelled.is_set),
-                    self.source_language,
-                    self.target_language,
-                )
+                translated_values = _translate_screen_with_engine(
+                    ordered_texts, source_language, target_language, engine, cancelled.is_set)
                 if len(translated_values) != len(lines) or any(not str(value or '').strip() for value in translated_values):
                     raise ValueError('The selected provider returned an incomplete live translation')
                 blocks = []
@@ -2559,6 +2575,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         from ocr_readiness import end_activity
         end_activity(f'game-fullscreen:{id(self)}')
         notify_current_activity('idle', f'live:{id(self)}', only_if_busy=True)
+        self._initial_scan_timer.stop()
         self._timer.stop()
         self._settle_timer.stop()
         self._closed = True

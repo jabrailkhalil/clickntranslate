@@ -104,10 +104,13 @@ def send_command_status(command, path=None, *, target_pid=None):
         wire_command = command
     else:
         raise ValueError(f"Unknown command: {command}")
-    path = path or socket_path()
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.settimeout(_CONNECT_TIMEOUT)
+    client = None
     try:
+        # Failure to resolve the path or create a socket is a transport
+        # failure, not proof that no running instance exists.
+        path = path or socket_path()
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(_CONNECT_TIMEOUT)
         try:
             client.connect(path)
         except OSError as exc:
@@ -140,10 +143,11 @@ def send_command_status(command, path=None, *, target_pid=None):
     except OSError:
         return CommandStatus.FAILED
     finally:
-        try:
-            client.close()
-        except OSError:
-            pass
+        if client is not None:
+            try:
+                client.close()
+            except OSError:
+                pass
 
 
 def _socket_identity(path):

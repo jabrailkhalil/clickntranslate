@@ -204,6 +204,12 @@ def main(path, calibrate=False):
                 assert any(case['text'] for case in rows.values())
         critical = ('angel-dark54', 'king-dark54', 'another-angel-dark54', 'another-king-dark54', 'mixed-dark54')
         assert all(report['engines']['rapidocr']['cases'][case]['exact_letters_and_marks'] for case in critical)
+        if sys.platform.startswith('linux'):
+            # The Tesseract row-noise filter used to discard both complete
+            # four-word lines in light and dark screenshots.
+            rows = report['engines']['platform']['cases']
+            for name in ('angel-dark54', 'king-dark54', 'angel-light34', 'king-light34'):
+                assert rows[name]['same_base_letters'], (name, rows[name])
         for row in report.get('independent_screens', ()):
             if row['original']['exact_letters_and_marks']:
                 assert row['candidate']['exact_letters_and_marks'], (row['expected'], row['size'], row['background'])

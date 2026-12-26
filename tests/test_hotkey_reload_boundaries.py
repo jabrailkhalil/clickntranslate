@@ -198,6 +198,15 @@ class ErrorOwner(QtCore.QObject):
         return main.DarkThemeApp._flush_hotkey_registration_errors(self)
 
 
+def _wait_for_dialogs(owner, count):
+    # The 100 ms coalescing timer starts when Qt delivers the queued signal.
+    # A busy event loop can spend longer than that finishing earlier work.
+    deadline = QtCore.QDeadlineTimer(2000)
+    while len(owner.dialogs) < count and not deadline.hasExpired():
+        QTest.qWait(10)
+    assert len(owner.dialogs) == count
+
+
 def test_seven_real_queued_failures_share_one_dialog_and_a_later_failure_still_reports():
     owner = ErrorOwner()
     dispatcher = main._HotkeyErrorDispatcher()
@@ -208,13 +217,10 @@ def test_seven_real_queued_failures_share_one_dialog_and_a_later_failure_still_r
         thread.start()
         thread.join(3)
         assert not thread.is_alive() and owner.dialogs == []
-        QtWidgets.QApplication.processEvents()
-        QTest.qWait(150)
-        assert len(owner.dialogs) == 1
+        _wait_for_dialogs(owner, 1)
         assert all(shortcut in owner.dialogs[0][1] for shortcut in shortcuts)
         dispatcher.registration_failed.emit('Ctrl+Alt+F24')
-        QTest.qWait(150)
-        assert len(owner.dialogs) == 2
+        _wait_for_dialogs(owner, 2)
         assert 'Ctrl+Alt+F24' in owner.dialogs[-1][1]
     finally:
         owner.deleteLater()
@@ -240,8 +246,7 @@ def test_shortcut_error_renders_symbol_text_without_interpreting_it_as_html():
     owner = ErrorOwner()
     try:
         owner._on_hotkey_registration_failed('Ctrl+<fixture>&')
-        QTest.qWait(150)
-        assert len(owner.dialogs) == 1
+        _wait_for_dialogs(owner, 1)
         assert 'Ctrl+&lt;fixture&gt;&amp;' in owner.dialogs[0][1]
         assert '<fixture>' not in owner.dialogs[0][1]
     finally:
@@ -267,9 +272,8 @@ def test_failures_arriving_during_a_modal_dialog_wait_until_it_closes():
     owner._show_hotkey_error_dialog = modal
     try:
         owner._on_hotkey_registration_failed('Ctrl+Alt+F23')
-        QTest.qWait(420)
+        _wait_for_dialogs(owner, 2)
         assert maximum == 1
-        assert len(owner.dialogs) == 2
         assert 'Ctrl+Alt+F23' in owner.dialogs[0][1]
         assert 'Ctrl+Alt+F24' in owner.dialogs[1][1]
     finally:

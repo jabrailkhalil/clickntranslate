@@ -75,15 +75,26 @@ def screen_identity(screen):
         if value:
             identity[key] = str(value)
     identity['dpi'] = round(float(getattr(screen, 'logicalDotsPerInch', lambda: 96.)()), 2)
+    # Qt may report the same logical DPI at different device-pixel scales.
+    device_scale = getattr(screen, 'devicePixelRatio', None)
+    if device_scale is not None:
+        identity['dpr'] = round(float(device_scale()), 4)
     return identity
 
 
 def encode_area(rect, screen):
     rect = QtCore.QRect(rect).normalized()
-    if screen is None or not screen.geometry().contains(rect) or rect.width() < 8 or rect.height() < 8 or rect.width()*rect.height() < 180:
+    if screen is None or rect.width() < 8 or rect.height() < 8 or rect.width()*rect.height() < 180:
         return None
-    local = rect.translated(-screen.geometry().topLeft())
-    return {'version': 1, 'screen': screen_identity(screen), 'rect': list(local.getRect())}
+    try:
+        bounds = screen.geometry()
+        if not bounds.contains(rect):
+            return None
+        local = rect.translated(-bounds.topLeft())
+        identity = screen_identity(screen)
+    except RuntimeError:
+        return None  # The underlying QScreen may have disappeared.
+    return {'version': 1, 'screen': identity, 'rect': list(local.getRect())}
 
 
 def validated_area(value):
@@ -109,6 +120,11 @@ def validated_area(value):
     if width < 8 or height < 8 or width*height < 180 or x+width > size[0] or y+height > size[1]:
         return None
     clean = {'name': identity['name'], 'size': list(size), 'dpi': dpi}
+    if 'dpr' in identity:
+        scale = identity['dpr']
+        if type(scale) not in (int, float) or not 0 < scale < 100 or not math.isfinite(scale):
+            return None
+        clean['dpr'] = scale
     for key in ('serialNumber', 'manufacturer', 'model'):
         if key in identity:
             if not isinstance(identity[key], str) or len(identity[key]) > 2000:
@@ -121,11 +137,19 @@ def resolve_area(value, screen):
     value = validated_area(value)
     if screen is None or value is None:
         return None
-    stored, current = value['screen'], screen_identity(screen)
-    if stored != current:
+    stored = value['screen']
+    try:
+        current = screen_identity(screen)
+        # Old profiles had no device scale. The fresh preview still binds to
+        # the full current identity, including scale, before any capture.
+        if 'dpr' not in stored:
+            current.pop('dpr', None)
+        if stored != current:
+            return None
+        local = QtCore.QRect(*value['rect'])
+        global_rect = local.translated(screen.geometry().topLeft())
+    except RuntimeError:
         return None
-    local = QtCore.QRect(*value['rect'])
-    global_rect = local.translated(screen.geometry().topLeft())
     return global_rect if encode_area(global_rect, screen) is not None else None
 
 

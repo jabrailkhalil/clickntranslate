@@ -38,7 +38,7 @@ ALIASES = {"enter": "return", "esc": "escape", "del": "delete", "pgup": "pageup"
 MODIFIERS = {"ctrl": 256, "control": 256, "alt": 2048, "option": 2048,
              "shift": 512, "cmd": 256, "command": 256, "meta": 4096,
              "win": 4096, "super": 4096}
-CYRILLIC = dict(zip("йцукенгшщзфывапролджэячсмитьбюхъ", "qwertyuiopasdfghjkl;'zxcvbnm,.[]"))
+CYRILLIC = dict(zip("йцукенгшщзфывапролджэячсмитьбюхъё", "qwertyuiopasdfghjkl;'zxcvbnm,.[]`"))
 
 
 def parse_hotkey(text):

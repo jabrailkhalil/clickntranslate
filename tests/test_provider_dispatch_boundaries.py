@@ -24,15 +24,18 @@ def test_document_labels_preserve_completed_prefix_and_cached_tail_after_rejecti
     monkeypatch.setattr(api, 'translate', translate)
     # Populate the cache through the same public label accepted by scalar
     # translation, then use it in a later document operation.
-    assert translater.translate_text(chunks[2].text, 'en', 'ru', engine=selected) == 'READY'
+    assert chunks[2].text == 'Cached.\n\n'
+    assert translater.translate_text(chunks[2].text, 'en', 'ru', engine=selected) == 'READY\n\n'
     translate.reset_mock()
     translate.side_effect = ['COMPLETED', api.ProviderError('Controlled rejection', status_code=status)]
     output, results = documents.translate_document_text(source, 'en', 'ru', provider_engine=selected, max_chars=10)
     assert [result.index for result in results] == [0, 1, 2, 3]
-    assert results[0].translated_text.strip() == 'COMPLETED' and not results[0].error
-    assert results[2].translated_text.strip() == 'READY' and not results[2].error
+    assert results[0].translated_text == 'COMPLETED\n\n' and not results[0].error
+    assert results[2].translated_text == 'READY\n\n' and not results[2].error
     assert results[1].error and results[3].error == results[1].error
-    assert output.startswith('COMPLETED') and 'READY' in output
+    assert output.split('\n\n') == [
+        'COMPLETED', results[1].translated_text.rstrip(), 'READY', results[3].translated_text,
+    ]
     assert translate.call_count == 2
 
 
@@ -87,7 +90,7 @@ def test_mymemory_success_accepts_numeric_or_string_status_and_can_be_cached(api
 def test_mymemory_malformed_status_does_not_accept_or_cache_a_translation(api_config, monkeypatch, invalid):
     get = mock.Mock(return_value=response(invalid))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(get=get))
-    with pytest.raises(Exception, match='MyMemory error: Controlled rejection') as failure:
+    with pytest.raises(RuntimeError, match='^MyMemory error: Translation failed$') as failure:
         translater.translate_text('Source.', 'en', 'ru', engine='mymemory')
     assert translater._provider_status_code(failure.value) is None
     assert not hasattr(failure.value, 'response')
@@ -100,7 +103,7 @@ def test_mymemory_malformed_status_does_not_accept_or_cache_a_translation(api_co
 def test_mymemory_status_string_rejects_nondecimal_code_grammar(api_config, monkeypatch, invalid):
     get = mock.Mock(return_value=response(invalid))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(get=get))
-    with pytest.raises(RuntimeError, match='MyMemory error: Controlled rejection') as failure:
+    with pytest.raises(RuntimeError, match='^MyMemory error: Translation failed$') as failure:
         translater.translate_text('Source.', 'en', 'ru', engine='mymemory')
     assert failure.value.status_code is None
     assert translater._TranslationCache('en', 'ru').get('Source.', 'mymemory') is None
@@ -118,7 +121,7 @@ def test_mymemory_status_string_accepts_trimmed_ascii_code(api_config, monkeypat
 def test_mymemory_rejection_retains_only_safe_integer_status_metadata(api_config, monkeypatch, status):
     get = mock.Mock(return_value=response(status))
     monkeypatch.setattr(translater, '_get_http_session', lambda: SimpleNamespace(get=get))
-    with pytest.raises(RuntimeError, match='MyMemory error: Controlled rejection') as failure:
+    with pytest.raises(RuntimeError, match=rf'^MyMemory error: Translation failed \({int(status)}\)$') as failure:
         translater.translate_text('Source.', 'en', 'ru', engine='mymemory')
     assert type(failure.value.status_code) is int
     assert failure.value.status_code == int(status)

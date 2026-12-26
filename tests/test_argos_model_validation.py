@@ -15,7 +15,7 @@ def runtime(translate, pairs=(('es', 'en'),)):
     return SimpleNamespace(
         arg_pkg=SimpleNamespace(get_installed_packages=lambda: packages, settings=SimpleNamespace()),
         arg_tr=SimpleNamespace(get_installed_languages=languages),
-        _ensure_argos_available=lambda: True,
+        _ensure_argos_available=lambda *, strict_installed_packages: strict_installed_packages,
         _invalidate_argos_cache=Mock(),
         _try_argos_translate_local=Mock(side_effect=translate),
     )

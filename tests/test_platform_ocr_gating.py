@@ -96,7 +96,7 @@ class TesseractDataDiscoveryTest(unittest.TestCase):
             resolved = self.ocr._configure_installed_tesseract_data("/usr/bin/tesseract", "eng")
 
         self.assertEqual(resolved, self.temp_dir)
-        self.assertEqual(os.environ["TESSDATA_PREFIX"], self.temp_dir)
+        self.assertNotIn('TESSDATA_PREFIX', os.environ)
 
     def test_binary_that_reports_the_language_is_trusted(self):
         """A packaged Tesseract may hide its data somewhere we cannot guess."""

@@ -158,3 +158,30 @@ def show_replacement_error(language):
     box.setIcon(StyledMessageBox.Warning)
     box.setStandardButtons(StyledMessageBox.Ok)
     box.exec_()
+
+
+SETTINGS_READ_ERROR = {
+    'en': 'Could not read the settings file. It was not changed. Restore access to the file, then open the app again.',
+    'ru': 'Не удалось прочитать файл настроек. Он не изменён. Восстановите доступ к файлу и запустите приложение снова.',
+    'de': 'Die Einstellungsdatei konnte nicht gelesen werden. Sie wurde nicht geändert. Stellen Sie den Zugriff wieder her und starten Sie die App neu.',
+    'es': 'No se pudo leer el archivo de ajustes. No se ha modificado. Restaura el acceso al archivo y vuelve a abrir la aplicación.',
+    'fr': 'Impossible de lire le fichier de réglages. Il n’a pas été modifié. Rétablissez l’accès au fichier, puis relancez l’application.',
+    'zh': '无法读取设置文件。文件未被修改。请恢复对该文件的访问权限，然后重新打开应用。',
+    'pt': 'Não foi possível ler o arquivo de configurações. Ele não foi alterado. Restabeleça o acesso ao arquivo e abra o aplicativo novamente.',
+    'it': 'Impossibile leggere il file delle impostazioni. Il file non è stato modificato. Ripristina l’accesso e riapri l’app.',
+    'ar': 'تعذّرت قراءة ملف الإعدادات. لم يُعدّل الملف. استعد إمكانية الوصول إليه، ثم افتح التطبيق من جديد.',
+    'tr': 'Ayar dosyası okunamadı. Dosya değiştirilmedi. Dosya erişimini yeniden sağlayın ve uygulamayı tekrar açın.',
+    'hi': 'सेटिंग्स फ़ाइल पढ़ी नहीं जा सकी। इसमें कोई बदलाव नहीं किया गया। फ़ाइल की पहुँच बहाल करें और ऐप फिर से खोलें।',
+    'id': 'Berkas pengaturan tidak dapat dibaca. Berkas tidak diubah. Pulihkan akses ke berkas, lalu buka kembali aplikasi.',
+}
+
+
+def show_settings_read_error(language):
+    box = StyledMessageBox()
+    box.setInterfaceLanguage(language)
+    box.setWindowTitle("Click'n'Translate")
+    box.setText(SETTINGS_READ_ERROR.get(language, SETTINGS_READ_ERROR['en']))
+    box.setIcon(StyledMessageBox.Warning)
+    box.setStandardButtons(StyledMessageBox.Ok)
+    box.exec_()
+    box.deleteLater()

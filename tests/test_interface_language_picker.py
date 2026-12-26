@@ -272,6 +272,10 @@ def test_outer_contour_covers_corner_cell_fills_at_fractional_scales(window, app
         window.toggle_theme()
     window.set_interface_language('ar')
     from classic_style import classic_palette
+    from interface_language_picker import InterfaceLanguagePicker
+    # Exercise corner cell fills with all rows visible. A compact composer may
+    # legitimately need vertical scrolling; that has its own outline test.
+    window.main_text_section.setMinimumHeight(InterfaceLanguagePicker.PANEL_HEIGHT)
     edge = QtGui.QColor(classic_palette(dark)['border'])
     controller = window._ui_scale_controller
     viewport = controller.view.viewport()

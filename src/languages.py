@@ -330,9 +330,12 @@ def translator_api_code(code, engine):
     return language.code
 
 
-def default_target_for_source(source_code, preferred_target=None):
+def default_target_for_source(source_code, preferred_target=None, *, previous_source=None):
+    """Keep the target or reverse the pair if the user picked that target as source."""
     source_code = (source_code or "en").lower()
     preferred_target = (preferred_target or "").lower()
+    if source_code == preferred_target and previous_source:
+        preferred_target = previous_source.lower()
     if preferred_target and preferred_target != source_code and preferred_target in LANGUAGE_BY_CODE:
         return preferred_target
     if source_code in {"auto", "universal"}:
@@ -340,6 +343,27 @@ def default_target_for_source(source_code, preferred_target=None):
     if source_code != "ru":
         return "ru"
     return "en"
+
+
+def available_translation_pair(source, target, sources, pairs=None):
+    """Resolve a saved pair against ordered sources, keeping its destination.
+
+    An unrestricted translator supports all distinct languages. Offline routes
+    are explicit, and the caller has already excluded sources with no routes.
+    """
+    if not sources:
+        return source, target
+
+    def supports(src, dst):
+        return src != dst and dst in LANGUAGE_BY_CODE and (pairs is None or (src, dst) in pairs)
+
+    if source in sources and supports(source, target):
+        return source, target
+    for candidate in sources:
+        if supports(candidate, target):
+            return candidate, target
+    fallback = source if source in sources else sources[0]
+    return next((fallback, item.code) for item in LANGUAGES if supports(fallback, item.code))
 
 
 _LATIN_STOPWORDS = {

@@ -550,6 +550,8 @@ class DropDownCombo(QComboBox):
         self._language_popup_anchor = None
         self._language_popup_bounds = None
         self._popup_filter_installed = False
+        self._popup_host_handle = None
+        self._prepared_popup_metrics = None
         self._popup_layout_timer = QtCore.QTimer(self)
         self._popup_layout_timer.setSingleShot(True)
         self._popup_layout_timer.timeout.connect(self._layout_open_popup)
@@ -579,6 +581,8 @@ class DropDownCombo(QComboBox):
         """
         self._popup_background = str(colour or "")
         self._paint_popup_frame()
+        if self._popup_filter_installed:
+            self._queue_popup_layout()
 
     def _paint_popup_frame(self):
         view = self.view()
@@ -627,13 +631,18 @@ class DropDownCombo(QComboBox):
             popup.layout().setContentsMargins(inset, inset, inset, inset)
             popup.layout().setSpacing(max(2, round(2*factor)))
 
+    def _popup_metrics(self):
+        from combo_popup import popup_host_factor
+        surface = getattr(self, '_popup_background', '') or self.palette().color(QtGui.QPalette.Text)
+        return popup_host_factor(self), self.font(), surface, self.layoutDirection()
+
     def _prepare_popup(self):
         # Polish the list before QComboBox measures it for the first opening.
         # Its native popup lives outside the dialog's font/scale traversal.
         self.ensurePolished()
         view = self.view()
-        from combo_popup import popup_font, popup_host_factor
-        self._popup_metrics_host_factor = popup_host_factor(self)
+        from combo_popup import popup_font
+        self._prepared_popup_metrics = self._popup_metrics()
         font = popup_font(self)
         if view.font() != font:
             view.setFont(font)
@@ -694,31 +703,32 @@ class DropDownCombo(QComboBox):
             import weakref
             app._cnt_open_combo = weakref.ref(self)
             app.installEventFilter(self)
+            if not self._popup_filter_installed:
+                self._popup_host_handle = native_window_parent(self).window().windowHandle()
+                if self._popup_host_handle is not None:
+                    self._popup_host_handle.screenChanged.connect(self._queue_popup_layout)
             self._popup_filter_installed = True
         # Cocoa synchronizes a newly created QGraphicsProxyWidget after Show.
         # That can overwrite the scene position with unscaled window coordinates.
         self._queue_popup_layout()
 
     def _sync_popup_host_metrics(self):
-        from combo_popup import popup_host_factor
-        factor = popup_host_factor(self)
-        if factor != getattr(self, '_popup_metrics_host_factor', factor):
+        # An open native popup can outlive a scale change of its proxy canvas.
+        if self._uses_native_popup():
+            self._popup_native_factor = widget_global_rect(self).width() / max(1, self.width())
+        if self._popup_metrics() != self._prepared_popup_metrics:
             # Qt may attach or retain a scene proxy during Show despite the
-            # requested bypass. Rebuild chrome in the actual host's units
-            # before positioning; do not retain a previously oversized width.
+            # requested bypass. The native list and search field also need the
+            # current dialog palette and font when the theme changes in place.
             self._language_popup_size = None
             self.itemDelegate().invalidate_metrics()
-            search = getattr(self, '_language_search', None)
-            query = search.text() if search is not None else ''
             categories = getattr(self, '_provider_category_bar', None)
             category = categories.tabData(categories.currentIndex()) if categories is not None else None
             from language_search import prepare_language_search
             from provider_categories import prepare_categories
-            prepare_language_search(self)
+            prepare_language_search(self, preserve_query=True)
             prepare_categories(self)
             self._prepare_popup()
-            if query:
-                self._language_search.setText(query)
             if category is not None:
                 for index in range(categories.count()):
                     if categories.tabData(index) == category:
@@ -742,6 +752,9 @@ class DropDownCombo(QComboBox):
                 app._cnt_open_combo = lambda: None
             if self._popup_filter_installed:
                 app.removeEventFilter(self)
+        handle, self._popup_host_handle = self._popup_host_handle, None
+        if handle is not None and not sip.isdeleted(handle):
+            handle.screenChanged.disconnect(self._queue_popup_layout)
         self._popup_filter_installed = False
 
     def _combo_at_global_point(self, watched, point):
@@ -773,12 +786,15 @@ class DropDownCombo(QComboBox):
                                  event.button(), event.buttons(), event.modifiers())
         QtWidgets.QApplication.sendEvent(self, press)
 
+    def _uses_native_popup(self):
+        return sys.platform in ('win32', 'darwin') and getattr(self.window(), '_ui_native_owner', None) is not None
+
     def _prepare_native_popup(self):
         # Scene popups cannot extend below the fixed application canvas.
         # Native child popups can use the desktop space beneath lower fields.
         popup = self.view().window()
         before = getattr(self, '_popup_native_factor', 1.)
-        if sys.platform in ('win32', 'darwin') and getattr(self.window(), '_ui_native_owner', None) is not None:
+        if self._uses_native_popup():
             popup.setWindowFlag(Qt.BypassGraphicsProxyWidget, True)
             self._popup_native_factor = widget_global_rect(self).width() / max(1, self.width())
         else:
@@ -805,6 +821,15 @@ class DropDownCombo(QComboBox):
                 self.hidePopup()
             elif event_type == QtCore.QEvent.Hide and watched is self:
                 self.hidePopup()
+            elif watched is self and event_type in (QtCore.QEvent.PaletteChange, QtCore.QEvent.FontChange,
+                                                     QtCore.QEvent.StyleChange, QtCore.QEvent.LayoutDirectionChange):
+                self._queue_popup_layout()
+            elif event_type in (QtCore.QEvent.Move, QtCore.QEvent.Resize) and isinstance(watched, QtWidgets.QWidget):
+                # The native popup receives no move when a parent window or
+                # the viewport hosting a QGraphicsProxyWidget changes screens.
+                if (watched is self or watched is native_window_parent(self).window()
+                        or watched.isAncestorOf(self)):
+                    self._queue_popup_layout()
         if (getattr(self, '_popup_layout_timer', None) is not None
                 and watched is self.view().window()):
             if event.type() == QtCore.QEvent.Paint:
@@ -1339,6 +1364,9 @@ class OpticallyCenteredPushButton(QPushButton):
             QtWidgets.QStyle.SE_PushButtonContents, option, self
         ).adjusted(2, 1, -2, -1)
 
+    def _label_ink_bounds(self, metrics):
+        return metrics.boundingRect(self.text())
+
     def label_layout(self):
         self.ensurePolished()
         area = self._label_area()
@@ -1361,8 +1389,8 @@ class OpticallyCenteredPushButton(QPushButton):
             font.setPixelSize(pixels)
             metrics = QtGui.QFontMetricsF(font)
             if all(
-                metrics.boundingRect(peer.text()).width() <= peer._label_area().width()
-                and metrics.boundingRect(peer.text()).height() <= peer._label_area().height()
+                peer._label_ink_bounds(metrics).width() <= peer._label_area().width()
+                and peer._label_ink_bounds(metrics).height() <= peer._label_area().height()
                 for peer in peers
             ):
                 break
@@ -1380,7 +1408,7 @@ class OpticallyCenteredPushButton(QPushButton):
         font, area = self.label_layout()
         painter.setFont(font)
         painter.setPen(self.label_color(option))
-        bounds = QtGui.QFontMetricsF(font).boundingRect(self.text())
+        bounds = self._label_ink_bounds(QtGui.QFontMetricsF(font))
         origin = QtCore.QRectF(area).center() - bounds.center()
         origin.setY(origin.y() + self._label_offset_y)
         painter.drawText(origin, self.text())
@@ -1497,6 +1525,11 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
 
     def minimumSizeHint(self):
         return self.sizeHint()
+
+    def _label_ink_bounds(self, metrics):
+        # For fallback scripts, boundingRect includes the full font line box.
+        # Centre the actual glyphs instead of shrinking an already fitting label.
+        return metrics.tightBoundingRect(self.text())
 
     def _label_area(self):
         # QSS already pads these compact tabs. Keep one additional pixel per
@@ -6913,13 +6946,14 @@ class OcrLanguageManagerDialog(QDialog):
         self._engine_states_ready.connect(self._on_engine_states_ready)
         # These callbacks belong to this dialog. A bare singleShot lambda can
         # outlive it when the app closes before the first event-loop turn.
+        self._deferred_initial_reads = set()
         self._initial_probe_timer = QtCore.QTimer(self)
         self._initial_probe_timer.setSingleShot(True)
-        self._initial_probe_timer.timeout.connect(lambda: self._start_runtime_probe())
+        self._initial_probe_timer.timeout.connect(self._initial_read)
         self._initial_probe_timer.start(0)
         self._initial_catalog_timer = QtCore.QTimer(self)
         self._initial_catalog_timer.setSingleShot(True)
-        self._initial_catalog_timer.timeout.connect(lambda: self._start_argos_catalog_refresh(True))
+        self._initial_catalog_timer.timeout.connect(self._initial_read)
         self._initial_catalog_timer.start(0)
         self._ensure_engine_table(self._active_engine_table())
         self._refresh_activation()
@@ -7196,8 +7230,23 @@ class OcrLanguageManagerDialog(QDialog):
         from ui_scaling import center_window
         center_window(self, owner=self.owner)
 
+    def _initial_read(self):
+        # A dialog can be closed before its first event-loop turn, or
+        # constructed well before it is shown. Neither should start an
+        # import probe or a catalog download on a hidden window.
+        timer = self.sender()
+        if not self.isVisible():
+            self._deferred_initial_reads.add(timer)
+        elif timer is self._initial_probe_timer:
+            self._start_runtime_probe()
+        else:
+            self._start_argos_catalog_refresh(True)
+
     def showEvent(self, event):
         super().showEvent(event)
+        for timer in self._deferred_initial_reads:
+            timer.start(0)
+        self._deferred_initial_reads.clear()
         if not self._centered_once:
             self._centered_once = True
             self._center_on_owner()
@@ -7731,6 +7780,7 @@ class OcrLanguageManagerDialog(QDialog):
             self._runtime_probe_pending = True
             return
         self._initial_probe_timer.stop()
+        self._deferred_initial_reads.discard(self._initial_probe_timer)
         if self._runtime_probe_start_error and self.task_status_label.text() == self._runtime_probe_start_error:
             self.task_status_label.clear()
             self.task_status_label.hide()
@@ -8458,7 +8508,8 @@ class OcrLanguageManagerDialog(QDialog):
         return tess_cmd, ocr._tesseract_data_directories(tess_cmd)
 
     def _tesseract_language_installed(self, tess_code, data_dirs):
-        return any(os.path.isfile(os.path.join(path, f"{tess_code}.traineddata")) for path in data_dirs)
+        import ocr
+        return any(ocr._tesseract_model_present(path, tess_code) for path in data_dirs)
 
     def _populate_tesseract_table(self, table):
         tess_cmd, data_dirs = self._tesseract_data_dirs()
@@ -8794,6 +8845,7 @@ class OcrLanguageManagerDialog(QDialog):
             self._argos_refresh_pending = bool(self._argos_refresh_pending or refresh)
             return
         self._initial_catalog_timer.stop()
+        self._deferred_initial_reads.discard(self._initial_catalog_timer)
         self._argos_catalog_request_active = True
         self._argos_catalog_loading = True
         self._argos_catalog_error = ""
@@ -8808,21 +8860,27 @@ class OcrLanguageManagerDialog(QDialog):
         error = ""
         packages = None
         catalog = None
-        load_sizes = refresh and managed_install_supported()
+        managed = managed_install_supported()
+        load_sizes = refresh and managed
         try:
             import translater
-            if load_sizes:
+            if managed:
                 from component_catalog import component_store_path
                 from component_store import ComponentStore
                 from component_argos import catalog_rows
                 store = ComponentStore(component_store_path())
                 previous = self._verified_catalog
                 with self._catalog_read_lock:
-                    with store.lock():
-                        catalog = self._refresh_catalog(store, previous)
-                    self._package_sizes_ready.emit(catalog)
+                    if refresh:
+                        with store.lock():
+                            catalog = self._refresh_catalog(store, previous)
+                        self._package_sizes_ready.emit(catalog)
+                    else:
+                        # Reopening the dialog and completing a language task
+                        # are local actions. Never fetch the SDK index here.
+                        catalog = self._verified_catalog
                     # catalog_rows acquires its own store lock for installed models.
-                    packages = catalog_rows(refresh=True, catalog_loader=lambda _root: catalog)
+                    packages = catalog_rows(refresh=catalog is not None, catalog_loader=lambda _root: catalog)
             else:
                 packages = translater.argos_package_catalog(refresh=refresh)
         except Exception as exc:
@@ -8834,11 +8892,20 @@ class OcrLanguageManagerDialog(QDialog):
                     self._package_sizes_ready.emit(error)
                 except RuntimeError:
                     pass
-            if refresh:
+            if managed:
+                packages = []  # No verified download choices, but keep local models below.
+            elif refresh:
                 try:
                     packages = translater.argos_package_catalog(refresh=False)
                 except Exception:
                     pass
+        if managed:
+            try:
+                from component_argos import with_local_directions
+                from translater import argos_installed_direct_pairs_fast
+                packages = with_local_directions(packages, argos_installed_direct_pairs_fast())
+            except (ImportError, OSError, ValueError) as exc:
+                error = error or str(exc)
         try:
             self._argos_result_ready.emit(str(error), packages)
         except RuntimeError:
@@ -10960,7 +11027,10 @@ class SettingsWindow(QWidget):
             value = int(self.ui_scale_value.text().strip().rstrip('%'))
         except ValueError:
             value = controller.effective_percent if controller is not None else DEFAULT_SCALE
-        return max(MIN_SCALE, min(controller.maximum_percent if controller is not None else MAX_SCALE, value))
+        # A tiny secondary display may temporarily fit less than MIN_SCALE.
+        # Returning MIN_SCALE here would overwrite a larger saved preference
+        # even when the user simply accepts the displayed value.
+        return min(controller.maximum_percent if controller is not None else MAX_SCALE, max(MIN_SCALE, value))
 
     def _commit_ui_scale(self):
         controller = getattr(self.parent, '_ui_scale_controller', None)
@@ -10991,7 +11061,7 @@ class SettingsWindow(QWidget):
         controller = getattr(self.parent, '_ui_scale_controller', None)
         apply_scale = getattr(self.parent, 'set_ui_scale_percent', None)
         if controller is not None and callable(apply_scale):
-            value = max(MIN_SCALE, min(controller.maximum_percent, self._read_ui_scale_value() + direction * SCALE_STEP))
+            value = min(controller.maximum_percent, max(MIN_SCALE, self._read_ui_scale_value() + direction * SCALE_STEP))
             if value != controller.effective_percent:
                 apply_scale(value, anchor_widget=anchor_widget)
             else:
@@ -11061,6 +11131,10 @@ class SettingsWindow(QWidget):
                 apply()
         self.parent.save_config()
         _invalidate_main_config_cache()  # Сбрасываем кэш после сохранения
+        if key == 'translator_engine':
+            retire = getattr(self.parent, '_retire_main_translation_if_changed', None)
+            if callable(retire):
+                retire()
         complete = getattr(self.parent, "_complete_guide_setting", None)
         if callable(complete):
             complete(key)
@@ -11168,6 +11242,8 @@ class SettingsWindow(QWidget):
         if source_combo is None or target_combo is None:
             return
         selected_target = target_combo.currentData()
+        if source_combo.currentData() == selected_target:
+            selected_target = target_combo.property('previousSource')
         self._populate_game_targets(selected_target)
         self._save_game_language_pair()
 
@@ -11178,6 +11254,7 @@ class SettingsWindow(QWidget):
             return
         source = source_combo.currentData()
         source = str(source) if source else None
+        target_combo.setProperty('previousSource', source)
         preferred = str(
             selected_target
             or self.parent.config.get("game_translate_target_language")
@@ -11236,26 +11313,20 @@ class SettingsWindow(QWidget):
         target_combo = getattr(self, "game_target_combo", None)
         if source_combo is None or target_combo is None:
             return
-        current_source = str(
-            self.parent.config.get("game_translate_source_language")
-            or "en"
-        )
+        current_source = str(self.parent.config.get("game_translate_source_language") or "en").lower()
+        current_target = str(self.parent.config.get("game_translate_target_language") or "ru").lower()
         config = dict(self.parent.config)
         empty_key = "no_installed_languages"
         if fast:
             available = {current_source}
         else:
             try:
-                from ocr import installed_ocr_language_codes
+                from ocr import _capture_translation_choice, installed_ocr_language_codes
                 available = set(installed_ocr_language_codes(config=config))
-                if str(config.get("translator_engine", "google")).lower() == "argos":
-                    if available:
-                        empty_key = "no_installed_translation_pairs"
-                    from ocr import _translation_targets_for_source
-                    available = {
-                        source for source in available
-                        if _translation_targets_for_source(source, config)
-                    }
+                if available:
+                    empty_key = "no_installed_translation_pairs"
+                available, (current_source, current_target) = _capture_translation_choice(
+                    config, available, current_source, current_target)
             except Exception:
                 logging.exception("Could not inspect dynamic OCR languages")
                 available = set()
@@ -11281,10 +11352,7 @@ class SettingsWindow(QWidget):
             source_combo.setToolTip(tooltip_text(hint))
         finally:
             source_combo.blockSignals(False)
-        self._populate_game_targets(
-            self.parent.config.get("game_translate_target_language", "ru"),
-            fast=fast,
-        )
+        self._populate_game_targets(current_target, fast=fast)
 
     def _refresh_game_language_controls(self):
         # Show the live saved pair immediately; reconcile optional packages
@@ -13654,10 +13722,16 @@ class SettingsWindow(QWidget):
         }
         lang = self.parent.current_interface_language
         hint = getattr(self, "hotkey_hint_label", None)
+        native_identity = getattr(self.parent, "hotkey_registration_identity", None)
+        requested = native_identity(hotkey) if native_identity and hotkey else None
         for other, label in labels.items():
-            existing = ClearableKeySequenceEdit._normalize_hotkey(str(self.parent.config.get(other, "") or ""))
+            if other == key or not hotkey:
+                continue
+            raw_existing = str(self.parent.config.get(other, "") or "")
+            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
             existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
-            if other != key and hotkey and existing.casefold() == hotkey.casefold():
+            if (existing.casefold() == hotkey.casefold()
+                    or (requested is not None and requested == native_identity(raw_existing, existing_key=other))):
                 blocker = QtCore.QSignalBlocker(field)
                 field.setHotkeyText(self.parent.config.get(key, ""))
                 del blocker
@@ -16844,10 +16918,6 @@ finally {
         self._hide_tesseract_progress()
         if not backgrounded:
             self._restore_settings_view()
-        tessdata_dir = os.path.join(os.path.dirname(tesseract_path), "tessdata")
-        from component_runtime import tesseract_generation
-        if os.path.isdir(tessdata_dir) and not tesseract_generation(tesseract_path):
-            os.environ["TESSDATA_PREFIX"] = tessdata_dir
         self._reset_tesseract_runtime_cache()
         if getattr(self,'_component_tesseract_select_on_success',True):
             self._set_ocr_combo_silently("Tesseract")

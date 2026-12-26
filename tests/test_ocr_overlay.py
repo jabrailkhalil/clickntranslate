@@ -451,10 +451,10 @@ class TestScreenCaptureOverlayWindowing(unittest.TestCase):
         # was for the user to guess that retrying would work.
         import requests
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tessdata = Path(tmp) / "tessdata"
-            tessdata.mkdir()
-            tess_cmd = str(Path(tmp) / "tesseract.exe")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ocr, 'get_portable_dir', return_value=tmp):
+            tessdata = Path(tmp) / "ocr" / "tessdata"
+            tessdata.mkdir(parents=True)
+            tess_cmd = str(tessdata.parent / "tesseract.exe")
 
             payload = b"x" * 2048
             attempts = []
@@ -496,10 +496,10 @@ class TestScreenCaptureOverlayWindowing(unittest.TestCase):
     def test_tesseract_download_gives_up_after_the_retry_budget(self):
         import requests
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tessdata = Path(tmp) / "tessdata"
-            tessdata.mkdir()
-            tess_cmd = str(Path(tmp) / "tesseract.exe")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ocr, 'get_portable_dir', return_value=tmp):
+            tessdata = Path(tmp) / "ocr" / "tessdata"
+            tessdata.mkdir(parents=True)
+            tess_cmd = str(tessdata.parent / "tesseract.exe")
             attempts = []
 
             def always_fail(url, **kwargs):

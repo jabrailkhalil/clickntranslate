@@ -6,6 +6,7 @@ import pytest
 from PyQt5 import QtCore, QtWidgets, sip
 from PyQt5.QtTest import QTest
 
+import history_storage
 import main
 from settings_window import settings_text
 from ui_scaling import widget_global_rect
@@ -22,7 +23,9 @@ def settle(app):
 def runtime(window, app, monkeypatch):
     window.config.update(notifications=True, copy_translated_text=False)
     monkeypatch.setattr(main, 'get_cached_config', lambda: window.config)
-    monkeypatch.setattr(main.threading, 'Thread', mock.Mock())
+    # A dummy Thread.start() leaves the shared writer permanently reserved.
+    # Observe the actual history submission instead of replacing all threads.
+    monkeypatch.setattr(history_storage, 'queue_write', mock.Mock(return_value=True))
     monkeypatch.setattr(main, 'save_translation_history', mock.Mock())
     # Unlike the general layout fixture's simulated large desktop, a native
     # Tool window is rendered by Qt's actual platform screen. Keep both the
@@ -58,7 +61,7 @@ def test_notification_toggle_previews_its_real_location_without_copying(runtime,
     assert settings_text(locale, 'copy_notification_preview') in popup.text()
     assert main.TRANSLATION_RESULT_DIALOG_TEXT[locale]['copied'] not in popup.text()
     assert isolated_clipboard.text() == 'previous contents'
-    main.threading.Thread.assert_not_called()
+    history_storage.queue_write.assert_not_called()
     assert widget_global_rect(runtime).contains(popup.geometry())
     assert popup._dismiss.interval() == 3000
     assert popup.width() >= popup.sizeHint().width(), (locale, popup.text())
@@ -83,6 +86,7 @@ def test_real_main_copy_button_delivers_feedback_but_translation_alone_does_not(
     runtime.main_result_copy_button.click()
     settle(app)
     assert isolated_clipboard.text() == 'Перевод'
+    history_storage.queue_write.assert_called_once_with(main._save_copy_history_sync, 'Перевод')
     assert runtime._copy_notice.isVisible() is enabled
     if enabled:
         assert widget_global_rect(runtime).contains(runtime._copy_notice.geometry())
@@ -135,7 +139,7 @@ def test_history_copy_button_notifies_without_creating_another_history_entry(run
     settle(app)
     assert isolated_clipboard.text() == 'Recorded text'
     assert runtime._copy_notice.isVisible()
-    main.threading.Thread.assert_not_called()
+    history_storage.queue_write.assert_not_called()
 
 
 @pytest.mark.parametrize('target', ['main', 'result', 'history', 'hidden-main'])
@@ -166,7 +170,7 @@ def test_failed_clipboard_write_never_announces_success_or_records_a_copy(runtim
         assert runtime._copy_notice.isVisible()
         assert runtime._copy_notice.text() == main.TRANSLATION_RESULT_DIALOG_TEXT[runtime.current_interface_language]['copy_failed']
         assert '✓' not in runtime._copy_notice.text()
-        main.threading.Thread.assert_not_called()
+        history_storage.queue_write.assert_not_called()
     finally:
         if dialog is not None:
             dialog.close()

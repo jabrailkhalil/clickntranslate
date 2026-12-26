@@ -16,7 +16,9 @@ from contextlib import nullcontext
 from atomic_storage import read_cached_settings
 from copy import deepcopy
 from languages import language_english_name, translator_api_code
-from translation_chunks import PROVIDER_BYTE_LIMITS, split_text, restore_boundary_whitespace
+from translation_chunks import (
+    ARGOS_CHAR_LIMIT, PROVIDER_BYTE_LIMITS, split_text, restore_boundary_whitespace, valid_provider_text,
+)
 from translation_availability import OfflineProviderUnavailable
 import platform_support
 import portable_paths
@@ -138,13 +140,77 @@ def _install_sentence_splitter(loaded_tr):
             setattr(loaded_tr, attribute, _SentenceSplitter)
 
 
-def _ensure_argos_available():
+def _argos_model_files_present(folder):
+    """Cheap structural check for interrupted legacy or manual extractions."""
+    import stat
+
+    def has_data(path):
+        info = os.stat(path)
+        return stat.S_ISREG(info.st_mode) and info.st_size > 0
+
+    try:
+        # Match Argos' tokenizer preference, including a broken SentencePiece
+        # file next to a valid BPE model, which the SDK would never select.
+        tokenizer = os.path.join(folder, 'sentencepiece.model')
+        if not os.path.exists(tokenizer):
+            tokenizer = os.path.join(folder, 'bpe.model')
+        return has_data(os.path.join(folder, 'model', 'model.bin')) and has_data(tokenizer)
+    except OSError:
+        return False
+
+
+def _legacy_argos_package_reader(sdk):
+    """Keep unpacked legacy models independent if an adjacent package is damaged."""
+    from pathlib import Path
+
+    def get_installed_packages(path=None):
+        packages = []
+        with sdk.package_lock:
+            for root in sdk.settings.package_dirs if path is None else path:
+                try:
+                    candidates = list(Path(root).iterdir())
+                except OSError:
+                    continue
+                for candidate in candidates:
+                    try:
+                        if not candidate.is_dir():
+                            continue
+                        model = sdk.Package(candidate)
+                        if model.type == 'translate':
+                            if not (isinstance(model.from_code, str) and isinstance(model.to_code, str)
+                                    and _argos_model_files_present(candidate)):
+                                continue
+                            model.from_code = model.from_code.strip().lower()
+                            model.to_code = model.to_code.strip().lower()
+                            if not model.from_code or not model.to_code or model.from_code == model.to_code:
+                                continue
+                            # The SDK sorts all languages by name. One malformed
+                            # display name must not suppress unrelated languages.
+                            if not isinstance(model.from_name, str):
+                                model.from_name = model.from_code
+                            if not isinstance(model.to_name, str):
+                                model.to_name = model.to_code
+                        packages.append(model)
+                    except (AttributeError, OSError, TypeError, ValueError):
+                        # An incomplete extraction or unreadable metadata file
+                        # must not suppress all other directories in this profile.
+                        continue
+        return packages
+
+    return get_installed_packages
+
+
+def _ensure_argos_available(*, strict_installed_packages=False):
     global HAS_ARGOS, arg_pkg, arg_tr, _argos_import_error
     if not HAS_ARGOS:
         return False
     if arg_pkg is not None and arg_tr is not None:
         return True
     _prepare_argos_environment()
+    # Argos is explicitly offline in this app. A user-wide SDK configuration
+    # can otherwise route local text to LibreTranslate or OpenAI.
+    previous_provider = os.environ.get('ARGOS_MODEL_PROVIDER')
+    os.environ['ARGOS_MODEL_PROVIDER'] = 'OPENNMT'
     # CTranslate2 imports torch only for model conversion helpers. Translation
     # does not need it, and loading torch after Qt on Windows can crash the
     # process. Make that optional import behave exactly like the frozen build,
@@ -162,24 +228,29 @@ def _ensure_argos_available():
     try:
         import argostranslate.package as loaded_pkg
         import argostranslate.translate as loaded_tr
-        if platform_support.IS_MAC:
-            # Source versions before 1.7.1 used the upstream ~/.local path.
-            # Continue to read those models without moving or deleting them.
+        loaded_pkg.settings.model_provider = loaded_pkg.settings.ModelProvider.OPENNMT
+        if not strict_installed_packages:
             from pathlib import Path
-            legacy = Path.home() / '.local/share/argos-translate/packages'
-            if legacy.is_dir() and legacy not in loaded_pkg.settings.package_dirs:
-                loaded_pkg.settings.package_dirs.append(legacy)
+            loaded_pkg.settings.package_dirs = [
+                Path(root) for root in _legacy_argos_package_dirs(loaded_pkg)
+            ]
     except Exception as exc:
         HAS_ARGOS = False
         _argos_import_error = exc
         print(f"Argos Translate недоступен: {exc}")
         return False
     finally:
+        if previous_provider is None:
+            os.environ.pop('ARGOS_MODEL_PROVIDER', None)
+        else:
+            os.environ['ARGOS_MODEL_PROVIDER'] = previous_provider
         if previous_torch is _MODULE_NOT_LOADED:
             sys.modules.pop("torch", None)
         if previous_spacy is _MODULE_NOT_LOADED:
             sys.modules.pop("spacy", None)
     _install_sentence_splitter(loaded_tr)
+    if not strict_installed_packages:
+        loaded_pkg.get_installed_packages = _legacy_argos_package_reader(loaded_pkg)
     arg_pkg = loaded_pkg
     arg_tr = loaded_tr
     return True
@@ -304,6 +375,14 @@ def _invalidate_argos_cache():
     global _argos_languages_cache, _argos_translations_cache
     _argos_languages_cache = None
     _argos_translations_cache = {}
+    # Argos 1.11 holds native models both in the memoized language graph and
+    # in a process-global list keyed only by direction. Drop both on changes.
+    clear_languages = getattr(getattr(arg_tr, 'get_installed_languages', None), 'cache_clear', None)
+    if callable(clear_languages):
+        clear_languages()
+    cached = getattr(arg_tr, 'installed_translates', None)
+    if isinstance(cached, list):
+        cached.clear()
 
 def _get_translation_object(source_code, target_code):
     """Возвращает закэшированный объект перевода."""
@@ -494,13 +573,13 @@ def hymt_translate(text, source_code, target_code, status_callback=None, *, canc
             _check_translation_cancelled(cancel_callback)
         with ComponentStore(component_store_path()).lease(managed['receipt']['generation']):
             _emit_status(status_callback, HYMT_DISPLAY_NAME)
-            return _translate_chunks(text, 1000, lambda chunk: translate(
+            return _translate_chunks(text, PROVIDER_BYTE_LIMITS['hymt'], lambda chunk: translate(
                 managed['folder'], managed['receipt'], chunk, source_code, target_code,
                 check_cancel=check_cancel), cache=_cache, engine='hymt',
                 cancel_callback=cancel_callback, partial_callback=partial_callback)
     # Bound each generation as well as its prompt; otherwise a long input can
     # silently hit the output-token cap and return an incomplete translation.
-    return _translate_chunks(text, 1000, lambda chunk: _hymt_translate_chunk(
+    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['hymt'], lambda chunk: _hymt_translate_chunk(
         chunk, source_code, target_code, status_callback=status_callback,
     ), cache=_cache, engine='hymt', cancel_callback=cancel_callback, partial_callback=partial_callback)
 
@@ -750,29 +829,50 @@ def _installed_pairs():
         return set()
 
 
+def _managed_argos_package_dirs(runtime):
+    return [str(path) for path in (runtime['folder'] / 'models').glob('*') if path.is_dir()]
+
+
 def _argos_package_data_dirs():
     """Return plausible Argos package roots without importing its native runtime."""
     runtime = _managed_argos_runtime()
     if runtime:
-        return [str(path) for path in (runtime['folder'] / 'models').glob('*') if path.is_dir()]
+        return _managed_argos_package_dirs(runtime)
     _prepare_argos_environment()
-    candidates = []
-    if arg_pkg is not None:
+    return _legacy_argos_package_dirs(arg_pkg)
+
+
+def _legacy_argos_package_dirs(sdk):
+    """Match the worker's package roots without importing Argos on the UI thread."""
+    home = os.path.expanduser('~')
+    if sdk is not None:
+        candidates = list(sdk.settings.package_dirs)
+    else:
+        # Argos' get_setting gives environment variables precedence over JSON.
+        configured = os.environ.get('ARGOS_PACKAGES_DIR')
+        config_dir = os.environ.get('XDG_CONFIG_HOME') or os.path.join(home, '.config')
         try:
-            candidates.append(os.fspath(arg_pkg.settings.package_data_dir))
-        except Exception:
+            if configured is None:
+                with open(os.path.join(config_dir, 'argos-translate', 'settings.json'),
+                          encoding='utf-8') as stream:
+                    settings = json.load(stream)
+                if isinstance(settings, dict):
+                    configured = settings.get('ARGOS_PACKAGES_DIR')
+        except (OSError, ValueError):
             pass
-    xdg_data = os.environ.get("XDG_DATA_HOME")
-    if xdg_data:
-        candidates.append(os.path.join(xdg_data, "argos-translate", "packages"))
+        data_dir = os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')
+        candidates = [configured if isinstance(configured, str) and configured and '\0' not in configured
+                      else os.path.join(data_dir, 'argos-translate', 'packages')]
+    # Upgrades may change XDG_DATA_HOME or move the portable app. Keep the
+    # current SDK roots first. Managed workers never call this helper.
     candidates.extend([
-        os.path.join(os.path.expanduser("~"), ".local", "share", "argos-translate", "packages"),
+        os.path.join(home, ".local", "share", "argos-translate", "packages"),
         os.path.join(get_portable_dir(), "argos", "data", "argos-translate", "packages"),
     ])
     result = []
     seen = set()
     for path in candidates:
-        normalized = os.path.normcase(os.path.abspath(path))
+        normalized = os.path.normcase(os.path.realpath(path))
         if normalized in seen:
             continue
         seen.add(normalized)
@@ -798,9 +898,13 @@ def argos_installed_direct_pairs_fast(package_dirs=None):
             try:
                 with open(metadata_path, "r", encoding="utf-8") as metadata_file:
                     metadata = json.load(metadata_file)
-                source = str(metadata.get("from_code") or "").strip().lower()
-                target = str(metadata.get("to_code") or "").strip().lower()
-                if source and target and source != target:
+                if not isinstance(metadata, dict) or metadata.get('type', 'translate') != 'translate':
+                    continue
+                source, target = metadata.get("from_code"), metadata.get("to_code")
+                if not isinstance(source, str) or not isinstance(target, str):
+                    continue
+                source, target = source.strip().lower(), target.strip().lower()
+                if source and target and source != target and _argos_model_files_present(os.path.dirname(metadata_path)):
                     pairs.add((source, target))
             except (OSError, ValueError, TypeError):
                 continue
@@ -1068,9 +1172,11 @@ def _try_argos_translate_local(
     cancel_callback=None,
     partial_callback=None,
 ):
+    _check_translation_cancelled(cancel_callback)
     if not _ensure_argos_available():
         return None
     translation_obj = _get_translation_object(source_code, target_code)
+    _check_translation_cancelled(cancel_callback)
     if translation_obj is None and allow_install:
         if ensure_language_pair(
             source_code,
@@ -1084,10 +1190,13 @@ def _try_argos_translate_local(
         return None
     if partial_callback:
         # Keep one loaded Argos model/worker for the entire request.
-        return _translate_chunks(text, None, translation_obj.translate, engine='argos',
-                                 max_chars=1800, cancel_callback=cancel_callback,
+        result = _translate_chunks(text, None, translation_obj.translate, engine='argos',
+                                 max_chars=ARGOS_CHAR_LIMIT, cancel_callback=cancel_callback,
                                  partial_callback=partial_callback)
-    return translation_obj.translate(text)
+    else:
+        result = translation_obj.translate(text)
+    _check_translation_cancelled(cancel_callback)
+    return result
 
 
 def _run_argos_worker_request(
@@ -1119,9 +1228,39 @@ def _run_argos_worker_request(
             **({'chunk_callback':chunk_callback} if chunk_callback is not None else {}))
 
 
+def _cleanup_argos_request(directory):
+    # Windows can keep stdout/stderr handles busy for several milliseconds
+    # after a killed process has already signaled exit. Only retry that race.
+    for delay in (.01, .03, .08, None):
+        try:
+            shutil.rmtree(directory)
+            return
+        except OSError as error:
+            if delay is None or getattr(error, 'winerror', None) not in (5, 32, 33, 145):
+                return
+            time.sleep(delay)
+
+
 def _run_argos_worker_request_inner(request, status_callback=None, progress_callback=None,
                                     cancel_callback=None, timeout=1800, partial_callback=None, runtime=None,
                                     chunk_callback=None, _worker_path=None):
+    request = dict(request or {})
+    action = str(request.get('action') or 'translate').lower()
+    # Only legacy workers can modify packages. Give those the opportunity to
+    # finish cleanup. Read-only model processes can be reaped immediately.
+    installing = not runtime and (action in {'install_packages', 'uninstall_packages'} or
+                                  (action == 'translate' and request.get('allow_install', False)))
+    check_cancel = _check_argos_install_cancelled if installing else _check_translation_cancelled
+    check_cancel(cancel_callback)
+    deadline = time.monotonic() + float(timeout)
+
+    def time_left():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Argos offline worker timed out.")
+        return remaining
+
+    time_left()
     worker_path = (runtime['command'][0] if runtime else
                    _argos_worker_path() if _worker_path is None else _worker_path)
     if not worker_path:
@@ -1136,7 +1275,7 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
     process = None
     status_events_seen = 0
     event_offset = 0
-    event_buffer = ""
+    event_buffer = b""
     cancel_sent_at = None
 
     def drain_events():
@@ -1144,20 +1283,26 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
         if not os.path.isfile(event_path):
             return
         try:
-            with open(event_path, "r", encoding="utf-8") as event_file:
+            # A poll may land in the middle of a multibyte character. Keep the
+            # unfinished record as bytes until its newline has been written.
+            with open(event_path, "rb") as event_file:
                 event_file.seek(event_offset)
                 event_buffer += event_file.read()
                 event_offset = event_file.tell()
         except OSError:
             return
-        lines = event_buffer.split("\n")
+        lines = event_buffer.split(b"\n")
         event_buffer = lines.pop()
         for line in lines:
+            if cancel_callback and cancel_callback():
+                return
             if not line.strip():
                 continue
             try:
                 event = json.loads(line)
-            except Exception:
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
                 continue
             if event.get("type") == "status":
                 status_events_seen += 1
@@ -1170,15 +1315,12 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                     event.get("total_bytes", 0),
                 )
             elif event.get("type") == "translation" and partial_callback:
-                _check_translation_cancelled(cancel_callback)
                 partial_callback(str(event.get("text", "")),
                                  int(event.get("done", 0)), int(event.get("total", 0)))
             elif event.get('type') == 'chunk' and chunk_callback:
-                _check_translation_cancelled(cancel_callback)
                 chunk_callback(event)
 
     try:
-        request = dict(request or {})
         request['portable_root'] = get_portable_dir()
         if runtime:
             from component_catalog import native_data_path
@@ -1202,6 +1344,13 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                        [sys.executable, worker_path, request_path] if worker_path.endswith('.py') else
                        [worker_path, request_path])
             from component_runtime import worker_environment
+            check_cancel(cancel_callback)
+            time_left()
+            environment = worker_environment(managed=runtime is not None)
+            command, environment = platform_support.owned_worker_command(command, environment)
+            # Environment preparation can outlive a short deadline or a closed window.
+            check_cancel(cancel_callback)
+            time_left()
             process = subprocess.Popen(
                 command,
                 stdout=stdout_file,
@@ -1211,24 +1360,30 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
                 errors="replace",
                 startupinfo=startupinfo,
                 creationflags=creationflags,
-                env=worker_environment(managed=runtime is not None),
+                env=environment,
             )
-            deadline = time.monotonic() + max(1, int(timeout))
             while process.poll() is None:
-                drain_events()
-                if cancel_callback and cancel_callback():
-                    if cancel_sent_at is None:
-                        with open(cancel_path, "w", encoding="utf-8") as cancel_file:
-                            cancel_file.write("cancel\n")
-                        cancel_sent_at = time.monotonic()
-                    elif time.monotonic() - cancel_sent_at > 1:
-                        process.terminate()
-                if time.monotonic() > deadline:
-                    process.kill()
-                    raise RuntimeError("Argos offline worker timed out.")
-                time.sleep(0.1)
-            drain_events()
+                if cancel_sent_at is None and cancel_callback and cancel_callback():
+                    if not installing:
+                        raise TranslationCancelledError('Translation canceled')
+                    with open(cancel_path, "w", encoding="utf-8") as cancel_file:
+                        cancel_file.write("cancel\n")
+                    cancel_sent_at = time.monotonic()
+                if cancel_sent_at is None:
+                    drain_events()
+                elif time.monotonic() - cancel_sent_at > 1:
+                    raise ArgosInstallCancelledError("Argos language-package installation was canceled.")
+                try:
+                    process.wait(timeout=min(.1, time_left()))
+                except subprocess.TimeoutExpired:
+                    pass
             return_code = process.wait()
+            if cancel_sent_at is not None:
+                raise ArgosInstallCancelledError("Argos language-package installation was canceled.")
+            check_cancel(cancel_callback)
+            time_left()
+            drain_events()
+            check_cancel(cancel_callback)
 
         try:
             with open(stdout_path, "r", encoding="utf-8", errors="replace") as stdout_file:
@@ -1241,27 +1396,31 @@ def _run_argos_worker_request_inner(request, status_callback=None, progress_call
         except OSError:
             stderr_output = ""
         if return_code != 0:
-            if cancel_sent_at is not None:
-                raise ArgosInstallCancelledError("Argos language-package installation was canceled.")
             detail = stderr_output or output or f"exit code {return_code}"
             raise RuntimeError(f"Argos offline worker failed: {detail[:1200]}")
         try:
-            payload = json.loads(output)
-        except Exception as exc:
+            from argos_protocol import decode_worker_reply
+            payload = decode_worker_reply(output)
+        except ValueError as exc:
             detail = stderr_output or output or "empty output"
             raise RuntimeError(f"Argos offline worker returned invalid output: {detail[:1200]}") from exc
         if not status_events_seen:
             for message in payload.get("statuses") or []:
+                check_cancel(cancel_callback)
                 _emit_status(status_callback, str(message))
+        check_cancel(cancel_callback)
         return payload
     finally:
         if process is not None and process.poll() is None:
             try:
                 process.kill()
+            except OSError:
+                pass  # The worker may have exited between poll and kill.
+            try:
                 process.wait(timeout=10)
-            except Exception:
+            except (OSError, subprocess.TimeoutExpired):
                 pass
-        shutil.rmtree(request_dir, ignore_errors=True)
+        _cleanup_argos_request(request_dir)
 
 
 def argos_package_catalog(refresh=False):
@@ -1353,11 +1512,15 @@ def _change_managed_argos(pairs=(), status_callback=None, progress_callback=None
     return result
 
 
-def argos_pair_installed(source_code, target_code):
+def argos_pair_installed(source_code, target_code, *, cancel_callback=None, _cache=None):
     """Return whether Argos can translate this pair without a download."""
-    if _managed_argos_runtime():
-        return source_code == target_code or (source_code, target_code) in argos_installed_translation_pairs_fast()
-    if _argos_worker_path():
+    _check_translation_cancelled(cancel_callback)
+    bound = isinstance(_cache, _TranslationCache) and 'argos' in _cache._bound_identities
+    runtime = _cache._argos_runtime if bound else _managed_argos_runtime()
+    if runtime:
+        roots = _managed_argos_package_dirs(runtime)
+        return source_code == target_code or (source_code, target_code) in argos_installed_translation_pairs_fast(roots)
+    if _argos_context_worker_path(_cache):
         payload = _run_argos_worker_request(
             {
                 "action": "probe",
@@ -1365,6 +1528,8 @@ def argos_pair_installed(source_code, target_code):
                 "target_code": target_code,
             },
             timeout=60,
+            cancel_callback=cancel_callback,
+            _cache=_cache,
         )
         if payload.get("error"):
             raise RuntimeError(str(payload["error"]))
@@ -1406,6 +1571,7 @@ def _try_argos_translate_worker(
         partial_callback(text, done, total)
 
     def request_translation(install_allowed):
+        _check_translation_cancelled(cancel_callback)
         payload = _run_argos_worker_request(
             {
                 "action": "translate",
@@ -1421,18 +1587,22 @@ def _try_argos_translate_worker(
             partial_callback=report_partial if partial_callback else None,
             **({'_cache': _cache} if _cache is not None else {}),
         )
+        _check_translation_cancelled(cancel_callback)
         if payload.get("error"):
             error = str(payload["error"])
             if "ArgosInstallCancelledError" in error:
                 raise ArgosInstallCancelledError(error)
+            if error.startswith("TranslationCancelledError:"):
+                raise TranslationCancelledError('Translation canceled')
             raise RuntimeError(error)
         return payload.get("result")
 
     try:
         return request_translation(allow_install)
-    except ArgosInstallCancelledError:
+    except (ArgosInstallCancelledError, TranslationCancelledError, TimeoutError):
         raise
     except Exception as first_error:
+        _check_translation_cancelled(cancel_callback)
         if partial_delivered:
             # Keep the displayed prefix and report the error; restarting the
             # model here would replay already delivered text into the UI.
@@ -1440,16 +1610,14 @@ def _try_argos_translate_worker(
         # Each packaged translation runs in a fresh worker. Directly after a
         # package install Windows may still be releasing model files, so retry
         # once only when a fresh probe confirms the complete route is installed.
-        if cancel_callback and cancel_callback():
-            raise ArgosInstallCancelledError(
-                "Argos language-package installation was canceled."
-            ) from first_error
         try:
-            if not argos_pair_installed(source_code, target_code):
+            installed = argos_pair_installed(source_code, target_code, cancel_callback=cancel_callback, _cache=_cache)
+            _check_translation_cancelled(cancel_callback)
+            if not installed:
                 raise first_error
             _emit_status(status_callback, "Retrying Argos translation…")
             return request_translation(False)
-        except ArgosInstallCancelledError:
+        except (ArgosInstallCancelledError, TranslationCancelledError, TimeoutError):
             raise
         except Exception as retry_error:
             if retry_error is first_error:
@@ -1534,14 +1702,17 @@ def _provider_status_code(error):
     return getattr(error, 'status_code', None) or getattr(getattr(error, 'response', None), 'status_code', None)
 
 
-def _is_provider_rate_limit(error):
-    return isinstance(error, ProviderRateLimitError) or _provider_status_code(error) == 429
+def _is_provider_rate_limit(error, engine=None):
+    status = _provider_status_code(error)
+    return (isinstance(error, ProviderRateLimitError) or status == 429
+            or (engine == 'deepl' and status in {456, 529}))
 
 
-def _blocks_remaining_requests(error):
-    # A rejected key, denied access or exhausted quota cannot be repaired by
-    # sending the next document paragraph through the same connection.
-    return _is_provider_rate_limit(error) or _provider_status_code(error) in {401, 403}
+def _blocks_remaining_requests(error, engine=None):
+    # A missing runtime, rejected key or exhausted quota cannot be repaired
+    # by sending the next document paragraph through the same connection.
+    return (isinstance(error, OfflineProviderUnavailable) or _is_provider_rate_limit(error, engine)
+            or _provider_status_code(error) in {401, 403})
 
 
 def _check_translation_cancelled(callback):
@@ -1569,6 +1740,9 @@ class _TranslationCache:
         self._argos_runtime = None
         self._argos_legacy_worker_path = None
         self._libre_connection = None
+        # A quota rejection affects the remaining chunks of this operation.
+        # A new translation always gets a fresh chance at the primary host.
+        self.rejected_endpoints = {}
         try:
             from main import get_data_file
             self.data_dir = os.path.dirname(get_data_file('config.json'))
@@ -1636,7 +1810,7 @@ class _TranslationCache:
                 from cache_manager import get_cached_translation
                 result = get_cached_translation(self.data_dir, text, self.source, self.target,
                     engine=self._bound_engine_key(engine, segment), strict_engine=True)
-                return result if isinstance(result, str) and result.strip() else None
+                return result if valid_provider_text(result) and result.strip() else None
             except Exception:
                 pass
         return None
@@ -1676,7 +1850,8 @@ def translate_text(
     cached = cache.get(text, engine)
     if cached:
         print(f"Using cached translation ({len(text)} chars)")
-        return cached
+        # Older cache entries can contain a provider's trimmed reply.
+        return restore_boundary_whitespace(text, cached)
 
     online_engines = ['google', 'lingva', 'mymemory', 'libretranslate']
 
@@ -1693,6 +1868,8 @@ def translate_text(
 
     def _cache_and_return(result, actual_engine=None):
         """Save translation to cache and return."""
+        result = _validated_translation(result, actual_engine or engine)
+        result = restore_boundary_whitespace(text, result)
         cache.save(text, result, actual_engine or engine)
         return result
 
@@ -1756,7 +1933,41 @@ def _get_http_session():
         _http_session.headers.update({'Connection': 'keep-alive'})
     return _http_session
 
-def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=None):
+def _translation_http(provider, send, *args, **kwargs):
+    """Keep the request URL (which can contain the entire source text) out of errors."""
+    try:
+        return send(*args, **kwargs)
+    except requests.RequestException as exc:
+        status = _provider_status_code(exc)
+        if type(status) is int:
+            error = RuntimeError(f'{provider}: HTTP {status}')
+            error.status_code = status
+        else:
+            error = RuntimeError(f'{provider}: connection failed or timed out.')
+        raise error from None
+
+
+def _translation_json(response):
+    """Prefer JSON's Unicode detection to Requests' lossy text decoding."""
+    raw = getattr(response, 'content', None)
+    try:
+        if not isinstance(raw, (bytes, bytearray)):
+            return response.json()
+        try:
+            return json.loads(raw)
+        except UnicodeDecodeError:
+            # Some self-hosted services explicitly supply a legacy charset.
+            # Never guess from text/plain or silently insert replacement glyphs.
+            header = response.headers.get('Content-Type', '')
+            if not re.search(r'(?:^|;)\s*charset\s*=', header, re.I):
+                raise
+            encoding = requests.utils.get_encoding_from_headers(response.headers)
+            return json.loads(raw.decode(encoding or 'utf-8', errors='strict'))
+    except (ValueError, TypeError, LookupError, RecursionError):
+        raise ValueError('The provider returned invalid JSON.') from None
+
+
+def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=None, rejected=None):
     """Translate a single chunk via Google API."""
     url = 'https://translate.googleapis.com/translate_a/single'
     source_api = translator_api_code(source_code, "google")
@@ -1769,15 +1980,18 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
         'q': text,
     }
     session = _get_http_session()
-    r = session.get(url, params=params, timeout=10)
+    r = (None if rejected and url in rejected else
+         _translation_http('Google', session.get, url, params=params, timeout=10))
 
     # Google occasionally rate-limits the public ``gtx`` endpoint by IP even
     # for a single short request.  Keep the selected provider as Google and
     # retry through the endpoint used by Google's dictionary extension.  This
     # is deliberately limited to 429: other failures remain visible instead of
     # silently changing the behaviour selected by the user.
-    if r.status_code == 429:
+    if r is None or r.status_code == 429:
         _check_translation_cancelled(cancel_callback)
+        if rejected is not None:
+            rejected[url] = 429
         fallback_url = 'https://clients5.google.com/translate_a/t'
         fallback_params = {
             'client': 'dict-chrome-ex',
@@ -1785,9 +1999,9 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             'tl': target_api,
             'q': text,
         }
-        fallback = session.get(fallback_url, params=fallback_params, timeout=10)
-        fallback.raise_for_status()
-        fallback_data = fallback.json()
+        fallback = _translation_http('Google', session.get, fallback_url, params=fallback_params, timeout=10)
+        _translation_http('Google', fallback.raise_for_status)
+        fallback_data = _translation_json(fallback)
         # With sl=auto this endpoint returns [[translation, detected_language]]
         # rather than [translation]. Keep detection on Google's side and never
         # accidentally display the detected-language metadata as translated text.
@@ -1806,25 +2020,29 @@ def _google_translate_chunk(text, source_code, target_code, *, cancel_callback=N
             and isinstance(fallback_data[0], str)
             and fallback_data[0]
         ):
-            return fallback_data[0]
+            return _validated_translation(fallback_data[0], 'Google')
         raise ValueError("Google fallback returned an unexpected response")
 
-    r.raise_for_status()
-    data = r.json()
+    _translation_http('Google', r.raise_for_status)
+    data = _translation_json(r)
     if not isinstance(data, list) or not data or not isinstance(data[0], list):
         raise ValueError("Google returned an unexpected response")
     segments = [seg[0] for seg in data[0] if isinstance(seg, list) and seg and isinstance(seg[0], str)]
+    if len(segments) != len(data[0]):
+        raise ValueError('Google returned an incomplete translation')
     return _validated_translation(''.join(segments), 'Google')
 
 
 def google_translate(text, source_code, target_code, *, cancel_callback=None, _cache=None, partial_callback=None):
     """Google Translate через публичный endpoint с разбивкой длинного текста."""
-    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['google'], lambda chunk: _google_translate_chunk(chunk, source_code, target_code, cancel_callback=cancel_callback),
+    rejected = getattr(_cache, 'rejected_endpoints', {})
+    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['google'], lambda chunk: _google_translate_chunk(
+        chunk, source_code, target_code, cancel_callback=cancel_callback, rejected=rejected),
         cache=_cache, engine='google', cancel_callback=cancel_callback, partial_callback=partial_callback)
 
 
 def _validated_translation(value, provider):
-    if not isinstance(value, str) or not value.strip():
+    if not valid_provider_text(value) or not value.strip():
         raise ValueError(f"{provider} returned an empty or invalid translation")
     return value
 
@@ -1833,7 +2051,8 @@ def _translate_chunks(text, byte_limit, translate_chunk, *, cache=None, engine='
                       max_chars=None, partial_callback=None):
     """Translate the common request plan; retain completed parts after failure."""
     translated = []
-    chunks = split_text(text, max_bytes=byte_limit, max_chars=max_chars)
+    chunks = split_text(text, max_bytes=byte_limit, max_chars=max_chars,
+                        check_cancel=(lambda: _check_translation_cancelled(cancel_callback)) if cancel_callback else None)
     for index, chunk in enumerate(chunks):
         _check_translation_cancelled(cancel_callback)
         content = chunk.strip()
@@ -1867,9 +2086,9 @@ def _mymemory_translate_chunk(text, source_code, target_code):
         'langpair': f'{source_api}|{target_api}',
     }
     session = _get_http_session()
-    r = session.get(url, params=params, timeout=10)
-    r.raise_for_status()
-    data = r.json()
+    r = _translation_http('MyMemory', session.get, url, params=params, timeout=10)
+    _translation_http('MyMemory', r.raise_for_status)
+    data = _translation_json(r)
     if not isinstance(data, dict):
         raise RuntimeError('MyMemory returned an invalid response')
     raw_status = data.get('responseStatus')
@@ -1879,29 +2098,57 @@ def _mymemory_translate_chunk(text, source_code, target_code):
     if isinstance(raw_status, str) and re.fullmatch(r'[0-9]{3}', raw_status.strip()):
         status = int(raw_status)
     if status == 200:
-        return _validated_translation(data['responseData']['translatedText'], 'MyMemory')
-    error = RuntimeError(f"MyMemory error: {data.get('responseDetails', 'Unknown error')}")
+        result = data.get('responseData')
+        return _validated_translation(result.get('translatedText') if isinstance(result, dict) else None, 'MyMemory')
+    detail = _provider_error_category(data.get('responseDetails')) or 'Translation failed'
+    error = RuntimeError(f"MyMemory error: {detail}" + (f' ({status})' if status else ''))
     error.status_code = status
     raise error
 
+
+def _provider_error_category(detail):
+    """Server errors may echo a full source URL, submitted text or an API key."""
+    if not isinstance(detail, str):
+        return None
+    normalized = detail[:512].casefold()
+    if 'api key' in normalized or 'api_key' in normalized:
+        return 'API key rejected'
+    if 'too many requests' in normalized:
+        return 'Too many requests'
+    if 'daily quota' in normalized:
+        return 'Daily quota exceeded'
+    if 'an error occurred while retrieving the translation' in normalized:
+        return 'An error occurred while retrieving the translation'
+    return None
+
+
 def _server_error_detail(response):
-    """Server-provided error text, so dead or key-gated instances explain themselves."""
+    """Describe common server failures without passing through untrusted data."""
     try:
-        payload = response.json()
+        payload = _translation_json(response)
         if isinstance(payload, dict):
-            detail = payload.get('error') or payload.get('message')
+            detail = _provider_error_category(payload.get('error') or payload.get('message'))
             if detail:
-                return str(detail)
-    except Exception:
+                return detail
+    except ValueError:
         pass
     return f"HTTP {response.status_code}"
 
+
+def _server_error_message(response):
+    status = f'HTTP {response.status_code}'
+    detail = _server_error_detail(response)
+    return status if detail == status else f'{status} ({detail})'
+
+
 def lingva_translate(text, source_code, target_code, *, cancel_callback=None, _cache=None, partial_callback=None):
-    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['lingva'], lambda chunk: _lingva_translate_chunk(chunk, source_code, target_code, cancel_callback=cancel_callback),
+    rejected = getattr(_cache, 'rejected_endpoints', {})
+    return _translate_chunks(text, PROVIDER_BYTE_LIMITS['lingva'], lambda chunk: _lingva_translate_chunk(
+        chunk, source_code, target_code, cancel_callback=cancel_callback, rejected=rejected),
         cache=_cache, engine='lingva', cancel_callback=cancel_callback, partial_callback=partial_callback)
 
 
-def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=None):
+def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=None, rejected=None):
     """Translate through the public Lingva APIs."""
     # Список публичных инстансов Lingva
     instances = [
@@ -1915,38 +2162,53 @@ def _lingva_translate_chunk(text, source_code, target_code, *, cancel_callback=N
     last_error = None
     source_api = translator_api_code(source_code, "lingva")
     target_api = translator_api_code(target_code, "lingva")
+    if rejected is None:
+        rejected = {}
     for base_url in instances:
         _check_translation_cancelled(cancel_callback)
+        if base_url in rejected:
+            continue
         try:
-            if '/' in text:
-                # Some deployments decode %2F before routing REST requests,
-                # turning a file path into extra URL segments. GraphQL keeps
-                # the complete text in a JSON variable instead.
+            if '/' in text or text in {'.', '..'}:
+                # Clients and servers may normalize dot segments or decode
+                # %2F before routing. Send these as JSON variables instead.
                 query = ('query ($source: String, $target: String, $text: String!) '
                          '{ translation(source: $source, target: $target, query: $text) '
                          '{ target { text } } }')
-                r = session.post(base_url + '/api/graphql', json={
+                r = _translation_http('Lingva', session.post, base_url + '/api/graphql', json={
                     'query': query,
                     'variables': {'source': source_api, 'target': target_api, 'text': text},
                 }, timeout=8)
                 if r.status_code == 200:
-                    data = r.json()
+                    data = _translation_json(r)
                     if data.get('errors'):
-                        last_error = f"{base_url}: {data['errors'][0].get('message', 'GraphQL error')}"
+                        last_error = 'GraphQL service rejected the translation.'
                         continue
                     return _validated_translation(data['data']['translation']['target']['text'], 'Lingva')
             else:
                 encoded_text = requests.utils.quote(text, safe='')
                 url = f'{base_url}/api/v1/{source_api}/{target_api}/{encoded_text}'
-                r = session.get(url, timeout=8)
+                r = _translation_http('Lingva', session.get, url, timeout=8)
             if r.status_code == 200:
-                data = r.json()
+                data = _translation_json(r)
                 return _validated_translation(data.get('translation'), 'Lingva')
-            last_error = f"{base_url}: {_server_error_detail(r)}"
+            last_error = _server_error_message(r)
+            if r.status_code in {401, 403, 429}:
+                rejected[base_url] = r.status_code
+        except TranslationCancelledError:
+            raise
         except Exception as e:
-            last_error = f"{base_url}: {e}"
+            last_error = str(e)
             continue
-    raise Exception(f"Lingva translate failed: {last_error}")
+    status = None
+    if all(host in rejected for host in instances):
+        status = 429 if any(rejected[host] == 429 for host in instances) else rejected[instances[-1]]
+        if not last_error or not last_error.startswith(f'HTTP {status}'):
+            last_error = f'HTTP {status}'
+    error = RuntimeError(f"Lingva translate failed: {last_error}")
+    if status is not None:
+        error.status_code = status
+    raise error
 
 def libretranslate(text, source_code, target_code, *, cancel_callback=None, _cache=None, partial_callback=None):
     connection = _cache.libre_connection() if _cache is not None else _libretranslate_server()
@@ -1972,57 +2234,41 @@ def _libretranslate_request(text, source_code, target_code, *, connection=None):
     # the public server's actual error. A configured key goes to one selected
     # server, never to a different public instance during a fallback.
     server, api_key = connection or _libretranslate_server()
-    instances = [server]
     session = _get_http_session()
-    last_error = None
-    source_api = translator_api_code(source_code, "libretranslate")
-    target_api = translator_api_code(target_code, "libretranslate")
-    for base_url in instances:
-        try:
-            url = f'{base_url}/translate'
-            payload = {
-                'q': text,
-                'source': source_api,
-                'target': target_api,
-                'format': 'text'
-            }
-            if api_key:
-                payload['api_key'] = api_key
-            request_options = {'json': payload, 'timeout': 10}
-            if api_key:
-                request_options['allow_redirects'] = False
-            r = session.post(url, **request_options)
-            if r.status_code == 200:
-                data = r.json()
-                if isinstance(text, list):
-                    result = data.get('translatedText')
-                    if not isinstance(result, list) or len(result) != len(text):
-                        raise ValueError('LibreTranslate returned an invalid batch response')
-                    return [_validated_translation(item, 'LibreTranslate') for item in result]
-                return _validated_translation(data.get('translatedText'), 'LibreTranslate')
-            detail = _server_error_detail(r)
-            if api_key:
-                detail = detail.replace(api_key, '[redacted]')
-            last_error = f"{base_url}: {detail}"
-            if isinstance(text, list) and r.status_code in (400, 413, 422):
-                raise _BatchNotSupportedError(last_error)
-            if r.status_code == 429:
-                raise ProviderRateLimitError(last_error)
-            if r.status_code in (401, 403):
-                raise requests.HTTPError(last_error, response=r)
-        except (_BatchNotSupportedError, ProviderRateLimitError, requests.HTTPError):
-            raise
-        except Exception as e:
-            last_error = f"{base_url}: {e}"
-            continue
-    raise Exception(f"LibreTranslate failed: {last_error}")
+    payload = {
+        'q': text,
+        'source': translator_api_code(source_code, 'libretranslate'),
+        'target': translator_api_code(target_code, 'libretranslate'),
+        'format': 'text',
+    }
+    request_options = {'json': payload, 'timeout': 10}
+    if api_key:
+        payload['api_key'] = api_key
+        request_options['allow_redirects'] = False
+    response = _translation_http('LibreTranslate', session.post, server + '/translate', **request_options)
+    if response.status_code != 200:
+        message = f'LibreTranslate: {_server_error_message(response)}'
+        if isinstance(text, list) and response.status_code in (400, 413, 422):
+            raise _BatchNotSupportedError(message)
+        error = ProviderRateLimitError(message) if response.status_code == 429 else RuntimeError(message)
+        error.status_code = response.status_code
+        raise error
+    data = _translation_json(response)
+    result = data.get('translatedText') if isinstance(data, dict) else None
+    if isinstance(text, list):
+        if not isinstance(result, list) or len(result) != len(text):
+            raise ValueError('LibreTranslate returned an invalid batch response')
+        return [_validated_translation(item, 'LibreTranslate') for item in result]
+    return _validated_translation(result, 'LibreTranslate')
 
 def _argos_document_worker_supported():
     runtime = _managed_argos_runtime()
     if runtime:
         try:
             with open(os.path.join(str(runtime['folder']), 'runtime', 'COMPONENT.json'), encoding='utf-8') as source:
-                return json.load(source).get('argos_document_protocol') == 1
+                metadata = json.load(source)
+            protocol = metadata.get('argos_document_protocol') if isinstance(metadata, dict) else None
+            return type(protocol) is int and protocol == 1
         except (OSError, ValueError):
             return False
     return bool(_argos_worker_path())
@@ -2031,8 +2277,13 @@ def _argos_document_worker_supported():
 def _iter_argos_document(texts, source, target, cache, status_callback, cancel_callback):
     """One model lifetime per document; bounded delivery, no resident idle model."""
     import queue
-    cached = {i:cache.get(text, 'argos') if text.strip() else text for i,text in enumerate(texts)}
-    pending = [dict(index=i, text=text) for i,text in enumerate(texts) if cached[i] is None]
+    cached = []
+    pending = []
+    for i, text in enumerate(texts):
+        _check_translation_cancelled(cancel_callback)
+        cached.append(cache.get(text, 'argos') if text.strip() else text)
+        if cached[-1] is None:
+            pending.append(dict(index=i, text=text))
     if not pending:
         for i in range(len(texts)):
             _check_translation_cancelled(cancel_callback)
@@ -2084,12 +2335,16 @@ def _iter_argos_document(texts, source, target, cache, status_callback, cancel_c
                         result = delivery.get(timeout=.05)
                         break
                     except queue.Empty:
-                        if not producer.is_alive():
+                        # The producer may have filled the queue and exited
+                        # after get() timed out, before this thread resumed.
+                        if not producer.is_alive() and delivery.empty():
                             result = RuntimeError('Argos document worker exited')
                             break
+                _check_translation_cancelled(cancelled)
                 if isinstance(result, Exception):
-                    error = str(result)
-                elif result.get('index') != i or not isinstance(result.get('text'), str) or not result['text'].strip():
+                    error = str(result).strip() or 'Argos translation failed'
+                elif (not isinstance(result, dict) or type(result.get('index')) is not int
+                      or result['index'] != i or not valid_provider_text(result.get('text')) or not result['text'].strip()):
                     error = 'Invalid Argos document chunk mapping'
             if error is not None:
                 yield i, '', error
@@ -2130,7 +2385,7 @@ def iter_translate_texts(texts, source_code, target_code, *, engine=None,
             offset += 1
             continue
         group = texts[offset:offset + batch_size]
-        if len(group) == 1 or any(len(text.encode('utf-8')) > 1500 for text in group):
+        if len(group) == 1 or any(len(text.encode('utf-8')) > PROVIDER_BYTE_LIMITS['libretranslate'] for text in group):
             text = group[0]
             try:
                 result = translate_text(text, source_code, target_code, engine=engine,
@@ -2140,8 +2395,8 @@ def iter_translate_texts(texts, source_code, target_code, *, engine=None,
                 raise
             except Exception as exc:
                 _check_translation_cancelled(cancel_callback)
-                result, error = '', str(exc)
-                if _blocks_remaining_requests(exc):
+                result, error = '', str(exc).strip() or 'Translation failed'
+                if _blocks_remaining_requests(exc, engine):
                     blocked_error = error
             yield offset, result, error
             offset += 1
@@ -2177,11 +2432,12 @@ def iter_translate_texts(texts, source_code, target_code, *, engine=None,
         except TranslationCancelledError:
             raise
         except Exception as exc:
-            if _blocks_remaining_requests(exc):
-                blocked_error = str(exc)
+            error = str(exc).strip() or 'Translation failed'
+            if _blocks_remaining_requests(exc, engine):
+                blocked_error = error
             for index in pending:
                 _check_translation_cancelled(cancel_callback)
-                results[index] = ('', str(exc))
+                results[index] = ('', error)
         for index in range(len(group)):
             result, error = results[index]
             yield offset + index, result, error

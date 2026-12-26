@@ -57,7 +57,8 @@ class TestLauncher(unittest.TestCase):
             )
             self.assertEqual(build.returncode, 0, build.stderr)
 
-            shutil.copy2(os.environ.get("COMSPEC", r"C:\Windows\System32\cmd.exe"), inner_dir / "ClicknTranslateApp.exe")
+            child_path = inner_dir / "ClicknTranslateApp.exe"
+            shutil.copy2(os.environ.get("COMSPEC", r"C:\Windows\System32\cmd.exe"), child_path)
             (backup_dir / "unins000.dat").write_text("metadata", encoding="utf-8")
             shutil.copy2(os.environ.get("COMSPEC", r"C:\Windows\System32\cmd.exe"), backup_dir / "unins000.exe")
 
@@ -75,6 +76,16 @@ class TestLauncher(unittest.TestCase):
                 time.sleep(0.05)
 
             self.assertTrue(marker.exists(), "The launcher did not start the inner executable")
+            # The launcher returns before its child exits. The marker may be
+            # visible while Windows is still holding the fixture executable.
+            while True:
+                try:
+                    child_path.unlink()
+                    break
+                except PermissionError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
             actual_working_directory = marker.read_text(encoding="utf-8").strip()
             self.assertTrue(
                 os.path.samefile(actual_working_directory, install_root),

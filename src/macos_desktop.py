@@ -135,7 +135,8 @@ def write_permission_report(output_path, capture=False):
             if created:
                 app = QtWidgets.QApplication([])
             screen = app.primaryScreen()
-            pixmap = screen.grabWindow(0) if screen is not None else None
+            from macos_capture import grab_qt_display
+            pixmap = grab_qt_display(screen) if screen is not None else None
             report['capture'] = {
                 'attempted': True, 'nonempty': pixmap is not None and not pixmap.isNull(),
                 'width': pixmap.width() if pixmap is not None else 0,
@@ -381,6 +382,38 @@ def set_dock_visible(visible):
               else AppKit.NSApplicationActivationPolicyAccessory)
     if application.activationPolicy() != policy and not application.setActivationPolicy_(policy):
         raise RuntimeError("macOS could not change the application's Dock visibility.")
+
+
+def allow_overlay_in_fullscreen_spaces(widget):
+    """Allow a floating Dynamic Translation surface into other apps' Spaces."""
+    from PyQt5.QtGui import QGuiApplication
+
+    if QGuiApplication.platformName() != "cocoa":
+        return  # An offscreen winId is not a native NSView pointer.
+
+    import ctypes
+    import AppKit
+    import objc
+
+    view_id = int(widget.winId())
+    if not view_id:
+        return
+    view = objc.objc_object(c_void_p=ctypes.c_void_p(view_id))
+    native_window = view.window()
+    if native_window is None:
+        return
+
+    # AppKit explicitly recommends this role for floating overlays that need
+    # to join other apps' full-screen Spaces. Leave z-order and input alone.
+    original = native_window.collectionBehavior()
+    incompatible = (AppKit.NSWindowCollectionBehaviorPrimary
+                    | AppKit.NSWindowCollectionBehaviorAuxiliary
+                    | AppKit.NSWindowCollectionBehaviorFullScreenPrimary
+                    | AppKit.NSWindowCollectionBehaviorFullScreenNone)
+    behavior = ((original & ~incompatible)
+                | AppKit.NSWindowCollectionBehaviorCanJoinAllApplications)
+    if behavior != original:
+        native_window.setCollectionBehavior_(behavior)
 
 
 def restore_minimized_window(window):

@@ -59,6 +59,9 @@ class TestLanguages(unittest.TestCase):
         self.assertEqual(languages.default_target_for_source("ru"), "en")
         self.assertEqual(languages.default_target_for_source("de", "en"), "en")
         self.assertEqual(languages.default_target_for_source("de", "de"), "ru")
+        self.assertEqual(languages.default_target_for_source("en", "en", previous_source="ja"), "ja")
+        self.assertEqual(languages.default_target_for_source("en", "en", previous_source="auto"), "ru")
+        self.assertEqual(languages.default_target_for_source("en", "de", previous_source="ja"), "de")
 
     def test_detection_handles_common_scripts(self):
         self.assertEqual(languages.detect_language_code("你好"), "zh")

@@ -28,6 +28,10 @@ class CaptureError(RuntimeError):
     """Raised when no capture backend can produce an image."""
 
 
+class CaptureFrameMismatch(CaptureError):
+    """The portal supplied pixels, but not for the requested display."""
+
+
 class CaptureDeclined(CaptureError):
     """A screenshot permission request ended without authorization to capture."""
 
@@ -347,16 +351,22 @@ def crop_to_screen(pixmap, screen):
     works per screen, so a multi-monitor result has to be cropped to the screen
     it asked for.
     """
-    if pixmap.isNull() or screen is None:
+    from PyQt5.QtGui import QPixmap
+
+    if pixmap.isNull():
         return pixmap
+    if screen is None:
+        return QPixmap()
     try:
         geometry = screen.geometry()
         desktop = _desktop_geometry(screen)
-        ratio = pixmap.width() / max(1, desktop.width())
-    except Exception:
-        return pixmap
-    if ratio <= 0:
-        return pixmap
+    except RuntimeError:
+        # A QScreen can be deleted while the portal is preparing its image.
+        # Never pass the uncut desktop through when that crop is unknown.
+        return QPixmap()
+    if desktop.isEmpty() or geometry.isEmpty():
+        return QPixmap()
+    ratio = pixmap.width() / desktop.width()
     # A compositor can round 853.33 logical pixels to 853. Dividing the
     # composite width by that integer changes which physical pixels are
     # selected. Fractional Wayland scales use units of 1/120. Accept that
@@ -369,7 +379,6 @@ def crop_to_screen(pixmap, screen):
     region = scaled_pixel_rect(geometry.translated(-desktop.topLeft()), ratio)
     region = region.intersected(pixmap.rect())
     if region.isEmpty():
-        from PyQt5.QtGui import QPixmap
         return QPixmap()
     if region == pixmap.rect():
         pixmap.setDevicePixelRatio(ratio)
@@ -385,13 +394,12 @@ def crop_to_screen(pixmap, screen):
 def _desktop_geometry(screen):
     """Bounds of the virtual desktop, including monitors left/above primary."""
     from PyQt5.QtCore import QRect
-    try:
-        from PyQt5.QtWidgets import QApplication
+    from PyQt5.QtWidgets import QApplication
 
-        screens = QApplication.screens() or [screen]
-    except Exception:
-        screens = [screen]
-    bounds = QRect(screen.geometry())
+    screens = QApplication.screens()
+    if screen not in screens:
+        return QRect()
+    bounds = QRect()
     for item in screens:
         bounds = bounds.united(item.geometry())
     return bounds
@@ -475,11 +483,18 @@ def grab_screen(screen, *, capture_mode=None):
             try:
                 pixmap = QtGui.QPixmap(path)
                 if not pixmap.isNull():
-                    return crop_to_screen(pixmap, screen)
+                    cropped = crop_to_screen(pixmap, screen)
+                    if cropped.isNull():
+                        # A successful portal image can be restricted. Do not
+                        # widen the capture by requesting pixels via a helper.
+                        raise CaptureFrameMismatch(
+                            "The portal image does not include the requested screen. Try capturing again."
+                        )
+                    return cropped
                 errors.append("portal: the returned image could not be read")
             finally:
                 _discard(path)
-        except CaptureDeclined:
+        except (CaptureDeclined, CaptureFrameMismatch):
             raise
         except CaptureError as exc:
             errors.append(str(exc))
@@ -489,8 +504,12 @@ def grab_screen(screen, *, capture_mode=None):
         try:
             pixmap = QtGui.QPixmap(path)
             if not pixmap.isNull():
-                return crop_to_screen(pixmap, screen)
-            errors.append("helper: the returned image could not be read")
+                cropped = crop_to_screen(pixmap, screen)
+                if not cropped.isNull():
+                    return cropped
+                errors.append("helper: the image does not include the requested screen")
+            else:
+                errors.append("helper: the returned image could not be read")
         finally:
             _discard(path)
     except CaptureError as exc:

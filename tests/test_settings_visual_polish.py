@@ -132,7 +132,9 @@ def test_section_buttons_and_longest_dynamic_names_fit_every_theme_and_zoom(wind
                     assert tab.width() == tab.sizeHint().width(), (context, tab.text(), tab.geometry())
                     assert metrics.horizontalAdvance(tab.text()) <= area.width(), (context, tab.text())
                     assert metrics.height() <= area.height(), (context, tab.text())
-                    ink = QtGui.QFontMetricsF(font).boundingRect(tab.text())
+                    # The navigation paints centred glyphs, not the fallback font's
+                    # entire line box. Constrain the actual rendered ink as well.
+                    ink = QtGui.QFontMetricsF(font).tightBoundingRect(tab.text())
                     assert ink.width() <= area.width(), (context, tab.text(), ink, area)
                     assert ink.height() <= area.height(), (context, tab.text(), ink, area)
                 for left, right in zip(tabs, tabs[1:]):

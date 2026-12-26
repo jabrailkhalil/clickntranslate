@@ -47,6 +47,24 @@ def test_abbreviations_and_decimals_do_not_create_false_sentence_ends():
     assert split_text(text, max_chars=16)[0] == 'Done. '
 
 
+@pytest.mark.parametrize('word', ['Prof', 'т.е', 'Q'])
+def test_long_word_ending_in_an_abbreviation_is_still_a_sentence(word):
+    head = 'First. '
+    following = 'More text is waiting.'
+    short = head + word + '. '
+    long = head + 'x' * 1200 + word + '. '
+    assert split_text(short + following, max_chars=len(short))[0] == head
+    assert split_text(long + following, max_chars=len(long))[0] == long
+
+
+def test_punctuation_runs_require_a_sentence_boundary_even_next_to_the_limit():
+    head = 'Done. '
+    noise = '!?..' * 360
+    assert split_text(head + noise + 'more text', max_chars=1450)[0] == head
+    phrase = head + noise + '» '
+    assert split_text(phrase + 'more text', max_chars=1450)[0] == phrase
+
+
 @pytest.mark.parametrize('kwargs', [{'max_bytes': 0}, {'max_chars': -1}, {'max_bytes': 2.5}, {'max_chars': True}, {}])
 def test_invalid_limits_fail_instead_of_looping(kwargs):
     with pytest.raises(ValueError):
@@ -146,6 +164,40 @@ def test_cancel_stops_requests_and_does_not_start_fallback(isolated_translation,
     assert partial == provider_chunks(text, 'google')[0]
     assert not results[0].error
     rescue.assert_not_called()
+
+
+@pytest.mark.parametrize('engine', ['google', 'argos', 'plain-text'])
+def test_cancel_while_planning_stops_before_detection_and_network(
+        engine, isolated_translation, monkeypatch):
+    import translation_chunks
+    cancel = threading.Event()
+    cut = translation_chunks._cut_at_boundary
+    count = 0
+
+    def cancel_after_first_window(window, limit):
+        nonlocal count
+        count += 1
+        cancel.set()
+        return cut(window, limit)
+
+    monkeypatch.setattr(translation_chunks, '_cut_at_boundary', cancel_after_first_window)
+    if engine == 'plain-text':
+        provider = mock.Mock()
+        with pytest.raises(translater.TranslationCancelledError):
+            translater._translate_chunks('Sentence. ' * 1000, 500, provider, cancel_callback=cancel.is_set)
+        assert count == 1
+        provider.assert_not_called()
+        return
+    monkeypatch.setattr(documents, 'detect_language_code', mock.Mock(return_value='en'))
+    monkeypatch.setattr(translater, 'iter_translate_texts', mock.Mock(return_value=iter(())))
+    progress = mock.Mock()
+    result = documents.translate_document_text('Line. ' * 5000, 'auto', 'ru', provider_engine=engine,
+                                               cancel_event=cancel, progress_callback=progress)
+    assert result == ('', [])
+    assert count == 1
+    documents.detect_language_code.assert_not_called()
+    translater.iter_translate_texts.assert_not_called()
+    progress.assert_not_called()
 
 
 def test_cancellation_prevents_a_google_endpoint_retry(isolated_translation, monkeypatch):
