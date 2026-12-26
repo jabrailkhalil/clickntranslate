@@ -15,10 +15,26 @@ import dev.clickn.translate.data.RecentLanguageChoices
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.prioritizeLanguages
 import dev.clickn.translate.data.translationLanguageCodesConflict
+import dev.clickn.translate.data.TranslatorEngine
+import dev.clickn.translate.translate.MlKitLanguagePolicy
+import dev.clickn.translate.translate.RoutingTranslator
 
 internal enum class LanguageSlot { SOURCE, TARGET }
 
 internal object LanguageQuickSwitchOptions {
+    fun supported(engine: TranslatorEngine, slot: LanguageSlot, code: String): Boolean = when (engine) {
+        TranslatorEngine.GOOGLE_ML_KIT -> MlKitLanguagePolicy.isSupportedLanguageTag(code)
+        TranslatorEngine.MYMEMORY -> code.isNotBlank() && !code.trim().equals(Languages.AUTO.code, true)
+        TranslatorEngine.LOCAL_SAKURA -> if (slot == LanguageSlot.SOURCE) RoutingTranslator.supportsSakuraSource(code)
+            else RoutingTranslator.supportsSakuraTarget(code)
+        else -> slot == LanguageSlot.SOURCE || code != Languages.AUTO.code
+    }
+
+    /** The provider can change while a quick-switch panel remains open. */
+    fun canCommit(openedFor: TranslatorEngine, current: TranslatorEngine, source: String, target: String): Boolean =
+        openedFor == current && !translationLanguageCodesConflict(source, target) &&
+            supported(current, LanguageSlot.SOURCE, source) && supported(current, LanguageSlot.TARGET, target)
+
     private fun allowed(slot: LanguageSlot, language: Language) = slot == LanguageSlot.SOURCE || language.code != Languages.AUTO.code
 
     fun ordered(slot: LanguageSlot, pinned: List<String>, currentSource: String, currentTarget: String,
@@ -156,6 +172,7 @@ class LanguageQuickSwitchOverlay(context: Context) {
             updateChip(source, LanguageSlot.SOURCE, R.string.settings_source_lang, a)
             updateChip(target, LanguageSlot.TARGET, R.string.settings_target_lang, b)
             val matches = LanguageQuickSwitchOptions.filtered(locale, pair.editing, search.text.toString(), settings.pinnedLanguages, pair.source, pair.target)
+                .filter { LanguageQuickSwitchOptions.supported(settings.translatorEngine, pair.editing, it.code) }
             replace(if (matches.isEmpty()) listOf(null) else matches)
         }
         source.setOnClickListener { pair = pair.copy(editing = LanguageSlot.SOURCE); refresh() }

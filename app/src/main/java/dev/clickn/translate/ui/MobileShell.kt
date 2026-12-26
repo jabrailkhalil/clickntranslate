@@ -176,7 +176,7 @@ fun MobileShell(
     fun openReadinessItem(item: MobileReadinessKey) {
         sheet = ""
         when (item) {
-            MobileReadinessKey.LANGUAGES -> sheet = if (settings?.targetLang.isNullOrBlank() || settings?.targetLang == "auto") "target" else "source"
+            MobileReadinessKey.LANGUAGES -> sheet = settings?.let(::mobileLanguageIssue)?.sheet ?: "source"
             MobileReadinessKey.SERVICE -> openService()
             MobileReadinessKey.OCR -> explanation = SetupExplanation.OCR
             MobileReadinessKey.TRANSLATION_MODELS -> sheet = "offline"
@@ -210,7 +210,7 @@ fun MobileShell(
         }
     }
     fun preflight(current: Settings, screen: Boolean): Boolean {
-        if (current.sourceLang == "auto" && current.translatorEngine in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT)) { sheet = "source"; return false }
+        mobileLanguageIssue(current)?.let { sheet = it.sheet; return false }
         if (translationNeedsConfiguration(current)) { viewModel.openProvider(current, current.translatorEngine); return false }
         if (modelState.checking) return false
         if (current.translatorEngine in offlineTranslationEngines && modelState.translationReady != true) { sheet = "offline"; return false }
@@ -516,8 +516,24 @@ internal fun languageName(code: String): String = if (code == Languages.AUTO.cod
 private fun SectionLabel(id: Int) { Text(stringResource(id), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
 
 @Composable
+internal fun MobileLanguageWarning(settings: Settings) {
+    val message = when (mobileLanguageIssue(settings)) {
+        MobileLanguageIssue.SAKURA_PAIR -> stringResource(R.string.sakura_pair_action)
+        MobileLanguageIssue.MISSING_SOURCE -> stringResource(R.string.mobile_explicit_source)
+        MobileLanguageIssue.MISSING_TARGET -> stringResource(R.string.mobile_explicit_target)
+        MobileLanguageIssue.ML_KIT_SOURCE -> stringResource(R.string.settings_mlkit_unsupported_source_language, languageName(settings.sourceLang))
+        MobileLanguageIssue.ML_KIT_TARGET -> stringResource(R.string.settings_mlkit_unsupported_target_language, languageName(settings.targetLang))
+        null -> return
+    }
+    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
 internal fun ServiceRow(settings: Settings, onClick: () -> Unit) {
-    SettingsRow(Icons.Outlined.CloudQueue, stringResource(R.string.mobile_provider), providerName(settings.translatorEngine), onClick)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsRow(Icons.Outlined.CloudQueue, stringResource(R.string.mobile_provider), providerName(settings.translatorEngine), onClick)
+        MobileLanguageWarning(settings)
+    }
 }
 
 @Composable
@@ -573,7 +589,6 @@ internal fun TextWorkspace(settings: Settings, input: String, state: MobileTrans
             TextButton(onClick = { onInput("") }, enabled = input.isNotEmpty()) { Text(stringResource(R.string.mobile_clear)) }
         } }
         item { ServiceRow(settings, onProvider) }
-        if (needsSource) item { Text(stringResource(R.string.mobile_explicit_source), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         item { Button(onClick = submit, enabled = input.isNotBlank() && !needsSource && !preparing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             if (state.busy || preparing) { CircularProgressIndicator(Modifier.size(20.dp), color = if (state.busy) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)) }

@@ -363,6 +363,7 @@ internal fun GalleryTranslationConfirmContent(
                                     galleryRecognizerName(current.ocrEngine, current.translatorEngine)))
                                 Text(stringResource(R.string.gallery_confirm_translator,
                                     galleryTranslatorName(current.translatorEngine, current.sourceLang, current.targetLang)))
+                                MobileLanguageWarning(current)
                                 GalleryImageNotice(current)
                             }
                             GalleryPresetDisclosure(showPresetSwitcher, !creating, content = {
@@ -408,7 +409,7 @@ internal fun GalleryTranslationConfirmContent(
                 if (submission.uris.size >= GalleryTranslationWorkPolicy.FOREGROUND_IMAGE_THRESHOLD)
                     importSession.pendingSubmission = submission
                 else startSubmission(submission)
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !creating && selectedUris.isNotEmpty() && settings != null) {
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !creating && selectedUris.isNotEmpty() && setupLanguagePairReady(settings)) {
                 if (creating) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.gallery_confirm_creating), Modifier.padding(start = 10.dp))

@@ -247,6 +247,43 @@ class MobileTextTranslationTest {
         assertEquals("Latest text", fixture.history.single().source)
     }
 
+    @Test fun aSakuraPairChangeDoesNotDispatchOrSaveUntilAServiceIsChosen() = runTest {
+        val fixture = Fixture(backgroundScope)
+        val local = initial.copy(sourceLang = "ja", targetLang = "zh-CN",
+            translatorEngine = TranslatorEngine.LOCAL_SAKURA, apiKey = "fixture",
+            openAiRequestOptions = dev.clickn.translate.data.OpenAiRequestOptions(sendScreenImage = true))
+        val changed = mobileLanguagePair(local, source = false, code = "ru")
+        assertFalse(setupLanguagePairReady(changed))
+        assertFalse(mobileScreenReady(changed, MobileModelState(checking = false,
+            translationReady = true, ocrReady = true), overlay = true))
+        fixture.changeRoute(changed)
+        fixture.controller.translate("New draft", fixture.selection)
+        runCurrent()
+        assertTrue(fixture.provider.invocations.isEmpty())
+        assertTrue(fixture.history.isEmpty())
+        val explicit = changed.copy(translatorEngine = TranslatorEngine.OPENAI)
+        fixture.changeRoute(explicit)
+        val sent = fixture.submit("New draft")
+        assertEquals(TranslatorEngine.OPENAI, sent.settings.translatorEngine)
+        assertTrue(sent.settings.openAiRequestOptions.sendScreenImage)
+        sent.complete("Translated")
+        runCurrent()
+        assertEquals("OPENAI", fixture.history.single().provider)
+    }
+
+    @Test fun unsupportedPairsReusedFromHistoryDoNotReachTheTranslator() = runTest {
+        val fixture = Fixture(backgroundScope)
+        for (invalid in listOf(offline.copy(sourceLang = "yue"), offline.copy(targetLang = "zu"),
+            initial.copy(translatorEngine = TranslatorEngine.MYMEMORY, sourceLang = "auto"))) {
+            fixture.changeRoute(invalid)
+            fixture.controller.translate("Reused text", fixture.selection)
+            runCurrent()
+            assertFalse(fixture.controller.state.value.busy)
+            assertTrue(fixture.provider.invocations.isEmpty())
+            assertTrue(fixture.history.isEmpty())
+        }
+    }
+
     private inner class Fixture(scope: CoroutineScope) {
         var selection = TranslationSelectionSnapshot(initial, 10)
         val history = mutableListOf<TextHistoryEntry>()

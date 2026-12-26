@@ -1195,13 +1195,14 @@
     <string name="llm_mirror_hf_official">huggingface.co (offiziell)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (Spiegelserver in China)</string>
     <string name="llm_mirror_custom">Eigene Adresse…</string>
+    <string name="sakura_pair_action">Sakura übersetzt nur aus dem Japanischen ins vereinfachte Chinesisch. Wählen Sie einen anderen Dienst oder ändern Sie das Sprachpaar.</string>
     <string name="sakura_fallback_dialog_title">Sakura übersetzt Japanisch ins vereinfachte Chinesisch</string>
     <string name="sakura_fallback_dialog_issue_source">Die Ausgangssprache ist %1$s. Sakura übersetzt nur japanische Texte ins vereinfachte Chinesisch.</string>
     <string name="sakura_fallback_dialog_issue_target">Die Zielsprache ist %1$s. Sakura übersetzt Japanisch ins vereinfachte Chinesisch.</string>
     <string name="sakura_fallback_dialog_issue_pair">Ihre Sprachauswahl ist %1$s → %2$s. Sakura unterstützt nur Japanisch → Chinesisch (vereinfacht).</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nBei anderen Sprachpaaren wird der Text an den eingerichteten OpenAI-kompatiblen Übersetzungsdienst gesendet.\n\nSie können die Verbindung vor dem Speichern testen.</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nNach dem Wechsel und dem Speichern erhält der eingerichtete OpenAI-kompatible Dienst den Text für alle weiteren Übersetzungen, bis Sie den Dienst wechseln.</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\nFür den Ersatzdienst fehlen noch Angaben (%2$s). Vervollständigen Sie die Einstellungen des OpenAI-kompatiblen Dienstes oder wählen Sie das von Sakura unterstützte Sprachpaar.</string>
-    <string name="sakura_fallback_dialog_use_fallback">Ersatzdienst verwenden</string>
+    <string name="sakura_fallback_dialog_use_fallback">Zum eingerichteten Dienst wechseln</string>
     <string name="sakura_fallback_dialog_configure_fallback">KI-Dienst einrichten</string>
     <string name="sakura_fallback_dialog_set_japanese">Japanisch als Ausgangssprache</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">Chinesisch (vereinfacht) als Zielsprache</string>

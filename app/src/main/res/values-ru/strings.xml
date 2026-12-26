@@ -1207,13 +1207,14 @@
     <string name="llm_mirror_hf_official">huggingface.co (официальный сервер)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (зеркало в Китае)</string>
     <string name="llm_mirror_custom">Свой адрес…</string>
+    <string name="sakura_pair_action">Sakura переводит только с японского на упрощённый китайский. Выберите другой сервис или измените языковую пару.</string>
     <string name="sakura_fallback_dialog_title">Sakura переводит с японского на упрощённый китайский</string>
     <string name="sakura_fallback_dialog_issue_source">Язык оригинала — «%1$s». Sakura переводит только японский текст на упрощённый китайский.</string>
     <string name="sakura_fallback_dialog_issue_target">Язык перевода — «%1$s». Sakura переводит с японского на упрощённый китайский.</string>
     <string name="sakura_fallback_dialog_issue_pair">Выбрано направление «%1$s» → «%2$s». Sakura поддерживает только перевод с японского на упрощённый китайский.</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nДля других языковых пар текст отправляется в настроенный сервис перевода, совместимый с OpenAI.\n\nПеред сохранением можно проверить подключение.</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nПосле переключения и сохранения настроек текст будет отправляться в настроенный сервис, совместимый с OpenAI, пока вы не смените сервис.</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\nДля запасного переводчика не хватает данных (%2$s). Завершите настройку сервиса, совместимого с OpenAI, или выберите языковую пару Sakura.</string>
-    <string name="sakura_fallback_dialog_use_fallback">Использовать запасной переводчик</string>
+    <string name="sakura_fallback_dialog_use_fallback">Перейти на настроенный сервис</string>
     <string name="sakura_fallback_dialog_configure_fallback">Настроить ИИ-сервис</string>
     <string name="sakura_fallback_dialog_set_japanese">Оригинал на японском</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">Переводить на упрощённый китайский</string>

@@ -10,16 +10,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GalleryTranslationWorkPolicyTest {
-    @Test fun unsupportedSakuraPairsRequireNetworkOnlyOnCapableDevicesAndNeverEnableImages() {
+    @Test fun unsupportedSakuraPairsNeverEnableNetworkTranslationOrImages() {
         val policy = GalleryTranslationWorkPolicy
         val ocr = OcrEngineKind.ML_KIT_AUTO
         val engine = TranslatorEngine.LOCAL_SAKURA
         for (capable in listOf(false, true)) {
             for ((source, target) in listOf("ja-JP" to "zh-CN", "ja" to "en", "en" to "zh-CN")) {
                 val route = policy.resolvedTranslator(engine, source, target, capable)
-                val fallback = capable && (source == "en" || target == "en")
-                assertEquals(if (fallback) TranslatorEngine.OPENAI else engine, route)
-                assertEquals(fallback, policy.requiresNetwork(ocr, route))
+                assertEquals(engine, route)
+                assertEquals(false, policy.requiresNetwork(ocr, route))
+                assertEquals(true, policy.requiresNetwork(OcrEngineKind.TENCENT, route))
                 val settings = Settings(translatorEngine = engine, sourceLang = source, targetLang = target,
                     ocrEngine = ocr, openAiRequestOptions = OpenAiRequestOptions(sendScreenImage = true))
                 assertEquals(false, policy.sendsImageToTranslator(settings))

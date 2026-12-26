@@ -1195,13 +1195,14 @@
     <string name="llm_mirror_hf_official">huggingface.co (oficial)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (servidor alternativo en China)</string>
     <string name="llm_mirror_custom">Personalizado…</string>
+    <string name="sakura_pair_action">Sakura solo traduce del japonés al chino simplificado. Elija otro servicio o cambie los idiomas.</string>
     <string name="sakura_fallback_dialog_title">Sakura traduce del japonés al chino simplificado</string>
     <string name="sakura_fallback_dialog_issue_source">El idioma de origen es «%1$s». Sakura solo traduce textos en japonés al chino simplificado.</string>
     <string name="sakura_fallback_dialog_issue_target">El idioma de destino es «%1$s». Sakura traduce del japonés al chino simplificado.</string>
     <string name="sakura_fallback_dialog_issue_pair">Ha elegido %1$s → %2$s. Sakura solo admite japonés → chino simplificado.</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nPara otros pares de idiomas, el texto se envía al servicio de traducción compatible con OpenAI que haya configurado.\n\nPuede probar la conexión antes de guardar.</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nAl cambiar y guardar los ajustes, el texto se enviará al servicio compatible con OpenAI que haya configurado hasta que cambie de servicio.</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\nAl traductor alternativo le faltan datos (%2$s). Complete los ajustes del servicio compatible con OpenAI o elija el par de idiomas que admite Sakura.</string>
-    <string name="sakura_fallback_dialog_use_fallback">Usar traductor alternativo</string>
+    <string name="sakura_fallback_dialog_use_fallback">Cambiar al servicio configurado</string>
     <string name="sakura_fallback_dialog_configure_fallback">Configurar la IA</string>
     <string name="sakura_fallback_dialog_set_japanese">Usar japonés como origen</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">Traducir al chino simplificado</string>

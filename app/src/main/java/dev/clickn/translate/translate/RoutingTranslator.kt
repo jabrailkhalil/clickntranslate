@@ -44,22 +44,34 @@ class RoutingTranslator @Inject constructor(
         TranslatorEngine.LOCAL_HY_MT2 to hyMt2, TranslatorEngine.LOCAL_SAKURA to sakura,
     )
 
-    private fun engineFor(settings: Settings): Translator =
-        backends.getValue(routedEngine(settings, llamaEngineHolder.isDeviceCapable()))
+    private fun engineFor(settings: Settings): Translator {
+        val route = routedEngine(settings, llamaEngineHolder.isDeviceCapable()) ?: return UnsupportedSakuraPair
+        return backends.getValue(route)
+    }
+
+    // Metadata queries stay safe. Execution fails locally, including for previously saved profiles.
+    private object UnsupportedSakuraPair : Translator {
+        private fun reject(): Nothing = throw TranslationException("Unsupported Sakura language pair")
+        override suspend fun translate(source: String, settings: Settings): String? = reject()
+        override fun translateStream(source: String, settings: Settings): Flow<String> = flow { reject() }
+        override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> = reject()
+        override suspend fun ocrAndTranslate(bitmap: Bitmap, settings: Settings): List<Pair<TextBlock, String>> = reject()
+        override suspend fun testConnection(settings: Settings) = TestResult(false, "Unsupported Sakura language pair")
+    }
 
     internal companion object {
         fun supportsSakuraSource(sourceLang: String) = sourceLang.trim().substringBefore('-').equals("ja", ignoreCase = true)
         fun supportsSakuraTarget(targetLang: String) = targetLang.trim().equals("zh-CN", ignoreCase = true)
 
-        // Only Sakura's documented language-pair fallback can use the configured remote
-        // provider. Incompatible hardware must produce a local error before native loading.
-        fun routedEngine(settings: Settings, deviceCapable: Boolean): TranslatorEngine =
+        // Only an explicit provider selection may enable a remote translator.
+        // On unsupported hardware keep the existing local capability error.
+        fun routedEngine(settings: Settings, deviceCapable: Boolean): TranslatorEngine? =
             routedEngine(settings.translatorEngine, settings.sourceLang, settings.targetLang, deviceCapable)
 
-        fun routedEngine(engine: TranslatorEngine, source: String, target: String, deviceCapable: Boolean): TranslatorEngine {
+        fun routedEngine(engine: TranslatorEngine, source: String, target: String, deviceCapable: Boolean): TranslatorEngine? {
             if (engine == TranslatorEngine.LOCAL_SAKURA && deviceCapable &&
                 (!supportsSakuraSource(source) || !supportsSakuraTarget(target))) {
-                return TranslatorEngine.OPENAI
+                return null
             }
             return engine
         }

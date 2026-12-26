@@ -1222,13 +1222,14 @@
     <string name="llm_mirror_hf_official">huggingface.co (official)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (CN mirror)</string>
     <string name="llm_mirror_custom">Custom…</string>
+    <string name="sakura_pair_action">Sakura only translates Japanese into Simplified Chinese. Choose another service or change the language pair.</string>
     <string name="sakura_fallback_dialog_title">Japanese to Simplified Chinese with Sakura</string>
     <string name="sakura_fallback_dialog_issue_source">The source is %1$s. Sakura reads Japanese and translates it into Simplified Chinese.</string>
     <string name="sakura_fallback_dialog_issue_target">The translation language is %1$s. Sakura translates Japanese into Simplified Chinese.</string>
     <string name="sakura_fallback_dialog_issue_pair">Your pair is %1$s → %2$s. Sakura handles Japanese → Simplified Chinese.</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nOther language pairs use the configured OpenAI-compatible translator.\n\nYou can test that connection before saving.</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nIf you switch and save, the configured OpenAI-compatible service will receive text for subsequent translations until you change services.</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\nThe fallback translator still needs %2$s. Complete the OpenAI-compatible settings or select the language pair Sakura supports.</string>
-    <string name="sakura_fallback_dialog_use_fallback">Use fallback</string>
+    <string name="sakura_fallback_dialog_use_fallback">Switch to the configured service</string>
     <string name="sakura_fallback_dialog_configure_fallback">Configure LLM</string>
     <string name="sakura_fallback_dialog_set_japanese">Set source to Japanese</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">Set target to Simplified Chinese</string>

@@ -87,6 +87,7 @@
     <string name="mobile_testing">Testing…</string>
     <string name="mobile_test_ok">Connection works</string>
     <string name="mobile_no_key">No API key needed. Just choose your languages and translate.</string>
+    <string name="mobile_explicit_target">Choose a target language for this service.</string>
     <string name="mobile_explicit_source">Choose a source language for this service.</string>
     <string name="mobile_models_body">Download and manage language models in advanced settings.</string>
     <string name="mobile_manage_models">Manage models</string>

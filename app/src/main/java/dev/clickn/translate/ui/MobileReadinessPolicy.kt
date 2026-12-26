@@ -4,6 +4,30 @@ import dev.clickn.translate.data.*
 import dev.clickn.translate.translate.MlKitLanguagePolicy
 import dev.clickn.translate.capture.CaptureStartMode
 
+internal enum class MobileLanguageIssue(val sheet: String) {
+    SAKURA_PAIR("services"), MISSING_SOURCE("source"), MISSING_TARGET("target"),
+    ML_KIT_SOURCE("source"), ML_KIT_TARGET("target"),
+}
+
+/** A restored pair can predate the current provider. Direct the user to the field that needs fixing. */
+internal fun mobileLanguageIssue(settings: Settings): MobileLanguageIssue? {
+    val engine = settings.translatorEngine
+    val source = settings.sourceLang.trim()
+    val target = settings.targetLang.trim()
+    return when {
+        engine == TranslatorEngine.LOCAL_SAKURA && !supportsSakuraLanguagePair(source, target) ->
+            MobileLanguageIssue.SAKURA_PAIR
+        target.isEmpty() || target.equals("auto", true) -> MobileLanguageIssue.MISSING_TARGET
+        (engine == TranslatorEngine.MYMEMORY || engine == TranslatorEngine.GOOGLE_ML_KIT) &&
+            (source.isEmpty() || source.equals("auto", true)) -> MobileLanguageIssue.MISSING_SOURCE
+        engine == TranslatorEngine.GOOGLE_ML_KIT && !MlKitLanguagePolicy.isSupportedLanguageTag(source) ->
+            MobileLanguageIssue.ML_KIT_SOURCE
+        engine == TranslatorEngine.GOOGLE_ML_KIT && !MlKitLanguagePolicy.isSupportedLanguageTag(target) ->
+            MobileLanguageIssue.ML_KIT_TARGET
+        else -> null
+    }
+}
+
 internal enum class MobileReadinessKey {
     LANGUAGES, SERVICE, OCR, TRANSLATION_MODELS, OVERLAY, CAPTURE, HERO, NOTIFICATIONS, BATTERY, ACCESSIBILITY,
 }

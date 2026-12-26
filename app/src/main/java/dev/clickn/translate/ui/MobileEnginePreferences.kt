@@ -99,9 +99,7 @@ internal fun LanguageEnginePreferences(current: Settings, viewModel: MobileViewM
                 viewModel.selectTranslation { it.copy(sourceLang = current.targetLang, targetLang = current.sourceLang) }
             }
         })
-        if (!setupLanguagePairReady(current)) {
-            Text(stringResource(R.string.mobile_explicit_source), color = MaterialTheme.colorScheme.error)
-        }
+        MobileLanguageWarning(current)
         MobileEngineFields(current, onTranslation = { engine ->
             if (engine == TranslatorEngine.GOOGLE || engine in offlineTranslationEngines) {
                 viewModel.resetTranslation()

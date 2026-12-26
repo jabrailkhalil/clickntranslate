@@ -914,10 +914,9 @@ fun SettingsScreen(
         if (revision == presetMlKitInventoryRevision) presetMlKitDownloadedLanguages = installed
     }
     fun selectTranslatorEngine(engine: TranslatorEngine) {
-        translatorEngine = engine
         if (engine == TranslatorEngine.LOCAL_SAKURA && !supportsSakuraLanguagePair(sourceLang, targetLang)) {
             showSakuraFallbackDialog = true
-        }
+        } else translatorEngine = engine
     }
 
     fun selectMlKitSourceLanguage(languageTag: String) {
@@ -2263,13 +2262,12 @@ fun SettingsScreen(
         val missing = missingOpenAiFallbackFields(baseUrl, apiKey, model)
         val close = { showSakuraFallbackDialog = false }
         SakuraLanguageDialog(issue, Languages.nameOf(context, sourceLang), Languages.nameOf(context, targetLang), missing,
-            onDismiss = {
-                close()
-                if (missing.isNotEmpty()) translatorEngine = TranslatorEngine.OPENAI
-            },
+            sendScreenImage = requestForm.value.sendScreenImage,
+            onDismiss = close,
             useFallback = {
                 close()
-                translatorEngine = if (missing.isEmpty()) TranslatorEngine.LOCAL_SAKURA else TranslatorEngine.OPENAI
+                // Persist the user's actual choice so the workspace and history agree with the route.
+                translatorEngine = TranslatorEngine.OPENAI
             },
             useSupportedPair = {
                 close()
@@ -9042,7 +9040,7 @@ internal enum class OpenAiFallbackField(val label: Int) {
 @Composable
 private fun SakuraLanguageDialog(
     issue: SakuraLanguageIssue, source: String, target: String, missing: List<OpenAiFallbackField>,
-    onDismiss: () -> Unit, useFallback: () -> Unit, useSupportedPair: () -> Unit,
+    sendScreenImage: Boolean, onDismiss: () -> Unit, useFallback: () -> Unit, useSupportedPair: () -> Unit,
 ) {
     val context = LocalContext.current
     val explanation = when {
@@ -9061,7 +9059,10 @@ private fun SakuraLanguageDialog(
             missing.joinToString(", ") { field -> context.getString(field.label) })
     CatalystAlertDialog(
         title = { Text(stringResource(R.string.sakura_fallback_dialog_title)) },
-        text = { Text(text = message) },
+        text = {
+            val warning = if (sendScreenImage) "\n\n" + stringResource(R.string.settings_send_screen_image_hint) else ""
+            Text(text = message + warning)
+        },
         onDismissRequest = onDismiss,
         confirmButton = {
             SettingsDialogAction(if (configured) R.string.sakura_fallback_dialog_use_fallback

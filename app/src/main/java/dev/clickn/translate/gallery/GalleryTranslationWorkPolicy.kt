@@ -74,7 +74,7 @@ internal object GalleryTranslationWorkPolicy {
     fun resolvedTranslator(
         engine: TranslatorEngine, source: String, target: String,
         deviceCapable: Boolean = LocalLlmDeviceCapability.supportsNativeInference(),
-    ): TranslatorEngine = RoutingTranslator.routedEngine(engine, source, target, deviceCapable)
+    ): TranslatorEngine = RoutingTranslator.routedEngine(engine, source, target, deviceCapable) ?: engine
 
     // PicTrans reads the image directly and bypasses the selected OCR engine.
     // Other network translators receive only text unless visual context is enabled.

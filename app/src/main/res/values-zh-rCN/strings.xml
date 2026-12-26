@@ -1214,13 +1214,14 @@
     <string name="llm_mirror_hf_official">huggingface.co（官方）</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com（国内镜像）</string>
     <string name="llm_mirror_custom">自定义…</string>
+    <string name="sakura_pair_action">Sakura 仅支持日语到简体中文的翻译。请选择其他服务或更改语言组合。</string>
     <string name="sakura_fallback_dialog_title">Sakura 仅支持日文→简体中文</string>
     <string name="sakura_fallback_dialog_issue_source">当前源语言是「%1$s」。Sakura 仅支持日文源语言，并固定输出简体中文。</string>
     <string name="sakura_fallback_dialog_issue_target">当前目标语言是「%1$s」。Sakura 固定输出简体中文，不支持这个目标语言。</string>
     <string name="sakura_fallback_dialog_issue_pair">当前语言方向是「%1$s」→「%2$s」。Sakura 仅支持日文→简体中文。</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\n其他语言组合将交给已配置的 OpenAI 兼容翻译服务。\n\n保存前可以先测试连接。</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\n切换并保存设置后，待翻译的文本将发送到已配置的 OpenAI 兼容服务，直到您再次切换服务。</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\n备用翻译服务还缺少 %2$s。请补全 OpenAI 兼容服务的设置，或选择 Sakura 支持的语言组合。</string>
-    <string name="sakura_fallback_dialog_use_fallback">继续降级</string>
+    <string name="sakura_fallback_dialog_use_fallback">切换到已配置的服务</string>
     <string name="sakura_fallback_dialog_configure_fallback">配置云端 LLM</string>
     <string name="sakura_fallback_dialog_set_japanese">改源语言为日语</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">改目标为简体中文</string>

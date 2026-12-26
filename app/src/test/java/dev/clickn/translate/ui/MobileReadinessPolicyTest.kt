@@ -5,6 +5,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobileReadinessPolicyTest {
+    @Test fun importedOrReusedUnsupportedPairsAreNotReadyEvenWhenOldModelsWereReady() {
+        val ready = MobileModelState(checking = false, ocrReady = true, translationReady = true)
+        val valid = Settings(translatorEngine = TranslatorEngine.GOOGLE_ML_KIT, sourceLang = "ja", targetLang = "en")
+        assertTrue(setupLanguagePairReady(valid))
+        assertEquals(MobileLanguageIssue.ML_KIT_SOURCE, mobileLanguageIssue(valid.copy(sourceLang = "yue")))
+        assertEquals(MobileLanguageIssue.ML_KIT_TARGET, mobileLanguageIssue(valid.copy(targetLang = "zu")))
+        assertEquals("target", mobileLanguageIssue(valid.copy(targetLang = "zu"))?.sheet)
+        assertEquals("services", mobileLanguageIssue(valid.copy(translatorEngine = TranslatorEngine.LOCAL_SAKURA))?.sheet)
+        assertEquals("source", mobileLanguageIssue(valid.copy(translatorEngine = TranslatorEngine.MYMEMORY, sourceLang = " AUTO "))?.sheet)
+        for (bad in listOf(valid.copy(sourceLang = "yue"), valid.copy(targetLang = "zu"),
+            valid.copy(translatorEngine = TranslatorEngine.MYMEMORY, sourceLang = "auto"))) {
+            assertFalse(setupLanguagePairReady(bad))
+            assertFalse(mobileScreenReady(bad, ready, overlay = true))
+        }
+    }
+
     @Test fun selectedShizukuLosingItsConnectionRemovesOnlyItsReadinessAndSystemRemainsAvailable() {
         val settings = Settings(translatorEngine = TranslatorEngine.GOOGLE, sourceLang = "auto", targetLang = "ru")
         val models = MobileModelState(checking = false, ocrReady = true)

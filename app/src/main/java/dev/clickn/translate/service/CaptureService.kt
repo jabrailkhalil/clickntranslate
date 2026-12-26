@@ -83,7 +83,6 @@ import dev.clickn.translate.data.SettingsRepository
 import dev.clickn.translate.data.SecureSettingsUnavailableException
 import dev.clickn.translate.data.TranslationPreset
 import dev.clickn.translate.data.TranslationPresetCatalog
-import dev.clickn.translate.data.translationLanguageCodesConflict
 import dev.clickn.translate.data.needsRawBitmap
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.appcontext.ForegroundAppResolver
@@ -125,6 +124,7 @@ import dev.clickn.translate.overlay.AdaptiveOverlayStyle
 import dev.clickn.translate.overlay.AdaptiveOverlayStyleAnalyzer
 import dev.clickn.translate.overlay.AdaptiveTextLayoutPhase
 import dev.clickn.translate.overlay.LanguageQuickSwitchOverlay
+import dev.clickn.translate.overlay.LanguageQuickSwitchOptions
 import dev.clickn.translate.overlay.OverlayManager
 import dev.clickn.translate.overlay.PresetQuickSwitchOverlay
 import dev.clickn.translate.overlay.RegionPickerOverlay
@@ -1497,10 +1497,20 @@ class CaptureService : Service() {
             if (panel.isShown()) return@launch
             val settings = settingsRepository.get()
             if (panel !== languageQuickSwitch || panel.isShown() || !canShowCapturePanel(revision)) return@launch
+            // Sakura has exactly one language pair. The service picker is in the main window.
+            if (settings.translatorEngine == dev.clickn.translate.data.TranslatorEngine.LOCAL_SAKURA) {
+                overlay?.showInfoHint(getString(R.string.sakura_pair_action))
+                return@launch
+            }
             panel.show(settings) { source, target ->
-                if (!translationLanguageCodesConflict(source, target)) scope.launch {
-                    settingsRepository.update { it.copy(sourceLang = source, targetLang = target) }
-                    withContext(Dispatchers.Main.immediate) {
+                scope.launch {
+                    var applied = false
+                    settingsRepository.update { current ->
+                        applied = LanguageQuickSwitchOptions.canCommit(settings.translatorEngine,
+                            current.translatorEngine, source, target)
+                        if (applied) current.copy(sourceLang = source, targetLang = target) else current
+                    }
+                    if (applied) withContext(Dispatchers.Main.immediate) {
                         if (canShowCapturePanel(revision)) overlay?.showInfoHint(getString(R.string.language_quick_updated_format,
                             Languages.nameOf(this@CaptureService, source), Languages.nameOf(this@CaptureService, target)))
                     }

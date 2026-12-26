@@ -6,8 +6,36 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import dev.clickn.translate.data.Languages
+import dev.clickn.translate.data.TranslatorEngine
+import dev.clickn.translate.translate.MlKitLanguagePolicy
 
 class LanguageQuickSwitchOptionsTest {
+    @Test fun staleQuickSelectionCannotChangeTheNewServiceOrCommitAnUnsupportedPair() {
+        val options = LanguageQuickSwitchOptions
+        val google = TranslatorEngine.GOOGLE
+        val mlKit = TranslatorEngine.GOOGLE_ML_KIT
+        val sakura = TranslatorEngine.LOCAL_SAKURA
+        assertFalse(options.canCommit(google, mlKit, "ja", "en"))
+        assertFalse(options.canCommit(mlKit, mlKit, "ja", "zu"))
+        assertFalse(options.canCommit(mlKit, mlKit, "yue", "en"))
+        assertTrue(options.canCommit(mlKit, mlKit, "ja", "en"))
+        assertFalse(options.canCommit(sakura, sakura, "ja", "ru"))
+        assertTrue(options.canCommit(sakura, sakura, "ja", "zh-CN"))
+        assertFalse(options.canCommit(google, google, "en", "EN"))
+    }
+
+    @Test fun quickSwitchRespectsOfflinePairsAndExplicitSources() {
+        val options = LanguageQuickSwitchOptions
+        for (entry in Languages.ALL) for (slot in LanguageSlot.entries) {
+            assertEquals(entry.code, MlKitLanguagePolicy.isSupportedLanguageTag(entry.code),
+                options.supported(TranslatorEngine.GOOGLE_ML_KIT, slot, entry.code))
+            assertEquals(entry.code, entry != Languages.AUTO,
+                options.supported(TranslatorEngine.MYMEMORY, slot, entry.code))
+        }
+        assertTrue(options.supported(TranslatorEngine.GOOGLE, LanguageSlot.SOURCE, "auto"))
+        assertFalse(options.supported(TranslatorEngine.GOOGLE, LanguageSlot.TARGET, "auto"))
+    }
+
 
     @Test
     fun ordered_prioritizesAutomaticCurrentPinnedAndRecentThenKeepsLocalizedOrder() {

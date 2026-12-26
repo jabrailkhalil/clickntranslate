@@ -189,7 +189,5 @@ internal fun setupInterfaceLanguageSettings(current: Settings, locale: Locale,
         current.copy(targetLang = defaultTranslationTarget(locale))
     else current
 
-internal fun setupLanguagePairReady(settings: Settings?): Boolean = settings != null &&
-    settings.targetLang.isNotBlank() && settings.targetLang != "auto" &&
-    (settings.translatorEngine !in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT) ||
-        settings.sourceLang.isNotBlank() && settings.sourceLang != "auto")
+internal fun setupLanguagePairReady(settings: Settings?): Boolean =
+    settings != null && mobileLanguageIssue(settings) == null

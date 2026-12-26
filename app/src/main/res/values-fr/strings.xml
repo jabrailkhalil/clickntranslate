@@ -1195,13 +1195,14 @@
     <string name="llm_mirror_hf_official">huggingface.co (officiel)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (miroir en Chine)</string>
     <string name="llm_mirror_custom">Personnalisé…</string>
+    <string name="sakura_pair_action">Sakura traduit uniquement du japonais vers le chinois simplifié. Choisissez un autre service ou modifiez les langues.</string>
     <string name="sakura_fallback_dialog_title">Sakura traduit du japonais vers le chinois simplifié</string>
     <string name="sakura_fallback_dialog_issue_source">La langue source est « %1$s ». Sakura traduit uniquement les textes japonais vers le chinois simplifié.</string>
     <string name="sakura_fallback_dialog_issue_target">La langue cible est « %1$s ». Sakura traduit du japonais vers le chinois simplifié.</string>
     <string name="sakura_fallback_dialog_issue_pair">Vous avez choisi %1$s → %2$s. Sakura prend uniquement en charge le japonais vers le chinois simplifié.</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nPour les autres paires de langues, le texte est envoyé au service de traduction compatible avec OpenAI que vous avez configuré.\n\nVous pouvez tester la connexion avant d’enregistrer.</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nUne fois le changement enregistré, le texte sera envoyé au service compatible avec OpenAI configuré pour les traductions suivantes, jusqu’à ce que vous changiez de service.</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\nIl manque des informations pour le traducteur de secours (%2$s). Complétez les paramètres du service compatible avec OpenAI ou choisissez la paire de langues prise en charge par Sakura.</string>
-    <string name="sakura_fallback_dialog_use_fallback">Utiliser le traducteur de secours</string>
+    <string name="sakura_fallback_dialog_use_fallback">Passer au service configuré</string>
     <string name="sakura_fallback_dialog_configure_fallback">Configurer le service d’IA</string>
     <string name="sakura_fallback_dialog_set_japanese">Choisir le japonais comme source</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">Traduire en chinois simplifié</string>
