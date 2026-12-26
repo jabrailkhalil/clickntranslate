@@ -117,6 +117,32 @@ def test_flags_persist_and_ocr_options_are_reachable(window):
     assert settings.toggle_window_hotkey_input.isVisible()
 
 
+@pytest.mark.parametrize('before,edit', [(False, 'toggle'), (True, 'toggle'), (True, 'delay')])
+def test_failed_auto_translate_edit_restores_delay_and_enabled_state(window, before, edit):
+    window.config.update(auto_translate_enabled=before, auto_translate_delay_ms=200)
+    window.show_settings()
+    settings = window.settings_window
+    settings._set_settings_page(1)
+    check = settings.auto_translate_checkbox
+    step = settings.auto_translate_delay_controls
+    with mock.patch.object(settings_window, 'try_save_preferences', return_value=False) as save:
+        (check if edit == 'toggle' else step.increase).click()
+        QApplication.processEvents()
+    save.assert_called_once()
+    assert check.isChecked() == step.isEnabled() == settings.auto_translate_delay_label.isEnabled() == before
+    assert step.value() == pytest.approx(.2)
+    assert window.config['auto_translate_delay_ms'] == 200
+
+
+def test_nonfinite_auto_translation_delay_uses_default_and_settings_open(window):
+    profile = json.loads('{"auto_translate_delay_ms": 1e309}')
+    merged, _ = main.merge_config_defaults(profile)
+    assert merged['auto_translate_delay_ms'] == main.DEFAULT_CONFIG['auto_translate_delay_ms']
+    window.config.update(profile)
+    window.show_settings()
+    assert window.settings_window.auto_translate_delay_controls.value() == pytest.approx(.6)
+
+
 def test_auto_translate_delay_persists_without_conflicting_with_dynamic_interval(window):
     window.show_settings()
     settings = window.settings_window

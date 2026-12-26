@@ -23,6 +23,9 @@ class _StoredAppearance:
 
 def themed_stylesheet(style, dark):
     """Bring legacy, explicitly coloured surfaces into the selected palette."""
+    from theme_presets import custom_button_palette
+    buttons = custom_button_palette(dark) if 'Button' in style else None
+
     def block(match):
         # These handles already supply light/dark and pressed colours. A bright
         # pressed thumb is a control, not a light window surface to darken.
@@ -33,6 +36,11 @@ def themed_stylesheet(style, dark):
         background = re.search(r'(?<!-)background(?:-color)?\s*:\s*(#[\da-fA-F]{3,6})', body)
         accent = False
         if background:
+            # A preset already pairs the button fill and ink for each state.
+            # Legacy brightness thresholds can wash out dark hover fills in
+            # light themes, or turn disabled captions back into active text.
+            if buttons and 'Button' in selector and background.group(1).lower() in buttons.values():
+                return match.group(0)
             colour = QtGui.QColor(background.group(1))
             accent = colour.saturation() > 70 and 85 <= colour.lightness() <= 180
 

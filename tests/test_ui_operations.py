@@ -248,6 +248,40 @@ def test_theme_write_failure_keeps_the_previous_visible_theme_and_releases_input
     warning.assert_called_once()
 
 
+def test_theme_choice_is_reset_after_write_failure_and_can_be_retried(window, app):
+    import main
+    window.show_settings()
+    combo = window.settings_window.theme_combo
+    old = window.current_theme
+    new = 'ember' if old != 'ember' else 'frost'
+    with (mock.patch.object(window, 'save_config', side_effect=PermissionError('locked')),
+          mock.patch.object(main.QMessageBox, 'warning') as warning):
+        combo.setCurrentIndex(combo.findData(new))
+        wait_until(app, lambda: not window._ui_operation.active)
+    warning.assert_called_once()
+    assert combo.currentData() == window.current_theme == old
+    combo.setCurrentIndex(combo.findData(new))
+    wait_until(app, lambda: not window._ui_operation.active)
+    assert window.current_theme == combo.currentData() == new
+
+
+def test_theme_enter_does_not_call_settings_parent_attribute(window, app):
+    window.show_settings()
+    settings = window.settings_window
+    combo = settings.theme_combo
+    op = operation_for(window)
+    # Enter hides the popup and delivers a final key release through the
+    # settings subtree while the operation's input filter is still active.
+    assert settings.parent is window
+    assert op.start('theme', steps=lambda _value: iter(()))
+    try:
+        release = QtGui.QKeyEvent(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Return, QtCore.Qt.NoModifier)
+        assert op.eventFilter(combo, release) is True
+        assert release.isAccepted()
+    finally:
+        op.cancel()
+
+
 def test_theme_gui_stages_retain_cached_content_until_complete(window, app):
     if app.platformName().split(':')[0] != 'offscreen':
         pytest.skip('Reads only the isolated Qt offscreen backing store')

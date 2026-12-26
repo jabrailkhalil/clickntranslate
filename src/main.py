@@ -341,6 +341,17 @@ AUTO_TRANSLATE_DELAY_MAX_MS = 5000
 AUTO_TRANSLATE_ONLINE_INTERVAL_MS = 1000
 
 
+def normalize_auto_translate_delay(value):
+    """Use one delay for the profile, the stepper and the editor timer."""
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        delay = round(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_CONFIG["auto_translate_delay_ms"]
+    return max(AUTO_TRANSLATE_DELAY_MIN_MS, min(AUTO_TRANSLATE_DELAY_MAX_MS, delay))
+
+
 def result_window_hidden_modes(config):
     """Return the configured modes as a clean tuple, ignoring unknown entries."""
     raw = config.get("result_window_hidden_modes", ()) if config else ()
@@ -449,6 +460,10 @@ def merge_config_defaults(config):
         if not valid:
             merged[key] = default
             missing_keys += (key,)
+    delay = normalize_auto_translate_delay(merged["auto_translate_delay_ms"])
+    if merged["auto_translate_delay_ms"] != delay:
+        merged["auto_translate_delay_ms"] = delay
+        missing_keys += ("auto_translate_delay_ms",)
     theme = merged["theme"]
     if not isinstance(theme, str) or theme not in THEMES:
         merged["theme"] = DEFAULT_CONFIG["theme"]
@@ -7460,7 +7475,7 @@ class TranslationResultDialog(QDialog):
         pair_keys = HOTKEY_LANGUAGE_CONFIG_KEYS.get(self.result_mode,
             ('main_translation_source_language', 'main_translation_target_language'))
         self.source_code = str(source_lang or config.get(pair_keys[0], "en")).lower()
-        if not valid_translation_source(self.source_code, config.get('translator_engine', 'Google')):
+        if self.source_code != 'auto' and get_language(self.source_code) is None:
             self.source_code = "en"
         self.target_code = default_target_for_source(
             self.source_code, str(target_lang or config.get(pair_keys[1], "ru")).lower())
@@ -7523,25 +7538,17 @@ class TranslationResultDialog(QDialog):
         self.engine_combo = self._language_combo()
         self.engine_combo.setFixedWidth(150)
         self.engine_combo.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.engine_combo.setAccessibleName(settings_text(self.lang, 'translator_engine'))
-        from settings_window import _populate_grouped_translator_combo
-        _populate_grouped_translator_combo(self.engine_combo, self.lang)
-        self.set_window_engine(str(self._mode_preferences.get('engine') or config.get('translator_engine', 'Google')))
         header.addWidget(self.engine_combo, 0, 1)
         from ui_scaling import ScalePercentEdit
         from number_controls import StepperFrame
         self.scale_value = ScalePercentEdit()
         self.scale_value.setObjectName("translationResultScale")
-        self.scale_value.setAccessibleName(settings_text(self.lang, "ui_scale"))
-        self.scale_value.setToolTip(tooltip_text(settings_text(self.lang, "ui_scale_edit_hint")))
         self.scale_control = StepperFrame(self.scale_value, self, dark=is_dark_theme(theme))
         self.scale_control.setObjectName("translationResultScaleControl")
         self.scale_control.setFixedSize(112, 28)
         self.scale_decrease = self.scale_control.decrease
         self.scale_increase = self.scale_control.increase
-        for button, key in ((self.scale_decrease, 'ui_scale_decrease'), (self.scale_increase, 'ui_scale_increase')):
-            button.setAccessibleName(settings_text(self.lang, key))
-            button.setToolTip(settings_text(self.lang, key))
+        self._refresh_result_header(self._mode_preferences.get('engine') or config.get('translator_engine', 'Google'))
         header.addWidget(self.scale_control, 0, 2)
         self.scale_decrease.clicked.connect(lambda: self._step_scale(-1, self.scale_decrease))
         self.scale_increase.clicked.connect(lambda: self._step_scale(1, self.scale_increase))
@@ -7562,14 +7569,8 @@ class TranslationResultDialog(QDialog):
         layout.addLayout(header)
 
         self.source_combo = self._language_combo()
-        if supports_auto_source(config.get('translator_engine', 'Google')):
-            self.source_combo.addItem(language_display_name('auto', self.lang), 'auto')
-        for language in APP_LANGUAGES:
-            self.source_combo.addItem(language.display_name(self.lang), language.code)
-        _apply_language_flags(self.source_combo, self.lang)
-        self.source_combo.setCurrentIndex(self.source_combo.findData(self.source_code))
         self.target_combo = self._language_combo()
-        self._fill_target_combo(self.target_code)
+        self._fill_language_combos()
         self.source_edit = self._text_editor("translationSourceText", self.source_text, self.text["source_placeholder"])
         self.text_edit = self._text_editor("translationResultText", self.translated_text, self.text["result_placeholder"])
         self.image_importer = ImageImportController(self)
@@ -7701,6 +7702,24 @@ class TranslationResultDialog(QDialog):
         if app is not None:
             app.installEventFilter(self._outside_close_filter)
 
+    def _refresh_result_header(self, engine):
+        from settings_window import _populate_grouped_translator_combo
+        self.engine_combo.setAccessibleName(ui_text(self.lang, 'translator'))
+        bar = getattr(self.engine_combo, '_provider_category_bar', None)
+        category = bar.currentIndex() if bar is not None and bar.isVisible() else -1
+        with QtCore.QSignalBlocker(self.engine_combo):
+            _populate_grouped_translator_combo(self.engine_combo, self.lang)
+            self.set_window_engine(engine)
+        if category >= 0:
+            from provider_categories import prepare_categories
+            prepare_categories(self.engine_combo)
+            bar.setCurrentIndex(category)
+        self.scale_value.setAccessibleName(settings_text(self.lang, 'ui_scale'))
+        self.scale_value.setToolTip(tooltip_text(settings_text(self.lang, 'ui_scale_edit_hint')))
+        for button, key in ((self.scale_decrease, 'ui_scale_decrease'), (self.scale_increase, 'ui_scale_increase')):
+            button.setAccessibleName(settings_text(self.lang, key))
+            button.setToolTip(settings_text(self.lang, key))
+
     def set_window_engine(self, engine):
         """Set an initial/followed provider without changing the app or sending text."""
         from provider_catalog import provider_id
@@ -7732,6 +7751,10 @@ class TranslationResultDialog(QDialog):
             'id': 'Penyedia hanya untuk jendela ini. Pengaturan global tidak berubah.',
         }
         self.engine_combo.setToolTip(tooltip_text(hints.get(self.lang, hints['en'])))
+        if (hasattr(self, 'source_combo')
+                and supports_auto_source(key) != (self.source_combo.findData('auto') >= 0)):
+            self._fill_language_combos()
+            self._update_actions()
 
     def _on_engine_changed(self, *_args):
         from provider_catalog import provider_id
@@ -8055,16 +8078,13 @@ class TranslationResultDialog(QDialog):
         self.result_panel.findChild(QLabel, 'translationEditorCaption').setText(self.text['result_tab'])
         self.source_edit.setPlaceholderText(self.text['source_placeholder'])
         self.text_edit.setPlaceholderText(self.text['result_placeholder'])
-        with QtCore.QSignalBlocker(self.source_combo):
-            for index in range(self.source_combo.count()):
-                self.source_combo.setItemText(index, language_display_name(self.source_combo.itemData(index), self.lang))
-        self._fill_target_combo(self.target_code)
-        for index in range(self.engine_combo.count()):
-            self.engine_combo.setItemText(index, provider_display_name(self.engine_combo.itemData(index), self.lang))
+        self._refresh_result_header(self.window_engine)
+        self._fill_language_combos()
         self.translate_button.setText(ui_text(self.lang, 'translate_button'))
         self.translate_button.setToolTip(tooltip_text(ui_text(self.lang, 'translate_button') + ' · ' + QtGui.QKeySequence('Ctrl+Return').toString(QtGui.QKeySequence.NativeText)))
         self.title_close_button.setToolTip(tooltip_text(ui_text(self.lang, 'close')))
         self.title_close_button.setAccessibleName(ui_text(self.lang, 'close'))
+        self.close_button.setText(ui_text(self.lang, 'close'))
         self.copy_button.setToolTip(tooltip_text(ui_text(self.lang, 'copy')))
         self.copy_button.setAccessibleName(ui_text(self.lang, 'copy'))
         self.swap_button.setToolTip(tooltip_text(self.text['swap_texts']))
@@ -8080,7 +8100,8 @@ class TranslationResultDialog(QDialog):
             if value == status and key in self.text:
                 status = self.text[key]
                 break
-        self._set_status(status, getattr(self, '_provider_issue', None))
+        issue = getattr(self, '_provider_issue', None)
+        self._set_status(issue.message(self.lang) if issue is not None else status, issue)
 
     def _stop_auto_translation(self):
         timer = getattr(self, '_auto_translate_timer', None)
@@ -8089,14 +8110,7 @@ class TranslationResultDialog(QDialog):
 
     def _auto_translate_delay_ms(self):
         config = self._current_config() or {}
-        raw = config.get('auto_translate_delay_ms', DEFAULT_CONFIG.get('auto_translate_delay_ms', 600))
-        try:
-            if isinstance(raw, bool):
-                raise ValueError
-            delay = round(float(raw))
-        except (TypeError, ValueError, OverflowError):
-            delay = 600
-        return max(AUTO_TRANSLATE_DELAY_MIN_MS, min(AUTO_TRANSLATE_DELAY_MAX_MS, delay))
+        return normalize_auto_translate_delay(config.get('auto_translate_delay_ms'))
 
     def _auto_translate_interval_ms(self):
         from provider_catalog import provider_kind
@@ -8171,6 +8185,21 @@ class TranslationResultDialog(QDialog):
         self._update_actions()
         self._set_status(self.text["edited"])
 
+    def _fill_language_combos(self):
+        # A window can override the global provider, including on reopen.
+        codes = [language.code for language in APP_LANGUAGES]
+        if supports_auto_source(self.engine_combo.currentData()):
+            codes.insert(0, 'auto')
+        self.source_code, self.target_code = available_translation_pair(
+            self.source_code, self.target_code, codes)
+        with QtCore.QSignalBlocker(self.source_combo):
+            self.source_combo.clear()
+            for code in codes:
+                self.source_combo.addItem(language_display_name(code, self.lang), code)
+            _apply_language_flags(self.source_combo, self.lang)
+            self.source_combo.setCurrentIndex(self.source_combo.findData(self.source_code))
+        self._fill_target_combo(self.target_code)
+
     def _fill_target_combo(self, preferred_code):
         codes = [language.code for language in APP_LANGUAGES if language.code != self.source_code]
         if preferred_code not in codes:
@@ -8244,7 +8273,9 @@ class TranslationResultDialog(QDialog):
         QApplication.inputMethod().commit()
         self._edited_source(allow_auto=False)
         draft = _translation_editor_text(self.text_edit) if self._draft_editor == 'result' else ''
-        self._remember_language_pair()
+        # A background preview must not change another editor's current pair.
+        if not automatic:
+            self._remember_language_pair()
         self._update_actions()
         from translation_availability import missing_provider
         engine = self.engine_combo.currentData() or self.window_engine
@@ -8349,6 +8380,10 @@ class TranslationResultDialog(QDialog):
         self._set_status(_translation_progress_message(self.text['live_translation'], done, total))
 
     def _follow_main_translation(self, request, progress=None):
+        # The saved window provider may not have supported the main request's auto source.
+        if (self.source_code, self.target_code) != request[1:]:
+            self.source_code, self.target_code = request[1:]
+            self._fill_language_combos()
         self._stop_auto_translation()
         self._pending_automatic = False
         self._draft_editor = None
@@ -12174,10 +12209,15 @@ class DarkThemeApp(QMainWindow):
         if normalized_mode == "main" and hasattr(self, "source_lang") and hasattr(self, "target_lang"):
             try:
                 self._restore_main_translation_languages()
+                self._refresh_main_result_caption()
             except RuntimeError:
                 # The main controls can be queued for deletion while settings
                 # are open. save_config() then keeps the just-written pair.
                 pass
+        if normalized_mode == 'main' and getattr(self, '_main_translation_running', False):
+            # Restoring the controls blocks their signals. Retire the old
+            # request even if the pair changes back before its reply.
+            self._retire_main_translation_if_changed()
         try_save_preferences(self, {source_key: source_code, target_key: target_code}, keep_for_session=True)
         refresh = getattr(self, "_refresh_selection_pair_hint", None)
         if callable(refresh):
@@ -14935,6 +14975,9 @@ class DarkThemeApp(QMainWindow):
                     self.config.pop('theme', None)
                 else:
                     self.config['theme'] = previous_config_theme
+                settings = self.settings_window or self._cached_settings_window
+                if settings is not None and not sip.isdeleted(settings):
+                    settings._sync_theme_combo(previous_theme)
                 raise
             yield 'theme'
             self.apply_theme()

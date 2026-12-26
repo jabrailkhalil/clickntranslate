@@ -74,6 +74,83 @@ def result_dialog():
                                         source_text='Hola', source_lang='es', target_lang='en')
 
 
+def test_sand_primary_button_keeps_contrast_on_hover_and_press(appearance):
+    from PyQt5.QtTest import QTest
+    from button_styles import button_palette
+
+    def luminance(color):
+        linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+                  for v in color.getRgbF()[:3]]
+        return sum(v * weight for v, weight in zip(linear, (.2126, .7152, .0722)))
+
+    appearance.refresh(percent=150, theme='sand')
+    dialog = result_dialog()
+    dialog.show()
+    button = dialog.translate_button
+    colors = button_palette(False)
+    for key in ('accent', 'accent_hover', 'accent_pressed'):
+        if key == 'accent_pressed':
+            QTest.mousePress(button, QtCore.Qt.LeftButton)
+        else:
+            event = QtCore.QEvent.Enter if key == 'accent_hover' else QtCore.QEvent.Leave
+            appearance.app.sendEvent(button, QtCore.QEvent(event))
+        appearance.app.processEvents()
+        image = button.grab().toImage()
+        w, h = image.width(), image.height()
+        fill = image.pixelColor(w // 2, h // 6)
+        assert fill.name() == colors[key]
+        ink = max(luminance(image.pixelColor(x, y))
+                  for x in range(w // 5, 4 * w // 5) for y in range(h // 4, 3 * h // 4))
+        assert (ink + .05) / (luminance(fill) + .05) >= 4.5, key
+    QTest.mouseRelease(button, QtCore.Qt.LeftButton, pos=QtCore.QPoint(-2, -2))
+
+
+def test_engine_center_recolors_existing_tabs_and_cached_dialog(appearance, monkeypatch):
+    from PyQt5.QtTest import QTest
+    from button_styles import button_palette
+    from settings_window import OcrLanguageManagerDialog
+    from test_language_package_manager import _AppParent, _ManagerOwner
+    from theme_presets import chrome_tokens
+
+    def fill(widget):
+        assert widget.isVisible()
+        image = widget.grab().toImage()
+        return image.pixelColor(image.width() // 3, image.height() // 6).name()
+
+    parent = _AppParent()
+    owner = _ManagerOwner(parent)
+    dialog = OcrLanguageManagerDialog(owner)
+    dialog._initial_probe_timer.stop()
+    dialog._initial_catalog_timer.stop()
+    table = dialog.tesseract_table
+    try:
+        dialog.show()
+        dialog._engine_selectors[0].setCurrentIndex(dialog.ocr_tabs.indexOf(table.parentWidget()))
+        parent.current_theme = 'ember'
+        appearance.refresh(theme=parent.current_theme)
+        appearance.app.processEvents()
+        assert fill(table._package_missing_frame) == chrome_tokens('ember')['missing_card_bg']
+        assert fill(table._package_missing_install_button) == button_palette(True)['accent']
+
+        monkeypatch.setattr(dialog, '_tesseract_data_dirs', lambda: ('tesseract', []))
+        dialog._refresh_engine_table(table)
+        appearance.app.processEvents()
+        QTest.mouseClick(table.viewport(), QtCore.Qt.LeftButton, pos=table.visualItemRect(table.item(0, 1)).center())
+        dialog.close_btn.click()
+        parent.current_theme = 'sand'
+        appearance.refresh(theme=parent.current_theme)
+        dialog.show()
+        appearance.app.processEvents()
+        assert fill(table.horizontalHeader()) == chrome_tokens('sand')['table_header_bg']
+        install, remove = table._package_action_buttons
+        assert install.isEnabled() and not remove.isEnabled()
+        assert fill(install) == button_palette(False)['accent']
+        assert fill(remove) == button_palette(False)['disabled_surface']
+    finally:
+        dialog.close()
+        parent.deleteLater()
+
+
 def test_dialogs_follow_global_scale_without_accumulating_changes(appearance):
     dialog = result_dialog()
     dialog.show()

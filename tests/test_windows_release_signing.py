@@ -146,17 +146,20 @@ def test_verification_checks_timestamp_and_certificate_even_after_tool_success(
     assert expected in result.stderr
 
 
-@pytest.mark.parametrize("name", ("ClicknTranslateApp.exe", "ArgosWorker.exe", "OcrWorker.exe"))
-def test_windows_version_resources_roundtrip_through_real_pe(executable, tmp_path, name):
+@pytest.mark.parametrize(("name", "description"), (
+    ("ClicknTranslateApp.exe", "Click'n'Translate"),
+    ("ArgosWorker.exe", "Click'n'Translate offline translation worker"),
+    ("OcrWorker.exe", "Click'n'Translate OCR worker"),
+))
+def test_windows_version_resources_roundtrip_through_real_pe(executable, tmp_path, name, description):
     versioninfo = pytest.importorskip("PyInstaller.utils.win32.versioninfo")
     path = tmp_path / name
     shutil.copyfile(executable, path)
-    description = 'ClicknTranslate' if name == 'ClicknTranslateApp.exe' else 'Translation'
     versioninfo.write_version_info_to_executable(str(path), make_version_info(APP_VERSION, name, description))
     result = versioninfo.read_version_info_from_executable(str(path))
     fields = {item.name: item.val for item in result.kids[0].kids[0].kids}
     assert fields["CompanyName"] == "Jabrail Digital"
-    assert fields["ProductName"] == "ClicknTranslate"
+    assert fields["ProductName"] == "Click'n'Translate"
     assert fields["FileDescription"] == description
     assert fields["FileVersion"] == APP_VERSION + ".0"
     assert fields["ProductVersion"] == APP_VERSION

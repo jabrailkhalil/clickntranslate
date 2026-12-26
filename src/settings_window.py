@@ -7212,17 +7212,7 @@ class OcrLanguageManagerDialog(QDialog):
         self._surface_refresh_timer.setSingleShot(True)
         self._surface_refresh_timer.timeout.connect(self._refresh_surfaces)
 
-        self._apply_style()
-        for package_table in (
-            self.windows_table,
-            self.tesseract_table,
-            self.easyocr_table,
-            self.rapidocr_table,
-            self.hymt_table,
-            self.argos_table,
-        ):
-            self._apply_missing_engine_card_style(package_table)
-        self._apply_package_tab_styles()
+        self.refresh_theme(self._theme_key())
         # Four OCR tabs must fit without tiny scroll arrows in the fixed-size
         # window, including at 125–150% Windows scaling.
         self.ocr_tabs.tabBar().setUsesScrollButtons(False)
@@ -7318,6 +7308,15 @@ class OcrLanguageManagerDialog(QDialog):
     def _popup_surface_color(self):
         theme = getattr(self._owner_app(), "current_theme", "")
         return chrome_tokens(theme)['font_preview_bg']
+
+    def refresh_theme(self, theme):
+        # DialogAppearance also reaches this non-modal window while Settings
+        # is hidden. Avoid applying the same unscaled styles a second time.
+        if getattr(self, '_applied_theme', None) == theme:
+            return
+        self._apply_style()
+        self._apply_package_tab_styles()
+        self._applied_theme = self._theme_key()
 
     def _apply_style(self):
         theme = getattr(self._owner_app(), "current_theme", "")
@@ -7428,15 +7427,22 @@ class OcrLanguageManagerDialog(QDialog):
             picker.set_popup_background(self._popup_surface_color())
             picker.ensurePolished()
             picker.setFixedHeight(30)
-        for table in (self.windows_table, self.tesseract_table, self.easyocr_table, self.rapidocr_table,
-                      self.hymt_table, self.argos_table):
-            if table is not None:
-                for button in _package_controls(table):
-                    if isinstance(button, QWidget) and button.property('packageAction') in ('update', 'settings'):
-                        button.ensurePolished()
-                        button.setFixedHeight(30)
-                        if button.property('packageAction') == 'update':
-                            self._set_update_button_caption(button)
+        # Child styles override the dialog stylesheet even on hidden tabs.
+        theme = self._theme_key()
+        tokens = chrome_tokens(theme)
+        for table in self.findChildren(PackageTable):
+            self._apply_missing_engine_card_style(table)
+            set_widget_stylesheet(table.horizontalHeader(),
+                "QHeaderView::section { background-color: " + tokens['table_header_bg']
+                + "; color: " + tokens['settings_text'] + "; border: 0; padding: 5px; }")
+            for button in table._package_action_buttons:
+                set_widget_stylesheet(button, button_qss(self._is_dark_theme(), button.property('buttonRole'), theme=theme))
+            for button in _package_controls(table):
+                if isinstance(button, QWidget) and button.property('packageAction') in ('update', 'settings'):
+                    button.ensurePolished()
+                    button.setFixedHeight(30)
+                    if button.property('packageAction') == 'update':
+                        self._set_update_button_caption(button)
 
     @staticmethod
     def _apply_tab_bar_font(tab_bar, pixel_size, bold=False):
@@ -7457,7 +7463,7 @@ class OcrLanguageManagerDialog(QDialog):
         border = tokens['missing_card_border']
         text = tokens['missing_card_text']
         muted = tokens['missing_card_muted']
-        frame.setStyleSheet(f"""
+        set_widget_stylesheet(frame, f"""
             QFrame#languagePackageEmptyState {{
                 background-color: {card};
                 border: none;
@@ -7893,10 +7899,6 @@ class OcrLanguageManagerDialog(QDialog):
         header.setSectionResizeMode(2, QHeaderView.Fixed)
         header.setSectionResizeMode(3, QHeaderView.Fixed)
         header.setSectionResizeMode(4, QHeaderView.Fixed)
-        theme_tokens = chrome_tokens(self._theme_key())
-        header.setStyleSheet(
-            "QHeaderView::section { background-color: " + theme_tokens['table_header_bg']
-            + "; color: " + theme_tokens['settings_text'] + "; border: 0; padding: 5px; }")
         table.setColumnWidth(0, 34)
         table.setColumnHidden(2, True)
         table._package_filter_edit = filter_edit
@@ -7934,7 +7936,6 @@ class OcrLanguageManagerDialog(QDialog):
                 button.setObjectName("languagePackageAction")
                 button.setMinimumHeight(32)
                 button.setAccessibleName(text)
-                button.setStyleSheet(button_qss(self._is_dark_theme(), role))
                 trigger = button.clicked
                 table._package_action_buttons.append(button)
             button.setProperty("buttonRole", role)
@@ -11728,6 +11729,10 @@ class SettingsWindow(QWidget, HotkeyBindings):
             with QtCore.QSignalBlocker(self.translation_font_control):
                 self.translation_font_control.setValue(normalize_translation_result_font_size(previous))
             self._refresh_translation_font_preview()
+        elif key == "auto_translate_delay_ms":
+            from main import normalize_auto_translate_delay
+            with QtCore.QSignalBlocker(self.auto_translate_delay_controls):
+                self.auto_translate_delay_controls.setValue(normalize_auto_translate_delay(previous) / 1000)
         elif key in ("game_capture_interval_ms", "game_overlay_opacity", "ocr_dim_strength"):
             from main import DEFAULT_CONFIG
             control = {"game_capture_interval_ms": self.game_interval_controls,
@@ -12866,9 +12871,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
             self.theme_combo.addItem(
                 settings_text(lang, PRESETS[key]['label_key']), key)
         current_theme = normalize_theme(self.parent.current_theme)
-        with QtCore.QSignalBlocker(self.theme_combo):
-            self.theme_combo.setCurrentIndex(
-                max(0, self.theme_combo.findData(current_theme)))
+        self._sync_theme_combo(current_theme)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
         self._apply_engine_combo_style(self.theme_combo)
         self.theme_combo.setFixedWidth(engine_combo_width)
@@ -12886,11 +12889,8 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.auto_translate_delay_label.setStyleSheet("margin:0; padding:0;")
         self.auto_translate_delay_label.setFixedHeight(engine_control_height)
         self.auto_translate_delay_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        try:
-            auto_delay = int(self.parent.config.get("auto_translate_delay_ms", 600))
-        except (TypeError, ValueError):
-            auto_delay = 600
-        auto_delay = max(200, min(5000, auto_delay))
+        from main import normalize_auto_translate_delay
+        auto_delay = normalize_auto_translate_delay(self.parent.config.get("auto_translate_delay_ms"))
         self.auto_translate_delay_controls = NumericStepper(
             self, dark=is_dark_theme(self.parent.current_theme), decimals=2
         )
@@ -13969,8 +13969,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         dialog.body_stack.setCurrentWidget(dialog.tabs)
         dialog._set_download_access_action()
         dialog._on_tab_changed(dialog.tabs.currentIndex())
-        dialog._apply_style()
-        dialog._apply_package_tab_styles()
+        dialog.refresh_theme(self.parent.current_theme)
         dialog.show()
         if isinstance(engine, str):
             dialog.focus_translation_engine(engine, source, target)
@@ -13991,6 +13990,13 @@ class SettingsWindow(QWidget, HotkeyBindings):
         theme = getattr(getattr(self, "parent", None), "current_theme", "")
         return chrome_tokens(theme)['font_preview_bg']
 
+    def _sync_theme_combo(self, theme):
+        from PyQt5 import sip
+        combo = getattr(self, 'theme_combo', None)
+        if combo is not None and not sip.isdeleted(combo):
+            with QtCore.QSignalBlocker(combo):
+                combo.setCurrentIndex(max(0, combo.findData(normalize_theme(theme))))
+
     def _on_theme_combo_changed(self, index):
         if index < 0:
             return
@@ -14001,13 +14007,8 @@ class SettingsWindow(QWidget, HotkeyBindings):
         if normalize_theme(key) == normalize_theme(parent.current_theme):
             return
         request = getattr(parent, 'request_theme_selection', None)
-        if callable(request):
-            if request(key) is False:
-                with QtCore.QSignalBlocker(self.theme_combo):
-                    current = normalize_theme(parent.current_theme)
-                    index = self.theme_combo.findData(current)
-                    if index >= 0:
-                        self.theme_combo.setCurrentIndex(index)
+        if callable(request) and request(key) is False:
+            self._sync_theme_combo(parent.current_theme)
 
     def _apply_engine_combo_style(self, combo):
         if combo is None:
@@ -16403,12 +16404,7 @@ finally {
         # The theme sets the font this box is measured with, so its width can
         # only be worked out here.
         self._fit_copy_translated_checkbox()
-        theme_combo = getattr(self, "theme_combo", None)
-        if theme_combo is not None and not sip.isdeleted(theme_combo):
-            with QtCore.QSignalBlocker(theme_combo):
-                index = theme_combo.findData(normalize_theme(theme_key))
-                if index >= 0:
-                    theme_combo.setCurrentIndex(index)
+        self._sync_theme_combo(theme_key)
         for combo_name in (
             "ocr_engine_combo",
             "translator_combo",
@@ -16449,8 +16445,7 @@ finally {
         self._refresh_secondary_view_theme()
         dialog = getattr(self, '_language_manager_dialog', None)
         if dialog is not None and not sip.isdeleted(dialog):
-            dialog._apply_style()
-            dialog._apply_package_tab_styles()
+            dialog.refresh_theme(theme_key)
         secondary_kind = getattr(self, "_secondary_view_kind", None)
         if secondary_kind == "history":
             try:

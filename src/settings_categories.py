@@ -533,8 +533,12 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         settings.auto_translate_delay_label.setEnabled(enabled)
         settings.auto_translate_delay_controls.setEnabled(enabled)
     set_delay_enabled(auto.isChecked())
-    auto.toggled.connect(set_delay_enabled)
-    auto.toggled.connect(lambda enabled: settings.auto_save_setting('auto_translate_enabled', enabled))
+    def save_auto_translate(enabled):
+        settings.auto_save_setting('auto_translate_enabled', enabled)
+        # A failed save rolls the checkbox back with signals blocked.
+        set_delay_enabled(auto.isChecked())
+
+    auto.toggled.connect(save_auto_translate)
     grid.addWidget(_flag(auto), 4, 0, Qt.AlignLeft)
     from capture_memory_settings import make_control, text as memory_text
     settings.capture_memory_label = AlignedLabel(memory_text(lang, 'label'), content)

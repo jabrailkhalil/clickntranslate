@@ -212,17 +212,19 @@ class UiOperation(QtCore.QObject):
     def eventFilter(self, watched, event):
         if self.active and event.type() in self.INPUT_EVENTS:
             modal = QtWidgets.QApplication.activeModalWidget()
+            # Some panels have a Python "parent" attribute for their owner.
+            # Walk the actual QObject tree even when that hides parent().
             target = watched
             while target is not None and modal is not None:
                 if target is modal:
                     return False  # A permission/error prompt must remain dismissible.
-                target = target.parent()
+                target = QtCore.QObject.parent(target)
             target = watched
             while target is not None:
                 if target is self.owner or target is self._root:
                     event.accept()
                     return True
-                target = target.parent()
+                target = QtCore.QObject.parent(target)
         return False
 
     @QtCore.pyqtSlot(int, object, bool)

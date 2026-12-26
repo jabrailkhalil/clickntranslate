@@ -119,7 +119,14 @@ jobs:
             tests/test_rapidocr_single_line.py tests/test_rapidocr_v5.py \
             tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
             tests/test_document_provider_ownership.py tests/test_translation_recovery_ownership.py \
-            tests/test_posix_update.py tests/test_translation_reconnection.py
+            tests/test_posix_update.py tests/test_translation_reconnection.py \
+            tests/test_result_window_routing.py \
+            tests/test_ui_operations.py::test_theme_choice_is_reset_after_write_failure_and_can_be_retried \
+            tests/test_ui_operations.py::test_theme_enter_does_not_call_settings_parent_attribute \
+            tests/test_settings_categories.py::test_failed_auto_translate_edit_restores_delay_and_enabled_state \
+            tests/test_settings_categories.py::test_nonfinite_auto_translation_delay_uses_default_and_settings_open \
+            tests/test_window_appearance.py::test_sand_primary_button_keeps_contrast_on_hover_and_press \
+            tests/test_window_appearance.py::test_engine_center_recolors_existing_tabs_and_cached_dialog
       - name: Verify the native icon service on the Tahoe Intel runner
         if: inputs.qa_revision && runner.environment == 'github-hosted' && matrix.system == 'macos-26' && matrix.arch == 'x86_64'
         timeout-minutes: 3
