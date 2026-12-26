@@ -6,7 +6,7 @@ It adds no animation timer and does not enable or change the desktop companion.
 Prompt:
 
 > Use case: identity-preserve. Asset type: transparent onboarding-card companion
-> illustration for ClicknTranslate. Use the provided image as the exact character
+> illustration for Click'n'Translate. Use the provided image as the exact character
 > identity reference, not a target UI. Create a polished high resolution full-body
 > 3D render of Click, the same cute small cream-and-lavender robot with soft rounded
 > square head, big blue eyes, lavender headphone-like sides, cream face and belly,

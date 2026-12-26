@@ -2,7 +2,7 @@
 
 <p align="center" dir="ltr"><strong>English</strong>   <a href="docs/readme/README.ru.md" title="Русский" aria-label="Русский">RU</a>   <a href="docs/readme/README.es.md" title="Español" aria-label="Español">ES</a>   <a href="docs/readme/README.de.md" title="Deutsch" aria-label="Deutsch">DE</a>   <a href="docs/readme/README.fr.md" title="Français" aria-label="Français">FR</a>   <a href="docs/readme/README.zh-CN.md" title="简体中文" aria-label="简体中文">ZH</a>　<a href="docs/readme/README.pt.md" title="Português" aria-label="Português">PT</a>   <a href="docs/readme/README.it.md" title="Italiano" aria-label="Italiano">IT</a>   <a href="docs/readme/README.ar.md" title="العربية" aria-label="العربية">AR</a>   <a href="docs/readme/README.tr.md" title="Türkçe" aria-label="Türkçe">TR</a>   <a href="docs/readme/README.hi.md" title="हिन्दी" aria-label="हिन्दी">HI</a>   <a href="docs/readme/README.id.md" title="Bahasa Indonesia" aria-label="Bahasa Indonesia">ID</a></p>
 
-<h1 align="center">Click’n’Translate</h1>
+<h1 align="center">Click'n'Translate</h1>
 
 <p align="center"><a aria-label="GitHub · downloads" href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=downloads&amp;labelColor=352b46&amp;color=7955a5" alt="" title="GitHub · downloads"></a></p>
 

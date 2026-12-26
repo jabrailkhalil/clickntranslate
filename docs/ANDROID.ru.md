@@ -1,4 +1,4 @@
-# Click’n’Translate на Android
+# Click'n'Translate на Android
 
 [Скачать APK 1.8.3](https://github.com/jabrailkhalil/clickntranslate/releases/download/v1.8.3/ClicknTranslate-1.8.3-arm64.apk) · [Сайт](https://translate.clickn.dev/ru/#android) · [English](ANDROID.md) · [Главный README](readme/README.ru.md#android)
 
