@@ -88,7 +88,7 @@ Install the APK and choose the source and target languages. Start screen transla
 
 | Rank | Contributor | Points |
 | --- | --- | ---: |
-| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | [**80**](docs/CONTRIBUTORS.md#user-jabrailkhalil) |
+| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | [**111**](docs/CONTRIBUTORS.md#user-jabrailkhalil) |
 | 🥈 | [@artloop](https://github.com/artloop) | [**15**](docs/CONTRIBUTORS.md#user-artloop) |
 | 🥉 | [@DocStep](https://github.com/DocStep) | [**3**](docs/CONTRIBUTORS.md#user-docstep) |
 | 4 | [@0Amiir0](https://github.com/0Amiir0) | [**1**](docs/CONTRIBUTORS.md#user-0amiir0) |

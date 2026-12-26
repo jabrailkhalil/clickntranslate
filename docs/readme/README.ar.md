@@ -88,7 +88,7 @@
 
 | الترتيب | المساهم | النقاط |
 | --- | --- | ---: |
-| 🥇 | [&lrm;@jabrailkhalil](https://github.com/jabrailkhalil) | [**80**](../CONTRIBUTORS.md#user-jabrailkhalil) |
+| 🥇 | [&lrm;@jabrailkhalil](https://github.com/jabrailkhalil) | [**111**](../CONTRIBUTORS.md#user-jabrailkhalil) |
 | 🥈 | [&lrm;@artloop](https://github.com/artloop) | [**15**](../CONTRIBUTORS.md#user-artloop) |
 | 🥉 | [&lrm;@DocStep](https://github.com/DocStep) | [**3**](../CONTRIBUTORS.md#user-docstep) |
 | 4 | [&lrm;@0Amiir0](https://github.com/0Amiir0) | [**1**](../CONTRIBUTORS.md#user-0amiir0) |

@@ -25,7 +25,7 @@
 
 | Место | Участник | Код | Тесты | Тексты | Помощь и идеи | Баллы |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | 40 | 20 | 18 | 2 | [**80**](#user-jabrailkhalil) |
+| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | 60 | 30 | 21 | 0 | [**111**](#user-jabrailkhalil) |
 | 🥈 | [@artloop](https://github.com/artloop) | 10 | 5 | 0 | 0 | [**15**](#user-artloop) |
 | 🥉 | [@DocStep](https://github.com/DocStep) | 0 | 0 | 0 | 3 | [**3**](#user-docstep) |
 | 4 | [@0Amiir0](https://github.com/0Amiir0) | 0 | 0 | 0 | 1 | [**1**](#user-0amiir0) |
@@ -43,8 +43,8 @@
 
 ### [@jabrailkhalil](https://github.com/jabrailkhalil)
 
-- [#22](https://github.com/jabrailkhalil/clickntranslate/pull/22) · предложенные изменения · **+1**
-- [#21](https://github.com/jabrailkhalil/clickntranslate/pull/21) · предложенные изменения · **+1**
+- [#22](https://github.com/jabrailkhalil/clickntranslate/pull/22) · 10 (код) + 5 (тесты) + 3 (документация и локализация) = **18**
+- [#21](https://github.com/jabrailkhalil/clickntranslate/pull/21) · 10 (код) + 5 (тесты) = **15**
 - [#13](https://github.com/jabrailkhalil/clickntranslate/pull/13) · 10 (код) + 5 (тесты) + 3 (документация и локализация) = **18**
 - [#12](https://github.com/jabrailkhalil/clickntranslate/pull/12) · 10 (код) + 5 (тесты) + 3 (документация и локализация) = **18**
 - [#11](https://github.com/jabrailkhalil/clickntranslate/pull/11) · 3 (документация и локализация) = **3**
