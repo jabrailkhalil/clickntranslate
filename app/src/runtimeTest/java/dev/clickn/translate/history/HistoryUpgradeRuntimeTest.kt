@@ -12,15 +12,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
-import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class HistoryUpgradeRuntimeTest {
-    @Test fun upgradingFrom183PreservesTheRowAndHonorsTheClearGenerationOnReopen() = runBlocking {
+    @Test fun upgrade183PreservesRowsAndClearGeneration() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "history-upgrade-${UUID.randomUUID()}.db"
+        // Robolectric isolates each test's data directory. Leave room for SQLite sidecars on Windows.
+        val name = "upgrade.db"
         val original = TextHistoryEntry(23, 100, "ظهر مَلَك", "Появился ангел", "ar", "ru", "GOOGLE")
         val legacy = object : LegacyTextHistorySource {
             override suspend fun read(): String = error("An imported history must not be read twice")
