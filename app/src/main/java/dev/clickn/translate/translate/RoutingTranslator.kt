@@ -1,7 +1,11 @@
 package dev.clickn.translate.translate
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.glossary.TranslationContextResolver
@@ -17,6 +21,7 @@ import kotlinx.coroutines.flow.flow
 
 @Singleton
 class RoutingTranslator @Inject constructor(
+    @ApplicationContext appContext: Context,
     private val openAi: OpenAiTranslator,
     private val anthropic: AnthropicTranslator,
     private val deepl: DeepLTranslator,
@@ -44,19 +49,25 @@ class RoutingTranslator @Inject constructor(
         TranslatorEngine.LOCAL_HY_MT2 to hyMt2, TranslatorEngine.LOCAL_SAKURA to sakura,
     )
 
+    private val unsupportedSakuraPair = UnsupportedSakuraPair {
+        AppLocalePrefs.wrap(appContext).getString(R.string.sakura_pair_action)
+    }
+
     private fun engineFor(settings: Settings): Translator {
-        val route = routedEngine(settings, llamaEngineHolder.isDeviceCapable()) ?: return UnsupportedSakuraPair
+        val route = routedEngine(settings, llamaEngineHolder.isDeviceCapable()) ?: return unsupportedSakuraPair
         return backends.getValue(route)
     }
 
     // Metadata queries stay safe. Execution fails locally, including for previously saved profiles.
-    private object UnsupportedSakuraPair : Translator {
-        private fun reject(): Nothing = throw TranslationException("Unsupported Sakura language pair")
+    internal class UnsupportedSakuraPair(private val message: () -> String) : Translator {
+        private fun reject(): Nothing = throw TranslationException(message())
+        // Retrying the same pair cannot help and could repeat OCR on a gallery image.
+        override fun handlesTranslationFailureRetry(settings: Settings) = true
         override suspend fun translate(source: String, settings: Settings): String? = reject()
         override fun translateStream(source: String, settings: Settings): Flow<String> = flow { reject() }
         override suspend fun translateBatch(sources: List<String>, settings: Settings): List<String?> = reject()
         override suspend fun ocrAndTranslate(bitmap: Bitmap, settings: Settings): List<Pair<TextBlock, String>> = reject()
-        override suspend fun testConnection(settings: Settings) = TestResult(false, "Unsupported Sakura language pair")
+        override suspend fun testConnection(settings: Settings) = TestResult(false, message())
     }
 
     internal companion object {

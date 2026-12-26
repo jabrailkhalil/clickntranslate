@@ -3,7 +3,10 @@ package dev.clickn.translate.translate
 
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslatorEngine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoutingTranslatorDecisionTest {
@@ -19,6 +22,26 @@ class RoutingTranslatorDecisionTest {
             assertEquals(pair.toString(), TranslatorEngine.LOCAL_SAKURA,
                 RoutingTranslator.routedEngine(settings, deviceCapable = false))
         }
+    }
+
+    @Test
+    fun unsupportedSakuraPairReadsTheCurrentMessageAndDoesNotTriggerCallerRetries() = runBlocking {
+        val settings = Settings(sourceLang = "ja", targetLang = "ru", translatorEngine = TranslatorEngine.LOCAL_SAKURA)
+        var message = "Choose a different service"
+        val blocked = RoutingTranslator.UnsupportedSakuraPair { message }
+        assertEquals(TestResult(false, message), blocked.testConnection(settings))
+        assertTrue(blocked.handlesTranslationFailureRetry(settings))
+
+        message = "Выберите другой сервис"
+        suspend fun rejected(request: suspend () -> Any?) {
+            val error = runCatching { request() }.exceptionOrNull()
+            assertTrue(error is TranslationException)
+            assertEquals(message, error?.message)
+        }
+        rejected { blocked.translate("sample", settings) }
+        rejected { blocked.translateStream("sample", settings).first() }
+        rejected { blocked.translateBatch(listOf("sample"), settings) }
+        rejected { blocked.translateBatchIncremental(listOf("sample"), settings) { error("Unexpected row") } }
     }
 
     @Test
