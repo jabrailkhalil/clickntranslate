@@ -167,13 +167,16 @@ class HomeInteractionsDeviceTest {
                     assertTrue(detail + ", final glyph=" + lastGlyph,
                         lastGlyph.left >= 0f && lastGlyph.right <= layout.size.width && lastGlyph.bottom <= layout.size.height)
                 }
-                val speech = labels.getString(R.string.preset_quick_summary_format, "", "", "", "",
-                    labels.getString(ttsPresetSummaryLabelRes(preset.ttsEnabled, preset.ttsProvider))).lineSequence().last()
-                val speechRow = hasText(speech) and hasAnyAncestor(hasTestTag("preset-" + preset.id))
-                inspectNode(speechRow, unmerged = true) { node ->
+                val state = labels.getString(ttsPresetSummaryLabelRes(preset.ttsEnabled, preset.ttsProvider))
+                val speech = labels.getString(R.string.preset_quick_summary_format, "", "", "", "", state).lineSequence().last()
+                inspectNode(hasTestTag("preset-speech-" + preset.id), unmerged = true) { node ->
+                    assertTrue(speech, speech in node.config[SemanticsProperties.ContentDescription])
                     val results = mutableListOf<TextLayoutResult>()
                     assertTrue(requireNotNull(node.config[SemanticsActions.GetTextLayoutResult].action).invoke(results))
-                    assertFalse("The language pair displaced the speech row: " + speech, results.single().didOverflowHeight)
+                    val layout = results.single()
+                    assertTrue(speech, layout.layoutInput.text.text.contains(state))
+                    assertFalse("The language pair displaced the speech row: " + speech, layout.didOverflowHeight)
+                    assertFalse("Speech state hidden at 170%: " + speech, layout.isLineEllipsized(0))
                 }
             }
             saveFixture("preset-170")

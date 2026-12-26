@@ -1567,6 +1567,7 @@
     <string name="settings_bundle_import_confirm_message">Perfiles — %1$d, fuentes — %3$d, términos — %4$d.\nPerfiles con el mismo nombre que se sustituirán — %2$s.\nCampos incompatibles que se omitirán — %5$d.\nCampos protegidos que se conservarán — %6$d. Incluyen credenciales, conexiones privadas, estado de ejecución y posiciones de los controles en este dispositivo.</string>
     <string name="settings_bundle_imported_format">Perfiles importados: %1$d (%2$d sustituidos), fuentes: %3$d, términos: %4$d. Campos incompatibles omitidos: %5$d.</string>
     <string name="preset_quick_title">Cambiar de perfil</string>
+    <string name="preset_quick_speech_compact">Voz — %1$s</string>
     <string name="preset_quick_summary_format">Reconocimiento — %1$s\nTraductor — %2$s\nIdiomas — %3$s → %4$s\nVoz — %5$s</string>
     <string name="preset_quick_applied_format">Perfil aplicado — %1$s</string>
     <string name="language_quick_title">Origen → Destino</string>

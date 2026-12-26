@@ -160,6 +160,7 @@ import dev.clickn.translate.shizuku.ShizukuManager
 import dev.clickn.translate.shizuku.OverlayPermissionEntryAction
 import dev.clickn.translate.shizuku.resolveOverlayPermissionEntryAction
 import dev.clickn.translate.trigger.AccessibilityServiceStatus
+import dev.clickn.translate.tts.ttsPresetSummaryLabelRes
 import dev.clickn.translate.update.ReleaseApk
 import dev.clickn.translate.update.UpdateViewModel
 import dev.clickn.translate.update.UpdateChecker
@@ -1319,8 +1320,10 @@ private fun PresetChoiceCard(preset: TranslationPreset, active: Boolean, modifie
                     }
                     1 -> PresetDetailText("preset-translator-" + preset.id, line, presetLlmLabel(preset))
                     MAIN_PRESET_LANGUAGE_ROW -> PresetLanguageDirection(preset, line)
-                    else -> Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else -> {
+                        val speech = stringResource(ttsPresetSummaryLabelRes(preset.ttsEnabled, preset.ttsProvider))
+                        PresetDetailText("preset-speech-" + preset.id, line, stringResource(R.string.preset_quick_speech_compact, speech), speech)
+                    }
                 }
             }
         }

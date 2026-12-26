@@ -1579,6 +1579,7 @@
     <string name="settings_bundle_import_confirm_message">Профилей — %1$d, шрифтов — %3$d, терминов — %4$d.\nБудут заменены одноимённые профили — %2$s.\nНесовместимых полей будет пропущено — %5$d.\nЗащищённых полей останется без изменений — %6$d. Среди них ключи доступа, частные подключения, текущее состояние и расположение элементов на этом устройстве.</string>
     <string name="settings_bundle_imported_format">Импортировано профилей %1$d (заменено %2$d), шрифтов %3$d, терминов %4$d. Пропущено несовместимых полей %5$d.</string>
     <string name="preset_quick_title">Сменить профиль</string>
+    <string name="preset_quick_speech_compact">TTS — %1$s</string>
     <string name="preset_quick_summary_format">Распознавание — %1$s\nПереводчик — %2$s\nЯзыки — %3$s → %4$s\nОзвучивание — %5$s</string>
     <string name="preset_quick_applied_format">Применён профиль: %1$s</string>
     <string name="language_quick_title">Языки перевода</string>

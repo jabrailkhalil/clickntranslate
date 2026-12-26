@@ -1600,6 +1600,7 @@
     <string name="settings_bundle_import_confirm_message">Import %1$d presets, %3$d fonts, and %4$d terms? Presets to replace: %2$s. The import skips %5$d incompatible fields and preserves %6$d protected fields, including credentials, private connections, runtime state, and device-specific positions.</string>
     <string name="settings_bundle_imported_format">Imported %1$d presets (%2$d replaced), %3$d fonts, and %4$d terms. Skipped %5$d incompatible fields.</string>
     <string name="preset_quick_title">Switch preset</string>
+    <string name="preset_quick_speech_compact">TTS — %1$s</string>
     <string name="preset_quick_summary_format">Recognition engine — %1$s\nTranslator — %2$s\nLanguages — %3$s → %4$s\nTTS — %5$s</string>
     <string name="preset_quick_applied_format">Preset applied: %1$s</string>
     <string name="language_quick_title">Source → Target</string>

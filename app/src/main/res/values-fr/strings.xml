@@ -1567,6 +1567,7 @@
     <string name="settings_bundle_import_confirm_message">Profils — %1$d, polices — %3$d, termes — %4$d.\nProfils de même nom à remplacer — %2$s.\nChamps incompatibles ignorés — %5$d.\nChamps protégés conservés — %6$d. Ils incluent les identifiants, les connexions privées, l’état d’exécution et la position des éléments sur cet appareil.</string>
     <string name="settings_bundle_imported_format">Profils importés : %1$d (dont %2$d remplacés), polices : %3$d, termes : %4$d. Champs incompatibles ignorés : %5$d.</string>
     <string name="preset_quick_title">Changer de profil</string>
+    <string name="preset_quick_speech_compact">Voix — %1$s</string>
     <string name="preset_quick_summary_format">Reconnaissance — %1$s\nTraducteur — %2$s\nLangues — %3$s → %4$s\nVoix — %5$s</string>
     <string name="preset_quick_applied_format">Profil appliqué — %1$s</string>
     <string name="language_quick_title">Langue source → Langue cible</string>

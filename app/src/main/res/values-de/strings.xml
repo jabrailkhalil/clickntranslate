@@ -1567,6 +1567,7 @@
     <string name="settings_bundle_import_confirm_message">Profile – %1$d, Schriftarten – %3$d, Begriffe – %4$d.\nGleichnamige Profile werden ersetzt – %2$s.\nInkompatible Felder werden übersprungen – %5$d.\nGeschützte Felder bleiben erhalten – %6$d. Dazu gehören Zugangsdaten, private Verbindungen, der aktuelle Betriebszustand und gerätespezifische Positionen.</string>
     <string name="settings_bundle_imported_format">Importierte Profile: %1$d (davon %2$d ersetzt), Schriftarten: %3$d, Begriffe: %4$d. Inkompatible Felder übersprungen: %5$d.</string>
     <string name="preset_quick_title">Profil wechseln</string>
+    <string name="preset_quick_speech_compact">TTS – %1$s</string>
     <string name="preset_quick_summary_format">Texterkennung – %1$s\nÜbersetzer – %2$s\nSprachen – %3$s → %4$s\nSprachausgabe – %5$s</string>
     <string name="preset_quick_applied_format">Profil angewendet – %1$s</string>
     <string name="language_quick_title">Ausgangssprache → Zielsprache</string>
