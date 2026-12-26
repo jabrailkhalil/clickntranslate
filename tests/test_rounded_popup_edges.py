@@ -221,6 +221,25 @@ def test_short_tab_tooltip_rtl_glyphs_fit_the_actual_bubble(app, locale, dark, f
         install_tooltip_style(app, _uses_dark_theme())
 
 
+@pytest.mark.parametrize("factor", [1., 1.25, 1.6, 2.])
+def test_wrapped_arabic_scale_hint_keeps_its_right_padding(app, factor):
+    from settings_window import settings_text
+    from styled_dialogs import _hover_tooltip_document
+
+    owner = QtWidgets.QWidget()
+    owner.setProperty("ui_effective_scale", factor)
+    tip = QtWidgets.QLabel(tooltip_text(settings_text("ar", "ui_scale_edit_hint")))
+    tip.setProperty("_q_stylesheet_parent", owner)
+    try:
+        document, size = _hover_tooltip_document(tip, QtCore.QPoint(100, 100))
+        padding = tip.property("tooltip_padding")
+        assert document.begin().layout().lineCount() > 1
+        assert document.textWidth() == size.width() - 2 * padding.x()
+    finally:
+        tip.deleteLater()
+        owner.deleteLater()
+
+
 def test_popup_row_tooltip_respects_disabled_hover_help(app):
     from combo_popup import PopupRowDelegate
     old=app.property('buttonTooltipsEnabled')

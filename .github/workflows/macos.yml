@@ -121,6 +121,7 @@ jobs:
             tests/test_document_provider_ownership.py tests/test_translation_recovery_ownership.py \
             tests/test_posix_update.py tests/test_translation_reconnection.py \
             tests/test_result_window_routing.py \
+            tests/test_rounded_popup_edges.py::test_wrapped_arabic_scale_hint_keeps_its_right_padding \
             tests/test_ui_operations.py::test_theme_choice_is_reset_after_write_failure_and_can_be_retried \
             tests/test_ui_operations.py::test_theme_enter_does_not_call_settings_parent_attribute \
             tests/test_settings_categories.py::test_failed_auto_translate_edit_restores_delay_and_enabled_state \

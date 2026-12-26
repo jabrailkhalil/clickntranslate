@@ -299,10 +299,11 @@ def _hover_tooltip_document(widget, anchor):
     # QTextDocument aligns RTL paragraphs against its layout width. Keeping
     # that width at the wrap limit while shrinking the window to idealWidth()
     # placed short Arabic hints entirely to the right of their visible bubble.
+    # Reflow can shrink idealWidth() again without moving the RTL origin.
     # Measure and paint with the same final content width in every direction.
     document.setTextWidth(max(1, math.ceil(document.idealWidth())))
     widget.setProperty('tooltip_padding', padding)
-    size = QtCore.QSize(math.ceil(document.idealWidth()) + 2 * padding.x(),
+    size = QtCore.QSize(math.ceil(document.textWidth()) + 2 * padding.x(),
                         math.ceil(document.size().height()) + 2 * padding.y())
     return document, size
 
