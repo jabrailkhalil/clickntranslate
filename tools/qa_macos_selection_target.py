@@ -213,7 +213,13 @@ def editor_fixture(pipe):
     def focus(index):
         fields[index].setFocus()
         fields[index].selectAll()
+    ready = False
+
     def step():
+        nonlocal ready
+        if not ready and window.isVisible() and window.isActiveWindow():
+            pipe.send('ready')
+            ready = True
         if pipe.poll():
             command = pipe.recv()
             if command == 'quit':
@@ -260,6 +266,7 @@ def exercise(report):
     context = multiprocessing.get_context('spawn')
     control, child = context.Pipe()
     process = context.Process(target=editor_fixture, args=(child,))
+    started = time.monotonic()
     process.start()
     child.close()
     def command(value):
@@ -267,6 +274,12 @@ def exercise(report):
         assert control.poll(10), f'No response from fixture for {value}'
         return control.recv()
     try:
+        # The separate Python process must import Qt and activate its first
+        # Cocoa window before it can process a focus request. Keep the normal
+        # command deadline independent of this cold start on hosted Intel Macs.
+        assert control.poll(30), 'Cocoa fixture did not activate its window'
+        assert control.recv() == 'ready'
+        report['fixture_start_seconds'] = round(time.monotonic() - started, 3)
         assert command(0) == [True, False]
         first = wait_target(desktop, process.pid)
         assert desktop.same_foreground_target(first, require_focused_element=True)
