@@ -90,7 +90,7 @@ Instal APK dan pilih bahasa sumber serta bahasa tujuan. Mulai terjemahan layar, 
 | --- | --- | ---: |
 | 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | [**80**](../CONTRIBUTORS.md#user-jabrailkhalil) |
 | 🥈 | [@artloop](https://github.com/artloop) | [**15**](../CONTRIBUTORS.md#user-artloop) |
-| 🥉 | [@DocStep](https://github.com/DocStep) | [**2**](../CONTRIBUTORS.md#user-docstep) |
+| 🥉 | [@DocStep](https://github.com/DocStep) | [**3**](../CONTRIBUTORS.md#user-docstep) |
 | 4 | [@0Amiir0](https://github.com/0Amiir0) | [**1**](../CONTRIBUTORS.md#user-0amiir0) |
 | 4 | [@ClastycX](https://github.com/ClastycX) | [**1**](../CONTRIBUTORS.md#user-clastycx) |
 | 4 | [@konorobotdasseena-alt](https://github.com/konorobotdasseena-alt) | [**1**](../CONTRIBUTORS.md#user-konorobotdasseena-alt) |

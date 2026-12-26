@@ -27,7 +27,7 @@
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | 40 | 20 | 18 | 2 | [**80**](#user-jabrailkhalil) |
 | 🥈 | [@artloop](https://github.com/artloop) | 10 | 5 | 0 | 0 | [**15**](#user-artloop) |
-| 🥉 | [@DocStep](https://github.com/DocStep) | 0 | 0 | 0 | 2 | [**2**](#user-docstep) |
+| 🥉 | [@DocStep](https://github.com/DocStep) | 0 | 0 | 0 | 3 | [**3**](#user-docstep) |
 | 4 | [@0Amiir0](https://github.com/0Amiir0) | 0 | 0 | 0 | 1 | [**1**](#user-0amiir0) |
 | 4 | [@ClastycX](https://github.com/ClastycX) | 0 | 0 | 0 | 1 | [**1**](#user-clastycx) |
 | 4 | [@konorobotdasseena-alt](https://github.com/konorobotdasseena-alt) | 0 | 0 | 0 | 1 | [**1**](#user-konorobotdasseena-alt) |
@@ -62,6 +62,7 @@
 
 ### [@DocStep](https://github.com/DocStep)
 
+- [#23](https://github.com/jabrailkhalil/clickntranslate/pull/23) · предложенные изменения · **+1**
 - [#2](https://github.com/jabrailkhalil/clickntranslate/issues/2) · обращение · **+1**
 - [#1](https://github.com/jabrailkhalil/clickntranslate/issues/1) · обращение · **+1**
 
