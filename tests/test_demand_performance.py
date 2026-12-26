@@ -352,8 +352,10 @@ def test_idle_exit_notifies_retirement_without_a_polling_thread(child_adapter):
 def test_libre_server_switch_cannot_relabel_in_flight_result(monkeypatch, tmp_path):
     monkeypatch.setenv('CLICKNTRANSLATE_LIBRETRANSLATE_URL', 'https://a.example.test')
     monkeypatch.setattr(translater, 'get_cached_translator_config', lambda: {})
+    # The operation binds its profile and cache session before the request.
+    monkeypatch.setattr('main.get_data_file', lambda name: str(tmp_path / name))
     operation = translater._TranslationCache('en', 'ru')
-    operation.data_dir = str(tmp_path)
+    assert operation.data_dir == str(tmp_path)
     calls=[]
     def post(url, **kwargs):
         calls.append(url)
@@ -364,8 +366,10 @@ def test_libre_server_switch_cannot_relabel_in_flight_result(monkeypatch, tmp_pa
     assert calls == ['https://a.example.test/translate']
     assert operation.get('Hello', 'libretranslate') == result
     next_operation = translater._TranslationCache('en','ru')
-    next_operation.data_dir = str(tmp_path)
+    assert next_operation.data_dir == operation.data_dir
     assert next_operation.get('Hello', 'libretranslate') is None
+    monkeypatch.setenv('CLICKNTRANSLATE_LIBRETRANSLATE_URL', 'https://a.example.test')
+    assert translater._TranslationCache('en', 'ru').get('Hello', 'libretranslate') == result
 
 
 def test_argos_document_keeps_one_worker_and_exact_chunk_mapping(monkeypatch):
