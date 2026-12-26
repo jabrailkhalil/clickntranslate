@@ -434,11 +434,13 @@ private fun galleryRecognizerName(ocr: OcrEngineKind, translator: TranslatorEngi
 
 @Composable
 private fun GalleryImageNotice(settings: Settings) {
-    val recipients = listOfNotNull(
-        if (GalleryTranslationWorkPolicy.sendsImageToOcr(settings)) stringResource(ocrEngineLabelRes(settings.ocrEngine)) else null,
-        if (GalleryTranslationWorkPolicy.sendsImageToTranslator(settings))
-            stringResource(translatorEngineLabelRes(settings.translatorEngine)) else null,
-    )
+    val recipients = mutableListOf<String>()
+    for (engine in GalleryTranslationWorkPolicy.ocrRecipients(settings)) {
+        recipients.add(stringResource(ocrEngineLabelRes(engine)))
+    }
+    if (GalleryTranslationWorkPolicy.sendsImageToTranslator(settings)) {
+        recipients.add(stringResource(translatorEngineLabelRes(settings.translatorEngine)))
+    }
     if (recipients.isEmpty()) return
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val names = remember(locale, recipients) { android.icu.text.ListFormatter.getInstance(locale).format(recipients) }

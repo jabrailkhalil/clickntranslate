@@ -16,7 +16,7 @@ class PresetCredentialWiringTest {
             "src/main/java/dev/clickn/translate/ui/MainScreen.kt" to "repo.applyTranslationPreset(targetId, presetToSave)",
             "src/main/java/dev/clickn/translate/service/CaptureService.kt" to "settingsRepository.applyTranslationPreset(preset.id)",
             "src/main/java/dev/clickn/translate/ui/SettingsScreen.kt" to "saveTranslationPreset(preset, buildTranslationPresetSnapshot())",
-            "src/main/java/dev/clickn/translate/gallery/GalleryTranslationRepository.kt" to "settingsRepository.settingsForSnapshot(snapshot)",
+            "src/main/java/dev/clickn/translate/gallery/GalleryTranslationRepository.kt" to "settingsRepository.settingsForSnapshot(snapshot, automatic)",
         ).forEach { (path, marker) -> assertTrue(path, file(path).readText().contains(marker)) }
     }
 

@@ -1,5 +1,7 @@
 package dev.clickn.translate.gallery
 
+import dev.clickn.translate.data.AutoOcrRoute
+import dev.clickn.translate.data.AutoOcrSettings
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslationPresetCatalog
@@ -11,6 +13,23 @@ import org.junit.Test
 
 class GalleryTaskSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test fun galleryRoutesSurviveRetriesWithoutSerializingCredentialsOrChangingSharedPresets() {
+        val settings = Settings(sourceLang = "ja", targetLang = "zh-CN", translatorEngine = TranslatorEngine.LOCAL_SAKURA,
+            ocrEngine = OcrEngineKind.ML_KIT_AUTO, youdaoAppKey = "private-id", youdaoAppSecret = "private-secret",
+            autoOcr = AutoOcrSettings(mapOf("ja" to AutoOcrRoute(OcrEngineKind.YOUDAO))))
+        val preset = TranslationPresetCatalog.fromSettings("gallery_owned", "owned", "owned", settings)
+        val automatic = GalleryTranslationWorkPolicy.automaticRoutes(settings)
+        val encoded = encodeGalleryTaskSnapshot(preset, automatic, json)
+        assertFalse(encoded.contains("private-id"))
+        assertFalse(encoded.contains("private-secret"))
+        assertFalse(json.encodeToString(preset).contains("galleryAutoOcr"))
+        val restored = decodeGalleryTaskConfiguration(task(settings).copy(settingsSnapshotJson = encoded), json)
+        assertEquals(preset, restored.preset)
+        assertEquals(automatic, restored.automatic)
+        assertTrue(GalleryTranslationWorkPolicy.requiresNetwork(preset.ocrEngine, preset.translatorEngine, restored.automatic))
+        assertEquals(AutoOcrSettings(), decodeGalleryTaskConfiguration(task(settings), json).automatic)
+    }
 
     @Test fun originalSchemaOneSnapshotStillDecodesWhenDefaultFieldsWereOmitted() {
         val settings = Settings()

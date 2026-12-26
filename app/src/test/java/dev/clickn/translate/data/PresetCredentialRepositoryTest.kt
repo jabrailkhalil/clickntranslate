@@ -360,6 +360,33 @@ class PresetCredentialRepositoryTest {
     }
 
     @Test
+    fun galleryAutomaticOcrKeepsItsOwnAccountAndNeverUsesTheCurrentRoutes() = runBlocking {
+        val repo = Fixture().repo()
+        val automatic = AutoOcrSettings(mapOf("ja" to AutoOcrRoute(OcrEngineKind.YOUDAO),
+            "en" to AutoOcrRoute(OcrEngineKind.TENCENT)))
+        val original = Settings(ocrEngine = OcrEngineKind.ML_KIT_AUTO, translatorEngine = TranslatorEngine.LOCAL_SAKURA,
+            sourceLang = "ja", targetLang = "zh-CN", autoOcr = automatic,
+            youdaoAppKey = "old-id", youdaoAppSecret = "old-secret", tencentSecretId = "old-tenant", tencentSecretKey = "old-key")
+        val saved = preset("gallery_auto", original)
+        repo.rememberSnapshotCredentials(saved, original, automatic)
+        repo.update { original.copy(youdaoAppKey = "new-id", youdaoAppSecret = "new-secret",
+            tencentSecretId = "new-tenant", tencentSecretKey = "new-key",
+            autoOcr = AutoOcrSettings(mapOf("ja" to AutoOcrRoute(OcrEngineKind.TENCENT)))) }
+        val restored = repo.settingsForSnapshot(saved, automatic)
+        assertEquals(automatic, restored.autoOcr)
+        assertEquals("old-id", restored.youdaoAppKey)
+        assertEquals("old-secret", restored.youdaoAppSecret)
+        assertEquals("old-tenant", restored.tencentSecretId)
+        assertEquals("old-key", restored.tencentSecretKey)
+        assertEquals(AutoOcrSettings(), repo.settingsForSnapshot(saved).autoOcr)
+        repo.forgetSnapshotCredentials(saved.id)
+        val missing = repo.settingsForSnapshot(saved, automatic)
+        assertEquals("", missing.youdaoAppKey)
+        assertEquals("", missing.tencentSecretKey)
+        assertEquals("new-id", repo.get().youdaoAppKey)
+    }
+
+    @Test
     fun gallerySnapshotKeepsItsOwnCredentialsWithoutSwitchingActivePreset() = runBlocking {
         val repo = Fixture().repo()
         val original = Settings(apiKey = "gallery-secret", baseUrl = "https://gallery.test")

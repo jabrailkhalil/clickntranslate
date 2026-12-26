@@ -1,6 +1,8 @@
 package dev.clickn.translate.gallery
 
 import android.content.Intent
+import dev.clickn.translate.data.AutoOcrRoutingPolicy
+import dev.clickn.translate.data.AutoOcrSettings
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslatorEngine
@@ -68,8 +70,29 @@ internal object GalleryTranslationWorkPolicy {
     private val networkOcr = setOf(OcrEngineKind.TENCENT, OcrEngineKind.YOUDAO, OcrEngineKind.BAIDU,
         OcrEngineKind.PADDLE_AI_STUDIO, OcrEngineKind.LUNA_OCR, OcrEngineKind.UMI_OCR)
 
-    fun requiresNetwork(ocrEngine: OcrEngineKind, translatorEngine: TranslatorEngine) =
-        ocrEngine in networkOcr || translatorEngine in remoteTranslators
+    // Refinement may run for any language detected on the page, even with a fixed source language.
+    // A route that cannot run at submission must not become eligible after a settings change.
+    fun automaticRoutes(settings: Settings): AutoOcrSettings {
+        if (settings.ocrEngine != OcrEngineKind.ML_KIT_AUTO ||
+            settings.translatorEngine == TranslatorEngine.YOUDAO_PICTRANS) return AutoOcrSettings()
+        val automatic = settings.autoOcr.normalized()
+        return automatic.copy(routes = automatic.routes.filter { (language, route) ->
+            AutoOcrRoutingPolicy.configured(settings, route) && AutoOcrRoutingPolicy.supports(settings, language, route)
+        })
+    }
+
+    private fun recipients(ocrEngine: OcrEngineKind, automatic: AutoOcrSettings): Set<OcrEngineKind> =
+        when (ocrEngine) {
+            OcrEngineKind.ML_KIT_AUTO -> automatic.routes.values.mapNotNullTo(linkedSetOf()) { route ->
+                route.engine.takeIf { it in networkOcr }
+            }
+            in networkOcr -> setOf(ocrEngine)
+            else -> emptySet()
+        }
+
+    fun requiresNetwork(ocrEngine: OcrEngineKind, translatorEngine: TranslatorEngine,
+                        automatic: AutoOcrSettings = AutoOcrSettings()) =
+        translatorEngine in remoteTranslators || recipients(ocrEngine, automatic).isNotEmpty()
 
     fun resolvedTranslator(
         engine: TranslatorEngine, source: String, target: String,
@@ -78,8 +101,11 @@ internal object GalleryTranslationWorkPolicy {
 
     // PicTrans reads the image directly and bypasses the selected OCR engine.
     // Other network translators receive only text unless visual context is enabled.
-    fun sendsImageToOcr(settings: Settings): Boolean =
-        settings.translatorEngine != TranslatorEngine.YOUDAO_PICTRANS && settings.ocrEngine in networkOcr
+    fun ocrRecipients(settings: Settings): Set<OcrEngineKind> =
+        if (settings.translatorEngine == TranslatorEngine.YOUDAO_PICTRANS) emptySet()
+        else recipients(settings.ocrEngine, automaticRoutes(settings))
+
+    fun sendsImageToOcr(settings: Settings): Boolean = ocrRecipients(settings).isNotEmpty()
 
     fun sendsImageToTranslator(settings: Settings): Boolean =
         settings.translatorEngine == TranslatorEngine.YOUDAO_PICTRANS || TranslationVisualContextPolicy.shouldPrepare(settings)

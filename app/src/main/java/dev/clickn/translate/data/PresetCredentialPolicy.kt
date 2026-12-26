@@ -63,16 +63,19 @@ internal object PresetCredentialPolicy {
         TtsProvider.MINIMAX to Account.TTS_MINIMAX, TtsProvider.MIMO to Account.TTS_MIMO,
     )
 
-    private fun accounts(source: Settings): Set<Account> = buildSet {
+    private fun accounts(source: Settings, automatic: AutoOcrSettings? = null): Set<Account> = buildSet {
         if (source.translatorEngine == TranslatorEngine.DEEPL) {
             add(if (source.deeplBaseUrl.isBlank()) Account.DEEPL else Account.DEEPL_CUSTOM)
         } else translationAccounts[source.translatorEngine]?.let(::add)
         recognitionAccounts[source.ocrEngine]?.let(::add)
+        if (source.ocrEngine == OcrEngineKind.ML_KIT_AUTO && source.translatorEngine != TranslatorEngine.YOUDAO_PICTRANS) {
+            automatic?.routes?.values?.forEach { route -> recognitionAccounts[route.engine]?.let(::add) }
+        }
         if (source.ttsEnabled) speechAccounts[source.ttsProvider]?.let(::add)
     }
 
-    fun capture(id: String, settings: Settings) =
-        PresetCredentialRecord(id, accounts(settings).associate { it.name to it.save(settings) })
+    fun capture(id: String, settings: Settings, automatic: AutoOcrSettings? = null) =
+        PresetCredentialRecord(id, accounts(settings, automatic).associate { it.name to it.save(settings) })
 
     fun matches(id: String, settings: Settings, record: PresetCredentialRecord?): Boolean {
         val selected = accounts(settings)
@@ -85,8 +88,8 @@ internal object PresetCredentialPolicy {
         }
     }
 
-    fun apply(id: String, settings: Settings, record: PresetCredentialRecord?): Settings {
-        val selected = accounts(settings)
+    fun apply(id: String, settings: Settings, record: PresetCredentialRecord?, automatic: AutoOcrSettings? = null): Settings {
+        val selected = accounts(settings, automatic)
         if (selected.isEmpty()) return settings
         val groups = record?.takeIf { it.ownerId == id }?.groups.orEmpty()
         val replacements = buildMap<String, String> {

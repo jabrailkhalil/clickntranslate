@@ -610,8 +610,8 @@ class SettingsRepository internal constructor(
         return runCatching { json.decodeFromString<PresetCredentialRecord>(raw) }.getOrNull()?.takeIf { it.ownerId == id }
     }
 
-    private fun MutablePreferences.rememberCredentials(id: String, source: Settings) {
-        val record = PresetCredentialPolicy.capture(id, source)
+    private fun MutablePreferences.rememberCredentials(id: String, source: Settings, automatic: AutoOcrSettings? = null) {
+        val record = PresetCredentialPolicy.capture(id, source, automatic)
         val previous = presetCredentials(id, requireReadable = true)
         if (previous == record) return
         if ((previous != null || record.groups.isNotEmpty()) && hasUnreadableBinding()) {
@@ -786,8 +786,9 @@ class SettingsRepository internal constructor(
             Unit
         }
 
-    suspend fun rememberSnapshotCredentials(snapshot: TranslationPreset, source: Settings) = withContext(Dispatchers.IO) {
-        settingsStore.edit { it.rememberCredentials(snapshot.id, source) }
+    suspend fun rememberSnapshotCredentials(snapshot: TranslationPreset, source: Settings,
+                                            automatic: AutoOcrSettings = AutoOcrSettings()) = withContext(Dispatchers.IO) {
+        settingsStore.edit { it.rememberCredentials(snapshot.id, source, automatic) }
         Unit
     }
 
@@ -796,9 +797,12 @@ class SettingsRepository internal constructor(
         Unit
     }
 
-    suspend fun settingsForSnapshot(snapshot: TranslationPreset): Settings = withContext(Dispatchers.IO) {
+    suspend fun settingsForSnapshot(snapshot: TranslationPreset,
+                                    automatic: AutoOcrSettings = AutoOcrSettings()): Settings = withContext(Dispatchers.IO) {
         val prefs = settingsStore.data.first()
-        PresetCredentialPolicy.apply(snapshot.id, snapshot.applyTo(prefs.toSettings()), prefs.presetCredentials(snapshot.id))
+        // Old gallery tasks have no automatic routes. Never borrow today's refinements or their accounts.
+        val selected = snapshot.applyTo(prefs.toSettings()).copy(autoOcr = automatic)
+        PresetCredentialPolicy.apply(snapshot.id, selected, prefs.presetCredentials(snapshot.id), automatic)
     }
 
     suspend fun matchingCredentialPresetIds(source: Settings): Set<String> = withContext(Dispatchers.IO) {

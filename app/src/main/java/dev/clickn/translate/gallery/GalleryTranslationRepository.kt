@@ -86,6 +86,7 @@ class GalleryTranslationRepository @Inject constructor(
             return GalleryPrivateInputAccess.publication(inputs, dao::privateInputReferences) {
                 touched = true
                 val settings = settingsSnapshot ?: settingsRepository.get()
+                val automatic = GalleryTranslationWorkPolicy.automaticRoutes(settings)
                 val selected = galleryTaskMatchingPreset(settings)
                 val preset = TranslationPresetCatalog.fromSettings("gallery_$id", selected?.name.orEmpty(), selected?.shortName.orEmpty(), settings)
                 val time = System.currentTimeMillis()
@@ -93,12 +94,14 @@ class GalleryTranslationRepository @Inject constructor(
                 val failures = images.filter { it.status == GalleryItemStatus.FAILED }
                 val record = GalleryTranslationTaskEntity(id = id, createdAtMs = time, sourceLang = settings.sourceLang,
                     targetLang = settings.targetLang, ocrEngine = settings.ocrEngine.name, translatorEngine = settings.translatorEngine.name,
-                    presetName = selected?.name.orEmpty(), settingsSnapshotJson = json.encodeToString(preset), totalCount = images.size,
+                    presetName = selected?.name.orEmpty(), settingsSnapshotJson = encodeGalleryTaskSnapshot(preset, automatic, json),
+                    totalCount = images.size,
                     completedCount = failures.size, failedCount = failures.size, lastError = failures.firstOrNull()?.errorMessage.orEmpty())
                 currentCoroutineContext().ensureActive()
-                settingsRepository.rememberSnapshotCredentials(preset, settings)
+                settingsRepository.rememberSnapshotCredentials(preset, settings, automatic)
                 dao.insertTaskWithItems(record, images)
-                GalleryPreparedTask(id, record.sourceLang, record.targetLang, settings.ocrEngine, settings.translatorEngine, images.size)
+                GalleryPreparedTask(id, record.sourceLang, record.targetLang, settings.ocrEngine, settings.translatorEngine,
+                    images.size, automatic)
             }
         } catch (problem: Throwable) {
             // Publication may commit just as the dispatch back to the requester is canceled.
@@ -112,9 +115,11 @@ class GalleryTranslationRepository @Inject constructor(
         }
     }
 
+    internal fun configurationForTask(task: GalleryTranslationTaskEntity) = decodeGalleryTaskConfiguration(task, json)
+
     suspend fun settingsForTask(task: GalleryTranslationTaskEntity): Settings {
-        val snapshot = decodeGalleryTaskSnapshot(task, json)
-        return settingsRepository.settingsForSnapshot(snapshot).copy(
+        val (snapshot, automatic) = configurationForTask(task)
+        return settingsRepository.settingsForSnapshot(snapshot, automatic).copy(
             sendAppNameToTranslator = false, runtimeTranslationScopePackage = task.scopePackage,
             runtimeTranslationScopeLabel = task.scopeLabel,
         )
