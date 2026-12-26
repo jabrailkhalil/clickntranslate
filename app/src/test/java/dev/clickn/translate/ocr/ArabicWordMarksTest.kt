@@ -34,6 +34,35 @@ class ArabicWordMarksTest {
         assertNull(ArabicWordMarks.addition("مَلك", reading("مَلَكٌ")))
     }
 
+    @Test fun aDetachedShaddaMustMatchTheExistingWordAndPreserveUnclippedEndings() {
+        fun result(a: String, b: String, cut: Boolean = false, score: Float = .89f) =
+            ArabicWordMarks.stackedReading(a, reading(b, score), cut)
+        assertEquals("مَلَّكَ", result("مَلَكَ", "مَلَّكَ"))
+        assertEquals("عَلَّمَ", result("عَلَ", "عَلَّمَ", cut = true))
+        assertNull(result("عَلَ", "عَلَّمَ"))
+        assertNull(result("مَلَكَ", "مَلَّكَ", score = .4f))
+        assertNull(result("مَلَكَ", "مَلَّبَ"))
+        assertNull(result("مَلَكَ", "مَلَكَ"))
+        assertNull(result("عَلَ", "عَلَّمَا", cut = true))
+        assertNull(result("عَلَ", "عَلَّXَ", cut = true))
+        assertNull(result("عَلَ", "عَلَّمّ", cut = true))
+        val full = "مَلَّكَ"
+        assertEquals(full, ArabicWordMarks.stackedReading("مَلَكَ", reading("مَلّكَ"), false, full))
+        assertNull(ArabicWordMarks.stackedReading("مَلَكَ", reading("مَلّكَ", .7f), false, full))
+        assertNull(ArabicWordMarks.stackedReading("مَلَكَ", reading("مّلَكَ"), false, full))
+        assertNull(ArabicWordMarks.stackedReading("مَلَكَ", reading("مَلّكَ"), false))
+    }
+
+    @Test fun aSingleStrokeOrSuperscriptDoesNotLookLikeAStackedMark() {
+        fun stack(vararg rows: String) = ArabicWordMarks.stackedMark(
+            rows.joinToString("").map { if (it == '#') 0 else 0xffffff }.toIntArray(),
+            rows[0].length, 0, 0, rows[0].length, rows.size)
+        assertEquals(true, stack("..###", "###..", "#.#.#", "#####"))
+        assertEquals(false, stack("#####", "#....", "####.", "#....", "#####"))
+        assertEquals(false, stack(".....", ".....", "#.#.#", "#####"))
+        assertEquals(false, stack("..###", "###..", ".....", "....."))
+    }
+
     @Test fun usesThePeakOfTheSameCollapsedVowelWithoutChangingItsAlignment() {
         val word = "مَلَك"
         val original = reading(word)
@@ -71,6 +100,8 @@ class ArabicWordMarksTest {
         for (text in listOf("مَلِك", "مُلكَ", "مَلك", "مَلَكَ", "مَلَق", "ملك", "")) {
             assertNull(text, ArabicWordMarks.realignedFatha(source, reading(text)))
         }
+        assertEquals("كَتَب", ArabicWordMarks.realignedFatha("كَتبَ", reading("كَتَب")))
+        assertNull(ArabicWordMarks.realignedFatha(source, reading("مَلَّك")))
         val predicted = reading("مَلَك")
         val weak = predicted.ctcTokens.toMutableList()
         weak[1] = weak[1].copy(peakConfidence = .55f)

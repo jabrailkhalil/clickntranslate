@@ -68,7 +68,7 @@
     <string name="mobile_glossary">Глоссарий</string>
     <string name="mobile_dictionaries">Словари</string>
     <string name="mobile_logs">Диагностика</string>
-    <string name="mobile_about">Click’n’Translate</string>
+    <string name="mobile_about">Click\'n\'Translate</string>
     <string name="mobile_website">Сайт</string>
     <string name="mobile_community">Telegram</string>
     <string name="mobile_version">Версия для тестирования</string>
@@ -87,6 +87,7 @@
     <string name="mobile_testing">Проверяем…</string>
     <string name="mobile_test_ok">Соединение работает</string>
     <string name="mobile_no_key">API-ключ не нужен. Выбери языки и переводи.</string>
+    <string name="mobile_explicit_target">Выбери язык перевода для этого сервиса.</string>
     <string name="mobile_explicit_source">Выбери исходный язык для этого сервиса.</string>
     <string name="mobile_models_body">Скачивай модели и управляй ими в расширенных настройках.</string>
     <string name="mobile_manage_models">Управление моделями</string>

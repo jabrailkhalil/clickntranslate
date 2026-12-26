@@ -69,7 +69,7 @@ class ModelDownloadWorker @AssistedInject constructor(
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (failure: Exception) {
-            val detail = (failure.message ?: failure.javaClass.simpleName).take(2_000)
+            val detail = modelFailureDetail(failure.message ?: failure.javaClass.simpleName)
             val retry = ModelDownloadWorkPolicy.shouldRetry(runAttemptCount, failure)
             val label = if (retry) R.string.model_download_retrying_format else R.string.model_download_failed_format
             val status = applicationContext.getString(label, detail)
@@ -96,7 +96,7 @@ class ModelDownloadWorker @AssistedInject constructor(
         if (spec.type != ModelDownloadType.ML_KIT_TRANSLATION) networkTester.requireReachable(spec)
         suspend fun update(file: String, bytes: Long, total: Long, done: Boolean = false, error: String? = null) {
             val description = when {
-                error != null -> applicationContext.getString(R.string.model_download_failed_format, error)
+                error != null -> applicationContext.getString(R.string.model_download_failed_format, modelFailureDetail(error))
                 total > 0 -> applicationContext.getString(R.string.model_download_progress_batch_format,
                     label, downloadPercent(bytes, total), file, position, count)
                 else -> applicationContext.getString(R.string.model_download_progress_bytes_batch_format,
@@ -207,6 +207,16 @@ class ModelDownloadWorker @AssistedInject constructor(
         private const val NOTIFICATION_ID_RANGE = 100_000
         private const val PROGRESS_UPDATE_INTERVAL_MS = 750L
     }
+}
+
+// WorkManager limits Data to 10 KiB. The terminal record includes the cause twice
+// (localized status and raw error). Modified UTF-8 needs up to 3 bytes per UTF-16
+// code unit, so leave about 4 KiB for the file name, component keys and progress.
+internal fun modelFailureDetail(message: String): String {
+    val limit = 1024
+    if (message.length <= limit) return message
+    val end = if (message[limit - 2].isHighSurrogate()) limit - 2 else limit - 1
+    return message.substring(0, end) + "…"
 }
 
 internal fun downloadPercent(downloaded: Long, total: Long): Int = when {

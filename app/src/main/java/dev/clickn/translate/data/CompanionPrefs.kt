@@ -28,7 +28,7 @@ internal object CompanionPrefs {
             ?: AppCompanion.CHESTER.id
     }
 
-    fun keepVisible(context: Context): Boolean = prefs(context).getBoolean("keep_visible", false)
+    fun keepVisible(context: Context): Boolean = prefs(context).getBoolean("keep_visible", true)
     fun setKeepVisible(context: Context, enabled: Boolean) = synchronized(UiPreferenceTransfer.mutationLock) {
         prefs(context).edit().putBoolean("keep_visible", enabled)
             .putLong("revision", prefs(context).getLong("revision", 0) + 1).apply()

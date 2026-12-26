@@ -1,6 +1,8 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.gallery
 
+import dev.clickn.translate.data.AutoOcrRoute
+import dev.clickn.translate.data.AutoOcrSettings
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.OpenAiRequestOptions
 import dev.clickn.translate.data.Settings
@@ -10,16 +12,51 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GalleryTranslationWorkPolicyTest {
-    @Test fun unsupportedSakuraPairsRequireNetworkOnlyOnCapableDevicesAndNeverEnableImages() {
+    @Test fun automaticRefinementsDiscloseAllEligibleRecipientsEvenForAnOfflineTranslator() {
+        val policy = GalleryTranslationWorkPolicy
+        val base = Settings(translatorEngine = TranslatorEngine.LOCAL_SAKURA, sourceLang = "ja", targetLang = "zh-CN",
+            ocrEngine = OcrEngineKind.ML_KIT_AUTO, youdaoAppKey = "id", youdaoAppSecret = "secret",
+            tencentSecretId = "id", tencentSecretKey = "secret", paddleAiStudioToken = "token",
+            baiduOcrApiKey = "key", baiduOcrSecretKey = "secret", umiOcrBaseUrl = "https://umi.example",
+            lunaOcrBaseUrl = "https://luna.example")
+        for (engine in listOf(OcrEngineKind.YOUDAO, OcrEngineKind.TENCENT, OcrEngineKind.BAIDU,
+                OcrEngineKind.PADDLE_AI_STUDIO, OcrEngineKind.UMI_OCR, OcrEngineKind.LUNA_OCR)) {
+            val settings = base.copy(autoOcr = AutoOcrSettings(mapOf("en" to AutoOcrRoute(engine))))
+            assertEquals(engine.name, setOf(engine), policy.ocrRecipients(settings))
+            assertEquals(engine.name, true, policy.requiresNetwork(settings.ocrEngine, settings.translatorEngine,
+                policy.automaticRoutes(settings)))
+        }
+        val mixed = base.copy(autoOcr = AutoOcrSettings(mapOf("ja" to AutoOcrRoute(OcrEngineKind.YOUDAO),
+            "en" to AutoOcrRoute(OcrEngineKind.YOUDAO), "fr" to AutoOcrRoute(OcrEngineKind.LUNA_OCR))))
+        assertEquals(listOf(OcrEngineKind.YOUDAO, OcrEngineKind.LUNA_OCR), policy.ocrRecipients(mixed).toList())
+        val direct = mixed.copy(translatorEngine = TranslatorEngine.YOUDAO_PICTRANS)
+        assertEquals(emptySet<OcrEngineKind>(), policy.ocrRecipients(direct))
+        assertEquals(AutoOcrSettings(), policy.automaticRoutes(direct))
+        assertEquals(true, policy.sendsImageToTranslator(direct))
+        assertEquals(false, policy.sendsImageToOcr(mixed.copy(ocrEngine = OcrEngineKind.ML_KIT_JAPANESE)))
+    }
+
+    @Test fun unsupportedOrUnconfiguredAutomaticRoutesCannotActivateLater() {
+        val selected = Settings(translatorEngine = TranslatorEngine.LOCAL_SAKURA, sourceLang = "ja", targetLang = "zh-CN",
+            ocrEngine = OcrEngineKind.ML_KIT_AUTO, youdaoAppKey = "id", youdaoAppSecret = "secret",
+            autoOcr = AutoOcrSettings(mapOf("ar" to AutoOcrRoute(OcrEngineKind.YOUDAO),
+                "en" to AutoOcrRoute(OcrEngineKind.TENCENT), "ja" to AutoOcrRoute(OcrEngineKind.MANGA_OCR_JA))))
+        val routes = GalleryTranslationWorkPolicy.automaticRoutes(selected)
+        assertEquals(setOf("ja"), routes.routes.keys)
+        assertEquals(false, GalleryTranslationWorkPolicy.sendsImageToOcr(selected))
+        assertEquals(false, GalleryTranslationWorkPolicy.requiresNetwork(selected.ocrEngine, selected.translatorEngine, routes))
+    }
+
+    @Test fun unsupportedSakuraPairsNeverEnableNetworkTranslationOrImages() {
         val policy = GalleryTranslationWorkPolicy
         val ocr = OcrEngineKind.ML_KIT_AUTO
         val engine = TranslatorEngine.LOCAL_SAKURA
         for (capable in listOf(false, true)) {
             for ((source, target) in listOf("ja-JP" to "zh-CN", "ja" to "en", "en" to "zh-CN")) {
                 val route = policy.resolvedTranslator(engine, source, target, capable)
-                val fallback = capable && (source == "en" || target == "en")
-                assertEquals(if (fallback) TranslatorEngine.OPENAI else engine, route)
-                assertEquals(fallback, policy.requiresNetwork(ocr, route))
+                assertEquals(engine, route)
+                assertEquals(false, policy.requiresNetwork(ocr, route))
+                assertEquals(true, policy.requiresNetwork(OcrEngineKind.TENCENT, route))
                 val settings = Settings(translatorEngine = engine, sourceLang = source, targetLang = target,
                     ocrEngine = ocr, openAiRequestOptions = OpenAiRequestOptions(sendScreenImage = true))
                 assertEquals(false, policy.sendsImageToTranslator(settings))

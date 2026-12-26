@@ -28,22 +28,47 @@ internal class FloatingMenuTourOverlay(
 ) {
     private data class Step(val progress: String, val title: String, val body: String,
                             val primary: String?, val advance: () -> Unit, val skip: (() -> Unit)?,
-                            val celebrate: Boolean)
+                            val celebrate: Boolean, val focusArea: Rect?)
 
     private var attached: View? = null
 
     fun show(anchorCenterY: Int, progress: String, title: String, body: String,
-             actionLabel: String?, onAction: () -> Unit, onSkip: (() -> Unit)?, celebration: Boolean = false) {
-        display(anchorCenterY, Step(progress, title, body, actionLabel, onAction, onSkip, celebration), confirming = false)
+             actionLabel: String?, onAction: () -> Unit, onSkip: (() -> Unit)?, celebration: Boolean = false,
+             focusArea: Rect? = null) {
+        display(anchorCenterY, Step(progress, title, body, actionLabel, onAction, onSkip, celebration, focusArea),
+            confirming = false)
     }
 
     private fun display(anchor: Int, step: Step, confirming: Boolean) {
         dismiss()
         val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val palette = FloatingMenuTourPalette.colors(dark)
-        val card = LinearLayout(context).apply {
+        val bounds = screenBounds()
+        val inset = minOf(dp(16), (bounds.width() - 1).coerceAtLeast(0) / 2)
+        // In landscape a card above/below a centred target can show only half a title.
+        // Use the wider side of the button and its cue (or the highlighted menu item).
+        val focus = step.focusArea.takeUnless { confirming }
+        val leftRoom = focus?.left ?: 0
+        val rightRoom = focus?.let { bounds.width() - it.right } ?: 0
+        val sideWidth = maxOf(leftRoom, rightRoom) - 2 * inset
+        val toSide = bounds.width() > bounds.height() && sideWidth >= dp(220)
+        val windowWidth = if (toSide) sideWidth else (bounds.width() - 2 * inset).coerceAtLeast(1)
+        val offsetX = if (toSide && rightRoom > leftRoom) bounds.width() - rightRoom + inset else inset
+        val short = bounds.height() < dp(400)
+        val gap = if (short) dp(8) else dp(20)
+        val below = (focus?.centerY() ?: anchor) < bounds.height() / 2
+        val limit = (bounds.height() - 2 * gap).coerceAtLeast(1)
+        val maxHeight = if (!toSide && focus != null) {
+            val room = if (below) bounds.height() - focus.bottom else focus.top
+            (room - gap - dp(8)).coerceIn(minOf(dp(120), limit), limit)
+        } else limit
+        val card = object : LinearLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST))
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(14))
+            setPadding(dp(16), if (short) dp(10) else dp(18), dp(16), if (short) dp(8) else dp(14))
             elevation = dp(12).toFloat()
             background = rounded(20, palette.surface).apply { setStroke(dp(2), palette.border) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -85,10 +110,10 @@ internal class FloatingMenuTourOverlay(
                 isAllCaps = false
                 textSize = 14f
                 gravity = Gravity.CENTER
-                minHeight = dp(46)
+                minHeight = dp(48)
                 minWidth = 0
                 setTextColor(if (primary) palette.actionText else palette.secondaryText)
-                setPadding(dp(16), 0, dp(16), 0)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
                 elevation = 0f
                 stateListAnimator = null
                 background = rounded(10, if (primary) palette.accent else Color.TRANSPARENT)
@@ -105,20 +130,14 @@ internal class FloatingMenuTourOverlay(
             if (step.skip != null) add(context.getString(R.string.floating_tour_skip), false) { action(FloatingMenuTourSkipEvent.REQUEST_SKIP) }
             step.primary?.let { add(it, true, step.advance) }
         }
-        val bounds = screenBounds()
-        val inset = minOf(dp(16), (bounds.width() - 1).coerceAtLeast(0) / 2)
-        val width = (bounds.width() - 2 * inset).coerceAtLeast(1)
-        val offset = dp(28)
-        layoutCard(card, content, buttons, width, bounds.height() - 2 * offset)
-        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        val params = WindowManager.LayoutParams(width,
+        layoutCard(card, content, buttons, windowWidth, maxHeight)
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        val params = WindowManager.LayoutParams(windowWidth,
             WRAP_CONTENT, overlayType, flags, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.START or if (anchor < bounds.height() / 2) Gravity.BOTTOM else Gravity.TOP
-            x = inset
-            y = offset
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            gravity = Gravity.LEFT or if (below) Gravity.BOTTOM else Gravity.TOP
+            x = offsetX
+            y = gap
+            fitFloatingFrame()
         }
         try {
             windowManager.addView(card, params)
@@ -146,7 +165,10 @@ internal class FloatingMenuTourOverlay(
         val room = (height - card.paddingTop - card.paddingBottom - buttons.measuredHeight).coerceAtLeast(1)
         // Keep both actions reachable in landscape and with larger system fonts.
         if (content.measuredHeight > room) {
-            val scroll = ScrollView(context).apply { addView(content, MATCH_PARENT, WRAP_CONTENT) }
+            val scroll = ScrollView(context).apply {
+                scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+                addView(content, MATCH_PARENT, WRAP_CONTENT)
+            }
             card.addView(scroll, MATCH_PARENT, room)
         } else {
             card.addView(content, MATCH_PARENT, WRAP_CONTENT)
@@ -155,7 +177,7 @@ internal class FloatingMenuTourOverlay(
     }
 
     @Suppress("DEPRECATION")
-    private fun screenBounds(): Rect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.currentWindowMetrics.bounds
+    private fun screenBounds(): Rect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.floatingFrame()
         else Rect().also { windowManager.defaultDisplay.getRectSize(it) }
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()

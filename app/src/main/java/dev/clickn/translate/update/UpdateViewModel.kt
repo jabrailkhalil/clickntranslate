@@ -73,11 +73,12 @@ class UpdateViewModel @Inject constructor(
 
     init {
         saved()?.let { pending ->
-            if (pending.installedCode == BuildConfig.VERSION_CODE) watch(pending)
-            else {
+            if (pending.installedCode != BuildConfig.VERSION_CODE ||
+                pending.apk.isSupersededBy(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong())) {
+                work.cancelWorkById(UUID.fromString(pending.id))
                 forget(pending)
                 viewModelScope.launch(Dispatchers.IO) { verifiedApkFile(appContext, pending.apk).delete() }
-            }
+            } else watch(pending)
         }
     }
 
@@ -160,7 +161,8 @@ class UpdateViewModel @Inject constructor(
         saved()?.let { watch(it); return }
         val request = OneTimeWorkRequestBuilder<ApkUpdateWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInputData(workDataOf(ApkUpdateWorker.APK to json.encodeToString(apk))).build()
+            .setInputData(workDataOf(ApkUpdateWorker.APK to json.encodeToString(apk),
+                ApkUpdateWorker.QUEUED_ON to BuildConfig.VERSION_CODE)).build()
         val pending = PendingUpdate(request.id.toString(), apk, BuildConfig.VERSION_CODE)
         record = pending
         prefs.edit().putString("apk_job", json.encodeToString(pending)).apply()

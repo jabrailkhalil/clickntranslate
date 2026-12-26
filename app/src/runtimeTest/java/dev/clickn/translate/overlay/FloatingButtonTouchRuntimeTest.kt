@@ -1,5 +1,6 @@
 package dev.clickn.translate.overlay
 
+import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -81,6 +82,40 @@ class FloatingButtonTouchRuntimeTest {
         assertNull(h.menu)
     }
 
+    @Test fun aFreshButtonSurvivesIdleAndCanBeRestoredAfterTheUserOptsIn() = withButton(keepVisible = null) { h ->
+        val baseline = h.button
+        val prefs = app.getSharedPreferences("clickn_floating_picture", Context.MODE_PRIVATE)
+        assertFalse(prefs.contains("keep_visible"))
+        idle(90_000)
+        assertTrue("The default button stays above the source", baseline.isAttachedToWindow)
+        CompanionPrefs.setKeepVisible(app, false)
+        idle(45_100)
+        assertFalse(h.manager.isShown())
+        h.manager.show()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(h.button.isAttachedToWindow)
+        assertNotSame(baseline, h.button)
+        assertFalse("Restoring a button must keep the user's timer preference", CompanionPrefs.keepVisible(app))
+    }
+
+    @Test fun aLongDragResetsTheOptInIdleTimerOnlyAfterTheFingerIsReleased() = withButton { h ->
+        CompanionPrefs.setKeepVisible(app, false)
+        idle(40_000)
+        val target = h.button
+        val down = send(target, MotionEvent.ACTION_DOWN)
+        val distance = ViewConfiguration.get(app).scaledTouchSlop * 3f + 10f
+        send(target, MotionEvent.ACTION_MOVE, down, x = 20f + distance)
+        idle(46_000)
+        assertTrue("The user's drag is still active", target.isAttachedToWindow)
+        send(target, MotionEvent.ACTION_UP, down, x = 20f + distance)
+        idle(44_000)
+        assertTrue("Count idle from release", target.isAttachedToWindow)
+        idle(1_100)
+        assertFalse("Opt-in must still work when idle", h.manager.isShown())
+        assertEquals(0, h.taps)
+        assertNull(h.menu)
+    }
+
     @Test fun hideAndRecreationInvalidateTheOldHoldAndAccessibilityCallbacks() = withButton { h ->
         val old = h.button
         send(old, MotionEvent.ACTION_DOWN)
@@ -127,6 +162,23 @@ class FloatingButtonTouchRuntimeTest {
         assertNotNull(h.menu)
         send(target, MotionEvent.ACTION_UP, freshDown)
         assertEquals(0, h.taps)
+    }
+
+    @Test fun showRestoresTheButtonIfItsWindowWasRemovedOutsideTheManager() = withButton { h ->
+        val lost = h.button
+        val x = h.params.x
+        val y = h.params.y
+        app.getSystemService(WindowManager::class.java).removeViewImmediate(lost)
+        assertFalse(lost.isAttachedToWindow)
+        assertFalse("A detached window cannot be shown", h.manager.isShown())
+        h.manager.show()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotSame(lost, h.button)
+        assertTrue(h.button.isAttachedToWindow)
+        assertEquals(x, h.params.x)
+        assertEquals(y, h.params.y)
+        tap(h.button)
+        assertEquals(1, h.taps)
     }
 
     @Test fun temporaryCaptureHidingDoesNotReviveAHoldAfterVisibilityReturns() = withButton { h ->
@@ -187,14 +239,16 @@ class FloatingButtonTouchRuntimeTest {
             .apply { isAccessible = true }.get(manager)
     }
 
-    private fun withButton(block: (Harness) -> Unit) {
+    private fun withButton(keepVisible: Boolean? = true, block: (Harness) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         lateinit var h: Harness
         val manager = FloatingButtonManager(app, { h.taps++ }, { h.doubleTaps++ },
             { h.loopSelections++ }, app.settingsRepository, scope)
         h = Harness(manager)
         try {
-            CompanionPrefs.setKeepVisible(app, true)
+            if (keepVisible == null) app.getSharedPreferences("clickn_floating_picture", Context.MODE_PRIVATE)
+                .edit().remove("keep_visible").commit()
+            else CompanionPrefs.setKeepVisible(app, keepVisible)
             manager.initialX = 100
             manager.initialY = 400
             manager.snapToEdgeEnabled = false

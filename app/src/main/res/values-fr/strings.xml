@@ -254,7 +254,7 @@
     <string name="btn_paddle_download">Télécharger le modèle PaddleOCR</string>
     <string name="btn_paddle_delete">Supprimer le modèle téléchargé</string>
     <string name="btn_paddle_import">Importer depuis l’appareil</string>
-    <string name="settings_paddle_help">Conseil : téléchargez les fichiers officiels de détection et de reconnaissance inference.onnx, renommez-les pour det.onnx / rec.onnx, et téléchargez aussi le dépôt de reconnaissance inference.yml. Appuyez ensuite sur \"Importer à partir de fichiers de périphérique\" et choisissez les trois à la fois.</string>
+    <string name="settings_paddle_help">Renommez le fichier inference.onnx du détecteur en det.onnx et celui du modèle de reconnaissance en rec.onnx. Sélectionnez ces deux fichiers et le fichier inference.yml du modèle de reconnaissance.</string>
     <string name="settings_baidu_key">Baidu OCR API  Clé</string>
     <string name="settings_baidu_secret">Baidu OCR  Clé secrète</string>
     <string name="settings_preprocess">Prétraitement de l\'image (avant OCR)</string>
@@ -865,7 +865,7 @@
     <string name="paddle_version_v6_full_languages">Chinois simplifié, chinois traditionnel, anglais, japonais, français, allemand, italien, espagnol, portugais, néerlandais, polonais, roumain, tchèque, suédois, norvégien, danois, finnois, hongrois, turc, vietnamien, indonésien, malais, azerbaïdjanais, afrikaans, bosniaque, croate, gallois, estonien, irlandais, islandais, kurde, lituanien, letton, maltais, maori, occitan, slovaque, slovène, albanais, swahili, tagalog, ouzbek, latin, serbe (latin), catalan, basque, galicien, luxembourgeois, romanche, quechua</string>
     <string name="settings_paddle_supported_languages_button">Langues prises en charge (%1$d)</string>
     <string name="settings_paddle_supported_languages_title">Langues prises en charge par %1$s</string>
-    <string name="settings_paddle_desc">PaddleOCR  modèle sur l\'appareil. Choisissez v5 mobile, v6 minuscule, v6 petit, ou v6 moyen ONNX Pour l\'importation locale, sélectionnez det.onnx, rec.onnx, et le dépôt de reconnaissance.yml.</string>
+    <string name="settings_paddle_desc">Choisissez la taille du modèle PaddleOCR. Le téléchargement automatique installe les fichiers ONNX officiels de PaddlePaddle. Pour un import manuel, sélectionnez ensemble det.onnx, rec.onnx et le fichier inference.yml du modèle de reconnaissance.</string>
     <string name="settings_paddle_btn_processing">Traitement en cours…</string>
     <string name="settings_paddle_btn_auto_download">Télécharger automatiquement</string>
     <string name="settings_paddle_btn_local_import">Importer depuis l’appareil</string>
@@ -949,7 +949,7 @@
     <string name="settings_search_item_avoid_collision">Éviter le chevauchement des blocs de texte</string>
     <string name="settings_search_item_merge_strength">Degré de fusion des blocs de texte proches</string>
     <string name="settings_search_item_floating_snap">Aligner le bouton flottant sur le bord</string>
-    <string name="settings_search_item_floating_auto_dock">Ancrer automatiquement le bouton flottant</string>
+    <string name="settings_search_item_floating_auto_dock">Alignement automatique du bouton sur le bord</string>
     <string name="settings_search_item_floating_dock_inset">Marge du bouton flottant ancré</string>
     <string name="settings_search_item_llm_mirror">Source de téléchargement des modèles locaux (LLM)</string>
     <string name="settings_search_item_cleartext_hosts">Serveurs autorisés pour HTTP non chiffré</string>
@@ -962,7 +962,7 @@
     <string name="settings_ocr_chip_manga_ocr_ja">Manga OCR (JA)</string>
     <string name="ocr_engine_manga_ocr_ja">MANGA_OCR_JA</string>
     <string name="settings_manga_ocr_model_name">manga-ocr 2025 (l0wgear)</string>
-    <string name="settings_manga_ocr_desc">Sur les appareils manga-ocr pour manga japonais (- 160 Mo; codeur + décodeur + fichiers tokenizer) PaddleOCR DBNet pour la détection — veuillez télécharger PaddleOCR Source: Câblageface.co — VPN / Proxy requis.</string>
+    <string name="settings_manga_ocr_desc">Manga OCR lit les mangas japonais hors ligne (environ 160 Mo). Installez aussi PaddleOCR pour détecter les zones de texte avec DBNet. Si huggingface.co est inaccessible, changez de réseau ou importez les fichiers.</string>
     <string name="settings_manga_ocr_btn_processing">Traitement en cours…</string>
     <string name="settings_manga_ocr_btn_auto_download">Téléchargement automatique</string>
     <string name="settings_manga_ocr_btn_local_import">Importer depuis l’appareil</string>
@@ -1053,7 +1053,7 @@
     <string name="menu_open_main">Ouvrir l\'application</string>
     <string name="loop_countdown_hint">La traduction va commencer.\nTouchez le héros pour annuler.</string>
     <string name="settings_floating_snap_edge_label">Ancrer au bord</string>
-    <string name="settings_floating_snap_edge_hint">Quand vous relâchez le bouton, il se masque en partie sur le bord le plus proche. Touchez-le pour le faire revenir. Si l’option est désactivée, il reste où vous le déposez.</string>
+    <string name="settings_floating_snap_edge_hint">Lorsque vous relâchez le bouton, il rejoint le bord le plus proche et devient légèrement transparent. Si vous désactivez cette option, il reste là où vous le relâchez.</string>
     <string name="settings_floating_auto_dock_label">Ancrer au bord après 3 secondes d’inactivité</string>
     <string name="settings_floating_auto_dock_hint">Si l’ancrage est activé, le bouton rejoint le bord après 3 secondes d’inactivité à la fermeture du menu.</string>
     <string name="settings_floating_dock_inset_format">Distance au bord de l’écran : %1$d dp</string>
@@ -1163,7 +1163,7 @@
     <string name="err_paddle_all_mirrors_failed_format">%1$s: tous les miroirs ont échoué : %2$s</string>
     <string name="err_paddle_rename_failed_format">renommer %1$s → %2$s  échoué</string>
     <string name="err_manga_ocr_not_ready">Pour lire les mangas japonais sur cet appareil, installez Manga OCR dans les paramètres de reconnaissance de texte.</string>
-    <string name="err_manga_ocr_all_mirrors_failed_format">%1$s  échoué: %2$s. câblageface.co inaccessible — veuillez activer proxy / VPN, ou utilisez \"Importer à partir de fichiers de périphérique\".</string>
+    <string name="err_manga_ocr_all_mirrors_failed_format">Échec du téléchargement de %1$s (%2$s). Vérifiez l’accès à huggingface.co. Si nécessaire, utilisez un proxy ou un VPN, ou importez les fichiers depuis l’appareil.</string>
     <string name="err_manga_ocr_rename_failed_format">renommer %1$s → %2$s  échoué</string>
     <string name="err_llm_not_ready">Installez %1$s dans les paramètres de traduction sur l’appareil.</string>
     <string name="err_llm_device_unsupported">Hy-MT2 et Sakura nécessitent un processeur ARM64 et Android 13 ou une version ultérieure.</string>
@@ -1195,13 +1195,14 @@
     <string name="llm_mirror_hf_official">huggingface.co (officiel)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (miroir en Chine)</string>
     <string name="llm_mirror_custom">Personnalisé…</string>
+    <string name="sakura_pair_action">Sakura traduit uniquement du japonais vers le chinois simplifié. Choisissez un autre service ou modifiez les langues.</string>
     <string name="sakura_fallback_dialog_title">Sakura traduit du japonais vers le chinois simplifié</string>
     <string name="sakura_fallback_dialog_issue_source">La langue source est « %1$s ». Sakura traduit uniquement les textes japonais vers le chinois simplifié.</string>
     <string name="sakura_fallback_dialog_issue_target">La langue cible est « %1$s ». Sakura traduit du japonais vers le chinois simplifié.</string>
     <string name="sakura_fallback_dialog_issue_pair">Vous avez choisi %1$s → %2$s. Sakura prend uniquement en charge le japonais vers le chinois simplifié.</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nPour les autres paires de langues, le texte est envoyé au service de traduction compatible avec OpenAI que vous avez configuré.\n\nVous pouvez tester la connexion avant d’enregistrer.</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nUne fois le changement enregistré, le texte sera envoyé au service compatible avec OpenAI configuré pour les traductions suivantes, jusqu’à ce que vous changiez de service.</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\nIl manque des informations pour le traducteur de secours (%2$s). Complétez les paramètres du service compatible avec OpenAI ou choisissez la paire de langues prise en charge par Sakura.</string>
-    <string name="sakura_fallback_dialog_use_fallback">Utiliser le traducteur de secours</string>
+    <string name="sakura_fallback_dialog_use_fallback">Passer au service configuré</string>
     <string name="sakura_fallback_dialog_configure_fallback">Configurer le service d’IA</string>
     <string name="sakura_fallback_dialog_set_japanese">Choisir le japonais comme source</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">Traduire en chinois simplifié</string>
@@ -1225,8 +1226,8 @@
     <string name="settings_dbnet_prob_desc">DBNet utilise thresh pour déterminer quels pixels font partie du texte. Diminuez la valeur pour conserver les traits pâles. Si elle est trop basse, des détails de l’arrière-plan risquent aussi d’être encadrés.</string>
     <string name="settings_dbnet_score_desc">box_thresh fixe le seuil de confiance moyen dans chaque cadre. Une valeur plus basse conserve les détections incertaines, mais peut inclure des zones vides ou du bruit.</string>
     <string name="settings_dbnet_unclip_desc">unclip_ratio règle l’élargissement des contours avant la reconnaissance. Une petite marge peut récupérer des traits sur les bords. Une marge trop grande risque d’inclure du texte voisin.</string>
-    <string name="settings_dbnet_gap_desc">Manga spécifique à l\'application, pas un PaddleOCR  paramètre officiel: à proximité DBNet les boîtes sont élargies par ce nombre de pixels avant le regroupement de bulles. Les valeurs plus grandes fusionnent les colonnes verticales adjacentes de façon plus agressive; trop grandes peuvent fusionner des bulles séparées.</string>
-    <string name="settings_manga_crop_padding_desc">Ajoute une marge seulement à la Manga OCR reconnaissance de la récolte; il n\'a pas d\'agrandissement des boîtes rouges ou de la mise en page de traduction DBNet unclip est suffisant, et n\'augmente que si les caractères de bord sont coupés.</string>
+    <string name="settings_dbnet_gap_desc">Pour regrouper le texte d’un manga, l’application agrandit les cadres DBNet de ce nombre de pixels. Augmentez la valeur pour réunir des colonnes voisines. Une valeur trop élevée risque de regrouper des bulles distinctes.</string>
+    <string name="settings_manga_crop_padding_desc">Augmentez la marge de l’image transmise à Manga OCR si les caractères en bordure sont tronqués. Les contours détectés et la position de la traduction restent inchangés.</string>
     <string name="settings_engine_local_sakura">Sakura (JA→zh-CN)</string>
     <string name="settings_engine_local_hymt2">Hy-MT2</string>
     <string name="settings_translator_group_on_device">Traduction sur l’appareil</string>
@@ -1350,8 +1351,8 @@
     <string name="menu_full_screen_skill">Traduire tout l’écran</string>
     <string name="menu_next_page">Page suivante</string>
     <string name="floating_tour_progress">Bouton flottant %1$d / %2$d</string>
-    <string name="floating_tour_main_title">Maintenez le bouton bleu enfoncé</string>
-    <string name="floating_tour_main_body">Maintenez le bouton en surbrillance une seconde pour ouvrir le menu et poursuivre le guide. Un appui bref lance « %1$s ». Faites glisser le bouton pour le déplacer.</string>
+    <string name="floating_tour_main_title">Maintenez le bouton</string>
+    <string name="floating_tour_main_body">Le menu s’ouvre après une seconde. Un appui bref lance « %1$s ». Faites glisser le bouton pour le déplacer.</string>
     <string name="floating_tour_hold_cue">MAINTENIR 1 S</string>
     <string name="floating_tour_skip">Passer le guide</string>
     <string name="floating_tour_skip_confirm_progress">Guide du bouton flottant</string>
@@ -1371,7 +1372,7 @@
     <string name="floating_tour_language_body">Changez la langue source ou la langue cible dans le menu flottant.</string>
     <string name="floating_tour_preset_body">Chargez un profil de reconnaissance, de traduction, de langues, de synthèse vocale et d’affichage.</string>
     <string name="floating_tour_settings_body">Ouvrez les paramètres pour personnaliser l’application.</string>
-    <string name="floating_tour_home_body">Revenez à l’accueil de Click’n’Translate.</string>
+    <string name="floating_tour_home_body">Revenez à l’accueil de Click\'n\'Translate.</string>
     <string name="floating_tour_word_select_body">Activez la sélection de texte. Appuyez sur le bouton principal et entourez le texte à traduire.</string>
     <string name="floating_tour_full_screen_body">Activez la traduction de l’écran. Appuyez sur le bouton principal pour capturer et traduire la zone définie.</string>
     <string name="floating_tour_input_translation_body">Activez la traduction de saisie. Appuyez sur le bouton principal pour traduire le texte du champ actif.</string>
@@ -1493,7 +1494,7 @@
     <string name="process_text_label">Click\'n\'Translate</string>
     <string name="process_text_translating">Traduction en cours…</string>
     <string name="process_text_translate_failed">La traduction a échoué</string>
-    <string name="process_text_need_overlay">Autorisez Click’n’Translate à s’afficher par-dessus les autres applications.</string>
+    <string name="process_text_need_overlay">Autorisez Click\'n\'Translate à s’afficher par-dessus les autres applications.</string>
     <string name="toast_word_select_ocr_failed_format">Échec de la reconnaissance (%1$s) — %2$s</string>
     <string name="toast_word_select_translate_failed_format">Échec de la traduction de « %1$s ». %2$s</string>
     <string name="toast_tts_failed_format">Échec de la lecture à voix haute (%1$s)</string>
@@ -2054,4 +2055,5 @@
     <string name="region_picker_save_failed">Impossible d’enregistrer la zone sélectionnée. Réessayez.</string>
     <string name="gallery_confirm_image_recipients">Destinataires des images\n%1$s</string>
     <string name="gallery_translator_text_fallback">%1$s (texte seul, car %2$s ne prend pas en charge cette paire de langues)</string>
+    <string name="capture_select_area_again">La zone ne tient plus à l’écran. Sélectionnez-la à nouveau.</string>
 </resources>

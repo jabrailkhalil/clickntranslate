@@ -11,16 +11,16 @@
     <string name="library_manga_pack">Japanese manga sounds</string>
     <string name="library_manga_pack_body">Optional built-in sound effects pack. Keeps matching Japanese captions unchanged; the full word list stays out of your glossary.</string>
     <string name="setup_simple_appearance">Choose a comfortable look. You can change it later in Settings.</string>
-    <string name="floating_keep_visible">Keep the button visible</string>
-    <string name="floating_keep_visible_body">Off: the button hides after 45 seconds of inactivity or when you close a translation card. Bring it back from the capture notification. Cards close after reading; Pin keeps one open.</string>
+    <string name="floating_auto_hide">Automatically hide the button</string>
+    <string name="floating_auto_hide_body">Hide the button after 45 seconds of inactivity or when a translation card closes. To bring it back, tap Show button in the app or the capture notification.</string>
     <string name="floating_show_button">Show button</string>
     <string name="overlay_pin">Pin</string>
     <string name="overlay_unpin">Unpin</string>
-    <string name="ocr_empty_capture_help">The captured area is empty or protected. Allow capture of the whole screen, then retry. You can also share the message text to Clickn.</string>
-    <string name="ocr_no_text_help">No text recognized. Select a larger area and check the OCR language. For Cyrillic, choose an OCR service that supports it or share the message text to Clickn.</string>
+    <string name="ocr_empty_capture_help">The captured area is empty or protected. Allow capture of the whole screen, then retry. You can also share the message text to Click\'n\'Translate.</string>
+    <string name="ocr_no_text_help">No text recognized. Select a larger area and check the OCR language. For Cyrillic, choose an OCR service that supports it or share the message text to Click\'n\'Translate.</string>
     <string name="logo_original">Original</string>
     <string name="logo_ocean">Ocean</string>
     <string name="logo_mint">Mint</string>
     <string name="logo_sunset">Sunset</string>
-    <string name="logo_choices_body">Choose a ClicknTranslate logo for your home screen. Android may take a moment to refresh the icon.</string>
+    <string name="logo_choices_body">Choose a Click\'n\'Translate logo for your home screen. Android may take a moment to refresh the icon.</string>
 </resources>

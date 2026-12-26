@@ -1,5 +1,7 @@
 package dev.clickn.translate.download
 
+import androidx.work.Data
+
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -7,6 +9,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelTransferProgressTest {
+    @Test fun terminalErrorWithLongNonLatinDetailFitsWorkManagerWithoutSplittingEmoji() {
+        assertEquals("HTTP 429", modelFailureDetail("HTTP 429"))
+        for (message in listOf("错".repeat(2000), "ت".repeat(1022) + "📂".repeat(1000))) {
+            val detail = modelFailureDetail(message)
+            assertTrue(detail.endsWith("…"))
+            assertTrue(message.startsWith(detail.dropLast(1)))
+            assertEquals(detail, detail.toByteArray().decodeToString())
+            val terminal = Data.Builder()
+                .putString(ModelDownloadWorker.KEY_STATUS, "下载失败：$detail")
+                .putString(ModelDownloadWorker.KEY_ERROR, detail)
+                .putString(ModelDownloadWorker.KEY_FILE, "model.onnx")
+                .putStringArray(ModelDownloadWorker.KEY_SPECS, arrayOf(ModelDownloadSpec.mangaOcr().encode()))
+                .putLong(ModelDownloadWorker.KEY_FINISHED_AT, 123L)
+                .build()
+            assertEquals(detail, terminal.getString(ModelDownloadWorker.KEY_ERROR))
+        }
+    }
+
     @Test fun throttlePreservesExactLastBytesFileBoundariesMirrorRestartAndTerminalModel() = runTest {
         val progress = ModelTransferProgress()
         val a = ModelTransferFrame(ModelDownloadSpec.mangaOcr(), 1, 2, "a.onnx", 20, 100)

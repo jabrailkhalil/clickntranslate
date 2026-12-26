@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -208,7 +209,8 @@ private fun LanguageRow(name: String, code: String?, selected: Boolean, pinned: 
     Row(Modifier.fillMaxWidth().background(backdrop).clickable(enabled = clickEnabled, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            if (!enabled) Icon(Icons.Default.Block, null, tint = colors.onSurfaceVariant)
+            if (!enabled && clickEnabled) Icon(Icons.Outlined.SwapHoriz, stringResource(R.string.mobile_swap), tint = colors.primary)
+            else if (!enabled) Icon(Icons.Default.Block, null, tint = colors.onSurfaceVariant)
             else if (selected) Icon(Icons.Default.Check, stringResource(R.string.lang_picker_selected), tint = colors.primary)
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

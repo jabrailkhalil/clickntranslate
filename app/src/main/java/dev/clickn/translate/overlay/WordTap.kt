@@ -21,21 +21,23 @@ internal fun TextView.observeWordTaps(onTap: (Pair<FloatingEnglishWordHit, Rect>
 
 private fun wordAndAnchor(textView: TextView, x: Float, y: Float): Pair<FloatingEnglishWordHit, Rect>? {
     val layout = textView.layout ?: return null
+    if (x < textView.totalPaddingLeft || x >= textView.width - textView.totalPaddingRight ||
+        y < textView.totalPaddingTop || y >= textView.height - textView.totalPaddingBottom) return null
     val horizontal = textView.totalPaddingLeft - textView.scrollX
     val vertical = textView.totalPaddingTop - textView.scrollY
     val lineY = y - vertical
     if (lineY < 0 || lineY >= layout.height) return null
     val line = layout.getLineForVertical(lineY.toInt())
     val touchX = x - horizontal
-    val left = layout.getLineLeft(line)
-    val right = layout.getLineRight(line)
+    val left = maxOf(layout.getLineLeft(line), textView.scrollX.toFloat())
+    val right = minOf(layout.getLineRight(line), (textView.width - textView.totalPaddingRight - horizontal).toFloat())
     if (touchX < left || touchX >= right) return null
 
     // TextView returns the nearest insertion point, which may be after the letter.
     // Check both sides against the selected word's actual span on this line.
     val offset = textView.getOffsetForPosition(x, y)
     val start = layout.getLineStart(line)
-    val end = layout.getLineEnd(line)
+    val end = layout.getLineVisibleEnd(line)
     for (index in offset downTo offset - 1) {
         if (index !in start until end) continue
         val hit = floatingEnglishWordAt(textView.text, index) ?: continue

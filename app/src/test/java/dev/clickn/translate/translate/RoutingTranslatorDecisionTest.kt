@@ -8,13 +8,13 @@ import org.junit.Test
 
 class RoutingTranslatorDecisionTest {
     @Test
-    fun onlyUnsupportedSakuraLanguagePairsOnCapableDevicesUseTheDocumentedFallback() {
+    fun unsupportedSakuraLanguagePairsCannotImplicitlySelectANetworkService() {
         val supported = listOf("ja" to "zh-CN", "ja-JP" to "zh-CN", " ja " to " zh-cn ")
-        val unsupported = listOf("en" to "zh-CN", "auto" to "zh-CN", "ja" to "zh-TW", "ja" to "en", "ja" to "auto")
+        val unsupported = listOf("ja" to "ru", "zh-CN" to "ja", "en" to "zh-CN", "auto" to "zh-CN", "ja" to "zh-TW", "ja" to "en", "ja" to "auto")
         for (pair in supported + unsupported) {
             val settings = Settings(sourceLang = pair.first, targetLang = pair.second,
                 translatorEngine = TranslatorEngine.LOCAL_SAKURA)
-            assertEquals(pair.toString(), if (pair in supported) TranslatorEngine.LOCAL_SAKURA else TranslatorEngine.OPENAI,
+            assertEquals(pair.toString(), if (pair in supported) TranslatorEngine.LOCAL_SAKURA else null,
                 RoutingTranslator.routedEngine(settings, deviceCapable = true))
             assertEquals(pair.toString(), TranslatorEngine.LOCAL_SAKURA,
                 RoutingTranslator.routedEngine(settings, deviceCapable = false))

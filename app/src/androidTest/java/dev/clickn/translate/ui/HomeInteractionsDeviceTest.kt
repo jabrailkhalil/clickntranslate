@@ -290,6 +290,68 @@ class HomeInteractionsDeviceTest {
         }
     }
 
+    @Test fun changingSakuraTargetAsksForAServiceBeforeSendingOrSavingText() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ClickTranslateApp
+        val stored = app.settingsRepository
+        val previous = runBlocking { stored.get() }
+        val strings = AppLocalePrefs.wrap(app)
+        val marker = "offline-only-" + UUID.randomUUID()
+        val database = TextHistoryModule.database(app)
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            try {
+                runBlocking {
+                    stored.update { it.copy(translatorEngine = TranslatorEngine.LOCAL_SAKURA,
+                        sourceLang = "ja", targetLang = "zh-CN", baseUrl = "http://127.0.0.1:" + server.port + "/v1",
+                        apiKey = "fixture-only", model = "test-model") }
+                }
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    lateinit var vm: MobileViewModel
+                    scenario.onActivity { activity ->
+                        vm = ViewModelProvider(activity)[MobileViewModel::class.java]
+                        activity.setContent {
+                            ClickTranslateTheme {
+                                MobileShell({}, {}, {}, {}, {}, {}, {},
+                                    onShowFloatingButton = { activity.moveTaskToBack(true) }, viewModel = vm)
+                            }
+                        }
+                    }
+                    val tab = hasText(strings.getString(R.string.mobile_nav_text)) and hasClickAction()
+                    waitForVisible(tab)
+                    compose.onNode(tab).performClick()
+                    compose.waitUntil(10_000) { vm.settings.value?.targetLang == "zh-CN" }
+                    compose.runOnIdle {
+                        vm.selectTranslation { mobileLanguagePair(it, source = false, code = "ru") }
+                    }
+                    compose.waitUntil(10_000) { vm.settings.value?.targetLang == "ru" && !vm.modelState.value.checking }
+                    val list = compose.onNode(hasScrollToIndexAction() and
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+                    list.performScrollToNode(hasSetTextAction())
+                    compose.onNode(hasSetTextAction()).performTextReplacement(marker)
+                    val warning = hasText(strings.getString(R.string.sakura_pair_action))
+                    list.performScrollToNode(warning)
+                    compose.onNode(warning).assertIsDisplayed()
+                    val submit = hasText(strings.getString(R.string.mobile_translate)) and hasClickAction() and isEnabled()
+                    compose.scrollToControl(list, submit).performClick()
+                    waitForVisible(hasText(strings.getString(R.string.mobile_select_service)))
+                    compose.runOnIdle { assertEquals(MobileTranslationState(), vm.translation.value) }
+                    assertEquals(TranslatorEngine.LOCAL_SAKURA, runBlocking { stored.get().translatorEngine })
+                    assertFalse(runBlocking { database.historyDao().listAll().any { it.source == marker } })
+                    assertEquals(0, server.requestCount)
+                }
+            } finally {
+                try {
+                    runBlocking {
+                        stored.update { it.copy(translatorEngine = previous.translatorEngine,
+                            sourceLang = previous.sourceLang, targetLang = previous.targetLang,
+                            baseUrl = previous.baseUrl, apiKey = previous.apiKey, model = previous.model) }
+                    }
+                } finally { database.close() }
+            }
+        }
+    }
+
     @Test fun clearingAnInFlightRequestAndReopeningHistoryUsesOnlyTheAcceptedResponse() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ClickTranslateApp
         val stored = app.settingsRepository
@@ -326,7 +388,12 @@ class HomeInteractionsDeviceTest {
                     lateinit var vm: MobileViewModel
                     scenario.onActivity { activity ->
                         vm = ViewModelProvider(activity)[MobileViewModel::class.java]
-                        activity.setContent { ClickTranslateTheme { MobileShell({}, {}, {}, {}, {}, {}, {}, viewModel = vm) } }
+                        activity.setContent {
+                            ClickTranslateTheme {
+                                MobileShell({}, {}, {}, {}, {}, {}, {},
+                                    onShowFloatingButton = { activity.moveTaskToBack(true) }, viewModel = vm)
+                            }
+                        }
                     }
                     fun action(text: Int) = hasText(strings.getString(text)) and hasClickAction()
                     val list = compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))

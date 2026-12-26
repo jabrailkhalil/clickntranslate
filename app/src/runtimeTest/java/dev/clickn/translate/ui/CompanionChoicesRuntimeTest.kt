@@ -19,8 +19,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.clickn.translate.ClickTranslateApp
+import dev.clickn.translate.R
 import dev.clickn.translate.data.AppCompanion
 import dev.clickn.translate.data.CompanionPrefs
+import dev.clickn.translate.data.Settings
 import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Rule
@@ -35,6 +37,32 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class CompanionChoicesRuntimeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun autoHideSwitchStartsOffAndRestoresTheSavedChoiceWhenReopened() {
+        val app = ApplicationProvider.getApplicationContext<ClickTranslateApp>()
+        val prefs = app.getSharedPreferences("clickn_floating_picture", Context.MODE_PRIVATE)
+        prefs.edit().remove("keep_visible").commit()
+        val visible = mutableStateOf(true)
+        val label = app.getString(R.string.floating_auto_hide)
+        fun switch() = compose.onNodeWithText(label)
+        fun scrollToSwitch() = compose.onNodeWithTag("floating-appearance").performScrollToNode(hasText(label))
+        try {
+            compose.setContent {
+                MaterialTheme { if (visible.value) FloatingAppearanceSheet(Settings(), {}, {}) }
+            }
+            scrollToSwitch()
+            switch().assertIsOff().performClick()
+            switch().assertIsOn()
+            assertFalse(CompanionPrefs.keepVisible(app))
+            compose.runOnIdle { visible.value = false }
+            compose.onNodeWithTag("floating-appearance").assertDoesNotExist()
+            compose.runOnIdle { visible.value = true }
+            scrollToSwitch()
+            switch().assertIsOn().performClick()
+            switch().assertIsOff()
+            assertTrue(CompanionPrefs.keepVisible(app))
+        } finally { prefs.edit().remove("keep_visible").commit() }
+    }
 
     @Test fun confirmingSetupWritesOnlyAMissingChoiceAndPreservesCustomLegacyAndVisibility() {
         val app = ApplicationProvider.getApplicationContext<ClickTranslateApp>()

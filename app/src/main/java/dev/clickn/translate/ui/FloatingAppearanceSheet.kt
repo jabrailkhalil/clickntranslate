@@ -88,10 +88,11 @@ internal fun FloatingAppearanceSheet(settings: Settings, onUpdate: ((Settings) -
                 valueRange = .1f..1f)
         }
         item {
-            var keepVisible by remember { mutableStateOf(CompanionPrefs.keepVisible(context)) }
-            SwitchRow(stringResource(R.string.floating_keep_visible), keepVisible,
-                helpText = stringResource(R.string.floating_keep_visible_body)) {
-                keepVisible = it; CompanionPrefs.setKeepVisible(context, it)
+            var autoHide by remember { mutableStateOf(!CompanionPrefs.keepVisible(context)) }
+            SwitchRow(stringResource(R.string.floating_auto_hide), autoHide,
+                helpText = stringResource(R.string.floating_auto_hide_body)) { enabled ->
+                autoHide = enabled
+                CompanionPrefs.setKeepVisible(context, !enabled)
             }
         }
         item { OutlinedButton(onClick = onAdvanced, modifier = Modifier.fillMaxWidth()) {

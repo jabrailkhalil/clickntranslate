@@ -97,6 +97,39 @@ class ColdDownloadQueueIntegrationTest {
         listOf(pair.id, arabic.id, update.id).forEach { assertEquals(WorkInfo.State.ENQUEUED, state(it)) }
     }
 
+    @Test fun manualUpgradeRetiresOnlyItsSupersededApkDownload() {
+        phase("replaced")
+        assertNull("Use a fresh disposable emulator", updatePrefs.getString("apk_job", null))
+        val version = BuildConfig.VERSION_NAME
+        val installed = ReleaseApk("v$version", "ClicknTranslate-$version-arm64.apk", 8192,
+            "c".repeat(64), BuildConfig.VERSION_CODE.toLong())
+        val update = OneTimeWorkRequestBuilder<ApkUpdateWorker>().setInitialDelay(1, TimeUnit.DAYS)
+            .setInputData(workDataOf(ApkUpdateWorker.APK to Json.encodeToString(installed))).build()
+        val model = OneTimeWorkRequestBuilder<ModelDownloadWorker>().setInitialDelay(1, TimeUnit.DAYS)
+            .addTag(ModelDownloadWorkPolicy.WORK_TAG).build()
+        val record = buildJsonObject {
+            put("id", update.id.toString())
+            put("apk", Json.encodeToJsonElement(ReleaseApk.serializer(), installed))
+            put("installedCode", BuildConfig.VERSION_CODE - 1)
+        }
+        try {
+            work.enqueue(model).result.get(10, TimeUnit.SECONDS)
+            work.enqueueUniqueWork(ApkUpdateWorker.WORK_NAME, ExistingWorkPolicy.KEEP, update).result.get(10, TimeUnit.SECONDS)
+            assertEquals(WorkInfo.State.ENQUEUED, state(update.id))
+            assertTrue(updatePrefs.edit().putString("apk_job", record.toString()).commit())
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                activity.onActivity { assertNull(ViewModelProvider(it)[UpdateViewModel::class.java].transfer.value) }
+                assertNull(updatePrefs.getString("apk_job", null))
+                compose.waitUntil(5_000) { state(update.id) == WorkInfo.State.CANCELLED }
+                assertEquals(WorkInfo.State.ENQUEUED, state(model.id))
+            }
+        } finally {
+            work.cancelWorkById(update.id).result.get(10, TimeUnit.SECONDS)
+            work.cancelWorkById(model.id).result.get(10, TimeUnit.SECONDS)
+            updatePrefs.edit().remove("apk_job").commit()
+        }
+    }
+
     @Test fun sameQueueSurvivesProcessDeathAndCancellingAnApkKeepsBothModels() {
         phase("recover")
         fun id(name: String) = UUID.fromString(requireNotNull(fixture.getString(name, null)))

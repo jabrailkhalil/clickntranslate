@@ -363,6 +363,7 @@ internal fun GalleryTranslationConfirmContent(
                                     galleryRecognizerName(current.ocrEngine, current.translatorEngine)))
                                 Text(stringResource(R.string.gallery_confirm_translator,
                                     galleryTranslatorName(current.translatorEngine, current.sourceLang, current.targetLang)))
+                                MobileLanguageWarning(current)
                                 GalleryImageNotice(current)
                             }
                             GalleryPresetDisclosure(showPresetSwitcher, !creating, content = {
@@ -408,7 +409,7 @@ internal fun GalleryTranslationConfirmContent(
                 if (submission.uris.size >= GalleryTranslationWorkPolicy.FOREGROUND_IMAGE_THRESHOLD)
                     importSession.pendingSubmission = submission
                 else startSubmission(submission)
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !creating && selectedUris.isNotEmpty() && settings != null) {
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !creating && selectedUris.isNotEmpty() && setupLanguagePairReady(settings)) {
                 if (creating) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.gallery_confirm_creating), Modifier.padding(start = 10.dp))
@@ -433,11 +434,13 @@ private fun galleryRecognizerName(ocr: OcrEngineKind, translator: TranslatorEngi
 
 @Composable
 private fun GalleryImageNotice(settings: Settings) {
-    val recipients = listOfNotNull(
-        if (GalleryTranslationWorkPolicy.sendsImageToOcr(settings)) stringResource(ocrEngineLabelRes(settings.ocrEngine)) else null,
-        if (GalleryTranslationWorkPolicy.sendsImageToTranslator(settings))
-            stringResource(translatorEngineLabelRes(settings.translatorEngine)) else null,
-    )
+    val recipients = mutableListOf<String>()
+    for (engine in GalleryTranslationWorkPolicy.ocrRecipients(settings)) {
+        recipients.add(stringResource(ocrEngineLabelRes(engine)))
+    }
+    if (GalleryTranslationWorkPolicy.sendsImageToTranslator(settings)) {
+        recipients.add(stringResource(translatorEngineLabelRes(settings.translatorEngine)))
+    }
     if (recipients.isEmpty()) return
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val names = remember(locale, recipients) { android.icu.text.ListFormatter.getInstance(locale).format(recipients) }

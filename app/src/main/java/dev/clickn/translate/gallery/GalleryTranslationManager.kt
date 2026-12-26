@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.await
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.clickn.translate.data.AutoOcrSettings
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.TranslatorEngine
 import java.util.concurrent.TimeUnit
@@ -56,23 +57,24 @@ class GalleryTranslationManager @Inject constructor(@ApplicationContext context:
     private val scheduler = WorkManager.getInstance(context)
 
     suspend fun enqueue(task: GalleryPreparedTask) {
-        schedule(GalleryWorkTicket(task.id), task.ocrEngine, task.translatorEngine, task.sourceLang, task.targetLang)
+        schedule(GalleryWorkTicket(task.id), task.ocrEngine, task.translatorEngine, task.sourceLang, task.targetLang, task.automatic)
     }
 
     /** A completed Room result may be visible before its worker returns. An explicit retry follows its predecessor. */
     suspend fun retryFailed(taskId: String): Boolean {
         val selection = repository.failedRetrySelection(taskId) ?: return false
         val task = repository.getTask(taskId) ?: return false
-        val ocr = OcrEngineKind.entries.find { it.name == task.ocrEngine } ?: OcrEngineKind.entries.first()
-        val translator = TranslatorEngine.entries.find { it.name == task.translatorEngine } ?: TranslatorEngine.entries.first()
-        schedule(GalleryWorkTicket(taskId, selection), ocr, translator, task.sourceLang, task.targetLang)
+        val (preset, automatic) = try { repository.configurationForTask(task) }
+            catch (_: GalleryTaskSnapshotException) { return false }
+        schedule(GalleryWorkTicket(taskId, selection), preset.ocrEngine, preset.translatorEngine,
+            task.sourceLang, task.targetLang, automatic)
         return true
     }
 
     private suspend fun schedule(ticket: GalleryWorkTicket, ocr: OcrEngineKind, translator: TranslatorEngine,
-                                 source: String, target: String) {
+                                 source: String, target: String, automatic: AutoOcrSettings) {
         val route = GalleryTranslationWorkPolicy.resolvedTranslator(translator, source, target)
-        val needsNetwork = GalleryTranslationWorkPolicy.requiresNetwork(ocr, route)
+        val needsNetwork = GalleryTranslationWorkPolicy.requiresNetwork(ocr, route, automatic)
         val network = if (needsNetwork) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED
         val request = OneTimeWorkRequestBuilder<GalleryTranslationWorker>()
             .addTag(GalleryTranslationWorkPolicy.WORK_TAG).addTag(ticket.taskId)

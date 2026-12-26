@@ -1,6 +1,7 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.service
 
+import android.app.AppOpsManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -82,7 +83,6 @@ import dev.clickn.translate.data.SettingsRepository
 import dev.clickn.translate.data.SecureSettingsUnavailableException
 import dev.clickn.translate.data.TranslationPreset
 import dev.clickn.translate.data.TranslationPresetCatalog
-import dev.clickn.translate.data.translationLanguageCodesConflict
 import dev.clickn.translate.data.needsRawBitmap
 import dev.clickn.translate.data.Languages
 import dev.clickn.translate.appcontext.ForegroundAppResolver
@@ -124,6 +124,7 @@ import dev.clickn.translate.overlay.AdaptiveOverlayStyle
 import dev.clickn.translate.overlay.AdaptiveOverlayStyleAnalyzer
 import dev.clickn.translate.overlay.AdaptiveTextLayoutPhase
 import dev.clickn.translate.overlay.LanguageQuickSwitchOverlay
+import dev.clickn.translate.overlay.LanguageQuickSwitchOptions
 import dev.clickn.translate.overlay.OverlayManager
 import dev.clickn.translate.overlay.PresetQuickSwitchOverlay
 import dev.clickn.translate.overlay.RegionPickerOverlay
@@ -316,9 +317,11 @@ class CaptureService : Service() {
     }
 
     private var screenshotter: Screenshotter? = null
-    @Volatile private var captureStopRequested = false
+    // Only ACTION_START opens a session, including its short foreground-promotion retry.
+    @Volatile private var captureStopRequested = true
     private var floatingButtonReady = false
     private var captureProbeJob: Job? = null
+    private var manualCaptureJob: Job? = null
     private var projection: MediaProjection? = null
     private var floatingButton: FloatingButtonManager? = null
     @Volatile private var overlayManager: OverlayManager? = null
@@ -333,6 +336,7 @@ class CaptureService : Service() {
             value?.setPerformanceOverlayHiddenForCapture(MainCaptureUiVisibility.snapshot().visible)
         }
     private var stopOwnUiObservation: (() -> Unit)? = null
+    private var stopOverlayPermissionObservation: (() -> Unit)? = null
     private var resumeLoopAfterOwnUi = false
     private var captureRegionBorder: CaptureRegionBorderOverlay? = null
     private var regionPicker: RegionPickerOverlay? = null
@@ -397,6 +401,10 @@ class CaptureService : Service() {
     /** Main lifecycle notification: remove old windows before our Activity can draw its first frame. */
     private fun onOwnUiVisibilityChanged() {
         if (captureStopRequested) return
+        if (stopOverlayPermissionObservation == null && !android.provider.Settings.canDrawOverlays(this)) {
+            requestCaptureStop()
+            return
+        }
         if (!MainCaptureUiVisibility.snapshot().visible) {
             overlayManager?.setPerformanceOverlayHiddenForCapture(hidden = false)
             captureRegionBorder?.setHiddenForCapture(hidden = false)
@@ -455,6 +463,12 @@ class CaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != ACTION_START && captureStopRequested) {
+            // A delayed notification or shortcut may create a fresh service after capture ended.
+            // Do not keep it alive or stop a newer start which is already queued.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_START -> handleStart(intent)
             ACTION_STOP -> requestCaptureStop()
@@ -496,11 +510,38 @@ class CaptureService : Service() {
         stopSelf()
     }
 
+    /** Revoking "display over other apps" hides the controls but does not revoke MediaProjection.
+     *  End the session when permission is actually withdrawn. A system screen temporarily
+     *  suppressing overlays (for example Settings) must not interrupt translation. */
+    private fun observeOverlayPermission() {
+        if (stopOverlayPermissionObservation != null) return
+        val ops = getSystemService(AppOpsManager::class.java) ?: return
+        val listener = AppOpsManager.OnOpChangedListener { _, _ ->
+            mainScope.launch {
+                if (!captureStopRequested && !android.provider.Settings.canDrawOverlays(this@CaptureService)) {
+                    requestCaptureStop()
+                }
+            }
+        }
+        try {
+            ops.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, listener)
+            stopOverlayPermissionObservation = {
+                runCatching { ops.stopWatchingMode(listener) }
+                    .onFailure { Timber.w(it, "Could not remove overlay permission listener") }
+            }
+        } catch (e: RuntimeException) {
+            // Some Android variants restrict AppOps. Recheck when our UI changes visibility.
+            Timber.w(e, "Overlay permission monitoring unavailable")
+        }
+    }
+
     private fun handleStart(intent: Intent) {
         if (CaptureServiceState.running.value) return
         captureStopRequested = false
         try {
             cleanupCapture()
+            observeOverlayPermission()
+            if (!android.provider.Settings.canDrawOverlays(this)) return requestCaptureStop()
             val backend = serviceCaptureBackend(
                 intent.getStringExtra(EXTRA_CAPTURE_BACKEND), intent.getBooleanExtra(EXTRA_USE_SHIZUKU, false),
             )
@@ -793,7 +834,7 @@ class CaptureService : Service() {
         loadingBatchId: Long? = null,
     ) {
         mainScope.launch {
-            if (MainCaptureUiVisibility.snapshot().visible) return@launch
+            if (captureStopRequested || MainCaptureUiVisibility.snapshot().visible) return@launch
             overlay?.setPerformanceOverlayHiddenForCapture(hidden = false)
             captureRegionBorder?.setHiddenForCapture(hidden = false)
             if (restoreFloatingButton) floatingButton?.show()
@@ -822,14 +863,16 @@ class CaptureService : Service() {
 
     private fun triggerOnce() {
         if (captureStopRequested || MainCaptureUiVisibility.snapshot().visible) return
-        if (captureLock.isLocked) {
+        // All manual actions arrive on the main thread. The capture lock is taken
+        // only after hiding overlays, so guard that preparation interval as well.
+        if (manualCaptureJob?.isActive == true || captureLock.isLocked) {
             Timber.i("Skip manual trigger because capture is already running")
             return
         }
         // Give immediate feedback, but remove every app overlay before MediaProjection
         // captures the frame. The floating button and loading indicator return only
         // after the screenshot bitmap has been acquired.
-        scope.launch {
+        manualCaptureJob = scope.launch {
             mainScope.async { overlay?.showLoadingHint() }.await()
             prepareCleanCaptureFrame(hideFloatingButton = true)
             captureOnce(
@@ -991,6 +1034,7 @@ class CaptureService : Service() {
                         region, settings.wordSelectExtractOnly)
                     val geometry = captureGeometry.snapshot()
                     scope.launch {
+                        var handedOff = false
                         try {
                             if (!MainCaptureUiVisibility.allowsPresentation(ui.revision) || !captureGeometry.isCurrent(geometry)) return@launch
                             if (plan.saveLastSelection) {
@@ -1000,12 +1044,16 @@ class CaptureService : Service() {
                             }
                             prepareCleanCaptureFrame(hideFloatingButton = true)
                             if (!MainCaptureUiVisibility.allowsPresentation(ui.revision) || !captureGeometry.isCurrent(geometry)) return@launch
+                            handedOff = true
                             if (plan.useTranslationCard) runWordSelectPipeline(rect, restoreFloatingButtonAfterScreenshot = true,
                                 extractTextOnly = plan.extractTextOnly)
                             else captureOnce(showLoadingAfterScreenshot = true, restoreFloatingButtonAfterScreenshot = true,
                                 transientCaptureRegion = plan.captureRegionOverride)
                         } finally {
                             withContext(NonCancellable + Dispatchers.Main.immediate) { captureRegionBorder?.setHiddenForWordSelect(hidden = false) }
+                            // A turn or a settings change can retire the selection before either
+                            // pipeline takes ownership of the button hidden by the picker.
+                            if (!handedOff) restoreCaptureChrome(showLoading = false, restoreFloatingButton = true)
                         }
                     }
                 },
@@ -1449,10 +1497,20 @@ class CaptureService : Service() {
             if (panel.isShown()) return@launch
             val settings = settingsRepository.get()
             if (panel !== languageQuickSwitch || panel.isShown() || !canShowCapturePanel(revision)) return@launch
+            // Sakura has exactly one language pair. The service picker is in the main window.
+            if (settings.translatorEngine == dev.clickn.translate.data.TranslatorEngine.LOCAL_SAKURA) {
+                overlay?.showInfoHint(getString(R.string.sakura_pair_action))
+                return@launch
+            }
             panel.show(settings) { source, target ->
-                if (!translationLanguageCodesConflict(source, target)) scope.launch {
-                    settingsRepository.update { it.copy(sourceLang = source, targetLang = target) }
-                    withContext(Dispatchers.Main.immediate) {
+                scope.launch {
+                    var applied = false
+                    settingsRepository.update { current ->
+                        applied = LanguageQuickSwitchOptions.canCommit(settings.translatorEngine,
+                            current.translatorEngine, source, target)
+                        if (applied) current.copy(sourceLang = source, targetLang = target) else current
+                    }
+                    if (applied) withContext(Dispatchers.Main.immediate) {
                         if (canShowCapturePanel(revision)) overlay?.showInfoHint(getString(R.string.language_quick_updated_format,
                             Languages.nameOf(this@CaptureService, source), Languages.nameOf(this@CaptureService, target)))
                     }
@@ -1774,7 +1832,8 @@ class CaptureService : Service() {
             if (loopMode) inCurrentCaptureFrame(captureGeometry, translationBatchGate, diagId) { resetLoopCaptureState() }
             return null
         }
-        val exclusion = floatingButton?.captureExclusionRect()?.let { screenRect ->
+        val buttonBounds = withContext(Dispatchers.Main.immediate) { floatingButton?.captureExclusionRect() }
+        val exclusion = buttonBounds?.let { screenRect ->
             val origin = captureRegionOrigin(settings.captureRegion)
             Rect(screenRect).apply { offset(-origin.x, -origin.y) }
                 .takeIf { it.intersect(0, 0, bitmap.width, bitmap.height) }
@@ -2499,7 +2558,18 @@ class CaptureService : Service() {
             val region = settings.captureRegion
             val workBitmap = selectedCaptureBitmap(full, region) ?: run {
                 logVerticalDiag(diagId, "selected capture region rejected: ${region.toDiagString()}")
-                full.recycle()
+                // Keep the frame private. A manual capture needs actionable feedback,
+                // while automatic retries should not repeatedly interrupt the user.
+                if (!loopMode) {
+                    val message = getString(R.string.capture_select_area_again)
+                    logRepository.warn(LogRepository.Category.CAPTURE, message)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (captureGeometry.acceptsBatch(diagId) && !MainCaptureUiVisibility.snapshot().visible) {
+                            overlay?.showErrorHint(message)
+                        }
+                    }
+                }
+                // The enclosing finally releases geometryOwnedBitmap.
                 return
             }
             geometryOwnedBitmap = workBitmap
@@ -2730,7 +2800,9 @@ class CaptureService : Service() {
                     restoreCaptureRegionBorderAfterCapture()
                     restoreFloatingButtonAfterCapture()
                     restoreFloatingWindowAfterCapture(floatingWindowPreparation)
-                    if (captureAttemptStarted) {
+                    // A manual action hides the button before the settings snapshot is read.
+                    // Cancellation during that read must return it even with no OCR batch.
+                    if (captureAttemptStarted || restoreFloatingButtonAfterScreenshot) {
                         restoreCaptureChromeOnce(showLoading = false)
                         logVerticalDiag(diagId, "finish")
                         // Async block/stream rendering owns loading until every translation (and any
@@ -3863,6 +3935,8 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         captureStopRequested = true
+        stopOverlayPermissionObservation?.invoke()
+        stopOverlayPermissionObservation = null
         stopOwnUiObservation?.invoke()
         stopOwnUiObservation = null
         cleanupCapture()
@@ -3929,10 +4003,16 @@ internal suspend fun writeCaptureCorrection(memory: (suspend () -> Unit)?, gloss
     return CaptureCorrectionWrites(savedMemory, savedGlossary, errors)
 }
 
-// Saving the picker bounds is a side effect of selecting an area, not a change to the active crop.
+// Overlay placement updates arrive asynchronously, sometimes after rotation and
+// after the next capture has begun. Actual crop and capture options remain live.
 private fun Settings.sourceObservationSettings(): Settings = copy(
     floatingButtonX = -1,
     floatingButtonY = -1,
+    floatingWindowX = -1,
+    floatingWindowY = -1,
+    floatingWindowWidthDp = 320,
+    floatingWindowHeightDp = 180,
+    floatingWindowLocked = false,
     wordSelectLastRegion = null,
     wordSelectLastRegionSavedScreenW = 0,
     wordSelectLastRegionSavedScreenH = 0,

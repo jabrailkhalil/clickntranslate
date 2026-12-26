@@ -18,10 +18,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -59,7 +61,7 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
         }
         try {
             slot.mutex.withLock {
-                val staged = Partial(destination)
+                val staged = Partial(destination, currentCoroutineContext().job)
                 val key = sha256Hex(url.toByteArray(Charsets.UTF_8))
                 val request = Request.Builder().url(url).header("Accept-Encoding", "identity")
                     .tag(HttpBodyLogPolicy::class.java, HttpBodyLogPolicy.METADATA_ONLY)
@@ -79,11 +81,12 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
         base: Request, partial: Partial, key: String,
         validate: (File) -> String?, progress: (Long, Long) -> Unit,
     ) {
-        var prior = partial.read()
-        var head = if (partial.data.length() > 0) inspect(base, key) else null
+        val prior = partial.read()
+        val head = if (partial.data.length() > 0) inspect(base, key)?.withKnownDetails(prior) else null
         if (partial.promoteIfVerified(head, prior, validate)) return
         val identityKnown = if (head == null) prior?.key == key && prior.etag != null else sameRepresentation(head, prior)
-        val size = head?.total ?: prior?.total ?: -1
+        var known = head ?: prior?.takeIf { it.key == key }
+        val size = known?.total ?: -1
         var offset = partial.data.length().takeIf { identityKnown && (size <= 0 || it < size) } ?: 0L
 
         repeat(2) { attempt ->
@@ -108,22 +111,20 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
                         val plan = HttpResumePolicy.checkedResponsePlan(offset, response.code,
                             body.contentLength(), response.header("Content-Range"))
                             ?: throw ModelDownloadResumeException("Invalid range for model download")
-                        val known = head ?: prior
-                        if (plan.append && known != null && description.etag != null && known.etag != null &&
-                            !sameRepresentation(description, known)) throw ModelDownloadResumeException("Model version changed")
-                        val trusted = known?.takeIf { sameRepresentation(description, it) }
                         // A 206 response to If-Range may omit ETag. Preserve the strong
                         // validator actually sent so a second interruption can still resume.
                         val usedValidator = if (plan.append && response.header("ETag") == null)
                             strongEtag(response.request.header("If-Range")) else null
                         val record = description.copy(
                             etag = description.etag ?: usedValidator,
-                            total = plan.expectedTotal.takeIf { it >= 0 } ?: trusted?.total ?: -1L,
-                            sha256 = description.sha256 ?: trusted?.sha256,
-                        )
+                            total = plan.expectedTotal,
+                            sha256 = description.sha256 ?: if (attempt > 0 && description.etag == null) known?.sha256 else null,
+                        ).withKnownDetails(known, plan.append)
                         if (response.code == 206 && record.total < 0 && record.sha256 == null) {
                             throw ModelDownloadResumeException("Partial model has neither size nor checksum")
                         }
+                        // A retry starts at zero, but still has to verify the same model version.
+                        known = record
                         partial.receive(body.byteStream(), plan.initialDownloaded, record, validate, progress)
                         null
                     }
@@ -136,8 +137,6 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
             }
             partial.restart()
             offset = 0L
-            head = null
-            prior = null
         }
     }
 
@@ -174,7 +173,21 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
         return Metadata(key, strongEtag(header("ETag")), size, sha)
     }
 
-    private class Partial(private val installed: File) {
+    private fun Metadata.withKnownDetails(previous: Metadata?, appending: Boolean = false): Metadata {
+        if (previous == null) return this
+        if (!sameRepresentation(this, previous)) {
+            if (!appending) return this
+            if (etag != null && previous.etag != null || sha256 != null && previous.sha256 != null) {
+                throw ModelDownloadResumeException("Model version changed")
+            }
+        }
+        if (appending && total >= 0 && previous.total >= 0 && total != previous.total) {
+            throw ModelDownloadResumeException("Model size changed")
+        }
+        return copy(total = if (total >= 0) total else previous.total, sha256 = sha256 ?: previous.sha256)
+    }
+
+    private class Partial(private val installed: File, private val operation: Job) {
         val data = File(installed.path + ".tmp")
         private val checkpoint = File(data.path + ".metadata")
 
@@ -217,11 +230,11 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
             Unit
         }
 
-        fun promoteIfVerified(remote: Metadata?, old: Metadata?, validate: (File) -> String?): Boolean {
+        suspend fun promoteIfVerified(remote: Metadata?, old: Metadata?, validate: (File) -> String?): Boolean {
             if (remote == null || !data.isFile || data.length() == 0L) return false
             if (remote.total >= 0 && remote.total != data.length()) return false
             val checksum = remote.sha256 ?: old?.takeIf { sameRepresentation(remote, it) }?.completedHash ?: return false
-            if (disk { sha256(data) != checksum || validate(data) != null }) return false
+            if (runInterruptible { disk { sha256(data) != checksum || validate(data) != null } }) return false
             install()
             return true
         }
@@ -267,6 +280,7 @@ class ModelFileDownloader @Inject constructor(baseClient: OkHttpClient) {
 
         private fun File.outputStreamFor(offset: Long) = java.io.FileOutputStream(this, offset > 0)
         private fun install() = disk {
+            operation.ensureActive()
             move(data, installed)
             checkpoint.delete()
             Unit

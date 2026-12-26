@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
                 MainWindowTheme(themeMode, accent) {
                     val recovery by settingsImportRecoveryGate.state.collectAsStateWithLifecycle()
                     if (recovery == SettingsImportRecoveryState.READY) {
-                        AppRoot(routeRequest, galleryShareRequest)
+                        AppRoot(routeRequest, galleryShareRequest, onShowFloatingButton = { moveTaskToBack(true) })
                     } else {
                         SettingsRecoveryScreen(recovery, settingsImportRecoveryGate::retry)
                     }
@@ -304,6 +304,7 @@ private enum class Route {
 private fun AppRoot(
     routeRequest: State<AppRouteRequest>,
     galleryShareRequest: State<GalleryShareRequest>,
+    onShowFloatingButton: () -> Unit,
 ) {
     val context = LocalContext.current
     var onboardingFirstRun by rememberSaveable {
@@ -365,6 +366,7 @@ private fun AppRoot(
     ) {
         when (route) {
             Route.Main -> screenState.SaveableStateProvider("mobile") { MobileShell(
+                onShowFloatingButton = onShowFloatingButton,
                 onAdvanced = { settingsReturn = Route.Main.name; settingsSection = null; routeName = Route.Settings.name },
                 onAdvancedSection = { section -> settingsReturn = Route.Main.name; settingsSection = section; routeName = Route.Settings.name },
                 onEngines = { routeName = Route.Engines.name },

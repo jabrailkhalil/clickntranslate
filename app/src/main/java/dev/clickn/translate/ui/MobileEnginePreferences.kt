@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -101,9 +99,7 @@ internal fun LanguageEnginePreferences(current: Settings, viewModel: MobileViewM
                 viewModel.selectTranslation { it.copy(sourceLang = current.targetLang, targetLang = current.sourceLang) }
             }
         })
-        if (!setupLanguagePairReady(current)) {
-            Text(stringResource(R.string.mobile_explicit_source), color = MaterialTheme.colorScheme.error)
-        }
+        MobileLanguageWarning(current)
         MobileEngineFields(current, onTranslation = { engine ->
             if (engine == TranslatorEngine.GOOGLE || engine in offlineTranslationEngines) {
                 viewModel.resetTranslation()
@@ -160,9 +156,7 @@ internal fun MobileEngineSettingsScreen(onBack: () -> Unit, onAdvanced: (String)
     viewModel: MobileViewModel = hiltViewModel()) {
     val settings by viewModel.settings.collectAsState()
     BackHandler(onBack = onBack)
-    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.engine_preferences)) },
-        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,
-            stringResource(R.string.setup_previous)) } }) }) { padding ->
+    Scaffold(topBar = { SetupTitleBar(stringResource(R.string.engine_preferences), onBack) }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
                 settings?.let { LanguageEnginePreferences(it, viewModel, onAdvanced) }

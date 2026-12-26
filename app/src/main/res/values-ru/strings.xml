@@ -264,7 +264,7 @@
     <string name="btn_paddle_download">Скачать модель PaddleOCR</string>
     <string name="btn_paddle_delete">Удалить загруженную модель</string>
     <string name="btn_paddle_import">Импортировать из файла</string>
-    <string name="settings_paddle_help">Совет: скачайте официальные файлы обнаружения и распознавания inference.onnx, переименуйте их в det.onnx / rec.onnx, а также загрузите inference.yml репозитория распознавания. Затем нажмите «Импортировать из файлов устройства» и выберите все три сразу.</string>
+    <string name="settings_paddle_help">Переименуйте файл inference.onnx из модели обнаружения текста в det.onnx, а такой же файл из модели распознавания в rec.onnx. Выберите оба файла вместе с inference.yml из модели распознавания.</string>
     <string name="settings_baidu_key">API-ключ Baidu OCR</string>
     <string name="settings_baidu_secret">Секретный ключ Baidu OCR</string>
     <string name="settings_preprocess">Подготовка изображения перед распознаванием</string>
@@ -784,7 +784,7 @@
     <string name="settings_offset_x_format">Смещение по горизонтали (X): %1$d px</string>
     <string name="settings_offset_y_format">Смещение по вертикали (Y): %1$d px</string>
     <string name="settings_allow_wrap">Переносить текст на новую строку. Если отключить, текст останется в одной строке.</string>
-    <string name="settings_avoid_collision">Не перекрывать соседний текст</string>
+    <string name="settings_avoid_collision">Не перекрывать соседний текст переводом</string>
     <string name="settings_avoid_collision_hint">Блок перевода ограничивается текстом справа. Если перевод занимает несколько строк, высота блока подстраивается под расстояние до следующей строки.</string>
     <string name="settings_merge_adjacent">Объединять соседние фрагменты одной строки</string>
     <string name="settings_merge_adjacent_hint">При распознавании субтитр или реплика в комиксе может разделиться на несколько блоков. Объедините соседние фрагменты перед переводом, чтобы сохранить смысл всей фразы и избежать наложения текста.</string>
@@ -877,7 +877,7 @@
     <string name="paddle_version_v6_full_languages">Упрощённый китайский, традиционный китайский, английский, японский, французский, немецкий, итальянский, испанский, португальский, нидерландский, польский, румынский, чешский, шведский, норвежский, датский, финский, венгерский, турецкий, вьетнамский, индонезийский, малайский, азербайджанский, африкаанс, боснийский, хорватский, валлийский, эстонский, ирландский, исландский, курдский, литовский, латышский, мальтийский, маори, окситанский, словацкий, словенский, албанский, суахили, тагальский, узбекский, латынь, сербский (латиница), каталанский, баскский, галисийский, люксембургский, ретороманский, кечуа</string>
     <string name="settings_paddle_supported_languages_button">Поддерживаемые языки (%1$d)</string>
     <string name="settings_paddle_supported_languages_title">Языки модели %1$s</string>
-    <string name="settings_paddle_desc">PaddleOCR Выберите v5 mobile, v6 tiny, v6 small, или v6 medium. Автозагрузка использует официальное приложение PaddlePaddle ONNX Для локального импорта выберите det.onnx, rec.onnx и inference.yml репозитория распознавания.</string>
+    <string name="settings_paddle_desc">Выберите размер модели PaddleOCR. При автоматической установке загрузятся официальные файлы ONNX от PaddlePaddle. Для импорта выберите вместе det.onnx, rec.onnx и файл inference.yml из модели распознавания.</string>
     <string name="settings_paddle_btn_processing">Подождите…</string>
     <string name="settings_paddle_btn_auto_download">Скачать модель</string>
     <string name="settings_paddle_btn_local_import">Импортировать с устройства</string>
@@ -955,14 +955,14 @@
     <string name="settings_search_item_youdao_ocr">Youdao OCR (AppKey / Secret)</string>
     <string name="settings_search_item_dbnet_advanced">Дополнительные пороги OCR</string>
     <string name="settings_search_item_floating_window_content">Содержимое плавающего окна</string>
-    <string name="settings_search_item_floating_window_locked">Закрепить окно перевода</string>
+    <string name="settings_search_item_floating_window_locked">Закрепить положение и размер окна</string>
     <string name="settings_search_item_border_style">Рамка перевода и стиль линии</string>
     <string name="settings_search_item_allow_wrap">Перенос строк в переводе</string>
     <string name="settings_search_item_avoid_collision">Предотвращать наложение блоков</string>
     <string name="settings_search_item_merge_strength">Степень объединения соседних блоков текста</string>
-    <string name="settings_search_item_floating_snap">Притяжение плавающей кнопки к краю</string>
-    <string name="settings_search_item_floating_auto_dock">Автоматически сворачивать плавающую кнопку</string>
-    <string name="settings_search_item_floating_dock_inset">Отступ плавающей кнопки от края</string>
+    <string name="settings_search_item_floating_snap">Привязка кнопки к краю экрана</string>
+    <string name="settings_search_item_floating_auto_dock">Автопривязка кнопки к краю</string>
+    <string name="settings_search_item_floating_dock_inset">Отступ кнопки от края экрана</string>
     <string name="settings_search_item_llm_mirror">Источник загрузки локальных моделей ИИ</string>
     <string name="settings_search_item_cleartext_hosts">Серверы, для которых разрешён незашифрованный HTTP</string>
     <string name="settings_search_item_arc_menu_order">Порядок действий в меню кнопки</string>
@@ -974,7 +974,7 @@
     <string name="settings_ocr_chip_manga_ocr_ja">Manga OCR (японский)</string>
     <string name="ocr_engine_manga_ocr_ja">MANGA_OCR_JA</string>
     <string name="settings_manga_ocr_model_name">manga-ocr 2025 (l0wgear)</string>
-    <string name="settings_manga_ocr_desc">На устройстве manga-ocr Для японской манги (≈ 160 Мб; кодер + декодер + токенизатор файлы) PaddleOCR DBNet for detection — пожалуйста, скачать PaddleOCR Источник:uggingface.co — VPN Прокси требуется.</string>
+    <string name="settings_manga_ocr_desc">Manga OCR распознаёт японские комиксы без интернета (около 160 МБ). Для поиска текста через DBNet также установите PaddleOCR. Если сайт huggingface.co недоступен, смените сеть или импортируйте файлы модели.</string>
     <string name="settings_manga_ocr_btn_processing">Обработка…</string>
     <string name="settings_manga_ocr_btn_auto_download">Скачать модель</string>
     <string name="settings_manga_ocr_btn_local_import">Импортировать с устройства</string>
@@ -1065,7 +1065,7 @@
     <string name="menu_open_main">Открыть приложение</string>
     <string name="loop_countdown_hint">Перевод скоро начнётся.\nНажмите на героя, чтобы отменить.</string>
     <string name="settings_floating_snap_edge_label">Прижимать к краю</string>
-    <string name="settings_floating_snap_edge_hint">Отпустите кнопку, чтобы она частично скрылась у ближайшего края. Коснитесь её, чтобы вернуть на экран. Если отключить настройку, кнопка останется на месте.</string>
+    <string name="settings_floating_snap_edge_hint">Когда вы отпускаете кнопку, она сдвигается к ближайшему краю экрана и становится полупрозрачной. Без привязки кнопка остаётся там, где вы её отпустили.</string>
     <string name="settings_floating_auto_dock_label">Прижимать к краю после 3 секунд бездействия</string>
     <string name="settings_floating_auto_dock_hint">Если включено прижатие к краю, кнопка сдвинется к нему через 3 секунды после закрытия меню, если её не трогать.</string>
     <string name="settings_floating_dock_inset_format">Отступ от края экрана: %1$d dp</string>
@@ -1175,7 +1175,7 @@
     <string name="err_paddle_all_mirrors_failed_format">%1$sВсе зеркала не сработали: %2$s</string>
     <string name="err_paddle_rename_failed_format">переименование %1$s → %2$s неудачный</string>
     <string name="err_manga_ocr_not_ready">Чтобы распознавать текст японской манги на устройстве, установите Manga OCR в настройках распознавания текста.</string>
-    <string name="err_manga_ocr_all_mirrors_failed_format">%1$s Неудачный: %2$s.huggingface.co Unreachable - пожалуйста, включите прокси / VPNИли используйте «Импорт из файлов устройств».</string>
+    <string name="err_manga_ocr_all_mirrors_failed_format">Не удалось скачать %1$s (%2$s). Проверьте доступ к huggingface.co. При необходимости используйте прокси или VPN либо импортируйте файлы с устройства.</string>
     <string name="err_manga_ocr_rename_failed_format">переименование %1$s → %2$s неудачный</string>
     <string name="err_llm_not_ready">Установите модель %1$s в настройках перевода на устройстве.</string>
     <string name="err_llm_device_unsupported">Для Hy-MT2 и Sakura нужны процессор ARM64 и Android 13 или новее.</string>
@@ -1207,13 +1207,14 @@
     <string name="llm_mirror_hf_official">huggingface.co (официальный сервер)</string>
     <string name="llm_mirror_hf_mirror">hf-mirror.com (зеркало в Китае)</string>
     <string name="llm_mirror_custom">Свой адрес…</string>
+    <string name="sakura_pair_action">Sakura переводит только с японского на упрощённый китайский. Выберите другой сервис или измените языковую пару.</string>
     <string name="sakura_fallback_dialog_title">Sakura переводит с японского на упрощённый китайский</string>
     <string name="sakura_fallback_dialog_issue_source">Язык оригинала — «%1$s». Sakura переводит только японский текст на упрощённый китайский.</string>
     <string name="sakura_fallback_dialog_issue_target">Язык перевода — «%1$s». Sakura переводит с японского на упрощённый китайский.</string>
     <string name="sakura_fallback_dialog_issue_pair">Выбрано направление «%1$s» → «%2$s». Sakura поддерживает только перевод с японского на упрощённый китайский.</string>
-    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nДля других языковых пар текст отправляется в настроенный сервис перевода, совместимый с OpenAI.\n\nПеред сохранением можно проверить подключение.</string>
+    <string name="sakura_fallback_dialog_message_configured">%1$s\n\nПосле переключения и сохранения настроек текст будет отправляться в настроенный сервис, совместимый с OpenAI, пока вы не смените сервис.</string>
     <string name="sakura_fallback_dialog_message_missing">%1$s\n\nДля запасного переводчика не хватает данных (%2$s). Завершите настройку сервиса, совместимого с OpenAI, или выберите языковую пару Sakura.</string>
-    <string name="sakura_fallback_dialog_use_fallback">Использовать запасной переводчик</string>
+    <string name="sakura_fallback_dialog_use_fallback">Перейти на настроенный сервис</string>
     <string name="sakura_fallback_dialog_configure_fallback">Настроить ИИ-сервис</string>
     <string name="sakura_fallback_dialog_set_japanese">Оригинал на японском</string>
     <string name="sakura_fallback_dialog_set_target_zh_cn">Переводить на упрощённый китайский</string>
@@ -1237,8 +1238,8 @@
     <string name="settings_dbnet_prob_desc">В DBNet параметр thresh определяет, какие пиксели считать текстом. Уменьшите значение, чтобы сохранить бледные штрихи. При слишком низком пороге рамки могут появиться и на деталях фона.</string>
     <string name="settings_dbnet_score_desc">Параметр box_thresh задаёт минимальную среднюю уверенность в том, что внутри рамки есть текст. Уменьшите значение, чтобы сохранить слабо различимый текст. При этом могут добавиться пустые области или помехи.</string>
     <string name="settings_dbnet_unclip_desc">Параметр unclip_ratio задаёт расширение границ перед распознаванием. Небольшой отступ помогает сохранить штрихи по краям. Слишком большой может захватить соседний текст.</string>
-    <string name="settings_dbnet_gap_desc">Манга для конкретного приложения, а не PaddleOCR Официальный параметр: рядом DBNЭти коробки расширяются за счет этого количества пикселей до кластеризации пузырьков. Большие значения более агрессивно сливаются с соседними вертикальными столбцами; слишком большие могут сливаться с отдельными пузырьками.</string>
-    <string name="settings_manga_crop_padding_desc">Добавить маржу только в мангу OCR распознавание урожая; он не увеличивает красные ящики или компоновку перевода DBNИ расщепление достаточно, и увеличение только в том случае, если краевые символы обрезаны.</string>
+    <string name="settings_dbnet_gap_desc">При группировке текста в манге приложение расширяет соседние рамки DBNet на это число пикселей. Увеличьте значение, чтобы объединить соседние столбцы. Слишком большое значение может объединить разные реплики.</string>
+    <string name="settings_manga_crop_padding_desc">Если символы по краям обрезаются, увеличьте отступы вокруг фрагмента для Manga OCR. Рамки текста и положение перевода останутся прежними.</string>
     <string name="settings_engine_local_sakura">Sakura (JA→zh-CN)</string>
     <string name="settings_engine_local_hymt2">Hy-MT2</string>
     <string name="settings_translator_group_on_device">Перевод на устройстве</string>
@@ -1362,9 +1363,9 @@
     <string name="menu_full_screen_skill">Перевести весь экран</string>
     <string name="menu_next_page">Следующая страница</string>
     <string name="floating_tour_progress">Плавающая кнопка %1$d / %2$d</string>
-    <string name="floating_tour_main_title">Удерживайте плавающую кнопку</string>
-    <string name="floating_tour_main_body">Удерживайте выделенную кнопку около секунды, чтобы открыть меню и продолжить обучение. Касание запускает «%1$s». Чтобы переместить кнопку, перетащите её.</string>
-    <string name="floating_tour_hold_cue">УДЕРЖИВАЙТЕ 1 С</string>
+    <string name="floating_tour_main_title">Удерживай кнопку</string>
+    <string name="floating_tour_main_body">Через секунду откроется меню. Касание запускает «%1$s». Кнопку можно перетащить.</string>
+    <string name="floating_tour_hold_cue">ДЕРЖИ 1 С</string>
     <string name="floating_tour_skip">Пропустить обучение</string>
     <string name="floating_tour_skip_confirm_progress">Знакомство с плавающей кнопкой</string>
     <string name="floating_tour_skip_confirm_title">Пропустить обучение?</string>
@@ -1446,7 +1447,7 @@
     <string name="settings_search_item_word_select_precise">Уточнять область или переводить сразу</string>
     <string name="settings_search_item_word_select_card_mode">Карточка или перевод поверх выделенного текста</string>
     <string name="settings_search_item_word_select_remember">Запоминать область выделения</string>
-    <string name="settings_search_item_floating_window_auto_hide">Скрывать окно, если оно мешает</string>
+    <string name="settings_search_item_floating_window_auto_hide">Скрывать окно перевода на время снимка</string>
     <string name="word_card_speak_source">Озвучить оригинал</string>
     <string name="word_card_speak_translation">Озвучить перевод</string>
     <string name="word_card_speak_dictionary">Озвучить словарную статью</string>
@@ -1505,7 +1506,7 @@
     <string name="process_text_label">Click\'n\'Translate</string>
     <string name="process_text_translating">Переводим…</string>
     <string name="process_text_translate_failed">Не удалось перевести</string>
-    <string name="process_text_need_overlay">Разрешите Click’n’Translate показывать окна поверх других приложений.</string>
+    <string name="process_text_need_overlay">Разрешите Click\'n\'Translate показывать окна поверх других приложений.</string>
     <string name="toast_word_select_ocr_failed_format">Ошибка распознавания (%1$s) — %2$s</string>
     <string name="toast_word_select_translate_failed_format">Не удалось перевести «%1$s». %2$s</string>
     <string name="toast_tts_failed_format">Не удалось озвучить текст (%1$s).</string>
@@ -1733,7 +1734,7 @@
     <string name="translation_memory_save">Сохранить</string>
     <string name="translation_memory_delete">Удалить запись</string>
     <string name="translation_memory_delete_confirm_title">Удалить эту запись из памяти переводов?</string>
-    <string name="translation_memory_delete_confirm_message">Удалить «%1$s → %2$s»? Отменить это действие нельзя.</string>
+    <string name="translation_memory_delete_confirm_message">Удалить «%1$s → %2$s»? Действие нельзя отменить.</string>
     <string name="glossary_add">Добавить термин</string>
     <string name="glossary_edit">Редактировать термин</string>
     <string name="glossary_delete">Удалить термин</string>
@@ -1764,7 +1765,7 @@
     <string name="glossary_status_enabled">Включено</string>
     <string name="glossary_status_disabled">Выключено</string>
     <string name="glossary_delete_confirm_title">Удалить термин?</string>
-    <string name="glossary_delete_confirm_message">Удалить «%1$s → %2$s»? Отменить это действие нельзя.</string>
+    <string name="glossary_delete_confirm_message">Удалить «%1$s → %2$s»? Действие нельзя отменить.</string>
     <string name="glossary_duplicate_title">Такой термин уже существует</string>
     <string name="glossary_duplicate_message">Для «%1$s» уже сохранён перевод «%2$s» с той же языковой парой, областью действия и настройкой регистра. Заменить его на «%3$s»?</string>
     <string name="glossary_duplicate_overwrite">Заменить</string>
@@ -2036,7 +2037,7 @@
     <string name="settings_search_item_floating_alpha">Непрозрачность плавающей кнопки</string>
     <string name="brand_community_label">Сообщество в Telegram</string>
     <string name="brand_join_community">Открыть Telegram</string>
-    <string name="brand_downloads_label">Посетить Clickn.dev</string>
+    <string name="brand_downloads_label">Посетить clickn.dev</string>
     <string name="settings_import_recovering">Восстанавливаем настройки</string>
     <string name="settings_import_recovery_failed">Не удалось восстановить настройки</string>
     <string name="settings_import_recovery_help">Повторите попытку, чтобы продолжить работу.</string>
@@ -2068,4 +2069,5 @@
     <string name="region_picker_save_failed">Не удалось сохранить выделенную область. Попробуйте ещё раз.</string>
     <string name="gallery_confirm_image_recipients">Кто получит изображения\n%1$s</string>
     <string name="gallery_translator_text_fallback">%1$s (только текст, %2$s не поддерживает эту языковую пару)</string>
+    <string name="capture_select_area_again">Область больше не помещается на экране. Выделите её заново.</string>
 </resources>

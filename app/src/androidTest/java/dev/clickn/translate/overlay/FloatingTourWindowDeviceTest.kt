@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
@@ -69,7 +70,8 @@ class FloatingTourWindowDeviceTest {
                 val button = children(checkNotNull(card)).filterIsInstance<Button>().single { it.text.toString() == text }
                 assertTrue(button.performClick())
             }
-            fun inspect(stage: String) {
+            val focus = Rect()
+            fun inspect(stage: String, expectedButtons: Int = 2) {
                 probe.waitForIdleSync()
                 val export = InstrumentationRegistry.getArguments().getString("floatingRaster") == "true"
                 probe.runOnMainSync {
@@ -80,7 +82,21 @@ class FloatingTourWindowDeviceTest {
                     val labels = children(window).filterIsInstance<TextView>()
                     for (child in labels) assertTrue(child.text.isNotBlank())
                     val buttons = labels.filterIsInstance<Button>()
-                    assertEquals("$tag/$dark/$stage", 2, buttons.size)
+                    assertEquals("$tag/$dark/$stage", expectedButtons, buttons.size)
+                    val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) platform.floatingFrame()
+                        else Rect().also { @Suppress("DEPRECATION") display.getRectSize(it) }
+                    val reason = "$tag/$dark/$stage, window=" + window.width + "x" + window.height + " frame=" + frame
+                    assertTrue(reason, window.height <= frame.height() && window.width <= frame.width())
+                    if (stage == "hold") {
+                        val x = checkNotNull(params).x
+                        val bottom = frame.height() - checkNotNull(params).y
+                        val panel = Rect(x, bottom - window.height, x + window.width, bottom)
+                        assertFalse(reason, Rect.intersects(panel, focus))
+                        val title = labels.single { it.text == context.getString(R.string.floating_tour_main_title) }
+                        val visible = Rect()
+                        assertTrue(reason, title.getLocalVisibleRect(visible))
+                        assertEquals(reason, title.height, visible.height())
+                    }
                     val screen = android.graphics.Point()
                     @Suppress("DEPRECATION")
                     display.getRealSize(screen)
@@ -95,7 +111,8 @@ class FloatingTourWindowDeviceTest {
                         assertTrue(detail, layout.lineCount in 1..2)
                         assertEquals(detail, button.text.length, layout.getLineEnd(layout.lineCount - 1))
                         for (line in 0 until layout.lineCount) assertEquals(detail, 0, layout.getEllipsisCount(line))
-                        val visible = android.graphics.Rect()
+                        assertTrue(detail, layout.height <= button.height - button.compoundPaddingTop - button.compoundPaddingBottom)
+                        val visible = Rect()
                         assertTrue(detail, button.getLocalVisibleRect(visible))
                         assertEquals(detail, button.width, visible.width())
                         assertEquals(detail, button.height, visible.height())
@@ -114,6 +131,19 @@ class FloatingTourWindowDeviceTest {
                 }
             }
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    probe.runOnMainSync {
+                        val center = platform.floatingFrame().height() / 2 - 1
+                        val density = context.resources.displayMetrics.density
+                        focus.set(0, center - (density * 30).toInt(), (density * 170).toInt(), center + (density * 30).toInt())
+                        guide.show(center,
+                            context.getString(R.string.floating_tour_progress, 1, 6),
+                            context.getString(R.string.floating_tour_main_title),
+                            context.getString(R.string.floating_tour_main_body, context.getString(R.string.menu_full_screen_skill)),
+                            null, {}, { skip++ }, focusArea = focus)
+                    }
+                    inspect("hold", expectedButtons = 1)
+                }
                 val next = context.getString(R.string.floating_tour_try_next_page)
                 probe.runOnMainSync { guide.show(0, context.getString(R.string.floating_tour_progress, 1, 3),
                     context.getString(R.string.menu_next_page), context.getString(R.string.floating_tour_next_page_body),

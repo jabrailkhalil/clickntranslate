@@ -26,6 +26,25 @@ class CaptureSettingsChangesTest {
         assertEquals("ar", newLanguage.processing.sourceLang)
     }
 
+    @Test fun repositioningOrLockingTheResultWindowDoesNotCancelANewCapture() {
+        val changes = CaptureSettingsChanges()
+        val geometry = CaptureGeometryBarrier()
+        val original = Settings().copy(floatingWindowX = 512, floatingWindowY = 80)
+        val initial = changes.receive(original)
+        val active = geometry.snapshot()
+        // Rotation can finish before the prior window's new position reaches DataStore.
+        val moved = original.copy(floatingWindowX = 80, floatingWindowY = 512)
+        val resized = moved.copy(floatingWindowWidthDp = 200, floatingWindowHeightDp = 230)
+        val locked = resized.copy(floatingWindowLocked = true)
+        for (next in listOf(moved, resized, locked)) {
+            val change = changes.receive(next)
+            if (change.invalidatesCapture) geometry.retire()
+            assertTrue(geometry.isCurrent(active))
+            assertEquals(initial.processing, change.processing)
+        }
+        assertTrue(changes.receive(locked.copy(captureRegion = CaptureRegion(10, 20, 90, 110))).invalidatesCapture)
+    }
+
     @Test fun onlyLeavingTheNativeModelFamilySchedulesAnIdleRelease() {
         val changes = CaptureSettingsChanges()
         fun set(engine: TranslatorEngine) = changes.receive(Settings().copy(translatorEngine = engine)).retireLocalModel

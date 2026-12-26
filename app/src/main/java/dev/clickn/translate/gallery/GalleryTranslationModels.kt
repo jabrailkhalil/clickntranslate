@@ -1,6 +1,7 @@
 package dev.clickn.translate.gallery
 
 import android.graphics.Rect
+import dev.clickn.translate.data.AutoOcrSettings
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.ocr.TextBlock
@@ -83,4 +84,5 @@ data class GalleryPreparedTask(
     val ocrEngine: OcrEngineKind,
     val translatorEngine: TranslatorEngine,
     val imageCount: Int,
+    val automatic: AutoOcrSettings = AutoOcrSettings(),
 )

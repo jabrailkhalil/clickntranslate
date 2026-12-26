@@ -40,6 +40,10 @@ internal class MobileTextTranslation(
 
     fun translate(source: String, expected: TranslationSelectionSnapshot) {
         if (source.isBlank()) return
+        if (!setupLanguagePairReady(expected.settings)) {
+            reset()
+            return
+        }
         val id = ++request
         job?.cancel()
         selected = expected

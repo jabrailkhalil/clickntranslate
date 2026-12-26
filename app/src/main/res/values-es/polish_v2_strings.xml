@@ -11,16 +11,16 @@
     <string name="library_manga_pack">Onomatopeyas de manga japonés</string>
     <string name="library_manga_pack_body">Las onomatopeyas japonesas del paquete se conservan en la imagen. Activarlo no añade palabras al glosario.</string>
     <string name="setup_simple_appearance">Elige un tema cómodo. Puedes cambiarlo más adelante.</string>
-    <string name="floating_keep_visible">Mantener el botón visible</string>
-    <string name="floating_keep_visible_body">Desactivado: el botón se oculta tras 45 segundos sin acciones o al cerrar la tarjeta. Puedes recuperarlo desde la notificación de captura. Fijar mantiene una tarjeta abierta.</string>
+    <string name="floating_auto_hide">Ocultar el botón automáticamente</string>
+    <string name="floating_auto_hide_body">Oculta el botón tras 45 segundos de inactividad o al cerrar una tarjeta de traducción. Para recuperarlo, pulsa «Mostrar botón» en la aplicación o en la notificación de captura.</string>
     <string name="floating_show_button">Mostrar botón</string>
     <string name="overlay_pin">Fijar</string>
     <string name="overlay_unpin">Desfijar</string>
-    <string name="ocr_empty_capture_help">La zona capturada está vacía o protegida. Permite capturar toda la pantalla y reintenta. También puedes compartir el texto del mensaje con Clickn.</string>
-    <string name="ocr_no_text_help">No se reconoció texto. Selecciona una zona mayor y revisa el idioma OCR. Para cirílico, usa un servicio OCR compatible o comparte el texto con Clickn.</string>
+    <string name="ocr_empty_capture_help">La zona capturada está vacía o protegida. Permite capturar toda la pantalla y reintenta. También puedes compartir el texto del mensaje con Click\'n\'Translate.</string>
+    <string name="ocr_no_text_help">No se reconoció texto. Selecciona una zona mayor y revisa el idioma OCR. Para cirílico, usa un servicio OCR compatible o comparte el texto con Click\'n\'Translate.</string>
     <string name="logo_original">Original</string>
     <string name="logo_ocean">Océano</string>
     <string name="logo_mint">Menta</string>
     <string name="logo_sunset">Atardecer</string>
-    <string name="logo_choices_body">Elige un logo de ClicknTranslate para la pantalla de inicio. Android puede tardar un momento en actualizar el icono.</string>
+    <string name="logo_choices_body">Elige un logo de Click\'n\'Translate para la pantalla de inicio. Android puede tardar un momento en actualizar el icono.</string>
 </resources>

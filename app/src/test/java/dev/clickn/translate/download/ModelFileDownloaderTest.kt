@@ -121,6 +121,93 @@ class ModelFileDownloaderTest {
         assertFalse(File(dest.path + ".tmp").exists())
     }
 
+    @Test fun ifRangeRetainsTheDigestFromEitherHeadOrCheckpointWhenA206OmitsIt() = runBlocking {
+        for (hashInHead in listOf(true, false)) {
+            val dest = File(folder.newFolder(), "model")
+            val sha = digest(data)
+            val first = fixture { response(it, bytes = data.copyOf(4), total = data.size.toLong(),
+                hash = sha.takeUnless { hashInHead }) }
+            try { first.download(dest); fail("truncation must fail") } catch (_: IOException) { }
+            val f = fixture { req ->
+                when {
+                    req.method == "HEAD" -> response(req, hash = sha.takeIf { hashInHead })
+                    req.header("Range") != null -> response(req, 206, ByteArray(data.size - 4),
+                        etag = null, range = "bytes 4-${data.lastIndex}/${data.size}")
+                    else -> response(req)
+                }
+            }
+            f.download(dest)
+            assertArrayEquals(data, dest.readBytes())
+            assertEquals(listOf("bytes=4-", null), f.requests.filter { it.method == "GET" }.map { it.header("Range") })
+        }
+    }
+
+    @Test fun ifRangeUsesTheKnownSizeWhenThePartialTotalIsUnknownOrInconsistent() = runBlocking {
+        for (total in listOf("*", "8")) {
+            val dest = File(folder.newFolder(), "model")
+            val first = fixture { response(it, bytes = data.copyOf(4), total = data.size.toLong()) }
+            try { first.download(dest); fail("truncation must fail") } catch (_: IOException) { }
+            val f = fixture { req ->
+                if (req.header("Range") == null) response(req)
+                else {
+                    val end = if (total == "*") data.size else 8
+                    response(req, 206, data.copyOfRange(4, end), etag = null,
+                        range = "bytes 4-${end - 1}/$total")
+                }
+            }
+            f.download(dest)
+            assertArrayEquals(data, dest.readBytes())
+            assertEquals(if (total == "*") 1 else 2, f.requests.count { it.method == "GET" })
+        }
+    }
+
+    @Test fun retryingTheSameVersionCannotBypassAFailedLinkedChecksum() = runBlocking {
+        for (retryTag in listOf("\"v1\"", null)) {
+            val dest = File(folder.newFolder(), "model").apply { writeText("installed") }
+            var attempts = 0
+            val f = fixture { req ->
+                if (++attempts == 1) response(req, bytes = ByteArray(data.size), hash = digest(data))
+                else response(req, bytes = ByteArray(data.size), etag = retryTag)
+            }
+            try { f.download(dest); fail("both bodies are corrupt") } catch (_: ModelDownloadResumeException) { }
+            assertEquals(2, f.requests.size)
+            assertEquals("installed", dest.readText())
+        }
+    }
+
+    @Test fun aNewVersionStillInstallsAfterTheOldVersionFailsVerification() = runBlocking {
+        val dest = File(folder.newFolder(), "model")
+        val newer = "model-content-v2".toByteArray()
+        var attempts = 0
+        val f = fixture { request ->
+            if (++attempts == 1) response(request, bytes = ByteArray(data.size), hash = digest(data))
+            else response(request, bytes = newer, etag = "\"v2\"")
+        }
+        f.download(dest)
+        assertEquals(2, f.requests.size)
+        assertArrayEquals(newer, dest.readBytes())
+    }
+
+    @Test fun cancellationDuringValidationNeverReplacesTheInstalledModel() = runBlocking {
+        for (fromCheckpoint in listOf(true, false)) {
+            val dest = File(folder.newFolder(), "model").apply { writeText("installed") }
+            if (fromCheckpoint) File(dest.path + ".tmp").writeBytes(data)
+            val f = fixture { response(it, hash = digest(data)) }
+            val task = launch {
+                f.download(dest) {
+                    this@launch.cancel()
+                    null
+                }
+            }
+            task.join()
+            assertTrue(task.isCancelled)
+            assertEquals("fromCheckpoint=$fromCheckpoint", "installed", dest.readText())
+            assertArrayEquals(data, File(dest.path + ".tmp").readBytes())
+            f.download(dest)
+            assertArrayEquals(data, dest.readBytes())
+        }
+    }
+
     @Test fun invalidRangeRetriesOnlyOnceAndPreservesInstalledFile() = runBlocking {
         for (code in listOf(206, 416)) {
             val dest = File(folder.newFolder(), "model")

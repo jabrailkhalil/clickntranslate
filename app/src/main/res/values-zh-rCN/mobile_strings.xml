@@ -68,7 +68,7 @@
     <string name="mobile_glossary">术语表</string>
     <string name="mobile_dictionaries">词典</string>
     <string name="mobile_logs">诊断</string>
-    <string name="mobile_about">Click’n’Translate</string>
+    <string name="mobile_about">Click\'n\'Translate</string>
     <string name="mobile_website">网站</string>
     <string name="mobile_community">Telegram</string>
     <string name="mobile_version">开发版本</string>
@@ -87,6 +87,7 @@
     <string name="mobile_testing">测试中…</string>
     <string name="mobile_test_ok">连接成功</string>
     <string name="mobile_no_key">无需 API 密钥，选择语言即可翻译。</string>
+    <string name="mobile_explicit_target">请为此服务选择目标语言。</string>
     <string name="mobile_explicit_source">请为此服务选择源语言。</string>
     <string name="mobile_models_body">在高级设置中下载和管理语言模型。</string>
     <string name="mobile_manage_models">管理模型</string>

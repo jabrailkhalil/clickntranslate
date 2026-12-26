@@ -38,6 +38,15 @@ data class ReleaseApk(
     fun isValid() = ReleasePolicy.version(tag) != null && ReleasePolicy.abi(name, version) != null &&
         bytes in 1..Int.MAX_VALUE.toLong() && sha256.matches(Regex("[a-f0-9]{64}")) &&
         (advertisedCode == null || advertisedCode in 1..Int.MAX_VALUE.toLong())
+
+    // WorkManager can resume an old job before the user opens the app after a manual upgrade.
+    // The same version without an advertised build number still needs archive comparison.
+    internal fun isSupersededBy(installed: String, code: Long): Boolean {
+        if (advertisedCode != null && advertisedCode <= code) return true
+        val current = ReleasePolicy.version(installed) ?: return false
+        val requested = ReleasePolicy.version(tag) ?: return false
+        return ReleasePolicy.compare(requested, current) < 0
+    }
 }
 
 data class UpdateInfo(
