@@ -3,6 +3,7 @@ package dev.clickn.translate.overlay
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import dev.clickn.translate.data.Languages
@@ -22,6 +23,25 @@ class LanguageQuickSwitchOptionsTest {
         assertFalse(options.canCommit(sakura, sakura, "ja", "ru"))
         assertTrue(options.canCommit(sakura, sakura, "ja", "zh-CN"))
         assertFalse(options.canCommit(google, google, "en", "EN"))
+    }
+
+    @Test fun mlKitAliasesAreBlockedBeforeSelectionAndAgainWhenCommitting() {
+        val mlKit = TranslatorEngine.GOOGLE_ML_KIT
+        for ((saved, candidate) in listOf("no" to "nb", "zh" to "zh-CN", "zh-CN" to "zh-TW")) {
+            val source = QuickLanguagePair("en", saved, engine = mlKit)
+            val target = QuickLanguagePair(saved, "en", LanguageSlot.TARGET, mlKit)
+            for (pair in listOf(source, target)) {
+                assertTrue(pair.blocked(candidate))
+                assertNull(pair.accept(candidate))
+            }
+            assertFalse(LanguageQuickSwitchOptions.canCommit(mlKit, mlKit, candidate, saved))
+            assertFalse(LanguageQuickSwitchOptions.canCommit(mlKit, mlKit, saved, candidate))
+        }
+        val switched = requireNotNull(QuickLanguagePair("en", "ru", engine = mlKit).accept("nb"))
+        assertTrue(switched.blocked("no"))
+        assertTrue(LanguageQuickSwitchOptions.canCommit(mlKit, mlKit, switched.source, switched.target))
+        val online = TranslatorEngine.GOOGLE
+        assertTrue(LanguageQuickSwitchOptions.canCommit(online, online, "zh-CN", "zh-TW"))
     }
 
     @Test fun quickSwitchRespectsOfflinePairsAndExplicitSources() {

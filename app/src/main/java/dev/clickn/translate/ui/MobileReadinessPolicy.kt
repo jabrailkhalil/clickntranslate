@@ -83,7 +83,7 @@ internal fun translationNeedsConfiguration(s: Settings): Boolean = when (s.trans
 internal fun mobileLanguagePair(s: Settings, source: Boolean, code: String): Settings {
     val other = if (source) s.targetLang else s.sourceLang
     val conflict = if (s.translatorEngine == TranslatorEngine.GOOGLE_ML_KIT)
-        runCatching { MlKitLanguagePolicy.resolveTarget(code) == MlKitLanguagePolicy.resolveTarget(other) }.getOrDefault(false)
+        MlKitLanguagePolicy.sameLanguage(code, other)
     else translationLanguageCodesConflict(code, other)
     if (code != "auto" && other != "auto" && conflict) return s.copy(sourceLang = s.targetLang,
         targetLang = s.sourceLang.takeUnless { it == "auto" } ?: if (code == "en") "ru" else "en")

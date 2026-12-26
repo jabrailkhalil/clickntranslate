@@ -227,6 +227,11 @@ internal object MlKitLanguagePolicy {
 
     fun isSupportedLanguageTag(languageTag: String): Boolean = canonical(languageTag) in supportedLanguageTags
 
+    fun sameLanguage(first: String, second: String): Boolean {
+        val code = canonical(first)
+        return code in supportedLanguageTags && code == canonical(second)
+    }
+
     fun resolveConfiguredSource(languageTag: String): String = resolve(languageTag, source = true)
     fun resolveTarget(languageTag: String): String = resolve(languageTag, source = false)
 

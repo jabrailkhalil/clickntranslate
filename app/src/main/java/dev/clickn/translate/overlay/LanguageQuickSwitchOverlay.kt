@@ -30,9 +30,13 @@ internal object LanguageQuickSwitchOptions {
         else -> slot == LanguageSlot.SOURCE || code != Languages.AUTO.code
     }
 
+    private fun conflicts(engine: TranslatorEngine?, first: String, second: String): Boolean =
+        translationLanguageCodesConflict(first, second) ||
+            (engine == TranslatorEngine.GOOGLE_ML_KIT && MlKitLanguagePolicy.sameLanguage(first, second))
+
     /** The provider can change while a quick-switch panel remains open. */
     fun canCommit(openedFor: TranslatorEngine, current: TranslatorEngine, source: String, target: String): Boolean =
-        openedFor == current && !translationLanguageCodesConflict(source, target) &&
+        openedFor == current && !conflicts(current, source, target) &&
             supported(current, LanguageSlot.SOURCE, source) && supported(current, LanguageSlot.TARGET, target)
 
     private fun allowed(slot: LanguageSlot, language: Language) = slot == LanguageSlot.SOURCE || language.code != Languages.AUTO.code
@@ -54,14 +58,18 @@ internal object LanguageQuickSwitchOptions {
             RecentLanguageChoices.read(context, slot == LanguageSlot.SOURCE)) else found.filter { allowed(slot, it) }
     }
 
-    fun conflictsWithOtherSlot(slot: LanguageSlot, candidateCode: String, currentSource: String, currentTarget: String): Boolean =
-        translationLanguageCodesConflict(candidateCode, if (slot == LanguageSlot.TARGET) currentSource else currentTarget)
+    fun conflictsWithOtherSlot(slot: LanguageSlot, candidateCode: String, currentSource: String, currentTarget: String,
+                               engine: TranslatorEngine? = null): Boolean =
+        conflicts(engine, candidateCode, if (slot == LanguageSlot.TARGET) currentSource else currentTarget)
 }
 
-internal data class QuickLanguagePair(val source: String, val target: String, val editing: LanguageSlot = LanguageSlot.SOURCE) {
+internal data class QuickLanguagePair(val source: String, val target: String, val editing: LanguageSlot = LanguageSlot.SOURCE,
+                                      val engine: TranslatorEngine? = null) {
+    fun blocked(code: String): Boolean = (editing == LanguageSlot.TARGET && code == Languages.AUTO.code) ||
+        LanguageQuickSwitchOptions.conflictsWithOtherSlot(editing, code, source, target, engine)
+
     fun accept(code: String): QuickLanguagePair? {
-        if (editing == LanguageSlot.TARGET && code == Languages.AUTO.code) return null
-        if (LanguageQuickSwitchOptions.conflictsWithOtherSlot(editing, code, source, target)) return null
+        if (blocked(code)) return null
         return when (editing) {
             LanguageSlot.SOURCE -> copy(source = code, editing = LanguageSlot.TARGET)
             LanguageSlot.TARGET -> copy(target = code)
@@ -110,8 +118,9 @@ class LanguageQuickSwitchOverlay(context: Context) {
             background = roundedOverlay(panelAlpha(colors.background, 0x33), panel.px(10).toFloat())
         }
         content.addView(search, LinearLayout.LayoutParams(-1, panel.px(42)).apply { topMargin = panel.px(12) })
-        var pair = QuickLanguagePair(settings.sourceLang.ifBlank { Languages.AUTO.code }, settings.targetLang.ifBlank { Languages.ZH_CN.code })
-        fun blocked(language: Language) = LanguageQuickSwitchOptions.conflictsWithOtherSlot(pair.editing, language.code, pair.source, pair.target)
+        var pair = QuickLanguagePair(settings.sourceLang.ifBlank { Languages.AUTO.code },
+            settings.targetLang.ifBlank { Languages.ZH_CN.code }, engine = settings.translatorEngine)
+        fun blocked(language: Language) = pair.blocked(language.code)
         lateinit var refresh: () -> Unit
         val replace = panel.list<Language?>(content, .48f, { language ->
             if (language == null) {
