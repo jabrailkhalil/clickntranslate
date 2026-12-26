@@ -279,8 +279,11 @@ def wayland_shortcut(folder, runtime, socket, pointer, expect, report):
                 expect('running_shortcut_visible', wheel_frame)
                 pointer.keyPress('right')
                 pointer.keyPress('enter')
+                # Qt may append the application display name to a top-level
+                # Wayland title. Only the focused translator in this process counts.
+                translator_titles = ('Translator', "Translator — Click'n'Translate")
                 expect('keyboard_selection_opens_translator', lambda: any(w['pid'] == app.pid and w['focused']
-                       and w['name'] == 'Translator' for w in windows()))
+                       and w['name'] in translator_titles for w in windows()))
             finally:
                 report['shortcut_windows'] = windows()
                 stop_helper(app)
