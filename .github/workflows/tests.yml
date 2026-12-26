@@ -42,7 +42,7 @@ jobs:
       - name: Install Linux desktop test dependencies
         if: runner.os == 'Linux'
         run: |
-          bash tools/qa_ubuntu_packages.sh python3-gi libegl1 libgl1
+          bash tools/qa_ubuntu_packages.sh python3-gi libegl1 libgl1 tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
       - name: Install Python dependencies
         shell: bash
         run: |

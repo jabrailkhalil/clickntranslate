@@ -1838,10 +1838,16 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         after_gap = self._empty_ocr_frames != 0
         self._empty_ocr_frames = 0
         if normalized == self._last_source_text:
-            self._similar_source_text = ''
-            self._set_status("waiting")
-            return
-        if (not after_gap and not getattr(self, '_ocr_frame_changed', True)
+            # A vision model may translate the same label differently in a
+            # new scene. Reuse its answer without requesting a second pass.
+            # Ignore rephrasing on idle refreshes and keep duplicate history out.
+            changed = after_gap or getattr(self, '_ocr_frame_changed', False)
+            answer = str(translated or '').strip()
+            if not changed or not answer or answer == self.translation_label.text().strip():
+                self._similar_source_text = ''
+                self._set_status("waiting")
+                return
+        elif (not after_gap and not getattr(self, '_ocr_frame_changed', True)
                 and game_texts_are_similar(self._last_source_text, normalized, self.similarity)
                 and normalized != self._similar_source_text):
             # A small edit can stay below the pixel threshold forever. Keep

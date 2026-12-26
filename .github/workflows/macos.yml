@@ -120,7 +120,10 @@ jobs:
             tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
             tests/test_document_provider_ownership.py tests/test_translation_recovery_ownership.py \
             tests/test_posix_update.py tests/test_translation_reconnection.py \
-            tests/test_result_window_routing.py \
+            tests/test_result_window_routing.py tests/test_live_result_and_history.py tests/test_scaled_history_title.py \
+            tests/test_history_paging.py tests/test_engine_center_actions.py tests/test_engine_background_jobs.py \
+            tests/test_ocr_fragment_spacing.py tests/test_ocr_paragraphs.py tests/test_ocr_unicode_structure.py \
+            tests/test_dynamic_caption_handoff.py tests/test_dynamic_periodic_freshness.py \
             tests/test_rounded_popup_edges.py::test_wrapped_arabic_scale_hint_keeps_its_right_padding \
             tests/test_ui_operations.py::test_theme_choice_is_reset_after_write_failure_and_can_be_retried \
             tests/test_ui_operations.py::test_theme_enter_does_not_call_settings_parent_attribute \

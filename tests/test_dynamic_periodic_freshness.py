@@ -45,7 +45,7 @@ def periodic(live_overlays, monkeypatch):
         overlay._start_translation = mock.Mock(wraps=game_mode.GameTranslationOverlay._start_translation.__get__(overlay))
         counters = {'ocr': 0}
 
-        def tick(image, source=OLD, api_error=None):
+        def tick(image, source=OLD, api_error=None, *, answer=None):
             previous = set(overlay._workers)
             overlay._process_frame(image)
             added = set(overlay._workers) - previous
@@ -58,7 +58,8 @@ def periodic(live_overlays, monkeypatch):
             if direct and api_error:
                 worker.failed.emit(api_error)
             else:
-                worker.result_ready.emit(VisionResult(text, 'T:' + text) if direct else text)
+                reply = 'T:' + text if answer is None else answer
+                worker.result_ready.emit(VisionResult(text, reply) if direct else text)
             # A controlled provider can finish before OCR's queued finished
             # notification. Exercise the ordinary deferred publication path.
             while jobs:
@@ -66,15 +67,33 @@ def periodic(live_overlays, monkeypatch):
             worker.finished.emit()
             return True
 
-        def next_result(image, source=OLD):
+        def next_result(image, source=OLD, *, answer=None):
             for _ in range(30):
-                if tick(image, source):
+                if tick(image, source, answer=answer):
                     return
             pytest.fail('The existing periodic OCR retry never became eligible')
 
         return overlay, tick, next_result, translate, counters
 
     return create
+
+
+def test_context_changes_can_update_the_same_label_without_extra_requests(periodic, monkeypatch):
+    history = mock.Mock()
+    monkeypatch.setattr('ocr.save_translation_history', history)
+    overlay, tick, next_result, translate, counts = periodic(True)
+    overlay.config['history'] = True
+    first, second = frame('Bank'), frame('Bank', dark=True)
+    assert tick(first, 'Bank', answer='Банк')
+    next_result(first, 'Bank', answer='Берег')
+    assert overlay.translation_label.text() == 'Банк'
+    assert tick(second, 'Bank', answer='Берег')
+    assert overlay.translation_label.text() == 'Берег'
+    assert tick(first, 'Bank', answer=' Берег ')
+    assert counts['ocr'] == 4
+    assert [args[0][:2] for args in history.call_args_list] == [('Bank', 'Банк'), ('Bank', 'Берег')]
+    translate.assert_not_called()
+    overlay._start_translation.assert_not_called()
 
 
 def test_generated_word_edit_changes_pixels_but_remains_below_region_sampler_threshold(frames):

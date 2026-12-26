@@ -70,6 +70,24 @@ def caption(request, live_overlays, monkeypatch):
     return overlay
 
 
+@pytest.mark.parametrize('changed, gap, reply, expected', [
+    (True, False, 'Запустить', 'Запустить'),
+    (False, True, 'Запустить', 'Запустить'),
+    (False, False, 'Запустить', 'Начало'),
+    (True, False, ' Начало ', 'Начало'),
+    (True, False, None, 'Начало'),
+    (True, False, '  ', 'Начало'),
+])
+def test_same_caption_respects_scene_and_reply(caption, changed, gap, reply, expected):
+    if gap:
+        caption._consume_ocr_result('')
+    caption._ocr_frame_changed = changed
+    caption._consume_ocr_result('Start', reply)
+    assert caption.card.isVisible()
+    assert caption.translation_label.text() == expected
+    caption._start_translation.assert_not_called()
+
+
 def test_fast_change_never_unmaps_the_previous_caption(caption, app):
     area = caption.card.geometry()
     with mock.patch.object(caption.card, 'hide', wraps=caption.card.hide) as hide:

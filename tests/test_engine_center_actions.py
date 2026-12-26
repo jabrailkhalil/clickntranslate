@@ -754,3 +754,120 @@ def test_argos_local_inventory_and_verified_catalog_survive_reopening(
         assert rows['de', 'fr']['available'] and not rows['de', 'fr']['installed']
     else:
         assert all(not row['available'] for row in rows.values())
+
+
+@pytest.mark.parametrize('mode', ['foreground', 'background', 'restored'])
+@pytest.mark.parametrize('outcome', ['done', 'failed', 'idle'])
+def test_language_job_finishes_in_both_footer_and_settings(center, mode, outcome):
+    from settings_window import language_manager_text
+    dialog, owner, parent = center
+    parent.config = {'translator_engine': 'google'}
+    owner.set_language_package_task_status = mock.Mock()
+    dialog.focus_translation_engine('argos')
+    dialog._on_argos_catalog_ready('', [
+        dict(source_code='en', target_code='de', installed=True),
+        dict(source_code='en', target_code='ru', available=True)])
+    dialog.show()
+    QtWidgets.QApplication.processEvents()
+    activate = dialog.translation_tabs._activate_button
+    assert activate.isEnabled()
+    table = dialog.argos_table
+    table.item(1, 0).setCheckState(QtCore.Qt.Checked)
+    install = next(b for b in table._package_action_buttons if b.property('packageAction') == 'install')
+    with (mock.patch('settings_window.threading.Thread.start') as start,
+          mock.patch('settings_window.QMessageBox.information') as info,
+          mock.patch('settings_window.QMessageBox.exec_') as warning,
+          mock.patch.object(dialog, '_start_runtime_probe'),
+          mock.patch.object(dialog, '_start_argos_catalog_refresh')):
+        install.click()
+        start.assert_called_once()
+        progress = dialog.progress_dialog
+        assert not activate.isEnabled() and not install.isEnabled()
+        dialog._on_language_progress('Argos EN → RU', 47, True)
+        if mode != 'foreground':
+            progress.background_button.click()
+            assert dialog.task_progress.maximum() == 100 and dialog.task_progress.value() == 47
+            assert dialog.task_status_label.text().count('Argos') == 1
+        if mode == 'restored':
+            dialog.task_show_button.click()
+            assert progress.isVisible()
+        if outcome == 'idle':
+            cancel = dialog.task_cancel_button if mode == 'background' else progress.cancel_button
+            cancel.click()
+            assert dialog._cancel_requested.is_set() and not dialog.task_cancel_button.isEnabled()
+            assert 'Windows' not in progress.message_label.text()
+            dialog._on_language_progress('Late progress', 99, True)
+            assert 'Late progress' not in progress.message_label.text()
+        failure = 'offline <test>' if outcome == 'failed' else ''
+        dialog._on_language_task_finished('Argos', failure, outcome == 'idle')
+        assert info.call_count + warning.call_count == int(mode != 'background')
+    assert activate.isEnabled() and dialog.refresh_btn.isEnabled()
+    assert owner.set_language_package_task_status.call_args.kwargs['kind'] == outcome
+    assert not any(w.isVisible() for w in (dialog.task_cancel_button, dialog.task_progress,
+                                            dialog.task_show_button, progress))
+    expected = failure or language_manager_text(dialog.lang, 'canceled' if outcome == 'idle' else 'argos_installed')
+    assert expected in dialog.task_status_label.text()
+    assert language_manager_text(dialog.lang, 'task_busy_help') not in dialog.task_status_label.toolTip()
+    assert '<test>' not in dialog.task_status_label.toolTip()
+
+
+def test_completed_argos_pair_leaves_the_queue_even_when_filtered_out(center):
+    dialog, _, _ = center
+    dialog.focus_translation_engine('argos')
+    russian = dict(source_code='en', target_code='ru', available=True)
+    german = dict(source_code='en', target_code='de', available=True)
+    dialog._on_argos_catalog_ready('', [russian, german])
+    table = dialog.argos_table
+    table.item(0, 0).setCheckState(QtCore.Qt.Checked)
+    table._package_filter_edit.setText('en->de')
+    assert dialog._selected_codes(table) == ['en->ru']
+    table.item(0, 0).setCheckState(QtCore.Qt.Checked)
+    dialog._on_argos_catalog_ready('', [dict(russian, installed=True), german])
+    assert dialog._selected_codes(table) == ['en->de']
+    table.item(0, 0).setCheckState(QtCore.Qt.Unchecked)
+    install = next(b for b in table._package_action_buttons if b.property('packageAction') == 'install')
+    assert not install.isEnabled()
+
+
+@pytest.mark.parametrize('error', ['', 'Catalog unavailable'])
+def test_unlisted_argos_selection_waits_for_a_valid_catalog(center, error):
+    dialog, _, _ = center
+    dialog.focus_translation_engine('argos')
+    pair = dict(source_code='en', target_code='ru', available=True)
+    dialog._on_argos_catalog_ready('', [pair])
+    table = dialog.argos_table
+    table.item(0, 0).setCheckState(QtCore.Qt.Checked)
+    install = next(b for b in table._package_action_buttons if b.property('packageAction') == 'install')
+    assert install.isEnabled()
+    dialog._on_argos_catalog_ready(error, [])
+    assert not install.isEnabled() and not dialog._selected_codes(table)
+    dialog._on_argos_catalog_ready('', [pair])
+    assert install.isEnabled() == bool(error)
+    assert dialog._selected_codes(table) == (['en->ru'] if error else [])
+
+
+def test_argos_cannot_reinstall_while_local_inventory_is_being_read(center):
+    dialog, _, _ = center
+    dialog.focus_translation_engine('argos')
+    pair = dict(source_code='en', target_code='ru', available=True)
+    dialog._on_argos_catalog_ready('', [pair])
+    table = dialog.argos_table
+    table.item(0, 0).setCheckState(QtCore.Qt.Checked)
+    install = next(b for b in table._package_action_buttons if b.property('packageAction') == 'install')
+    assert install.isEnabled()
+    with (mock.patch('settings_window.threading.Thread.start') as start,
+          mock.patch('settings_window.QMessageBox.information'),
+          mock.patch.object(dialog, '_start_runtime_probe')):
+        install.click()
+        dialog.progress_dialog.background_button.click()
+        dialog._on_language_task_finished('Argos', '', False)
+        assert dialog._argos_catalog_request_active and not dialog._packages_busy()
+        assert not install.isEnabled()
+        start.reset_mock()
+        dialog._install_selected_argos()
+        start.assert_not_called()
+        dialog._on_argos_catalog_ready('', [dict(pair, installed=True)])
+        assert not install.isEnabled() and not dialog._selected_codes(table)
+        dialog._on_argos_catalog_ready('', [pair])
+        table.item(0, 0).setCheckState(QtCore.Qt.Checked)
+        assert install.isEnabled()

@@ -27,7 +27,8 @@ from settings_window import LanguageSwapButton
 from capture_widgets import CaptureLanguageCombo as DropDownCombo
 from assistant_motion import notify_current_activity
 from window_appearance import style_capture_controls
-from ocr_text_layout import (ocr_box_bounds, ocr_text_from_items, windows_ocr_lines, windows_word_rects,
+from ocr_text_layout import (ocr_box_bounds, ocr_text_from_items, positioned_line_text,
+                             windows_ocr_lines, windows_word_rects,
                              parse_ocr_rows as _parse_easyocr_output,
                              parse_rapidocr_output as _parse_rapidocr_output)
 
@@ -6591,7 +6592,7 @@ def _group_screen_ocr_lines(lines_data, *, join_paragraphs=False):
             continue
         ordered = inline_reading_order(group, position=lambda item: item[0],
                                        text=lambda item: item[4])
-        text = " ".join(item[4] for item in ordered)
+        text = positioned_line_text(ordered)
         blocks.append((min_x, min_y, max_x - min_x, max_y - min_y, text))
     blocks.sort(key=lambda item: (item[1], item[0]))
     return blocks
@@ -6726,8 +6727,9 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
             top = min(data["top"][i] for i in indices)
             right = max(data["left"][i] + data["width"][i] for i in indices)
             bottom = max(data["top"][i] + data["height"][i] for i in indices)
-            lines.append((left, top, right - left, bottom - top,
-                          " ".join(str(data["text"][i]) for i in indices)))
+            words = ((data["left"][i], data["top"][i], data["width"][i], data["height"][i],
+                      data["text"][i]) for i in indices)
+            lines.append((left, top, right - left, bottom - top, positioned_line_text(words)))
         return lines
     else:
         response = _call_native_ocr_worker(

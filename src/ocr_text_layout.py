@@ -13,7 +13,10 @@ def is_rtl_text(text):
 
 def inline_reading_order(items, *, position, text):
     """Order word boxes without reversing characters or Latin runs in RTL."""
-    ordered = sorted(items, key=position)
+    return _reading_order(sorted(items, key=position), text)
+
+
+def _reading_order(ordered, text):
     if not is_rtl_text(' '.join(str(text(item)) for item in ordered)):
         return ordered
     groups = []
@@ -56,6 +59,48 @@ def windows_word_rects(words):
     return []
 
 
+def _inline_text(words, text_of, spaced):
+    """Assemble a logical OCR line without turning glyph boxes into words."""
+    parts = []
+    previous = None
+    for word in words:
+        text = str(text_of(word)).strip()
+        if not text:
+            continue
+        if previous is not None:
+            if text[0].isascii():
+                parts.append(' ')
+            elif unicodedata.category(text[0]).startswith('M'):
+                parts[-1] += text
+                previous = word
+                continue
+            elif not cjk_boundary(parts[-1], text) or spaced(previous, word):
+                parts.append(' ')
+        parts.append(text)
+        previous = word
+    return ''.join(parts)
+
+
+def _windows_gap(previous, current):
+    # Unknown geometry cannot justify a space inside a Han or kana sequence.
+    rects = windows_word_rects((previous, current))
+    if not rects:
+        return False
+    a, b = rects
+    return b.x - (a.x + a.width) > .6 * max(a.height, b.height)
+
+
+def _row_gap(previous, current):
+    if previous[0] is None or current[0] is None:
+        return False
+    return current[0] - (previous[0] + previous[2]) > .6 * max(previous[3], current[3])
+
+
+def positioned_line_text(rows):
+    """Rows are in reading order and start with x, y, width, height, text."""
+    return _inline_text(rows, lambda row: row[4], _row_gap)
+
+
 def windows_line_text(line, *, words=None):
     """WinRT emits individual Han and kana glyphs, and Arabic words in visual order."""
     if words is None:
@@ -70,30 +115,7 @@ def windows_line_text(line, *, words=None):
             # Some results have text only. Keep the original reading order in that case.
             if getattr(line, 'text', ''):
                 return str(line.text)
-    parts = []
-    previous = None
-    for word in words:
-        text = str(word.text).strip()
-        if not text:
-            continue
-        if previous is not None:
-            if unicodedata.category(text[0]).startswith('M'):
-                parts[-1] += text
-                previous = word
-                continue
-            join = cjk_boundary(parts[-1], text)
-            if join:
-                # Only a measurable gap can justify inserting a space. Invalid
-                # geometry must not hide a word that is still available for copying.
-                rects = windows_word_rects((previous, word))
-                if rects:
-                    a, b = rects
-                    join = b.x - (a.x + a.width) <= .6 * max(a.height, b.height)
-            if not join:
-                parts.append(' ')
-        parts.append(text)
-        previous = word
-    return ''.join(parts) or str(getattr(line, 'text', '') or '')
+    return _inline_text(words, lambda word: word.text, _windows_gap) or str(getattr(line, 'text', '') or '')
 
 
 def _korean_fragments(first, second):
@@ -151,14 +173,13 @@ def ocr_box_bounds(box):
         return None
 
 
-def ocr_visual_lines(items):
-    """Group boxes by baseline, retaining their visual left-to-right order.
+def _visual_groups(positioned):
+    """Group (item, bounds) by baseline, retaining their left-to-right order.
 
     A one-pixel difference between the tops of word boxes is not a new line.
     Compare centres with a tolerance based on the smaller box's height so a
     tall box cannot pull together two separate lines of ordinary text.
     """
-    positioned = [(item, ocr_box_bounds(item[0])) for item in items]
     positioned.sort(key=lambda pair: (pair[1][1], pair[1][0]) if pair[1] else (math.inf, math.inf))
     lines = []
     active = []
@@ -181,19 +202,33 @@ def ocr_visual_lines(items):
             line = [(item, bounds)]
             lines.append((bounds, line))
             active.append((bounds, line))
-    return [[item for item, bounds in sorted(line, key=lambda pair: pair[1][0] if pair[1] else 0)]
-            for _anchor, line in lines]
+    return [sorted(line, key=lambda pair: pair[1][0] if pair[1] else 0) for _anchor, line in lines]
+
+
+def ocr_visual_lines(items):
+    """Group polygons by baseline, retaining their visual left-to-right order."""
+    groups = _visual_groups([(item, ocr_box_bounds(item[0])) for item in items])
+    return [[item for item, _bounds in group] for group in groups]
+
+
+def positioned_visual_lines(rows):
+    """Group validated rectangles without rebuilding polygons from their bounds."""
+    positioned = []
+    for row in rows:
+        x, y, width, height = row[:4]
+        positioned.append((row, (x, y, x + width, y + height)))
+    return [[row for row, _bounds in group] for group in _visual_groups(positioned)]
+
+
+def _logical_lines(items):
+    # Reuse the same bounds for grouping, reading order and word spacing.
+    for line in _visual_groups([(item, ocr_box_bounds(item[0])) for item in items]):
+        yield _reading_order(line, lambda pair: pair[0][1])
 
 
 def ocr_lines(items):
     """Join visual word boxes in their logical reading direction."""
-    result = []
-    for line in ocr_visual_lines(items):
-        ordered = inline_reading_order(line,
-            position=lambda item: (ocr_box_bounds(item[0]) or (0,))[0],
-            text=lambda item: item[1])
-        result.append(ordered)
-    return result
+    return [[item for item, _bounds in line] for line in _logical_lines(items)]
 
 
 def order_ocr_items(items):
@@ -278,8 +313,16 @@ def parse_rapidocr_output(output, *, image=None, engine=None, language_code=''):
     return items
 
 
+def _item_gap(previous, current):
+    a, b = previous[1], current[1]
+    if not a or not b:
+        return False
+    return b[0] - a[2] > .6 * max(a[3] - a[1], b[3] - b[1])
+
+
 def ocr_text_from_items(items, *, join_paragraphs=False):
     if join_paragraphs:
         from ocr_paragraphs import boxes_from_items, paragraph_text
         return paragraph_text(boxes_from_items(items))
-    return '\n'.join(' '.join(item[1] for item in line) for line in ocr_lines(items)).strip()
+    return '\n'.join(_inline_text(line, lambda pair: pair[0][1], _item_gap)
+                     for line in _logical_lines(items)).strip()

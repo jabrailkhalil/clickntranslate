@@ -660,7 +660,8 @@ class DropDownCombo(QComboBox):
     def _popup_metrics(self):
         from combo_popup import popup_host_factor
         surface = getattr(self, '_popup_background', '') or self.palette().color(QtGui.QPalette.Text)
-        return popup_host_factor(self), self.font(), surface, self.layoutDirection()
+        from dialog_text import dialog_language
+        return popup_host_factor(self), self.font(), surface, self.layoutDirection(), dialog_language(self)
 
     def _prepare_popup(self):
         # Polish the list before QComboBox measures it for the first opening.
@@ -2078,7 +2079,7 @@ class TesseractInstallProgressDialog(QDialog):
         self._lang = getattr(
             owner_parent,
             "current_interface_language",
-            getattr(owner, "current_interface_language", "en"),
+            getattr(owner, "current_interface_language", getattr(owner, "lang", "en")),
         )
         self.setWindowTitle(title)
         _configure_progress_dialog_window(self)
@@ -7633,6 +7634,8 @@ class OcrLanguageManagerDialog(QDialog):
                               else tooltip_text(button.text()))
 
     def _activate_selected_engine(self):
+        if self._packages_busy():
+            return
         table = self._active_engine_table()
         online_page = self.translation_tabs.currentWidget()
         online = online_page.property('translationEngine') if online_page is not None else None
@@ -7995,6 +7998,10 @@ class OcrLanguageManagerDialog(QDialog):
                       for row in range(table.rowCount()))
         removable = bool(self._highlighted_installed_codes(table))
         busy = self._packages_busy() or getattr(self, '_package_actions_busy', False)
+        # The previous selection can still describe a completed download
+        # while the catalog worker reads back the installed languages.
+        if table is getattr(self, 'argos_table', None) and self._argos_catalog_request_active:
+            pending = False
         available = not getattr(table, '_package_download_unavailable', False)
         missing_install = getattr(table, '_package_missing_install_button', None)
         if missing_install is not None:
@@ -9117,6 +9124,9 @@ class OcrLanguageManagerDialog(QDialog):
             source = languages_by_code[source_code]
             target = languages_by_code[target_code]
             pair_code = f"{source_code}->{target_code}"
+            # A background install may finish while search hides this pair.
+            if package.get("installed"):
+                table._pending_package_codes.discard(pair_code)
             direction = self._argos_direction_name(source_code, target_code)
             searchable = " ".join(
                 (
@@ -9251,6 +9261,17 @@ class OcrLanguageManagerDialog(QDialog):
             return
         if packages is not None:
             self._argos_catalog = list(packages)
+            if self.argos_table is not None:
+                # Reconcile the full inventory before applying a search filter.
+                # An offline refresh can expose only local models. Remember the
+                # other choices for retry without offering an invisible download.
+                pending = self.argos_table._pending_package_codes
+                pending.update(getattr(self, '_deferred_argos_codes', ()))
+                inventory = {f"{p.get('source_code')}->{p.get('target_code')}".lower(): p
+                             for p in self._argos_catalog}
+                self._deferred_argos_codes = pending.difference(inventory) if error else set()
+                pending.intersection_update(code for code, p in inventory.items()
+                                            if p.get('available') and not p.get('installed'))
         self._argos_catalog_loading = False
         self._argos_catalog_error = str(error or "")
         if self.argos_table is not None:
@@ -9607,7 +9628,7 @@ class OcrLanguageManagerDialog(QDialog):
         self._run_language_task("EasyOCR", codes, self._install_easyocr_worker)
 
     def _install_selected_argos(self):
-        if getattr(self.argos_table, '_package_download_unavailable', False):
+        if self._argos_catalog_request_active or getattr(self.argos_table, '_package_download_unavailable', False):
             return
         codes = self._selected_codes(self.argos_table)
         if not codes:
@@ -9803,6 +9824,7 @@ class OcrLanguageManagerDialog(QDialog):
         self._install_in_progress = True
         self._active_language_task_title = str(title or "")
         self._set_package_actions_busy(True)
+        self._refresh_activation()
         self._task_success_message = str(success_message or "")
         self._task_failure_key = str(failure_key or "install_failed")
         self._cancel_requested.clear()
@@ -9951,13 +9973,14 @@ class OcrLanguageManagerDialog(QDialog):
             except Exception:
                 pass
         if self.progress_dialog is not None:
-            self.progress_dialog.setLabelText(
-                language_manager_text(self.lang, "win_cancel_pending")
-            )
+            key = "win_cancel_pending" if self._active_language_task_title == "Windows OCR" else "canceling"
+            message = language_manager_text(self.lang, key)
+            self.progress_dialog.setLabelText(message)
             self.progress_dialog.setRange(0, 0)
             self.progress_dialog.setCancellationPending(
                 language_manager_text(self.lang, "canceling")
             )
+            self._show_task_status(f"{self._active_language_task_title}: {message}")
 
     def _emit_language_progress(self, text, percent=0, determinate=True):
         QMetaObject.invokeMethod(
@@ -9972,6 +9995,9 @@ class OcrLanguageManagerDialog(QDialog):
     @QtCore.pyqtSlot(str, int, bool)
     def _on_language_progress(self, text, percent, determinate):
         if self.progress_dialog is None:
+            return
+        # Windows servicing can still report rollback and elapsed time.
+        if self._cancel_requested.is_set() and self._active_language_task_title != "Windows OCR":
             return
         self.progress_dialog.setLabelText(text)
         if determinate:
@@ -9992,7 +10018,12 @@ class OcrLanguageManagerDialog(QDialog):
             self.progress_dialog.bring_to_front()
 
     def _on_task_backgrounded(self, engine, text):
-        self._show_task_status(f"{engine}: {text}", kind="running")
+        if self.progress_dialog is None:
+            return
+        bar = self.progress_dialog.progress_bar
+        percent = bar.value() if bar.maximum() == 100 and bar.value() >= 0 else None
+        label = text if text.startswith(engine) else f"{engine}: {text}"
+        self._show_task_status(label, percent, kind="running")
         if getattr(self, "task_show_button", None) is not None:
             self.task_show_button.show()
 
@@ -10028,7 +10059,7 @@ class OcrLanguageManagerDialog(QDialog):
                 summary = f"{summary} · {component}"
         else:
             summary = " · ".join(parts[:2])
-            if percent is not None:
+            if percent is not None and kind == "running":
                 summary = f"{summary} · {int(percent)}%" if summary else f"{int(percent)}%"
         colors = {
             "running": "#c5b3e9" if self._is_dark_theme() else "#5f4a88",
@@ -10066,7 +10097,7 @@ class OcrLanguageManagerDialog(QDialog):
             self.task_show_button.show()
         else:
             self.task_show_button.hide()
-        self._publish_owner_task_status(summary, percent=percent, kind=kind)
+        self._publish_owner_task_status(summary if running else full_detail, percent=percent, kind=kind)
 
     def _clear_task_status(self):
         label = getattr(self, "task_status_label", None)
@@ -10098,6 +10129,7 @@ class OcrLanguageManagerDialog(QDialog):
             refresh()
         self._install_in_progress = False
         self._set_package_actions_busy(False)
+        self._refresh_activation()
         self._invalidate_update_checks()
         self._active_language_task_title = ""
         # Whoever sent the work to the background asked not to be interrupted by
@@ -10126,24 +10158,20 @@ class OcrLanguageManagerDialog(QDialog):
             self._task_success_message = ""
             self._task_failure_key = "install_failed"
             message = language_manager_text(self.lang, "canceled")
-            if backgrounded:
-                self._show_task_status(f"{engine}: {message}", kind="running")
-                self._publish_owner_task_status(f"{engine}: {message}", kind="idle")
-                return
-            self._publish_owner_task_status(f"{engine}: {message}", kind="idle")
-            QMessageBox.information(self, engine, message)
+            self._show_task_status(f"{engine}: {message}", kind="idle")
+            if not backgrounded:
+                QMessageBox.information(self, engine, message)
             return
         if error:
             self._task_success_message = ""
+            self._show_task_status(f"{engine}: {error}", kind="failed")
             if backgrounded:
                 details = str(self._last_task_error_details or "").strip()
-                self._show_task_status(f"{engine}: {error}", kind="failed")
                 if details:
                     self.task_status_label.setToolTip(tooltip_text(details))
                 self._task_failure_key = "install_failed"
                 self._last_task_error_details = ""
                 return
-            self._publish_owner_task_status(f"{engine}: {error}", kind="failed")
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle(engine)
@@ -10158,10 +10186,8 @@ class OcrLanguageManagerDialog(QDialog):
             self._last_task_error_details = ""
             return
         message = self._task_success_message or language_manager_text(self.lang, "ready")
-        if backgrounded:
-            self._show_task_status(f"{engine}: {message}", kind="done")
-        else:
-            self._publish_owner_task_status(f"{engine}: {message}", 100, kind="done")
+        self._show_task_status(f"{engine}: {message}", 100, kind="done")
+        if not backgrounded:
             QMessageBox.information(self, engine, message)
         self._task_success_message = ""
         self._task_failure_key = "install_failed"
@@ -11587,6 +11613,35 @@ class HotkeyBindings:
         elif key == 'game_translate_hotkey' and hasattr(owner, "refresh_interface_language_ui"):
             owner.refresh_interface_language_ui()
         return True
+
+
+class _HistoryTextLabel(QLabel):
+    """Wrap unbroken URLs inside selectable plain text without inserting characters."""
+
+    def _wrap_long_words(self):
+        # Qt 5 gives selectable labels a document but resets its wrap mode
+        # to WordWrap when the layout changes.
+        document = self.findChild(QtGui.QTextDocument)
+        if document is not None:
+            options = document.defaultTextOption()
+            if options.wrapMode() != QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere:
+                options.setWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
+                document.setDefaultTextOption(options)
+
+    def heightForWidth(self, width):
+        self._wrap_long_words()
+        return super().heightForWidth(width)
+
+    def paintEvent(self, event):
+        self._wrap_long_words()
+        super().paintEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.width() > 0:
+            needed = self.heightForWidth(self.width())
+            if needed != self.minimumHeight():
+                self.setMinimumHeight(needed)
 
 
 class SettingsWindow(QWidget, HotkeyBindings):
@@ -14213,9 +14268,11 @@ class SettingsWindow(QWidget, HotkeyBindings):
         try:
             style = self._secondary_view_stylesheet()
             set_widget_stylesheet(shell, style)
-            count_label = shell.findChild(QLabel, 'secondaryCount')
-            if count_label is not None:
-                set_widget_stylesheet(count_label, style)
+            for widget_type, name in ((QLabel, 'secondaryCount'), (QLabel, 'secondaryTitle'),
+                                      (QPushButton, 'secondaryClearButton'), (QPushButton, 'secondaryBackButton')):
+                widget = shell.findChild(widget_type, name)
+                if widget is not None:
+                    set_widget_stylesheet(widget, style)
             for name in ('history_scroll_area', 'copy_history_scroll_area'):
                 area = getattr(self, name, None)
                 if area is not None and not sip.isdeleted(area) and shell.isAncestorOf(area):
@@ -14509,13 +14566,13 @@ class SettingsWindow(QWidget, HotkeyBindings):
 
     @staticmethod
     def _history_label(text, object_name):
-        label = QLabel(str(text or ""))
+        label = _HistoryTextLabel(str(text or ""))
         label.setObjectName(object_name)
         label.setTextFormat(Qt.PlainText)
         label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         label.setWordWrap(True)
         label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         return label
 
     def _add_history_field(

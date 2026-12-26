@@ -3,6 +3,7 @@
 Geometry is in capture pixels, so all thresholds scale with text height. Separate
 columns and visible paragraph gaps remain separate translation blocks.
 """
+from functools import lru_cache
 import math
 import re
 import unicodedata
@@ -14,6 +15,7 @@ _LIST_START = re.compile(r'^[\s\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]*(?:
 _PARAGRAPH_BREAK = re.compile(r'\n[ \t]*\n+')
 
 
+@lru_cache(maxsize=512)
 def _cjk_wrap_character(char):
     if unicodedata.east_asian_width(char) not in {'W', 'F', 'H'}:
         return False
@@ -25,8 +27,10 @@ def cjk_boundary(left, right):
     """True for adjacent Han or kana text, including marks and variation selectors."""
     if not right or not _cjk_wrap_character(right[0]):
         return False
-    previous = next((c for c in reversed(left) if not unicodedata.category(c).startswith('M')), '')
-    return bool(previous and _cjk_wrap_character(previous))
+    for char in reversed(left):
+        if not unicodedata.category(char).startswith('M'):
+            return _cjk_wrap_character(char)
+    return False
 
 
 def _join(left, right):
@@ -105,19 +109,16 @@ def _union(rows, text):
 
 def _visual_rows(rows):
     """Join adjacent word fragments, leaving a column gutter untouched."""
-    from ocr_text_layout import ocr_visual_lines, inline_reading_order
+    from ocr_text_layout import positioned_visual_lines, inline_reading_order, positioned_line_text
     # Group baselines first, then traverse by x. Sorting by the tops of tilted
     # word boxes used to leave two disconnected fragments when the bridging
     # word arrived later, and the paragraph reader mistook them for columns.
-    items = [([[x,y],[x+w,y],[x+w,y+h],[x,y+h]], text, row)
-             for row in rows for x,y,w,h,text in (row,)]
     groups=[]
-    for visual_line in ocr_visual_lines(items):
+    for visual_line in positioned_visual_lines(rows):
         current=[]
         right=None
         previous_height=0
-        for item in visual_line:
-            row=item[2]
+        for row in visual_line:
             x,y,w,h,_text=row
             if current and x-right > .9*max(h,previous_height):
                 groups.append(current)
@@ -130,7 +131,7 @@ def _visual_rows(rows):
     result=[]
     for group in groups:
         ordered = inline_reading_order(group, position=lambda row: row[0], text=lambda row: row[4])
-        text=' '.join(r[4] for r in ordered)
+        text = positioned_line_text(ordered)
         result.append(_union(group,text))
     return sorted(result,key=lambda r:(r[1],r[0]))
 
@@ -215,6 +216,7 @@ def tesseract_items(data):
     Preserve that line identity and its logical word order, splitting only a
     genuine gutter before passing the chunks to the paragraph reader.
     """
+    from ocr_text_layout import positioned_line_text
     items=[]
     lines={}
     line_columns = ('page_num', 'block_num', 'par_num', 'line_num')
@@ -239,7 +241,7 @@ def tesseract_items(data):
             chunks[-1].append(word)
             edge=max(edge if edge is not None else word[0],word[0]+word[2])
         for chunk in chunks:
-            text=' '.join(word[4] for word in sorted(chunk,key=lambda row:row[5]))
+            text = positioned_line_text(sorted(chunk, key=lambda row: row[5]))
             x,y,w,h,_text=_union(chunk,text)
             items.append(([[x,y],[x+w,y],[x+w,y+h],[x,y+h]],text,0.0))
     return items

@@ -8068,6 +8068,7 @@ class TranslationResultDialog(QDialog):
 
     def refresh_language(self, lang):
         old_text = self.text
+        old_lang = self.lang
         self.lang = normalize_interface_language(lang)
         self.text = TRANSLATION_RESULT_DIALOG_TEXT[self.lang]
         from interface_direction import apply_interface_direction
@@ -8096,6 +8097,10 @@ class TranslationResultDialog(QDialog):
         self.image_cancel_button.setText(image_text(self.lang, 'cancel'))
         self.image_cancel_button.setToolTip(tooltip_text(image_text(self.lang, 'cancel')))
         status = self._status_message
+        for key in ('reading', 'large', 'invalid', 'empty'):
+            if status == image_text(old_lang, key):
+                status = image_text(self.lang, key)
+                break
         for key, value in old_text.items():
             if value == status and key in self.text:
                 status = self.text[key]
