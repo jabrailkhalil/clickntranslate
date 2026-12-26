@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="library_modes_intro">Выберите то, что помогает вашему переводу. Режимы работают независимо; при отключении ваши записи сохраняются.</string>
+    <string name="library_modes_intro">Каждый режим можно включать и выключать отдельно. При отключении режима все записи сохраняются.</string>
     <string name="library_terms_mode">Свои термины</string>
-    <string name="library_terms_body">Задайте перевод имён и повторяющихся слов. Например, имя героя игры всегда будет одинаковым.</string>
+    <string name="library_terms_body">Задайте перевод имён и повторяющихся слов, чтобы, например, имя героя игры всегда звучало одинаково.</string>
     <string name="library_memory_mode">Исправленные переводы</string>
-    <string name="library_memory_body">Повторно используйте перевод, который вы исправили в карточке результата. Одинаковые фразы будут переводиться одинаково.</string>
+    <string name="library_memory_body">Исправьте перевод в карточке результата. Приложение запомнит его и использует при повторном появлении фразы.</string>
     <string name="library_preservation_mode">Не переводить надписи</string>
-    <string name="library_preservation_body">Оставляйте точные слова на экране как есть: звуки, подписи или имена, которые вы добавили сами.</string>
+    <string name="library_preservation_body">Добавьте имена, подписи и звуковые эффекты, которые нужно оставлять на экране без перевода.</string>
     <string name="library_manage_count">Открыть записи (%1$d)</string>
-    <string name="library_manga_pack">Звуки японской манги</string>
-    <string name="library_manga_pack_body">Необязательный встроенный набор звуков. Подходящие японские надписи остаются без перевода; весь список слов не засоряет ваш глоссарий.</string>
+    <string name="library_manga_pack">Японские звукоподражания из манги</string>
+    <string name="library_manga_pack_body">Встроенный набор японских звукоподражаний. Когда он включён, эти надписи остаются без перевода. Слова из набора не добавляются в глоссарий.</string>
     <string name="setup_simple_appearance">Выберите удобное оформление. Его можно поменять в настройках.</string>
     <string name="floating_keep_visible">Оставлять кнопку на экране</string>
     <string name="floating_keep_visible_body">Выключено: кнопка скрывается через 45 секунд без действий или после закрытия карточки перевода. Вернуть её можно из уведомления захвата. Карточка закрывается после чтения; «Закрепить» оставляет её открытой.</string>

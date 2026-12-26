@@ -18,6 +18,7 @@ import dev.clickn.translate.glossary.TranslationGlossaryDao
 import dev.clickn.translate.glossary.TranslationGlossaryDatabase
 import dev.clickn.translate.network.DebugHttpWireLoggingInterceptor
 import dev.clickn.translate.network.NetworkPerformanceEventListener
+import dev.clickn.translate.network.ScreenWakeConnections
 import dev.clickn.translate.ocr.OcrEngine
 import dev.clickn.translate.ocr.RoutingOcrEngine
 import dev.clickn.translate.translate.GoogleMlKitDownloadedLanguageProvider
@@ -76,6 +77,7 @@ object AppModule {
     fun provideOkHttp(
         privateCleartextInterceptor: PrivateCleartextInterceptor,
         performanceDiagnostics: RuntimePerformanceDiagnostics,
+        connections: ScreenWakeConnections,
     ): OkHttpClient = OkHttpClient.Builder().apply {
         connectTimeout(15, SECONDS)
         writeTimeout(60, SECONDS)
@@ -87,7 +89,7 @@ object AppModule {
         if (BuildConfig.DEBUG) {
             addInterceptor(DebugHttpWireLoggingInterceptor())
         }
-    }.build()
+    }.build().also { connections.attach(it.connectionPool) }
 }
 
 @Module

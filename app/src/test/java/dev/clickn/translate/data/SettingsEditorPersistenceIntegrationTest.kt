@@ -141,7 +141,7 @@ class SettingsEditorPersistenceIntegrationTest {
         baseUrl = "https://late.example.invalid/v1", apiKey = "synthetic-after", model = "late-model")
 
     private suspend fun withOwnedStore(action: suspend (SettingsRepository, File) -> Unit) {
-        val parent = File(System.getProperty("java.io.tmpdir")).canonicalFile
+        val parent = File(checkNotNull(System.getProperty("java.io.tmpdir"))).canonicalFile
         val root = Files.createTempDirectory(parent.toPath(), "settings-editor-state-").toFile()
         val job = SupervisorJob()
         val scope = CoroutineScope(job + Dispatchers.IO)

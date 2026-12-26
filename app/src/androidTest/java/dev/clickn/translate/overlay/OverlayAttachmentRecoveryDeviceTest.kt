@@ -44,13 +44,19 @@ import org.junit.runner.RunWith
 class OverlayAttachmentRecoveryDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun windowContext(): Context {
-        val app = instrumentation.targetContext
-        val display = checkNotNull(app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY))
-        val screen = app.createDisplayContext(display)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-            screen.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) else screen
+    private companion object {
+        // Android 11 caps the number of window contexts without attached views.
+        // Share only the real display host. Each case still owns its proxy and windows.
+        val overlayContext: Context by lazy {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext
+            val display = checkNotNull(app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY))
+            val screen = app.createDisplayContext(display)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                screen.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null) else screen
+        }
     }
+
+    private fun windowContext(): Context = overlayContext
 
     private class WindowFixture(base: Context) : ContextWrapper(base) {
         var reject = true
@@ -169,6 +175,18 @@ class OverlayAttachmentRecoveryDeviceTest {
             layout()
             val list = descendants(root).filterIsInstance<android.widget.ListView>().single()
             val input = descendants(root).filterIsInstance<android.widget.EditText>().single()
+            val arrow = descendants(root).filterIsInstance<TextView>().single { it.text in setOf("→", "←") }
+            val slots = arrow.parent as LinearLayout
+            val source = slots.getChildAt(0)
+            val target = slots.getChildAt(2)
+            for (direction in listOf(View.LAYOUT_DIRECTION_RTL, View.LAYOUT_DIRECTION_LTR)) {
+                root.layoutDirection = direction
+                layout()
+                assertTrue(source.isSelected && !target.isSelected)
+                assertEquals(direction == View.LAYOUT_DIRECTION_RTL, source.left > target.left)
+                assertEquals("The arrow must point from source to target",
+                    if (source.left > target.left) "←" else "→", arrow.text.toString())
+            }
             val initialHeight = list.height
             val available = list.adapter.count
             val ja = (0 until available).first { (list.adapter.getItem(it) as? dev.clickn.translate.data.Language)?.code == "ja" }
@@ -372,6 +390,58 @@ class OverlayAttachmentRecoveryDeviceTest {
                 }
             } finally { instrumentation.runOnMainSync { panel.dismiss() } }
         }
+    }
+
+    @Test fun readingCardOnlyLooksUpWordsOnShortTapsInsideTheText() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val context = windowContext()
+        val card = TranslationCardOverlay(context)
+        val words = mutableListOf<String>()
+        val source = "Hello readers"
+        try {
+            instrumentation.runOnMainSync {
+                card.show(source, "Translation", null, Settings(dictionaryTapLookupEnabled = true),
+                    onEnglishWordTapped = { word, anchor ->
+                        assertTrue(anchor.width() > 0 && anchor.height() > 0)
+                        words += word
+                    })
+            }
+            instrumentation.waitForIdleSync()
+            instrumentation.runOnMainSync {
+                assertTrue(card.isShown())
+                fun visit(root: View): List<TextView> = when (root) {
+                    is TextView -> listOf(root)
+                    is ViewGroup -> (0 until root.childCount).flatMap { visit(root.getChildAt(it)) }
+                    else -> emptyList()
+                }
+                val label = WindowInspector.getGlobalWindowViews().flatMap { visit(it) }
+                    .single { it.text.toString() == source }
+                val layout = requireNotNull(label.layout)
+                val x = label.totalPaddingLeft + layout.getPrimaryHorizontal(2)
+                val y = label.totalPaddingTop + layout.getLineBottom(0) / 2f
+                var time = SystemClock.uptimeMillis()
+                fun gesture(at: Float, drag: Boolean = false) {
+                    fun send(action: Int, touchX: Float, delay: Long) {
+                        val event = MotionEvent.obtain(time, time + delay, action, touchX, at, 0)
+                        try { label.dispatchTouchEvent(event) } finally { event.recycle() }
+                    }
+                    send(MotionEvent.ACTION_DOWN, x, 0)
+                    if (drag) send(MotionEvent.ACTION_MOVE, label.width - 1f, 20)
+                    send(MotionEvent.ACTION_UP, x, 40)
+                    time += 600
+                }
+                gesture(y, drag = true)
+                assertTrue("a drag that returns to the same letter", words.isEmpty())
+                assertTrue(label.totalPaddingTop > 0)
+                gesture(0f)
+                assertTrue("the area above the first line", words.isEmpty())
+                gesture(y)
+                assertEquals(listOf("Hello"), words)
+                card.setSourceWordLookupEnabled(false)
+                gesture(y)
+                assertEquals(listOf("Hello"), words)
+            }
+        } finally { instrumentation.runOnMainSync { card.dismiss() } }
     }
 
     @Test fun emptyTranslationCannotReplaceClipboardFromTheCopyPanel() {

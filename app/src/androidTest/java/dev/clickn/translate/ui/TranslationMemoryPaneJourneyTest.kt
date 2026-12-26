@@ -20,7 +20,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.clickn.translate.R
 import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.translate.TranslationMemoryEntity
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.util.Locale
@@ -84,7 +83,7 @@ class TranslationMemoryPaneJourneyTest {
                 }
                 activity.setContent {
                     CompositionLocalProvider(LocalContext provides paneContext, LocalConfiguration provides config) {
-                        ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                        activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                             Surface(Modifier.fillMaxSize()) {
                                 TranslationMemoryPane(
                                     entries = rows.value,
@@ -148,7 +147,7 @@ class TranslationMemoryPaneJourneyTest {
                 val revisedTranslation = "Посадка у восьмой платформы"
                 fields[0].performTextReplacement(revisedSource)
                 fields[1].performTextReplacement(revisedTranslation)
-                save.assertIsEnabled().performClick()
+                save.assertIsDisplayed().assertIsEnabled().performClick()
                 compose.onNodeWithText(label(R.string.library_write_failed)).assertIsDisplayed()
                 capture(output, "05-write-retry")
                 fields[0].assertTextContains(revisedSource)

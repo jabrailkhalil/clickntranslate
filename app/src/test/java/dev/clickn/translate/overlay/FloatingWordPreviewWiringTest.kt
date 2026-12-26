@@ -41,7 +41,7 @@ class FloatingWordPreviewWiringTest {
         listOf(
             "onEnglishWordTapped",
             "attachEnglishWordTapListener",
-            "floatingEnglishWordAt(textView.text, offset)",
+            "observeWordTaps",
             "showEnglishWordPreview",
             "FloatingWordPreviewContent",
         ).forEach { marker -> assertTrue(marker, card.contains(marker)) }
@@ -88,8 +88,13 @@ class FloatingWordPreviewWiringTest {
         )
 
         assertTrue(floatingBuilder.contains("configureFloatingEnglishWordTap(contentView)"))
-        assertTrue(manager.contains("textView.getOffsetForPosition(x, y)"))
-        assertTrue(manager.contains("floatingEnglishWordAt(textView.text, offset)"))
+        assertTrue(manager.contains("textView.observeWordTaps"))
+        val tap = source("app/src/main/java/dev/clickn/translate/overlay/WordTap.kt")
+        assertTrue(tap.contains("gesture.isTap(event) && !hasSelection()"))
+        assertTrue(tap.contains("textView.getOffsetForPosition(x, y)"))
+        assertTrue(tap.contains("floatingEnglishWordAt(textView.text, index)"))
+        assertTrue(tap.contains("layout.getSelectionPath("))
+        assertTrue(tap.contains("touchX < wordLeft || touchX >= wordRight"))
         assertTrue(manager.contains("showFloatingWordHighlight(textView, hit)"))
         assertTrue(manager.contains("BackgroundColorSpan(translationActionMarkerColor(accent))"))
         assertTrue(manager.contains("onPreviewDismissed = ::readingWordDismissed"))

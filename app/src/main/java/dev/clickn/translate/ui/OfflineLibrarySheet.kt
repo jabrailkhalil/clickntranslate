@@ -1,6 +1,5 @@
 package dev.clickn.translate.ui
 
-import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,7 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.clickn.translate.R
-import dev.clickn.translate.data.Settings
+import dev.clickn.translate.data.TranslationSelectionSnapshot
 import dev.clickn.translate.data.TranslatorEngine
 import dev.clickn.translate.data.chineseToolsRelevant
 import dev.clickn.translate.data.languageDisplayName
@@ -25,13 +24,16 @@ import androidx.work.WorkInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.clickn.translate.llm.LlmModelKind
+import dev.clickn.translate.llm.LocalLlmDeviceCapability
 import dev.clickn.translate.translate.MlKitLanguagePolicy
 import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel, onAdvanced: (String) -> Unit) {
+internal fun OfflineLibrarySheet(selection: TranslationSelectionSnapshot, viewModel: MobileViewModel, onAdvanced: (String) -> Unit) {
+    val settings = selection.settings
     val models by viewModel.modelState.collectAsState()
+    val localLlmSupported = remember { LocalLlmDeviceCapability.supportsNativeInference() }
     val locale = LocalContext.current.resources.configuration.locales[0]
     val scope = rememberCoroutineScope()
     var openingLocalModel by remember { mutableStateOf(false) }
@@ -73,7 +75,7 @@ internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel,
         item { LanguagePair(pair, { languagePicker = "source" }, { languagePicker = "target" }, {
             val oldSource = source; source = target; target = oldSource
         }) }
-        item { Button(onClick = { viewModel.downloadOfflinePair(pair) }, enabled = workSnapshot != null && !busy && pairWork.isEmpty(),
+        item { Button(onClick = { viewModel.downloadOfflinePair(pair, selection) }, enabled = workSnapshot != null && !busy && pairWork.isEmpty(),
             modifier = Modifier.fillMaxWidth().testTag("offline-pair-apply")) {
             Text(stringResource(if (pairInstalled) R.string.offline_use_installed_pair else R.string.refine_download_pair))
         } }
@@ -140,6 +142,7 @@ internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel,
                 })
         }
         item { HorizontalDivider(); Text(stringResource(R.string.refine_large_engines), style = MaterialTheme.typography.titleMedium) }
+        if (!localLlmSupported) item { Text(stringResource(R.string.err_llm_device_unsupported)) }
         val largeEngines = listOf(TranslatorEngine.LOCAL_HY_MT2 to LlmModelKind.HY_MT2_1_8B_Q4_K_M,
             TranslatorEngine.LOCAL_SAKURA to LlmModelKind.SAKURA_1_5B_Q4)
         largeEngines.filter { (engine, _) -> engine != TranslatorEngine.LOCAL_SAKURA ||
@@ -148,7 +151,6 @@ internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel,
             item {
                 Text(kind.displayName, style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(if (engine == TranslatorEngine.LOCAL_HY_MT2) R.string.refine_hymt_size else R.string.refine_sakura_size))
-                if (Build.VERSION.SDK_INT < 33) Text(stringResource(R.string.refine_android13))
                 OutlinedButton(onClick = {
                     openingLocalModel = true
                     scope.launch {
@@ -162,7 +164,7 @@ internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel,
                             onAdvanced("translate")
                         } finally { openingLocalModel = false }
                     }
-                }, enabled = Build.VERSION.SDK_INT >= 33 && !openingLocalModel) { Text(stringResource(R.string.mobile_manage_models)) }
+                }, enabled = localLlmSupported && !openingLocalModel) { Text(stringResource(R.string.mobile_manage_models)) }
             }
         }
         if (!showSpecialized && !chineseToolsRelevant(settings.targetLang, locale) && settings.translatorEngine != TranslatorEngine.LOCAL_SAKURA) item {
@@ -171,6 +173,7 @@ internal fun OfflineLibrarySheet(settings: Settings, viewModel: MobileViewModel,
     }
     if (languagePicker.isNotEmpty()) ModalBottomSheet(onDismissRequest = { languagePicker = "" },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        SheetSystemBars()
         val isSource = languagePicker == "source"
         val selected = if (isSource) source else target
         LanguageSheet(isSource, selected, allowAuto = false, mlKitOnly = true, pinned = settings.pinnedLanguages,

@@ -9,6 +9,16 @@ import zipfile
 from pathlib import Path
 
 
+def signer_command(tools):
+    # Windows ships only a batch wrapper. Invoke the SDK's own JAR directly
+    # so paths with spaces and shell metacharacters stay separate arguments.
+    if os.name == "nt":
+        home = os.environ.get("JAVA_HOME")
+        java = Path(home) / "bin" / "java.exe" if home else "java"
+        return [java, "-jar", tools / "lib" / "apksigner.jar"]
+    return [tools / "apksigner"]
+
+
 def prepare(current, output):
     sdk = Path(os.environ["ANDROID_HOME"])
     tools = sdk / "build-tools" / "35.0.0"
@@ -20,9 +30,10 @@ def prepare(current, output):
         raise ValueError("Expected the disposable ClicknTranslate debug application")
     code, version = int(identity[1]), identity[2]
     output.mkdir(parents=True, exist_ok=True)
+    signer = signer_command(tools)
 
     def fingerprint(file):
-        details = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", file], text=True)
+        details = subprocess.check_output([*signer, "verify", "--print-certs", file], text=True)
         match = re.search(r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$", details, re.M)
         if not match:
             raise ValueError("No APK signing certificate")
@@ -58,7 +69,7 @@ def prepare(current, output):
             subprocess.run([tools / "zipalign", "-P", "16", "-f", "4", raw, aligned], check=True)
             # The SDK debug keystore uses the Android tooling's public default password.
             env = dict(os.environ, APK_QA_DEBUG_PASSWORD="android")
-            subprocess.run([tools / "apksigner", "sign", "--ks", keystore, "--ks-key-alias", "androiddebugkey",
+            subprocess.run([*signer, "sign", "--ks", keystore, "--ks-key-alias", "androiddebugkey",
                             "--ks-pass", "env:APK_QA_DEBUG_PASSWORD", "--key-pass", "env:APK_QA_DEBUG_PASSWORD",
                             "--out", signed, aligned], env=env, check=True)
             if fingerprint(signed) != expected_certificate:

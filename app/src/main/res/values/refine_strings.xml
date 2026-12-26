@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources><string name="refine_add_shortcut">Add a picture shortcut</string>
-    <string name="refine_android13">Available on Android 13 or newer</string>
     <string name="refine_brand_logo">Logo</string>
     <string name="refine_brand_mascot">Doc</string>
     <string name="refine_capture_ready">Screen capture</string>
@@ -21,7 +20,7 @@
     <string name="refine_floating_body">Size, transparency and screen position</string>
     <string name="refine_general">Language and appearance</string>
     <string name="refine_general_body">Interface language, themes and color</string>
-    <string name="refine_hymt_size">Hy-MT2, about 1.13 GB, multilingual. Requires Android 13 or newer.</string>
+    <string name="refine_hymt_size">Hy-MT2, about 1.13 GB, multilingual.</string>
     <string name="refine_icon">Logo and home-screen icon</string>
     <string name="refine_icon_error">Could not use this image or add the shortcut. Choose another image or check launcher support.</string>
     <string name="refine_input">Typing translation</string>

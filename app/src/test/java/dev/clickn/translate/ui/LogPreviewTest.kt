@@ -8,6 +8,40 @@ import org.junit.Test
 
 class LogPreviewTest {
 
+    @Test fun onlyReportCopySuccessWhenTheClipboardAcceptedTheText() {
+        val short = "One entry"
+        val attempts = mutableListOf<String>()
+        assertEquals(LogCopyResult.FULL, copyLogText(short, attempts::add))
+        assertEquals(listOf(short), attempts)
+        attempts.clear()
+        assertEquals(LogCopyResult.FAILED, copyLogText(short) {
+            attempts += it
+            false
+        })
+        assertEquals(listOf(short), attempts)
+
+        val prefix = "A".repeat(64 * 1024 - 1)
+        val long = prefix + "👍🏽" + "Z".repeat(100)
+        for (acceptPrefix in listOf(false, true)) {
+            attempts.clear()
+            val result = copyLogText(long) {
+                attempts += it
+                acceptPrefix && it == prefix
+            }
+            assertEquals(listOf(long, prefix), attempts)
+            assertEquals(if (acceptPrefix) LogCopyResult.PREFIX else LogCopyResult.FAILED, result)
+        }
+    }
+
+    @Test fun oversizedCopyOnlyAttemptsAWholeGlyphPrefix() {
+        val prefix = "A".repeat(64 * 1024 - 1)
+        val huge = prefix + "e\u0301" + "Z".repeat(256 * 1024)
+        val attempts = mutableListOf<String>()
+        assertEquals(LogCopyResult.PREFIX, copyLogText(huge, attempts::add))
+        assertEquals(listOf(prefix), attempts)
+        assertEquals(LogCopyResult.FAILED, copyLogText(huge) { false })
+    }
+
     @Test fun clipboardAndShareTitlesIdentifyTheAppActivityLog() {
         val names = mapOf("ru" to "Журнал Click'n'Translate", "es" to "Registro de Click'n'Translate")
         for ((lang, expected) in names) {
@@ -80,6 +114,21 @@ class LogPreviewTest {
             assertEquals(case.name, case.expectedText, actual.text)
             assertEquals(case.name, case.expectedTruncated, actual.truncated)
             assertEquals(case.name, case.expectedOmittedChars, actual.omittedChars)
+        }
+    }
+
+    @Test
+    fun previewKeepsWholeGraphemesAtTheCharacterLimit() {
+        val prefix = "A"
+        for (glyph in listOf("𠮷", "e\u0301", "م\u064e", "❤️", "👍🏽", "👩‍💻", "🇪🇸", "1️⃣")) {
+            val text = prefix + glyph + "Z"
+            for (inside in 1 until glyph.length) {
+                val truncated = previewLogText(text, maxChars = prefix.length + inside)
+                assertEquals("$glyph at $inside", prefix, truncated.text)
+                assertTrue(truncated.truncated)
+                assertEquals(glyph.length + 1, truncated.omittedChars)
+            }
+            assertEquals(prefix + glyph, previewLogText(text, prefix.length + glyph.length).text)
         }
     }
 

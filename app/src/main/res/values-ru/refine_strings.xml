@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources><string name="refine_add_shortcut">Добавить ярлык с картинкой</string>
-    <string name="refine_android13">Доступно на Android 13 или новее</string>
     <string name="refine_brand_logo">Логотип</string>
     <string name="refine_brand_mascot">Док</string>
     <string name="refine_capture_ready">Захват экрана</string>
@@ -21,7 +20,7 @@
     <string name="refine_floating_body">Размер, прозрачность и положение на экране</string>
     <string name="refine_general">Язык и оформление</string>
     <string name="refine_general_body">Язык интерфейса, темы и цвет</string>
-    <string name="refine_hymt_size">Hy-MT2, около 1,13 ГБ, многоязычная модель. Нужен Android 13 или новее.</string>
+    <string name="refine_hymt_size">Hy-MT2, около 1,13 ГБ, многоязычная модель.</string>
     <string name="refine_icon">Логотип и значок на рабочем столе</string>
     <string name="refine_icon_error">Не удалось применить картинку или добавить ярлык. Выбери другую картинку либо проверь, поддерживает ли это рабочий стол.</string>
     <string name="refine_input">Перевод при вводе</string>

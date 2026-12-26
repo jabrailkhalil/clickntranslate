@@ -2,12 +2,50 @@
 package dev.clickn.translate.gallery
 
 import dev.clickn.translate.data.OcrEngineKind
+import dev.clickn.translate.data.OpenAiRequestOptions
+import dev.clickn.translate.data.Settings
 import dev.clickn.translate.data.TranslatorEngine
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GalleryTranslationWorkPolicyTest {
+    @Test fun unsupportedSakuraPairsRequireNetworkOnlyOnCapableDevicesAndNeverEnableImages() {
+        val policy = GalleryTranslationWorkPolicy
+        val ocr = OcrEngineKind.ML_KIT_AUTO
+        val engine = TranslatorEngine.LOCAL_SAKURA
+        for (capable in listOf(false, true)) {
+            for ((source, target) in listOf("ja-JP" to "zh-CN", "ja" to "en", "en" to "zh-CN")) {
+                val route = policy.resolvedTranslator(engine, source, target, capable)
+                val fallback = capable && (source == "en" || target == "en")
+                assertEquals(if (fallback) TranslatorEngine.OPENAI else engine, route)
+                assertEquals(fallback, policy.requiresNetwork(ocr, route))
+                val settings = Settings(translatorEngine = engine, sourceLang = source, targetLang = target,
+                    ocrEngine = ocr, openAiRequestOptions = OpenAiRequestOptions(sendScreenImage = true))
+                assertEquals(false, policy.sendsImageToTranslator(settings))
+                assertEquals(false, policy.sendsImageToOcr(settings))
+            }
+        }
+    }
+
+    @Test fun imageRecipientsMatchTheActualOcrAndTranslationRoutes() {
+        val remoteOcr = setOf(OcrEngineKind.TENCENT, OcrEngineKind.YOUDAO, OcrEngineKind.BAIDU,
+            OcrEngineKind.PADDLE_AI_STUDIO, OcrEngineKind.UMI_OCR, OcrEngineKind.LUNA_OCR)
+        val imageTranslators = setOf(TranslatorEngine.OPENAI, TranslatorEngine.ANTHROPIC)
+        for (engine in TranslatorEngine.entries) for (ocr in OcrEngineKind.entries) {
+            for (enabled in listOf(false, true)) {
+                val selection = Settings(ocrEngine = ocr, translatorEngine = engine,
+                    openAiRequestOptions = OpenAiRequestOptions(sendScreenImage = enabled))
+                val description = "$engine / $ocr / share image $enabled"
+                val direct = engine == TranslatorEngine.YOUDAO_PICTRANS
+                assertEquals(description, !direct && ocr in remoteOcr,
+                    GalleryTranslationWorkPolicy.sendsImageToOcr(selection))
+                assertEquals(description, direct || (enabled && engine in imageTranslators),
+                    GalleryTranslationWorkPolicy.sendsImageToTranslator(selection))
+            }
+        }
+    }
+
     @Test fun redeliveredWorkersIgnoreAllTerminalTaskStates() {
         val runnable = setOf(GalleryTaskStatus.QUEUED, GalleryTaskStatus.RUNNING, GalleryTaskStatus.WAITING_RETRY)
         for (status in GalleryTaskStatus.entries) assertEquals(status.name, status in runnable, canProcessGalleryTask(status))

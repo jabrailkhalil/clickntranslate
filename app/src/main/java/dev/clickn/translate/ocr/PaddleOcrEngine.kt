@@ -581,6 +581,16 @@ class PaddleOcrEngine @Inject constructor(
                     val latin = ArabicLatinCropRefiner.refine(row.crop, vowel, latinBudget, checkActive) { probe(it, false) }
                     results[row.boxIndex] = ArabicWordMarks.refine(src, byId.getValue(row.boxIndex), latin, markBudget, checkActive, ::probe)
                 }
+                // Vowels take priority. Use only remaining word probes for clipped leading letters.
+                for (row in prepared) {
+                    if (markBudget.exhausted) break
+                    checkActive()
+                    val line = results[row.boxIndex] ?: continue
+                    results[row.boxIndex] = ArabicWordMarks.restoreInitial(src, byId.getValue(row.boxIndex), line,
+                        markBudget, checkActive) { word, compact ->
+                        recognizeCrop(word, row.orientation, model.recognizer, model.environment, runId, row.boxIndex, compact)
+                    }
+                }
             }
             results
         }

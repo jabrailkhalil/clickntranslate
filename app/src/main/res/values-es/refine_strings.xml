@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources><string name="refine_add_shortcut">Añadir acceso directo con imagen</string>
-    <string name="refine_android13">Disponible a partir de Android 13</string>
     <string name="refine_brand_logo">Logotipo</string>
     <string name="refine_brand_mascot">Doc</string>
     <string name="refine_capture_ready">Captura de pantalla</string>
@@ -21,7 +20,7 @@
     <string name="refine_floating_body">Tamaño, transparencia y posición</string>
     <string name="refine_general">Idioma y apariencia</string>
     <string name="refine_general_body">Idioma, temas y colores</string>
-    <string name="refine_hymt_size">Hy-MT2, unos 1,13 GB, multilingüe. Requiere Android 13 o posterior.</string>
+    <string name="refine_hymt_size">Hy-MT2, unos 1,13 GB, multilingüe.</string>
     <string name="refine_icon">Logotipo e icono de inicio</string>
     <string name="refine_icon_error">No se pudo usar la imagen o añadir el acceso. Elige otra imagen o comprueba el lanzador.</string>
     <string name="refine_input">Traducción al escribir</string>

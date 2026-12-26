@@ -94,7 +94,7 @@ internal class SettingsImportJournal(
         if (!activation.exists()) {
             // Unactivated bootstrap, or cleanup after a durable terminal decision.
             // Neither state can own an unfinished store mutation.
-            atomic.delete()
+            deleteInactiveFiles()
             check(!hasRecord(root)) { "Could not remove unpublished import intent." }
             syncDirectoryAction(root)
             cleanUnpublishedStaging()
@@ -168,9 +168,21 @@ internal class SettingsImportJournal(
         // makes interruption between this removal and AtomicFile.delete safe to discard.
         check(File(root, ACTIVE_MARKER).delete()) { "Could not remove private import activation." }
         syncDirectoryAction(root)
-        atomic.delete()
+        deleteInactiveFiles()
         check(!hasRecord(root)) { "Could not remove completed import record." }
         syncDirectoryAction(root)
+    }
+
+    private fun deleteInactiveFiles() {
+        check(!File(root, ACTIVE_MARKER).exists()) { "An active import still owns its record." }
+        val staged = File(root, "$FILE_NAME.new")
+        ensureNoLinks(staged)
+        // Older AtomicFile implementations only remove the base and its .bak file.
+        // A leftover .new file would keep startup waiting for an inactive import.
+        if (staged.exists()) {
+            check(staged.isFile && staged.delete()) { "Could not remove staged import intent." }
+        }
+        atomic.delete()
     }
 
     private fun update(

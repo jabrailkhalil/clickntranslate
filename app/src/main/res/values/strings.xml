@@ -124,8 +124,8 @@
     <string name="gallery_confirm_ocr">OCR: %1$s</string>
     <string name="gallery_confirm_translator">Translator: %1$s</string>
     <string name="gallery_confirm_create">Translate images</string>
-    <string name="gallery_confirm_create_dialog_title">Notice</string>
-    <string name="gallery_confirm_create_dialog_confirm">OK</string>
+    <string name="gallery_confirm_create_dialog_title">Translate images?</string>
+    <string name="gallery_confirm_create_dialog_confirm">Translate</string>
     <plurals name="gallery_confirm_create_dialog_message">
         <item quantity="one">%1$d image will be translated. Processing can continue in the background.</item>
         <item quantity="other">%1$d images will be translated. Processing can continue in the background.</item>
@@ -135,7 +135,10 @@
     <string name="gallery_tasks_title">Translation tasks</string>
     <string name="gallery_tasks_new">New task</string>
     <string name="gallery_tasks_empty">No gallery translation tasks yet.</string>
-    <string name="gallery_task_images">%1$d images</string>
+    <plurals name="gallery_task_images">
+        <item quantity="one">%1$d image</item>
+        <item quantity="other">%1$d images</item>
+    </plurals>
     <string name="gallery_task_settings_summary">Recognition engine — %1$s\nTranslator — %2$s\nLanguages — %3$s → %4$s</string>
     <string name="gallery_task_progress_label">Progress</string>
     <string name="gallery_task_duration">Duration %1$s</string>
@@ -162,8 +165,14 @@
     <string name="gallery_export_action">Save as…</string>
     <string name="gallery_export_floating_unavailable">Choose a display mode that places text on the image to export a translated image.</string>
     <string name="gallery_exporting">Exporting %1$d / %2$d</string>
-    <string name="gallery_export_success">Exported %1$d translated image(s).</string>
-    <string name="gallery_export_partial">Exported %1$d image(s); %2$d failed.</string>
+    <plurals name="gallery_export_success">
+        <item quantity="one">Saved %1$d file.</item>
+        <item quantity="other">Saved %1$d files.</item>
+    </plurals>
+    <plurals name="gallery_export_failed_count">
+        <item quantity="one">Could not save %1$d file.</item>
+        <item quantity="other">Could not save %1$d files.</item>
+    </plurals>
     <string name="gallery_export_empty">There are no successful results to export.</string>
     <string name="gallery_export_failed">Export failed: %1$s</string>
     <string name="gallery_preview_selected_name">Image %1$d</string>
@@ -187,8 +196,8 @@
     <string name="settings_source_lang">Source language</string>
     <string name="settings_target_lang">Target language</string>
     <string name="settings_language_conflict_title">Source and target languages must differ</string>
-    <string name="settings_source_language_conflict_message">The selected language is already the translation language. Choose a different language for the source.</string>
-    <string name="settings_target_language_conflict_message">The source uses this language. Choose a different language for the translation.</string>
+    <string name="settings_source_language_conflict_message">This language is already selected for the translation. Swap the source and translation languages?</string>
+    <string name="settings_target_language_conflict_message">This language is already selected for the source. Swap the source and translation languages?</string>
     <string name="settings_language_conflict_cannot_swap_message">Choose a specific source language before swapping. Automatic detection only works on the source side.</string>
     <string name="settings_language_swap_confirm">Swap</string>
     <string name="settings_language_swap_cancel">Cancel</string>
@@ -199,25 +208,25 @@
     <string name="settings_alpha">Opacity</string>
     <string name="settings_loop_interval">Loop interval (ms)</string>
     <string name="settings_streaming">Streaming translation (show as it streams)</string>
-    <string name="settings_send_screen_image">Send screen with translation</string>
-    <string name="settings_send_screen_image_hint">Include a screen image with the recognized text. The translation service can use it to check reading order, identify speakers, and resolve unclear wording. Uploading the image uses more data and takes longer.</string>
+    <string name="settings_send_screen_image">Send screenshots or gallery images with text</string>
+    <string name="settings_send_screen_image_hint">The translation service can receive a screenshot or the selected gallery image along with recognized text. The image helps with reading order, speakers and ambiguous phrases. Sending it uses more data and takes longer.</string>
     <string name="settings_image_detail">Image detail</string>
     <string name="settings_image_detail_value">Image detail: %1$s (%2$s)</string>
-    <string name="settings_image_detail_hint">Set the image detail sent to compatible services. Higher detail can help the model read small text and layout, at the cost of more tokens and time. Available values depend on the model.</string>
-    <string name="settings_image_detail_omit">Do not send</string>
+    <string name="settings_image_detail_hint">Service default still sends the image. Turn off image sharing to send only text to the translator. Higher detail helps with small text and layout but can use more tokens and time. Available levels depend on the model.</string>
+    <string name="settings_image_detail_omit">Service default</string>
     <string name="settings_image_detail_low">Low</string>
     <string name="settings_image_detail_auto">Auto</string>
     <string name="settings_image_detail_high">High</string>
     <string name="settings_image_detail_custom">Custom</string>
     <string name="settings_image_detail_custom_hint">Use letters, digits, periods, underscores, or hyphens for a custom image detail value.</string>
-    <string name="settings_request_value_omitted">not specified</string>
+    <string name="settings_request_value_omitted">parameter omitted</string>
     <string name="settings_thinking_mode">Thinking mode</string>
     <string name="settings_thinking_mode_hint">Enable reasoning for passages that need more interpretation. The model may take longer to respond and use more tokens. For everyday text, you can leave it off.</string>
     <string name="settings_reasoning_effort">Reasoning effort</string>
     <string name="settings_reasoning_effort_value">Reasoning effort: %1$s</string>
     <string name="settings_reasoning_effort_value_with_wire">Reasoning effort: %1$s (%2$s)</string>
     <string name="settings_reasoning_effort_hint">Choose how much time the model spends reasoning. Higher levels may use more tokens. Omit the setting to use the service default.</string>
-    <string name="settings_reasoning_effort_auto">Do not send</string>
+    <string name="settings_reasoning_effort_auto">Service default</string>
     <string name="settings_reasoning_effort_low">Low</string>
     <string name="settings_reasoning_effort_medium">Medium</string>
     <string name="settings_reasoning_effort_high">High</string>
@@ -436,8 +445,11 @@
     <string name="settings_tts_minimax_voice_tab_search">Find</string>
     <string name="settings_tts_minimax_voice_tab_clone">Clone</string>
     <string name="settings_tts_minimax_voice_tab_design">Design</string>
-    <string name="settings_tts_minimax_voice_search_placeholder">Search language, voice name, or Voice ID</string>
-    <string name="settings_tts_minimax_voice_results">%1$d voices</string>
+    <string name="settings_tts_minimax_voice_search_placeholder">Language, name or ID</string>
+    <plurals name="settings_tts_minimax_voice_results">
+        <item quantity="one">%1$d voice</item>
+        <item quantity="other">%1$d voices</item>
+    </plurals>
     <string name="settings_tts_minimax_voice_no_results">No matching voices.</string>
     <string name="settings_tts_minimax_account_voices">Account voices</string>
     <string name="settings_tts_minimax_account_refresh">Refresh account voices</string>
@@ -449,8 +461,8 @@
     <string name="settings_tts_minimax_voice_use">Use voice</string>
     <string name="settings_tts_minimax_voice_use_title">Use this voice?</string>
     <string name="settings_tts_minimax_voice_use_message">Use “%1$s” as the voice? Its language sample will also become your speech test text.</string>
-    <string name="settings_tts_minimax_voice_preview_cost_hint">Previewing a voice sends a billable synthesis request to MiniMax.</string>
-    <string name="settings_tts_minimax_voice_select_hint">Tap a voice to fill its Voice ID.</string>
+    <string name="settings_tts_minimax_voice_preview_cost_hint">MiniMax charges for voice previews.</string>
+    <string name="settings_tts_minimax_voice_select_hint">Tap a voice to use its ID.</string>
     <string name="settings_tts_minimax_clone_source">Source audio</string>
     <string name="settings_tts_minimax_clone_source_select">Choose source audio</string>
     <string name="settings_tts_minimax_clone_source_hint">Choose an MP3, M4A, or WAV recording of 10 seconds to 5 minutes, up to 20 MB. MiniMax requires personal or business verification for voice cloning.</string>
@@ -886,7 +898,7 @@
     <string name="settings_search_item_target_lang">Target language</string>
     <string name="settings_search_item_prompt">Prompt template</string>
     <string name="settings_search_item_streaming">Streaming translation</string>
-    <string name="settings_search_item_send_screen_image">Send screen with translation</string>
+    <string name="settings_search_item_send_screen_image">Send screenshots or gallery images with text</string>
     <string name="settings_search_item_image_detail">Image detail</string>
     <string name="settings_search_item_thinking_mode">Thinking mode</string>
     <string name="settings_search_item_reasoning_effort">Reasoning effort</string>
@@ -978,23 +990,23 @@
     <string name="log_copy">Copy to clipboard</string>
     <string name="log_share">Share logs</string>
     <string name="log_clear">Clear logs</string>
-    <string name="log_filter_all_format">All %1$d</string>
+    <string name="log_filter_all_format">All (%1$d)</string>
     <string name="log_filter_translate">Translate</string>
     <string name="log_filter_errors">Errors</string>
     <string name="log_filter_capture">Capture</string>
     <string name="log_empty_no_logs">Start screen capture to see activity in this log.</string>
     <string name="log_empty_no_match">No logs match the current filter</string>
-    <string name="log_load_more_format">Showing %1$d/%2$d. Load older logs</string>
-    <string name="log_all_loaded_format">All %1$d logs loaded</string>
+    <string name="log_load_more_format">Showing %1$d of %2$d. Load older entries</string>
+    <string name="log_all_loaded_format">All entries loaded (%1$d)</string>
     <string name="log_category_capture">Capture</string>
     <string name="log_category_ocr">OCR</string>
     <string name="log_category_translate">Translate</string>
     <string name="log_category_crash">Crash</string>
-    <string name="log_export_header_format">Click\'n\'Translate logs (%1$d entries)</string>
-    <string name="log_export_export_time">Exported at: </string>
-    <string name="log_export_source">Source: </string>
-    <string name="log_export_translated">Translation: </string>
-    <string name="log_export_image">OCR screenshot: </string>
+    <string name="log_export_header_format">Click\'n\'Translate log (entries: %1$d)</string>
+    <string name="log_export_export_time">Exported at:</string>
+    <string name="log_export_source">Source:</string>
+    <string name="log_export_translated">Translation:</string>
+    <string name="log_export_image">OCR screenshot:</string>
     <string name="log_card_source_format">Source: %1$s</string>
     <string name="log_card_translated_format">Translation: %1$s</string>
     <string name="log_capture_image_content_description">OCR screenshot used for this log entry</string>
@@ -1006,17 +1018,18 @@
     <string name="log_export_include_images_unavailable">No OCR screenshots in the current log filter</string>
     <string name="log_export_action">Export</string>
     <string name="log_export_cancel">Cancel</string>
-    <string name="log_snack_copied_format">Copied %1$d log entries to clipboard</string>
-    <string name="log_snack_copied_full">Copied full log to clipboard</string>
-    <string name="log_snack_copied_summary">The full log exceeded the clipboard limit. A summary was copied.</string>
+    <string name="log_snack_copied_format">Entries copied to clipboard: %1$d</string>
+    <string name="log_snack_copied_full">Copied the entire entry</string>
+    <string name="log_snack_copied_summary">Only the beginning was copied. Use Share for the full text.</string>
+    <string name="log_snack_copy_failed">Couldn’t copy. Try sharing the text instead.</string>
     <string name="log_share_chooser">Share / save logs</string>
     <string name="log_share_subject">Click\'n\'Translate logs</string>
     <string name="log_clipboard_label">Click\'n\'Translate logs</string>
     <string name="log_message_pair">Source → Translation</string>
-    <string name="log_action_expand_full">Expand full log</string>
+    <string name="log_action_expand_full">Show full entry</string>
     <string name="log_action_collapse">Collapse</string>
-    <string name="log_action_copy_full">Copy full log</string>
-    <string name="log_action_share_full">Share full log</string>
+    <string name="log_action_copy_full">Copy full entry</string>
+    <string name="log_action_share_full">Share full entry</string>
     <!-- Language picker -->
     <string name="lang_picker_search_placeholder">Search languages</string>
     <string name="lang_picker_no_match">No matching language</string>
@@ -1178,11 +1191,11 @@
     <string name="err_manga_ocr_rename_failed_format">rename %1$s → %2$s failed</string>
     <!-- 端侧 LLM 翻译 -->
     <string name="err_llm_not_ready">Install %1$s in the on-device translation settings before using it.</string>
-    <string name="err_llm_device_unsupported">On-device language models require Android 13 or later.</string>
+    <string name="err_llm_device_unsupported">Hy-MT2 and Sakura require an ARM64 processor and Android 13 or later.</string>
     <string name="err_llm_all_mirrors_failed_format">%1$s: all mirrors failed: %2$s</string>
     <string name="err_llm_rename_failed_format">rename %1$s → %2$s failed</string>
     <string name="llm_section_title">On-device LLM translator</string>
-    <string name="llm_section_hint">Hy-MT2 and Sakura run on this device. They require Android 13 or later and at least 8 GB of RAM. Use Wi-Fi for the model download.</string>
+    <string name="llm_section_hint">Hy-MT2 and Sakura run locally on ARM64 devices with Android 13 or later and at least 8 GB of RAM. Use Wi-Fi to download the models.</string>
     <string name="llm_download_button">Download model</string>
     <string name="llm_delete_button">Delete</string>
     <!-- Shared confirm dialog for deleting any of the three on-device models -->
@@ -1463,7 +1476,7 @@
     <string name="translation_correction_remember_summary">Reuse this correction the next time the same or similar source text is recognized.</string>
     <string name="translation_correction_glossary_format">Quick-add a term for %1$s</string>
     <string name="translation_correction_glossary_global">Quick-add a global term</string>
-    <string name="translation_correction_glossary_summary">Open the term editor to give a word or phrase its own translation.</string>
+    <string name="translation_correction_glossary_summary">Select this option to enter a word or phrase and its preferred translation.</string>
     <string name="translation_correction_glossary_source_hint">Source term</string>
     <string name="translation_correction_glossary_target_hint">Preferred translation</string>
     <string name="translation_correction_glossary_source_required">Source term cannot be empty</string>
@@ -1543,9 +1556,9 @@
     <string name="settings_translation_preset_download_models_done_format">Preset models ready: %1$s</string>
     <string name="settings_translation_preset_download_models_failed_format">Preset model download failed: %1$s</string>
     <string name="settings_translation_preset_missing_models_format">Install the models this preset needs, then apply it. Still missing: %1$s.</string>
-    <string name="settings_translation_preset_local_llm_unsupported">on-device LLM unsupported on this device</string>
-    <string name="settings_translation_preset_android_unsupported_title">Android version not supported</string>
-    <string name="settings_translation_preset_android_unsupported_message">A local model in this preset requires Android 13 or later.\nThis device runs Android %1$s.\n\nChoose an OCR engine or translator supported on this device.</string>
+    <string name="settings_translation_preset_local_llm_unsupported">local model unavailable on this device</string>
+    <string name="settings_translation_preset_android_unsupported_title">Device not supported</string>
+    <string name="settings_translation_preset_android_unsupported_message">This preset needs an ARM64 processor and Android 13 or later. This device runs Android %1$s.\n\nChoose a translator supported by this device.</string>
     <string name="settings_translation_preset_android_unsupported_confirm">Got it</string>
     <string name="settings_translation_preset_missing_llm_format">%1$s</string>
     <string name="settings_translation_preset_missing_paddle_format">PP-OCR %1$s</string>
@@ -1774,9 +1787,9 @@
     <string name="glossary_status_enabled">Enabled</string>
     <string name="glossary_status_disabled">Disabled</string>
     <string name="glossary_delete_confirm_title">Delete glossary entry?</string>
-    <string name="glossary_delete_confirm_message">Delete “%1$s -&gt; %2$s”? This cannot be undone.</string>
+    <string name="glossary_delete_confirm_message">Delete “%1$s → %2$s”? This cannot be undone.</string>
     <string name="glossary_duplicate_title">Duplicate glossary entry</string>
-    <string name="glossary_duplicate_message">This scope, language pair, source term, and case setting already match “%1$s” → “%2$s”. Change the saved translation to “%3$s”?</string>
+    <string name="glossary_duplicate_message">“%1$s” already has the translation “%2$s” for the same languages, scope and case setting. Replace it with “%3$s”?</string>
     <string name="glossary_duplicate_overwrite">Replace existing</string>
     <string name="glossary_category">Category</string>
     <string name="glossary_category_person">Person</string>
@@ -1792,7 +1805,7 @@
     <string name="glossary_add_menu_close">Close add menu</string>
     <string name="glossary_term_settings">Term settings</string>
     <string name="glossary_import_entry_title">Import from a JSON file</string>
-    <string name="glossary_import_entry_description">Paste or import several terms, then review the list before adding them.</string>
+    <string name="glossary_import_entry_description">Review the terms in a JSON file before importing them.</string>
     <string name="glossary_import_page_title">Batch import</string>
     <string name="glossary_import_file_title">Import from a JSON file</string>
     <string name="glossary_import_file_empty">No file selected</string>
@@ -1824,9 +1837,9 @@
     <string name="glossary_import_action_count">Import %1$d</string>
     <string name="glossary_import_success">Import finished. Added %1$d, replaced %2$d, and skipped %3$d.</string>
     <string name="glossary_import_invalid_file">This glossary file could not be read</string>
-    <string name="glossary_import_file_too_large">File is too large; the limit is 2 MB</string>
+    <string name="glossary_import_file_too_large">The file exceeds the 2 MB limit</string>
     <string name="glossary_import_open_failed">Unable to open the selected file</string>
-    <string name="glossary_import_failed">Import failed; the glossary was not changed</string>
+    <string name="glossary_import_failed">Import failed. The glossary is unchanged.</string>
     <string name="glossary_save_failed">Unable to save the glossary term</string>
     <string name="model_download_channel_name">Model downloads</string>
     <string name="model_download_notification_title">Downloading model</string>
@@ -2036,11 +2049,11 @@
     <string name="source_preservation_category">Keep source</string>
     <string name="source_preservation_empty">No source-preservation entries.</string>
     <string name="source_preservation_disable_all">Disable all source preservation</string>
-    <string name="source_preservation_disable_all_description">Switch this feature off to translate normally. Your saved entries will be available when you turn it on again.</string>
-    <string name="source_preservation_add">Add source preservation</string>
-    <string name="source_preservation_edit">Edit source preservation</string>
+    <string name="source_preservation_disable_all_description">Turn this switch on to translate text normally. Your entries stay saved. Turn it off to keep matching text in the original image again.</string>
+    <string name="source_preservation_add">Add text to keep</string>
+    <string name="source_preservation_edit">Edit text to keep</string>
     <string name="source_preservation_source">Exact source text</string>
-    <string name="source_preservation_delete_title">Delete source preservation?</string>
+    <string name="source_preservation_delete_title">Remove this text from the list?</string>
     <string name="source_preservation_delete_message">Remove “%1$s” from the preservation list? The next time the app recognizes it, it can translate and replace it.</string>
     <string name="translation_library_help_preserve_title">Keep source artwork</string>
     <string name="translation_library_help_preserve_body">Save an entire recognized block to keep its original lettering on screen. Matching the whole block lets surrounding sentences translate normally. The Japanese manga sound-effect list has its own switch and starts off.</string>
@@ -2075,4 +2088,6 @@
         <item quantity="other">%1$d models</item>
     </plurals>
     <string name="region_picker_save_failed">Could not save the selected area. Try again.</string>
+    <string name="gallery_confirm_image_recipients">Image recipients\n%1$s</string>
+    <string name="gallery_translator_text_fallback">%1$s (text only, %2$s does not support this language pair)</string>
 </resources>

@@ -7,7 +7,7 @@
     <string name="library_memory_body">Réutilisez les traductions que vous avez corrigées dans une fiche de résultat.</string>
     <string name="library_preservation_mode">Garder le texte original</string>
     <string name="library_preservation_body">Laissez tels quels les mots que vous ajoutez : bruitages, étiquettes ou noms.</string>
-    <string name="library_manage_count">Ouvrir les entrées (%1$d)</string>
+    <string name="library_manage_count">Gérer les entrées (%1$d)</string>
     <string name="library_manga_pack">Bruitages de mangas japonais</string>
     <string name="library_manga_pack_body">Pack intégré facultatif. Les bruitages japonais correspondants restent inchangés ; la liste complète ne remplit pas votre glossaire.</string>
     <string name="setup_simple_appearance">Choisissez un thème agréable. Vous pourrez le modifier plus tard.</string>

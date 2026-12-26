@@ -10,12 +10,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,16 +29,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -227,35 +236,69 @@ private fun VoiceManager(
     LaunchedEffect(baseUrl, apiKey) { if (canConnect) refresh() }
     Dialog(onDismissRequest = { if (!working) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        FullScreenDialogBars(MaterialTheme.colorScheme.background.luminance() > .5f)
         Scaffold(Modifier.fillMaxSize(), containerColor = MaterialTheme.colorScheme.background) { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).safeDrawingPadding()) {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.settings_tts_minimax_voice_manager_title)) },
-                    navigationIcon = { VoiceIcon(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, !working, close) },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SecondaryTabRow(selectedTabIndex = tab.ordinal) {
-                    VoiceTab.entries.forEach { section ->
-                        Tab(selected = tab == section, onClick = { tab = section }, text = { Text(stringResource(section.label)) })
+            BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).safeDrawingPadding()) {
+                // On short displays a tall keyboard leaves too little room for the first
+                // result. Keep Back in the search field while the header is collapsed.
+                val fontScale = LocalDensity.current.fontScale
+                val largeText = fontScale > 1.3f
+                // Use natural widths when three fixed columns would split a single word.
+                val scrollTabs = maxWidth < 320.dp * fontScale
+                val viewportWidth = maxWidth
+                val compactCatalog = tab == VoiceTab.CATALOG && (maxHeight < 320.dp || (largeText && maxHeight < 600.dp))
+                // Keep the search, cost warning and actionable match above a tall keyboard.
+                // Tabs return as soon as the keyboard closes, even in landscape.
+                val searchOnly = compactCatalog && WindowInsets.isImeVisible && (largeText || maxHeight < 240.dp)
+                Column(Modifier.fillMaxSize()) {
+                    if (!compactCatalog) {
+                        TopAppBar(
+                            title = { Text(stringResource(R.string.settings_tts_minimax_voice_manager_title),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            navigationIcon = { VoiceIcon(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, !working, close) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                }
-                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    when (tab) {
-                        VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh, { choice = it }) { id, language ->
-                            request {
-                                val sample = miniMaxVoicePreviewText(language, previewLocale)
-                                changeSample(sample)
-                                actions.preview(id, sample)
+                    if (!searchOnly) {
+                        val tabs: @Composable () -> Unit = {
+                            VoiceTab.entries.forEach { section ->
+                                if (scrollTabs) {
+                                    Tab(selected = tab == section, onClick = { tab = section },
+                                        modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(stringResource(section.label),
+                                            Modifier.widthIn(max = viewportWidth).padding(horizontal = 6.dp, vertical = 10.dp),
+                                            style = MaterialTheme.typography.titleSmall)
+                                    }
+                                } else {
+                                    Tab(selected = tab == section, onClick = { tab = section },
+                                        text = { Text(stringResource(section.label)) })
+                                }
                             }
                         }
-                        VoiceTab.CLONE -> CloneVoiceForm(baseUrl, apiKey, working) { choice = VoiceChoice.Clone(it) }
-                        VoiceTab.DESIGN -> DesignVoiceForm(baseUrl, apiKey, working, trial != null, playing, ::replay, actions.refine) {
-                            choice = VoiceChoice.Design(it)
+                        if (scrollTabs) SecondaryScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 0.dp, tabs = tabs)
+                        else SecondaryTabRow(selectedTabIndex = tab.ordinal, tabs = tabs)
+                    }
+                    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        when (tab) {
+                            VoiceTab.CATALOG -> VoiceCatalog(directory, canConnect, working, ::refresh,
+                                onEditQuery = { messages.currentSnackbarData?.dismiss() },
+                                inlineBack = if (compactCatalog) close else null,
+                                choose = { choice = it }) { id, language ->
+                                request {
+                                    val sample = miniMaxVoicePreviewText(language, previewLocale)
+                                    changeSample(sample)
+                                    actions.preview(id, sample)
+                                }
+                            }
+                            VoiceTab.CLONE -> CloneVoiceForm(baseUrl, apiKey, working) { choice = VoiceChoice.Clone(it) }
+                            VoiceTab.DESIGN -> DesignVoiceForm(baseUrl, apiKey, working, trial != null, playing, ::replay, actions.refine) {
+                                choice = VoiceChoice.Design(it)
+                            }
                         }
                     }
+                    // Reserve the message's own space so it cannot intercept the trial or a catalog action.
+                    SnackbarHost(messages)
                 }
-                // Reserve the message's own space so it cannot intercept the trial or a catalog action.
-                SnackbarHost(messages)
             }
         }
     }
@@ -330,40 +373,74 @@ private fun VoiceCatalog(
     canConnect: Boolean,
     busy: Boolean,
     onRefresh: () -> Unit,
+    onEditQuery: () -> Unit,
+    inlineBack: (() -> Unit)?,
     choose: (VoiceChoice) -> Unit,
     preview: (String, String) -> Unit,
 ) {
+    val results = rememberLazyListState()
     var query by remember { mutableStateOf("") }
+    fun editQuery(value: String) {
+        if (value == query) return
+        // On a short screen the previous operation's snackbar can fill the space
+        // between the search field and the keyboard, hiding the next match.
+        onEditQuery()
+        query = value
+        // Apply the new filter and list position together. A synchronous
+        // scroll during the dialog's initial measure can re-enter layout.
+        results.requestScrollToItem(0)
+    }
     val voices = directory.voices
     val account = remember(query, voices) { searchMiniMaxManagedVoices(query, voices) }
     val system = remember(query) { searchMiniMaxSystemVoices(query) }
+    val resultsFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val count = account.size + system.size
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 340.dp
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val compactSearch = (compact || LocalDensity.current.fontScale > 1.3f) && query.isNotBlank()
+        val showSections = !compactSearch || (account.isNotEmpty() && system.isNotEmpty())
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (compactSearch) 4.dp else 8.dp)) {
             OutlinedTextField(
-                value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder)) },
-                singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
+                value = query, onValueChange = ::editQuery, modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.settings_tts_minimax_voice_search_placeholder),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    // Clearing focus alone can reselect the editor on Android 8.
+                    // Hand navigation to the matches without choosing a paid preview.
+                    resultsFocus.requestFocus()
+                    keyboard?.hide()
+                }),
+                singleLine = true, leadingIcon = {
+                    if (inlineBack != null) VoiceIcon(Icons.AutoMirrored.Filled.ArrowBack, R.string.common_back, !busy, inlineBack)
+                    else Icon(Icons.Default.Search, null)
+                },
                 trailingIcon = if (query.isEmpty()) null else {
-                    { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
+                    { IconButton(onClick = { editQuery("") }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) } }
                 },
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.settings_tts_minimax_voice_results, system.size + account.size), style = MaterialTheme.typography.bodySmall)
-                IconButton(enabled = canConnect && !busy, onClick = onRefresh) {
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Default.Refresh, stringResource(R.string.settings_tts_minimax_account_refresh))
-                }
+            if (compactSearch) {
+                if (!compact) VoiceCatalogSummary(count, canConnect, busy, onRefresh)
+                // Leave room for the first match above the keyboard and retain the cost warning.
+                if (canConnect) VoiceHint(R.string.settings_tts_minimax_voice_preview_cost_hint, warning = true)
+                else VoiceHint(R.string.settings_tts_minimax_api_key_required)
+            } else {
+                VoiceCatalogSummary(count, canConnect, busy, onRefresh)
+                if (!compact) VoiceCatalogHints(canConnect)
             }
-            if (!compact) VoiceCatalogHints(canConnect)
 
-            LazyColumn(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f).focusRequester(resultsFocus).focusable(), state = results) {
                 if (system.isEmpty() && account.isEmpty() && query.isNotBlank()) {
-                    item("no-results") { Text(stringResource(R.string.settings_tts_minimax_voice_no_results), Modifier.padding(16.dp)) }
+                    item("no-results") {
+                        Text(stringResource(R.string.settings_tts_minimax_voice_no_results),
+                            Modifier.padding(horizontal = 16.dp, vertical = if (compactSearch) 4.dp else 16.dp),
+                            style = if (compactSearch) MaterialTheme.typography.bodySmall else LocalTextStyle.current)
+                    }
                 }
-                if (compact) item("hints") { VoiceCatalogHints(canConnect) }
+                if (compact && !compactSearch) item("hints") { VoiceCatalogHints(canConnect) }
                 if ((directory.loaded && query.isBlank()) || account.isNotEmpty()) {
-                    stickyHeader(key = "account-title") { VoiceSectionTitle(R.string.settings_tts_minimax_account_voices) }
+                    if (showSections) stickyHeader(key = "account-title") { VoiceSectionTitle(R.string.settings_tts_minimax_account_voices) }
                     if (account.isEmpty()) {
                         item("empty-account") {
                             Text(stringResource(R.string.settings_tts_minimax_account_empty), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -383,7 +460,7 @@ private fun VoiceCatalog(
                     }
                 }
                 if (system.isNotEmpty()) {
-                    stickyHeader(key = "system-title") { VoiceSectionTitle(R.string.settings_tts_system_voice) }
+                    if (showSections) stickyHeader(key = "system-title") { VoiceSectionTitle(R.string.settings_tts_system_voice) }
                     items(system, key = { "system/" + it.voiceId }) { voice ->
                         VoiceCatalogRow(
                             title = voice.name, subtitle = voice.language, detail = voice.voiceId, detailLines = 1,
@@ -396,7 +473,22 @@ private fun VoiceCatalog(
                 if (system.isEmpty() && account.isEmpty() && query.isBlank()) {
                     item("no-results") { Text(stringResource(R.string.settings_tts_minimax_voice_no_results), Modifier.padding(16.dp)) }
                 }
+                if (compactSearch) item("summary") {
+                    if (compact) VoiceCatalogSummary(count, canConnect, busy, onRefresh)
+                    VoiceHint(R.string.settings_tts_minimax_voice_select_hint)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun VoiceCatalogSummary(count: Int, canConnect: Boolean, busy: Boolean, onRefresh: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(pluralStringResource(R.plurals.settings_tts_minimax_voice_results, count, count), style = MaterialTheme.typography.bodySmall)
+        IconButton(enabled = canConnect && !busy, onClick = onRefresh) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Default.Refresh, stringResource(R.string.settings_tts_minimax_account_refresh))
         }
     }
 }
@@ -414,7 +506,8 @@ private fun VoiceCatalogHints(canConnect: Boolean) {
 private fun VoiceSectionTitle(label: Int) {
     Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
         Text(stringResource(label), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

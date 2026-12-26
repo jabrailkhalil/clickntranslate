@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import org.junit.Assert.*
@@ -45,7 +44,7 @@ class SwipeGuideJourneyTest {
             ActivityScenario.launch(MainActivity::class.java).use { session ->
                 session.onActivity { activity ->
                     activity.setContent {
-                        ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                        activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Column(
                                     Modifier.size(256.dp, 270.dp).background(MaterialTheme.colorScheme.surface)

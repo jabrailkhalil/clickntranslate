@@ -11,9 +11,26 @@ import time
 import xml.etree.ElementTree as ET
 
 
-STEPS = ("Interface language", "Choose a theme", "Choose your companion", "Languages and translation")
+SETUP_HEADINGS = (
+    ("mobile_strings.xml", "mobile_interface_language"),
+    ("polish_strings.xml", "polish_choose_theme"),
+    ("setup_hero_strings.xml", "setup_hero_title"),
+    ("setup_strings.xml", "engine_preferences"),
+)
 HOME_TITLE = "Understand anything."
 PERMISSION_PACKAGES = {"com.android.permissioncontroller", "com.google.android.permissioncontroller"}
+
+
+def setup_headings():
+    """Use the labels in the same source tree as the English debug APK."""
+    values = Path(__file__).resolve().parents[1] / "app" / "src" / "main" / "res" / "values"
+    headings = []
+    for filename, resource in SETUP_HEADINGS:
+        text = ET.parse(values / filename).findtext(f"string[@name='{resource}']")
+        if not text:
+            raise RuntimeError(f"Missing setup label {resource!r} in {filename}")
+        headings.append(text)
+    return headings
 
 
 def labels(node):
@@ -157,9 +174,10 @@ class Journey:
         self.installed_version = version[1]
         self.stage = "first-launch"
         self.launch()
-        for index, title in enumerate(STEPS, start=1):
-            self.screen(f"step-{index}", (f"Step {index} of 4", title),
-                        "Continue" if index < 4 else "Finish setup")
+        headings = setup_headings()
+        for index, title in enumerate(headings, start=1):
+            self.screen(f"step-{index}", (f"Step {index} of {len(headings)}", title),
+                        "Continue" if index < len(headings) else "Finish setup")
         home = (HOME_TITLE, "Text", "History", "Settings")
         self.screen("home", home, "Settings")
         self.screen("settings", ("Offline engines and packages", "Settings"))

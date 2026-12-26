@@ -38,6 +38,21 @@ internal object ArabicWordMarks {
         return null
     }
 
+    /** A clipped stroke can be decoded after the last letter instead of the previous one. */
+    internal fun mayHaveDisplacedFatha(word: String, finalConfidence: Float): Boolean =
+        word.length >= 5 && word.last() == 'َ' && finalConfidence >= 0f && finalConfidence < .5f &&
+            arabicLetter(word[word.lastIndex - 1]) && arabicLetter(word[word.lastIndex - 2]) &&
+            'ّ' !in word && word.dropLast(3).any { it in SHORT_VOWELS }
+
+    /** The caller must also verify a single clipped stroke above the penultimate letter. */
+    internal fun realignedFatha(word: String, reading: PaddleRecognitionCandidate): String? {
+        if (word.length < 5 || word.last() != 'َ' || reading.score !in .8f..1f ||
+            (reading.ctcTokens.getOrNull(1)?.peakConfidence ?: 0f) !in .8f..1f) return null
+        val expected = word.dropLast(2) + 'َ' + word[word.lastIndex - 1]
+        if (reading.text != expected) return null
+        return addition(word.dropLast(1), reading)
+    }
+
     class Budget {
         private var remaining = 2
         fun reserve(): Boolean {
@@ -46,6 +61,60 @@ internal object ArabicWordMarks {
             return true
         }
         val exhausted get() = remaining == 0
+    }
+
+    internal fun leadingAddition(original: String, reading: PaddleRecognitionCandidate): String? {
+        val text = reading.text
+        if (original.length !in 3..18 || !original.all(::arabicLetter) ||
+            text.length != original.length + 1 || !text.endsWith(original) || !arabicLetter(text.first()) ||
+            reading.score !in .85f..1f || reading.ctcTokens.size != text.length) return null
+        val chars = reading.ctcTokens.asReversed()
+        if (chars.first().peakConfidence !in .8f..1f ||
+            chars.indices.any { chars[it].text.singleOrNull() != text[it] }) return null
+        return text
+    }
+
+    /** A right-to-left line can start just outside the detector. Never replace an existing letter. */
+    fun restoreInitial(source: Bitmap, quad: DBPostprocessor.Quad, line: PaddleRecognitionCandidate,
+        budget: Budget, checkActive: () -> Unit, read: (Bitmap, Boolean) -> PaddleRecognitionCandidate): PaddleRecognitionCandidate {
+        if (budget.exhausted || line.orientation != PaddleCropOrientation.ORIGINAL || line.widthCapped ||
+            line.ctcSteps <= 0 || line.targetWidth <= 0 || quad.height !in 22f..240f ||
+            abs(quad.p1.y - quad.p0.y) > quad.height * .18f || abs(quad.p2.y - quad.p3.y) > quad.height * .18f) return line
+        val word = line.text.substringBefore(' ')
+        if (word.length !in 3..18 || !word.all(::arabicLetter)) return line
+        // The last space in visual CTC order separates the first word from the rest of the line.
+        val tokens = line.ctcTokens
+        val gap = tokens.getOrNull(tokens.size - word.length - 1) ?: return line
+        if (gap.text != " " || word.indices.any { tokens[tokens.lastIndex - it].text.singleOrNull() != word[it] }) return line
+        val left = (quad.p0.x + quad.p3.x) * .5f
+        val right = (quad.p1.x + quad.p2.x) * .5f
+        val step = (right - left) * line.tensorWidth / line.targetWidth / line.ctcSteps
+        val start = floor(left + (gap.step + .5f) * step).toInt().coerceAtLeast(0)
+        val edge = maxOf(quad.p1.x, quad.p2.x).toInt()
+        val pad = quad.height * .28f
+        val end = ceil(edge + pad).toInt().coerceAtMost(source.width)
+        val top = floor(minOf(quad.p0.y, quad.p1.y) - pad).toInt().coerceAtLeast(0)
+        val bottom = ceil(maxOf(quad.p2.y, quad.p3.y) + pad).toInt().coerceAtMost(source.height)
+        val width = end - start
+        val height = bottom - top
+        if (step <= 0f || edge - start < 8 || end - edge < 4 || height < 8 || width.toLong() * height > 130_000L) return line
+        checkActive()
+        try {
+            val pixels = IntArray(width * height)
+            source.getPixels(pixels, 0, width, start, top, width, height)
+            val ink = inkBounds(pixels, width, height) ?: return line
+            // Require ink past the cut and a clear outer margin. Avoid picking up a neighbouring label.
+            if (start + ink.right < edge + 2 || ink.right > width - 2 || !budget.reserve()) return line
+            val restored = confirmWord(pixels, width, height, ink, checkActive, read) {
+                leadingAddition(word, it)
+            } ?: return line
+            return line.copy(text = restored + line.text.substring(word.length))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Timber.w(failure, "Arabic leading edge check skipped")
+            return line
+        }
     }
 
     fun refine(source: Bitmap, quad: DBPostprocessor.Quad, line: PaddleRecognitionCandidate,
@@ -88,7 +157,9 @@ internal object ArabicWordMarks {
                 tokens[end - 1 - shadda].takeIf { it.peakConfidence < .65f }
             } else null
             if (!vowelGap && suspect == null) continue
-            val margin = if (suspect != null) quad.height * .16f else 0f
+            // A detector can clip the outer letter as well as an upper mark. Only
+            // extend exposed edges, never an internal boundary shared with another word.
+            val margin = quad.height * .16f
             val x0 = floor(before?.let { left + (it.step + .5f) * stepWidth } ?: (left - margin)).toInt().coerceAtLeast(0)
             val x1 = ceil(after?.let { left + (it.step + .5f) * stepWidth } ?: (right + margin)).toInt().coerceAtMost(source.width)
             val width = x1 - x0
@@ -96,8 +167,12 @@ internal object ArabicWordMarks {
             if (width < 8 || width.toLong() * height > 130_000L) continue
             if (vowelGap && !budget.reserve()) continue
             try {
-                val shaddaX = suspect?.let { left + (it.step + .5f) * stepWidth }
-                val corrected = reread(source, Rect(x0, y0, x1, y1), quad, word, vowelGap, shaddaX, budget, checkActive, read) ?: continue
+                val displaced = mayHaveDisplacedFatha(word, tokens[i].peakConfidence)
+                // CTC records the Arabic letters in visual order, starting at the word's end.
+                val anchor = if (displaced) tokens[i + 2] else suspect
+                val markX = anchor?.let { left + (it.step + .5f) * stepWidth }
+                val corrected = reread(source, Rect(x0, y0, x1, y1), quad, word, vowelGap, markX,
+                    displaced, budget, checkActive, read) ?: continue
                 val offset = tokens.subList(0, i).sumOf { it.text.length }
                 raw.replace(offset, offset + word.length, corrected.reversed())
                 changed = true
@@ -111,7 +186,7 @@ internal object ArabicWordMarks {
     }
 
     private fun reread(source: Bitmap, region: Rect, quad: DBPostprocessor.Quad, word: String,
-        vowelGap: Boolean, shaddaX: Float?, budget: Budget,
+        vowelGap: Boolean, markX: Float?, displaced: Boolean, budget: Budget,
         checkActive: () -> Unit, read: (Bitmap, Boolean) -> PaddleRecognitionCandidate): String? {
         checkActive()
         val width = region.width()
@@ -119,16 +194,27 @@ internal object ArabicWordMarks {
         val pixels = IntArray(width * height)
         source.getPixels(pixels, 0, width, region.left, region.top, width, height)
         val bounds = inkBounds(pixels, width, height) ?: return null
-        val clippedFatha = shaddaX != null && run {
-            val t = ((shaddaX - quad.p0.x) / (quad.p1.x - quad.p0.x)).coerceIn(0f, 1f)
+        val clippedFatha = markX != null && run {
+            val t = ((markX - quad.p0.x) / (quad.p1.x - quad.p0.x)).coerceIn(0f, 1f)
             val cut = quad.p0.y + t * (quad.p1.y - quad.p0.y) - region.top
-            singleClippedStroke(pixels, width, bounds, shaddaX - region.left, cut, quad.height)
+            singleClippedStroke(pixels, width, bounds, markX - region.left, cut, quad.height)
         }
         if (!vowelGap && (!clippedFatha || !budget.reserve())) return null
         // A second view can recover a detached mark when the detector grazes the ink.
         val edge = maxOf(1f, quad.height * .035f)
         if (region.top + bounds.top > minOf(quad.p0.y, quad.p1.y) + edge &&
             region.top + bounds.bottom < maxOf(quad.p2.y, quad.p3.y) - edge) return null
+        return confirmWord(pixels, width, height, bounds, checkActive, read) { prediction ->
+            when {
+                clippedFatha && displaced -> realignedFatha(word, prediction) ?: addition(word, prediction)
+                clippedFatha && prediction.score >= .8f && prediction.text == word.replace("ّ", "") -> prediction.text
+                else -> addition(word, prediction)
+            }
+        }
+    }
+
+    private fun confirmWord(pixels: IntArray, width: Int, height: Int, bounds: Rect, checkActive: () -> Unit,
+        read: (Bitmap, Boolean) -> PaddleRecognitionCandidate, accept: (PaddleRecognitionCandidate) -> String?): String? {
         val tight = maxOf(2, (bounds.height() * .04f).roundToInt())
         val loose = maxOf(tight + 2, (bounds.height() * .12f).roundToInt())
         fun cropBounds(pad: Int) = Rect(maxOf(0, bounds.left - tight), maxOf(0, bounds.top - pad),
@@ -143,8 +229,7 @@ internal object ArabicWordMarks {
             return try {
                 val prediction = read(image, provisional)
                 checkActive()
-                if (clippedFatha && prediction.score >= .8f && prediction.text == word.replace("ّ", "")) prediction.text
-                else addition(word, prediction)
+                accept(prediction)
             } finally {
                 image.recycle()
             }

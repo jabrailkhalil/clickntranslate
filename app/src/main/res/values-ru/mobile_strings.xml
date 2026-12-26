@@ -34,6 +34,8 @@
     <string name="mobile_clear">Очистить</string>
     <string name="mobile_copy">Скопировать</string>
     <string name="mobile_copied">Скопировано</string>
+    <string name="mobile_copy_failed">Не удалось скопировать текст.</string>
+    <string name="mobile_share_failed">Не удалось поделиться текстом.</string>
     <string name="mobile_share">Поделиться</string>
     <string name="mobile_result">Перевод</string>
     <string name="mobile_result_empty">Здесь появится перевод</string>

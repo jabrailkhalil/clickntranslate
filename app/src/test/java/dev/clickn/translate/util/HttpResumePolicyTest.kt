@@ -6,6 +6,14 @@ import org.junit.Test
 
 class HttpResumePolicyTest {
 
+    @Test fun `range units are case insensitive in partial and unsatisfied responses`() {
+        assertEquals(HttpResumePlan(true, 4L, 10L),
+            HttpResumePolicy.checkedResponsePlan(4, 206, 6, "ByTeS 4-9/10"))
+        assertEquals(10L, HttpResumePolicy.unsatisfiedTotal("BYTES */10"))
+        assertEquals(null, HttpResumePolicy.checkedResponsePlan(4, 206, 6, "items 4-9/10"))
+        assertEquals(null, HttpResumePolicy.checkedResponsePlan(4, 206, 6, "ByTeS 3-9/10"))
+    }
+
     @Test
     fun `range header cases`() {
         val cases = listOf(

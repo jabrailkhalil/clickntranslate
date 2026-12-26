@@ -58,7 +58,8 @@ class ShizukuScreenshotterIntegrationTest {
         val colors = intArrayOf(Color.RED, Color.GREEN, Color.BLUE)
         val width = 3
         val height = 35
-        for ((format, bytesPerPixel) in listOf(PixelFormat.RGB_565 to 2, PixelFormat.RGB_888 to 3, PixelFormat.RGBX_8888 to 4)) {
+        for ((format, bytesPerPixel) in listOf(PixelFormat.RGB_565 to 2, PixelFormat.RGB_888 to 3,
+            PixelFormat.RGBX_8888 to 4, PixelFormat.RGBA_8888 to 4)) {
             val frame = ByteBuffer.allocate(16 + width * height * bytesPerPixel).order(ByteOrder.LITTLE_ENDIAN)
             frame.putInt(width).putInt(height).putInt(format).putInt(0)
             for (y in 0 until height) for (x in 0 until width) {
@@ -69,6 +70,7 @@ class ShizukuScreenshotterIntegrationTest {
                 } else {
                     frame.put(Color.red(color).toByte()).put(Color.green(color).toByte()).put(Color.blue(color).toByte())
                     if (format == PixelFormat.RGBX_8888) frame.put(0) // Padding is not alpha.
+                    if (format == PixelFormat.RGBA_8888) frame.put((-1).toByte())
                 }
             }
             val bitmap = requireNotNull(ShizukuRawScreencapDecoder.decode(frame.array()))

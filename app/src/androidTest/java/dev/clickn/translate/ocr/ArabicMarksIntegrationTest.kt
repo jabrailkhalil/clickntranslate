@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.system.Os
 import android.text.Layout
@@ -57,6 +58,72 @@ class ArabicMarksIntegrationTest {
     private val root get() = File(runner.targetContext.cacheDir, "arabic-marks")
     private val version = PaddleModelVersion.V5_ARABIC
 
+    @Test fun onlyAClippedLeadingWordCanUseTheRemainingArabicCropBudget() {
+        val quad = DBPostprocessor.Quad(PointF(15f, 16f), PointF(85f, 16f), PointF(85f, 56f), PointF(15f, 56f))
+        fun candidate(text: String) = PaddleRecognitionCandidate(text, .96f, PaddleCropOrientation.ORIGINAL,
+            targetWidth = 70, ctcSteps = 10, ctcTokens = text.reversed().mapIndexed { i, c ->
+                PaddleCtcToken(c.toString(), i + 1, .95f)
+            })
+        val original = candidate("قرأ ثم")
+        for (dark in listOf(false, true)) {
+            val bitmap = Bitmap.createBitmap(105, 78, Bitmap.Config.ARGB_8888)
+            val ink = if (dark) Color.WHITE else Color.BLACK
+            val probes = mutableListOf<Bitmap>()
+            fun refine(second: String = "يقرأ", budget: ArabicWordMarks.Budget = ArabicWordMarks.Budget()) =
+                ArabicWordMarks.restoreInitial(bitmap, quad, original, budget, {}) { crop, provisional ->
+                    probes.add(crop)
+                    candidate(if (provisional) "يقرأ" else second)
+                }
+            try {
+                bitmap.eraseColor(if (dark) Color.BLACK else Color.WHITE)
+                for (y in 25..49) bitmap.setPixel(54, y, ink)
+                for (y in 39..42) for (x in 46..83) bitmap.setPixel(x, y, ink)
+                assertEquals(original, refine())
+                assertTrue(probes.isEmpty())
+                for (y in 39..42) for (x in 84..89) bitmap.setPixel(x, y, ink)
+                assertEquals("يقرأ ثم", refine().text)
+                assertEquals(original, refine(second = "نقرأ"))
+                assertEquals(4, probes.size)
+                assertTrue(probes.all { it.isRecycled })
+                val exhausted = ArabicWordMarks.Budget().apply { repeat(2) { assertTrue(reserve()) } }
+                assertEquals(original, refine(budget = exhausted))
+                assertEquals(4, probes.size)
+            } finally { bitmap.recycle() }
+        }
+    }
+
+    @Test fun movingAnUncertainFathaRequiresAClippedStrokeAndTwoMatchingWordCrops() {
+        val bitmap = Bitmap.createBitmap(92, 82, Bitmap.Config.ARGB_8888)
+        val quad = DBPostprocessor.Quad(PointF(20f, 21f), PointF(74f, 21f), PointF(74f, 61f), PointF(20f, 61f))
+        fun candidate(word: String, endScore: Float) = PaddleRecognitionCandidate(
+            word, .95f, PaddleCropOrientation.ORIGINAL, targetWidth = 54, ctcSteps = 10,
+            ctcTokens = word.reversed().mapIndexed { i, c ->
+                PaddleCtcToken(c.toString(), i * 2 + 1, if (i == 0) endScore else .95f)
+            })
+        fun checkReading(weak: Float = .38f, second: String = "مَلَك"): String =
+            ArabicWordMarks.refine(bitmap, quad, candidate("مَلكَ", weak), ArabicWordMarks.Budget(), {}) { crop, first ->
+                // The word extends beyond the detector, including two pixels of the final letter.
+                assertTrue(crop.width >= 55)
+                candidate(if (first) "مَلَك" else second, .95f)
+            }.text
+        try {
+            bitmap.eraseColor(Color.BLACK)
+            for (x in 18..72) bitmap.setPixel(x, 54, Color.WHITE)
+            for (y in 29..54) bitmap.setPixel(50, y, Color.WHITE)
+            assertEquals("مَلكَ", checkReading())
+            for (x in 43..54) {
+                val y = 21 - (x - 43) / 2
+                bitmap.setPixel(x, y, Color.WHITE)
+                bitmap.setPixel(x, y + 1, Color.WHITE)
+            }
+            assertEquals("مَلَك", checkReading())
+            assertEquals("مَلكَ", checkReading(weak = .91f))
+            assertEquals("مَلكَ", checkReading(second = "مَلِك"))
+            for (x in 45..52) bitmap.setPixel(x, 26, Color.WHITE)
+            assertEquals("مَلكَ", checkReading())
+        } finally { bitmap.recycle() }
+    }
+
     @Test fun aSecondDetachedMarkBelowAFathaPreventsShaddaRemoval() {
         val width = 40
         val pixels = IntArray(width * 40) { Color.WHITE }
@@ -100,7 +167,17 @@ class ArabicMarksIntegrationTest {
         assumeTrue(args.getString("arabicMarks") == "true")
         val rows = JSONArray()
         val timingPages = args.getString("arabicTimingPages") == "true"
-        val inputs = runner.context.assets.open("tesseract-probe/arabic-marks.tsv").bufferedReader().useLines { lines ->
+        val edgeCards = args.getString("arabicEdgeControls") == "true"
+        val inputs = if (edgeCards) listOf(
+            "الصباح هادئ في القرية.", "أين تقع محطة الحافلات؟", "ينتظر المسافر عند الباب.",
+            "ذهبنا إلى المكتبة.", "سمعت صوت المطر.", "ولد صغير يركض.", "طريق المدرسة قصير.",
+            "ظل الشجرة طويل.", "يوم الجمعة عطلة.", "انتهى الاجتماع مبكرا.", "قريب من المنزل.",
+            "في الغرفة نافذة.", "نحن نحب القراءة.", "نكتب رسالة قصيرة.", "كتب المعلم كلمة.",
+            "زارت مريم صديقتها.", "رحلة القطار غدا.", "رسم أحمد دائرة.", "الطفل يرسم بيتا.",
+            "تعمل الخدمة على Android 15.", "أرسل ملف PDF.", "ثلاثة كتب على الطاولة.",
+            "صوت البحر واضح.", "ضوء الشمس قوي.",
+        ).mapIndexed { i, line -> listOf("edge-$i", line) }
+        else runner.context.assets.open("tesseract-probe/arabic-marks.tsv").bufferedReader().useLines { lines ->
             lines.map { it.split('\t', limit = 2) }.toList()
         }
         val darkControls = if (args.getString("arabicDarkControls") == "true") listOf(
@@ -145,7 +222,10 @@ class ArabicMarksIntegrationTest {
             try {
                 recordPage("fox", "page")
                 for ((id, source) in inputs) for (dark in listOf(false, true)) {
-                    record(id, if (dark) "dark54" else "light34", source, card(source, dark))
+                    if (edgeCards) {
+                        val size = if (dark) 46 else 31
+                        record(id, if (dark) "dark$size" else "light$size", source, card(source, dark, size.toFloat()))
+                    } else record(id, if (dark) "dark54" else "light34", source, card(source, dark))
                 }
                 for ((id, source) in darkControls) for (size in listOf(38, 54, 68)) {
                     record(id, "navy$size", source, card(source, dark = true, size = size.toFloat(),

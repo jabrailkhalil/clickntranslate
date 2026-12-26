@@ -1,8 +1,5 @@
 package dev.clickn.translate.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -21,8 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.clickn.translate.AppBrand
 import dev.clickn.translate.R
+import dev.clickn.translate.util.copyTextOrNotify
 import dev.clickn.translate.translate.TranslationFailureDescriptor
 import dev.clickn.translate.translate.TranslationFailureKind
 
@@ -69,9 +66,7 @@ internal fun TranslationFailureNotice(failure: TranslationFailureDescriptor, onR
             },
             confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(R.string.mobile_history_close)) } },
             dismissButton = { TextButton(onClick = {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clipboard?.setPrimaryClip(ClipData.newPlainText(AppBrand.DISPLAY_NAME, diagnostic))
-                copied = clipboard != null
+                copied = context.copyTextOrNotify(diagnostic)
             }) { Text(stringResource(if (copied) R.string.mobile_copied else R.string.mobile_copy)) } },
         )
     }

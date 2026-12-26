@@ -19,7 +19,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -46,7 +45,6 @@ import dev.clickn.translate.util.RuntimePerformanceSnapshot
 import dev.clickn.translate.util.RuntimePerformanceValueFormatter
 import dev.clickn.translate.util.physicalDisplaySize
 import kotlin.math.ceil
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -601,56 +599,16 @@ class OverlayManager(
         return contentView
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun configureFloatingEnglishWordTap(textView: TextView) {
-        val gesture = ReadingTap(ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
-            ViewConfiguration.getLongPressTimeout().toLong())
-        textView.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> gesture.begin(event.x, event.y, event.eventTime)
-                MotionEvent.ACTION_MOVE -> gesture.move(event.x, event.y)
-                MotionEvent.ACTION_UP -> if (gesture.end(event.x, event.y, event.eventTime) && !textView.hasSelection()) {
-                    if (!dictionaryTapLookupEnabled) cancelFloatingWordLookup(dismissPreview = true) else {
-                        val result = wordAndAnchor(textView, event.x, event.y)
-                        if (result == null) cancelFloatingWordLookup(dismissPreview = true) else {
-                            val (hit, anchor) = result
-                            showFloatingWordHighlight(textView, hit)
-                            startFloatingWordLookup(hit.word, anchor)
-                        }
-                    }
-                }
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> gesture.cancel()
+        textView.observeWordTaps { result ->
+            if (!dictionaryTapLookupEnabled || result == null) {
+                cancelFloatingWordLookup(dismissPreview = true)
+            } else {
+                val (hit, anchor) = result
+                showFloatingWordHighlight(textView, hit)
+                startFloatingWordLookup(hit.word, anchor)
             }
-            // Android retains ownership of selection, native long press and scrolling.
-            false
         }
-    }
-
-    private fun wordAndAnchor(textView: TextView, x: Float, y: Float): Pair<FloatingEnglishWordHit, Rect>? {
-        val layout = textView.layout ?: return null
-        val horizontal = textView.totalPaddingLeft - textView.scrollX
-        val vertical = textView.totalPaddingTop - textView.scrollY
-        val lineY = y - vertical
-        if (lineY < 0 || lineY >= layout.height) return null
-        val line = layout.getLineForVertical(lineY.toInt())
-        val touchX = x - horizontal
-        val left = layout.getLineLeft(line)
-        val right = layout.getLineRight(line)
-        val tolerance = context.resources.displayMetrics.density * 2f
-        if (touchX < minOf(left,right) - tolerance || touchX > maxOf(left,right) + tolerance) return null
-        val offset = textView.getOffsetForPosition(x, y)
-        val hit = floatingEnglishWordAt(textView.text, offset) ?: return null
-        val first = maxOf(layout.getLineStart(line), hit.start)
-        val last = minOf(layout.getLineEnd(line), hit.end)
-        if (first >= last) return null
-        val firstX = layout.getPrimaryHorizontal(first)
-        val lastX = layout.getPrimaryHorizontal(last)
-        val origin = IntArray(2).also(textView::getLocationInWindow)
-        val anchor = Rect((minOf(firstX,lastX) + origin[0] + horizontal).toInt(),
-            layout.getLineTop(line) + origin[1] + vertical,
-            ceil(maxOf(firstX,lastX) + origin[0] + horizontal).toInt(),
-            layout.getLineBottom(line) + origin[1] + vertical)
-        return hit to anchor
     }
 
     private fun startFloatingWordLookup(word: String, anchor: Rect) {
@@ -1551,26 +1509,4 @@ internal class PositionedPage(private val boxes: List<OverlayIntRect>, width: In
         }
         return Space(lineWidth, lower)
     }
-}
-
-/** A drag that returns to its starting position, or a multi-finger gesture, is still not a tap. */
-internal class ReadingTap(private val slop: Float, private val timeout: Long) {
-    private var started: Long? = null
-    private var x = 0f
-    private var y = 0f
-    fun begin(x: Float, y: Float, time: Long) {
-        this.x = x
-        this.y = y
-        started = time
-    }
-    fun move(x: Float, y: Float) {
-        if (abs(x-this.x) > slop || abs(y-this.y) > slop) cancel()
-    }
-    fun end(x: Float, y: Float, time: Long): Boolean {
-        move(x,y)
-        val at = started ?: return false
-        cancel()
-        return time - at in 0 until timeout
-    }
-    fun cancel() { started = null }
 }

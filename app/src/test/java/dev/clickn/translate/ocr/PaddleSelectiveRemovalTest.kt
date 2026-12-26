@@ -21,7 +21,7 @@ class PaddleSelectiveRemovalTest {
                     .resolve("weights").apply { writeText(it.name) }
             }
             repeat(2) { PaddleModelInstaller.removeInstalledVersion(root, selected) }
-            assertFalse(installed.getValue(selected).parentFile.exists())
+            assertFalse(checkNotNull(installed.getValue(selected).parentFile).exists())
             for ((version, file) in installed.filterKeys { it != selected }) assertEquals(version.name, file.readText())
             assertEquals("preserve", cache.readText())
             for (file in legacy) assertEquals(selected != PaddleModelVersion.V5_MOBILE, file.exists())

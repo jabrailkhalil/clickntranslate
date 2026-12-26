@@ -245,6 +245,23 @@ dependencies {
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:${libs.versions.okhttp.get()}")
 }
 
+// Contract tests also read these files directly. A resource-only edit can leave
+// the JVM classpath unchanged and otherwise reuse a stale test result.
+val contractFiles = fileTree(rootDir) {
+    include(
+        "app/build.gradle.kts",
+        "app/src/main/AndroidManifest.xml",
+        "app/src/main/java/**/*.kt",
+        "app/src/main/res/**/*.xml",
+        "llama-android/build.gradle.kts",
+        "llama-android/src/main/cpp/**",
+        "third_party/llama.cpp/examples/llama.android/lib/src/main/cpp/ai_chat.cpp",
+    )
+}
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    inputs.files(contractFiles).withPropertyName("contractFiles").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // Optional native Compose rendering; no screenshot tooling ships inside the APK.
 if (providers.gradleProperty("uiSnapshots").isPresent) {
     apply(plugin = "app.cash.paparazzi")

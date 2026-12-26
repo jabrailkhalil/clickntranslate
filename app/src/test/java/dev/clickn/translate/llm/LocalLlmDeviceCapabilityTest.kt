@@ -7,6 +7,17 @@ import org.junit.Test
 
 class LocalLlmDeviceCapabilityTest {
     @Test
+    fun nativeInferenceRequiresThePackagedAbiAsThePrimary64BitArchitecture() {
+        fun supported(sdk: Int, vararg abis: String) = LocalLlmDeviceCapability.supportsNativeInference(sdk, abis)
+        assertEquals(true, supported(33, "arm64-v8a"))
+        assertEquals(true, supported(36, "arm64-v8a", "x86_64"))
+        assertEquals(false, supported(32, "arm64-v8a"))
+        assertEquals(false, supported(35, "x86_64", "arm64-v8a"))
+        assertEquals(false, supported(36, "x86_64"))
+        assertEquals(false, supported(33))
+    }
+
+    @Test
     fun sdkSupportBoundary_isTableDriven() {
         data class Case(val sdk: Int, val supported: Boolean)
         val cases = listOf(

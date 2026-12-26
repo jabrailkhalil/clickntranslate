@@ -3,6 +3,7 @@ package dev.clickn.translate.ui
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
@@ -28,7 +29,6 @@ import dev.clickn.translate.R
 import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.translate.MlKitDownloadPhase
 import dev.clickn.translate.translate.MlKitModelDownloadState
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.util.Locale
@@ -122,13 +122,24 @@ class SmallModelControlsJourneyTest {
             }
         }) { _, output ->
             compose.onNodeWithText("First").performClick()
-            assertTrue(requested.isNotEmpty())
-            assertTrue(resumed.isEmpty())
-            compose.runOnIdle { registry.dispatchResult(requested.last(),false) }
+            val runtimePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            if (runtimePermission) {
+                assertEquals(1, requested.size)
+                assertTrue(resumed.isEmpty())
+                compose.runOnIdle { registry.dispatchResult(requested.single(), false) }
+            } else {
+                assertTrue(requested.isEmpty())
+            }
             assertEquals(listOf("First"),resumed)
             compose.onNodeWithText("Second").performClick()
-            compose.runOnIdle { granted=true; registry.dispatchResult(requested.last(),true) }
+            if (runtimePermission) {
+                assertEquals(2, requested.size)
+                assertEquals(listOf("First"), resumed)
+                compose.runOnIdle { granted = true; registry.dispatchResult(requested.last(), true) }
+            }
+            assertEquals(listOf("First", "Second"), resumed)
             compose.onNodeWithText("Allowed").performClick()
+            assertEquals(if (runtimePermission) 2 else 0, requested.size)
             assertEquals(listOf("First","Second","Allowed"),resumed)
             File(output,"permission-contract.json").writeText(JSONObject().put("requests",requested.size).put("actions",JSONArray(resumed)).toString())
         }
@@ -151,7 +162,7 @@ class SmallModelControlsJourneyTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
                     WindowCompat.getInsetsController(activity.window,activity.window.decorView).hide(WindowInsetsCompat.Type.statusBars())
-                    activity.setContent { ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                    activity.setContent { activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                         Surface(Modifier.fillMaxSize()) { content() }
                     } }
                 }

@@ -279,7 +279,6 @@ class DurableSettingsImportIntegrationTest {
             override fun getFilesDir(): File = File(root, "files").apply { mkdirs() }
             override fun getNoBackupFilesDir(): File = File(root, "no-backup").apply { mkdirs() }
             override fun getCacheDir(): File = File(root, "cache").apply { mkdirs() }
-            override fun getDatabasePath(name: String): File = File(root, "databases/$name").apply { parentFile?.mkdirs() }
             override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
                 val ownedName = preferencePrefix + name
                 ownedPreferenceNames += ownedName
@@ -318,6 +317,8 @@ class DurableSettingsImportIntegrationTest {
             session.settings.saveTranslationPreset(originalPreset, local)
             original = session.settings.get()
             session.database.glossaryDao().insert(originalTerm)
+            assertEquals(File(context.filesDir, "test-glossary.db").canonicalFile,
+                File(checkNotNull(session.database.openHelper.readableDatabase.path)).canonicalFile)
             val remote = local.copy(targetLang = "ar", overlayFontFileName = fontNames.last(),
                 overlayFontDisplayName = "Fixture two", overlayFonts = fontNames.mapIndexed { index, name ->
                     OverlayFontEntry(name, "Fixture $index")
@@ -413,7 +414,11 @@ class DurableSettingsImportIntegrationTest {
         val settings = SettingsRepository(context, cipher, store, gate).apply {
             setDefaultPromptProvidersForTest({ "fixture prompt" }, { "fixture dictionary" })
         }
-        val database = Room.databaseBuilder(context, TranslationGlossaryDatabase::class.java, "test-glossary.db").build()
+        // On Android 8 openOrCreateDatabase delegates to the wrapped application,
+        // bypassing a getDatabasePath override. Keep the same private file across
+        // restarts of this fixture only.
+        val database = Room.databaseBuilder(context, TranslationGlossaryDatabase::class.java,
+            File(context.filesDir, "test-glossary.db").absolutePath).build()
         val glossary = TranslationGlossaryRepository(database.glossaryDao(), recoveryGate = gate)
         val fonts = OverlayFontManager(context, settings)
         val importer = SettingsBundleImporter(context, settings, glossary, fonts, cipher, gate)

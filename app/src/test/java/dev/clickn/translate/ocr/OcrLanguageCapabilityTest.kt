@@ -1,6 +1,9 @@
 // Modified for Click'n'Translate on October 3, 2026.
 package dev.clickn.translate.ocr
 
+import dev.clickn.translate.data.AutoOcrRoute
+import dev.clickn.translate.data.AutoOcrRoutingPolicy
+import dev.clickn.translate.data.Languages
 import dev.clickn.translate.data.OcrEngineKind
 import dev.clickn.translate.data.PaddleModelVersion
 import dev.clickn.translate.data.Settings
@@ -9,6 +12,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OcrLanguageCapabilityTest {
+
+    @Test fun directPaddleAndAutomaticRoutesAgreeOnPickerTagsAndAndroidAliases() {
+        val bokmal = Languages.byCode("nb").code
+        assertTrue(bokmal == "nb")
+        val engines = listOf(
+            AutoOcrRoute(OcrEngineKind.PADDLE_ONNX, PaddleModelVersion.V6_TINY),
+            AutoOcrRoute(OcrEngineKind.PADDLE_ONNX, PaddleModelVersion.V6_SMALL),
+            AutoOcrRoute(OcrEngineKind.PADDLE_ONNX, PaddleModelVersion.V6_MEDIUM),
+            AutoOcrRoute(OcrEngineKind.PADDLE_AI_STUDIO),
+        )
+        for (route in engines) {
+            val settings = Settings(ocrEngine = route.engine, paddleModelVersion = route.paddleVersion)
+            for (tag in listOf(bokmal, "nb-NO", "NO", "id-ID", "in_ID", "zh-Hant")) {
+                assertTrue("$route should be an option for $tag", AutoOcrRoutingPolicy.supports(settings, tag, route))
+                assertTrue("$route should accept $tag when selected directly", OcrLanguageCapability.supports(settings, tag))
+            }
+        }
+        for (tag in listOf("nb", "no", "in", "id")) {
+            assertFalse(OcrLanguageCapability.supports(OcrEngineKind.PADDLE_ONNX, tag,
+                paddleModelVersion = PaddleModelVersion.V5_MOBILE))
+        }
+    }
 
     @Test
     fun paddleOnnxModelVersion_tableDriven_matchesOfficialLanguageCoverage() {

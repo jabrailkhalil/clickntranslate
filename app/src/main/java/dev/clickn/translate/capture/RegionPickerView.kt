@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import dev.clickn.translate.R
+import dev.clickn.translate.util.TapGesture
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -35,6 +36,7 @@ class RegionPickerView(
     private var originY = 0f
     private var activeHandle: Handle? = null
     private var anchor: Rect? = null
+    private val gesture = TapGesture(context)
     private var tapTime = -1L
     private var tapX = 0f
     private var tapY = 0f
@@ -67,6 +69,7 @@ class RegionPickerView(
     fun requestCancel() = onCancel()
 
     fun resetToDrawing() {
+        gesture.cancel()
         pointer = -1
         activeHandle = null
         anchor = null
@@ -212,9 +215,10 @@ class RegionPickerView(
         }
     }
 
-    private fun end(x: Float, y: Float, time: Long) {
+    private fun end(x: Float, y: Float, time: Long, isTap: Boolean) {
         drag(x, y)
         val rect = selected
+        if (!isTap || activeHandle != null) tapTime = -1
         if (mode == Mode.DRAWING) {
             if (rect != null && minOf(rect.width(), rect.height()) >= 20) {
                 tapTime = -1
@@ -225,9 +229,9 @@ class RegionPickerView(
                 }
             } else {
                 setSelection(null)
-                tap(time, x, y)
+                if (isTap) tap(time, x, y)
             }
-        } else if (activeHandle == null && abs(x - originX) <= touchRadius && abs(y - originY) <= touchRadius) {
+        } else if (activeHandle == null && isTap) {
             tap(time, x, y)
         }
         pointer = -1
@@ -235,24 +239,30 @@ class RegionPickerView(
         anchor = null
     }
 
+    private fun cancelGesture() {
+        gesture.cancel()
+        if (pointer != -1) setSelection(anchor)
+        pointer = -1
+        activeHandle = null
+        anchor = null
+        tapTime = -1
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val isTap = gesture.isTap(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> begin(event.x, event.y, event.getPointerId(0))
             MotionEvent.ACTION_MOVE -> {
                 val index = event.findPointerIndex(pointer)
                 if (index >= 0) drag(event.getX(index), event.getY(index))
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+            MotionEvent.ACTION_UP -> {
                 val index = event.actionIndex
-                if (event.getPointerId(index) == pointer) end(event.getX(index), event.getY(index), event.eventTime)
+                if (event.getPointerId(index) == pointer)
+                    end(event.getX(index), event.getY(index), event.eventTime, isTap)
+                else cancelGesture()
             }
-            MotionEvent.ACTION_CANCEL -> {
-                if (mode == Mode.DRAWING) setSelection(null)
-                pointer = -1
-                activeHandle = null
-                anchor = null
-                tapTime = -1
-            }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> cancelGesture()
         }
         return true
     }

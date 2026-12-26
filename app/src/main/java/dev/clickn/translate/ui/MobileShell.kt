@@ -20,6 +20,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,8 +37,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -107,7 +111,10 @@ fun MobileShell(
     val context = LocalContext.current
     val updater: dev.clickn.translate.update.UpdateViewModel = hiltViewModel()
     ReleaseUpdateHost(updater)
-    val settings by viewModel.settings.collectAsState()
+    // Capture the route rendered with the button. A newer store emission may
+    // already be queued when the user taps it.
+    val selection = viewModel.selectionSnapshots.collectAsState().value
+    val settings = selection?.settings
     val translation by viewModel.translation.collectAsState()
     val history by viewModel.history.collectAsState()
     val running by CaptureServiceState.running.collectAsState()
@@ -215,9 +222,9 @@ fun MobileShell(
         bottomBar = { MobileNavigation(tab) { tabName = it.name } },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            val current = settings
-            if (current == null) CircularProgressIndicator(Modifier.padding(64.dp))
+            if (selection == null) CircularProgressIndicator(Modifier.padding(64.dp))
             else Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+                val current = selection.settings
                 Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     BrandLogo(Modifier.size(44.dp), iconChoice)
@@ -262,7 +269,10 @@ fun MobileShell(
                             viewModel.selectTranslation { it.copy(sourceLang = current.targetLang, targetLang = current.sourceLang) }
                         } },
                         onProvider = ::openService,
-                        onTranslate = { if (translation.busy) viewModel.resetTranslation() else if (preflight(current, false)) viewModel.translate(input) },
+                        onTranslate = {
+                            if (translation.busy) viewModel.resetTranslation()
+                            else if (preflight(current, false)) viewModel.translate(input, selection)
+                        },
                         checkingModels = modelState.checking,
                     )
                     MobileTab.HISTORY -> HistoryWorkspace(history, onImageHistory,
@@ -278,11 +288,12 @@ fun MobileShell(
             }
         }
     }
-    val current = settings
-    if (current != null && sheet.isNotEmpty()) {
+    if (selection != null && sheet.isNotEmpty()) {
+        val current = selection.settings
         val sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = sheet == "offline" || sheet == "source" || sheet == "target")
         ModalBottomSheet(onDismissRequest = { sheet = "" }, sheetState = sheetState) {
+            SheetSystemBars()
             when (sheet) {
                 "source", "target" -> LanguageSheet(
                     isSource = sheet == "source", selected = if (sheet == "source") current.sourceLang else current.targetLang,
@@ -306,7 +317,7 @@ fun MobileShell(
                 "floating" -> FloatingAppearanceSheet(current, { viewModel.update(it) }) {
                     sheet = ""; onAdvancedSection("floating")
                 }
-                "offline" -> OfflineLibrarySheet(current, viewModel) { section -> sheet = ""; onAdvancedSection(section) }
+                "offline" -> OfflineLibrarySheet(selection, viewModel) { section -> sheet = ""; onAdvancedSection(section) }
             }
         }
     }
@@ -524,7 +535,29 @@ internal fun TextWorkspace(settings: Settings, input: String, state: MobileTrans
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     val needsSource = settings.sourceLang == "auto" && settings.translatorEngine in setOf(TranslatorEngine.MYMEMORY, TranslatorEngine.GOOGLE_ML_KIT)
     val preparing = checkingModels && !state.busy
-    LazyColumn(contentPadding = PaddingValues(24.dp, 4.dp, 24.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.imePadding()) {
+    val list = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var revealReply by remember(input) { mutableStateOf(false) }
+    val submit = {
+        revealReply = !state.busy
+        if (!state.busy) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+        onTranslate()
+    }
+    LaunchedEffect(state) {
+        if (revealReply && !state.busy) {
+            revealReply = false
+            // The final item is always the result card, including its empty and busy states.
+            if (state.result.isNotEmpty() || state.error != null) {
+                val last = list.layoutInfo.totalItemsCount - 1
+                if (last >= 0) list.requestScrollToItem(last)
+            }
+        }
+    }
+    LazyColumn(state = list, contentPadding = PaddingValues(24.dp, 4.dp, 24.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.imePadding()) {
         item { LanguagePair(settings, onSource, onTarget, onSwap) }
         item { OutlinedTextField(input, onInput, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text(stringResource(R.string.mobile_text_hint)) }, minLines = 6, maxLines = 12, shape = MaterialTheme.shapes.medium) }
@@ -536,7 +569,7 @@ internal fun TextWorkspace(settings: Settings, input: String, state: MobileTrans
         } }
         item { ServiceRow(settings, onProvider) }
         if (needsSource) item { Text(stringResource(R.string.mobile_explicit_source), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-        item { Button(onClick = onTranslate, enabled = input.isNotBlank() && !needsSource && !preparing,
+        item { Button(onClick = submit, enabled = input.isNotBlank() && !needsSource && !preparing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             if (state.busy || preparing) { CircularProgressIndicator(Modifier.size(20.dp), color = if (state.busy) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)) }
             else { Icon(Icons.Outlined.Translate, null); Spacer(Modifier.width(12.dp)) }
@@ -545,7 +578,7 @@ internal fun TextWorkspace(settings: Settings, input: String, state: MobileTrans
         item { Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.fillMaxWidth().padding(24.dp)) {
                 SectionLabel(R.string.mobile_result)
-                if (state.error != null) TranslationFailureNotice(state.error, onTranslate, onProvider, retryEnabled = !checkingModels)
+                if (state.error != null) TranslationFailureNotice(state.error, submit, onProvider, retryEnabled = !checkingModels)
                 else Text(state.result.ifEmpty { stringResource(if (state.busy) R.string.mobile_translating else R.string.mobile_result_empty) },
                     Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyLarge)
                 if (state.result.isNotEmpty()) TextOutputActions(state.result, Modifier.padding(top = 16.dp))
@@ -759,7 +792,7 @@ internal fun ServicesSheet(selected: TranslatorEngine, targetLang: String = defa
     var showAll by rememberSaveable { mutableStateOf(false) }
     val free = onlineTranslationEngines.toSet()
     val offline = offlineTranslationEngines
-    val available = mobileTranslationOptions(android.os.Build.VERSION.SDK_INT).toSet()
+    val available = remember { mobileTranslationOptions().toSet() }
     val visible = if (showAll || chineseToolsRelevant(targetLang, locale)) available
         else available - (specializedTranslationEngines - selected)
     LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.8f).testTag("translation-services"), contentPadding = PaddingValues(24.dp, 0.dp, 24.dp, 24.dp)) {
@@ -869,6 +902,7 @@ internal fun ProviderSheet(editor: ProviderEditSession, viewModel: MobileViewMod
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         dragHandle = if (pinSave) null else ({ BottomSheetDefaults.DragHandle() }),
     ) {
+        SheetSystemBars()
         val scope = rememberCoroutineScope()
         ProviderEditorBackHandler {
             if (canDismiss()) scope.launch {
@@ -956,7 +990,7 @@ private fun ProviderEditorBackHandler(closeEditor: () -> Unit) {
         val callback = owner?.onBackPressedDispatcher?.addCallback {
             val ime = WindowInsetsCompat.Type.ime()
             if (ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == true) {
-                ViewCompat.getWindowInsetsController(view)?.hide(ime)
+                SoftwareKeyboardControllerCompat(view).hide()
             } else {
                 close()
             }

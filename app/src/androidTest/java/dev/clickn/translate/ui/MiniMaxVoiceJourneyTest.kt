@@ -5,14 +5,15 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,7 +24,6 @@ import dev.clickn.translate.tts.MiniMaxManagedVoice
 import dev.clickn.translate.tts.MiniMaxManagedVoiceType
 import dev.clickn.translate.tts.MiniMaxVoiceCreationResult
 import dev.clickn.translate.tts.MiniMaxVoiceDesignRequest
-import dev.clickn.translate.ui.theme.ClickTranslateTheme
 import dev.clickn.translate.ui.theme.ThemeMode
 import java.io.File
 import java.util.Locale
@@ -63,12 +63,46 @@ class MiniMaxVoiceJourneyTest {
         compose.onNodeWithText("FixtureNarrator").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1,account.loads) }
         shot("02-catalog")
+        for (resource in listOf(R.string.settings_tts_minimax_voice_tab_search,
+            R.string.settings_tts_minimax_voice_tab_clone, R.string.settings_tts_minimax_voice_tab_design)) {
+            val label = s(resource)
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { read ->
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(label, read(layouts))
+                    val tab = layouts.single()
+                    assertEquals(label, 1, tab.lineCount)
+                    // A centered Tab can lay out its paragraph at the full slot width.
+                    // Measure the actual line, excluding the empty alignment margins.
+                    val width = tab.getLineRight(0) - tab.getLineLeft(0)
+                    assertTrue("$label: $width in ${tab.size} at ${tab.getLineLeft(0)} to ${tab.getLineRight(0)} " +
+                        "with paragraph width ${tab.multiParagraph.width}, ${tab.layoutInput.constraints}",
+                        width > 0 && width <= tab.size.width)
+                    assertFalse(label, tab.didOverflowHeight)
+                    assertFalse(label, tab.isLineEllipsized(0))
+                    assertEquals(label, label.length, tab.getLineEnd(0, visibleEnd = true))
+                }
+        }
         val search = compose.onNode(hasSetTextAction() and hasText(s(R.string.settings_tts_minimax_voice_search_placeholder)))
-        search.performTextReplacement("NoSuchSyntheticName")
-        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_no_results)).assertIsDisplayed()
+        search.performClick().performTextReplacement("NoSuchSyntheticName")
+        val empty = compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_no_results)).assertIsDisplayed()
         shot("03-no-results")
+        val result = empty.fetchSemanticsNode()
+        compose.runOnUiThread {
+            assertTrue("The whole empty state must fit above the keyboard",
+                !result.boundsInWindow.isEmpty && result.boundsInWindow.height >= result.size.height)
+        }
         search.performTextReplacement("FixtureGuide")
-        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete)).performClick()
+        val delete = compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete))
+        delete.assertIsDisplayed()
+        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_preview)).assertIsDisplayed()
+        compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_preview_cost_hint)).assertIsDisplayed()
+        shot("03-search-match")
+        search.performImeAction()
+        search.assertIsNotFocused()
+        val oneVoice = ctx.resources.getQuantityString(R.plurals.settings_tts_minimax_voice_results, 1, 1)
+        compose.waitUntil(5_000) { compose.onNodeWithText(oneVoice).isDisplayed() }
+        delete.assertIsDisplayed().performClick()
         compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_delete_title)).assertIsDisplayed()
         shot("04-delete")
         Espresso.pressBack()
@@ -76,8 +110,12 @@ class MiniMaxVoiceJourneyTest {
         compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_delete)).performClick()
         confirm(s(R.string.settings_tts_minimax_voice_delete_title), s(R.string.settings_tts_minimax_voice_delete))
         compose.runOnIdle { assertEquals(listOf("FixtureGuide"),account.deleted) }
-        search.performTextReplacement("FixtureNarrator")
-        compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_preview)).performClick()
+        val notice = compose.onNodeWithText(ctx.getString(R.string.settings_tts_minimax_voice_deleted, "FixtureGuide"))
+        notice.assertIsDisplayed()
+        search.performClick().performTextReplacement("FixtureNarrator")
+        val preview = compose.onNodeWithContentDescription(s(R.string.settings_tts_minimax_voice_preview))
+        compose.waitUntil(2_000) { !notice.isDisplayed() && preview.isDisplayed() }
+        preview.assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals("FixtureNarrator",account.preview.single().first) }
         compose.onNode(hasText("FixtureNarrator") and hasClickAction() and !hasSetTextAction()).performClick()
         compose.onNodeWithText(s(R.string.settings_tts_minimax_voice_use_title)).assertIsDisplayed()
@@ -99,8 +137,10 @@ class MiniMaxVoiceJourneyTest {
         shot("07-design")
         fun field(label: Int) = compose.onNode(hasText(s(label)) and hasSetTextAction())
         field(R.string.settings_tts_minimax_design_prompt).performTextReplacement("A synthetic neutral narrator")
+        shot("07-prompt")
         compose.onNode(hasText(s(R.string.settings_tts_minimax_design_ai_generate)) or
-            hasContentDescription(s(R.string.settings_tts_minimax_design_ai_generate))).performClick()
+            hasContentDescription(s(R.string.settings_tts_minimax_design_ai_generate)))
+            .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         compose.onNodeWithText("A synthetic neutral narrator, clearly articulated").assertExists()
         field(R.string.settings_tts_minimax_design_preview_text).performTextReplacement("A local test sample.")
         val create = compose.onNode(hasText(s(R.string.settings_tts_minimax_create)) and hasClickAction())
@@ -130,7 +170,8 @@ class MiniMaxVoiceJourneyTest {
         val mode = args.getString("journeyRun") ?: "candidate"
         val theme = args.getString("journeyTheme") ?: "light"
         val lang = args.getString("journeyLocale") ?: "en"
-        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light","dark") && lang in setOf("en","ru"))
+        require(mode.matches(Regex("[A-Za-z0-9_-]{1,40}")) && theme in setOf("light","dark") &&
+            lang in setOf("en", "ru", "de", "es", "fr", "zh-CN"))
         val dir = File(target.filesDir,"qa-voice-manager/$mode/$theme-$lang")
         check(dir.isDirectory || dir.mkdirs())
         val prior = AppLocalePrefs.read(target)
@@ -141,11 +182,10 @@ class MiniMaxVoiceJourneyTest {
             val ctx = AppLocalePrefs.wrap(target)
             ActivityScenario.launch(MainActivity::class.java).use { session ->
                 session.onActivity { activity ->
-                    WindowCompat.getInsetsController(activity.window,activity.window.decorView).hide(WindowInsetsCompat.Type.statusBars())
                     activity.setContent {
-                        ClickTranslateTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
+                        activity.MainWindowTheme(if (theme == "dark") ThemeMode.DARK else ThemeMode.LIGHT) {
                             Surface(Modifier.fillMaxSize()) {
-                                Column(Modifier.padding(16.dp)) {
+                                Column(Modifier.safeDrawingPadding().padding(16.dp)) {
                                     MiniMaxVoiceField(
                                         value = account.selected.value, onValueChange = { account.selected.value = it },
                                         baseUrl = "https://voice.invalid", apiKey = "local-fixture",

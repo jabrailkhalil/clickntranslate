@@ -11,15 +11,32 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.util.RuntimePerformanceDiagnostics
 import javax.inject.Inject
 import javax.inject.Singleton
-import okhttp3.OkHttpClient
+import okhttp3.ConnectionPool
 import timber.log.Timber
 
 internal const val NETWORK_PERF_TAG = "NetworkPerf"
 
+/** A wake before the first network request has no connections to evict. */
+@Singleton
+class ScreenWakeConnections @Inject constructor() {
+    @Volatile private var current: ConnectionPool? = null
+
+    internal fun attach(pool: ConnectionPool) {
+        current = pool
+    }
+
+    internal fun evictIdle(): Int {
+        val pool = current ?: return 0
+        val idle = pool.idleConnectionCount()
+        pool.evictAll()
+        return idle
+    }
+}
+
 @Singleton
 class ScreenWakeNetworkRecovery @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val httpClient: OkHttpClient,
+    private val connections: ScreenWakeConnections,
     private val performanceDiagnostics: RuntimePerformanceDiagnostics,
 ) {
     private var active: ScreenWakeRecoveryState? = null
@@ -66,8 +83,7 @@ class ScreenWakeNetworkRecovery @Inject constructor(
         val change = ScreenWakeRecoveryPolicy.transition(previous, event, SystemClock.elapsedRealtime())
         active = change.state
         if (!change.evictIdleConnections) return
-        val idle = httpClient.connectionPool.idleConnectionCount()
-        httpClient.connectionPool.evictAll()
+        val idle = connections.evictIdle()
         performanceDiagnostics.onScreenWake(change.screenOffDurationMs, idle)
         val duration = change.screenOffDurationMs?.let { " screenOffMs=$it" }.orEmpty()
         val message = "[network-wake] cleared idle cloud connections=$idle$duration"

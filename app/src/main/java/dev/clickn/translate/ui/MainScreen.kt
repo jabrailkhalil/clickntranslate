@@ -108,6 +108,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
@@ -959,7 +960,8 @@ private fun MainGalleryTaskSummaryContent(task: GalleryTranslationTaskEntity?) {
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(stringResource(if (active) R.string.gallery_main_active_task else R.string.gallery_main_latest_task),
                 style = writing.labelLarge, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.gallery_task_images, total), style = writing.bodySmall, color = colors.onSurfaceVariant)
+            Text(pluralStringResource(R.plurals.gallery_task_images, total, total),
+                style = writing.bodySmall, color = colors.onSurfaceVariant)
         }
         Text(name, style = writing.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(stringResource(R.string.gallery_main_progress, done, total), style = writing.bodyMedium)

@@ -1,6 +1,7 @@
 package dev.clickn.translate.ocr
 
 import dev.clickn.translate.data.AutoOcrRoutingPolicy
+import dev.clickn.translate.data.AutoOcrSettings
 import dev.clickn.translate.data.BaiduOcrEndpoint
 import dev.clickn.translate.data.BaiduOcrLanguage
 import dev.clickn.translate.data.OcrEngineKind
@@ -65,7 +66,11 @@ object OcrLanguageCapability {
                  baiduLanguage: BaiduOcrLanguage = BaiduOcrLanguage.CHN_ENG,
                  tencentLanguage: TencentOcrLanguage = TencentOcrLanguage.AUTO,
                  paddleModelVersion: PaddleModelVersion = PaddleModelVersion.V5_MOBILE): Boolean {
-        val lang = code(sourceCode)
+        val tag = code(sourceCode)
+        // Use the same aliases as automatic OCR (nb/no and in/id), keeping both Chinese scripts.
+        val lang = if ((engine == PADDLE_ONNX || engine == PADDLE_AI_STUDIO) && tag !in simplifiedAndTraditional) {
+            AutoOcrSettings.languageKey(tag)
+        } else tag
         if (lang.isEmpty()) return true
         val auto = lang == "auto"
         val chineseEnglish = lang == "en" || lang in simplifiedAndTraditional

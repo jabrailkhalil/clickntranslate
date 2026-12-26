@@ -37,7 +37,7 @@ internal object ChineseScriptNormalizer {
     private class Conversion(id: String, reverse: Boolean) {
         private val system = runCatching {
             val type = Class.forName("android.icu.text.Transliterator")
-            val converter = type.getMethod("getInstance", String::class.java).invoke(null, id)
+            val converter = checkNotNull(type.getMethod("getInstance", String::class.java).invoke(null, id))
             val method = type.getMethod("transliterate", String::class.java)
             val convert: (String) -> String = { value -> synchronized(converter) { method.invoke(converter, value) as String } }
             convert

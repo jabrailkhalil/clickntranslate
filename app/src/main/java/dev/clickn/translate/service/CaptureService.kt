@@ -2,8 +2,6 @@
 package dev.clickn.translate.service
 
 import android.app.Service
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -23,6 +21,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import dev.clickn.translate.R
+import dev.clickn.translate.util.tryCopyText
 import dev.clickn.translate.capture.CaptureCoordinateRelation
 import dev.clickn.translate.capture.CaptureGeometryBarrier
 import dev.clickn.translate.capture.MainCaptureUiVisibility
@@ -945,11 +944,11 @@ class CaptureService : Service() {
                     InputApplyOutcome.CLIPBOARD_REJECTED -> R.string.input_translation_replace_failed_copied
                     else -> error("Unexpected replacement outcome")
                 }
-                val message = getString(reason)
-                withContext(Dispatchers.Main.immediate) {
-                    val clip = ClipData.newPlainText(getString(R.string.input_translation_clip_label), result)
-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                    overlay?.showInfoHint(message, durationMs = 6000L)
+                val message = withContext(Dispatchers.Main.immediate) {
+                    val copied = tryCopyText(result, getString(R.string.input_translation_clip_label))
+                    val hint = getString(if (copied) reason else R.string.mobile_copy_failed)
+                    overlay?.showInfoHint(hint, durationMs = 6000L)
+                    hint
                 }
                 logRepository.warn(LogRepository.Category.TRANSLATE, message)
             }
@@ -3930,7 +3929,14 @@ internal suspend fun writeCaptureCorrection(memory: (suspend () -> Unit)?, gloss
     return CaptureCorrectionWrites(savedMemory, savedGlossary, errors)
 }
 
-private fun Settings.sourceObservationSettings(): Settings = copy(floatingButtonX = -1, floatingButtonY = -1)
+// Saving the picker bounds is a side effect of selecting an area, not a change to the active crop.
+private fun Settings.sourceObservationSettings(): Settings = copy(
+    floatingButtonX = -1,
+    floatingButtonY = -1,
+    wordSelectLastRegion = null,
+    wordSelectLastRegionSavedScreenW = 0,
+    wordSelectLastRegionSavedScreenH = 0,
+)
 
 /** The foreground service initializes once and then follows this same ordered preference stream. */
 internal class CaptureSettingsChanges {

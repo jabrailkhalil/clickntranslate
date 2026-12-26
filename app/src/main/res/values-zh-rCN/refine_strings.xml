@@ -1,6 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources><string name="refine_add_shortcut">添加图片快捷方式</string>
-    <string name="refine_android13">需要 Android 13 或更高版本</string>
     <string name="refine_brand_logo">标志</string>
     <string name="refine_brand_mascot">Doc</string>
     <string name="refine_capture_ready">屏幕捕获</string>
@@ -21,7 +20,7 @@
     <string name="refine_floating_body">大小、透明度与屏幕位置</string>
     <string name="refine_general">语言与外观</string>
     <string name="refine_general_body">界面语言、主题和配色</string>
-    <string name="refine_hymt_size">Hy-MT2, 约 1.13 GB, 多语言，需要 Android 13 或更高版本。</string>
+    <string name="refine_hymt_size">Hy-MT2，约 1.13 GB，支持多种语言。</string>
     <string name="refine_icon">标志与桌面图标</string>
     <string name="refine_icon_error">无法应用图片或添加快捷方式，请更换图片或检查桌面支持。</string>
     <string name="refine_input">输入翻译</string>
