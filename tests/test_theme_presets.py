@@ -116,9 +116,10 @@ def test_language_manager_dialog_follows_selected_custom_theme_preset(app):
         parent.close()
 
 
+@pytest.mark.parametrize("request_native", [False, True])
 @pytest.mark.parametrize("language,percent,index,room", [("ru", 100, 2, 104), ("ar", 125, 5, 91)])
-def test_theme_menu_at_screen_edge_shows_whole_rows(window, app, language, percent, index, room, monkeypatch):
-    from ui_scaling import widget_global_rect
+def test_theme_menu_at_screen_edge_shows_whole_rows(window, app, language, percent, index, room, request_native, monkeypatch):
+    from ui_scaling import is_embedded_combo_popup, widget_global_rect
     window.set_interface_language(language)
     window.show_settings()
     window._ui_scale_controller.set_percent(percent)
@@ -129,6 +130,7 @@ def test_theme_menu_at_screen_edge_shows_whole_rows(window, app, language, perce
     app.processEvents()
     anchor = widget_global_rect(combo)
     bounds = QtCore.QRect(anchor.x() - 900, anchor.y() - 500, 2200, 500 + anchor.height() + room)
+    monkeypatch.setattr(combo, "_uses_native_popup", lambda: request_native)
     monkeypatch.setattr(combo, "_available_screen_rect", lambda: bounds)
     combo.showPopup()
     try:
@@ -136,7 +138,16 @@ def test_theme_menu_at_screen_edge_shows_whole_rows(window, app, language, perce
         QTest.qWait(20)
         view = combo.view()
         assert view.verticalScrollBar().maximum() > 0
-        assert bounds.contains(view.window().geometry())
+        popup = view.window()
+        assert popup.isVisible()
+        if is_embedded_combo_popup(combo, popup):
+            # A proxy is constrained by its canvas, in scene coordinates.
+            proxy = popup.graphicsProxyWidget()
+            root = combo.window()
+            rect = proxy.mapRectToItem(root.graphicsProxyWidget(), proxy.boundingRect()).toAlignedRect()
+            assert root.rect().contains(rect)
+        else:
+            assert bounds.contains(popup.geometry())
         viewport = view.viewport().rect()
         assert viewport.contains(view.visualRect(view.currentIndex()))
         for row in range(combo.count()):
