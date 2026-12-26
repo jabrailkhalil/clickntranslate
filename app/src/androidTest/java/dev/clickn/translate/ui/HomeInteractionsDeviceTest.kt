@@ -178,6 +178,23 @@ class HomeInteractionsDeviceTest {
             }
             saveFixture("preset-170")
             checkDirection(models[2])
+            // Both values fit at 170%, even though the full captions do not.
+            val selected = models[2]
+            val resources = AppLocalePrefs.wrap(InstrumentationRegistry.getInstrumentation().targetContext)
+            fun checkService(tag: String, value: String) {
+                inspectNode(hasTestTag(tag + selected.id), unmerged = true) { node ->
+                    val full = node.config[SemanticsProperties.ContentDescription].joinToString()
+                    assertTrue(full, full.contains(value) && full.length > value.length)
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(requireNotNull(node.config[SemanticsActions.GetTextLayoutResult].action).invoke(layouts))
+                    val layout = layouts.single()
+                    val text = layout.layoutInput.text.text
+                    assertTrue("Missing service value in $text", text.contains(value))
+                    assertFalse("Service value hidden at 170%: $text", layout.isLineEllipsized(0) || layout.didOverflowHeight)
+                }
+            }
+            checkService("preset-ocr-", resources.getString(ocrEngineLabelRes(selected.ocrEngine)))
+            checkService("preset-translator-", selected.model)
             compose.runOnIdle { assertTrue(applied.isEmpty()); assertEquals(0, blocked) }
             val anchor = presetCarouselInitialPage(3, 0)
             scrollToIndex(hasTestTag("preset-pages"), anchor)

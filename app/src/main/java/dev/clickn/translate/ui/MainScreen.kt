@@ -1312,10 +1312,14 @@ private fun PresetChoiceCard(preset: TranslationPreset, active: Boolean, modifie
                 color = if (active) colors.primary else colors.onSurface, fontWeight = FontWeight.SemiBold,
                 maxLines = mainTranslationPresetNameMaxLines(preset.id), overflow = TextOverflow.Ellipsis)
             mainPresetDetailLines(translationPresetSummary(preset)).forEachIndexed { index, line ->
-                if (index == MAIN_PRESET_LANGUAGE_ROW) {
-                    PresetLanguageDirection(preset, line)
-                } else {
-                    Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                when (index) {
+                    0 -> {
+                        val engine = stringResource(ocrEngineLabelRes(preset.ocrEngine))
+                        PresetDetailText("preset-ocr-" + preset.id, line, stringResource(R.string.gallery_confirm_ocr, engine), engine)
+                    }
+                    1 -> PresetDetailText("preset-translator-" + preset.id, line, presetLlmLabel(preset))
+                    MAIN_PRESET_LANGUAGE_ROW -> PresetLanguageDirection(preset, line)
+                    else -> Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1330,23 +1334,30 @@ private fun PresetLanguageDirection(preset: TranslationPreset, label: String) {
     val target = Languages.nameOf(context, preset.targetLang)
     val names = source + " → " + target
     val codes = preset.sourceLang.uppercase(java.util.Locale.ROOT) + " → " + preset.targetLang.uppercase(java.util.Locale.ROOT)
+    PresetDetailText("preset-direction-" + preset.id, label, names, codes, maxLines = 2)
+}
+
+// On narrow cards shorten the caption before truncating the service itself.
+// Keep the full label available to screen readers at every font scale.
+@Composable
+private fun PresetDetailText(tag: String, label: String, compact: String, fallback: String = compact, maxLines: Int = 1) {
     val typography = MaterialTheme.typography.bodySmall
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val textArea = androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
-        val direction = remember(label, names, codes, textArea, typography, measurer) {
+        val visible = remember(label, compact, fallback, maxLines, textArea, typography, measurer) {
             fun fits(candidate: String, lines: Int): Boolean {
                 val layout = measurer.measure(candidate, style = typography, maxLines = lines, constraints = textArea)
                 return !layout.hasVisualOverflow
             }
             when {
                 fits(label, 1) -> label
-                fits(names, 2) -> names
-                else -> codes
+                compact == fallback || fits(compact, maxLines) -> compact
+                else -> fallback
             }
         }
-        Text(direction, modifier = Modifier.fillMaxWidth().testTag("preset-direction-" + preset.id).semantics { contentDescription = label },
-            style = typography, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        Text(visible, modifier = Modifier.fillMaxWidth().testTag(tag).semantics { contentDescription = label },
+            style = typography, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }
 

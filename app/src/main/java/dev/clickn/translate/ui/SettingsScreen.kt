@@ -8314,7 +8314,7 @@ internal fun translationPresetSummary(preset: TranslationPreset): String {
 }
 
 @Composable
-private fun presetLlmLabel(preset: TranslationPreset): String = when (preset.translatorEngine) {
+internal fun presetLlmLabel(preset: TranslationPreset): String = when (preset.translatorEngine) {
     TranslatorEngine.OPENAI -> preset.model.ifBlank { stringResource(R.string.settings_engine_openai_llm) }
     TranslatorEngine.ANTHROPIC -> preset.anthropicModel.ifBlank {
         stringResource(R.string.settings_engine_anthropic_llm)
