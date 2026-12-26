@@ -1,5 +1,6 @@
 """Localized mode selection for the optional capture-memory toolbar controls."""
 
+from theme_presets import chrome_tokens, is_dark_theme
 _KEYS = ('label', 'translate', 'copy', 'short_translate', 'short_copy', 'all',
          'none', 'count', 'on', 'off', 'hint', 'error')
 _TEXT = {
@@ -78,7 +79,7 @@ def make_control(settings, parent):
     control = ResultWindowModeCombo(MEMORY_MODES,
         {mode: text(locale, mode) for mode in MEMORY_MODES},
         {key: text(locale, key) for key in ('all', 'none', 'count', 'on', 'off')},
-        dark=settings.parent.current_theme != 'Светлая', parent=parent,
+        dark=is_dark_theme(settings.parent.current_theme), parent=parent,
         short_labels={mode: text(locale, 'short_'+mode) for mode in MEMORY_MODES})
     control.set_help_text(text(locale, 'hint'))
     control.setAccessibleName(text(locale, 'label'))

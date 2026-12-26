@@ -150,6 +150,83 @@ def test_browsing_choices_does_not_send_or_move_an_edited_result(
     main.save_translation_history.assert_called_once_with(draft, "Translated on request", pair[1])
 
 
+@pytest.mark.parametrize("field,code,pair,engine", [
+    ("engine_combo", "google", ("en", "ru"), "google"),
+    ("target_combo", "ja", ("en", "ja"), "lingva"),
+    ("source_combo", "ru", ("ru", "en"), "lingva"),
+])
+def test_source_draft_stays_local_until_submit_then_refreshes_normally(
+        workspace, requests, monkeypatch, field, code, pair, engine):
+    translate = mock.Mock(return_value="Translated on request")
+    monkeypatch.setattr(translater, "translate_text", translate)
+    workspace.translate_button.click()
+    stale = workspace._request_id
+    cancelled = workspace._cancel_event
+    requests.pop()  # A previous response may already be queued for delivery.
+    draft = "Личный черновик\n日本語\u00a0👩‍💻"
+    workspace.source_edit.setPlainText(draft)
+    combo = getattr(workspace, field)
+    combo.setCurrentIndex(combo.findData(code))
+    workspace._retranslated_signal.emit(stale, "Late reply", "")
+
+    assert cancelled.is_set()
+    assert not requests
+    assert main._translation_editor_text(workspace.source_edit) == draft
+    assert workspace.text_edit.toPlainText() == "Привет, мир"
+    assert workspace.status_label.text().startswith(workspace.text["source_edited"][:8])
+    main.save_translation_history.assert_not_called()
+    main.platform_support.copy_text.assert_not_called()
+
+    workspace.translate_button.click()
+    assert len(requests) == 1
+    requests.pop()()
+    assert translate.call_args.args == (draft, *pair)
+    assert translate.call_args.kwargs["engine"] == engine
+    assert workspace.text_edit.toPlainText() == "Translated on request"
+    workspace.target_combo.setCurrentIndex(workspace.target_combo.findData("de"))
+    assert len(requests) == 1
+    requests.pop()()
+    assert translate.call_args.args == (draft, pair[0], "de")
+
+
+def test_expanded_unsent_source_is_not_sent_on_provider_selection(app, requests, monkeypatch):
+    import translation_availability
+
+    monkeypatch.setattr(main, "get_cached_config", lambda: dict(main.DEFAULT_CONFIG, translator_engine="Google"))
+    unavailable = mock.Mock(return_value=None)
+    monkeypatch.setattr(translation_availability, "missing_provider", unavailable)
+    dialog = main.TranslationResultDialog(None, "", auto_copy=False, source_text="Private draft",
+                                         source_lang="en", target_lang="ru")
+    try:
+        dialog.engine_combo.setCurrentIndex(dialog.engine_combo.findData("lingva"))
+        dialog.target_combo.setCurrentIndex(dialog.target_combo.findData("fr"))
+        assert not requests
+        unavailable.assert_not_called()
+        assert dialog.translate_button.isEnabled()
+        assert dialog.source_edit.toPlainText() == "Private draft"
+        assert not dialog.text_edit.toPlainText()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_failed_manual_draft_is_not_retried_on_a_different_provider_without_submit(
+        workspace, requests, monkeypatch):
+    translate = mock.Mock(side_effect=[RuntimeError("Offline"), "Retry succeeded"])
+    monkeypatch.setattr(translater, "translate_text", translate)
+    workspace.text_edit.setPlainText("Private edit")
+    workspace.translate_button.click()
+    requests.pop()()
+    workspace.engine_combo.setCurrentIndex(workspace.engine_combo.findData("google"))
+    assert not requests
+    assert workspace.source_edit.toPlainText() == "Private edit"
+    assert workspace.text_edit.toPlainText() == "Private edit"
+    workspace.translate_button.click()
+    requests.pop()()
+    assert translate.call_args.kwargs["engine"] == "google"
+    assert workspace.text_edit.toPlainText() == "Retry succeeded"
+
+
 def test_declining_a_missing_model_keeps_both_drafts_for_retry(workspace, requests, monkeypatch):
     import translation_availability
 
@@ -245,9 +322,38 @@ def test_swap_exchanges_the_edited_texts_as_well_as_languages(workspace, request
     assert workspace.source_edit.toPlainText() == 'Отредактированный перевод'
     assert workspace.text_edit.toPlainText() == 'An edited original'
     assert (workspace.source_code, workspace.target_code) == ('ru', 'en')
+    assert not requests
+    workspace.translate_button.click()
+    assert len(requests) == 1
     requests.pop()()
     assert translate.call_args.args == ('Отредактированный перевод', 'ru', 'en')
     assert workspace.text_edit.toPlainText() == 'Back translation'
+
+
+@pytest.mark.parametrize("field", ["source_edit", "text_edit"])
+def test_swapping_back_after_a_provider_change_keeps_unsent_edits_local(
+        workspace, requests, monkeypatch, field):
+    translate = mock.Mock(return_value="Translated on request")
+    monkeypatch.setattr(translater, "translate_text", translate)
+    if field == "source_edit":
+        workspace.source_edit.clear()  # First swap has no previous result to translate.
+    getattr(workspace, field).setPlainText("Private edit")
+    before = workspace.source_edit.toPlainText(), workspace.text_edit.toPlainText()
+    workspace.swap_button.click()
+    assert not requests
+    assert (workspace.source_edit.toPlainText(), workspace.text_edit.toPlainText()) == before[::-1]
+    workspace.engine_combo.setCurrentIndex(workspace.engine_combo.findData("google"))
+    workspace.swap_button.click()
+    assert not requests
+    assert (workspace.source_edit.toPlainText(), workspace.text_edit.toPlainText()) == before
+    main.save_translation_history.assert_not_called()
+    main.platform_support.copy_text.assert_not_called()
+    workspace.translate_button.click()
+    assert len(requests) == 1
+    requests.pop()()
+    assert translate.call_args.args == (before[0], "en", "ru")
+    assert translate.call_args.kwargs["engine"] == "google"
+    assert workspace.text_edit.toPlainText() == "Translated on request"
 
 
 @pytest.mark.parametrize('field', ['source_edit', 'text_edit'])
@@ -566,3 +672,167 @@ def test_stacked_editors_stay_inside_their_frames_at_default_scale(app, workspac
         del app._dialog_appearance
         app.setProperty('ui_theme', None)
         appearance.deleteLater()
+
+
+@pytest.mark.parametrize("enabled", [False, "true", 1, None])
+def test_auto_translation_requires_an_explicit_opt_in(workspace, requests, monkeypatch, enabled):
+    config = dict(main.DEFAULT_CONFIG, auto_translate_enabled=enabled, auto_translate_delay_ms=200)
+    monkeypatch.setattr(main, "get_cached_config", lambda: config)
+    workspace.source_edit.setPlainText("Private draft")
+    assert not workspace._auto_translate_timer.isActive()
+    workspace._run_auto_translation()
+    assert not requests
+    config["auto_translate_enabled"] = True
+    workspace.source_edit.setPlainText("Not sent after opting out")
+    assert workspace._auto_translate_timer.isActive()
+    config["auto_translate_enabled"] = False
+    workspace._run_auto_translation()
+    assert not requests
+
+
+def test_offline_source_edit_auto_translates_after_configured_delay(app, workspace, requests, monkeypatch):
+    import translation_availability
+    monkeypatch.setattr(main, 'get_cached_config', lambda: dict(
+        main.DEFAULT_CONFIG, auto_translate_enabled=True, auto_translate_delay_ms=200))
+    monkeypatch.setattr(translation_availability, 'missing_provider', lambda *args: None)
+    workspace.set_window_engine('argos')
+    translate = mock.Mock(return_value='Автоматический перевод')
+    monkeypatch.setattr(translater, 'translate_text', translate)
+
+    workspace.source_edit.setPlainText('Edited source for offline auto-translate')
+
+    assert workspace._auto_translate_timer.isActive()
+    assert workspace._auto_translate_timer.interval() == 200
+    assert not requests
+    QTest.qWait(400)
+    app.processEvents()
+    assert len(requests) == 1
+    requests.pop()()
+    args, kwargs = translate.call_args
+    assert args == ('Edited source for offline auto-translate', 'en', 'ru')
+    assert kwargs['engine'] == 'argos'
+    assert workspace.text_edit.toPlainText() == 'Автоматический перевод'
+    assert workspace.status_label.text() == workspace.text['ready']
+    main.save_translation_history.assert_not_called()
+    main.platform_support.copy_text.assert_not_called()
+
+
+@pytest.mark.parametrize('engine,delay,expected', [
+    ('argos', 200, 200),
+    ('hymt', 350, 350),
+    ('lingva', 200, 1000),
+    ('google', 200, 1000),
+    ('openai', 200, 1000),
+    ('lingva', 1500, 1500),
+    ('argos', 5000, 5000),
+])
+def test_auto_translate_interval_uses_setting_for_offline_and_one_second_floor_for_online(
+        workspace, monkeypatch, engine, delay, expected):
+    monkeypatch.setattr(main, 'get_cached_config', lambda: dict(
+        main.DEFAULT_CONFIG, auto_translate_enabled=True, auto_translate_delay_ms=delay))
+    workspace.set_window_engine(engine)
+    assert workspace._auto_translate_interval_ms() == expected
+    workspace.source_edit.setPlainText('Text to schedule')
+    assert workspace._auto_translate_timer.isActive()
+    assert workspace._auto_translate_timer.interval() == expected
+
+
+def test_online_auto_translate_waits_one_second_between_dispatches(
+        workspace, requests, monkeypatch):
+    import translation_availability
+    monkeypatch.setattr(main, 'get_cached_config', lambda: dict(
+        main.DEFAULT_CONFIG, auto_translate_enabled=True, auto_translate_delay_ms=200))
+    monkeypatch.setattr(translation_availability, 'missing_provider', lambda *args: None)
+    workspace.set_window_engine('lingva')
+    translate = mock.Mock(return_value='Полный перевод')
+    monkeypatch.setattr(translater, 'translate_text', translate)
+
+    workspace.source_edit.setPlainText('First online edit')
+    assert workspace._auto_translate_timer.interval() == 1000
+
+    workspace._auto_translate_last_dispatch = time.monotonic()
+    workspace._run_auto_translation()
+    assert not requests
+    assert workspace._auto_translate_timer.isActive()
+    assert 900 <= workspace._auto_translate_timer.interval() <= 1000
+
+    workspace._auto_translate_last_dispatch = time.monotonic() - 1.1
+    workspace._run_auto_translation()
+    assert len(requests) == 1
+    requests.pop()()
+    assert workspace.text_edit.toPlainText() == 'Полный перевод'
+
+
+def test_manual_translate_cancels_pending_auto_translation_without_a_duplicate(
+        app, workspace, requests, monkeypatch):
+    import translation_availability
+    monkeypatch.setattr(main, 'get_cached_config', lambda: dict(
+        main.DEFAULT_CONFIG, auto_translate_enabled=True, auto_translate_delay_ms=200))
+    monkeypatch.setattr(translation_availability, 'missing_provider', lambda *args: None)
+    workspace.set_window_engine('argos')
+    translate = mock.Mock(return_value='Ручной перевод')
+    monkeypatch.setattr(translater, 'translate_text', translate)
+
+    workspace.source_edit.setPlainText('Manual immediate translation')
+    assert workspace._auto_translate_timer.isActive()
+    workspace.translate_button.click()
+    assert not workspace._auto_translate_timer.isActive()
+    assert len(requests) == 1
+    requests.pop()()
+    QTest.qWait(350)
+    app.processEvents()
+    assert not requests
+    assert translate.call_count == 1
+    assert workspace.text_edit.toPlainText() == 'Ручной перевод'
+    main.save_translation_history.assert_called_once()
+    main.platform_support.copy_text.assert_called_once_with('Ручной перевод')
+
+
+@pytest.mark.parametrize('action', ['edit_result', 'clear_source', 'close'])
+def test_user_action_cancels_pending_auto_translation(
+        app, workspace, requests, monkeypatch, action):
+    import translation_availability
+    monkeypatch.setattr(main, 'get_cached_config', lambda: dict(
+        main.DEFAULT_CONFIG, auto_translate_enabled=True, auto_translate_delay_ms=200))
+    monkeypatch.setattr(translation_availability, 'missing_provider', lambda *args: None)
+    workspace.set_window_engine('argos')
+    monkeypatch.setattr(translater, 'translate_text', mock.Mock(return_value='Should not run'))
+
+    workspace.source_edit.setPlainText('Pending automatic source')
+    assert workspace._auto_translate_timer.isActive()
+    if action == 'edit_result':
+        workspace.text_edit.setPlainText('Edited result draft')
+    elif action == 'clear_source':
+        workspace.source_edit.clear()
+    else:
+        workspace.close()
+    assert not workspace._auto_translate_timer.isActive()
+    QTest.qWait(350)
+    app.processEvents()
+    assert not requests
+    main.save_translation_history.assert_not_called()
+
+
+def test_automatic_missing_provider_reports_status_without_recovery_dialog(
+        app, workspace, requests, monkeypatch):
+    import translation_availability
+    issue = translation_availability.MissingProvider('argos', 'en', 'de')
+    monkeypatch.setattr(main, 'get_cached_config', lambda: dict(
+        main.DEFAULT_CONFIG, auto_translate_enabled=True, auto_translate_delay_ms=200))
+    monkeypatch.setattr(translation_availability, 'missing_provider', lambda *args: issue)
+    recovery = mock.Mock(return_value=None)
+    monkeypatch.setattr(main, '_resolve_translation_provider', recovery)
+    workspace.source_edit.clear()
+    workspace.set_window_engine('argos')
+    workspace.target_combo.setCurrentIndex(workspace.target_combo.findData('de'))
+    assert not requests
+    recovery.reset_mock()
+
+    workspace.source_edit.setPlainText('Needs an offline package')
+    QTest.qWait(400)
+    app.processEvents()
+    assert not requests
+    recovery.assert_not_called()
+    assert workspace._provider_issue is issue
+    assert 'Argos' in workspace.status_label.text()
+    main.save_translation_history.assert_not_called()

@@ -1,4 +1,5 @@
 """One embedded update page for check, consent, progress and errors."""
+from theme_presets import chrome_tokens, is_dark_theme
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QLabel, QProgressBar, QPushButton, QVBoxLayout, QHBoxLayout, QWidget
 from button_styles import button_qss
@@ -56,9 +57,9 @@ class InlineUpdatePage(QWidget):
         owner.settings_pages.addWidget(self)
         self.setStyleSheet('QWidget#inlineUpdatePage { background:transparent; }')
         for button in (self.primary, self.secondary, self.extra, self.browser_button, self.file_button):
-            button.setStyleSheet(button_qss(dark=owner.parent.current_theme != 'Светлая'))
+            button.setStyleSheet(button_qss(dark=is_dark_theme(owner.parent.current_theme)))
         from styled_dialogs import install_accent_controls
-        install_accent_controls(self, dark=owner.parent.current_theme != 'Светлая')
+        install_accent_controls(self, dark=is_dark_theme(owner.parent.current_theme))
 
     def manual_actions(self, language, open_release, choose_file):
         from settings_window import update_text

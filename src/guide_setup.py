@@ -661,7 +661,7 @@ class SetupGuideCard(QFrame):
             self.layout().insertWidget(4, self.hint)
             self.footer.setStretch(1, 1)
         self.layout().setSpacing(4 if compact else 8)
-        self.layout().setContentsMargins(16, 6 if compact else 12, 16, 6 if compact else 12)
+        self.layout().setContentsMargins(16, 5 if compact else 12, 16, 5 if compact else 12)
         self._style_actions()
 
     def _style_actions(self):
@@ -679,7 +679,7 @@ class SetupGuideCard(QFrame):
             return
         self._dark = dark
         background, ink, muted, border, accent, track = (
-            ("#20202d", "#f8f5ff", "#beb8cf", "#605374", "#d0b7fa", "#3d354c")
+            ("#20202d", "#eee7f5", "#beb8cf", "#605374", "#d0b7fa", "#3d354c")
             if dark else
             ("#ffffff", "#272133", "#665d76", "#cdbde2", "#7145aa", "#eae1f5")
         )

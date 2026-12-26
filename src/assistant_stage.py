@@ -1,4 +1,5 @@
 """A small themed desk scene for the selected companion, drawn natively by Qt."""
+from theme_presets import chrome_tokens, is_dark_theme
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from assistant_art import MASCOTS, DEFAULT_MASCOT, companion_art
@@ -93,7 +94,7 @@ class MascotStage(QtWidgets.QWidget):
         self.update()
 
     def _style_buttons(self):
-        dark = self.owner.current_theme != 'Светлая'
+        dark = is_dark_theme(self.owner.current_theme)
         if self._button_theme != dark:
             self._button_theme = dark
             style = button_qss(dark, 'quiet', 'QToolButton', icon=True) + 'QToolButton { font-size:30px; }'
@@ -202,7 +203,7 @@ class MascotStage(QtWidgets.QWidget):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        dark = self.owner.current_theme != 'Светлая'
+        dark = is_dark_theme(self.owner.current_theme)
         rect = QtCore.QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
         path = QtGui.QPainterPath()
         path.addRoundedRect(rect, 8, 8)
@@ -228,7 +229,7 @@ class MascotStage(QtWidgets.QWidget):
         painter.drawRoundedRect(rect, 8, 8)
 
     def _paint_occupant(self, painter):
-        dark = self.owner.current_theme != 'Светлая'
+        dark = is_dark_theme(self.owner.current_theme)
         cx, ground = self.width()/2, self.height()-17
         font = QtGui.QFont(self.font())
         font.setPixelSize(14)

@@ -2,7 +2,7 @@
 from unittest import mock
 import json
 import pytest
-from PyQt5.QtCore import QPoint, QRect
+from PyQt5.QtCore import QPoint, QRect, Qt
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtWidgets import QStyle, QStyleOptionComboBox
 import main
@@ -52,12 +52,14 @@ def test_translation_controls_fit_all_languages_and_scales(window, language, the
         settings._set_settings_page(1)
         QApplication.processEvents()
         for label, control in ((settings.translator_engine_label, settings.translator_combo),
-                               (settings.result_window_label, settings.result_window_control)):
+                               (settings.result_window_label, settings.result_window_control),
+                               (settings.auto_translate_delay_label, settings.auto_translate_delay_controls)):
             assert_label_near_field(label, control)
         scroll = settings.translation_settings_scroll
         assert scroll.horizontalScrollBar().maximum() == 0
         for control in (settings.translator_combo, settings.result_window_control,
-                        settings.close_result_on_outside_click_checkbox):
+                        settings.auto_translate_delay_controls,
+                        settings.close_result_on_outside_click_checkbox, settings.auto_translate_checkbox):
             scroll.ensureWidgetVisible(control, 0, 0)
             QApplication.processEvents()
             rect = QRect(control.mapTo(scroll.viewport(), QPoint()), control.size())
@@ -114,6 +116,28 @@ def test_flags_persist_and_ocr_options_are_reachable(window):
     assert settings.hotkey_back_button.isVisible()
     assert settings.toggle_window_hotkey_input.isVisible()
 
+
+def test_auto_translate_delay_persists_without_conflicting_with_dynamic_interval(window):
+    window.show_settings()
+    settings = window.settings_window
+    settings._set_settings_page(1)
+    QApplication.processEvents()
+    assert not settings.auto_translate_checkbox.isChecked()
+    assert not settings.auto_translate_delay_controls.isEnabled()
+    settings.auto_translate_checkbox.click()
+    assert window.config['auto_translate_enabled'] is True
+    assert settings.auto_translate_delay_controls.isEnabled()
+    assert settings.auto_translate_delay_controls.value() == pytest.approx(0.6)
+    dynamic_interval = window.config['game_capture_interval_ms']
+    settings.auto_translate_delay_controls.setValue(1.25)
+    QApplication.processEvents()
+    assert window.config['auto_translate_delay_ms'] == 1250
+    assert window.config['game_capture_interval_ms'] == dynamic_interval
+    assert window.config['auto_translate_delay_ms'] != dynamic_interval
+
+    assert not hasattr(settings, 'always_on_top_checkbox')
+    assert 'always_on_top' not in window.config
+    assert not bool(window.windowFlags() & Qt.WindowStaysOnTopHint)
 
 def test_update_flow_uses_one_embedded_page_and_no_message_boxes(window):
     window.show_settings()

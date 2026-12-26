@@ -64,7 +64,7 @@ class NumericStepper(StepperFrame):
     valueChanged = QtCore.pyqtSignal(float)
     editingFinished = QtCore.pyqtSignal()
 
-    def __init__(self, parent=None, *, dark=True, font_size=14, decimals=0):
+    def __init__(self, parent=None, *, dark=True, font_size=13, decimals=0):
         super().__init__(_DecimalBox(decimals), parent, dark=dark, font_size=font_size)
         self.decrease.clicked.connect(lambda: self.stepBy(-1))
         self.increase.clicked.connect(lambda: self.stepBy(1))

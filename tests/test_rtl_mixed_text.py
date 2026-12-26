@@ -58,6 +58,18 @@ def test_translation_direction_is_independent_of_the_ui(app, text, rtl):
 def test_arabic_checkbox_text_keeps_ocr_at_the_end_even_with_an_ltr_style(app, key):
     raw = SETTINGS_TEXT['ar'][key]
     rendered = settings_text('ar', key)
+    _assert_trailing_acronym(raw, rendered, 'OCR')
+    assert settings_text('en', key) == SETTINGS_TEXT['en'][key]
+
+
+def test_arabic_engine_center_title_keeps_api_at_the_end_under_ltr_drawing(app):
+    from engine_center import TEXT, KEYS, text
+    raw = TEXT['ar'][KEYS.index('title')]
+    assert raw.endswith(' API')
+    _assert_trailing_acronym(raw, text('ar', 'title'), 'API')
+
+
+def _assert_trailing_acronym(raw, rendered, acronym):
     assert rendered[1:-1] == raw  # Only display boundaries; no character reversal.
     font = QtGui.QFont('Segoe UI', 14)
     # Inspect the actual visual cursor positions in an explicitly LTR outer
@@ -71,13 +83,12 @@ def test_arabic_checkbox_text_keeps_ocr_at_the_end_even_with_an_ltr_style(app, k
     line = layout.createLine()
     line.setLineWidth(700)
     layout.endLayout()
-    latin = rendered.index('OCR')
+    latin = rendered.index(acronym)
     x = lambda index: line.cursorToX(index)[0]
     assert x(latin+1) < x(1)
     assert x(latin+1) < x(latin+2)
     assert abs(QtGui.QFontMetrics(font).horizontalAdvance(rendered)
                - QtGui.QFontMetrics(font).horizontalAdvance(raw)) <= 1
-    assert settings_text('en', key) == SETTINGS_TEXT['en'][key]
 
 
 def test_mixed_arabic_in_fullscreen_uses_translation_direction_not_app_direction(app):

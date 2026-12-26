@@ -1,4 +1,5 @@
 """Small native widgets for the welcome screen; no animation or network work."""
+from theme_presets import chrome_tokens, is_dark_theme
 from PyQt5 import QtCore, QtGui, QtWidgets, QtSvg
 
 # Monochrome brand silhouettes, matching the links on the application's site.
@@ -34,7 +35,7 @@ class _SocialIcon(QtGui.QIconEngine):
         dark = self.dark
         if dark is None:
             app = QtWidgets.QApplication.instance()
-            dark = app is None or app.property('ui_theme') != 'Светлая'
+            dark = app is None or is_dark_theme(app.property('ui_theme'))
         self.renderers[bool(dark)].render(painter, target)
         painter.restore()
 

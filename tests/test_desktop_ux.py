@@ -435,3 +435,32 @@ def test_package_scrollbar_only_spans_rows_and_reaches_last_package(app, header_
     finally:
         table.close()
         table.deleteLater()
+
+
+def test_main_window_is_not_on_top_by_default_and_close_glyph_is_centered(window, app):
+    assert not bool(window.windowFlags() & QtCore.Qt.WindowStaysOnTopHint)
+    for theme in ('Темная', 'Светлая'):
+        if window.current_theme != theme:
+            window.toggle_theme()
+        for scale in (80, 100, 150, 200):
+            window.set_ui_scale_percent(scale)
+            app.processEvents()
+            button = window.close_button
+            image = button.grab().toImage()
+            background = image.pixelColor(0, 0)
+            ink = []
+            for y in range(image.height()):
+                for x in range(image.width()):
+                    color = image.pixelColor(x, y)
+                    if color.alpha() > 0 and (
+                            abs(color.red() - background.red())
+                            + abs(color.green() - background.green())
+                            + abs(color.blue() - background.blue())) > 45:
+                        ink.append((x, y))
+            assert ink, (theme, scale)
+            xs = [point[0] for point in ink]
+            ys = [point[1] for point in ink]
+            left, right = min(xs), button.width() - 1 - max(xs)
+            top, bottom = min(ys), button.height() - 1 - max(ys)
+            assert abs(left - right) <= 1, (theme, scale, left, right)
+            assert abs(top - bottom) <= 1, (theme, scale, top, bottom)

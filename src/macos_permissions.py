@@ -1,4 +1,5 @@
 """First-visible-start guidance for the Mac permissions used by the app."""
+from theme_presets import chrome_tokens, is_dark_theme
 import logging
 import sys
 
@@ -219,7 +220,7 @@ class MacPermissionsDialog(CenteredFramelessDialog):
         self.continue_button.clicked.connect(self.accept)
         actions.addWidget(self.continue_button)
         panel.addLayout(actions)
-        dark = getattr(parent, 'current_theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(getattr(parent, 'current_theme', 'Темная'))
         background, foreground, border = ('#171322', '#eee9f4', '#66527e') if dark else ('#efebf4', '#302936', '#c5b3da')
         self.setStyleSheet(f'''
             QFrame#permissionSurface {{ background: {background}; border: 1px solid {border}; border-radius: 18px; }}

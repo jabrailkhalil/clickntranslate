@@ -55,7 +55,7 @@ FACTORY_FLAGS = {
     'game_pause_when_inactive': True, 'game_show_toolbar': True,
     'game_manual_output': False, 'game_remember_template': False,
     'desktop_assistant_enabled': False, 'main_assistant_visible': True,
-    'desktop_assistant_reactions': True,
+    'desktop_assistant_reactions': True, 'desktop_assistant_topmost': True,
 }
 
 
@@ -70,6 +70,8 @@ def test_fresh_settings_translate_into_interface_language(language):
         assert config[key] is expected, (language, key)
     assert not memory_control_modes(config)
     assert config['game_capture_interval_ms'] == 850
+    assert config['auto_translate_enabled'] is False
+    assert config['auto_translate_delay_ms'] == 600
     assert config['game_overlay_opacity'] == 88
     assert config['update_check_on_launch'] is True
     for source, target in main.TRANSLATION_PAIR_KEYS:

@@ -54,12 +54,11 @@ def test_result_source_change_does_not_promote_an_edited_result_to_input(
             assert dialog.source_edit.toPlainText() == "Edited source"
             assert dialog.text_edit.toPlainText() == ("Private edited result" if draft else "Old result")
             save.assert_called_once()
-            if draft:
-                # Only a deliberate translation should submit or move an edited result.
-                worker.assert_not_called()
-                assert dialog.translate_button.isEnabled()
-                dialog.translate_button.click()
-                assert dialog.source_edit.toPlainText() == "Private edited result"
+            # Both editors can contain private text. Changing a language saves the pair only.
+            worker.assert_not_called()
+            assert dialog.translate_button.isEnabled()
+            dialog.translate_button.click()
+            assert dialog.source_edit.toPlainText() == ("Private edited result" if draft else "Edited source")
             worker.return_value.start.assert_called_once()
     finally:
         dialog.close()

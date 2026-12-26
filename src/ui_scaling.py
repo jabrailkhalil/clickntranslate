@@ -6,11 +6,11 @@ import sys
 import weakref
 
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QRegularExpressionValidator
+from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
-    QApplication, QGraphicsScene, QGraphicsView, QLineEdit, QMainWindow, QMenu, QPushButton,
-    QGraphicsProxyWidget, QStyle, QStyleOptionButton, QStyleOptionToolButton,
-    QStylePainter, QToolButton, QToolTip, QWidget,
+    QApplication, QGraphicsScene, QGraphicsView, QLabel, QLineEdit, QMainWindow, QMenu, QPushButton,
+    QGraphicsProxyWidget, QStyle, QStyleOption, QStyleOptionButton, QStyleOptionFrame,
+    QStyleOptionToolButton, QStylePainter, QToolButton, QToolTip, QWidget,
 )
 
 
@@ -185,9 +185,12 @@ class ScaleArrowButton(QToolButton):
         super().hideEvent(event)
 
     def paintEvent(self, event):
+        self.ensurePolished()
         option = QStyleOptionToolButton()
         self.initStyleOption(option)
         option.direction = Qt.LeftToRight
+        text = option.text
+        option.text = ''
         if not self.property('keyboardFocus'):
             option.state &= ~QStyle.State_HasFocus
         if not self.property('pointerHover'):
@@ -195,6 +198,9 @@ class ScaleArrowButton(QToolButton):
         painter = QStylePainter(self)
         painter.setLayoutDirection(Qt.LeftToRight)
         painter.drawComplexControl(QStyle.CC_ToolButton, option)
+        group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+        paint_centered_glyph(painter, self.rect(), text, self.font(),
+                             option.palette.color(group, QPalette.ButtonText))
 
     def mouseDoubleClickEvent(self, event):
         self.mousePressEvent(event)
@@ -359,6 +365,38 @@ def center_window(window, owner=None, offset=None, available=None):
     window.move(frame.topLeft())
 
 
+def paint_centered_glyph(painter, rect, text, font, color):
+    """Draw a single UI glyph at its ink center, independent of font baseline.
+
+    Symbol fonts reserve different ascent/descent and line gap around glyphs
+    such as ×, ‹, ›, ? and −. AlignCenter uses the font's line box, which makes
+    these controls look low or high inside fixed square buttons. Measure the
+    outlined glyph itself: a tight text box still follows the line's ascent
+    and descent for some fonts, while the vector outline is the ink that lands
+    on screen.
+    """
+    if not text:
+        return
+    from PyQt5.QtGui import QFontMetricsF, QPainterPath
+    path = QPainterPath()
+    path.addText(0, 0, font, text)
+    bounds = path.boundingRect()
+    if bounds.isEmpty():
+        bounds = QFontMetricsF(font).tightBoundingRect(text)
+    center = QRectF(rect).center()
+    if text in ('\u2012', '\u2013', '\u2014', '\u2212', '-'):
+        # Window minimize dashes sit on the line box, slightly below the
+        # geometric centre, as native push buttons draw them.
+        center.setY(center.y() + 1.0)
+    painter.save()
+    painter.setLayoutDirection(Qt.LeftToRight)
+    painter.setFont(font)
+    painter.setPen(color)
+    painter.drawText(QPointF(center.x() - bounds.center().x(),
+                             center.y() - bounds.center().y()), text)
+    painter.restore()
+
+
 def paint_scaled_icon(painter, button, option):
     """Request source pixels for the final size, not a stretched 24px preview."""
     from icon_rendering import paint_icon
@@ -373,6 +411,17 @@ def paint_scaled_icon(painter, button, option):
 
 class ScaledIconButton(QPushButton):
     def paintEvent(self, event):
+        if self.icon().isNull() and self.text():
+            self.ensurePolished()
+            option = QStyleOptionButton()
+            self.initStyleOption(option)
+            option.text = ''
+            painter = QStylePainter(self)
+            painter.drawControl(QStyle.CE_PushButton, option)
+            group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+            paint_centered_glyph(painter, self.rect(), self.text(), self.font(),
+                                 option.palette.color(group, QPalette.ButtonText))
+            return
         if self.icon().isNull() or self.text():
             return super().paintEvent(event)
         option = QStyleOptionButton()
@@ -387,6 +436,22 @@ class ScaledIconButton(QPushButton):
 
 class ScaledIconToolButton(QToolButton):
     def paintEvent(self, event):
+        if self.icon().isNull() and self.text():
+            self.ensurePolished()
+            option = QStyleOptionToolButton()
+            self.initStyleOption(option)
+            option.direction = Qt.LeftToRight
+            text = option.text
+            option.text = ''
+            if not self.property('keyboardFocus'):
+                option.state &= ~QStyle.State_HasFocus
+            painter = QStylePainter(self)
+            painter.setLayoutDirection(Qt.LeftToRight)
+            painter.drawComplexControl(QStyle.CC_ToolButton, option)
+            group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+            paint_centered_glyph(painter, self.rect(), text, self.font(),
+                                 option.palette.color(group, QPalette.ButtonText))
+            return
         if self.icon().isNull() or self.text():
             return super().paintEvent(event)
         option = QStyleOptionToolButton()
@@ -399,7 +464,131 @@ class ScaledIconToolButton(QToolButton):
         paint_scaled_icon(painter, self, option)
 
 
-class ScalePercentEdit(QLineEdit):
+class AlignedLabel(QLabel):
+    """Settings row label whose visible ink matches its control's value.
+
+    Native QLabel centres the full line box (ascent plus descent), so the
+    glyphs sit one device pixel below the value text painted by
+    AlignedLineEdit and DropDownCombo. Lift plain single-line labels by one
+    device pixel regardless of the fractional proxy scale; rich text, wrapped
+    text and pixmaps keep Qt's own multi-line rendering.
+    """
+
+    lift_device_pixels = 1.0
+
+    def paintEvent(self, event):
+        if (not self.text() or self.pixmap() is not None or self.wordWrap()
+                or self.textFormat() == Qt.RichText
+                or Qt.mightBeRichText(self.text())):
+            super().paintEvent(event)
+            return
+        option = QStyleOption()
+        option.initFrom(self)
+        painter = QPainter(self)
+        self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
+        scale = painter.worldTransform().m22() or 1.0
+        painter.translate(0.0, -self.lift_device_pixels / scale)
+        self.style().drawItemText(
+            painter, self.contentsRect(), int(self.alignment()), self.palette(),
+            self.isEnabled(), self.text(), self.foregroundRole())
+
+
+class AlignedLineEdit(QLineEdit):
+    """Value text aligned with its settings row label and dropdown values.
+
+    Native line edits and spin boxes centre their line box inside an inset
+    field. At fractional UI scales that drifts 1-2 px from the neighbouring
+    label depending on the row's pixel phase. Draw the value inside the
+    enclosing stepper's row rectangle and lift it one device pixel, the same
+    optical shift DropDownCombo applies to its label.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cursor_visible = True
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.timeout.connect(self._blink_cursor)
+
+    def _restart_cursor_blink(self):
+        self._cursor_visible = True
+        self._cursor_timer.start(max(200, QApplication.cursorFlashTime() or 1000))
+
+    def _blink_cursor(self):
+        self._cursor_visible = not self._cursor_visible
+        self.update()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self._restart_cursor_blink()
+
+    def focusOutEvent(self, event):
+        self._cursor_timer.stop()
+        self._cursor_visible = False
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        self._restart_cursor_blink()
+        super().keyPressEvent(event)
+
+    def _value_rect(self):
+        frame = self.parentWidget()
+        while frame is not None and frame.property('numberStepper') is not True:
+            frame = frame.parentWidget()
+        if frame is None:
+            return QRectF(self.rect())
+        frame_top = self.mapFrom(frame, QPoint(0, 0)).y()
+        return QRectF(self.rect().left(), frame_top, self.width(), frame.height())
+
+    def _draw_value(self, painter, rect, flags, text, color):
+        painter.setFont(self.font())
+        painter.setPen(color)
+        painter.drawText(rect, int(flags), text)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        option = QStyleOptionFrame()
+        self.initStyleOption(option)
+        self.style().drawPrimitive(QStyle.PE_PanelLineEdit, option, painter, self)
+        rect = self._value_rect()
+        scale = painter.worldTransform().m22()
+        if scale:
+            painter.translate(0.0, -1.0 / scale)
+        metrics = QFontMetricsF(self.font())
+        palette = self.palette()
+        group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+        color = palette.color(group, QPalette.Text)
+        text = self.displayText()
+        flags = int(self.alignment() & (Qt.AlignLeft | Qt.AlignRight | Qt.AlignHCenter))
+        flags |= int(Qt.AlignVCenter)
+        width = metrics.horizontalAdvance(text)
+        text_left = rect.left() + (rect.width() - width) / 2.0
+        baseline = rect.top() + (rect.height() - metrics.height()) / 2.0 + metrics.ascent()
+        self._draw_value(painter, rect, flags, text, color)
+        if text and self.hasSelectedText():
+            start = self.selectionStart()
+            selected = self.selectedText()
+            if start >= 0 and selected:
+                sel_left = text_left + metrics.horizontalAdvance(text[:start])
+                sel_width = metrics.horizontalAdvance(selected)
+                sel_rect = QRectF(sel_left, baseline - metrics.ascent(),
+                                  sel_width, metrics.height())
+                painter.fillRect(sel_rect, palette.color(QPalette.Active, QPalette.Highlight))
+                painter.save()
+                painter.setClipRect(sel_rect)
+                self._draw_value(painter, rect, flags, text,
+                                 palette.color(QPalette.Active, QPalette.HighlightedText))
+                painter.restore()
+        if self.hasFocus() and self._cursor_visible and not self.hasSelectedText():
+            position = self.cursorPosition()
+            cursor_x = text_left + metrics.horizontalAdvance(text[:position])
+            cursor_width = 1.0 / scale if scale else 1.0
+            painter.fillRect(QRectF(cursor_x, baseline - metrics.ascent(),
+                                    cursor_width, metrics.height()),
+                             palette.color(group, QPalette.Text))
+        painter.end()
+
+
+class ScalePercentEdit(AlignedLineEdit):
     step_requested = pyqtSignal(int)
     cancel_requested = pyqtSignal()
 
@@ -878,7 +1067,7 @@ class MainWindowScaleController(QObject):
 
 
 def combo_popup_geometry(anchor, desired, bounds, gap, margin=0, *, prefer_below=False, minimum_height=1,
-                        align_right=False):
+                        align_right=False, row_step=0):
     """Fit a list beside its field, in one coordinate system and on one screen."""
     bounds = bounds.adjusted(margin, margin, -margin, -margin)
     below = anchor.y() + anchor.height() + gap
@@ -887,6 +1076,9 @@ def combo_popup_geometry(anchor, desired, bounds, gap, margin=0, *, prefer_below
     open_below = prefer_below or desired.height() <= below_space or below_space >= above_space
     room = max(below_space, minimum_height) if open_below else above_space
     height = max(1, min(desired.height(), bounds.height(), room))
+    # Fit once before Qt measures the scrollbar, including at fractional scales.
+    if row_step > 0 and minimum_height < height < desired.height():
+        height -= (height - minimum_height) % row_step
     width = max(1, min(desired.width(), bounds.width()))
     start = anchor.right() + 1 - width if align_right else anchor.left()
     x = max(bounds.left(), min(start, bounds.x() + bounds.width() - width))
@@ -907,7 +1099,7 @@ def is_embedded_combo_popup(combo, popup):
     return True
 
 
-def position_embedded_combo_popup(combo, popup, gap, desired_size=None, *, minimum_height=1, align_right=False):
+def position_embedded_combo_popup(combo, popup, gap, desired_size=None, *, minimum_height=1, align_right=False, row_step=0):
     """Fit scene-rendered lists to the canvas; native popups use screen bounds.
 
     Qt can retain a popup proxy on Windows after BypassGraphicsProxyWidget.
@@ -920,7 +1112,8 @@ def position_embedded_combo_popup(combo, popup, gap, desired_size=None, *, minim
     proxy = popup.graphicsProxyWidget()
     anchor = QRect(combo.mapTo(root, QPoint()), combo.size())
     geometry = combo_popup_geometry(anchor, desired_size or popup.size(), root.rect(), gap, margin=4,
-                                   prefer_below=True, minimum_height=minimum_height, align_right=align_right)
+                                   prefer_below=True, minimum_height=minimum_height, align_right=align_right,
+                                   row_step=row_step)
     popup.resize(geometry.size())
     if popup.layout() is not None:
         popup.layout().activate()
