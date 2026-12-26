@@ -21,6 +21,14 @@ def _cjk_wrap_character(char):
         ('CJK UNIFIED IDEOGRAPH-', 'CJK COMPATIBILITY IDEOGRAPH-', 'HIRAGANA', 'KATAKANA', 'HALFWIDTH KATAKANA')))
 
 
+def cjk_boundary(left, right):
+    """True for adjacent Han or kana text, including marks and variation selectors."""
+    if not right or not _cjk_wrap_character(right[0]):
+        return False
+    previous = next((c for c in reversed(left) if not unicodedata.category(c).startswith('M')), '')
+    return bool(previous and _cjk_wrap_character(previous))
+
+
 def _join(left, right):
     if not left:
         return right
@@ -34,12 +42,8 @@ def _join(left, right):
         return left + right
     if unicodedata.category(right[0]).startswith('M'):
         return left + right
-    if _cjk_wrap_character(right[0]):
-        # Find the preceding base character underneath any combining marks or
-        # variation selectors. Korean words normally retain their spaces.
-        previous = next((c for c in reversed(left) if not unicodedata.category(c).startswith('M')), '')
-        if previous and _cjk_wrap_character(previous):
-            return left + right
+    if cjk_boundary(left, right):
+        return left + right
     return left + ' ' + right
 
 

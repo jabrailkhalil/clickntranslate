@@ -8,6 +8,7 @@ from translation_chunks import PROVIDER_BYTE_LIMITS, provider_chunks, split_text
 @pytest.mark.parametrize('unit', [
     'مَ', 'لَّ', 'e\u0301', 'か\u3099', 'कि', 'क्ष', '❤️', '1️⃣', '👍🏾',
     '👩🏽‍🔬', '👨‍👩‍👧‍👦', '🇮🇩', '\r\n',
+    '\u1112\u1161\u11ab', '하\u11ab', 'กำ', 'ກຳ', 'ی\u200c',
 ])
 def test_each_possible_byte_boundary_keeps_combining_text_together(engine, unit):
     budget = PROVIDER_BYTE_LIMITS[engine]
@@ -18,7 +19,10 @@ def test_each_possible_byte_boundary_keeps_combining_text_together(engine, unit)
         assert all(len(part.encode('utf-8')) <= budget for part in parts)
 
 
-@pytest.mark.parametrize('unit', ['لَّ', 'e\u0301', 'कि', '👨🏽‍🚀', '🇩🇪', '\r\n'])
+@pytest.mark.parametrize('unit', [
+    'لَّ', 'e\u0301', 'कि', '👨🏽‍🚀', '🇩🇪', '\r\n',
+    '\u1112\u1161\u11ab', '하\u11ab', 'กำ', 'ກຳ', 'ی\u200c',
+])
 def test_argos_character_boundary_keeps_whole_visible_units(unit):
     prefix = 'X' * (1801 - len(unit))
     assert provider_chunks(prefix + unit + 'z', 'argos') == [prefix, unit + 'z']
@@ -27,6 +31,12 @@ def test_argos_character_boundary_keeps_whole_visible_units(unit):
 def test_consecutive_flags_are_paired_from_the_start_of_the_run():
     assert split_text('🇫🇷🇩🇪🇪🇸🇮🇩', max_chars=5) == ['🇫🇷🇩🇪', '🇪🇸🇮🇩']
     assert split_text('x🇫🇷🇩🇪🇪🇸🇮🇩', max_chars=5) == ['x🇫🇷🇩🇪', '🇪🇸🇮🇩']
+
+
+def test_adjacent_korean_syllables_can_still_be_separated():
+    first, second = '\u1112\u1161\u11ab', '\u1100\u1173\u11af'
+    assert split_text(first + second, max_chars=4) == [first, second]
+    assert split_text('한글번역', max_chars=2) == ['한글', '번역']
 
 
 def test_combining_cluster_bigger_than_budget_still_makes_progress():

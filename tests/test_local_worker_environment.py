@@ -1,7 +1,9 @@
 """Local native child boundaries must not inherit unrelated credentials."""
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 from unittest import mock
 
 import pytest
@@ -15,7 +17,7 @@ import translater
 SECRETS = ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPL_API_KEY',
            'CLICKNTRANSLATE_UPDATE_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN')
 INJECTION = ('LD_LIBRARY_PATH', 'LD_PRELOAD', 'LD_AUDIT', 'DYLD_LIBRARY_PATH',
-             'DYLD_INSERT_LIBRARIES', 'PYTHONPATH', 'PYTHONHOME')
+             'DYLD_INSERT_LIBRARIES', 'PYTHONPATH', 'PYTHONHOME', '__PYVENV_LAUNCHER__')
 
 
 @pytest.mark.parametrize('engine', ['argos', 'ocr'])
@@ -61,3 +63,51 @@ def test_legacy_worker_invocation_scrubs_credentials_and_keeps_runtime_preferenc
 def test_managed_workers_keep_their_approved_model_directory(monkeypatch):
     monkeypatch.setenv('CLICKNTRANSLATE_RAPIDOCR_MODEL_DIR', 'audit-external-model-path')
     assert 'CLICKNTRANSLATE_RAPIDOCR_MODEL_DIR' not in component_runtime.worker_environment()
+
+
+@pytest.mark.parametrize('cancellable', [False, True])
+def test_one_shot_ocr_owns_the_python_child_without_leaking_credentials(tmp_path, monkeypatch, cancellable):
+    script = tmp_path / 'one shot.py'
+    script.write_text(
+        'import json, os, sys\n'
+        'print(json.dumps({"pid":os.getpid(),"prefix":sys.prefix,"token":"GH_TOKEN" in os.environ}))\n',
+        encoding='utf-8')
+    monkeypatch.setenv('GH_TOKEN', 'fixture')
+    monkeypatch.setattr(component_runtime, 'managed_runtime', lambda _engine: None)
+    monkeypatch.setattr(ocr, '_native_ocr_worker_command', lambda: [sys.executable, str(script)])
+    spawn = subprocess.Popen
+    children = []
+
+    def observe(*args, **kwargs):
+        process = spawn(*args, **kwargs)
+        children.append(process)
+        return process
+
+    monkeypatch.setattr(subprocess, 'Popen', observe)
+    result = ocr._call_native_ocr_worker(
+        {'action': 'recognize', 'engine': 'rapidocr'}, cancel_check=(lambda: False) if cancellable else None)
+    child, = children
+    assert child.returncode == 0
+    assert result['pid'] == child.pid
+    assert Path(result['prefix']).samefile(sys.prefix)
+    assert not result['token']
+
+
+def test_owned_worker_command_leaves_other_interpreters_and_packaged_apps_alone(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    interpreter = tmp_path / 'base.exe'
+    interpreter.touch()
+    runtime = SimpleNamespace(platform='win32', prefix='venv', base_prefix='base',
+                              executable='venv.exe', _base_executable=str(interpreter), frozen=False)
+    monkeypatch.setattr(platform_support, 'sys', runtime)
+    env = {'OMP_NUM_THREADS': '1'}
+    source = ['venv.exe', 'worker.py', 'request.json']
+    for command in (['bundled.exe', 'worker.py'], ['venv.exe', '-m', 'tool'], ['app.exe']):
+        assert platform_support.owned_worker_command(command, env) == (command, env)
+    assert platform_support.owned_worker_command(source, env) == (
+        [str(interpreter), 'worker.py', 'request.json'], {**env, '__PYVENV_LAUNCHER__': 'venv.exe'})
+    assert env == {'OMP_NUM_THREADS': '1'}
+    assert source[0] == 'venv.exe'
+    runtime.frozen = True
+    assert platform_support.owned_worker_command(source, env) == (source, env)

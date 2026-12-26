@@ -7686,7 +7686,7 @@ class TranslationResultDialog(QDialog):
         self._engine_override = True
         self._invalidate_request()
         self.set_window_engine(key)
-        self._start_retranslate(validate_selected_engine=True)
+        self._translation_choice_changed(validate_selected_engine=True)
 
     def _reflow_engine_header(self, available_width=None):
         factor = float(self.property('ui_effective_scale') or 1)
@@ -8065,7 +8065,7 @@ class TranslationResultDialog(QDialog):
         preferred = default_target_for_source(new_source, self.target_code, previous_source=self.source_code)
         self.source_code = new_source
         self._fill_target_combo(preferred)
-        self._language_selection_changed()
+        self._translation_choice_changed()
 
     def _on_target_changed(self, *_args):
         new_target = self.target_combo.currentData()
@@ -8073,16 +8073,19 @@ class TranslationResultDialog(QDialog):
             return
         self._invalidate_request()
         self.target_code = new_target
-        self._language_selection_changed()
+        self._translation_choice_changed()
 
-    def _language_selection_changed(self):
-        # A manual draft in the result pane becomes input only on an explicit
-        # Translate action. Browsing languages must not move or submit it.
-        if getattr(self, "_translate_edited_result", False) and self.translated_text.strip():
-            self._remember_language_pair()
+    def _translation_choice_changed(self, *, validate_selected_engine=False):
+        # A result draft belongs to the editor until the user presses Translate.
+        # Commit any active composition before checking which pane they edited.
+        QApplication.inputMethod().commit()
+        if getattr(self, "_translate_edited_result", False):
+            if not validate_selected_engine:
+                self._remember_language_pair()
             self._update_actions()
+            self._set_status(self.text["edited"])
             return
-        self._start_retranslate()
+        self._start_retranslate(validate_selected_engine=validate_selected_engine)
 
     def _swap_languages(self):
         if self.source_code == 'auto':
@@ -8108,19 +8111,12 @@ class TranslationResultDialog(QDialog):
         # Finish an input-method composition before taking the editable draft.
         QApplication.inputMethod().commit()
         self._edited_source()
-        if getattr(self, '_translate_edited_result', False):
-            # The user's latest typed draft can be in either editable pane.
-            # Keep it visible as the source before replacing the result.
-            draft = _translation_editor_text(self.text_edit)
-            if draft.strip():
-                self._replace_editor_text(self.source_edit, draft)
-                self.source_text = draft
-            self._translate_edited_result = False
+        draft = _translation_editor_text(self.text_edit) if getattr(self, '_translate_edited_result', False) else ''
         self._remember_language_pair()
         self._update_actions()
         from translation_availability import missing_provider
         engine = self.engine_combo.currentData() or self.window_engine
-        has_source = bool(self.source_text.strip())
+        has_source = bool(draft.strip() or self.source_text.strip())
         issue = (missing_provider(engine, self.source_code, self.target_code)
                  if has_source or validate_selected_engine else None)
         if issue is not None:
@@ -8134,6 +8130,11 @@ class TranslationResultDialog(QDialog):
         if not has_source:
             self._set_status(self.text["source_placeholder"])
             return
+        # A declined package prompt leaves both editors intact for a retry.
+        if draft.strip():
+            self._replace_editor_text(self.source_edit, draft)
+            self.source_text = draft
+        self._translate_edited_result = False
         self._request_id += 1
         request_id = self._request_id
         cancelled = threading.Event()

@@ -135,6 +135,8 @@ class NativeWorkerClient:
             return result
 
     def _start(self, command, identity, environment, deadline, cancel, on_exit, engine):
+        from platform_support import owned_worker_command
+        command, environment = owned_worker_command(command, environment)
         responses = queue.Queue(maxsize=2)
         process = subprocess.Popen([*command, '--serve'], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment,
