@@ -26,8 +26,8 @@ The same rules apply to the maintainer. Equal scores share a place. A helpful re
 | Rank | Contributor | Code | Tests | Docs | Help & ideas | Points |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | 60 | 30 | 21 | 0 | [**111**](#user-jabrailkhalil) |
-| 🥈 | [@artloop](https://github.com/artloop) | 10 | 5 | 0 | 0 | [**15**](#user-artloop) |
-| 🥉 | [@DocStep](https://github.com/DocStep) | 0 | 0 | 0 | 3 | [**3**](#user-docstep) |
+| 🥈 | [@DocStep](https://github.com/DocStep) | 10 | 5 | 3 | 2 | [**20**](#user-docstep) |
+| 🥉 | [@artloop](https://github.com/artloop) | 10 | 5 | 0 | 0 | [**15**](#user-artloop) |
 | 4 | [@0Amiir0](https://github.com/0Amiir0) | 0 | 0 | 0 | 1 | [**1**](#user-0amiir0) |
 | 4 | [@ClastycX](https://github.com/ClastycX) | 0 | 0 | 0 | 1 | [**1**](#user-clastycx) |
 | 4 | [@konorobotdasseena-alt](https://github.com/konorobotdasseena-alt) | 0 | 0 | 0 | 1 | [**1**](#user-konorobotdasseena-alt) |
@@ -52,19 +52,19 @@ The same rules apply to the maintainer. Equal scores share a place. A helpful re
 - [#9](https://github.com/jabrailkhalil/clickntranslate/pull/9) · 10 (code) + 5 (tests) + 3 (docs and localization) = **18**
 - [#4](https://github.com/jabrailkhalil/clickntranslate/pull/4) · 10 (code) + 5 (tests) + 3 (docs and localization) = **18**
 
+<a name="user-docstep"></a>
+
+### [@DocStep](https://github.com/DocStep)
+
+- [#23](https://github.com/jabrailkhalil/clickntranslate/pull/23) · 10 (code) + 5 (tests) + 3 (docs and localization) = **18**
+- [#2](https://github.com/jabrailkhalil/clickntranslate/issues/2) · issue · **+1**
+- [#1](https://github.com/jabrailkhalil/clickntranslate/issues/1) · issue · **+1**
+
 <a name="user-artloop"></a>
 
 ### [@artloop](https://github.com/artloop)
 
 - [#7](https://github.com/jabrailkhalil/clickntranslate/pull/7) · 10 (code) + 5 (tests) = **15**
-
-<a name="user-docstep"></a>
-
-### [@DocStep](https://github.com/DocStep)
-
-- [#23](https://github.com/jabrailkhalil/clickntranslate/pull/23) · proposed change · **+1**
-- [#2](https://github.com/jabrailkhalil/clickntranslate/issues/2) · issue · **+1**
-- [#1](https://github.com/jabrailkhalil/clickntranslate/issues/1) · issue · **+1**
 
 <a name="user-0amiir0"></a>
 
