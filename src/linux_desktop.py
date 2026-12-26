@@ -32,6 +32,7 @@ DESKTOP_ACTIONS = (
     # Keep the desktop-action id stable for existing launchers; only its
     # user-visible name changed from Gaming to Dynamic translation.
     ("Game", "Start dynamic translation", "game"),
+    ("RadialMenu", "Open radial menu", "radial-menu"),
 )
 
 

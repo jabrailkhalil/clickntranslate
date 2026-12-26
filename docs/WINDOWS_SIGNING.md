@@ -2,7 +2,7 @@
 
 **Installing the app?** Use the [Windows first-launch guide](guides/setup.en.md#windows) / [инструкцию на русском](guides/setup.ru.md#windows). Users do not need to import a certificate or sign the application; this document describes developer signing.
 
-## Current status
+## Earlier releases
 
 The **1.8.0** installer and application executables are Authenticode-signed
 with the maintainer's self-signed **jabrailkhalil** certificate and a DigiCert
@@ -47,21 +47,47 @@ section within 14 days. Extract the outer archive and compare each file's
 `.sha256` file. The job has read-only repository access. It uses no signing
 key and leaves GitHub Releases and the public download table unchanged.
 
-If the project is accepted, configure the [SignPath GitHub integration](https://docs.signpath.io/trusted-build-systems/github)
-for the approved repository and signing policy. Sign the application executables
-before generating the manifest, sign the embedded uninstaller during Inno
-Setup packaging and sign the installer before computing final checksums.
-Repeat verification against those signed files before distribution.
+## Run a SignPath test on GitHub Actions
 
-## Obtain a trusted signing identity
+The maintainer can run **Windows build** manually on the
+`windows-signpath-test` branch. The default mode remains `unsigned`.
+Use `signpath-prepare` to validate packaging without issuing signing requests.
+Use `signpath-test` for the two test signatures below. Neither mode creates
+a release or tag. Test certificates do not establish public trust.
 
-For this GPL-3.0 open-source project, an application has been sent to
-[SignPath Foundation](https://signpath.org/apply). It offers free signing to
-accepted projects, subject to its [conditions](https://signpath.org/terms).
-Acceptance and service configuration are required; this repository does not
-currently have an approved SignPath integration. Its signing service must be
-connected to a verifiable build pipeline after approval, using the actual
-organization/project identifiers returned by the service.
+Link GitHub.com under the project's trusted build systems. The connector
+for this organization also checks the installation of the
+[SignPath GitHub App](https://github.com/apps/signpath) on the repository.
+If the connector reports that it cannot retrieve a GitHub App token, check
+the app's selected repository and installation status before changing the CI
+secret. Review its requested administration permissions with the repository
+owner. Access to unrelated repositories is unnecessary.
+
+The `signpath-test` GitHub environment allows only this branch. Set
+`SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and
+`SIGNPATH_TEST_CERT_SHA256` as environment variables. The fingerprint is the
+64-digit SHA-256 hash of the DER leaf certificate downloaded from SignPath.
+Store the CI user's token in the environment secret `SIGNPATH_TEST_API_TOKEN`.
+Assign this user the submitter role only on the `test-signing` policy.
+
+1. [windows-program](../tools/signpath/windows-program.xml) signs the five
+   application executables and the uninstaller prepared by Inno Setup. The
+   job verifies each executable against its submitted payload and certificate,
+   updates the hidden manifest and packages the same files in the portable
+   archive and installer.
+2. [windows-installer](../tools/signpath/windows-installer.xml) signs the
+   completed installer. The job checks the installed binaries, manifest,
+   uninstaller and application startup before saving
+   `windows-signpath-test-<version>-x64` with SHA-256 checksums.
+
+Keep the two [SignPath artifact configurations](https://docs.signpath.io/trusted-build-systems/github)
+in sync with their XML files. Test packages are for verification only.
+
+## SignPath application history
+
+The [SignPath Foundation](https://signpath.org/apply) provides signing to
+accepted open-source projects under its [conditions](https://signpath.org/terms).
+A separate production certificate and release policy are required for distribution.
 
 The application included the following project information. The first request
 used the [official first-contact support address](https://signpath.io/support)

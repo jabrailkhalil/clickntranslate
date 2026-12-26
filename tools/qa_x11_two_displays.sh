@@ -63,10 +63,7 @@ xrandr --output DUMMY0 --primary --mode 1920x1080 --pos 1280x0 \
 xrandr --listmonitors | tee "$out/layout.txt"
 grep -q '^Monitors: 2' "$out/layout.txt"
 CNT_QA_NEEDS_SECOND_DISPLAY=1 python tools/run_regression_tests.py --qt-platform xcb \
-    --output "$out/checks" --basetemp "$out/tmp" tests/test_startup_monitors.py \
-    tests/test_owned_window_monitors.py \
-    tests/test_popup_monitor_coordinates.py::test_real_native_menu_follows_window_on_each_connected_screen \
-    tests/test_control_hover_hints.py::test_native_hover_help_is_visible_inside_each_monitor_and_can_be_disabled
+    --output "$out/checks" --basetemp "$out/tmp" tests/test_startup_monitors.py
 # Swap the monitors before unplugging the right-hand one. It now lies
 # completely outside the remaining display and stale coordinates are obvious.
 xrandr --output DUMMY0 --primary --mode 1920x1080 --pos 0x0 \

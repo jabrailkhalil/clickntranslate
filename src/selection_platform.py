@@ -12,21 +12,33 @@ import platform_support
 logger = logging.getLogger("clickntranslate.selection")
 
 
-def read_primary_selection(app=None, *, use_qt=True):
-    """Linux/X11 PRIMARY selection, or Qt selection when an app instance exists."""
+def read_qt_primary_selection(app=None):
+    """A GUI-thread snapshot, or None when Qt cannot read PRIMARY."""
     try:
-        if app is None and use_qt:
+        from PyQt5.QtCore import QThread
+        if app is None:
             from PyQt5.QtWidgets import QApplication
 
             app = QApplication.instance()
-        if app is not None:
+        if app is not None and QThread.currentThread() == app.thread():
             clipboard = app.clipboard()
-            text = clipboard.text(clipboard.Selection)
-            if text and str(text).strip():
-                return str(text).strip()
+            if clipboard.supportsSelection():
+                return str(clipboard.text(clipboard.Selection) or '').strip()
     except Exception:
         logger.debug("Qt PRIMARY selection read failed", exc_info=True)
-    for command in (["xclip", "-o", "-selection", "primary"], ["xsel", "-p"]):
+    return None
+
+
+def read_primary_selection(app=None, *, use_qt=True, explicit=False):
+    """Read PRIMARY only. Reserve Wayland paste requests for explicit actions."""
+    if use_qt:
+        selection = read_qt_primary_selection(app)
+        if selection:
+            return selection
+    commands = [["xclip", "-o", "-selection", "primary"], ["xsel", "--primary", "--output"]]
+    if explicit and platform_support.is_wayland():
+        commands.insert(0, ["wl-paste", "--primary", "--type", "text", "--no-newline"])
+    for command in commands:
         if not shutil.which(command[0]):
             continue
         try:
@@ -37,9 +49,11 @@ def read_primary_selection(app=None, *, use_qt=True):
                 timeout=3,
                 env=platform_support.system_subprocess_env(),
             )
-            if completed.returncode == 0 and completed.stdout.strip():
-                return completed.stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
+            if completed.returncode == 0:
+                text = completed.stdout.strip()
+                if text or command[0] == "wl-paste":
+                    return text  # A blank Wayland selection must not revive old X11 text.
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
             continue
     return ""
 
@@ -50,7 +64,9 @@ def read_selected_text(*, allow_copy_fallback=False, primary_text=None, validate
         return ""
     if platform_support.IS_LINUX:
         if primary_text is not None:
-            return primary_text.strip() or read_primary_selection(use_qt=False)
+            # An empty PRIMARY is normal between selections. Do not fork
+            # xclip and xsel on every 350 ms passive poll or read stale text.
+            return primary_text.strip()
         return read_primary_selection()
     if platform_support.IS_MAC:
         from macos_desktop import read_foreground_selected_text
@@ -137,18 +153,23 @@ def _read_selection_via_copy(*, validate_target=None):
 
 
 def foreground_token():
-    """Identity of the foreground owner, for rejecting a stale asynchronous read."""
-    if platform_support.IS_WINDOWS:
-        import ctypes
-        from ctypes import wintypes
-        foreground = ctypes.windll.user32.GetForegroundWindow
-        foreground.argtypes = []
-        foreground.restype = wintypes.HWND
-        return int(foreground() or 0)
-    if platform_support.IS_MAC:
-        import AppKit
-        application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-        return int(application.processIdentifier()) if application is not None else 0
+    """Zero means a lost native target. None is reserved for Linux PRIMARY."""
+    try:
+        if platform_support.IS_WINDOWS:
+            import ctypes
+            from ctypes import wintypes
+            foreground = ctypes.windll.user32.GetForegroundWindow
+            foreground.argtypes = []
+            foreground.restype = wintypes.HWND
+            return int(foreground() or 0)
+        if platform_support.IS_MAC:
+            import AppKit
+            application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            return int(application.processIdentifier()) if application is not None else 0
+    except Exception:
+        # A queued mouse gesture must not adopt a newly focused application.
+        logger.debug("Could not identify the foreground application", exc_info=True)
+        return 0
     return None
 
 
@@ -161,15 +182,17 @@ def is_foreign_foreground():
         hwnd = foreground_token()
         if not hwnd:
             return False
-        read_pid = ctypes.windll.user32.GetWindowThreadProcessId
-        read_pid.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        read_pid.restype = wintypes.DWORD
-        pid = wintypes.DWORD()
-        return bool(read_pid(hwnd, ctypes.byref(pid)) and pid.value and pid.value != os.getpid())
+        try:
+            read_pid = ctypes.windll.user32.GetWindowThreadProcessId
+            read_pid.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            read_pid.restype = wintypes.DWORD
+            pid = wintypes.DWORD()
+            return bool(read_pid(hwnd, ctypes.byref(pid)) and pid.value and pid.value != os.getpid())
+        except (OSError, AttributeError, ValueError):
+            logger.debug("Could not identify the foreground window owner", exc_info=True)
+            return False
     if platform_support.IS_MAC:
-        import AppKit
-
-        app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-        return app is not None and int(app.processIdentifier()) != os.getpid()
+        pid = foreground_token()
+        return bool(pid and pid != os.getpid())
     from PyQt5.QtWidgets import QApplication
     return QApplication.activeWindow() is None

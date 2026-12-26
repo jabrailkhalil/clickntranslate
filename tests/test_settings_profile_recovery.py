@@ -47,6 +47,107 @@ def write_profile(path, values):
     path.write_text(json.dumps(values, ensure_ascii=False), encoding='utf-8')
 
 
+def test_invalid_fields_do_not_prevent_opening_the_rest_of_a_profile(temporary_profile, app):
+    path, launch = temporary_profile
+    valid = dict(main.fresh_config("fr"), main_translation_source_language="ja",
+                 main_translation_target_language="ko", history=False,
+                 translate_selection_hotkey="", toggle_window_hotkey="Ctrl+F10",
+                 custom_extension={"retain": 123})
+    broken = dict(valid, translator_engine=None, translation_defaults_language=[],
+                  hotkey_defaults_revision=float("inf"), game_capture_interval_ms=float("inf"),
+                  ocr_dim_strength=float("inf"), game_text_similarity="NaN",
+                  game_overlay_opacity=[], copy_translated_text="false", start_minimized="false",
+                  keep_visible_on_ocr=1, freeze_screen_on_ocr=None, copy_history="false")
+    # A valid JSON exponent can overflow Python's float on decode.
+    path.write_text(json.dumps(broken).replace("Infinity", "1e309"), encoding="utf-8")
+    window = launch()
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("translator_engine", "hotkey_defaults_revision", "game_capture_interval_ms",
+                "ocr_dim_strength", "game_text_similarity", "game_overlay_opacity"):
+        assert stored[key] == main.DEFAULT_CONFIG[key]
+    assert stored["translation_defaults_language"] == ""
+    assert stored["keep_visible_on_ocr"] is True
+    assert all(stored[key] is False for key in (
+        "freeze_screen_on_ocr", "copy_history", "copy_translated_text", "start_minimized"))
+    assert not main.merge_config_defaults(stored)[1]
+    window.show_settings()
+    window.set_interface_language("ar")
+    window.show_main_screen()
+    app.processEvents()
+    window.close()
+    reopened = launch()
+    assert reopened._configured_main_translation_pair() == ("ja", "ko")
+    for key in ("translate_selection_hotkey", "toggle_window_hotkey", "custom_extension", "history"):
+        assert reopened.config[key] == valid[key]
+
+
+@pytest.mark.parametrize("where", ["home", "settings", "welcome"])
+@pytest.mark.parametrize("before,after,custom", [
+    ("en", "ar", None), ("fr", "de", ("ja", "ko")), ("ar", "en", ("auto", "it"))])
+def test_switching_ui_language_does_not_save_old_labels_as_new_codes(
+        temporary_profile, app, monkeypatch, where, before, after, custom):
+    path, launch = temporary_profile
+    initial = main.fresh_config(before)
+    if custom:
+        initial["main_translation_source_language"], initial["main_translation_target_language"] = custom
+    write_profile(path, initial)
+    window = launch()
+    monkeypatch.setattr(window, "_maybe_start_first_run_guide", lambda: None)
+    window.show()
+    window.text_input.setPlainText("Untouched draft")
+    if where == "settings":
+        window.show_settings()
+    if where == "welcome":
+        window._maybe_show_startup_news()
+        welcome = window._startup_news_dialog
+        welcome.flag_button.setCurrentIndex(welcome.flag_button.findData(after))
+        welcome.skip_btn.click()
+    else:
+        window.set_interface_language(after)
+    # A subsequent save while the relabeled page is visible must not
+    # capture a stale, hidden language dropdown from an earlier visit.
+    window.save_config()
+    if where == "settings":
+        window.show_main_screen()
+    app.processEvents()
+    expected = custom or ("en", after)
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert (stored["main_translation_source_language"], stored["main_translation_target_language"]) == expected
+    assert stored["selection_translate_target_language"] == after
+    assert window.current_interface_language == after
+    assert window.source_lang.currentText() == main.language_display_name(expected[0], after)
+    assert window.target_lang.currentText() == main.language_display_name(expected[1], after)
+    assert window.text_input.toPlainText() == "Untouched draft"
+    window.close()
+    reopened = launch()
+    assert reopened.current_interface_language == after
+    assert reopened._configured_main_translation_pair() == expected
+
+
+@pytest.mark.parametrize("before,after", [("en", "ar"), ("ar", "en")])
+def test_first_welcome_language_sets_the_new_home_direction(
+        temporary_profile, app, monkeypatch, before, after):
+    path, launch = temporary_profile
+    write_profile(path, main.fresh_config(before))
+    build_home = main.DarkThemeApp.init_ui
+
+    def welcome_before_home(owner):
+        # On the first run the modal card runs before the home controls are
+        # constructed. Exercise that ordering without starting native services.
+        welcome = main.WelcomeDialog(owner)
+        welcome.flag_button.setCurrentIndex(welcome.flag_button.findData(after))
+        welcome.skip_btn.click()
+        welcome.deleteLater()
+        build_home(owner)
+
+    monkeypatch.setattr(main.DarkThemeApp, "init_ui", welcome_before_home)
+    window = launch()
+    expected = QtCore.Qt.RightToLeft if after == "ar" else QtCore.Qt.LeftToRight
+    assert app.layoutDirection() == window.layoutDirection() == window.ui_root.layoutDirection() == expected
+    assert window._configured_main_translation_pair()[1] == after
+    assert json.loads(path.read_text(encoding="utf-8"))["interface_language"] == after
+
+
 @pytest.mark.parametrize('failed_at', ['open', 'read'])
 def test_startup_with_temporarily_unreadable_profile_does_not_replace_it(temporary_profile, failed_at, monkeypatch):
     path, launch = temporary_profile
@@ -94,6 +195,26 @@ def test_failed_startup_explains_the_problem_without_leaving_a_window(automatic,
     monkeypatch.setattr(main, '_started_from_autostart', lambda: automatic)
     assert main._open_startup_main_window() is None
     assert warning.call_count == (0 if automatic else 1)
+
+
+def test_temporary_migration_write_failure_keeps_the_loaded_profile(temporary_profile, caplog):
+    path, launch = temporary_profile
+    valid = {"interface_language": "de", "history": False, "toggle_window_hotkey": "Ctrl+F10",
+             "main_translation_source_language": "ja", "main_translation_target_language": "ko"}
+    write_profile(path, valid)
+    original = path.read_bytes()
+    with mock.patch.object(main, "write_json", side_effect=OSError(errno.ENOSPC, "disk full")):
+        window = launch()
+        assert window.current_interface_language == "de"
+        assert window._configured_main_translation_pair() == ("ja", "ko")
+        assert window.config["history"] is False
+        assert path.read_bytes() == original
+    assert "disk full" in caplog.text
+    # A later ordinary save can persist the migration after the fault clears.
+    window.close()
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert all(stored[key] == value for key, value in valid.items())
+    assert stored["hotkey_defaults_revision"] == main.HOTKEY_DEFAULTS_REVISION
 
 
 @pytest.mark.parametrize('raw', [b'{"interface_language":"de",', b'[appearance]\ntheme='],

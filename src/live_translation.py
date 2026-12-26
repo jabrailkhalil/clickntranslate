@@ -2,6 +2,52 @@
 from collections import OrderedDict
 
 
+def _same_box(box, old):
+    return (abs(box[0] - old[0]) <= 2 and abs(box[1] - old[1]) <= 2
+            and abs(box[2] - old[2]) <= 2 and abs(box[3] - old[3]) <= 2)
+
+
+def _cell(box):
+    # A two-pixel shift can move an origin by at most one cell per axis.
+    return box[0] // 3, box[1] // 3
+
+
+def _stable_box(previous, box):
+    candidates = previous.get(box[4])
+    if not candidates:
+        return box
+    if isinstance(candidates, list):
+        if _same_box(box, candidates[0]):
+            return candidates.pop(0)
+        if len(candidates) < 32:
+            for index in range(1, len(candidates)):
+                if _same_box(box, candidates[index]):
+                    return candidates.pop(index)
+            return box
+        # Index only dense, reordered duplicates (e.g. scrolling a table).
+        # Keep each original ordinal so overlapping matches in adjacent
+        # cells retain the same first-available order as a linear scan.
+        cells = {}
+        for index, old in enumerate(candidates):
+            cells.setdefault(_cell(old), []).append((index, old))
+        previous[box[4]] = candidates = cells
+    x, y = _cell(box)
+    match = None
+    for column in (x - 1, x, x + 1):
+        for row in (y - 1, y, y + 1):
+            for entry in candidates.get((column, row), ()):
+                if match is not None and entry[0] > match[0]:
+                    break
+                if _same_box(box, entry[1]):
+                    match = entry
+                    break
+    if match is None:
+        return box
+    old = match[1]
+    candidates[_cell(old)].remove(match)
+    return old
+
+
 class LiveTextState:
     """One session, one language pair and provider; no persistent screen text.
 
@@ -29,13 +75,7 @@ class LiveTextState:
         previous = {}
         for item in self.lines:
             previous.setdefault(item[4], []).append(item)
-        stable_lines = []
-        for item in lines:
-            candidates = previous.get(item[4], [])
-            match = next((index for index, old in enumerate(candidates)
-                          if all(abs(a - b) <= 2 for a, b in zip(item[:4], old[:4]))), None)
-            stable_lines.append(candidates.pop(match) if match is not None else item)
-        self.lines = stable_lines
+        self.lines = [_stable_box(previous, item) for item in lines]
         # Direct vision results belong to this frame and box, not a cache
         # indexed by text: two identical labels can have different meanings.
         self._frame_translations = tuple(str(value or '').strip()
@@ -62,6 +102,10 @@ class LiveTextState:
 
     def _is_translated(self, text):
         return text in self._visible_translations or text in self._resolved_texts
+
+    def needs_any(self, texts):
+        """A visible label may already have a translation from the latest vision frame."""
+        return any(text in self._seen and not self._is_translated(text) for text in texts)
 
     def pending(self, now):
         return [text for text, (first, count) in self._seen.items()
@@ -120,6 +164,17 @@ def live_frame_changed(previous, current):
     """Catch small label edits that a whole-monitor mean would wash out."""
     if not previous or len(previous) != len(current):
         return True
-    differences = [abs(a - b) for a, b in zip(previous, current)]
-    return (sum(differences) / max(1, len(differences)) > 3.0
-            or sum(value >= 12 for value in differences) >= 2)
+    # Fingerprints are packed bytes. Most frames are identical, and a
+    # second strong pixel is conclusive regardless of the remaining mean.
+    if previous == current:
+        return False
+    total = 0
+    strong_pixel = False
+    for a, b in zip(previous, current):
+        difference = abs(a - b)
+        total += difference
+        if difference >= 12:
+            if strong_pixel:
+                return True
+            strong_pixel = True
+    return total > 3 * len(current)

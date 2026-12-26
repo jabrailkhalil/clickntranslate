@@ -1854,11 +1854,11 @@ def _recognize_rapidocr_variants(pil_variants, context, session_id, cancel_check
             image = pil_image.convert("RGB") if getattr(pil_image, "mode", "") != "RGB" else pil_image
             started = time.perf_counter()
             output = engine(image)
-            elapsed_ms = (time.perf_counter() - started) * 1000.0
             if cancel_check and cancel_check():
                 logging.info(f"[OCR:{session_id}] RapidOCR interrupted after variant={label}; context={context}")
                 break
-            items = _parse_rapidocr_output(output)
+            items = _parse_rapidocr_output(output, image=image, engine=engine, language_code=language_code)
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
             text = ocr_text_from_items(items, join_paragraphs=join_paragraphs)
             confidences = [item[2] for item in items if item[2] > 0]
             avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
@@ -2882,13 +2882,13 @@ def _get_available_windows_ocr_language_tags():
             available_langs = getter() if callable(getter) else None
         if available_langs is None:
             return []
+        get_at = getattr(available_langs, "get_at", None)
+        if not callable(get_at):
+            return [language.language_tag for language in available_langs]
         count = getattr(available_langs, "size", None)
         if count is None:
             count = len(available_langs)
-        return [
-            available_langs.get_at(i).language_tag
-            for i in range(count)
-        ]
+        return [get_at(i).language_tag for i in range(count)]
     except Exception as e:
         logging.warning(f"Failed to list available Windows OCR languages: {e}")
         return []
@@ -3982,7 +3982,9 @@ class AppleVisionOCRWorker(RapidOCRWorker):
             for label, image in self.pil_variants[:2]:
                 if self._is_cancelled():
                     return
-                items = recognize_image(image, self.language_code)
+                items = recognize_image(image, self.language_code, cancel_check=self._is_cancelled)
+                if self._is_cancelled():
+                    return
                 confidence = sum(item[2] for item in items) / len(items) if items else 0.0
                 candidates.append(_make_auto_ocr_candidate(
                     ocr_text_from_items(items, join_paragraphs=getattr(self, 'join_paragraphs', False)), engine="apple vision",
@@ -4346,14 +4348,23 @@ class ScreenCaptureOverlay(QWidget):
                 spacing:{round(8*factor)}px; padding:0 {round(10*factor)}px; }}
             QCheckBox:hover, QCheckBox:checked {{ border-color:{accent}; }}
         ''')
-        self.capture_separator.setFixedHeight(max(1, height-round(8*factor)))
-        # Arabic fallback glyphs can exceed the nominal height of the
-        # scaled language selectors; use the checkbox's own styled hint.
-        self.remember_area_checkbox.ensurePolished()
-        self.remember_area_checkbox.setFixedHeight(max(height, self.remember_area_checkbox.sizeHint().height()))
-        self.repeat_area_button.setFixedHeight(height)
+        # The language toolbar reserves one square of the original control
+        # size for Close, even if a translated caption needs a taller row.
         self.capture_close_button.setFixedSize(height, height)
         install_accent_controls(self.memory_panel, dark=dark)
+        if self._area_memory_available:
+            # Arabic fallback fonts can be taller than the usual language
+            # selector. Keep both fields and the checkbox on the same row.
+            self.remember_area_checkbox.ensurePolished()
+            caption_height = self.remember_area_checkbox.sizeHint().height()
+            if caption_height > height:
+                height = caption_height
+                self.lang_combo.setFixedHeight(height)
+                if self.target_lang_combo is not None:
+                    self.target_lang_combo.setFixedHeight(height)
+        self.capture_separator.setFixedHeight(max(1, height-round(8*factor)))
+        self.remember_area_checkbox.setFixedHeight(height)
+        self.repeat_area_button.setFixedHeight(height)
         from window_appearance import scaled_stylesheet
         self.repeat_area_button.setStyleSheet(scaled_stylesheet(button_qss(dark, 'primary', compact=True), factor))
         self.capture_close_button.setStyleSheet(scaled_stylesheet(button_qss(dark, 'close', 'QToolButton', icon=True), factor))
@@ -6673,7 +6684,7 @@ def _recognize_image_layout(image, engine, language_code, *, cancel_check=None):
     """Return positioned text for non-WinRT fullscreen OCR engines."""
     if engine == "apple vision":
         from macos_ocr import recognize_image
-        items = recognize_image(image, language_code)
+        items = recognize_image(image, language_code, cancel_check=cancel_check)
     elif engine == "tesseract":
         if cancel_check and cancel_check():
             return []

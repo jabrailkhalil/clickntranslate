@@ -5,12 +5,12 @@ on:
     branches: [codex/test-candidates-20261025]
   workflow_dispatch:
     inputs:
-      linux_argos:
-        description: Test just the AppImage with a verified 1.8.2 Argos model and keep diagnostics
+      linux_transition:
+        description: Check Linux AppImage migration in isolation, saving only diagnostics
         type: boolean
         default: false
       windows_transition:
-        description: Run the Windows migration suite only (portable candidate and public 1.8.2 updater)
+        description: Run Windows migration tests only (portable candidate and public 1.8.2 and 1.8.3 updaters)
         type: boolean
         default: false
 
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: test-candidates-${{ github.ref }}-${{ inputs.windows_transition && 'windows' || inputs.linux_argos && 'linux' || 'unix' }}
+  group: test-candidates-${{ github.ref }}-${{ inputs.windows_transition && 'windows' || inputs.linux_transition && 'linux' || 'unix' }}
   cancel-in-progress: true
 
 jobs:
@@ -59,8 +59,10 @@ jobs:
           subprocess.run([str(exe), '--candidate-smoke-test', str(report)], cwd=exe.parent, check=True, timeout=300)
           data = json.loads(report.read_text(encoding='utf-8'))
           assert data['frozen'] and data['status'] == 'passed', data
-      - name: Verify migration from the public 1.8.2 ZIP and recovery from a failed startup
+      - name: Verify 1.8.2 and 1.8.3 migrations, saved histories and rollback after a failed startup
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./.venv/Scripts/python.exe tools/qa_windows_candidate_transition.py
       - name: Keep diagnostics and checksums
         if: always()
@@ -107,8 +109,11 @@ jobs:
         run: |
           "$VENV/bin/python" tools/run_regression_tests.py --output build/candidate/source-tests \
             tests/test_linux_*.py tests/test_platform_support.py \
-            tests/test_argos_runtime.py tests/test_argos_request_lifetime.py tests/test_argos_model_validation.py \
-            tests/test_ocr_subprocess_environment.py tests/test_easyocr_installer.py \
+            tests/test_ocr_subprocess_environment.py tests/test_tesseract_request_lifetime.py \
+            tests/test_argos_request_lifetime.py tests/test_settings_import_reliability.py \
+            tests/test_capture_action_labels.py tests/test_settings_autosave_failures.py \
+            tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
+            tests/test_easyocr_installer.py tests/test_rapidocr_single_line.py tests/test_rapidocr_v5.py \
             tests/test_ocr_paragraphs.py tests/test_document_load_order.py \
             tests/test_document_localization.py tests/test_dynamic_pause_labels.py \
             tests/test_selection_clipboard_preservation.py tests/test_delayed_mode_launch.py \
@@ -116,9 +121,10 @@ jobs:
             tests/test_cache_concurrency.py tests/test_build_integrity.py
       - name: Build AppImage and portable archive
         run: bash tools/build_linux_release.sh
-      - name: Stage a verified Argos package in the legacy home for the second launch
-        if: inputs.linux_argos
+      - name: Stage a verified Argos package in a legacy home directory
+        if: inputs.linux_transition
         run: |
+          # QA only. The archive digest is pinned to the verified component catalog.
           archive="$RUNNER_TEMP/translate-en_ru-1_9.argosmodel"
           curl --proto '=https' --proto-redir '=https' --retry 2 -fsSL --max-time 180 \
             https://argos-net.com/v1/translate-en_ru-1_9.argosmodel -o "$archive"
@@ -128,7 +134,7 @@ jobs:
       - name: Exercise the frozen AppImage twice from a cold start
         env:
           QT_QPA_PLATFORM: xcb
-          CHECK_LEGACY: ${{ inputs.linux_argos }}
+          CHECK_LEGACY: ${{ inputs.linux_transition }}
         run: |
           mkdir -p build/candidate/native
           binary="$(find releases -maxdepth 1 -name '*linux-x86_64.AppImage' -print -quit)"
@@ -146,6 +152,27 @@ jobs:
               xvfb-run -a "$binary" --appimage-extract-and-run --candidate-smoke-test \
                 "$PWD/build/candidate/native/attempt-$attempt/report.json"
           done
+      - name: Read the 1.8.2 update helper at its release commit
+        if: inputs.linux_transition
+        uses: actions/checkout@v4
+        with:
+          ref: 6482232b43e031c82415eef5c7b74362cd080cd0
+          sparse-checkout: src
+          path: build/legacy/1.8.2
+          persist-credentials: false
+      - name: Read the 1.8.3 update helper at its release commit
+        if: inputs.linux_transition
+        uses: actions/checkout@v4
+        with:
+          ref: d9e4953156633462b2ae99beb96ab146c872f252
+          sparse-checkout: src
+          path: build/legacy/1.8.3
+          persist-credentials: false
+      - name: Exercise public AppImages, old updaters and the new recovery path
+        if: inputs.linux_transition
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: xvfb-run -a "$VENV/bin/python" tools/qa_linux_candidate_transition.py
       - name: Record exact candidate source
         if: always()
         run: |
@@ -159,11 +186,14 @@ jobs:
           name: linux-candidate-checks
           path: |
             build/candidate
+            build/linux-migrations/*/result.json
+            build/linux-migrations/*/*.log
+            build/linux-migrations/*/.cnt-stage-*/*.log
             build/ClicknTranslate-linux/warn-*.txt
           retention-days: 14
           if-no-files-found: warn
       - name: Keep unpublished Linux files
-        if: ${{ !inputs.linux_argos }}
+        if: ${{ !inputs.linux_transition }}
         uses: actions/upload-artifact@v4
         with:
           name: linux-test-candidate
@@ -178,7 +208,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: ${{ !inputs.windows_transition && !inputs.linux_argos }}
+    if: ${{ !inputs.windows_transition && !inputs.linux_transition }}
     uses: ./.github/workflows/macos.yml
     with:
       architecture: all

@@ -12,7 +12,7 @@ ASSISTANT_TEXT = {
         'text': ('Open translator', 'Type, edit and translate text.'),
         'documents': ('Translate a document', 'Open a file or continue a saved session.'),
         'settings': 'Settings', 'guide': 'Quick guide', 'hide': 'Hide assistant',
-        'hide_hint': 'Enable it again in General settings.', 'dismiss': 'Shoo', 'dismiss_hint': 'Hide the assistant until Click’n’Translate is restarted.',
+        'hide_hint': 'Enable it again in General settings.', 'dismiss': 'Shoo', 'dismiss_hint': "Hide the assistant until Click'n'Translate is restarted.",
     },
     'ru': {
         'tray': 'Помощник на рабочем столе', 'preview_hint': 'Настроить помощника на рабочем столе',
@@ -25,7 +25,7 @@ ASSISTANT_TEXT = {
         'text': ('Открыть переводчик', 'Введите, дополните и переведите текст.'),
         'documents': ('Перевести документ', 'Откройте файл или сохранённую сессию.'),
         'settings': 'Настройки', 'guide': 'Обучение', 'hide': 'Скрыть помощника',
-        'hide_hint': 'Включить снова можно в основных настройках.', 'dismiss': 'Прогнать', 'dismiss_hint': 'Скрыть помощника до следующего запуска Click’n’Translate.',
+        'hide_hint': 'Включить снова можно в основных настройках.', 'dismiss': 'Прогнать', 'dismiss_hint': "Скрыть помощника до следующего запуска Click'n'Translate.",
     },
     'de': {
         'tray': 'Desktop-Assistent', 'preview_hint': 'Desktop-Assistenten konfigurieren',
@@ -38,7 +38,7 @@ ASSISTANT_TEXT = {
         'text': ('Übersetzer öffnen', 'Text eingeben, bearbeiten und übersetzen.'),
         'documents': ('Dokument übersetzen', 'Datei oder gespeicherte Sitzung öffnen.'),
         'settings': 'Einstellungen', 'guide': 'Anleitung', 'hide': 'Assistent ausblenden',
-        'hide_hint': 'In den allgemeinen Einstellungen wieder aktivieren.', 'dismiss': 'Wegschicken', 'dismiss_hint': 'Assistenten bis zum Neustart von Click’n’Translate ausblenden.',
+        'hide_hint': 'In den allgemeinen Einstellungen wieder aktivieren.', 'dismiss': 'Wegschicken', 'dismiss_hint': "Assistenten bis zum Neustart von Click'n'Translate ausblenden.",
     },
     'es': {
         'tray': 'Asistente de escritorio', 'preview_hint': 'Configurar el asistente de escritorio',
@@ -51,7 +51,7 @@ ASSISTANT_TEXT = {
         'text': ('Abrir traductor', 'Escribe, edita y traduce texto.'),
         'documents': ('Traducir un documento', 'Abre un archivo o una sesión guardada.'),
         'settings': 'Ajustes', 'guide': 'Guía', 'hide': 'Ocultar asistente',
-        'hide_hint': 'Puedes activarlo de nuevo en los ajustes generales.', 'dismiss': 'Ahuyentar', 'dismiss_hint': 'Ocultar el asistente hasta reiniciar Click’n’Translate.',
+        'hide_hint': 'Puedes activarlo de nuevo en los ajustes generales.', 'dismiss': 'Ahuyentar', 'dismiss_hint': "Ocultar el asistente hasta reiniciar Click'n'Translate.",
     },
     'fr': {
         'tray': 'Assistant de bureau', 'preview_hint': 'Configurer l’assistant de bureau',
@@ -64,7 +64,7 @@ ASSISTANT_TEXT = {
         'text': ('Ouvrir le traducteur', 'Saisissez, modifiez et traduisez du texte.'),
         'documents': ('Traduire un document', 'Ouvrez un fichier ou une session enregistrée.'),
         'settings': 'Réglages', 'guide': 'Guide', 'hide': 'Masquer l’assistant',
-        'hide_hint': 'Réactivez-le dans les réglages généraux.', 'dismiss': 'Chasser', 'dismiss_hint': 'Masquer l’assistant jusqu’au redémarrage de Click’n’Translate.',
+        'hide_hint': 'Réactivez-le dans les réglages généraux.', 'dismiss': 'Chasser', 'dismiss_hint': "Masquer l’assistant jusqu’au redémarrage de Click'n'Translate.",
     },
     'zh': {
         'tray': '桌面助手', 'preview_hint': '设置桌面助手',
@@ -77,7 +77,7 @@ ASSISTANT_TEXT = {
         'text': ('打开翻译器', '输入、编辑并翻译文字。'),
         'documents': ('翻译文档', '打开文件或已保存的会话。'),
         'settings': '设置', 'guide': '使用指南', 'hide': '隐藏助手',
-        'hide_hint': '可在常规设置中重新启用。', 'dismiss': '赶走', 'dismiss_hint': '隐藏助手，直到重新启动 Click’n’Translate。',
+        'hide_hint': '可在常规设置中重新启用。', 'dismiss': '赶走', 'dismiss_hint': "隐藏助手，直到重新启动 Click'n'Translate。",
     },
 
     'pt': {'tray': 'Mascote na área de trabalho',
@@ -97,7 +97,7 @@ ASSISTANT_TEXT = {
      'hide': 'Ocultar assistente',
      'hide_hint': 'Ative-o novamente nas configurações gerais.',
      'dismiss': 'Xô',
-     'dismiss_hint': 'Oculte o assistente até que Click’n’Translate seja reiniciado.'},
+     'dismiss_hint': "Oculte o assistente até que Click'n'Translate seja reiniciado."},
     'it': {'tray': 'Mascotte sul desktop',
      'preview_hint': 'Configura mascotte',
      'setting': 'Assistente:',
@@ -115,7 +115,7 @@ ASSISTANT_TEXT = {
      'hide': 'Nascondi assistente',
      'hide_hint': 'Abilitalo nuovamente nelle Impostazioni generali.',
      'dismiss': 'Sciò',
-     'dismiss_hint': "Nascondi l'assistente fino al riavvio di Click’n’Translate."},
+     'dismiss_hint': "Nascondi l'assistente fino al riavvio di Click'n'Translate."},
 
     'ar': {'tray': 'مساعد سطح المكتب',
      'preview_hint': 'ضبط مساعد سطح المكتب',
@@ -134,7 +134,7 @@ ASSISTANT_TEXT = {
      'hide': 'إخفاء المساعد',
      'hide_hint': 'يمكنك تفعيله مجددًا من الإعدادات العامة.',
      'dismiss': 'انصرف',
-     'dismiss_hint': 'إخفاء المساعد حتى إعادة تشغيل Click’n’Translate.'},
+     'dismiss_hint': "إخفاء المساعد حتى إعادة تشغيل Click'n'Translate."},
 
     'tr': {'tray': 'Masaüstü yardımcısı',
      'preview_hint': 'Masaüstü yardımcısını ayarla',
@@ -153,7 +153,7 @@ ASSISTANT_TEXT = {
      'hide': 'Yardımcıyı gizle',
      'hide_hint': 'Genel ayarlardan tekrar açabilirsiniz.',
      'dismiss': 'Uzaklaş',
-     'dismiss_hint': 'Click’n’Translate yeniden başlayana kadar yardımcıyı gizle.'},
+     'dismiss_hint': "Click'n'Translate yeniden başlayana kadar yardımcıyı gizle."},
     'hi': {'tray': 'डेस्कटॉप सहायक',
      'preview_hint': 'डेस्कटॉप सहायक सेट करें',
      'setting': 'सहायक:',
@@ -171,7 +171,7 @@ ASSISTANT_TEXT = {
      'hide': 'सहायक छिपाएँ',
      'hide_hint': 'सामान्य सेटिंग्स से फिर चालू करें।',
      'dismiss': 'अभी जाओ',
-     'dismiss_hint': 'Click’n’Translate फिर शुरू होने तक सहायक छिपाएँ।'},
+     'dismiss_hint': "Click'n'Translate फिर शुरू होने तक सहायक छिपाएँ।"},
     'id': {'tray': 'Asisten desktop',
      'preview_hint': 'Atur asisten desktop',
      'setting': 'Asisten:',
@@ -189,7 +189,7 @@ ASSISTANT_TEXT = {
      'hide': 'Sembunyikan asisten',
      'hide_hint': 'Aktifkan lagi di Pengaturan umum.',
      'dismiss': 'Pergi dulu',
-     'dismiss_hint': 'Sembunyikan asisten hingga Click’n’Translate dimulai ulang.'},
+     'dismiss_hint': "Sembunyikan asisten hingga Click'n'Translate dimulai ulang."},
 }
 
 
@@ -340,18 +340,18 @@ _SECTIONS = {
         'Aktifkan lagi di Pengaturan → Pendamping.',
     ),
     'open': (
-        ('Open application', 'Return to the current Click’n’Translate window.'),
-        ('Открыть приложение', 'Вернуться к текущему окну Click’n’Translate.'),
-        ('Abrir aplicación', 'Volver a la ventana actual de Click’n’Translate.'),
-        ('Anwendung öffnen', 'Zum aktuellen Click’n’Translate-Fenster zurückkehren.'),
-        ('Ouvrir l’application', 'Revenir à la fenêtre actuelle de Click’n’Translate.'),
-        ('打开应用', '返回当前的 Click’n’Translate 窗口。'),
-        ('Abrir aplicativo', 'Volte à janela atual do Click’n’Translate.'),
-        ('Apri applicazione', 'Torna alla finestra corrente di Click’n’Translate.'),
-        ('فتح التطبيق', 'العودة إلى نافذة Click’n’Translate الحالية.'),
-        ('Uygulamayı aç', 'Geçerli Click’n’Translate penceresine dönün.'),
-        ('ऐप खोलें', 'Click’n’Translate की मौजूदा विंडो पर लौटें।'),
-        ('Buka aplikasi', 'Kembali ke jendela Click’n’Translate saat ini.'),
+        ('Open application', "Return to the current Click'n'Translate window."),
+        ('Открыть приложение', "Вернуться к текущему окну Click'n'Translate."),
+        ('Abrir aplicación', "Volver a la ventana actual de Click'n'Translate."),
+        ('Anwendung öffnen', "Zum aktuellen Click'n'Translate-Fenster zurückkehren."),
+        ('Ouvrir l’application', "Revenir à la fenêtre actuelle de Click'n'Translate."),
+        ('打开应用', "返回当前的 Click'n'Translate 窗口。"),
+        ('Abrir aplicativo', "Volte à janela atual do Click'n'Translate."),
+        ('Apri applicazione', "Torna alla finestra corrente di Click'n'Translate."),
+        ('فتح التطبيق', "العودة إلى نافذة Click'n'Translate الحالية."),
+        ('Uygulamayı aç', "Geçerli Click'n'Translate penceresine dönün."),
+        ('ऐप खोलें', "Click'n'Translate की मौजूदा विंडो पर लौटें।"),
+        ('Buka aplikasi', "Kembali ke jendela Click'n'Translate saat ini."),
     ),
     'menu_buttons': ('Companion menu', 'Меню компаньона', 'Menú del compañero', 'Begleitermenü', 'Menu du compagnon', '伙伴菜单', 'Menu do companheiro', 'Menu del compagno', 'قائمة الرفيق', 'Yardımcı menüsü', 'साथी का मेनू', 'Menu pendamping'),
     'menu_buttons_hint': (
@@ -582,5 +582,13 @@ def companion_display_name(language, mascot, appearance='animated'):
 
 def assistant_action_text(language, action):
     """One localized title/description pair for menus and their preferences."""
+    if action == 'engines':
+        from engine_center import text
+        return text(language, 'title'), text(language, 'intro')
+    if action in ('history', 'copy_history', 'settings'):
+        from settings_window import settings_text
+        if action == 'settings':
+            return assistant_text(language, action), settings_text(language, 'settings_page_main')
+        return settings_text(language, action + '_title'), settings_text(language, action + '_view')
     label = assistant_text(language, action)
     return label if isinstance(label, tuple) else (label, assistant_text(language, action + '_hint'))

@@ -107,6 +107,71 @@ def test_document_requests_match_the_shared_plan_once(engine, raw_function, isol
     assert progress[-1] == (len(expected), len(expected))
 
 
+@pytest.mark.parametrize('history', [False, 'false', 0])
+def test_private_translation_reuses_ram_without_flushing_into_public_cache(
+        isolated_translation, monkeypatch, history):
+    profile = {'history': history, 'copy_history': True}
+    monkeypatch.setattr(translater, 'get_cached_translator_config', lambda: profile)
+    provider = mock.Mock(return_value='Private answer')
+    monkeypatch.setattr(translater, '_google_translate_chunk', provider)
+    directory = str(isolated_translation)
+    with mock.patch.object(cache_manager.threading, 'Thread') as writer:
+        for _ in range(2):
+            assert translater.translate_text('Private', 'en', 'ru') == 'Private answer'
+        provider.assert_called_once()
+        writer.assert_not_called()
+        assert not (isolated_translation / 'cache' / 'translation_cache.json').exists()
+    profile['history'] = True
+    resumed = translater._TranslationCache('en', 'ru')
+    resumed.save('Public', 'Public answer', 'google')
+    persisted = cache_manager._load_translation_cache(directory)
+    cache_manager._save_translation_cache(directory, persisted)
+    assert 'Private answer' not in (isolated_translation / 'cache' / 'translation_cache.json').read_text('utf-8')
+    assert resumed.get('Public', 'google') == 'Public answer'
+    profile['history'] = False
+    cache_manager.clear_all_cache(directory)
+    assert translater._TranslationCache('en', 'ru').get('Private', 'google') is None
+
+
+@pytest.mark.parametrize('event', ['clear', 'disable', 'cancel'])
+def test_reply_in_flight_cannot_repopulate_disk(isolated_translation, monkeypatch, event):
+    profile = {'history': True}
+    cancel = threading.Event()
+    monkeypatch.setattr(translater, 'get_cached_translator_config', lambda: profile)
+
+    def delayed_reply(*args, **kwargs):
+        if event == 'clear':
+            cache_manager.clear_all_cache(str(isolated_translation))
+        elif event == 'disable':
+            profile['history'] = False
+        else:
+            cancel.set()
+        return 'Late answer'
+
+    monkeypatch.setattr(translater, '_google_translate_chunk', delayed_reply)
+    with mock.patch.object(cache_manager.threading, 'Thread') as writer:
+        try:
+            translater.translate_text('Test request', 'en', 'ru', cancel_callback=cancel.is_set)
+        except translater.TranslationCancelledError:
+            assert event == 'cancel'
+        writer.assert_not_called()
+        assert not cache_manager._load_translation_cache(str(isolated_translation))
+    assert not (isolated_translation / 'cache' / 'translation_cache.json').exists()
+
+
+def test_cancel_before_first_chunk_returns_does_not_store_fragment(isolated_translation, monkeypatch):
+    cancel = threading.Event()
+
+    def delayed_reply(*args, **kwargs):
+        cancel.set()
+        return 'Late answer'
+
+    monkeypatch.setattr(translater, '_google_translate_chunk', delayed_reply)
+    with pytest.raises(translater.TranslationCancelledError):
+        translater.translate_text('A sentence. ' * 700, 'en', 'ru', cancel_callback=cancel.is_set)
+    assert not cache_manager._load_translation_cache(str(isolated_translation))
+
+
 def test_retry_plain_text_only_resends_the_failed_and_untranslated_parts(isolated_translation, monkeypatch):
     text = ''.join(f'Sentence {i} has some words and a final stop. ' for i in range(90))
     chunks = provider_chunks(text, 'mymemory')
@@ -310,6 +375,7 @@ def test_cancel_after_batch_retains_every_received_piece_for_resume(isolated_tra
     assert len(calls) == 1
     cache = translater._TranslationCache('en', 'ru')
     assert all(cache.get(text, 'libretranslate') == text for text in texts[:4])
+    assert not cache_manager._load_translation_cache(str(isolated_translation))
 
 
 def test_batch_failure_preserves_cached_parts_without_switching_provider(isolated_translation, monkeypatch):

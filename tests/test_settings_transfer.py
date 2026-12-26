@@ -60,6 +60,23 @@ def test_import_clamps_numeric_controls_to_their_ui_ranges():
     assert imported["game_text_similarity"] == 1.0
 
 
+@pytest.mark.parametrize("schema", [float("inf"), True, 1.5])
+def test_invalid_schema_cannot_be_truncated_to_the_current_version(schema):
+    payload = settings_export_payload({"history": False})
+    payload["schema"] = schema
+    with pytest.raises(ValueError):
+        validated_import_settings(payload, main.DEFAULT_CONFIG)
+
+
+@pytest.mark.parametrize("broken", [
+    {"desktop_assistant_position": {"x": 10 ** 400, "y": .5}},
+    {"game_text_similarity": 10 ** 400},
+])
+def test_import_ignores_overflowing_float_fields_without_losing_valid_settings(broken):
+    payload = settings_export_payload(dict(broken, history=False))
+    assert validated_import_settings(payload, main.DEFAULT_CONFIG) == {"history": False}
+
+
 @pytest.mark.parametrize(
     "payload",
     (

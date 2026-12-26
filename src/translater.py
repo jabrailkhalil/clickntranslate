@@ -89,7 +89,7 @@ class _SentenceSplitter:
         return split_sentences(text)
 
     def __str__(self):
-        return "ClicknTranslate sentence splitter"
+        return "Click'n'Translate sentence splitter"
 
 
 def _make_module_stub(name, attributes):
@@ -102,7 +102,7 @@ def _make_module_stub(name, attributes):
 
 def _unavailable_sentencizer(*args, **kwargs):
     raise RuntimeError(
-        "This sentence splitter is not bundled; ClicknTranslate splits sentences itself."
+        "This sentence splitter is not bundled; Click'n'Translate splits sentences itself."
     )
 
 
@@ -1731,6 +1731,12 @@ def _libretranslate_server(config=None):
     return url or ('https://libretranslate.com' if key else 'https://translate.disroot.org'), key
 
 
+def _translation_history_enabled(config):
+    # Match the profile loader, including the legacy integer checkbox value.
+    value = config.get('history', True)
+    return isinstance(value, int) and value == 1
+
+
 class _TranslationCache:
     def __init__(self, source, target, *, config=None):
         self.source, self.target = source, target
@@ -1743,9 +1749,12 @@ class _TranslationCache:
         # A quota rejection affects the remaining chunks of this operation.
         # A new translation always gets a fresh chance at the primary host.
         self.rejected_endpoints = {}
+        self._private = not _translation_history_enabled(self.config)
         try:
+            from cache_manager import translation_cache_session
             from main import get_data_file
             self.data_dir = os.path.dirname(get_data_file('config.json'))
+            self._session = translation_cache_session(self.data_dir)
         except Exception:
             self.data_dir = None
 
@@ -1809,18 +1818,22 @@ class _TranslationCache:
             try:
                 from cache_manager import get_cached_translation
                 result = get_cached_translation(self.data_dir, text, self.source, self.target,
-                    engine=self._bound_engine_key(engine, segment), strict_engine=True)
+                    engine=self._bound_engine_key(engine, segment), strict_engine=True, private=self._private)
                 return result if valid_provider_text(result) and result.strip() else None
             except Exception:
                 pass
         return None
 
-    def save(self, text, result, engine, segment=False):
+    def save(self, text, result, engine, segment=False, *, resume_only=False):
         if self.data_dir and result:
             try:
                 from cache_manager import save_cached_translation
+                # A profile change while the provider was busy can only
+                # restrict retention, never opt a private request back in.
+                private = self._private or not _translation_history_enabled(get_cached_translator_config())
                 save_cached_translation(self.data_dir, text, self.source, self.target, result,
-                    engine=self._bound_engine_key(engine, segment))
+                    engine=self._bound_engine_key(engine, segment), session=self._session,
+                    private=private, resume_only=resume_only)
             except Exception:
                 pass
 
@@ -1870,7 +1883,8 @@ def translate_text(
         """Save translation to cache and return."""
         result = _validated_translation(result, actual_engine or engine)
         result = restore_boundary_whitespace(text, result)
-        cache.save(text, result, actual_engine or engine)
+        if cancel_callback is None or not cancel_callback():
+            cache.save(text, result, actual_engine or engine)
         return result
 
     if engine == HYMT_ENGINE_KEY:
@@ -2063,6 +2077,7 @@ def _translate_chunks(text, byte_limit, translate_chunk, *, cache=None, engine='
         if not result:
             result = _validated_translation(translate_chunk(content), 'Provider')
             if cache is not None and len(chunks) > 1:
+                _check_translation_cancelled(cancel_callback)
                 cache.save(content, result, engine, segment=True)
         translated.append(restore_boundary_whitespace(chunk, result))
         if partial_callback and len(chunks) > 1:
@@ -2422,7 +2437,12 @@ def iter_translate_texts(texts, source_code, target_code, *, engine=None,
                 values = []
             for index, value in zip(pending, values):
                 translated = restore_boundary_whitespace(group[index], value)
-                cache.save(group[index], translated, engine)
+                # Deliver the completed batch for document resume, but a
+                # response arriving after cancellation must stay off disk.
+                if cancel_callback is not None and cancel_callback():
+                    cache.save(group[index], translated, engine, resume_only=True)
+                else:
+                    cache.save(group[index], translated, engine)
                 results[index] = (translated, '')
         except _BatchNotSupportedError:
             # Instance owners can disable arrays or set a smaller batch limit.

@@ -112,6 +112,26 @@ def test_theme_can_be_kept_or_changed_without_automatic_toggling(window):
     assert window._guide_current_action() == next_step
 
 
+def test_compact_hindi_guide_fits_above_language_controls_with_one_row_gap(chat_window):
+    window = chat_window
+    window.set_interface_language("hi")
+    target = show_step(window, 'chat_languages')
+    card = window._guide_bubble
+    # Size the free space with the current platform's actual Hindi font.
+    card._set_compact(True)
+    width = card.parentWidget().width() - 24
+    height = card._height_for_width(width)
+    controls = window._guide_target_rect(target)
+    controls.moveTop(48 + height + 8)
+    controls.setBottom(card.parentWidget().height() - 12)
+    card.place(controls)
+    settle()
+    assert card._compact
+    assert card.geometry().bottom() < controls.top()
+    assert card.body.height() >= card.body.heightForWidth(card.body.width())
+    assert card.primary_button.width() >= card.primary_button.sizeHint().width()
+
+
 @pytest.mark.parametrize('previous', (False, True))
 def test_skipping_chat_preserves_settings_and_skips_its_children(chat_window, previous):
     window = chat_window

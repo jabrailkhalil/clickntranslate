@@ -12,6 +12,31 @@ sys.path.insert(0, str(ROOT))
 import single_instance
 
 
+class WindowsForwardingStartupTest(unittest.TestCase):
+    def test_an_extra_autostart_does_not_restore_a_hidden_instance(self):
+        import instance_lifecycle
+
+        source = (ROOT / "src/main.py").read_text(encoding="utf-8")
+        branch = next(n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.If)
+                      and ast.unparse(n.test) == "platform_support.IS_WINDOWS and (not LAYOUT_EDITOR_MODE)")
+        module = ast.fix_missing_locations(ast.Module(body=[branch], type_ignores=[]))
+        for autostart in (False, True):
+            state = {"platform_support": mock.Mock(IS_WINDOWS=True), "LAYOUT_EDITOR_MODE": False,
+                     "sys": sys, "_started_from_autostart": mock.Mock(return_value=autostart),
+                     "_restore_same_install": mock.Mock(return_value=not autostart),
+                     "_replace_existing_instance": mock.Mock(), "_bring_existing_to_front": mock.Mock()}
+            with self.subTest(autostart=autostart), mock.patch.object(
+                    instance_lifecycle, "WindowsInstanceGuard") as guard:
+                guard.return_value.acquire.return_value = False
+                with self.assertRaises(SystemExit) as result:
+                    exec(compile(module, str(ROOT / "src/main.py"), "exec"), state)
+                self.assertEqual(result.exception.code, 0)
+                state["_bring_existing_to_front"].assert_not_called()
+                state["_replace_existing_instance"].assert_not_called()
+                if not autostart:
+                    state["_restore_same_install"].assert_called_once_with()
+
+
 class LinuxForwardingStartupTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -56,6 +81,7 @@ class LinuxForwardingStartupTest(unittest.TestCase):
                             autostart=autostart, replace=False)
             self.assertEqual(result.exception.code, 0)
             self.assertEqual(self.state['_replace_existing_instance'].call_count, 0 if autostart else 1)
+            self.forward.assert_called_once_with("show", probe_only=autostart)
             self.factory.assert_not_called()
             mock.patch.stopall()
 
@@ -64,6 +90,14 @@ class LinuxForwardingStartupTest(unittest.TestCase):
                             action='', bind=[False, True])
         state['_replace_existing_instance'].assert_called_once_with()
         self.factory.return_value.start.assert_called_once_with()
+
+    def test_a_late_autostart_losing_the_race_still_sends_no_ui_action(self):
+        with self.assertRaises(SystemExit) as result:
+            self.launch([single_instance.CommandStatus.UNAVAILABLE, single_instance.CommandStatus.ACCEPTED],
+                        action='', bind=False, autostart=True)
+        self.assertEqual(result.exception.code, 0)
+        self.assertEqual(self.forward.call_args_list, [mock.call("show", probe_only=True)] * 2)
+        self.state["_replace_existing_instance"].assert_not_called()
 
     def test_acknowledged_command_exits_successfully_without_new_server(self):
         with self.assertRaises(SystemExit) as result:

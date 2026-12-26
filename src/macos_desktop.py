@@ -164,6 +164,10 @@ def request_permission(kind):
     else:
         import ApplicationServices as AX
         AX.AXIsProcessTrustedWithOptions({AX.kAXTrustedCheckOptionPrompt: True})
+    # A native prompt can grant access immediately. Opening System Settings
+    # and hiding the app in that case would interrupt an already complete flow.
+    if permission_granted(kind):
+        return True
     pane = 'Privacy_ScreenCapture' if kind == 'screen' else 'Privacy_Accessibility'
     subprocess.Popen(['/usr/bin/open', f'x-apple.systempreferences:com.apple.preference.security?{pane}'])
     # The main window floats above other apps. Hide this application's native
@@ -180,8 +184,26 @@ def ensure_permission(kind, parent=None, language="en"):
     OS prompts are displayed only after a user clicks the settings button.
     The startup permissions guide uses the same request function.
     """
-    if permission_granted(kind):
-        return True
+    if kind not in ('screen', 'accessibility'):
+        raise ValueError(f'Unknown macOS permission: {kind}')
+    try:
+        if permission_granted(kind):
+            return True
+    except Exception:
+        logging.exception('Could not check macOS %s permission', kind)
+    from PyQt5 import QtCore, QtWidgets, sip
+    app = QtWidgets.QApplication.instance()
+    if app is None or app.closingDown() or app.thread() != QtCore.QThread.currentThread():
+        return False
+    # The modal loop dispatches Carbon hotkeys. Never stack a second prompt
+    # while the user is handling this one or the native system dialog.
+    if getattr(app, '_macos_permission_pending', False):
+        return False
+    if kind == 'screen':
+        # A repeat hotkey must still stop the current mode if the grant was
+        # revoked while it was active. Drop pending timers before box.exec_().
+        from mode_coordinator import stop_active_mode
+        stop_active_mode()
     from styled_dialogs import StyledMessageBox
     from macos_text import macos_text
     message = macos_text(language, kind) + "\n\n" + macos_text(language, "retry")
@@ -193,10 +215,22 @@ def ensure_permission(kind, parent=None, language="en"):
     box.setIcon(StyledMessageBox.Information)
     settings = box.addButton(macos_text(language, "open"), StyledMessageBox.AcceptRole)
     box.addButton(macos_text(language, "later"), StyledMessageBox.RejectRole)
-    box.exec_()
-    if box.clickedButton() is settings:
-        request_permission(kind)
-    box.deleteLater()
+    app._macos_permission_pending = True
+    try:
+        box.exec_()
+        if not sip.isdeleted(box) and box.clickedButton() is settings:
+            try:
+                request_permission(kind)
+            except Exception:
+                logging.exception('Could not request macOS %s permission', kind)
+                if not sip.isdeleted(box):
+                    from macos_permissions import settings_error_text
+                    StyledMessageBox.warning(parent, macos_text(language, 'title'),
+                                             settings_error_text(language))
+    finally:
+        app._macos_permission_pending = False
+        if not sip.isdeleted(box):
+            box.deleteLater()
     return False
 
 
@@ -208,18 +242,30 @@ class ForegroundTarget(NamedTuple):
 
 def foreground_target():
     """Remember the accessibility control when its application exposes one."""
-    import AppKit
-    import ApplicationServices as AX
-    application = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-    if application is None:
+    try:
+        import AppKit
+        import ApplicationServices as AX
+        workspace = AppKit.NSWorkspace.sharedWorkspace()
+        application = workspace.frontmostApplication()
+        if application is None:
+            return None
+        pid = int(application.processIdentifier())
+        element = AX.AXUIElementCreateApplication(pid)
+        error, window = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedWindowAttribute, None)
+        if error or window is None:
+            return None
+        error, focused = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedUIElementAttribute, None)
+        # AX queries are synchronous and still answer for the original process
+        # if the user switches applications while that process is responding.
+        current = workspace.frontmostApplication()
+        if current is None or int(current.processIdentifier()) != pid:
+            return None
+        return ForegroundTarget(pid, window, None if error else focused)
+    except Exception:
+        # AX can disappear while a window is closing. Keep capture commands
+        # available without passing a substitute edit target to the UI.
+        logging.debug("Could not inspect the macOS foreground window", exc_info=True)
         return None
-    pid = int(application.processIdentifier())
-    element = AX.AXUIElementCreateApplication(pid)
-    error, window = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedWindowAttribute, None)
-    if error or window is None:
-        return None
-    error, focused = AX.AXUIElementCopyAttributeValue(element, AX.kAXFocusedUIElementAttribute, None)
-    return ForegroundTarget(pid, window, None if error else focused)
 
 
 def same_foreground_target(expected, *, require_focused_element=False):
@@ -384,45 +430,204 @@ def set_dock_visible(visible):
         raise RuntimeError("macOS could not change the application's Dock visibility.")
 
 
-def allow_overlay_in_fullscreen_spaces(widget):
-    """Allow a floating Dynamic Translation surface into other apps' Spaces."""
-    from PyQt5.QtGui import QGuiApplication
-
-    if QGuiApplication.platformName() != "cocoa":
-        return  # An offscreen winId is not a native NSView pointer.
-
+def _native_window(widget):
     import ctypes
-    import AppKit
     import objc
+    handle = int(widget.winId())
+    if not handle:
+        return None
+    view = objc.objc_object(c_void_p=ctypes.c_void_p(handle))
+    return view.window() if view is not None else None
 
-    view_id = int(widget.winId())
-    if not view_id:
-        return
-    view = objc.objc_object(c_void_p=ctypes.c_void_p(view_id))
-    native_window = view.window()
-    if native_window is None:
-        return
 
-    # AppKit explicitly recommends this role for floating overlays that need
-    # to join other apps' full-screen Spaces. Leave z-order and input alone.
-    original = native_window.collectionBehavior()
-    incompatible = (AppKit.NSWindowCollectionBehaviorPrimary
-                    | AppKit.NSWindowCollectionBehaviorAuxiliary
-                    | AppKit.NSWindowCollectionBehaviorFullScreenPrimary
-                    | AppKit.NSWindowCollectionBehaviorFullScreenNone)
-    behavior = ((original & ~incompatible)
-                | AppKit.NSWindowCollectionBehaviorCanJoinAllApplications)
-    if behavior != original:
-        native_window.setCollectionBehavior_(behavior)
+def _place_in_space(window, *, all_spaces, floating):
+    import AppKit
+    previous = int(window.collectionBehavior())
+    conflicting = (AppKit.NSWindowCollectionBehaviorMoveToActiveSpace |
+                   AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces |
+                   AppKit.NSWindowCollectionBehaviorFullScreenPrimary |
+                   AppKit.NSWindowCollectionBehaviorFullScreenNone)
+    desired = (AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces if all_spaces
+               else AppKit.NSWindowCollectionBehaviorMoveToActiveSpace)
+    # Stage Manager has a separate, mutually exclusive set of collection flags.
+    join_apps = getattr(AppKit, 'NSWindowCollectionBehaviorCanJoinAllApplications', 0)
+    if join_apps:
+        conflicting |= (AppKit.NSWindowCollectionBehaviorPrimary |
+                        AppKit.NSWindowCollectionBehaviorAuxiliary)
+        desired |= join_apps
+    behavior = (previous & ~conflicting) | desired | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
+    if behavior != previous:
+        window.setCollectionBehavior_(behavior)
+    # Qt 5's Cocoa activation handler resets normal/floating levels when the
+    # front app changes. Match the panel level it uses for WindowStaysOnTopHint.
+    if floating and window.level() < AppKit.NSModalPanelWindowLevel:
+        window.setLevel_(AppKit.NSModalPanelWindowLevel)
+
+
+def prepare_dynamic_window(widget):
+    """Configure Qt's real NSWindow before Cocoa first orders it on screen."""
+    import AppKit
+    from PyQt5.QtCore import Qt
+    # Cocoa hides ordinary Qt::Tool windows while the game stays active.
+    # The region selector and the passive output need the same visibility.
+    widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
+    window = _native_window(widget)
+    if window is not None:
+        if window.isKindOfClass_(AppKit.NSPanel):
+            window.setFloatingPanel_(True)
+            if window.hidesOnDeactivate():
+                window.setHidesOnDeactivate_(False)
+            if widget.testAttribute(Qt.WA_ShowWithoutActivating):
+                mask = window.styleMask() | AppKit.NSWindowStyleMaskNonactivatingPanel
+                if mask != window.styleMask():
+                    window.setStyleMask_(mask)
+        _place_in_space(window, all_spaces=True, floating=True)
+    return window
+
+
+def present_dynamic_panel(widget, *, take_keyboard=False):
+    prepare_dynamic_window(widget)
+    widget.show()
+    # Cocoa may replace the native surface when Qt first maps a panel or
+    # changes a window's type. Apply the policy to that actual surface.
+    window = prepare_dynamic_window(widget)
+    if window is not None:
+        window.orderFrontRegardless()
+        if take_keyboard:
+            window.makeKeyWindow()
+
+
+def _front_fullscreen_frame():
+    """Return the Quartz frame covered by the foreground app, if known."""
+    import AppKit
+    from PyQt5.QtCore import QRect
+
+    front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    if front is None:
+        return None
+    import Quartz
+    displays = []
+    for screen in AppKit.NSScreen.screens():
+        number = screen.deviceDescription().get('NSScreenNumber')
+        if number is None:
+            continue
+        display = Quartz.CGDisplayBounds(int(number))
+        if display.size.width and display.size.height:
+            displays.append((display.origin.x, display.origin.y, display.size.width, display.size.height))
+    pid = front.processIdentifier()
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0)
+    for window in windows or ():
+        if (window.get('kCGWindowOwnerPID') != pid or window.get('kCGWindowLayer') != 0
+                or window.get('kCGWindowAlpha', 1) <= 0):
+            continue
+        bounds = window.get('kCGWindowBounds') or {}
+        frame = tuple(bounds.get(key) for key in ('X', 'Y', 'Width', 'Height'))
+        if None not in frame:
+            for display in displays:
+                # Window and screen frames may differ by one Retina pixel.
+                if all(abs(a - b) <= 0.5 for a, b in zip(display, frame)):
+                    return QRect(*(round(value) for value in display))
+    return None
+
+
+def _other_application_is_fullscreen():
+    import AppKit
+    application = AppKit.NSApplication.sharedApplication()
+    if application.isActive():
+        return False
+    if application.currentSystemPresentationOptions() & AppKit.NSApplicationPresentationFullScreen:
+        return True
+    # A background app may see no presentation flag even after the front app
+    # enters its own Space. Inspect only visible frames, without reading titles,
+    # pixels or accessibility data.
+    return _front_fullscreen_frame() is not None
+
+
+def main_window_position(widget, position, *, fullscreen=False):
+    """Keep normal restores in place, but summon over the game on its screen."""
+    from PyQt5.QtCore import QRect
+    from PyQt5.QtGui import QCursor, QGuiApplication
+    from ui_scaling import centered_window_geometry
+
+    frame = QRect(position, widget.size())
+    screen = QGuiApplication.screenAt(frame.center())
+    if fullscreen and len(QGuiApplication.screens()) > 1:
+        game = _front_fullscreen_frame()
+        screen = QGuiApplication.screenAt(game.center() if game is not None else QCursor.pos()) or screen
+    if screen is None:
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+    if screen is None:
+        return position
+    bounds = screen.availableGeometry()
+    if bounds.contains(frame):
+        return position
+    target = frame if bounds.contains(frame.center()) else bounds
+    return centered_window_geometry(frame, target, bounds).topLeft()
+
+
+def main_window_needs_summon(widget):
+    """A window in another Space is still visible according to QWidget."""
+    window = _native_window(widget)
+    return window is None or not window.isOnActiveSpace() or _other_application_is_fullscreen()
+
+
+def prepare_summoned_window(widget):
+    window = _native_window(widget)
+    if window is None or not window.isVisible() or window.isOnActiveSpace():
+        return None
+    original = (window, window.collectionBehavior(), window.level())
+    _place_in_space(window, all_spaces=False, floating=False)
+    return original
+
+
+def show_main_panel_over_fullscreen(widget, position):
+    """Keep the original main UI editable in the foreground game's own Space."""
+    from PyQt5.QtCore import Qt
+    flags = widget.windowFlags()
+    target = main_window_position(widget, position, fullscreen=True)
+    if widget._mac_fullscreen_panel is None:
+        original = (flags, widget.testAttribute(Qt.WA_ShowWithoutActivating),
+                    widget.testAttribute(Qt.WA_MacAlwaysShowToolWindow), position, target)
+        # Cocoa orders a regular, activated NSWindow back into its own desktop.
+        # A temporary Qt::Tool gives this same widget a real NSPanel surface.
+        widget.setWindowFlags((flags & ~Qt.WindowType_Mask) | Qt.Tool | Qt.WindowStaysOnTopHint)
+        widget._mac_fullscreen_panel = original
+        widget.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
+    if widget.isMinimized():
+        widget.setWindowState(widget.windowState() & ~Qt.WindowMinimized)
+    widget.move(target)
+    present_dynamic_panel(widget)
+
+
+def restore_main_window_flags(widget):
+    from PyQt5.QtCore import Qt
+    flags, without_activation, always_show_tool, original, target = widget._mac_fullscreen_panel
+    position = widget.pos()
+    # Temporary relocation to another display should not overwrite the user's
+    # normal desktop placement. Keep an intentional drag of the panel.
+    if position == target:
+        position = original
+    widget._mac_fullscreen_panel = None
+    widget.setAttribute(Qt.WA_ShowWithoutActivating, without_activation)
+    widget.setAttribute(Qt.WA_MacAlwaysShowToolWindow, always_show_tool)
+    widget.setWindowFlags(flags)
+    widget.move(main_window_position(widget, position))
 
 
 def restore_minimized_window(window):
     """Let AppKit restore its frame without Qt forcing a subsequent zoom."""
-    import ctypes
-    import objc
     if window.isMinimized():
-        view = objc.objc_object(c_void_p=ctypes.c_void_p(int(window.winId())))
-        view.window().deminiaturize_(None)
+        native = _native_window(window)
+        # A fullscreen NSPanel can be replaced while its Dock animation is
+        # pending. The new NSWindow may already be normal while Qt still
+        # reports minimized. AppKit sends no restore event in that case.
+        if native is not None and native.isMiniaturized():
+            native.deminiaturize_(None)
+        else:
+            from PyQt5.QtCore import Qt
+            window.setWindowState(window.windowState() & ~Qt.WindowMinimized)
 
 
 def install_status_item_click_handler(tray_icon):

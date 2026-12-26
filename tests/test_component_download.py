@@ -14,7 +14,7 @@ from component_store import ComponentStore
 
 
 @contextmanager
-def artifact_server(data, mode='normal'):
+def artifact_server(data, mode='normal', *, etag='"component-v1"'):
     calls = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -37,7 +37,8 @@ def artifact_server(data, mode='normal'):
                 start = 0
             payload = data[start:]
             self.send_response(206 if resumed else 200)
-            self.send_header('ETag', '"component-v1"')
+            if not (mode == 'disconnect-twice' and len(calls) == 2):
+                self.send_header('ETag', etag)
             self.send_header('Content-Length', str(len(payload)))
             if resumed:
                 offset = start + 1 if mode == 'bad-range' else start
@@ -46,7 +47,8 @@ def artifact_server(data, mode='normal'):
                 if mode == 'mixed-content-coding':
                     self.send_header('Content-Encoding', 'Identity')
             self.end_headers()
-            if mode == 'disconnect-first' and len(calls) == 1:
+            if ((mode == 'disconnect-first' and len(calls) == 1)
+                    or (mode == 'disconnect-twice' and len(calls) <= 2)):
                 payload = payload[:16384]
                 self.close_connection = True
             try:
@@ -204,6 +206,31 @@ def test_network_interruption_is_retried_with_range(tmp_path):
         assert len(calls) == 2 and calls[1][0] == 'bytes=16384-'
 
 
+def test_second_interruption_keeps_the_original_component_validator(tmp_path):
+    data = bytes(range(256)) * 512
+    store = ComponentStore(tmp_path)
+    with artifact_server(data, 'disconnect-twice') as (url, calls), store.lock():
+        digest, item = specification(data, url)
+        result = store.obtain(digest, item, ComponentDownloader(), lambda: None)
+        assert result.read_bytes() == data
+        assert calls == [(None, None), ('bytes=16384-', '"component-v1"'), ('bytes=32768-', '"component-v1"')]
+
+
+def test_changed_component_etag_discards_a_stale_partial_before_retry(tmp_path):
+    data = b'approved component bytes' * 4096
+    store = ComponentStore(tmp_path)
+    with artifact_server(data, 'normal') as (url, calls), store.lock():
+        digest, item = specification(data, url)
+        partial = store.root / 'downloads' / digest
+        partial.parent.mkdir()
+        partial.write_bytes(b'old revision')
+        ComponentDownloader.metadata_path(partial).write_text(
+            json.dumps({'url': url, 'etag': '"component-v0"'}), encoding='utf-8')
+        result = store.obtain(digest, item, ComponentDownloader(), lambda: None)
+        assert result.read_bytes() == data
+        assert calls == [('bytes=12-', '"component-v0"'), (None, None)]
+
+
 def test_completed_interrupted_transfer_is_reused_without_network(tmp_path):
     data = b'complete artifact'
     digest, item = specification(data, 'https://example.org/not-contacted')
@@ -253,7 +280,7 @@ def test_unusable_cached_etag_cannot_poison_a_verified_resume(tmp_path, etag, ex
     data = bytes(range(256)) * 256
     prefix = random.Random(20261106).randrange(1, len(data) // 2)
     store = ComponentStore(tmp_path / 'store')
-    with artifact_server(data) as (url, calls), store.lock():
+    with artifact_server(data, etag=expected_if_range or '"component-v1"') as (url, calls), store.lock():
         digest, item = specification(data, url)
         partial = store.root / 'downloads' / digest
         partial.parent.mkdir()

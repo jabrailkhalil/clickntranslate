@@ -54,7 +54,7 @@ ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUTPUT.zip"
 # Keep the verified app ZIP even when DiskImages reports transient EBUSY.
 # Do not detach unrelated volumes or hide any other packaging failure.
 for attempt in 1 2 3; do
-  if LC_ALL=C hdiutil create -ov -volname "Click’n’Translate" -srcfolder "$STAGE" -format UDZO "$OUTPUT.dmg" > build/macos/dmg-create.log 2>&1; then
+  if LC_ALL=C hdiutil create -ov -volname "Click'n'Translate" -srcfolder "$STAGE" -format UDZO "$OUTPUT.dmg" > build/macos/dmg-create.log 2>&1; then
     cat build/macos/dmg-create.log
     break
   fi

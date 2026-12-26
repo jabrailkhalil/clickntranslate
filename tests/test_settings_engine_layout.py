@@ -245,9 +245,9 @@ class SettingsEngineLayoutTest(unittest.TestCase):
             settings._set_settings_page(0)
             self.app.processEvents()
             action_rows = (
-                (settings.clear_cache_btn, settings.reset_btn, settings.update_btn),
-                (settings.export_settings_btn, settings.import_settings_btn, settings.create_bug_report_btn),
-                (settings.engines_button, settings.hotkeys_button),
+                (settings.engines_button, settings.hotkeys_button, settings.radial_settings_button),
+                (settings.import_settings_btn, settings.export_settings_btn, settings.clear_cache_btn),
+                (settings.update_btn, settings.create_bug_report_btn, settings.reset_btn),
             )
             action_rects = [
                 [self._rect_in_settings(settings, button) for button in row]

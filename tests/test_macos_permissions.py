@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtWidgets, sip
 
 import macos_desktop
 import macos_permissions as permissions
@@ -113,7 +113,131 @@ def test_opening_settings_failure_stays_recoverable(app, grants, monkeypatch):
     dialog.buttons['accessibility'].click()
     assert dialog.error_label.isVisible()
     assert dialog.buttons['accessibility'].isEnabled()
+    grants['accessibility'] = True
+    dialog.refresh()
+    assert not dialog.error_label.isVisible()
     dialog.reject()
+
+
+def test_hidden_permissions_window_stops_polling_and_refreshes_when_reopened(app, grants):
+    dialog = permissions.MacPermissionsDialog(language='en')
+    dialog.show()
+    assert dialog.timer.isActive()
+    dialog.hide()
+    assert not dialog.timer.isActive()
+    grants.update(screen=True, accessibility=True)
+    dialog.show()
+    assert not dialog.timer.isActive()
+    assert all(not button.isEnabled() for button in dialog.buttons.values())
+    assert all(status.text() == permissions.TEXT['en'][5] for status in dialog.status_labels.values())
+    grants['screen'] = False
+    dialog.refresh()
+    assert dialog.timer.isActive() and dialog.buttons['screen'].isEnabled()
+
+
+@pytest.mark.parametrize('state', [QtCore.Qt.ApplicationHidden, QtCore.Qt.ApplicationSuspended])
+def test_native_hide_and_sleep_resume_only_visible_pending_permissions(app, grants, state):
+    dialog = permissions.MacPermissionsDialog(language='en')
+    dialog.show()
+    dialog._application_state_changed(state)
+    assert not dialog.timer.isActive()
+    grants['screen'] = True
+    dialog._application_state_changed(QtCore.Qt.ApplicationActive)
+    assert dialog.timer.isActive() and not dialog.buttons['screen'].isEnabled()
+    dialog.hide()
+    dialog._application_state_changed(QtCore.Qt.ApplicationActive)
+    assert not dialog.timer.isActive()
+
+
+def test_nested_hotkey_during_a_prompt_cannot_stack_a_second_prompt(app, grants, monkeypatch):
+    import mode_coordinator
+    import styled_dialogs
+
+    pending = mode_coordinator.defer_mode_request('fullscreen')
+    shown = []
+    owner = Owner()
+
+    def show(box):
+        assert not mode_coordinator.mode_request_is_current(pending)
+        shown.append(box)
+        if len(shown) == 1:
+            assert not macos_desktop.ensure_permission('screen', owner, 'en')
+
+    monkeypatch.setattr(styled_dialogs.StyledMessageBox, 'exec_', show)
+    monkeypatch.setattr(macos_desktop, 'request_permission', mock.Mock())
+    try:
+        assert not macos_desktop.ensure_permission('screen', owner, 'en')
+        assert len(shown) == 1
+        assert not macos_desktop.ensure_permission('screen', owner, 'en')
+        assert len(shown) == 2
+        macos_desktop.request_permission.assert_not_called()
+    finally:
+        mode_coordinator._reset_for_tests()
+
+
+@pytest.mark.parametrize('failed', [False, True])
+def test_window_deleted_during_native_prompt_is_never_refreshed(app, grants, monkeypatch, failed):
+    dialog = permissions.MacPermissionsDialog(language='en')
+    dialog.show()
+
+    def close(_kind):
+        sip.delete(dialog)
+        if failed:
+            raise OSError('Settings did not open')
+
+    monkeypatch.setattr(macos_desktop, 'request_permission', close)
+    dialog.request('screen')
+    assert sip.isdeleted(dialog)
+
+
+@pytest.mark.parametrize('kind', ['screen', 'accessibility'])
+def test_permission_granted_by_native_prompt_does_not_hide_the_app(grants, monkeypatch, kind):
+    import sys
+
+    def allow(*_):
+        grants[kind] = True
+        return True
+
+    monkeypatch.setitem(sys.modules, 'Quartz', SimpleNamespace(CGRequestScreenCaptureAccess=allow))
+    monkeypatch.setitem(sys.modules, 'ApplicationServices', SimpleNamespace(
+        AXIsProcessTrustedWithOptions=allow, kAXTrustedCheckOptionPrompt='prompt'))
+    opened, native = mock.Mock(), mock.Mock()
+    monkeypatch.setitem(sys.modules, 'AppKit', SimpleNamespace(
+        NSApplication=SimpleNamespace(sharedApplication=lambda: native)))
+    monkeypatch.setattr(macos_desktop.subprocess, 'Popen', opened)
+    assert macos_desktop.request_permission(kind) is True
+    opened.assert_not_called()
+    native.hide_.assert_not_called()
+
+
+@pytest.mark.parametrize('kind', ['screen', 'accessibility'])
+def test_declined_hotkey_handles_failed_settings_launch_and_keeps_stale_frames_closed(
+        app, grants, monkeypatch, kind):
+    import mode_coordinator
+    import styled_dialogs
+
+    owner = Owner()
+    stopped = mock.Mock()
+    mode_coordinator._reset_for_tests()
+    mode_coordinator.request_mode('capture:copy', stopped)
+    opening = mock.Mock(side_effect=OSError('Settings did not open'))
+    warning = mock.Mock()
+    monkeypatch.setattr(macos_desktop, 'request_permission', opening)
+    box_type = styled_dialogs.StyledMessageBox
+    monkeypatch.setattr(box_type, 'exec_', lambda self: next(
+        button for button in self.findChildren(QtWidgets.QPushButton)
+        if self.buttonRole(button) == self.AcceptRole).click())
+    monkeypatch.setattr(box_type, 'warning', warning)
+    try:
+        assert not macos_desktop.ensure_permission(kind, owner, 'ru')
+        opening.assert_called_once_with(kind)
+        warning.assert_called_once()
+        assert permissions.TEXT['ru'][9] in warning.call_args.args[2]
+        assert stopped.call_count == int(kind == 'screen')
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        assert not owner.findChildren(box_type)
+    finally:
+        mode_coordinator._reset_for_tests()
 
 
 @pytest.mark.parametrize('kind', ['screen', 'accessibility'])

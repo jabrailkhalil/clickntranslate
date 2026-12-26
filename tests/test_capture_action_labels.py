@@ -2,7 +2,7 @@
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore
+from PyQt5 import QtCore, sip
 from PyQt5.QtTest import QTest
 
 import dynamic_workspace as workspace
@@ -13,6 +13,16 @@ from test_dynamic_workspace import app, isolated
 
 
 LANGUAGES = ('en', 'ru', 'es', 'de', 'fr', 'zh')
+
+
+def _dispose(widget):
+    # Closing a capture widget posts a DeferredDelete. Keep the Python owners
+    # and this case's mocks alive until Qt has released its child windows.
+    if not sip.isdeleted(widget):
+        widget.close()
+        widget.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    assert sip.isdeleted(widget)
 
 
 @pytest.mark.parametrize('language', LANGUAGES)
@@ -45,7 +55,7 @@ def test_selection_cancel_and_undo_have_distinct_action_labels(isolated, languag
             assert not selector.isVisible()
             start.assert_not_called()
     finally:
-        selector.close()
+        _dispose(selector)
 
 
 @pytest.mark.parametrize('language', LANGUAGES)
@@ -72,7 +82,7 @@ def test_session_controls_hint_the_current_pause_action_and_stop_session(isolate
             controls.stop_button.click()
             stop.assert_called_once()
     finally:
-        overlay.close()
+        _dispose(overlay)
 
 
 @pytest.mark.parametrize('language', LANGUAGES)
@@ -86,8 +96,7 @@ def test_ocr_language_roles_and_swap_have_localized_hints(isolated, language):
                              (overlay.translate_arrow_label, 'swap_languages')):
             assert control.toolTip() == control.accessibleName() == ocr.ocr_ui_text(language, key)
     finally:
-        overlay.close()
-        overlay.deleteLater()
+        _dispose(overlay)
 
 
 @pytest.mark.parametrize('language', LANGUAGES)
@@ -103,14 +112,12 @@ def test_ocr_missing_language_dialog_uses_selected_interface_language(isolated, 
             dialog.assert_called_once_with(overlay, ocr.ocr_ui_text(language, 'language_packages'),
                                            ocr.ocr_ui_text(language, 'install_languages_first'))
     finally:
-        overlay.close()
-        overlay.deleteLater()
+        _dispose(overlay)
 
 
 @pytest.mark.parametrize('language', ('en', 'ru', 'es', 'de', 'fr', 'zh', 'pt', 'it', 'ar', 'tr', 'hi', 'id'))
 def test_ocr_translation_error_dialog_uses_selected_interface_language(isolated, app, monkeypatch, language):
     import main
-    from PyQt5 import sip
 
     config, _ = isolated
     config['interface_language'] = language
@@ -182,7 +189,5 @@ def test_ocr_translation_error_dialog_uses_selected_interface_language(isolated,
         for result in created:
             if not sip.isdeleted(result):
                 result.close()
-        overlay.close()
-        overlay.deleteLater()
-        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        _dispose(overlay)
         app.processEvents()

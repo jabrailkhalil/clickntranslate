@@ -32,7 +32,7 @@ def capture(monkeypatch):
     monkeypatch.setattr(ocr, 'grab_screen_pixmap', lambda *args, **kwargs: pixels)
     monkeypatch.setattr(ocr.FullScreenTranslateOverlay, '_start_ocr', mock.Mock())
     monkeypatch.setattr(ocr.FullScreenTranslateOverlay, 'show', lambda _: None)
-    monkeypatch.setattr(game_mode.GameRegionSelector, 'show', lambda _: None)
+    monkeypatch.setattr(game_mode, '_show_dynamic_window', lambda *args, **kwargs: None)
     overlays = []
 
     def open_controls(mode):

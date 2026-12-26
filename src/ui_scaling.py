@@ -6,7 +6,7 @@ import sys
 import weakref
 
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPalette, QRegularExpressionValidator
+from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPainterPath, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
     QApplication, QGraphicsScene, QGraphicsView, QLabel, QLineEdit, QMainWindow, QMenu, QPushButton,
     QGraphicsProxyWidget, QStyle, QStyleOption, QStyleOptionButton, QStyleOptionFrame,
@@ -148,6 +148,18 @@ def desktop_control_scale(screen=None):
     return max(1.0, min(3.0, dpi / baseline))
 
 
+def paint_centered_glyph(painter, rect, text, font, color):
+    """Center the visible outline of a symbol, independent of the font baseline."""
+    path = QPainterPath()
+    # The single chevron is a physical direction, even in an RTL interface.
+    path.addText(0, 0, font, '\u200e' + text)
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.translate(QRectF(rect).center() - path.boundingRect().center())
+    painter.fillPath(path, color)
+    painter.restore()
+
+
 class ScaleArrowButton(QToolButton):
     """Every rapid click counts; remember the real pointer through proxy events."""
     click_global = None
@@ -189,7 +201,7 @@ class ScaleArrowButton(QToolButton):
         option = QStyleOptionToolButton()
         self.initStyleOption(option)
         option.direction = Qt.LeftToRight
-        text = option.text
+        glyph = option.text
         option.text = ''
         if not self.property('keyboardFocus'):
             option.state &= ~QStyle.State_HasFocus
@@ -199,7 +211,7 @@ class ScaleArrowButton(QToolButton):
         painter.setLayoutDirection(Qt.LeftToRight)
         painter.drawComplexControl(QStyle.CC_ToolButton, option)
         group = QPalette.Active if self.isEnabled() else QPalette.Disabled
-        paint_centered_glyph(painter, self.rect(), text, self.font(),
+        paint_centered_glyph(painter, self.rect(), glyph, self.font(),
                              option.palette.color(group, QPalette.ButtonText))
 
     def mouseDoubleClickEvent(self, event):
@@ -363,38 +375,6 @@ def center_window(window, owner=None, offset=None, available=None):
     frame = centered_window_geometry(window.frameGeometry(), target,
                                      available if available is not None else screen_area, offset)
     window.move(frame.topLeft())
-
-
-def paint_centered_glyph(painter, rect, text, font, color):
-    """Draw a single UI glyph at its ink center, independent of font baseline.
-
-    Symbol fonts reserve different ascent/descent and line gap around glyphs
-    such as ×, ‹, ›, ? and −. AlignCenter uses the font's line box, which makes
-    these controls look low or high inside fixed square buttons. Measure the
-    outlined glyph itself: a tight text box still follows the line's ascent
-    and descent for some fonts, while the vector outline is the ink that lands
-    on screen.
-    """
-    if not text:
-        return
-    from PyQt5.QtGui import QFontMetricsF, QPainterPath
-    path = QPainterPath()
-    path.addText(0, 0, font, text)
-    bounds = path.boundingRect()
-    if bounds.isEmpty():
-        bounds = QFontMetricsF(font).tightBoundingRect(text)
-    center = QRectF(rect).center()
-    if text in ('\u2012', '\u2013', '\u2014', '\u2212', '-'):
-        # Window minimize dashes sit on the line box, slightly below the
-        # geometric centre, as native push buttons draw them.
-        center.setY(center.y() + 1.0)
-    painter.save()
-    painter.setLayoutDirection(Qt.LeftToRight)
-    painter.setFont(font)
-    painter.setPen(color)
-    painter.drawText(QPointF(center.x() - bounds.center().x(),
-                             center.y() - bounds.center().y()), text)
-    painter.restore()
 
 
 def paint_scaled_icon(painter, button, option):

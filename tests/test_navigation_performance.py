@@ -62,6 +62,6 @@ def test_home_shortcut_uses_only_small_static_asset(window, app):
         app.processEvents()
         preview.grab()
         assert preview.art.size() == QtCore.QSize(192, 208)
-        assert preview.button.value_label.pixmap().devicePixelRatio() >= 2
+        assert max(s.width() for s in preview.button.icon().availableSizes()) >= 2 * preview.button.iconSize().width()
         assert atlas.cache_info().currsize == 0
         assert not preview.timer.isActive()

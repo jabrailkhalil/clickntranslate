@@ -617,6 +617,77 @@ def test_argos_missing_platform_bundle_keeps_existing_directions_without_queryin
     assert table.item(0, 0).data(QtCore.Qt.UserRole) == 'en->de'
     assert table.item(0, 0).checkState() == QtCore.Qt.Checked
     assert table._package_download_unavailable
+    dialog.focus_translation_engine('argos')
+    assert dialog.translation_tabs._activate_button.isEnabled()
+    table._package_filter_edit.setText('Japanese')
+    from settings_window import language_manager_text
+    assert table.item(0, 1).text() == language_manager_text(dialog.lang, 'no_match')
+    assert table.item(0, 0).data(QtCore.Qt.CheckStateRole) is None
+    assert dialog.translation_tabs._activate_button.isEnabled()
+
+
+def test_argos_cannot_be_activated_until_a_direction_is_installed(center, monkeypatch):
+    from settings_window import language_manager_text
+    dialog, owner, parent = center
+    parent.config = {'translator_engine': 'google'}
+    monkeypatch.setattr(owner, 'auto_save_setting', mock.Mock(), raising=False)
+    monkeypatch.setattr(owner, '_refresh_ready_engine_choices', mock.Mock(), raising=False)
+    monkeypatch.setattr('provider_settings.refresh_provider_routing', mock.Mock())
+    dialog.focus_translation_engine('argos')
+    button = dialog.translation_tabs._activate_button
+    assert not button.isEnabled() and button.toolTip()
+    table = dialog.argos_table
+    dialog._on_package_sizes_ready(dict(bundles=[], artifacts={}, revision=1))
+    dialog._on_argos_catalog_ready('No verified update [no_compatible_update]', [])
+    assert table.item(0, 1).text() == language_manager_text(dialog.lang, 'no_packages')
+    assert not button.isEnabled()
+    dialog._activate_selected_engine()
+    owner.auto_save_setting.assert_not_called()
+    remote = dict(source_code='en', target_code='ru', available=True, installed=False)
+    dialog._on_argos_catalog_ready('', [remote])
+    assert not button.isEnabled()
+    dialog._on_argos_catalog_ready('', [dict(remote, installed=True)])
+    assert button.isEnabled()
+    dialog._on_argos_catalog_ready('', [])
+    assert not button.isEnabled()
+
+
+def test_argos_first_install_counts_legacy_models_hidden_by_search_and_protects_unsupported_pairs(
+        center, monkeypatch):
+    from package_presentation import PackageSizes, text as package_text
+
+    dialog, _, _ = center
+    dialog.focus_translation_engine('argos')
+    table = dialog.argos_table
+    install = next(b for b in table._package_action_buttons if b.property("packageAction") == "install")
+    files = {code: [dict(sha256=code, destination='models/' + code)] for code in ('en__ru', 'de__en')}
+    catalog = dict(
+        artifacts={key: dict(size=mb * 1000000) for key, mb in [('runtime', 5), ('en__ru', 3), ('de__en', 8)]},
+        bundles=[dict(id='argos', component='translation.argos', channel='stable', revision=1,
+                      os='windows', arch='x86_64', contract=3, min_os='10', app='>=1.8.2,<2',
+                      files=[dict(sha256='runtime', destination='bin/argos')],
+                      languages=list(files), language_files=files)])
+    monkeypatch.setattr('settings_window.managed_install_supported', lambda: True)
+    monkeypatch.setattr('component_runtime.managed_runtime', lambda *_: None)
+    dialog._package_sizes = PackageSizes(catalog, target=dict(os='windows', arch='x86_64', os_version='10'))
+    installed = dict(source_code='en', target_code='ru', available=True, installed=True)
+    remote = dict(source_code='de', target_code='en', available=True, installed=False)
+    dialog._on_argos_catalog_ready('', [installed, remote])
+    table._package_filter_edit.setText('German')
+    table.item(0, 0).setCheckState(QtCore.Qt.Checked)
+    assert install.isEnabled() and '16.0 MB' in install.text()
+    extra = dict(source_code='es', target_code='en', available=False, installed=True)
+    dialog._on_argos_catalog_ready('', [installed, extra, remote])
+    assert not install.isEnabled()
+    assert package_text(dialog.lang, 'preserve_pairs') in table._package_size_label.text()
+    assert 'ES' in table._package_size_label.text()
+    table._package_filter_edit.clear()
+    table.selectRow(0)
+    assert dialog._highlighted_installed_codes(table)
+    assert dialog.translation_tabs._activate_button.isEnabled()
+    dialog._on_argos_catalog_ready('', [installed, remote])
+    assert package_text(dialog.lang, 'preserve_pairs') not in table._package_size_label.text()
+    assert install.isEnabled()
 
 
 @pytest.mark.parametrize("has_legacy_model", [False, True])

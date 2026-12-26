@@ -20,6 +20,21 @@ def page(text):
     return SimpleNamespace(extract_text=mock.Mock(return_value=text))
 
 
+def test_document_snapshot_keeps_its_size_when_source_is_removed_after_read(tmp_path, monkeypatch):
+    path = tmp_path / 'opened.txt'
+    path.write_text('Source', encoding='utf-8')
+    read = document_parser._read_text_file
+
+    def consume(name):
+        contents = read(name)
+        path.unlink()
+        return contents
+
+    monkeypatch.setattr(document_parser, '_read_text_file', consume)
+    result = document_parser.parse_document(path)
+    assert result.text == 'Source' and result.size_bytes == 6
+
+
 @pytest.fixture
 def pdf_path(tmp_path):
     path = tmp_path / 'controlled.pdf'

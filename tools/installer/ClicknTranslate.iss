@@ -1,6 +1,6 @@
 #define MyAppName "Click'n'Translate"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.3"
+  #define MyAppVersion "1.8.4"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\releases\ClicknTranslate-v" + MyAppVersion + "-win64-stage\ClicknTranslate"
@@ -43,11 +43,18 @@ VersionInfoCompany=Jabrail Digital
 VersionInfoDescription=Click'n'Translate Windows installer
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
+#ifdef SignPathUninstallerDir
+; Let Inno prepare and later reuse the exact same uninstaller for cloud signing.
+SignedUninstaller=yes
+SignedUninstallerDir={#SignPathUninstallerDir}
+#else
 #ifdef SignRelease
 ; Sign both the installer and its embedded uninstaller before compression.
 ; The build_signed_installer.ps1 wrapper supplies and verifies cntsign.
 SignTool=cntsign
 SignedUninstaller=yes
+#endif
+
 #endif
 
 [Languages]
@@ -63,7 +70,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; Excludes uses commas. Never ship user settings or downloaded models.
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\data\*,\ocr\*,\translators\*,\program-files.sha256"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\data\*,\ocr\*,\translators\*,\components\*,\program-files.sha256"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Older in-place updaters require this file beside ClicknTranslate.exe.
 Source: "{#SourceDir}\program-files.sha256"; DestDir: "{app}"; Attribs: hidden; Flags: ignoreversion
 

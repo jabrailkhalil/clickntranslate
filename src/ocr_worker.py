@@ -162,7 +162,8 @@ def _recognize_rapidocr(request):
             with Image.open(image_request["path"]) as opened:
                 image = opened.convert("RGB").copy()
             started = time.perf_counter()
-            items = _parse_rapidocr_output(engine(image))
+            items = _parse_rapidocr_output(engine(image), image=image, engine=engine,
+                                           language_code=request.get("language_code"))
             results.append(_result_for_items(label, items, (time.perf_counter() - started) * 1000.0))
         except Exception as exc:
             results.append({"label": label, "text": "", "error": f"{type(exc).__name__}: {exc}"})

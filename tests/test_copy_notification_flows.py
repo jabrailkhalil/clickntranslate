@@ -8,12 +8,12 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtTest import QSignalSpy
 
 import main
 import ocr
-from styled_dialogs import CopyNotificationPopup
+from styled_dialogs import CopyNotificationPopup, StatusPopup
 
 
 class _Receiver(QtWidgets.QWidget):
@@ -199,6 +199,32 @@ def test_no_monitor_safely_skips_feedback(monkeypatch):
         assert not popup.isVisible()
         assert not popup._dismiss.isActive()
     finally:
+        popup.deleteLater()
+
+
+def test_provider_status_is_bounded_plain_text_and_shrinks_after_a_long_error(monkeypatch):
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    bounds = app.primaryScreen().availableGeometry()
+    monkeypatch.setattr(QtGui.QCursor, 'pos', staticmethod(lambda: bounds.bottomRight()))
+    popup = StatusPopup()
+    try:
+        long_text = 'Translation failed\n' + 'Long service response\n' * 120
+        popup.show_status(long_text)
+        app.processEvents()
+        assert bounds.contains(popup.geometry())
+        assert popup.text().endswith('…')
+        assert popup.accessibleDescription() == long_text
+        long_height = popup.height()
+        assert long_height <= 4 * popup.fontMetrics().lineSpacing() + 24
+        popup.show_status('<b>Try again</b>')
+        app.processEvents()
+        assert popup.textFormat() == QtCore.Qt.PlainText
+        assert popup.text() == '<b>Try again</b>'
+        assert not popup.accessibleDescription()
+        assert bounds.contains(popup.geometry())
+        assert popup.height() < long_height
+    finally:
+        popup.close()
         popup.deleteLater()
 
 

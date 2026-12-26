@@ -99,3 +99,28 @@ def test_browser_download_is_copied_and_verified_before_apply(tmp_path, matches_
     else:
         dummy._launch_apply_updater.assert_not_called()
         assert '_on_update_failed' in [call.args[1] for call in posted.call_args_list]
+
+
+@pytest.mark.parametrize('chunks', [1, 4])
+def test_cancel_verification_stops_reading_and_does_not_report_a_checksum_error(tmp_path, chunks):
+    source = tmp_path / 'browser.zip'
+    source.write_bytes(b'X' * (chunks * 1024 * 1024))
+    staging = tmp_path / 'stage'
+    staging.mkdir()
+    owner = types.SimpleNamespace(_update_cancel_requested=threading.Event(),
+                                  _launch_apply_updater=mock.Mock())
+    for method in ('_compute_sha256', '_check_update_cancel_requested', '_cleanup_update_temp_dir'):
+        setattr(owner, method, types.MethodType(getattr(sw.SettingsWindow, method), owner))
+    digest = mock.Mock()
+    digest.update.side_effect = lambda _: owner._update_cancel_requested.set()
+    digest.hexdigest.return_value = '1' * 64
+    with mock.patch.object(sw.tempfile, 'mkdtemp', return_value=str(staging)), \
+         mock.patch.object(sw.hashlib, 'sha256', return_value=digest), \
+         mock.patch.object(sw.QMetaObject, 'invokeMethod') as posted:
+        sw.SettingsWindow._download_and_prepare_update(
+            owner, 'https://example.invalid/app.zip', 'app.zip', '2.0',
+            'https://example.invalid/hash', str(source), '0' * 64)
+    assert digest.update.call_count == 1
+    assert posted.call_args.args[1] == '_on_update_cancelled'
+    assert not staging.exists() and source.is_file()
+    owner._launch_apply_updater.assert_not_called()

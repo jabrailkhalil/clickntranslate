@@ -77,6 +77,20 @@ def test_failed_delete_warning_is_localized(profile_editor, monkeypatch):
     assert message != providers.provider_text('ru', 'session')
 
 
+def test_delete_is_disabled_for_a_draft_until_a_key_has_been_saved(profile_editor):
+    state = profile_editor
+    page = state.page
+    page.delete.click()
+    assert not page.delete.isEnabled()
+    page.key.setText('new-synthetic-draft')
+    page.delete.click()
+    assert page.key.text() == 'new-synthetic-draft'
+    assert not page.delete.isEnabled()
+    assert page.save_profile()
+    assert page.delete.isEnabled()
+    assert state.stored[state.account] == 'new-synthetic-draft'
+
+
 def custom_profile(state):
     provider, a, b = 'openai-compatible', 'https://saved.test/v1', 'https://draft.test/v1'
     state.owner.config['api_providers'][provider] = dict(url=a, model='saved-model', vision=False, direct=False)

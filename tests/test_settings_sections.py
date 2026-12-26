@@ -42,14 +42,84 @@ def assert_standard_settings_rows(settings, page_id, context):
     }[page_id]
     page = settings.settings_pages.currentWidget()
     rectangles = [rect_in(control, page) for control in controls]
+    if page_id == PAGE_TRANSLATION:
+        # A taller label in another column adds padding within that grid
+        # cell, not a different inter-row spacing or a shorter checkbox.
+        grid = settings.translation_settings_grid
+        assert grid.verticalSpacing() == SETTINGS_ROW_GAP
+        cells = [grid.cellRect(row, 0) for row in range(len(controls))]
+        for control, cell in zip(controls, cells):
+            assert control.height() == SETTINGS_ROW_HEIGHT, context
+            assert abs(control.geometry().center().y() - cell.center().y()) <= 1, (context, cell, control.geometry())
+        for first, second in zip(cells, cells[1:]):
+            assert second.top() - first.bottom() - 1 == SETTINGS_ROW_GAP, (context, cells)
+        return
+    if page_id == PAGE_DYNAMIC:
+        fields = (settings.game_language_row, settings.game_interval_controls,
+                  settings.game_opacity_controls, settings.game_template_actions)
+        field_rects = [rect_in(field, page) for field in fields]
+        assert field_rects[0].top() == rectangles[0].top(), context
+        assert all(rect.height() == SETTINGS_ROW_HEIGHT for rect in field_rects), context
+        assert all(rect.height() >= SETTINGS_ROW_HEIGHT for rect in rectangles), context
+        assert not settings.game_flags_panel.geometry().intersects(settings.game_options_panel.geometry()), context
+        for column in (rectangles, field_rects):
+            for first, second in zip(column, column[1:]):
+                assert second.top() - first.bottom() - 1 == SETTINGS_ROW_GAP, (context, column)
+        # Keep the rows aligned when the translated captions fit without
+        # wrapping. Larger fonts and actual multiline labels can use more room.
+        if all(_single_line_fits_compact_flag(control) for control in controls):
+            assert [rect.top() for rect in field_rects] == [rect.top() for rect in rectangles], context
+            assert all(rect.height() == SETTINGS_ROW_HEIGHT for rect in rectangles), context
+        return
     for control, rect in zip(controls, rectangles):
         assert rect.height() == SETTINGS_ROW_HEIGHT, (context, control.text(), rect)
     for first, second in zip(rectangles, rectangles[1:]):
         assert second.top() - first.bottom() - 1 == SETTINGS_ROW_GAP, (context, rectangles)
-    if page_id == PAGE_DYNAMIC:
-        fields = (settings.game_language_row, settings.game_interval_controls,
-                  settings.game_opacity_controls, settings.game_template_actions)
-        assert [rect_in(field, page).top() for field in fields] == [rect.top() for rect in rectangles], context
+
+
+def _single_line_fits_compact_flag(control):
+    if '\n' in control.text():
+        return False
+    option = QtWidgets.QStyleOptionButton()
+    control.initStyleOption(option)
+    option.rect = QtCore.QRect(0, 0, control.width(), SETTINGS_ROW_HEIGHT)
+    style = control.style()
+    label = style.subElementRect(style.SE_CheckBoxContents, option, control)
+    indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, control)
+    return (option.rect.contains(indicator) and control.fontMetrics().height() <= label.height()
+            and control.fontMetrics().horizontalAdvance(control.text()) <= label.width())
+
+
+@pytest.mark.parametrize('text,width,font_size,wraps', [
+    ('إيقاف الترجمة مؤقتًا عند عدم النشاط واستئنافها بعد العودة إلى النافذة', 180, 16, True),
+    ('الترجمة', 294, 36, False),
+])
+def test_dynamic_flags_keep_room_for_wrapped_or_large_labels(app, text, width, font_size, wraps):
+    from settings_categories import _fit_dynamic_flag
+    flag = QtWidgets.QCheckBox(text)
+    flag.setLayoutDirection(QtCore.Qt.RightToLeft)
+    font = flag.font()
+    font.setPixelSize(font_size)
+    flag.setFont(font)
+    try:
+        _fit_dynamic_flag(flag, width)
+        flag.resize(width, flag.height())
+        lines = flag.text().splitlines()
+        assert (len(lines) > 1) == wraps
+        assert flag.accessibleName() == text
+        option = QtWidgets.QStyleOptionButton()
+        flag.initStyleOption(option)
+        style = flag.style()
+        label = style.subElementRect(style.SE_CheckBoxContents, option, flag)
+        indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, flag)
+        metrics = flag.fontMetrics()
+        assert flag.rect().contains(indicator)
+        assert not label.intersects(indicator)
+        assert max(metrics.horizontalAdvance(line) for line in lines) <= label.width()
+        assert metrics.height() + (len(lines) - 1) * metrics.lineSpacing() <= label.height()
+        assert flag.height() > SETTINGS_ROW_HEIGHT
+    finally:
+        flag.deleteLater()
 
 
 def test_legacy_destinations_have_a_separate_visual_order_and_complete_captions():
@@ -68,21 +138,20 @@ def test_settings_controls_are_in_the_page_their_behavior_belongs_to(window, app
     owners = (
         (PAGE_APPLICATION, settings.settings_general_page,
          ('ui_scale_control', 'translation_font_control',
-          'translation_font_preview', 'theme_label', 'theme_combo',
-          'autostart_checkbox', 'start_minimized_checkbox',
-          'button_tooltips_checkbox', 'update_check_on_launch_checkbox',
-          'engines_button')),
+          'translation_font_preview', 'theme_label', 'theme_combo', 'autostart_checkbox', 'start_minimized_checkbox',
+          'button_tooltips_checkbox', 'update_check_on_launch_checkbox', 'engines_button',
+          'radial_settings_button', 'hotkeys_button')),
         (PAGE_TRANSLATION, settings.settings_updates_page,
          ('translator_combo', 'result_window_control', 'copy_translated_checkbox',
           'replace_select_all_checkbox', 'restore_clipboard_checkbox',
-          'close_result_on_outside_click_checkbox', 'capture_memory_modes',
+          'close_result_on_outside_click_checkbox', 'capture_memory_modes', 'selection_mode_button',
           'auto_translate_checkbox', 'auto_translate_delay_label', 'auto_translate_delay_controls')),
         (PAGE_OCR, settings.settings_ocr_page,
          ('ocr_engine_combo', 'ocr_join_paragraphs_checkbox', 'keep_visible_checkbox',
           'freeze_screen_checkbox', 'dim_screen_during_ocr_checkbox')),
         (PAGE_DYNAMIC, settings.settings_game_page,
          ('game_source_combo', 'game_target_combo', 'game_remember_template_checkbox',
-          'game_template_combo', 'game_delete_template_button', 'game_launch_button')),
+          'game_template_combo', 'game_launch_button')),
         (PAGE_COMPANION, settings.settings_assistant_page,
          ('desktop_assistant_checkbox',)),
     )
@@ -223,7 +292,7 @@ def test_five_pages_fit_every_theme_and_scale_and_overflow_is_reachable(window, 
 
 
 @pytest.mark.parametrize('locale', tuple(main.INTERFACE_LANGUAGE_BY_CODE))
-def test_all_seven_program_tools_stay_visible_in_the_general_footer(window, app, locale):
+def test_program_tools_stay_visible_in_the_general_footer(window, app, locale):
     window.set_interface_language(locale)
     window.show_settings()
     settings = window.settings_window
@@ -239,16 +308,17 @@ def test_all_seven_program_tools_stay_visible_in_the_general_footer(window, app,
             scroll = settings.application_settings_scroll
             buttons = [getattr(settings, name) for name in (
                 'clear_cache_btn', 'reset_btn', 'update_btn', 'export_settings_btn',
-                'import_settings_btn', 'create_bug_report_btn', 'engines_button', 'hotkeys_button')]
+                'import_settings_btn', 'create_bug_report_btn', 'engines_button', 'hotkeys_button',
+                'radial_settings_button')]
             context = (locale, theme, scale)
-            # The seven program tools remain, alongside the unified Engines
-            # entry. Six grid units provide three columns, then two halves.
-            assert panel.layout().rowCount() == 3 and panel.layout().columnCount() == 6
-            assert len(panel.findChildren(QtWidgets.QAbstractButton)) == len(buttons) == 8
+            assert panel.layout().rowCount() == panel.layout().columnCount() == 3
+            assert len(panel.findChildren(QtWidgets.QAbstractButton)) == len(buttons) == 9
+            assert [panel.layout().itemAtPosition(0, i).widget() for i in range(3)] == buttons[-3:]
+            assert panel.layout().itemAtPosition(2, 2).widget() is settings.reset_btn
             for index in range(panel.layout().count()):
                 row, column, row_span, column_span = panel.layout().getItemPosition(index)
                 assert row_span == 1
-                assert column_span == (3 if row == 2 else 2)
+                assert column_span == 1
             assert page.rect().contains(rect_in(panel, page)), context
             assert not settings.application_settings_scroll.isAncestorOf(panel)
             assert scroll.horizontalScrollBar().maximum() == 0, context
@@ -279,6 +349,7 @@ def test_general_tool_buttons_keep_their_existing_connected_actions(window, app)
         ('update_btn', 'check_for_updates'), ('export_settings_btn', 'request_export_settings'),
         ('import_settings_btn', 'request_import_settings'), ('hotkeys_button', 'show_hotkeys_screen'),
         ('engines_button', 'show_ocr_language_manager'),
+        ('radial_settings_button', '_show_radial_options'),
     )
     with ExitStack() as stack:
         callbacks = [(button, stack.enter_context(mock.patch.object(SettingsWindow, handler)))
@@ -297,7 +368,7 @@ def test_general_tool_buttons_keep_their_existing_connected_actions(window, app)
 
 
 @pytest.mark.parametrize('locale', ['en', 'ar'])
-def test_inline_updater_returns_directly_to_general_without_an_extra_tools_page(window, app, locale):
+def test_update_dialog_closes_over_general_without_replacing_the_page(window, app, locale):
     window.set_interface_language(locale)
     window.show_settings()
     settings = window.settings_window
@@ -312,7 +383,8 @@ def test_inline_updater_returns_directly_to_general_without_an_extra_tools_page(
         settle(app)
         panel.secondary.click()
         settle(app)
-        assert set(app.topLevelWidgets()) == top_levels
+        assert panel.isWindow() and not panel.isVisible()
+        assert set(w for w in app.topLevelWidgets() if w.isVisible()) <= top_levels
         assert settings._secondary_view_kind is None
         assert settings.settings_pages.currentWidget() is settings.settings_general_page
         assert settings.update_btn.isVisible() and settings.hotkeys_button.isVisible()

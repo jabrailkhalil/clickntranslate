@@ -35,6 +35,61 @@ def test_passive_probe_never_uses_copy_fallback_or_changes_clipboard(monkeypatch
     clipboard.assert_not_called()
 
 
+@pytest.mark.parametrize('supported,text,expected,launches', [
+    (True, '', '', 0),
+    (True, '   ', '', 0),
+    (True, 'مرحبا', 'مرحبا', 0),
+    (False, '', 'X11 selection', 3),
+])
+def test_passive_linux_probe_does_not_spawn_helpers_for_an_empty_qt_selection(
+        isolated_clipboard, monkeypatch, supported, text, expected, launches):
+    app = main.QApplication.instance() or main.QApplication([])
+    monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
+    monkeypatch.setattr(platform_support, 'IS_MAC', False)
+    monkeypatch.setattr(platform_support, 'IS_LINUX', True)
+    monkeypatch.setattr(platform_support, 'is_wayland', lambda: True)
+    monkeypatch.setattr(isolated_clipboard, 'supportsSelection', lambda: supported)
+    isolated_clipboard.setText(text, isolated_clipboard.Selection)
+    run = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout='X11 selection'))
+    monkeypatch.setattr(selection_platform.shutil, 'which', lambda program: program)
+    monkeypatch.setattr(selection_platform.subprocess, 'run', run)
+    for _ in range(3):
+        primary = selection_platform.read_qt_primary_selection(app)
+        task = quick._SelectionProbe(dict(target=None, revision=0, clicked=''), primary)
+        results = []
+        task.signals.completed.connect(results.append)
+        task.run()
+        assert results[0]['text'] == expected
+    assert run.call_count == launches
+    assert all(call.args[0][0] == 'xclip' for call in run.call_args_list)
+
+
+@pytest.mark.parametrize('state', ['ok', 'unavailable', 'denied', 'empty', 'timeout'])
+def test_explicit_wayland_selection_uses_primary_and_allows_xwayland_fallback(monkeypatch, state):
+    monkeypatch.setattr(platform_support, 'is_wayland', lambda: True)
+    seen = []
+
+    def run(command, **kwargs):
+        seen.append(command[0])
+        assert kwargs['timeout'] <= 3
+        if command[0] == 'wl-paste':
+            assert '--primary' in command and '--no-newline' in command
+            assert command[command.index('--type') + 1] == 'text'
+            if state == 'timeout':
+                raise selection_platform.subprocess.TimeoutExpired(command, kwargs['timeout'])
+            return SimpleNamespace(returncode=state == 'denied', stdout='  ' if state == 'empty' else 'Привет 世界')
+        assert command == ['xclip', '-o', '-selection', 'primary']
+        return SimpleNamespace(returncode=0, stdout='X11 selection')
+
+    monkeypatch.setattr(selection_platform.shutil, 'which',
+                        lambda program: None if state == 'unavailable' and program == 'wl-paste' else program)
+    monkeypatch.setattr(selection_platform.subprocess, 'run', run)
+    text = main.DarkThemeApp._read_primary_selection(None)
+    assert text == {'empty': '', 'ok': 'Привет 世界'}.get(state, 'X11 selection')
+    assert seen == (['wl-paste'] if state in ('ok', 'empty') else
+                    ['xclip'] if state == 'unavailable' else ['wl-paste', 'xclip'])
+
+
 def test_explicit_read_can_still_use_copy_compatibility(monkeypatch):
     monkeypatch.setattr(platform_support, 'IS_WINDOWS', True)
     monkeypatch.setattr(platform_support, 'IS_MAC', False)

@@ -17,6 +17,7 @@ from theme_presets import (
 )
 import json
 import getpass
+import math
 import warnings  # suppress noisy third-party warnings
 # гасим предупреждение pkg_resources ДО первых сторонних импортов
 warnings.filterwarnings(
@@ -132,6 +133,8 @@ from styled_dialogs import (
 QMessageBox = StyledMessageBox
 from settings_window import (
     DropDownCombo,
+    OCR_DETAIL_TEXT,
+    OcrSourceCombo,
     GITHUB_RELEASES_PAGE,
     LanguageSwapButton,
     SettingsWindow,
@@ -139,7 +142,6 @@ from settings_window import (
     modern_combo_style,
     settings_text,
     window_header_color,
-    update_text,
 )
 from app_version import APP_VERSION
 import platform_support
@@ -202,7 +204,7 @@ DEFAULT_REPLACE_SELECTION_HOTKEY = "Ctrl+Shift+Q"
 DEFAULT_TOGGLE_WINDOW_HOTKEY = "Ctrl+Shift+Space"
 DEFAULT_GAME_HOTKEY = "Ctrl+Alt+G"
 HOTKEY_DEFAULTS_REVISION = 5
-STARTUP_NEWS_ID = "version-1.8.3-engines"
+STARTUP_NEWS_ID = "desktop-radial-shortcuts"
 LAYOUT_EDITOR_MODE = "--layout-editor" in sys.argv
 
 # Defaults used by the normal application and by the developer-only visual
@@ -217,7 +219,7 @@ MAIN_HOTKEY_DEFAULT_ORDER = (
     "selection",
     "game",
     "replace",
-    None,
+    "radial",
 )
 MAIN_HOTKEY_HORIZONTAL_SPACING = 28
 MAIN_ENGINE_STATUS_WIDTH = 672
@@ -226,6 +228,7 @@ SETTINGS_ACTIONS_FOOTER_GAP = 6
 # --- Единственная константа с дефолтной конфигурацией ---
 from assistant_settings import ASSISTANT_DEFAULTS, assistant_preferences
 from assistant_motion import notify_activity
+from settings_persistence import try_save_preferences
 
 DEFAULT_CONFIG = {
     **ASSISTANT_DEFAULTS,
@@ -299,6 +302,10 @@ DEFAULT_CONFIG = {
     "replace_selection_select_all": False,
     "selection_quick_translate_enabled": False,
     "selection_quick_translate_mode": "button",
+    "radial_menu_enabled": False,
+    "radial_menu_hotkey": "",
+    "radial_menu_actions": ("area", "selection", "copy", "screen"),
+    "radial_menu_seconds": 5,
     "close_result_window_on_outside_click": True,
     "ocr_join_paragraphs": True,
     "translation_result_font_size": "medium",
@@ -332,6 +339,17 @@ RESULT_WINDOW_MODES = ("selection", "area", "main")
 AUTO_TRANSLATE_DELAY_MIN_MS = 200
 AUTO_TRANSLATE_DELAY_MAX_MS = 5000
 AUTO_TRANSLATE_ONLINE_INTERVAL_MS = 1000
+
+
+def normalize_auto_translate_delay(value):
+    """Use one delay for the profile, the stepper and the editor timer."""
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        delay = round(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_CONFIG["auto_translate_delay_ms"]
+    return max(AUTO_TRANSLATE_DELAY_MIN_MS, min(AUTO_TRANSLATE_DELAY_MAX_MS, delay))
 
 
 def result_window_hidden_modes(config):
@@ -398,7 +416,7 @@ def fresh_config(interface_language='en'):
 def follow_default_translation_language(config, language):
     """Follow the initial language choice only for pairs still at their defaults."""
     previous = config.get('translation_defaults_language')
-    if previous not in INTERFACE_LANGUAGE_BY_CODE:
+    if not isinstance(previous, str) or previous not in INTERFACE_LANGUAGE_BY_CODE:
         return  # Older installations keep their saved translation directions.
     old, new = fresh_config(previous), fresh_config(language)
     for source_key, target_key in TRANSLATION_PAIR_KEYS:
@@ -415,6 +433,37 @@ def merge_config_defaults(config):
     if source and 'translation_defaults_language' not in source:
         merged['translation_defaults_language'] = ''
     merged.update(source)
+    if not isinstance(merged["translation_defaults_language"], str):
+        merged["translation_defaults_language"] = ""
+        missing_keys += ("translation_defaults_language",)
+    for key in ("translator_engine", "ocr_engine"):
+        if not isinstance(merged[key], str):
+            merged[key] = DEFAULT_CONFIG[key]
+            missing_keys += (key,)
+    # Older checkboxes can carry 0/1. Neither a malformed value nor the
+    # string "false" should opt a user into copying or retaining text.
+    for key in ("autostart", "start_minimized", "copy_translated_text", "copy_history",
+                "history", "keep_visible_on_ocr", "freeze_screen_on_ocr"):
+        value = merged[key]
+        if not isinstance(value, bool):
+            merged[key] = isinstance(value, int) and value == 1
+            missing_keys += (key,)
+    # json.load can return infinity for a valid exponent such as 1e309.
+    # Repair the individual field before a Qt stepper or OCR worker reads it.
+    for key in ("game_capture_interval_ms", "game_overlay_opacity", "game_text_similarity",
+                "ocr_dim_strength"):
+        value, default = merged[key], DEFAULT_CONFIG[key]
+        try:
+            valid = not isinstance(value, bool) and math.isfinite(type(default)(value))
+        except (TypeError, ValueError, OverflowError):
+            valid = False
+        if not valid:
+            merged[key] = default
+            missing_keys += (key,)
+    delay = normalize_auto_translate_delay(merged["auto_translate_delay_ms"])
+    if merged["auto_translate_delay_ms"] != delay:
+        merged["auto_translate_delay_ms"] = delay
+        missing_keys += ("auto_translate_delay_ms",)
     theme = merged["theme"]
     if not isinstance(theme, str) or theme not in THEMES:
         merged["theme"] = DEFAULT_CONFIG["theme"]
@@ -427,7 +476,7 @@ def merge_config_defaults(config):
             missing_keys += ("ocr_engine",)
     from ui_scaling import normalize_ui_scale
     merged["ui_scale_percent"] = normalize_ui_scale(merged["ui_scale_percent"])
-    merged.update(assistant_preferences(merged))
+    merged.update(assistant_preferences(merged, for_storage=True))
     # The experimental whole-screen Dynamic workflow was removed because it
     # produced unrelated OCR fragments. Existing installations use the same
     # selected-area workflow as Mac, including old fullscreen settings.
@@ -468,8 +517,11 @@ def merge_config_defaults(config):
     # are user data and must remain untouched.
     try:
         defaults_revision = int(source.get("hotkey_defaults_revision", 1) or 1)
-    except (TypeError, ValueError):
-        defaults_revision = 1
+    except (TypeError, ValueError, OverflowError):
+        # An unreadable revision does not establish that an empty shortcut
+        # belongs to an old release. Preserve the user's explicit bindings.
+        defaults_revision = HOTKEY_DEFAULTS_REVISION
+        missing_keys += ("hotkey_defaults_revision",)
     if defaults_revision < 2 and (
         str(source.get("toggle_window_hotkey", "")).strip().lower()
         == LEGACY_TOGGLE_WINDOW_HOTKEY.lower()
@@ -726,6 +778,9 @@ def _ps_single_quote(value):
 
 
 def _run_hidden_powershell(script):
+    # Keep both ends of the redirected pipe on UTF-8. The Windows ANSI
+    # code page often cannot represent the portable install's directory.
+    script = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n" + script
     startupinfo = None
     creationflags = 0
     if os.name == "nt":
@@ -745,6 +800,8 @@ def _run_hidden_powershell(script):
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8-sig",
+        errors="replace",
         startupinfo=startupinfo,
         creationflags=creationflags,
         timeout=15,
@@ -780,7 +837,6 @@ def _read_autostart_shortcut():
     script = "\n".join(
         [
             "$ErrorActionPreference = 'Stop'",
-            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
             "$ws = New-Object -ComObject WScript.Shell",
             f"$shortcut = $ws.CreateShortcut({_ps_single_quote(shortcut_path)})",
             "@{",
@@ -792,11 +848,13 @@ def _read_autostart_shortcut():
     )
     result = _run_hidden_powershell(script)
     if result.returncode != 0:
-        return {"target": "", "arguments": "", "working_dir": ""}
+        raise OSError((result.stderr or "Could not read the Startup shortcut").strip())
     try:
-        data = json.loads(result.stdout or "{}")
-    except Exception:
-        data = {}
+        data = json.loads(result.stdout or "")
+    except ValueError as exc:
+        raise OSError("Invalid Startup shortcut response") from exc
+    if not isinstance(data, dict) or "TargetPath" not in data:
+        raise OSError("Missing Startup shortcut target")
     return {
         "target": str(data.get("TargetPath") or ""),
         "arguments": str(data.get("Arguments") or ""),
@@ -969,7 +1027,8 @@ def _ensure_startup_application():
             QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
         app = QApplication([])
     _startup_qt_app = app
-    app.setApplicationName('ClicknTranslate')
+    app.setApplicationName('ClicknTranslate')  # Stable Qt paths and Linux WM_CLASS
+    app.setApplicationDisplayName(APP_WINDOW_TITLE)
     app.setApplicationVersion(APP_VERSION)
     if not getattr(app, '_startup_appearance_ready', False):
         from ui_scaling import configure_interface_font
@@ -990,6 +1049,14 @@ def _ensure_startup_application():
 
 class StartupProfileUnavailable(OSError):
     """The active settings could not be read, so no writable GUI may start."""
+
+
+def _save_profile_if_possible(window, stage):
+    """Keep automatic migration and final cleanup usable on a read-only drive."""
+    try:
+        window.save_config()
+    except (OSError, UnicodeError) as error:
+        logging.warning("Could not save settings during %s: %s", stage, error)
 
 
 def _open_startup_main_window():
@@ -1093,13 +1160,39 @@ def _show_running_instance():
 
 class _SingleInstanceMessageFilter(QtCore.QAbstractNativeEventFilter):
     """Глобальный фильтр системного сообщения активации уже запущенного экземпляра."""
+    def __init__(self):
+        super().__init__()
+        self._waiting_for_owner = False
+        self._show_queued = False
+
+    def request_show(self):
+        if _main_window_ref is None:
+            # Welcome has its own event loop while the main window is still
+            # being constructed. Do not display that half-built window.
+            self._waiting_for_owner = True
+        elif not self._show_queued:
+            # One HWND_BROADCAST posts one message per top-level widget.
+            self._show_queued = True
+            QTimer.singleShot(0, self._deliver_show)
+
+    def set_ready(self):
+        if self._waiting_for_owner:
+            self._waiting_for_owner = False
+            self.request_show()
+
+    def _deliver_show(self):
+        try:
+            _show_running_instance()
+        finally:
+            self._show_queued = False
+
     def nativeEventFilter(self, eventType, message):
         event_name = bytes(eventType).decode("utf-8", "ignore") if isinstance(eventType, (bytes, bytearray, QtCore.QByteArray)) else str(eventType)
         if _SHOW_WINDOW_MESSAGE_ID and event_name in ("windows_generic_MSG", "windows_dispatcher_MSG"):
             try:
                 msg = wintypes.MSG.from_address(int(message))
                 if msg.message == _SHOW_WINDOW_MESSAGE_ID:
-                    QTimer.singleShot(0, _show_running_instance)
+                    self.request_show()
                     return True, 0
                 if _CLOSE_WINDOW_MESSAGE_ID and msg.message == _CLOSE_WINDOW_MESSAGE_ID:
                     QTimer.singleShot(0, _request_running_instance_exit)
@@ -1194,12 +1287,12 @@ def _windows_edit_target(expected_window):
     return read_windows_edit_target(expected_window)
 
 
-def select_all_text_in_foreground(expected_target, *, expected_edit_target=None):
+def select_all_text_in_foreground(expected_target, *, expected_edit_target=None, cancel_callback=None):
     """Select the whole input only while the requested replacement target owns focus."""
     if platform_support.IS_MAC:
         from macos_desktop import same_foreground_target, send_edit_shortcut
         return send_edit_shortcut("a", validate_target=lambda: same_foreground_target(
-            expected_target, require_focused_element=True))
+            expected_target, require_focused_element=True) and (cancel_callback is None or not cancel_callback()))
     if not platform_support.IS_WINDOWS or not expected_target:
         return False
     from windows_selection import wait_for_modifier_release
@@ -1207,6 +1300,10 @@ def select_all_text_in_foreground(expected_target, *, expected_edit_target=None)
         return False
     editor = _windows_edit_target(expected_target)
     if editor is None or (expected_edit_target is not None and editor != expected_edit_target):
+        return False
+    if cancel_callback is not None and cancel_callback():
+        return False
+    if _windows_foreground_window() != expected_target:
         return False
     user32 = ctypes.windll.user32
     try:
@@ -1311,7 +1408,8 @@ def replace_selected_text_in_foreground(original_text, translated_text,
 
     def ready_to_verify():
         return (clipboard_preservation.owns_text(marker) and same_editor()
-                and clipboard_preservation.owns_clipboard())
+                and clipboard_preservation.owns_clipboard()
+                and (not platform_support.IS_WINDOWS or still_focused()))
 
     if not _copy_from_focused_target(ready_to_verify):
         return False, "editor_changed" if clipboard_preservation.owns_text(marker) else "clipboard_changed"
@@ -1359,7 +1457,8 @@ def replace_selected_text_in_foreground(original_text, translated_text,
         if clipboard_preservation.owns_text(translated_text):
             focused = same_editor()
             if clipboard_preservation.owns_clipboard():
-                return focused
+                # Even the final read can yield to another foreground window.
+                return focused and (not platform_support.IS_WINDOWS or still_focused())
         paste_refusal = "clipboard_changed"
         return False
 
@@ -1492,6 +1591,20 @@ class _HotkeyErrorDispatcher(QtCore.QObject):
 hotkey_error_dispatcher = _HotkeyErrorDispatcher()
 
 
+class _HotkeyAdmission(QtCore.QObject):
+    """Deliver native registration results to the settings editor on the GUI thread."""
+    finished = QtCore.pyqtSignal(bool)
+
+
+def _cancel_pending_hotkey_replacements(owner):
+    pending = getattr(owner, '_pending_hotkey_replacements', None)
+    if pending:
+        candidates = tuple(pending.values())
+        pending.clear()
+        for candidate in candidates:
+            candidate.stop()
+
+
 def _selection_hotkey(callback):
     """Capture the source HWND when Windows delivers this action's shortcut."""
     callback._capture_hotkey_window = True
@@ -1507,6 +1620,7 @@ class HotkeyListenerThread(threading.Thread):
         self.daemon = True  # поток завершается вместе с основным приложением
         self._stop_event = threading.Event()
         self._registered = False
+        self._admission = None
         self._mac_registration = None
         self._double_registration = None
         from double_tap_hotkeys import parse_double_tap
@@ -1514,6 +1628,24 @@ class HotkeyListenerThread(threading.Thread):
         self.modifiers, self.vk = (0, self._double_tap[1]) if self._double_tap else self.parse_hotkey(self.hotkey_str)
         if self.vk is None:
             print("Неверный формат горячей клавиши.")
+
+    def start_pending(self, callback):
+        """Reserve a new binding without allowing it to launch its action yet."""
+        self._admission = _HotkeyAdmission()
+        self._admission.finished.connect(callback)
+        self.start()
+
+    def activate(self):
+        self._admission = None
+
+    def _registration_result(self, success):
+        admission = self._admission
+        if self._stop_event.is_set():
+            return
+        if admission is not None:
+            admission.finished.emit(success)
+        elif not success:
+            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
 
     def start(self):
         if self._double_tap:
@@ -1523,7 +1655,7 @@ class HotkeyListenerThread(threading.Thread):
                     self.hotkey_str, self._queue_invoke)
             except Exception:
                 logging.exception('Could not register double-tap shortcut')
-                hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+            self._registration_result(self._double_registration is not None)
             return
         if not platform_support.IS_MAC:
             return super().start()
@@ -1533,7 +1665,7 @@ class HotkeyListenerThread(threading.Thread):
                 self.hotkey_str, self._queue_invoke)
         except Exception:
             logging.exception("Could not register macOS shortcut")
-            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+        self._registration_result(self._mac_registration is not None)
 
     def is_alive(self):
         if self._double_tap:
@@ -1549,6 +1681,7 @@ class HotkeyListenerThread(threading.Thread):
     def stop(self):
         """Остановить поток и отменить регистрацию горячей клавиши."""
         self._stop_event.set()
+        self._admission = None
         if self._double_registration is not None:
             from double_tap_hotkeys import registry
             registry().unregister(self._double_registration)
@@ -1562,8 +1695,9 @@ class HotkeyListenerThread(threading.Thread):
         # within 50 ms and releases it in finally before join() returns.
 
     def _queue_invoke(self):
-        # Do not replay a key pressed while recording after the user tabs away.
-        if getattr(hotkey_dispatcher, 'recording_shortcut', False) is True:
+        # Also discard a key that arrived during recording, even if Qt focus moves before delivery.
+        if (self._admission is not None or self._stop_event.is_set()
+                or getattr(hotkey_dispatcher, 'recording_shortcut', False) is True):
             return
         if platform_support.IS_WINDOWS and getattr(self.callback, '_capture_hotkey_window', False) is True:
             # The GUI may consume this event after another application takes focus.
@@ -1574,7 +1708,7 @@ class HotkeyListenerThread(threading.Thread):
             hotkey_dispatcher.triggered.emit(self._invoke)
 
     def _invoke(self, **selection_options):
-        if self._stop_event.is_set():
+        if self._admission is not None or self._stop_event.is_set():
             return
         if _in_hotkey_editor(QApplication.focusWidget()):
             return  # Focus can also move into the editor before Qt delivers the event.
@@ -1686,17 +1820,21 @@ class HotkeyListenerThread(threading.Thread):
             return
         if self.vk is None:
             print("VK is None, aborting hotkey registration.")
-            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+            self._registration_result(False)
             return
         # Повышаем приоритет текущего потока хоткея для меньшей задержки
         try:
             ctypes.windll.kernel32.SetThreadPriority(ctypes.windll.kernel32.GetCurrentThread(), 2)  # THREAD_PRIORITY_HIGHEST
         except Exception:
             pass
-        if not ctypes.windll.user32.RegisterHotKey(None, self.hotkey_id, self.modifiers, self.vk):
+        try:
+            registered = ctypes.windll.user32.RegisterHotKey(None, self.hotkey_id, self.modifiers, self.vk)
+        except OSError:
+            logging.exception("Could not register Windows shortcut")
+            registered = False
+        if not registered:
             print(f"Failed to register hotkey: {self.hotkey_str}")
-            # Эмитируем сигнал об ошибке для UI
-            hotkey_error_dispatcher.registration_failed_owned.emit(self._stop_event, self.hotkey_str)
+            self._registration_result(False)
             return
         else:
             print(f"Hotkey registered successfully: {self.hotkey_str}")
@@ -1707,6 +1845,7 @@ class HotkeyListenerThread(threading.Thread):
         QS_ALLINPUT = 0x04FF
 
         try:
+            self._registration_result(True)
             while not self._stop_event.is_set():
                 ctypes.windll.user32.MsgWaitForMultipleObjects(0, None, False, 50, QS_ALLINPUT)
                 while not self._stop_event.is_set() and ctypes.windll.user32.PeekMessageW(
@@ -1736,7 +1875,7 @@ LANGUAGES = {
 
 INTERFACE_TEXT = {
     "en": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Select languages for translation",
         "start": "Start",
         "translation_selected": "Selected translation: {src} → {tgt}",
@@ -1786,10 +1925,10 @@ INTERFACE_TEXT = {
         "argos_installing": "Installing Argos package {pair}…",
         "argos_canceling": "Canceling Argos package installation…",
         "argos_install_cancelled": "Argos package installation was canceled.",
-        "install_argos_packages_hint": "Install the required Argos direction in Settings → Language packages → Argos."
+        "install_argos_packages_hint": "Install the required Argos direction in Settings → {path}."
     },
     "ru": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Выберите языки перевода",
         "start": "Старт",
         "translation_selected": "Выбран перевод: {src} → {tgt}",
@@ -1839,10 +1978,10 @@ INTERFACE_TEXT = {
         "argos_installing": "Установка пакета Argos {pair}…",
         "argos_canceling": "Отмена установки пакета Argos…",
         "argos_install_cancelled": "Установка пакета Argos отменена.",
-        "install_argos_packages_hint": "Установите нужное направление Argos: Настройки → Языковые пакеты → Argos."
+        "install_argos_packages_hint": "Установите языковую пару в разделе «Настройки → {path}»."
     },
     "es": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Selecciona idiomas",
         "start": "Iniciar",
         "translation_selected": "Traducción: {src} → {tgt}",
@@ -1892,10 +2031,10 @@ INTERFACE_TEXT = {
         "argos_installing": "Instalando el paquete de Argos {pair}…",
         "argos_canceling": "Cancelando la instalación del paquete de Argos…",
         "argos_install_cancelled": "Se canceló la instalación del paquete de Argos.",
-        "install_argos_packages_hint": "Instala la dirección Argos necesaria en Ajustes → Paquetes de idioma → Argos."
+        "install_argos_packages_hint": "Instala la dirección Argos necesaria en Ajustes → {path}."
     },
     "de": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Sprachen wählen",
         "start": "Start",
         "translation_selected": "Übersetzung: {src} → {tgt}",
@@ -1945,10 +2084,10 @@ INTERFACE_TEXT = {
         "argos_installing": "Argos-Paket {pair} wird installiert…",
         "argos_canceling": "Installation des Argos-Pakets wird abgebrochen…",
         "argos_install_cancelled": "Die Installation des Argos-Pakets wurde abgebrochen.",
-        "install_argos_packages_hint": "Installiere die benötigte Argos-Richtung unter Einstellungen → Sprachpakete → Argos."
+        "install_argos_packages_hint": "Installiere die benötigte Argos-Richtung unter Einstellungen → {path}."
     },
     "fr": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Choisir les langues",
         "start": "Démarrer",
         "translation_selected": "Traduction : {src} → {tgt}",
@@ -1998,10 +2137,10 @@ INTERFACE_TEXT = {
         "argos_installing": "Installation du module Argos {pair}…",
         "argos_canceling": "Annulation de l’installation du module Argos…",
         "argos_install_cancelled": "L’installation du module Argos a été annulée.",
-        "install_argos_packages_hint": "Installez la direction Argos requise dans Réglages → Modules de langue → Argos."
+        "install_argos_packages_hint": "Installez la direction Argos requise dans Réglages → {path}."
     },
     "zh": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "选择翻译语言",
         "start": "开始",
         "translation_selected": "已选翻译：{src} → {tgt}",
@@ -2051,7 +2190,7 @@ INTERFACE_TEXT = {
         "argos_installing": "正在安装 Argos 语言包 {pair}…",
         "argos_canceling": "正在取消 Argos 语言包安装…",
         "argos_install_cancelled": "Argos 语言包安装已取消。",
-        "install_argos_packages_hint": "请在设置 → 语言包 → Argos 中安装所需的翻译方向。"
+        "install_argos_packages_hint": "请在设置 → {path} 中安装所需的翻译方向。"
     },
     'pt': {'title': "Click'n'Translate",
      'select_language': 'Selecione os idiomas para tradução',
@@ -2109,8 +2248,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Instalando o pacote Argos {pair}…',
      'argos_canceling': 'Cancelando a instalação do pacote Argos …',
      'argos_install_cancelled': 'A instalação do pacoteArgos foi cancelada.',
-     'install_argos_packages_hint': 'Instale o par de idiomas do Argos em Configurações → Pacotes de '
-                                    'idiomas → Argos.'},
+     'install_argos_packages_hint': 'Instale o par de idiomas do Argos em Configurações → {path}.'},
     'it': {'title': "Click'n'Translate",
      'select_language': 'Seleziona le lingue per la traduzione',
      'start': 'Avvia',
@@ -2167,8 +2305,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Installazione del pacchetto Argos {pair}…',
      'argos_canceling': "Annullamento dell'installazione del pacchetto Argos …",
      'argos_install_cancelled': "L'installazione del pacchettoArgos è stata annullata.",
-     'install_argos_packages_hint': 'Installa la coppia di lingue Argos in Impostazioni → Pacchetti '
-                                    'lingua → Argos.'},
+     'install_argos_packages_hint': 'Installa la coppia di lingue Argos in Impostazioni → {path}.'},
 
     'ar': {'title': "Click'n'Translate",
      'select_language': 'اختر لغات الترجمة',
@@ -2225,7 +2362,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'جارٍ تثبيت حزمة Argos للاتجاه {pair}…',
      'argos_canceling': 'جارٍ إلغاء تثبيت حزمة Argos…',
      'argos_install_cancelled': 'أُلغي تثبيت حزمة Argos.',
-     'install_argos_packages_hint': 'ثبّت اتجاه Argos المطلوب من الإعدادات ← حزم اللغات ← Argos.'},
+     'install_argos_packages_hint': 'ثبّت اتجاه Argos المطلوب من الإعدادات ← {path}.'},
 
     'tr': {'title': "Click'n'Translate",
      'select_language': 'Çeviri dillerini seçin',
@@ -2282,8 +2419,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Argos paketi {pair} kuruluyor…',
      'argos_canceling': 'Argos paketinin kurulumu iptal ediliyor…',
      'argos_install_cancelled': 'Argos paketinin kurulumu iptal edildi.',
-     'install_argos_packages_hint': 'Gerekli Argos yönünü Ayarlar → Dil paketleri → Argos bölümünden '
-                                    'kurun.'},
+     'install_argos_packages_hint': 'Gerekli Argos yönünü Ayarlar → {path} bölümünden kurun.'},
     'hi': {'title': "Click'n'Translate",
      'select_language': 'अनुवाद की भाषाएँ चुनें',
      'start': 'शुरू करें',
@@ -2339,7 +2475,7 @@ INTERFACE_TEXT = {
      'argos_installing': 'Argos पैकेज {pair} इंस्टॉल हो रहा है…',
      'argos_canceling': 'Argos पैकेज का इंस्टॉलेशन रद्द हो रहा है…',
      'argos_install_cancelled': 'Argos पैकेज का इंस्टॉलेशन रद्द कर दिया गया।',
-     'install_argos_packages_hint': 'सेटिंग्स → भाषा पैकेज → Argos में ज़रूरी भाषा जोड़ी इंस्टॉल करें।'},
+     'install_argos_packages_hint': 'सेटिंग्स → {path} में ज़रूरी भाषा जोड़ी इंस्टॉल करें।'},
     'id': {'title': "Click'n'Translate",
      'select_language': 'Pilih bahasa terjemahan',
      'start': 'Mulai',
@@ -2396,13 +2532,16 @@ INTERFACE_TEXT = {
      'argos_installing': 'Memasang paket Argos {pair}…',
      'argos_canceling': 'Membatalkan pemasangan paket Argos…',
      'argos_install_cancelled': 'Pemasangan paket Argos dibatalkan.',
-     'install_argos_packages_hint': 'Pasang arah Argos yang diperlukan di Pengaturan → Paket bahasa → '
-                                    'Argos.'},
+     'install_argos_packages_hint': 'Pasang arah Argos yang diperlukan di Pengaturan → {path}.'},
 }
 
 
 def ui_text(lang, key):
-    return INTERFACE_TEXT.get(lang, INTERFACE_TEXT["en"]).get(key, INTERFACE_TEXT["en"].get(key, key))
+    text = INTERFACE_TEXT.get(lang, INTERFACE_TEXT["en"]).get(key, INTERFACE_TEXT["en"].get(key, key))
+    if key == 'install_argos_packages_hint':
+        from settings_window import language_manager_text
+        return text.format(path=engine_path(lang, language_manager_text(lang, 'translation_section'), 'Argos'))
+    return text
 
 
 HOTKEY_ERROR_TEXT = {
@@ -2532,15 +2671,15 @@ DOCUMENT_TEXT = {
         "translation_sessions_filter": "Сессии перевода",
     },
     "es": {
-        "title": "Traduccion de documentos",
+        "title": "Traducción de documentos",
         "main_file_tooltip": "Enter traduce  ·  Shift+Enter crea una línea nueva\n.txt  ·  .md  ·  .docx  ·  .pdf  ·  .html  ·  .rtf\nArrastra un archivo, pulsa Ctrl+O o haz clic derecho.",
-        "main_file_hint": "Arrastra un documento aqui o haz clic derecho",
+        "main_file_hint": "Arrastra un documento aquí o haz clic derecho",
         "attach_file": "Adjuntar archivo",
         "remove_file": "Quitar archivo",
         "translate_file": "Traducir texto",
-        "translate_selected": "Traducir seleccion",
-        "save_translation": "Guardar traduccion",
-        "open_session": "Abrir sesion",
+        "translate_selected": "Traducir selección",
+        "save_translation": "Guardar traducción",
+        "open_session": "Abrir sesión",
         "context_translate_file": "Elegir archivo para traducir",
         "context_choose_folder": "Elegir carpeta con archivo",
         "source": "Origen",
@@ -2548,15 +2687,15 @@ DOCUMENT_TEXT = {
         "auto_detect": "Detectar auto",
         "original": "Original",
         "translated": "Traducido",
-        "drop_hint": "Escribe o pega texto aqui, o arrastra un documento.",
+        "drop_hint": "Escribe o pega texto aquí, o arrastra un documento.",
         "no_file": "Introduce texto o adjunta un archivo.",
         "loading": "Cargando archivo...",
         "loaded": "Cargado",
         "translating": "Traduciendo",
-        "done": "Traduccion completada",
-        "error": "Error de traduccion de documento",
+        "done": "Traducción completada",
+        "error": "Error de traducción de documento",
         "file": "Archivo",
-        "size": "Tamano",
+        "size": "Tamaño",
         "detected": "Detectado",
         "provider": "Proveedor",
         "status": "Estado",
@@ -2564,57 +2703,57 @@ DOCUMENT_TEXT = {
         "no_selection": "Selecciona texto en el documento original.",
         "no_translation": "No hay texto traducido para guardar.",
         "saved": "Guardado",
-        "session_loaded": "Sesion cargada",
-        "translate_failed": "Traduccion completada con partes fallidas",
-        "provider_unavailable_title": "El proveedor elegido no esta listo",
-        "provider_unavailable_argos": "Argos funciona offline, pero falta el paquete local para este par de idiomas. Abre Ajustes, elige Argos e instala el paquete necesario, o elige otro proveedor aqui.",
-        "provider_unavailable_hymt": "Hy-MT funciona offline, pero el paquete local no esta instalado. Abre Ajustes, elige Hy-MT y descarga el paquete offline, o elige otro proveedor aqui.",
-        "provider_unavailable_online": "Este proveedor online no devolvio traduccion. Revisa internet o elige otro proveedor aqui.",
-        "provider_unavailable_generic": "Elige otro proveedor aqui, o abre Ajustes e instala el paquete local requerido.",
+        "session_loaded": "Sesión cargada",
+        "translate_failed": "No se pudieron traducir algunas partes",
+        "provider_unavailable_title": "El proveedor elegido no está listo",
+        "provider_unavailable_argos": "Argos funciona sin conexión, pero falta el paquete local para este par de idiomas. Abre Ajustes, elige Argos e instala el paquete necesario, o elige otro proveedor aquí.",
+        "provider_unavailable_hymt": "Hy-MT funciona sin conexión, pero el paquete local no está instalado. Abre Ajustes, elige Hy-MT y descarga el paquete sin conexión, o elige otro proveedor aquí.",
+        "provider_unavailable_online": "Este proveedor en línea no devolvió traducción. Revisa tu conexión a Internet o elige otro proveedor aquí.",
+        "provider_unavailable_generic": "Elige otro proveedor aquí, o abre Ajustes e instala el paquete local requerido.",
         "technical_error": "Error técnico", "documents_filter": "Documentos", "all_files_filter": "Todos los archivos",
         "text_file_filter": "Archivo de texto", "markdown_file_filter": "Archivo Markdown", "session_file_filter": "Archivo de sesión",
         "translation_sessions_filter": "Sesiones de traducción",
     },
     "de": {
-        "title": "Dokumentubersetzung",
+        "title": "Dokumentübersetzung",
         "main_file_tooltip": "Enter übersetzt  ·  Shift+Enter fügt eine Zeile ein\n.txt  ·  .md  ·  .docx  ·  .pdf  ·  .html  ·  .rtf\nDatei hier ablegen, Ctrl+O drücken oder rechtsklicken.",
         "main_file_hint": "Dokument hier ablegen oder rechtsklicken",
-        "attach_file": "Datei anheften",
+        "attach_file": "Datei anhängen",
         "remove_file": "Datei entfernen",
-        "translate_file": "Text ubersetzen",
-        "translate_selected": "Auswahl ubersetzen",
-        "save_translation": "Ubersetzung speichern",
-        "open_session": "Sitzung offnen",
-        "context_translate_file": "Datei zum Ubersetzen wahlen",
-        "context_choose_folder": "Ordner mit Datei wahlen",
+        "translate_file": "Text übersetzen",
+        "translate_selected": "Auswahl übersetzen",
+        "save_translation": "Übersetzung speichern",
+        "open_session": "Sitzung öffnen",
+        "context_translate_file": "Datei zum Übersetzen wählen",
+        "context_choose_folder": "Ordner mit Datei wählen",
         "source": "Quelle",
         "target": "Ziel",
         "auto_detect": "Automatisch",
         "original": "Original",
-        "translated": "Ubersetzung",
-        "drop_hint": "Text hier eingeben/einfugen oder Dokument ablegen.",
-        "no_file": "Text eingeben oder Datei anheften.",
+        "translated": "Übersetzung",
+        "drop_hint": "Text hier eingeben, einfügen oder Dokument ablegen.",
+        "no_file": "Text eingeben oder Datei anhängen.",
         "loading": "Datei wird geladen...",
         "loaded": "Geladen",
-        "translating": "Ubersetze",
-        "done": "Ubersetzung abgeschlossen",
-        "error": "Fehler bei Dokumentubersetzung",
+        "translating": "Übersetze",
+        "done": "Übersetzung abgeschlossen",
+        "error": "Fehler bei der Dokumentübersetzung",
         "file": "Datei",
-        "size": "Grosse",
+        "size": "Größe",
         "detected": "Erkannt",
         "provider": "Anbieter",
         "status": "Status",
         "chunks": "Teile",
         "no_selection": "Markiere zuerst Text im Original.",
-        "no_translation": "Kein ubersetzter Text zum Speichern.",
+        "no_translation": "Kein übersetzter Text zum Speichern.",
         "saved": "Gespeichert",
         "session_loaded": "Sitzung geladen",
-        "translate_failed": "Ubersetzung mit fehlerhaften Teilen abgeschlossen",
-        "provider_unavailable_title": "Der gewahlte Anbieter ist nicht bereit",
-        "provider_unavailable_argos": "Argos arbeitet offline, aber das lokale Sprachpaket fur dieses Sprachpaar fehlt. Offne Einstellungen, wahle Argos und installiere das Paket, oder wahle hier einen anderen Anbieter.",
-        "provider_unavailable_hymt": "Hy-MT arbeitet offline, aber das lokale Hy-MT-Paket fehlt. Offne Einstellungen, wahle Hy-MT und lade das Offline-Paket, oder wahle hier einen anderen Anbieter.",
-        "provider_unavailable_online": "Dieser Online-Anbieter hat keine Ubersetzung geliefert. Prufe die Internetverbindung oder wahle hier einen anderen Anbieter.",
-        "provider_unavailable_generic": "Wahle hier einen anderen Anbieter, oder offne Einstellungen und installiere das erforderliche lokale Paket.",
+        "translate_failed": "Einige Abschnitte konnten nicht übersetzt werden",
+        "provider_unavailable_title": "Der gewählte Anbieter ist nicht bereit",
+        "provider_unavailable_argos": "Argos arbeitet offline, aber das lokale Sprachpaket für dieses Sprachpaar fehlt. Öffne die Einstellungen, wähle Argos und installiere das Paket, oder wähle hier einen anderen Anbieter.",
+        "provider_unavailable_hymt": "Hy-MT arbeitet offline, aber das lokale Hy-MT-Paket fehlt. Öffne die Einstellungen, wähle Hy-MT und lade das Offline-Paket, oder wähle hier einen anderen Anbieter.",
+        "provider_unavailable_online": "Dieser Online-Anbieter hat keine Übersetzung geliefert. Prüfe die Internetverbindung oder wähle hier einen anderen Anbieter.",
+        "provider_unavailable_generic": "Wähle hier einen anderen Anbieter, oder öffne die Einstellungen und installiere das erforderliche lokale Paket.",
         "technical_error": "Technischer Fehler", "documents_filter": "Dokumente", "all_files_filter": "Alle Dateien",
         "text_file_filter": "Textdatei", "markdown_file_filter": "Markdown-Datei", "session_file_filter": "Sitzungsdatei",
         "translation_sessions_filter": "Übersetzungssitzungen",
@@ -2622,43 +2761,43 @@ DOCUMENT_TEXT = {
     "fr": {
         "title": "Traduction de documents",
         "main_file_tooltip": "Entrée traduit  ·  Maj+Entrée insère une ligne\n.txt  ·  .md  ·  .docx  ·  .pdf  ·  .html  ·  .rtf\nDéposez un fichier, appuyez sur Ctrl+O ou faites un clic droit.",
-        "main_file_hint": "Deposez un document ici ou clic droit",
+        "main_file_hint": "Déposez un document ici ou faites un clic droit",
         "attach_file": "Joindre un fichier",
         "remove_file": "Retirer le fichier",
         "translate_file": "Traduire le texte",
-        "translate_selected": "Traduire la selection",
+        "translate_selected": "Traduire la sélection",
         "save_translation": "Enregistrer",
-        "open_session": "Ouvrir session",
-        "context_translate_file": "Choisir le fichier a traduire",
+        "open_session": "Ouvrir une session",
+        "context_translate_file": "Choisir le fichier à traduire",
         "context_choose_folder": "Choisir le dossier du fichier",
         "source": "Source",
         "target": "Cible",
-        "auto_detect": "Detection auto",
+        "auto_detect": "Détection auto",
         "original": "Original",
         "translated": "Traduction",
-        "drop_hint": "Saisissez ou collez du texte ici, ou deposez un document.",
+        "drop_hint": "Saisissez ou collez du texte ici, ou déposez un document.",
         "no_file": "Saisissez du texte ou joignez un fichier.",
         "loading": "Chargement du fichier...",
-        "loaded": "Charge",
+        "loaded": "Chargé",
         "translating": "Traduction",
-        "done": "Traduction terminee",
+        "done": "Traduction terminée",
         "error": "Erreur de traduction du document",
         "file": "Fichier",
         "size": "Taille",
-        "detected": "Detecte",
+        "detected": "Détecté",
         "provider": "Fournisseur",
-        "status": "Etat",
+        "status": "État",
         "chunks": "Parties",
-        "no_selection": "Selectionnez d'abord du texte dans l'original.",
-        "no_translation": "Aucun texte traduit a enregistrer.",
-        "saved": "Enregistre",
-        "session_loaded": "Session chargee",
-        "translate_failed": "Traduction terminee avec des parties en erreur",
-        "provider_unavailable_title": "Le fournisseur choisi n'est pas pret",
-        "provider_unavailable_argos": "Argos fonctionne hors ligne, mais le module local manque pour cette paire de langues. Ouvrez les reglages, choisissez Argos et installez le module, ou choisissez un autre fournisseur ici.",
-        "provider_unavailable_hymt": "Hy-MT fonctionne hors ligne, mais le paquet local Hy-MT n'est pas installe. Ouvrez les reglages, choisissez Hy-MT et telechargez le paquet offline, ou choisissez un autre fournisseur ici.",
-        "provider_unavailable_online": "Ce fournisseur en ligne n'a pas renvoye de traduction. Verifiez internet ou choisissez un autre fournisseur ici.",
-        "provider_unavailable_generic": "Choisissez un autre fournisseur ici, ou ouvrez les reglages et installez le paquet local requis.",
+        "no_selection": "Sélectionnez d'abord du texte dans l'original.",
+        "no_translation": "Aucun texte traduit à enregistrer.",
+        "saved": "Enregistré",
+        "session_loaded": "Session chargée",
+        "translate_failed": "Certains passages n’ont pas pu être traduits",
+        "provider_unavailable_title": "Le fournisseur choisi n'est pas prêt",
+        "provider_unavailable_argos": "Argos fonctionne hors ligne, mais le module local manque pour cette paire de langues. Ouvrez les réglages, choisissez Argos et installez le module, ou choisissez un autre fournisseur ici.",
+        "provider_unavailable_hymt": "Hy-MT fonctionne hors ligne, mais le paquet local Hy-MT n'est pas installé. Ouvrez les réglages, choisissez Hy-MT et téléchargez le paquet hors ligne, ou choisissez un autre fournisseur ici.",
+        "provider_unavailable_online": "Ce fournisseur en ligne n'a pas renvoyé de traduction. Vérifiez votre connexion Internet ou choisissez un autre fournisseur ici.",
+        "provider_unavailable_generic": "Choisissez un autre fournisseur ici, ou ouvrez les réglages et installez le paquet local requis.",
         "technical_error": "Erreur technique", "documents_filter": "Documents", "all_files_filter": "Tous les fichiers",
         "text_file_filter": "Fichier texte", "markdown_file_filter": "Fichier Markdown", "session_file_filter": "Fichier de session",
         "translation_sessions_filter": "Sessions de traduction",
@@ -3063,6 +3202,14 @@ for _doc_language, _doc_cancel_text in {
     DOCUMENT_TEXT[_doc_language].update(zip(('cancel_translation', 'canceling_translation', 'translation_canceled'), _doc_cancel_text))
 
 
+for _doc_language, _clear_text in {
+        'en': 'Clear text', 'ru': 'Очистить текст', 'es': 'Borrar texto', 'de': 'Text löschen',
+        'fr': 'Effacer le texte', 'zh': '清空文本', 'pt': 'Limpar texto', 'it': 'Cancella testo',
+        'ar': 'مسح النص', 'tr': 'Metni temizle', 'hi': 'टेक्स्ट साफ़ करें', 'id': 'Hapus teks',
+}.items():
+    DOCUMENT_TEXT[_doc_language]['clear_text'] = _clear_text
+
+
 def doc_text(lang, key):
     text = DOCUMENT_TEXT.get(lang, DOCUMENT_TEXT["en"])
     return text.get(key, DOCUMENT_TEXT["en"].get(key, key))
@@ -3267,11 +3414,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Show me around',
         'skip': 'Skip',
         'close': 'Start',
-        'features': ("Manage OCR engines, translators and API connections in one place.",
-                     "Track engine downloads in the background or cancel them.",
-                     "Save several pictures for your desktop companion.",
-                     "Detect selected text without sending a copy shortcut.",
-                     "Flags stay sharp when you enlarge the interface.")},
+        'features': ("Add your favorite actions to the radial menu.",
+                     "Switch languages in the shortcut settings without losing your choice.",
+                     "Live translation uses less memory.",
+                     "Arabic text in documents now reads from right to left.",
+                     "Update in the app or download from GitHub.")},
  'ru': {'window': 'Новости',
         'eyebrow': 'Что нового',
         'title': "Добро пожаловать в Click'n'Translate!",
@@ -3283,11 +3430,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Пройти обучение',
         'skip': 'Пропустить',
         'close': 'Начать',
-        'features': ("Настраивайте движки OCR, переводчики и API в одном окне.",
-                     "Следите за загрузкой движков в фоне и отменяйте её при необходимости.",
-                     "Сохраняйте несколько своих картинок для компаньона.",
-                     "Фоновое обнаружение выделенного текста обходится без команды копирования.",
-                     "Флаги остаются чёткими при увеличении интерфейса.")},
+        'features': ("Добавьте нужные команды в радиальное меню.",
+                     "Меняйте языки в горячих клавишах без сброса выбранной пары.",
+                     "Динамический перевод расходует меньше памяти.",
+                     "Арабский текст в документах читается справа налево.",
+                     "Обновляйте приложение здесь или скачайте файл с GitHub.")},
  'es': {'window': 'Noticias',
         'eyebrow': 'Novedades',
         'title': "¡Bienvenido a Click'n'Translate!",
@@ -3299,11 +3446,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Ver guía',
         'skip': 'Omitir',
         'close': 'Empezar',
-        'features': ("Gestiona los motores de OCR, los traductores y las conexiones API en un solo lugar.",
-                     "Sigue las descargas de motores en segundo plano o cancélalas.",
-                     "Guarda varias imágenes para tu compañero de escritorio.",
-                     "Detecta el texto seleccionado sin enviar un atajo de copia.",
-                     "Las banderas se ven nítidas al ampliar la interfaz.")},
+        'features': ("Añade tus acciones favoritas al menú radial.",
+                     "Cambia los idiomas de los atajos sin perder tu selección.",
+                     "La traducción en vivo usa menos memoria.",
+                     "El texto árabe de los documentos se lee de derecha a izquierda.",
+                     "Actualiza desde la aplicación o descarga el archivo de GitHub.")},
  'de': {'window': 'Neuigkeiten',
         'eyebrow': 'Was ist neu?',
         'title': "Willkommen bei Click'n'Translate!",
@@ -3315,11 +3462,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Tour starten',
         'skip': 'Überspringen',
         'close': 'Starten',
-        'features': ("OCR-Engines, Übersetzer und API-Verbindungen an einem Ort verwalten.",
-                     "Engine-Downloads im Hintergrund verfolgen oder abbrechen.",
-                     "Mehrere eigene Bilder für den Desktop-Begleiter speichern.",
-                     "Markierten Text erkennen, ohne den Kopierbefehl auszulösen.",
-                     "Flaggen bleiben beim Vergrößern der Oberfläche scharf.")},
+        'features': ("Lege deine Lieblingsaktionen ins Radialmenü.",
+                     "Deine Sprachauswahl für Tastenkürzel bleibt erhalten.",
+                     "Die Live-Übersetzung braucht weniger Speicher.",
+                     "Arabischer Text in Dokumenten läuft von rechts nach links.",
+                     "Aktualisiere die App direkt oder lade das Update von GitHub herunter.")},
  'fr': {'window': 'Actualités',
         'eyebrow': 'Nouveautés',
         'title': "Bienvenue dans Click'n'Translate !",
@@ -3331,11 +3478,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Voir le guide',
         'skip': 'Passer',
         'close': 'Commencer',
-        'features': ("Gérez les moteurs OCR, les traducteurs et les connexions API au même endroit.",
-                     "Suivez les téléchargements de moteurs en arrière-plan ou annulez-les.",
-                     "Enregistrez plusieurs images pour votre compagnon de bureau.",
-                     "Détectez le texte sélectionné sans déclencher le raccourci de copie.",
-                     "Les drapeaux restent nets quand vous agrandissez l’interface.")},
+        'features': ("Ajoutez vos actions favorites au menu radial.",
+                     "Les raccourcis conservent les langues choisies.",
+                     "La traduction en direct utilise moins de mémoire.",
+                     "Le texte arabe des documents se lit de droite à gauche.",
+                     "Installez la mise à jour ici ou téléchargez-la sur GitHub.")},
  'zh': {'window': '更新',
         'eyebrow': '更新内容',
         'title': "欢迎使用 Click'n'Translate！",
@@ -3347,11 +3494,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': '开始引导',
         'skip': '跳过',
         'close': '开始',
-        'features': ("在同一个窗口管理 OCR 引擎、翻译服务和 API 连接。",
-                     "查看引擎在后台的下载进度，也可以取消下载。",
-                     "为桌面伙伴保存多张自定义图片。",
-                     "检测选中的文字时无需模拟复制快捷键。",
-                     "放大界面后，国旗图标依然清晰。")},
+        'features': ("将常用操作添加到环形菜单。",
+                     "切换界面语言时会保留快捷键的翻译语言设置。",
+                     "实时翻译占用的内存更少。",
+                     "文档中的阿拉伯语文本按从右到左的顺序显示。",
+                     "在应用内更新，或从 GitHub 下载更新包。")},
  'pt': {'window': 'Notícias',
         'eyebrow': 'Novidades',
         'title': "Bem-vindo ao Click'n'Translate!",
@@ -3363,11 +3510,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Conhecer o aplicativo',
         'skip': 'Pular',
         'close': 'Iniciar',
-        'features': ("Gerencie os mecanismos de OCR, os tradutores e as conexões de API em um só lugar.",
-                     "Acompanhe o download dos mecanismos em segundo plano ou cancele-o.",
-                     "Salve várias imagens para seu companheiro de área de trabalho.",
-                     "Detecte o texto selecionado sem acionar o atalho de cópia.",
-                     "As bandeiras continuam nítidas ao ampliar a interface.")},
+        'features': ("Adicione suas ações favoritas ao menu radial.",
+                     "Os atalhos mantêm os idiomas escolhidos.",
+                     "A tradução em tempo real usa menos memória.",
+                     "O texto em árabe nos documentos é exibido da direita para a esquerda.",
+                     "Atualize pelo aplicativo ou baixe a atualização no GitHub.")},
  'it': {'window': 'Novità',
         'eyebrow': 'Novità',
         'title': "Benvenuto in Click'n'Translate!",
@@ -3379,11 +3526,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Mostra la guida',
         'skip': 'Salta',
         'close': 'Avvia',
-        'features': ("Gestisci motori OCR, traduttori e connessioni API in un’unica finestra.",
-                     "Segui i download dei motori in background o annullali.",
-                     "Salva più immagini per il tuo compagno sul desktop.",
-                     "Rileva il testo selezionato senza inviare il comando di copia.",
-                     "Le bandiere restano nitide quando ingrandisci l’interfaccia.")},
+        'features': ("Aggiungi le tue azioni preferite al menu radiale.",
+                     "Le scorciatoie mantengono le lingue scelte.",
+                     "La traduzione in tempo reale usa meno memoria.",
+                     "Nei documenti il testo arabo si legge da destra a sinistra.",
+                     "Aggiorna dall’app o scarica il file da GitHub.")},
  'ar': {'window': 'الأخبار',
         'eyebrow': 'ما الجديد',
         'title': "مرحبًا بك في Click'n'Translate!",
@@ -3395,11 +3542,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'عرّفني على التطبيق',
         'skip': 'تخطي',
         'close': 'ابدأ',
-        'features': ("أدِر محرّكات التعرّف على النص والترجمة واتصالات API من مكان واحد.",
-                     "تابع تنزيل المحرّكات في الخلفية أو ألغِ التنزيل.",
-                     "احفظ عدة صور لرفيق سطح المكتب.",
-                     "اكتشف النص المحدّد دون إرسال اختصار النسخ.",
-                     "تبقى الأعلام واضحة عند تكبير الواجهة.")},
+        'features': ("أضف إجراءاتك المفضلة إلى القائمة الدائرية.",
+                     "تحتفظ اختصارات لوحة المفاتيح باللغات التي تختارها.",
+                     "تستهلك الترجمة الفورية ذاكرة أقل.",
+                     "يظهر النص العربي في المستندات من اليمين إلى اليسار.",
+                     "حدّث التطبيق مباشرة أو نزّل التحديث من GitHub.")},
  'tr': {'window': 'Yenilikler',
         'eyebrow': 'Yenilikler',
         'title': "Click'n'Translate'e hoş geldiniz!",
@@ -3411,11 +3558,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Bana tanıt',
         'skip': 'Atla',
         'close': 'Başlat',
-        'features': ("OCR motorlarını, çevirmenleri ve API bağlantılarını tek yerden yönetin.",
-                     "Motor indirmelerini arka planda takip edin veya iptal edin.",
-                     "Masaüstü arkadaşınız için birden fazla resim kaydedin.",
-                     "Seçili metni kopyalama kısayolunu tetiklemeden algılayın.",
-                     "Arayüzü büyüttüğünüzde bayraklar net kalır.")},
+        'features': ("Sık kullandığınız işlemleri dairesel menüye ekleyin.",
+                     "Klavye kısayolları seçtiğiniz dilleri korur.",
+                     "Canlı çeviri daha az bellek kullanır.",
+                     "Belgelerdeki Arapça metin sağdan sola gösterilir.",
+                     "Uygulamadan güncelleyin veya dosyayı GitHub’dan indirin.")},
  'hi': {'window': 'नया क्या है',
         'eyebrow': 'नया क्या है',
         'title': "Click'n'Translate में आपका स्वागत है!",
@@ -3427,11 +3574,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'ऐप का परिचय दें',
         'skip': 'छोड़ें',
         'close': 'शुरू करें',
-        'features': ("OCR इंजन, अनुवादक और API कनेक्शन एक ही जगह प्रबंधित करें।",
-                     "इंजन डाउनलोड की प्रगति पृष्ठभूमि में देखें या डाउनलोड रद्द करें।",
-                     "अपने डेस्कटॉप साथी के लिए कई तस्वीरें सहेजें।",
-                     "कॉपी का शॉर्टकट चलाए बिना चुने गए टेक्स्ट का पता लगाएँ।",
-                     "इंटरफ़ेस बड़ा करने पर भी झंडे साफ़ दिखते हैं।")},
+        'features': ("अपने पसंदीदा काम रेडियल मेन्यू में जोड़ें।",
+                     "कीबोर्ड शॉर्टकट के लिए चुनी गई भाषाएँ बनी रहती हैं।",
+                     "लाइव अनुवाद में अब कम मेमोरी लगती है।",
+                     "दस्तावेज़ों में अरबी पाठ दाईं से बाईं ओर दिखता है।",
+                     "ऐप में अपडेट करें या GitHub से फ़ाइल डाउनलोड करें।")},
  'id': {'window': 'Berita',
         'eyebrow': 'Yang baru',
         'title': "Selamat datang di Click'n'Translate!",
@@ -3443,11 +3590,11 @@ WELCOME_TEXT = {'en': {'window': 'News',
         'guide': 'Tunjukkan panduan',
         'skip': 'Lewati',
         'close': 'Mulai',
-        'features': ("Kelola mesin OCR, penerjemah, dan koneksi API di satu tempat.",
-                     "Pantau unduhan mesin di latar belakang atau batalkan unduhan.",
-                     "Simpan beberapa gambar untuk pendamping desktop Anda.",
-                     "Deteksi teks yang dipilih tanpa menjalankan pintasan salin.",
-                     "Bendera tetap tajam saat antarmuka diperbesar.")}}
+        'features': ("Tambahkan tindakan favorit Anda ke menu radial.",
+                     "Pintasan keyboard menyimpan pilihan bahasa Anda.",
+                     "Terjemahan langsung menggunakan lebih sedikit memori.",
+                     "Teks Arab dalam dokumen tampil dari kanan ke kiri.",
+                     "Perbarui dari aplikasi atau unduh berkas dari GitHub.")}}
 
 
 def welcome_text(lang):
@@ -4505,13 +4652,24 @@ for _guide_lang, _bodies in {
         _title = GUIDE_TOUR_EXTRAS[_guide_lang][_key][0]
         GUIDE_TOUR_EXTRAS[_guide_lang][_key] = (_title, _body)
 
-from settings_guide_content import guide_updates, COPY as SETTINGS_GUIDE_COPY
+from settings_guide_content import engine_path, guide_updates, COPY as SETTINGS_GUIDE_COPY
 for _guide_language in GUIDE_TOUR_EXTRAS:
     GUIDE_TOUR_EXTRAS[_guide_language].update(guide_updates(_guide_language))
     for _action, _body_index in (('settings_page_main', 1), ('settings_page_updates', 2)):
         _title = GUIDE_TOUR_EXTRAS[_guide_language][_action][0]
         GUIDE_TOUR_EXTRAS[_guide_language][_action] = (_title, SETTINGS_GUIDE_COPY[_guide_language][_body_index])
 GUIDE_TOUR_ORDER = GUIDE_SETUP_ORDER
+
+
+def _current_settings_captions(language, text):
+    # Guide prose has plain text, while Qt may wrap Arabic labels with
+    # directional markers. Match the catalog entry before those are added.
+    from settings_window import SETTINGS_TEXT
+    from engine_center import text as center_text
+    labels = SETTINGS_TEXT.get(language, SETTINGS_TEXT['en'])
+    text = text.replace(labels['hotkeys'], hotkey_language_text(language, 'hotkey_section'))
+    # Keep ordinary mentions of packages, e.g. the Windows language packs.
+    return text.replace(labels['ocr_language_packs'] + '</span>', center_text(language, 'title') + '</span>')
 
 
 def guide_text(lang):
@@ -4531,8 +4689,12 @@ def guide_text(lang):
             title = settings_text(language, key)
             steps.append((action, title, setting_body(language, action)))
         elif action == 'language_packages':
-            from settings_sections import section_text
-            steps.append((action, section_text(language, 'offline'), section_text(language, 'offline_hint')))
+            from engine_center import text as center_text
+            steps.append((action, center_text(language, 'title'), center_text(language, 'intro')))
+        elif action == 'hotkeys' and action in existing:
+            caption = hotkey_language_text(language, 'hotkey_section')
+            body = _current_settings_captions(language, existing[action][2])
+            steps.append((action, caption, body))
         elif action in existing:
             steps.append(existing[action])
         elif action in extras:
@@ -4755,8 +4917,8 @@ HELP_CONTENT = {
     "en": [
         ("Quick Start", [
             "<b>1.</b> Press the copy or translate hotkey.",
-            "<b>2.</b> Select the screen area that contains text.",
-            "<b>3.</b> Choose the OCR/source language from the flag selector when needed.",
+            "<b>2.</b> If needed, choose the language of the text on the capture toolbar.",
+            "<b>3.</b> Drag over the text you want to recognize.",
             "<b>4.</b> The app copies recognized text or shows the translation.",
         ]),
         ("Interface Language", [
@@ -4818,8 +4980,8 @@ HELP_CONTENT = {
     "ru": [
         ("Быстрый старт", [
             "<b>1.</b> Нажмите горячую клавишу копирования или перевода.",
-            "<b>2.</b> Выделите область экрана с текстом.",
-            "<b>3.</b> При необходимости выберите язык OCR/исходного текста через флаг.",
+            "<b>2.</b> Если нужно, выберите язык текста на панели захвата.",
+            "<b>3.</b> Выделите мышью область экрана с нужным текстом.",
             "<b>4.</b> Программа скопирует распознанный текст или покажет перевод.",
         ]),
         ("Язык интерфейса", [
@@ -4881,8 +5043,8 @@ HELP_CONTENT = {
     "es": [
         ("Inicio rapido", [
             "<b>1.</b> Pulsa el atajo de copiar o traducir.",
-            "<b>2.</b> Selecciona el area de la pantalla con texto.",
-            "<b>3.</b> Elige el idioma OCR/origen con la bandera cuando haga falta.",
+            "<b>2.</b> Si hace falta, elige el idioma del texto en la barra de captura.",
+            "<b>3.</b> Arrastra el puntero sobre el texto que quieres reconocer.",
             "<b>4.</b> La app copia el texto reconocido o muestra la traduccion.",
         ]),
         ("Idioma de la interfaz", [
@@ -4944,8 +5106,8 @@ HELP_CONTENT = {
     "de": [
         ("Schnellstart", [
             "<b>1.</b> Drucken Sie das Kopieren- oder Ubersetzen-Tastenkurzel.",
-            "<b>2.</b> Markieren Sie den Bildschirmbereich mit Text.",
-            "<b>3.</b> Wahlen Sie bei Bedarf die OCR-/Quellsprache uber die Flagge.",
+            "<b>2.</b> Wählen Sie bei Bedarf die Sprache des Textes in der Aufnahmeleiste.",
+            "<b>3.</b> Ziehen Sie mit der Maus einen Rahmen um den gewünschten Text.",
             "<b>4.</b> Die App kopiert erkannten Text oder zeigt die Ubersetzung.",
         ]),
         ("Sprache der Oberflache", [
@@ -5007,8 +5169,8 @@ HELP_CONTENT = {
     "fr": [
         ("Demarrage rapide", [
             "<b>1.</b> Appuyez sur le raccourci de copie ou de traduction.",
-            "<b>2.</b> Selectionnez la zone de l'ecran contenant du texte.",
-            "<b>3.</b> Choisissez la langue OCR/source avec le drapeau si besoin.",
+            "<b>2.</b> Si nécessaire, choisissez la langue du texte dans la barre de capture.",
+            "<b>3.</b> Faites glisser le pointeur pour encadrer le texte à reconnaître.",
             "<b>4.</b> L'app copie le texte reconnu ou affiche la traduction.",
         ]),
         ("Langue de l'interface", [
@@ -5070,8 +5232,8 @@ HELP_CONTENT = {
     "zh": [
         ("快速开始", [
             "<b>1.</b> 按复制或翻译快捷键。",
-            "<b>2.</b> 选择屏幕上包含文字的区域。",
-            "<b>3.</b> 需要时通过旗帜选择 OCR/源语言。",
+            "<b>2.</b> 如有需要，在截图工具栏选择文字的语言。",
+            "<b>3.</b> 拖动鼠标，选中要识别的文字区域。",
             "<b>4.</b> 应用会复制识别文本或显示翻译。",
         ]),
         ("界面语言", [
@@ -5133,8 +5295,8 @@ HELP_CONTENT = {
 
     'pt': [('Início rápido',
       ['<b>1.</b> Pressione o atalho copiar ou traduzir.',
-       '<b>2.</b> Selecione a área da tela que contém texto.',
-       '<b>3.</b> Escolha o OCR/idioma de origem no seletor de sinalizadores quando necessário.',
+       '<b>2.</b> Se necessário, escolha o idioma do texto na barra de captura.',
+       '<b>3.</b> Arraste o cursor sobre o texto que deseja reconhecer.',
        '<b>4.</b> O aplicativo copia o texto reconhecido ou mostra a tradução.']),
      ('Idioma da interface',
       ['Use o botão de bandeira na barra de título para mudar o idioma da interface.',
@@ -5225,8 +5387,8 @@ HELP_CONTENT = {
        'atalhos.'])],
     'it': [('Avvio rapido',
       ['<b>1.</b> Premere la scorciatoia copia o traduci.',
-       "<b>2.</b> Selezionare l'area dello schermo che contiene testo.",
-       '<b>3.</b> Scegliere la lingua OCR/origine dal selettore flag quando necessario.',
+       '<b>2.</b> Se necessario, scegli la lingua del testo nella barra di acquisizione.',
+       '<b>3.</b> Trascina il puntatore per selezionare il testo da riconoscere.',
        "<b>4.</b> L'app copia il testo riconosciuto o mostra la traduzione."]),
      ('Lingua dell’interfaccia',
       ['Utilizzare il pulsante bandiera nella barra del titolo per cambiare la lingua '
@@ -5323,8 +5485,8 @@ HELP_CONTENT = {
 
     'ar': [('البدء السريع',
       ['<b>1.</b> اضغط اختصار النسخ أو الترجمة.',
-       '<b>2.</b> حدد المنطقة التي تحتوي على النص على الشاشة.',
-       '<b>3.</b> اختر لغة التعرف على النص أو لغة المصدر من قائمة العلم عند الحاجة.',
+       '<b>2.</b> عند الحاجة، اختر لغة النص من شريط أدوات الالتقاط.',
+       '<b>3.</b> اسحب المؤشر لتحديد النص الذي تريد التعرف عليه.',
        '<b>4.</b> ينسخ التطبيق النص الذي تعرف عليه أو يعرض ترجمته.']),
      ('لغة الواجهة',
       ['استخدم زر العلم في شريط العنوان لتغيير لغة الواجهة.',
@@ -5406,8 +5568,8 @@ HELP_CONTENT = {
 
     'tr': [('Hızlı başlangıç',
       ['<b>1.</b> Kopyalama veya çeviri kısayoluna basın.',
-       '<b>2.</b> Metin içeren ekran alanını seçin.',
-       '<b>3.</b> Gerektiğinde bayrak seçicisinden OCR/kaynak dilini seçin.',
+       '<b>2.</b> Gerekirse yakalama araç çubuğundan metnin dilini seçin.',
+       '<b>3.</b> Tanınacak metni seçmek için fareyi sürükleyin.',
        '<b>4.</b> Uygulama tanınan metni kopyalar veya çeviriyi gösterir.']),
      ('Arayüz dili',
       ['Arayüz dilini değiştirmek için başlık çubuğundaki bayrak düğmesini kullanın.',
@@ -5485,8 +5647,8 @@ HELP_CONTENT = {
        'Otomatik başlatmayı veya kısayolları etkinleştirmeden önce klasörü kalıcı konumuna taşıyın.'])],
     'hi': [('जल्दी शुरू करें',
       ['<b>1.</b> कॉपी या अनुवाद शॉर्टकट दबाएँ।',
-       '<b>2.</b> टेक्स्ट वाला स्क्रीन क्षेत्र चुनें।',
-       '<b>3.</b> ज़रूरत हो तो झंडे वाले चयन से OCR/स्रोत भाषा चुनें।',
+       '<b>2.</b> ज़रूरत हो तो कैप्चर टूलबार में टेक्स्ट की भाषा चुनें।',
+       '<b>3.</b> जिस टेक्स्ट को पहचानना है, उस पर माउस खींचकर उसे चुनें।',
        '<b>4.</b> ऐप पहचाना टेक्स्ट कॉपी करता है या अनुवाद दिखाता है।']),
      ('इंटरफ़ेस की भाषा',
       ['इंटरफ़ेस की भाषा बदलने के लिए शीर्षक पट्टी के झंडे का बटन दबाएँ।',
@@ -5562,8 +5724,8 @@ HELP_CONTENT = {
        'अपने आप शुरू करना या शॉर्टकट बनाने से पहले फ़ोल्डर को अंतिम स्थान पर रखें।'])],
     'id': [('Mulai cepat',
       ['<b>1.</b> Tekan pintasan salin atau terjemahkan.',
-       '<b>2.</b> Pilih area layar yang berisi teks.',
-       '<b>3.</b> Pilih bahasa OCR/sumber dari pemilih bendera jika diperlukan.',
+       '<b>2.</b> Jika perlu, pilih bahasa teks di bilah alat tangkapan layar.',
+       '<b>3.</b> Seret penunjuk untuk memilih teks yang ingin dikenali.',
        '<b>4.</b> Aplikasi menyalin teks yang dikenali atau menampilkan terjemahan.']),
      ('Bahasa antarmuka',
       ['Gunakan tombol bendera di bilah judul untuk mengganti bahasa antarmuka.',
@@ -6072,66 +6234,73 @@ BUG_REPORT_HELP_CONTENT = {
 LANGUAGE_PACKAGE_HELP_CONTENT = {
     "en": [
         ("Language packages", [
-            "Open <span class='item-title'>Settings → Language packages</span> and install languages before OCR or offline translation. Recognition and translation never download them silently.",
+            f"Open <span class='item-title'>Settings → {engine_path('en')}</span> and install languages before OCR or offline translation. Recognition and translation never download them silently.",
             "Windows installs optional OCR components with administrator permission and shows real progress. Tesseract and EasyOCR use separate local language models.",
-            "RapidOCR has one shared English + Chinese package; it does not support Russian. Argos packages are directional, such as RU→EN, and a non-English pair can require two directions through English.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["en"]["rapidocr"],
+            "Argos packages are directional, such as RU→EN, and a non-English pair can require two directions through English.",
             "Language selectors show only packages that are installed and usable by the chosen engine.",
             "To remove a package, highlight its installed row and choose Remove highlighted. Shared EasyOCR models may serve several related languages.",
         ]),
     ],
     "ru": [
         ("Языковые пакеты", [
-            "Откройте <span class='item-title'>Настройки → Языковые пакеты</span> и заранее установите языки для OCR или офлайн-перевода. Во время распознавания и перевода скрытых загрузок нет.",
+            f"Откройте <span class='item-title'>Настройки → {engine_path('ru')}</span> и заранее установите языки для OCR или офлайн-перевода. Во время распознавания и перевода скрытых загрузок нет.",
             "Windows ставит дополнительные OCR-компоненты с правами администратора и показывает реальный прогресс. Tesseract и EasyOCR используют отдельные локальные модели языков.",
-            "У RapidOCR один общий пакет для английского и китайского; русский он не поддерживает. Пакеты Argos направленные, например RU→EN, а для пары без английского могут понадобиться два направления через английский.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["ru"]["rapidocr"],
+            "Пакеты Argos направленные, например RU→EN, а для пары без английского могут понадобиться два направления через английский.",
             "В списках выбора показываются только установленные и готовые для выбранного движка языки.",
             "Чтобы удалить пакет, выделите установленную строку и нажмите «Удалить выделенные». Одна общая модель EasyOCR может обслуживать несколько родственных языков.",
         ]),
     ],
     "es": [
         ("Paquetes de idioma", [
-            "Abre <span class='item-title'>Ajustes → Paquetes de idioma</span> e instala los idiomas antes del OCR o la traducción offline. No hay descargas ocultas durante el uso.",
+            f"Abre <span class='item-title'>Ajustes → {engine_path('es')}</span> e instala los idiomas antes del OCR o la traducción offline. No hay descargas ocultas durante el uso.",
             "Windows instala componentes OCR opcionales con permiso de administrador y muestra el progreso real. Tesseract y EasyOCR usan modelos locales separados.",
-            "RapidOCR usa un paquete compartido de inglés + chino y no admite ruso. Los paquetes Argos tienen dirección; un par sin inglés puede necesitar dos direcciones a través del inglés.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["es"]["rapidocr"],
+            "Los paquetes Argos tienen dirección; un par sin inglés puede necesitar dos direcciones a través del inglés.",
             "Los selectores muestran solo idiomas instalados y utilizables por el motor elegido.",
             "Para eliminar un paquete, resalta su fila instalada y pulsa Eliminar resaltados. Un modelo EasyOCR compartido puede servir a varios idiomas relacionados.",
         ]),
     ],
     "de": [
         ("Sprachpakete", [
-            "Unter <span class='item-title'>Einstellungen → Sprachpakete</span> Sprachen vor OCR oder Offline-Übersetzung installieren. Während der Nutzung gibt es keine versteckten Downloads.",
+            f"Unter <span class='item-title'>Einstellungen → {engine_path('de')}</span> Sprachen vor OCR oder Offline-Übersetzung installieren. Während der Nutzung gibt es keine versteckten Downloads.",
             "Windows installiert optionale OCR-Komponenten mit Administratorrechten und echtem Fortschritt. Tesseract und EasyOCR verwenden getrennte lokale Sprachmodelle.",
-            "RapidOCR hat ein gemeinsames Englisch-Chinesisch-Paket und unterstützt kein Russisch. Argos-Pakete sind gerichtet; Paare ohne Englisch können zwei Richtungen über Englisch benötigen.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["de"]["rapidocr"],
+            "Argos-Pakete sind gerichtet; Paare ohne Englisch können zwei Richtungen über Englisch benötigen.",
             "Auswahllisten zeigen nur installierte und für die gewählte Engine nutzbare Sprachen.",
             "Zum Entfernen eines Pakets die installierte Zeile markieren und Markierte entfernen wählen. Ein gemeinsames EasyOCR-Modell kann mehrere verwandte Sprachen bedienen.",
         ]),
     ],
     "fr": [
         ("Modules de langue", [
-            "Ouvrez <span class='item-title'>Réglages → Modules de langue</span> et installez les langues avant l'OCR ou la traduction hors ligne. Aucun téléchargement caché pendant l'utilisation.",
+            f"Ouvrez <span class='item-title'>Réglages → {engine_path('fr')}</span> et installez les langues avant l'OCR ou la traduction hors ligne. Aucun téléchargement caché pendant l'utilisation.",
             "Windows installe les composants OCR optionnels avec autorisation administrateur et affiche la progression réelle. Tesseract et EasyOCR utilisent des modèles locaux séparés.",
-            "RapidOCR partage un module anglais + chinois et ne prend pas en charge le russe. Les modules Argos sont directionnels ; une paire sans anglais peut nécessiter deux directions via l'anglais.",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["fr"]["rapidocr"],
+            "Les modules Argos sont directionnels ; une paire sans anglais peut nécessiter deux directions via l'anglais.",
             "Les listes affichent uniquement les langues installées et utilisables par le moteur choisi.",
             "Pour supprimer un module, sélectionnez sa ligne installée puis Supprimer la sélection. Un modèle EasyOCR partagé peut servir plusieurs langues proches.",
         ]),
     ],
     "zh": [
         ("语言包", [
-            "请打开 <span class='item-title'>设置 → 语言包</span>，在 OCR 或离线翻译前安装所需语言。识别和翻译过程中不会静默下载。",
+            f"请打开 <span class='item-title'>设置 → {engine_path('zh')}</span>，在 OCR 或离线翻译前安装所需语言。识别和翻译过程中不会静默下载。",
             "Windows 会在获得管理员权限后安装可选 OCR 组件，并显示真实进度。Tesseract 和 EasyOCR 使用各自的本地语言模型。",
-            "RapidOCR 只有一个英语 + 中文共享包，不支持俄语。Argos 语言包有方向，例如 RU→EN；两个非英语语言之间可能需要经英语安装两个方向。",
+            "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["zh"]["rapidocr"],
+            "Argos 语言包有方向，例如 RU→EN；两个非英语语言之间可能需要经英语安装两个方向。",
             "下拉列表只显示已安装且可由当前引擎使用的语言。",
             "如需删除语言包，请高亮已安装的行并选择“删除高亮项”。一个共享的 EasyOCR 模型可能同时用于多种相关语言。",
         ]),
     ],
 
     'pt': [('Pacotes de idiomas',
-      ["Abra Configurações <span class='item-title'>Configurações → Pacotes de idiomas</span> e "
+      [f"Abra <span class='item-title'>Configurações → {engine_path('pt')}</span> e "
        'instale os idiomas antes do OCR ou da tradução offline. O reconhecimento e a tradução nunca os '
        'baixam silenciosamente.',
        'Windows instala componentes OCR opcionais com permissão de administrador e mostra progresso '
        'real. Tesseract e EasyOCR usam modelos de idioma local separados.',
-       'RapidOCR possui um pacote compartilhado em inglês + chinês; não suporta russo. Os pacotes '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["pt"]["rapidocr"],
+       'Os pacotes '
        'Argos são direcionais, como RU→EN, e um par que não seja em inglês pode exigir duas direções '
        'através do inglês.',
        'Os seletores de idioma mostram apenas os pacotes instalados e utilizáveis pelo mecanismo '
@@ -6139,12 +6308,13 @@ LANGUAGE_PACKAGE_HELP_CONTENT = {
        'Para remover um pacote, destaque sua linha instalada e escolha Remover destacado. Os modelos '
        'EasyOCR compartilhados podem atender vários idiomas relacionados.'])],
     'it': [('Pacchetti lingua',
-      ["Apri <span class='item-title'>Impostazioni → Pacchetti lingua</span> e installa le lingue "
+      [f"Apri <span class='item-title'>Impostazioni → {engine_path('it')}</span> e installa le lingue "
        "prima dell'OCR o della traduzione offline. Il riconoscimento e la traduzione non li scaricano "
        'mai silenziosamente.',
        'Windows installa componenti OCR opzionali con autorizzazione di amministratore e mostra '
        'progressi reali. Tesseract e EasyOCR utilizzano modelli linguistici locali separati.',
-       'RapidOCR ha un pacchetto inglese + cinese condiviso; non supporta il russo. I pacchetti Argos '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["it"]["rapidocr"],
+       'I pacchetti Argos '
        'sono direzionali, come RU→EN, e una coppia non inglese può richiedere due direzioni tramite '
        "l'inglese.",
        'I selettori della lingua mostrano solo i pacchetti installati e utilizzabili dal motore '
@@ -6153,42 +6323,46 @@ LANGUAGE_PACKAGE_HELP_CONTENT = {
        'modelli EasyOCR condivisi possono supportare diverse lingue correlate.'])],
 
     'ar': [('حزم اللغات',
-      ["افتح <span class='item-title'>الإعدادات → حزم اللغات</span> وثبّت اللغات قبل التعرف على النص "
+      [f"افتح <span class='item-title'>الإعدادات ← {engine_path('ar')}</span> وثبّت اللغات قبل التعرف على النص "
        'أو الترجمة دون اتصال. لا تُنزّل الحزم خفيةً أثناء التعرف أو الترجمة.',
        'يتطلب تثبيت مكونات التعرف الاختيارية في Windows صلاحية المسؤول ويعرض تقدمًا فعليًا. يستخدم '
        'Tesseract وEasyOCR نماذج لغات محلية منفصلة.',
-       'يستخدم RapidOCR حزمة مشتركة للإنجليزية والصينية، ولا يدعم الروسية. حزم Argos خاصة باتجاه محدد، '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["ar"]["rapidocr"],
+       'حزم Argos خاصة باتجاه محدد، '
        'مثل RU→EN، وقد تحتاج الترجمة بين لغتين غير الإنجليزية إلى اتجاهين عبر الإنجليزية.',
        'تعرض قوائم اللغات الحزم المثبتة والقابلة للاستخدام بالمحرك المختار فقط.',
        'لإزالة حزمة، حدد صفها المثبت واختر «إزالة المحدد». قد يخدم نموذج EasyOCR المشترك عدة لغات '
        'متقاربة.'])],
 
     'tr': [('Dil paketleri',
-      ["OCR veya çevrimdışı çeviriden önce <span class='item-title'>Ayarlar → Dil paketleri</span> "
+      [f"OCR veya çevrimdışı çeviriden önce <span class='item-title'>Ayarlar → {engine_path('tr')}</span> "
        'bölümünden dilleri kurun. Tanıma ve çeviri bunları sessizce indirmez.',
        'Windows, isteğe bağlı OCR bileşenlerini yönetici izniyle kurar ve gerçek ilerlemeyi gösterir. '
        'Tesseract ve EasyOCR ayrı yerel modeller kullanır.',
-       'RapidOCR tek bir İngilizce + Çince paketi kullanır; Rusçayı desteklemez. Argos paketleri RU→EN '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["tr"]["rapidocr"],
+       'Argos paketleri RU→EN '
        'gibi yönlüdür; İngilizce dışındaki çiftler İngilizce üzerinden iki yön gerektirebilir.',
        'Dil seçiciler yalnızca seçilen motorun kullanabildiği kurulu paketleri gösterir.',
        "Paketi kaldırmak için kurulu satırını vurgulayıp Vurgulananı kaldır'a basın. Ortak EasyOCR "
        'modelleri birden fazla yakın dili destekleyebilir.'])],
     'hi': [('भाषा पैकेज',
-      ["OCR या ऑफ़लाइन अनुवाद से पहले <span class='item-title'>सेटिंग्स → भाषा पैकेज</span> से भाषाएँ "
+      [f"OCR या ऑफ़लाइन अनुवाद से पहले <span class='item-title'>सेटिंग्स → {engine_path('hi')}</span> से भाषाएँ "
        'इंस्टॉल करें। पहचान और अनुवाद इन्हें चुपचाप डाउनलोड नहीं करते।',
        'Windows वैकल्पिक OCR घटक व्यवस्थापक की अनुमति से इंस्टॉल करता है और वास्तविक प्रगति दिखाता है। '
        'Tesseract और EasyOCR अलग स्थानीय भाषा मॉडल इस्तेमाल करते हैं।',
-       'RapidOCR का साझा अंग्रेज़ी + चीनी पैकेज है; रूसी समर्थित नहीं है। Argos पैकेज RU→EN जैसी दिशा '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["hi"]["rapidocr"],
+       'Argos पैकेज RU→EN जैसी दिशा '
        'में होते हैं; दूसरी भाषाओं के लिए अंग्रेज़ी के रास्ते दो दिशाएँ लग सकती हैं।',
        'भाषा सूचियों में सिर्फ़ चुने इंजन के इंस्टॉल और उपयोग योग्य पैकेज दिखते हैं।',
        'पैकेज हटाने के लिए उसकी इंस्टॉल पंक्ति चुनकर चुना हटाएँ दबाएँ। साझा EasyOCR मॉडल कई संबंधित '
        'भाषाओं के लिए हो सकते हैं।'])],
     'id': [('Paket bahasa',
-      ["Buka <span class='item-title'>Pengaturan → Paket bahasa</span> dan pasang bahasa sebelum OCR "
+      [f"Buka <span class='item-title'>Pengaturan → {engine_path('id')}</span> dan pasang bahasa sebelum OCR "
        'atau terjemahan luring. Pengenalan dan terjemahan tidak mengunduhnya diam-diam.',
        'Windows memasang komponen OCR opsional dengan izin administrator dan menampilkan kemajuan '
        'nyata. Tesseract dan EasyOCR memakai model bahasa lokal terpisah.',
-       'RapidOCR memiliki satu paket Inggris + Mandarin; bahasa Rusia tidak didukung. Paket Argos '
+       "<span class='item-title'>RapidOCR</span> — " + OCR_DETAIL_TEXT["id"]["rapidocr"],
+       'Paket Argos '
        'berarah, seperti RU→EN; pasangan non-Inggris mungkin memerlukan dua arah melalui bahasa '
        'Inggris.',
        'Pemilih bahasa hanya menampilkan paket terpasang yang dapat digunakan mesin pilihan.',
@@ -6464,12 +6638,12 @@ def help_text(lang, theme="Темная"):
     </style>"""
     rtl = QtCore.QLocale(lang).textDirection() == Qt.RightToLeft
     direction, alignment = ('rtl', 'right') if rtl else ('ltr', 'left')
-    blocks = [f'<html><head>{style}</head><body dir="{direction}" align="{alignment}">', f'<p>{intro}</p>', f'<p>V{APP_VERSION}</p>']
+    blocks = [f'<html><head>{style}</head><body dir="{direction}" align="{alignment}">', f'<p>{intro}</p>']
     for title, items in sections:
         blocks.append(f'<h3>{title}</h3>')
         blocks.extend(f'<p>{item}</p>' for item in items)
     blocks.append('</body></html>')
-    return "\n".join(blocks)
+    return _current_settings_captions(lang, "\n".join(blocks))
 
 from theme_presets import all_main_themes
 THEMES = all_main_themes()
@@ -7243,6 +7417,17 @@ def _resolve_translation_provider(widget, engine, source, target, language):
     return choice
 
 
+def _main_recovery_context(owner):
+    """A provider prompt runs a nested event loop. Retry only its original draft."""
+    if (getattr(owner, "force_quit", False) or getattr(owner, "settings_window", None) is not None
+            or getattr(getattr(owner, "_image_importer", None), "busy", False)):
+        return None
+    config = getattr(owner, "config", {})
+    return (getattr(owner, "_main_provider_request_id", 0), getattr(owner, "_main_input_draft", ""),
+            config.get("main_translation_source_language"), config.get("main_translation_target_language"),
+            config.get("translator_engine"))
+
+
 def _main_translation_context(owner):
     """The typed draft and routing, independent of which page is displayed."""
     from provider_catalog import provider_id
@@ -7265,6 +7450,8 @@ class TranslationResultDialog(QDialog):
         super().__init__(parent)
         self.translated_text = str(translated_text or "")
         self.source_text = str(source_text or "")
+        # Expand can open the main editor before its first translation.
+        self._draft_editor = 'source' if self.source_text.strip() and not self.translated_text.strip() else None
         self.auto_copy = bool(auto_copy)
         self.lang = lang if lang in TRANSLATION_RESULT_DIALOG_TEXT else "en"
         self.text = TRANSLATION_RESULT_DIALOG_TEXT[self.lang]
@@ -7288,7 +7475,7 @@ class TranslationResultDialog(QDialog):
         pair_keys = HOTKEY_LANGUAGE_CONFIG_KEYS.get(self.result_mode,
             ('main_translation_source_language', 'main_translation_target_language'))
         self.source_code = str(source_lang or config.get(pair_keys[0], "en")).lower()
-        if not valid_translation_source(self.source_code, config.get('translator_engine', 'Google')):
+        if self.source_code != 'auto' and get_language(self.source_code) is None:
             self.source_code = "en"
         self.target_code = default_target_for_source(
             self.source_code, str(target_lang or config.get(pair_keys[1], "ru")).lower())
@@ -7303,7 +7490,6 @@ class TranslationResultDialog(QDialog):
         self._cancel_event = None
         self._pending_automatic = False
         self._auto_translate_last_dispatch = None
-        self._draft_editor = 'source' if self.source_text.strip() and not self.translated_text.strip() else None
         self._auto_translate_timer = QTimer(self)
         self._auto_translate_timer.setSingleShot(True)
         self._auto_translate_timer.timeout.connect(self._run_auto_translation)
@@ -7352,25 +7538,17 @@ class TranslationResultDialog(QDialog):
         self.engine_combo = self._language_combo()
         self.engine_combo.setFixedWidth(150)
         self.engine_combo.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.engine_combo.setAccessibleName(settings_text(self.lang, 'translator_engine'))
-        from settings_window import _populate_grouped_translator_combo
-        _populate_grouped_translator_combo(self.engine_combo, self.lang)
-        self.set_window_engine(str(self._mode_preferences.get('engine') or config.get('translator_engine', 'Google')))
         header.addWidget(self.engine_combo, 0, 1)
         from ui_scaling import ScalePercentEdit
         from number_controls import StepperFrame
         self.scale_value = ScalePercentEdit()
         self.scale_value.setObjectName("translationResultScale")
-        self.scale_value.setAccessibleName(settings_text(self.lang, "ui_scale"))
-        self.scale_value.setToolTip(tooltip_text(settings_text(self.lang, "ui_scale_edit_hint")))
         self.scale_control = StepperFrame(self.scale_value, self, dark=is_dark_theme(theme))
         self.scale_control.setObjectName("translationResultScaleControl")
         self.scale_control.setFixedSize(112, 28)
         self.scale_decrease = self.scale_control.decrease
         self.scale_increase = self.scale_control.increase
-        for button, key in ((self.scale_decrease, 'ui_scale_decrease'), (self.scale_increase, 'ui_scale_increase')):
-            button.setAccessibleName(settings_text(self.lang, key))
-            button.setToolTip(settings_text(self.lang, key))
+        self._refresh_result_header(self._mode_preferences.get('engine') or config.get('translator_engine', 'Google'))
         header.addWidget(self.scale_control, 0, 2)
         self.scale_decrease.clicked.connect(lambda: self._step_scale(-1, self.scale_decrease))
         self.scale_increase.clicked.connect(lambda: self._step_scale(1, self.scale_increase))
@@ -7391,14 +7569,8 @@ class TranslationResultDialog(QDialog):
         layout.addLayout(header)
 
         self.source_combo = self._language_combo()
-        if supports_auto_source(config.get('translator_engine', 'Google')):
-            self.source_combo.addItem(language_display_name('auto', self.lang), 'auto')
-        for language in APP_LANGUAGES:
-            self.source_combo.addItem(language.display_name(self.lang), language.code)
-        _apply_language_flags(self.source_combo, self.lang)
-        self.source_combo.setCurrentIndex(self.source_combo.findData(self.source_code))
         self.target_combo = self._language_combo()
-        self._fill_target_combo(self.target_code)
+        self._fill_language_combos()
         self.source_edit = self._text_editor("translationSourceText", self.source_text, self.text["source_placeholder"])
         self.text_edit = self._text_editor("translationResultText", self.translated_text, self.text["result_placeholder"])
         self.image_importer = ImageImportController(self)
@@ -7423,11 +7595,20 @@ class TranslationResultDialog(QDialog):
         self.result_panel.caption_layout.addWidget(self.source_toggle)
         self.swap_button = LanguageSwapButton(self)
         self.swap_button.setObjectName("translationResultSwap")
-        self.swap_button.setFixedSize(34, 34)
+        self.swap_button.setFixedSize(34, self.source_combo.minimumHeight())
         self.swap_button.setToolTip(tooltip_text(self.text["swap_texts"]))
         self.swap_button.setAccessibleName(self.text["swap_texts"])
         self.swap_button.clicked.connect(self._swap_languages)
         self.editors = QWidget(self)
+        # This slot follows the language fields in the wide layout and
+        # collapses to a single button between stacked editors.
+        self._swap_slot = QWidget(self.editors)
+        self._swap_stack = QVBoxLayout(self._swap_slot)
+        self._swap_stack.setContentsMargins(0, 0, 0, 0)
+        self._swap_stack.setSpacing(0)
+        self._swap_stack.addWidget(self.swap_button, 0, Qt.AlignHCenter)
+        self._swap_stack.addStretch(1)
+        self.source_combo.installEventFilter(self)
         self.body_grid = QGridLayout(self.editors)
         self.body_grid.setContentsMargins(0, 0, 0, 0)
         self.body_grid.setSpacing(10)
@@ -7499,7 +7680,8 @@ class TranslationResultDialog(QDialog):
         self._reflow_editors()
         self._refresh_scale_caption()
         self._update_actions()
-        self._set_status(self.text["auto_copied"] if auto_copy else self.text["ready"])
+        self._set_status(self.text["source_edited"] if self._draft_editor else
+                         self.text["auto_copied"] if auto_copy else self.text["ready"])
         self.source_edit.setFocus(Qt.OtherFocusReason)
         if self._mode_preferences.get('source_collapsed') is True:
             with QtCore.QSignalBlocker(self.source_toggle):
@@ -7519,6 +7701,24 @@ class TranslationResultDialog(QDialog):
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self._outside_close_filter)
+
+    def _refresh_result_header(self, engine):
+        from settings_window import _populate_grouped_translator_combo
+        self.engine_combo.setAccessibleName(ui_text(self.lang, 'translator'))
+        bar = getattr(self.engine_combo, '_provider_category_bar', None)
+        category = bar.currentIndex() if bar is not None and bar.isVisible() else -1
+        with QtCore.QSignalBlocker(self.engine_combo):
+            _populate_grouped_translator_combo(self.engine_combo, self.lang)
+            self.set_window_engine(engine)
+        if category >= 0:
+            from provider_categories import prepare_categories
+            prepare_categories(self.engine_combo)
+            bar.setCurrentIndex(category)
+        self.scale_value.setAccessibleName(settings_text(self.lang, 'ui_scale'))
+        self.scale_value.setToolTip(tooltip_text(settings_text(self.lang, 'ui_scale_edit_hint')))
+        for button, key in ((self.scale_decrease, 'ui_scale_decrease'), (self.scale_increase, 'ui_scale_increase')):
+            button.setAccessibleName(settings_text(self.lang, key))
+            button.setToolTip(settings_text(self.lang, key))
 
     def set_window_engine(self, engine):
         """Set an initial/followed provider without changing the app or sending text."""
@@ -7551,6 +7751,10 @@ class TranslationResultDialog(QDialog):
             'id': 'Penyedia hanya untuk jendela ini. Pengaturan global tidak berubah.',
         }
         self.engine_combo.setToolTip(tooltip_text(hints.get(self.lang, hints['en'])))
+        if (hasattr(self, 'source_combo')
+                and supports_auto_source(key) != (self.source_combo.findData('auto') >= 0)):
+            self._fill_language_combos()
+            self._update_actions()
 
     def _on_engine_changed(self, *_args):
         from provider_catalog import provider_id
@@ -7716,6 +7920,19 @@ class TranslationResultDialog(QDialog):
             self._resize_result_view(target)
         (self.text_edit if collapsed else self.source_edit).setFocus(Qt.OtherFocusReason)
 
+    def eventFilter(self, watched, event):
+        if (watched is getattr(self, 'source_combo', None) and
+                event.type() in (QtCore.QEvent.Move, QtCore.QEvent.Resize, QtCore.QEvent.Show)):
+            self._align_swap_button()
+        return super().eventFilter(watched, event)
+
+    def _align_swap_button(self):
+        offset = 0
+        if self._panel_orientation is True:
+            offset = max(0, self.source_combo.geometry().center().y() - self.swap_button.rect().center().y())
+        if self._swap_stack.contentsMargins().top() != offset:
+            self._swap_stack.setContentsMargins(0, offset, 0, 0)
+
     def _reflow_editors(self):
         if not hasattr(self, "body_grid"):
             return
@@ -7726,13 +7943,14 @@ class TranslationResultDialog(QDialog):
         if orientation == self._panel_orientation:
             return
         self._panel_orientation = orientation
-        for widget in (self.source_panel, self.swap_button, self.result_panel):
+        for widget in (self.source_panel, self._swap_slot, self.result_panel):
             self.body_grid.removeWidget(widget)
         for position in range(3):
             self.body_grid.setColumnStretch(position, 0)
             self.body_grid.setRowStretch(position, 0)
         self.source_panel.setVisible(not self._source_collapsed)
-        self.swap_button.setVisible(not self._source_collapsed)
+        self._swap_slot.setVisible(not self._source_collapsed)
+        self._align_swap_button()
         if self._source_collapsed:
             self.body_grid.addWidget(self.result_panel, 0, 0)
             self.body_grid.setColumnStretch(0, 1)
@@ -7740,13 +7958,13 @@ class TranslationResultDialog(QDialog):
             return
         self.body_grid.addWidget(self.source_panel, 0, 0)
         if horizontal:
-            self.body_grid.addWidget(self.swap_button, 0, 1, Qt.AlignCenter)
+            self.body_grid.addWidget(self._swap_slot, 0, 1)
             self.body_grid.addWidget(self.result_panel, 0, 2)
             self.body_grid.setColumnStretch(0, 1)
             self.body_grid.setColumnStretch(2, 1)
             self.body_grid.setRowStretch(0, 1)
         else:
-            self.body_grid.addWidget(self.swap_button, 1, 0, Qt.AlignCenter)
+            self.body_grid.addWidget(self._swap_slot, 1, 0, Qt.AlignCenter)
             self.body_grid.addWidget(self.result_panel, 2, 0)
             self.body_grid.setColumnStretch(0, 1)
             self.body_grid.setRowStretch(0, 1)
@@ -7860,16 +8078,13 @@ class TranslationResultDialog(QDialog):
         self.result_panel.findChild(QLabel, 'translationEditorCaption').setText(self.text['result_tab'])
         self.source_edit.setPlaceholderText(self.text['source_placeholder'])
         self.text_edit.setPlaceholderText(self.text['result_placeholder'])
-        with QtCore.QSignalBlocker(self.source_combo):
-            for index in range(self.source_combo.count()):
-                self.source_combo.setItemText(index, language_display_name(self.source_combo.itemData(index), self.lang))
-        self._fill_target_combo(self.target_code)
-        for index in range(self.engine_combo.count()):
-            self.engine_combo.setItemText(index, provider_display_name(self.engine_combo.itemData(index), self.lang))
+        self._refresh_result_header(self.window_engine)
+        self._fill_language_combos()
         self.translate_button.setText(ui_text(self.lang, 'translate_button'))
         self.translate_button.setToolTip(tooltip_text(ui_text(self.lang, 'translate_button') + ' · ' + QtGui.QKeySequence('Ctrl+Return').toString(QtGui.QKeySequence.NativeText)))
         self.title_close_button.setToolTip(tooltip_text(ui_text(self.lang, 'close')))
         self.title_close_button.setAccessibleName(ui_text(self.lang, 'close'))
+        self.close_button.setText(ui_text(self.lang, 'close'))
         self.copy_button.setToolTip(tooltip_text(ui_text(self.lang, 'copy')))
         self.copy_button.setAccessibleName(ui_text(self.lang, 'copy'))
         self.swap_button.setToolTip(tooltip_text(self.text['swap_texts']))
@@ -7885,7 +8100,8 @@ class TranslationResultDialog(QDialog):
             if value == status and key in self.text:
                 status = self.text[key]
                 break
-        self._set_status(status, getattr(self, '_provider_issue', None))
+        issue = getattr(self, '_provider_issue', None)
+        self._set_status(issue.message(self.lang) if issue is not None else status, issue)
 
     def _stop_auto_translation(self):
         timer = getattr(self, '_auto_translate_timer', None)
@@ -7894,14 +8110,7 @@ class TranslationResultDialog(QDialog):
 
     def _auto_translate_delay_ms(self):
         config = self._current_config() or {}
-        raw = config.get('auto_translate_delay_ms', DEFAULT_CONFIG.get('auto_translate_delay_ms', 600))
-        try:
-            if isinstance(raw, bool):
-                raise ValueError
-            delay = round(float(raw))
-        except (TypeError, ValueError, OverflowError):
-            delay = 600
-        return max(AUTO_TRANSLATE_DELAY_MIN_MS, min(AUTO_TRANSLATE_DELAY_MAX_MS, delay))
+        return normalize_auto_translate_delay(config.get('auto_translate_delay_ms'))
 
     def _auto_translate_interval_ms(self):
         from provider_catalog import provider_kind
@@ -7954,7 +8163,7 @@ class TranslationResultDialog(QDialog):
         self._invalidate_request()
         self.source_text = current
         self._draft_editor = 'source' if current.strip() else None
-        if not current.strip():
+        if not self._draft_editor:
             self.translated_text = ''
             with QtCore.QSignalBlocker(self.text_edit):
                 self.text_edit.clear()
@@ -7975,6 +8184,21 @@ class TranslationResultDialog(QDialog):
         self._draft_editor = 'result'
         self._update_actions()
         self._set_status(self.text["edited"])
+
+    def _fill_language_combos(self):
+        # A window can override the global provider, including on reopen.
+        codes = [language.code for language in APP_LANGUAGES]
+        if supports_auto_source(self.engine_combo.currentData()):
+            codes.insert(0, 'auto')
+        self.source_code, self.target_code = available_translation_pair(
+            self.source_code, self.target_code, codes)
+        with QtCore.QSignalBlocker(self.source_combo):
+            self.source_combo.clear()
+            for code in codes:
+                self.source_combo.addItem(language_display_name(code, self.lang), code)
+            _apply_language_flags(self.source_combo, self.lang)
+            self.source_combo.setCurrentIndex(self.source_combo.findData(self.source_code))
+        self._fill_target_combo(self.target_code)
 
     def _fill_target_combo(self, preferred_code):
         codes = [language.code for language in APP_LANGUAGES if language.code != self.source_code]
@@ -8049,7 +8273,9 @@ class TranslationResultDialog(QDialog):
         QApplication.inputMethod().commit()
         self._edited_source(allow_auto=False)
         draft = _translation_editor_text(self.text_edit) if self._draft_editor == 'result' else ''
-        self._remember_language_pair()
+        # A background preview must not change another editor's current pair.
+        if not automatic:
+            self._remember_language_pair()
         self._update_actions()
         from translation_availability import missing_provider
         engine = self.engine_combo.currentData() or self.window_engine
@@ -8134,6 +8360,8 @@ class TranslationResultDialog(QDialog):
             return
         from translation_availability import offer_provider_recovery
         chosen = offer_provider_recovery(self, issue, TRANSLATION_PROVIDER_OPTIONS, self.lang)
+        if self._closed or request_id != self._request_id:
+            return
         if chosen == 'install':
             self._open_provider_settings()
         elif chosen:
@@ -8152,6 +8380,10 @@ class TranslationResultDialog(QDialog):
         self._set_status(_translation_progress_message(self.text['live_translation'], done, total))
 
     def _follow_main_translation(self, request, progress=None):
+        # The saved window provider may not have supported the main request's auto source.
+        if (self.source_code, self.target_code) != request[1:]:
+            self.source_code, self.target_code = request[1:]
+            self._fill_language_combos()
         self._stop_auto_translation()
         self._pending_automatic = False
         self._draft_editor = None
@@ -8172,6 +8404,7 @@ class TranslationResultDialog(QDialog):
         if text is not None and not error:
             _update_translation_editor(self.text_edit, text, reset=not self._received_partial)
             self.translated_text = text
+            self._draft_editor = None
         self._update_actions()
         # The originating main request owns history and automatic copying.
         self._set_status(error or self.text['ready'])
@@ -8783,33 +9016,54 @@ class WelcomeDialog(QDialog):
 
     def set_language(self, language_code):
         self.lang = normalize_interface_language(language_code)
-        if self.parent is not None:
+        apply_language = getattr(self.parent, "set_interface_language", None)
+        if callable(apply_language) and hasattr(self.parent, "source_lang"):
+            # The same welcome card can be opened over an existing home page.
+            # Relabel its controls and update RTL direction in that case.
+            apply_language(self.lang)
+        elif self.parent is not None:
             self.parent.current_interface_language = self.lang
+            if callable(apply_language):
+                # The first-run card precedes the home controls. Update the
+                # application now so the new canvas inherits the right order.
+                from interface_direction import apply_interface_direction
+                apply_interface_direction(self.lang, self.parent, application=True)
             if hasattr(self.parent, "config"):
                 self.parent.config["interface_language"] = self.lang
                 follow_default_translation_language(self.parent.config, self.lang)
-            if hasattr(self.parent, "save_config"):
-                self.parent.save_config()
+                if callable(getattr(self.parent, "save_config", None)):
+                    try_save_preferences(self.parent, {"interface_language": self.lang}, keep_for_session=True)
         self.init_ui()
+
+    def _save_choice(self, result):
+        config = getattr(self.parent, "config", None)
+        if not isinstance(config, dict):
+            return
+        # A first-run card and the later non-blocking announcement both write
+        # the opt-out and the announcement ID together. Otherwise an Escape or
+        # a window-manager close can cause an immediate repeat on next launch.
+        announcement = getattr(self.parent, "_startup_news_dialog", None) is self
+        changes = {"show_update_info": not self.checkbox.isChecked()}
+        if announcement or result == QDialog.Accepted or self.checkbox.isChecked():
+            changes.update(last_seen_startup_news_id=STARTUP_NEWS_ID,
+                           last_seen_startup_news_version=APP_VERSION)
+        # Both card variants offer the same explicit Skip and Start actions.
+        # A skip must also retire an interrupted setup from a previous launch.
+        if result == QDialog.Accepted:
+            changes.update(first_run_guide_completed=not self.start_guide_requested,
+                           first_run_guide_pending=self.start_guide_requested)
+        if any(config.get(key) != value for key, value in changes.items()):
+            if callable(getattr(self.parent, "save_config", None)):
+                try_save_preferences(self.parent, changes, keep_for_session=True)
+            else:
+                config.update(changes)
 
     def done(self, result):
         self._stop_animations()
         controller = getattr(self.parent, '_ui_scale_controller', None)
         if controller is not None and self.isVisible():
             controller.continue_from_welcome(self)
-        # Persist the preference on Accept, Escape and window-manager Close.
-        # Previously only the startup caller's Accepted branch saved it.
-        config = getattr(self.parent, 'config', None)
-        if isinstance(config, dict):
-            show_again = not self.checkbox.isChecked()
-            if config.get('show_update_info', True) != show_again:
-                previous = config.get('show_update_info', True)
-                config['show_update_info'] = show_again
-                try:
-                    self.parent.save_config()
-                except Exception:
-                    config['show_update_info'] = previous
-                    logging.exception('Could not save the welcome preference')
+        self._save_choice(result)
         super().done(result)
 
     def closeEvent(self, event):
@@ -8830,6 +9084,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         super().__init__(parent_app, drag_height=64)
         self.parent_app = parent_app
         self.lang = getattr(parent_app, "current_interface_language", "en")
+        from interface_direction import apply_interface_direction
+        apply_interface_direction(self.lang, self)
         self.theme_name = getattr(parent_app, "current_theme", DEFAULT_CONFIG["theme"])
         self.current_document = None
         self.session_payload = None
@@ -9053,12 +9309,12 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.open_button.clicked.connect(self.open_session)
         toolbar.addWidget(self.open_button)
 
+        toolbar.addStretch(1)
         self.remove_button = QPushButton(doc_text(self.lang, "remove_file"))
         self.remove_button.setObjectName("docDangerButton")
         self.remove_button.clicked.connect(self.remove_file)
         toolbar.addWidget(self.remove_button)
 
-        toolbar.addStretch(1)
         actions_frame.setLayout(toolbar)
         layout.addWidget(actions_frame)
 
@@ -9150,13 +9406,22 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         if original:
             self.original_label = label
             self.original_view = editor
-            editor.setPlaceholderText(doc_text(self.lang, "drop_hint"))
+            editor.setPlaceholderText(self._document_hint())
             editor.textChanged.connect(self._on_original_text_changed)
+            editor.selectionChanged.connect(self._sync_document_actions)
         else:
             self.translated_label = label
             self.translated_view = editor
         column.addWidget(editor, 1)
         return frame
+
+    def _document_hint(self):
+        hint = doc_text(self.lang, "drop_hint")
+        # Qt 5 paints a QTextEdit placeholder using the application's
+        # direction, which can still belong to the previous language.
+        if self.layoutDirection() != QApplication.layoutDirection():
+            return hint + ("\u200f" if self.isRightToLeft() else "\u200e")
+        return hint
 
     def _apply_dialog_theme(self):
         is_dark = is_dark_theme(self.theme_name)
@@ -9337,6 +9602,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
     def refresh_language(self, language_code):
         old_lang = self.lang
         self.lang = normalize_interface_language(language_code)
+        from interface_direction import apply_interface_direction
+        apply_interface_direction(self.lang, self)
 
         self.setWindowTitle(doc_text(self.lang, "title"))
         self.header_title.setText(doc_text(self.lang, "title"))
@@ -9347,7 +9614,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.language_arrow.setAccessibleName(hotkey_language_text(self.lang, "swap"))
         self.language_arrow.setToolTip(tooltip_text(hotkey_language_text(self.lang, "swap")))
         self.attach_button.setText(doc_text(self.lang, "attach_file"))
-        self.remove_button.setText(doc_text(self.lang, "remove_file"))
+        self._sync_document_actions()
         self.translate_file_button.setText(doc_text(self.lang, "cancel_translation" if self.translation_running else "translate_file"))
         self.translate_selected_button.setText(doc_text(self.lang, "translate_selected"))
         self.save_button.setText(doc_text(self.lang, "save_translation"))
@@ -9356,7 +9623,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.target_field_label.setText(doc_text(self.lang, "target"))
         self.original_label.setText(doc_text(self.lang, "original"))
         self.translated_label.setText(doc_text(self.lang, "translated"))
-        self.original_view.setPlaceholderText(doc_text(self.lang, "drop_hint"))
+        self.original_view.setPlaceholderText(self._document_hint())
 
         self.provider_field_label.setText(doc_text(self.lang, "provider"))
         provider_engine = self._provider_engine()
@@ -9541,15 +9808,29 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             return
         self._start_translation(selected)
 
+    def _provider_context(self):
+        from PyQt5 import sip
+        if sip.isdeleted(self) or getattr(self.parent_app, "force_quit", False):
+            return None
+        return (self._document_load_generation, self._document_translation_generation,
+                self._document_translation_settings())
+
+    def _provider_supported(self):
+        engine = self._provider_engine()
+        return any(key == engine for key, _name, _kind in TRANSLATION_PROVIDER_OPTIONS)
+
     def _start_translation(self, text):
         text = str(text or "").strip()
-        if not text or self.translation_running or self._document_loading:
+        if not text or self.translation_running or self._document_loading or not self._provider_supported():
             return
         engine = self._provider_engine()
         source = self._source_code()
         target = self.target_combo.currentData() or get_cached_config().get('main_translation_target_language', 'ru')
+        context = self._provider_context()
+        if context is None:
+            return
         chosen = _resolve_translation_provider(self, engine, source, target, self.lang)
-        if not chosen:
+        if not chosen or context != self._provider_context():
             return
         if chosen != engine:
             self._populate_provider_combo(chosen)
@@ -9793,8 +10074,13 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self.original_view.setPlainText(payload.get("original_text", ""))
         self.original_view.blockSignals(False)
         self.translated_view.setPlainText(self.translated_text)
-        if payload.get("provider_engine"):
-            self._populate_provider_combo(payload.get("provider_engine"))
+        from provider_catalog import provider_id
+        # Older sessions stored the provider label, including aliases such
+        # as Hy-MT and Claude. Never turn a local choice into Google.
+        engine = provider_id(payload.get("provider_engine")) or provider_id(payload.get("provider"))
+        if engine:
+            payload["provider_engine"] = engine
+            self._populate_provider_combo(engine)
         self._refresh_document_provider_languages()
         source_index = self.source_combo.findData(payload.get('source_language'))
         if source_index >= 0:
@@ -9807,7 +10093,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         }
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100 if self.translated_text else 0)
-        self._set_status(doc_text(self.lang, "session_loaded"))
+        self._set_status(doc_text(self.lang, "session_loaded" if self._provider_supported()
+                                  else "provider_unavailable_title"))
         self._set_busy(False)
 
     def _source_code(self):
@@ -9819,9 +10106,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         return language_code_from_name(self.source_combo.currentText(), self.lang)
 
     def _populate_provider_combo(self, selected_engine=None):
-        selected_engine = str(selected_engine or get_cached_config().get("translator_engine", "Google")).lower()
-        if selected_engine == "hy-mt":
-            selected_engine = "hymt"
+        from provider_catalog import provider_id
+        selected_engine = provider_id(selected_engine or get_cached_config().get("translator_engine", "Google"))
         available_engines = {
             engine
             for engine, _name, kind in TRANSLATION_PROVIDER_OPTIONS
@@ -9867,7 +10153,12 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
 
         selected_index = self.provider_combo.findData(selected_engine)
         if selected_index < 0:
-            selected_index = self.provider_combo.findData("google")
+            # Keep the session usable for reading and export. A provider
+            # unknown to this build needs an explicit replacement.
+            label = self.provider_combo.fontMetrics().elidedText(
+                " ".join(selected_engine[:128].split()), Qt.ElideRight, 130)
+            self.provider_combo.addItem(label, selected_engine)
+            selected_index = self.provider_combo.count() - 1
         self.provider_combo.setCurrentIndex(selected_index)
         self.provider_combo.blockSignals(False)
         self._previous_document_provider = self._provider_engine()
@@ -9914,7 +10205,17 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         )
         pairs = self._document_translation_pairs()
         argos = self._provider_engine() == "argos"
-        available_sources = {source for source, _ in pairs}
+        selectable = pairs
+        session = self.session_payload or {}
+        if argos and session.get("provider_engine") == "argos":
+            # A package may have been removed since the session was saved.
+            # Preserve the requested route for the recovery prompt, without
+            # pretending that package is installed for other actions.
+            saved_source = get_language(session.get("source_language"))
+            saved_target = get_language(session.get("target_language"))
+            if saved_source and saved_target and saved_source != saved_target:
+                selectable = pairs | {(saved_source.code, saved_target.code)}
+        available_sources = {source for source, _ in selectable}
         source_codes = [language.code for language in APP_LANGUAGES if language.code in available_sources]
         if supports_auto_source(self._provider_engine()):
             source_codes.insert(0, 'auto')
@@ -9944,7 +10245,7 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
                 target_codes = [
                     language.code
                     for language in APP_LANGUAGES
-                    if (source_code, language.code) in pairs
+                    if (source_code, language.code) in selectable
                 ]
             else:
                 target_codes = [
@@ -9965,26 +10266,40 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
             self.source_combo.blockSignals(False)
             self.target_combo.blockSignals(False)
 
-        ready = self.source_combo.count() > 0 and self.target_combo.count() > 0
-        for attribute in ("translate_selected_button", "translate_file_button"):
-            button = getattr(self, attribute, None)
-            if button is not None:
-                canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
-                button.setEnabled((not canceling if attribute == 'translate_file_button' else False)
-                                  if self.translation_running else ready and not self._document_loading)
+        supported = self._provider_supported()
+        self.provider_combo.setToolTip(tooltip_text(
+            provider_display_name(self._provider_engine(), self.lang, include_kind=True) if supported
+            else doc_text(self.lang, "provider_unavailable_generic")))
+        if hasattr(self, 'original_view'):
+            self._sync_document_actions()
         self._update_document_swap_button(pairs=pairs)
 
     def _on_document_provider_changed(self):
         engine = self._provider_engine()
         source = self.source_combo.currentData() or get_cached_config().get('main_translation_source_language', 'en')
         target = self.target_combo.currentData() or get_cached_config().get('main_translation_target_language', 'ru')
+        context = self._provider_context()
+        if context is None:
+            return
         chosen = _resolve_translation_provider(self, engine, source, target, self.lang)
-        if not chosen:
+        after = self._provider_context()
+        if after is None or self._provider_engine() != engine:
+            return
+        if not chosen or after != context:
             chosen = getattr(self, '_previous_document_provider', engine)
-        with QtCore.QSignalBlocker(self.provider_combo):
-            self.provider_combo.setCurrentIndex(self.provider_combo.findData(chosen))
+        chosen_index = self.provider_combo.findData(chosen)
+        if chosen_index < 0:
+            # The recovery dialog can see a newly installed engine which was
+            # not listed when this document opened. Index -1 means no provider.
+            self._populate_provider_combo(chosen)
+        else:
+            with QtCore.QSignalBlocker(self.provider_combo):
+                self.provider_combo.setCurrentIndex(chosen_index)
         self._previous_document_provider = chosen
         self._refresh_document_provider_languages()
+        if (self.session_payload and self._provider_supported() and not self.translation_error_message_visible
+                and self.current_status == doc_text(self.lang, "provider_unavailable_title")):
+            self._set_status(doc_text(self.lang, "session_loaded"))
 
     def _on_document_source_changed(self):
         self._refresh_document_provider_languages()
@@ -10095,6 +10410,20 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         self._set_busy(False)
         self._set_status(doc_text(self.lang, "loaded"))
 
+    def _sync_document_actions(self):
+        # A selection change must not copy a large document into Python or
+        # query installed providers on every mouse move.
+        has_source = not self.original_view.document().isEmpty()
+        busy = self._document_loading or self.translation_running
+        attached = self.current_document is not None or self.session_payload is not None
+        self.remove_button.setText(doc_text(self.lang, "remove_file" if attached else "clear_text"))
+        self.remove_button.setEnabled(not busy and bool(has_source or attached or self.translated_text))
+        ready = (not busy and has_source and self.source_combo.count() > 0
+                 and self.target_combo.count() > 0 and self._provider_supported())
+        canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
+        self.translate_file_button.setEnabled(ready or (self.translation_running and not canceling))
+        self.translate_selected_button.setEnabled(ready and self.original_view.textCursor().hasSelection())
+
     def _set_busy(self, busy, loading=False):
         loading = bool(loading or self._document_loading)
         busy = bool(busy or loading)
@@ -10102,11 +10431,8 @@ class DocumentTranslationDialog(CenteredFramelessDialog):
         has_translation = bool(str(self.translated_text or "").strip())
         self.attach_button.setEnabled(not busy)
         self.open_button.setEnabled(not busy)
-        self.remove_button.setEnabled(not busy)
-        canceling = self._translation_cancel_event is not None and self._translation_cancel_event.is_set()
-        self.translate_file_button.setEnabled(not loading and (not busy or (self.translation_running and not canceling)))
+        self._sync_document_actions()
         self.translate_file_button.setText(doc_text(self.lang, 'cancel_translation' if self.translation_running else 'translate_file'))
-        self.translate_selected_button.setEnabled(not busy)
         self.save_button.setEnabled(not busy and has_translation and not self.translation_error_message_visible)
         self.source_combo.setEnabled(not busy)
         self.target_combo.setEnabled(not busy)
@@ -10278,7 +10604,6 @@ HOTKEY_LANGUAGE_TEXT = {
         "swap": "Swap languages",
         "done": "Done",
         "no_pairs": "No ready language pair. Install the required OCR or Argos packages first.",
-        "windows_ocr_sources": 'For image shortcuts, From uses installed Windows OCR languages. Install another OCR language in Language packages, or use Selection for text you can select.',
         "ocr": "OCR",
         "fullscreen": "Screen",
         "game": "Dynamic",
@@ -10301,7 +10626,6 @@ HOTKEY_LANGUAGE_TEXT = {
         "swap": "Поменять языки местами",
         "done": "Готово",
         "no_pairs": "Нет готовой пары. Сначала установите нужные пакеты OCR или Argos.",
-        "windows_ocr_sources": 'Для перевода изображений доступны установленные языки OCR Windows. Добавьте язык OCR в разделе «Языковые пакеты» или выберите «Выделение» для обычного текста.',
         "ocr": "OCR",
         "fullscreen": "Экран",
         "game": "Динамический",
@@ -10310,7 +10634,6 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "es": {
-        "windows_ocr_sources": 'Solo se muestran los idiomas de OCR de Windows instalados. Añade otro en Paquetes de idioma o usa Selección para texto seleccionable.',
         "mode_direction": "Idiomas del modo seleccionado",
         "text_section": "Traducir texto",
         "hotkey_section": "Atajos de teclado",
@@ -10333,7 +10656,6 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "de": {
-        "windows_ocr_sources": 'Es werden nur installierte Windows-OCR-Sprachen angezeigt. Füge eine unter Sprachpakete hinzu oder nutze Auswahl für markierbaren Text.',
         "mode_direction": "Sprachen für den gewählten Modus",
         "text_section": "Text übersetzen",
         "hotkey_section": "Tastenkürzel",
@@ -10356,7 +10678,6 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "fr": {
-        "windows_ocr_sources": 'Seules les langues OCR Windows installées sont proposées. Ajoutez-en une dans Packs de langue ou utilisez Sélection pour le texte sélectionnable.',
         "mode_direction": "Langues du mode sélectionné",
         "text_section": "Traduire du texte",
         "hotkey_section": "Raccourcis clavier",
@@ -10379,7 +10700,6 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
     "zh": {
-        "windows_ocr_sources": '仅显示已安装的 Windows OCR 语言。请在语言包中添加其他 OCR 语言，或使用“选择”翻译可选中的文本。',
         "mode_direction": "所选模式的翻译语言",
         "text_section": "文本翻译",
         "hotkey_section": "键盘快捷键",
@@ -10402,9 +10722,7 @@ HOTKEY_LANGUAGE_TEXT = {
         "hint": "{mode} · {hotkey}: {src} → {tgt}  ▾",
     },
 
-    'pt': {
-        "windows_ocr_sources": 'Só aparecem os idiomas instalados no OCR do Windows. Adicione outro em Pacotes de idioma ou use Seleção para texto selecionável.',
-        'mode_direction': 'Idiomas para o modo selecionado',
+    'pt': {'mode_direction': 'Idiomas para o modo selecionado',
      'text_section': 'Tradução de texto',
      'hotkey_section': 'Atalhos de teclado',
      'title': 'Idiomas para atalhos',
@@ -10424,9 +10742,7 @@ HOTKEY_LANGUAGE_TEXT = {
      'selection': 'Seleção',
      'replace': 'Substituir',
      'hint': '{mode} · {hotkey}: {src} → {tgt} ▾'},
-    'it': {
-        "windows_ocr_sources": 'Sono disponibili solo le lingue OCR di Windows installate. Aggiungine una in Pacchetti lingua o usa Selezione per il testo selezionabile.',
-        'mode_direction': 'Lingue per la modalità selezionata',
+    'it': {'mode_direction': 'Lingue per la modalità selezionata',
      'text_section': 'Traduzione del testo',
      'hotkey_section': 'Scorciatoie da tastiera',
      'title': 'Lingue per le scorciatoie',
@@ -10448,9 +10764,7 @@ HOTKEY_LANGUAGE_TEXT = {
      'replace': 'Sostituisci',
      'hint': '{mode} · {hotkey}: {src} → {tgt} ▾'},
 
-    'ar': {
-        "windows_ocr_sources": 'تظهر فقط لغات OCR المثبتة في Windows. أضف لغة من حزم اللغات، أو استخدم «التحديد» للنص القابل للتحديد.',
-        'mode_direction': 'لغات الوضع المختار',
+    'ar': {'mode_direction': 'لغات الوضع المختار',
      'text_section': 'ترجمة النص',
      'hotkey_section': 'اختصارات لوحة المفاتيح',
      'title': 'لغات الاختصارات',
@@ -10471,9 +10785,7 @@ HOTKEY_LANGUAGE_TEXT = {
      'replace': 'الاستبدال',
      'hint': '{mode} · {hotkey}: {src} ← {tgt}  ▾'},
 
-    'tr': {
-        "windows_ocr_sources": 'Yalnızca yüklü Windows OCR dilleri görünür. Dil paketleri bölümünden dil ekleyin veya seçilebilir metin için Seçim’i kullanın.',
-        'mode_direction': 'Seçili modun dilleri',
+    'tr': {'mode_direction': 'Seçili modun dilleri',
      'text_section': 'Metin çevirisi',
      'hotkey_section': 'Klavye kısayolları',
      'title': 'Kısayol dilleri',
@@ -10493,9 +10805,7 @@ HOTKEY_LANGUAGE_TEXT = {
      'selection': 'Seçim',
      'replace': 'Değiştir',
      'hint': '{mode} · {hotkey}: {src} → {tgt}  ▾'},
-    'hi': {
-        "windows_ocr_sources": 'केवल इंस्टॉल की गई Windows OCR भाषाएँ दिखती हैं। भाषा पैकेज में कोई भाषा जोड़ें या चुने जा सकने वाले पाठ के लिए चयन इस्तेमाल करें।',
-        'mode_direction': 'चुने मोड की भाषाएँ',
+    'hi': {'mode_direction': 'चुने मोड की भाषाएँ',
      'text_section': 'टेक्स्ट अनुवाद',
      'hotkey_section': 'कीबोर्ड शॉर्टकट',
      'title': 'शॉर्टकट की भाषाएँ',
@@ -10515,9 +10825,7 @@ HOTKEY_LANGUAGE_TEXT = {
      'selection': 'चयन',
      'replace': 'बदलें',
      'hint': '{mode} · {hotkey}: {src} → {tgt}  ▾'},
-    'id': {
-        "windows_ocr_sources": 'Hanya bahasa OCR Windows yang terpasang yang ditampilkan. Tambahkan bahasa di Paket bahasa atau gunakan Pilihan untuk teks yang dapat dipilih.',
-        'mode_direction': 'Bahasa untuk mode pilihan',
+    'id': {'mode_direction': 'Bahasa untuk mode pilihan',
      'text_section': 'Terjemahan teks',
      'hotkey_section': 'Pintasan papan ketik',
      'title': 'Bahasa pintasan',
@@ -10826,6 +11134,9 @@ MAIN_HOTKEY_COMPACT_CAPTIONS = {
 
 def main_hotkey_compact_caption(language, action):
     language = normalize_interface_language(language)
+    if action == 'radial':
+        from radial_text import radial_text
+        return radial_text(language, 'title')
     return MAIN_HOTKEY_COMPACT_CAPTIONS.get(
         language, MAIN_HOTKEY_COMPACT_CAPTIONS["en"]
     ).get(action, action)
@@ -10920,18 +11231,6 @@ def _hotkey_source_codes(pairs):
     ]
 
 
-def _hotkey_source_availability_hint(lang, mode, config, source_count):
-    """Explain a one-language WinRT inventory without advertising unusable OCR."""
-    if (
-        source_count <= 1
-        and mode in {"ocr", "fullscreen", "game"}
-        and platform_support.supports_windows_ocr()
-        and str(config.get("ocr_engine") or platform_support.default_ocr_engine()).strip().lower() == "windows"
-    ):
-        return hotkey_language_text(lang, "windows_ocr_sources")
-    return ""
-
-
 class HotkeyLanguageDialog(QDialog):
     """Language and activation choices for a translation shortcut."""
 
@@ -10996,7 +11295,8 @@ class HotkeyLanguageDialog(QDialog):
 
         pair_row = QHBoxLayout()
         pair_row.setSpacing(8)
-        self.source_combo = DropDownCombo()
+        self.source_combo = OcrSourceCombo()
+        self.source_combo.packagesRequested.connect(owner._open_hotkey_ocr_packages)
         self.source_combo.setObjectName("hotkeyLanguageCombo")
         self.source_combo.setAccessibleName(hotkey_language_text(self.lang, "from"))
         self.swap_button = LanguageSwapButton()
@@ -11145,20 +11445,21 @@ class HotkeyLanguageDialog(QDialog):
         ready = self.source_combo.count() > 0 and self.target_combo.count() > 0
         self.source_combo.setEnabled(ready)
         self.target_combo.setEnabled(ready)
+        engine = self.owner.config.get('ocr_engine', platform_support.default_ocr_engine())
+        self.source_combo.configure_packages(engine if mode in {'ocr', 'fullscreen', 'game'} else None,
+                                             self.lang, control_hint(self.lang, 'source_language'))
+        hint = control_hint(self.lang, 'target_language')
+        self.target_combo.setToolTip(tooltip_text(hint))
+        self.target_combo.setAccessibleDescription(hint)
         self.swap_button.setEnabled((self.target_combo.currentData(), self.source_combo.currentData()) in pairs)
         self.mode_combo.setToolTip(tooltip_text(main_hotkey_tooltip(self.lang, mode)))
-        availability_hint = _hotkey_source_availability_hint(
-            self.lang, mode, self.owner.config, len(source_codes)
-        )
-        self.source_combo.setAccessibleDescription(availability_hint)
         self.status_label.setText(
-            availability_hint or ("" if ready else hotkey_language_text(self.lang, "no_pairs"))
+            self.source_combo.single_source_hint if ready else hotkey_language_text(self.lang, "no_pairs")
         )
         # Loading a mode has the same read-only pair semantics as the inline
         # selector. Only edits to source/target may save a replacement pair.
         if mode != self.owner._hotkey_language_editor_mode():
-            self.owner.config["hotkey_language_editor_mode"] = mode
-            self.owner.save_config()
+            try_save_preferences(self.owner, {"hotkey_language_editor_mode": mode}, keep_for_session=True)
             self.owner._refresh_selection_pair_hint(pairs)
 
     def _fill_targets(self, preferred, pairs):
@@ -11209,7 +11510,8 @@ class HotkeyLanguageDialog(QDialog):
             self._load_mode(pairs)
             return
         self.swap_button.setEnabled((target, source) in pairs)
-        self.owner._set_hotkey_translation_pair(mode, source, target, pairs)
+        if not self.owner._set_hotkey_translation_pair(mode, source, target, pairs):
+            self._load_mode(pairs)
 
     def _swap_languages(self):
         source = self.source_combo.currentData()
@@ -11311,28 +11613,18 @@ class DarkThemeApp(QMainWindow):
         self._ui_scale_controller = MainWindowScaleController(self)
         self.ui_root = self._ui_scale_controller.canvas
 
-        # Показать приветственное окно, если не отключено
+        # A modal welcome runs its own event loop before the tray or shortcut
+        # listeners exist. Decide about a silent login before creating it.
         update_restart = ('--show-after-update' in sys.argv or
                           any(arg.startswith('--update-ack=') for arg in sys.argv[1:]))
-        welcome_was_due = bool(
-            self.config.get("show_update_info", True) and services and not update_restart
-        )
+        self._shadow_start_pending = services and _should_start_in_shadow_mode(
+            self.start_minimized, update_restart)
+        interactive_start = services and not update_restart and not self._shadow_start_pending
+        welcome_was_due = interactive_start and self.config.get("show_update_info", True)
         if welcome_was_due:
             dlg = WelcomeDialog(self)
-            if dlg.exec_() == QDialog.Accepted:
-                if dlg.checkbox.isChecked():
-                    self.config["show_update_info"] = False
-                if dlg.start_guide_requested:
-                    self.config["first_run_guide_completed"] = False
-                    self.config["first_run_guide_pending"] = True
-                else:
-                    self.config["first_run_guide_completed"] = True
-                    self.config["first_run_guide_pending"] = False
-                # New users read the same version introduction in Welcome and
-                # do not need a second modal announcement immediately after it.
-                self.config["last_seen_startup_news_id"] = STARTUP_NEWS_ID
-                self.config["last_seen_startup_news_version"] = APP_VERSION
-                self.save_config()
+            dlg.exec_()
+            dlg.deleteLater()
 
         self.central_widget = QWidget()
         self.ui_root.setCentralWidget(self.central_widget)
@@ -11355,6 +11647,10 @@ class DarkThemeApp(QMainWindow):
         # from.  The title-bar button uses the taskbar; shadow mode and Close
         # use the tray when one is available.
         self._window_hide_destination = "taskbar"
+        self._mac_summoned_window = None
+        self._mac_fullscreen_panel = None
+        if platform_support.IS_MAC and QApplication.platformName() == 'cocoa':
+            QApplication.instance().applicationStateChanged.connect(self._restore_mac_space_if_inactive)
         self._update_flow_active = False
         self._guide_active = False
         self._guide_step_index = 0
@@ -11381,6 +11677,7 @@ class DarkThemeApp(QMainWindow):
             self.create_tray_icon()
             self._sync_desktop_assistant()
             self._sync_selection_quick_translate()
+            self._sync_radial_menu()
         if os.environ.get("CLICKNTRANSLATE_PREVIEW_NOTIFICATION") == "1":
             # Developer/UI preview only: show the real notification without
             # changing the user's opt-in setting in config.json.
@@ -11391,9 +11688,9 @@ class DarkThemeApp(QMainWindow):
                     force=True,
                 ),
             )
-        if not welcome_was_due and services and not update_restart:
-            QTimer.singleShot(350, self._maybe_show_startup_news)
-        if services and not update_restart:
+        if interactive_start:
+            if not welcome_was_due:
+                QTimer.singleShot(350, self._maybe_show_startup_news)
             QTimer.singleShot(700, self._maybe_start_first_run_guide)
         # Late enough that it never competes with start-up for the network or
         # the user's attention, and after the first-run guide has had its turn.
@@ -11405,21 +11702,15 @@ class DarkThemeApp(QMainWindow):
                 self._update_recheck_timer.timeout.connect(self._periodic_update_check)
                 self._update_recheck_timer.start()
 
-        # Подписка на события хоткеев из потоков
-        try:
+        # A settings host opened by a standalone result must not duplicate
+        # process-wide command or listener notifications.
+        if self._background_services:
             hotkey_dispatcher.track_editor_focus(QApplication.instance())
             hotkey_dispatcher.triggered.connect(self._invoke_callback_safely)
-        except Exception:
-            pass
-        if getattr(self, "_autostart_sync_pending", False) and services:
-            QTimer.singleShot(0, self._start_deferred_autostart_sync)
-
-        # Подписка на ошибки регистрации хоткеев
-        try:
             hotkey_error_dispatcher.registration_failed.connect(self._on_hotkey_registration_failed)
             hotkey_error_dispatcher.registration_failed_owned.connect(self._on_owned_hotkey_registration_failed)
-        except Exception:
-            pass
+        if getattr(self, "_autostart_sync_pending", False) and services:
+            QTimer.singleShot(0, self._start_deferred_autostart_sync)
 
         # Слушатели для горячих клавиш копирования и перевода (значения берутся из настроек).
         # На Linux глобальные хоткеи не регистрируются: X11-захват конфликтует с
@@ -11493,6 +11784,12 @@ class DarkThemeApp(QMainWindow):
             )
             self.game_translate_hotkey_thread.start()
 
+        radial_shortcut = self.config.get("radial_menu_hotkey", "")
+        if radial_shortcut and services and not platform_support.IS_LINUX:
+            self.radial_menu_hotkey_thread = HotkeyListenerThread(
+                radial_shortcut, self.show_radial_menu, hotkey_id=8)
+            self.radial_menu_hotkey_thread.start()
+
         self.HotkeyListenerThread = HotkeyListenerThread
 
         self.setWindowIcon(load_icon(resource_path("icons/icon.ico")))
@@ -11549,10 +11846,14 @@ class DarkThemeApp(QMainWindow):
             # Reading a .lnk through WScript.Shell starts PowerShell.  Use the
             # persisted value for first paint and verify/repair the real
             # shortcut immediately afterwards without blocking the GUI.
+            # Merged defaults are not evidence that an old opt-in has
+            # already migrated. An immediate exit must leave it retryable.
+            if stored_autostart is True and "autostart_backend" in migrated_keys:
+                stored_autostart_backend = "legacy_registry"
             self._autostart_probe_stored_value = bool(stored_autostart)
             self._autostart_probe_stored_backend = stored_autostart_backend
             self.autostart = bool(stored_autostart)
-            self.config["autostart_backend"] = AUTOSTART_BACKEND
+            self.config["autostart_backend"] = stored_autostart_backend
         else:
             self.autostart = self.sync_autostart_state(repair_stale=True)
         self.translation_mode = self.config.get("translation_mode", LANGUAGES[self.current_interface_language][0])
@@ -11563,47 +11864,38 @@ class DarkThemeApp(QMainWindow):
             or stored_autostart_backend != AUTOSTART_BACKEND
             or bool(migrated_keys)
         ):
-            self.save_config()
+            _save_profile_if_possible(self, "profile migration")
 
     @staticmethod
     def _probe_portable_windows_autostart(stored_autostart, stored_backend, repair_stale=True):
         """Reconcile the Startup shortcut and the Run entry from older releases."""
         with _AUTOSTART_LOCK:
             shortcut_info = _read_autostart_shortcut()
-            enabled = _autostart_shortcut_matches_current(shortcut_info)
-            legacy_enabled = False
-            try:
-                legacy_enabled = bool(_read_legacy_autostart_command())
-                if not repair_stale:
-                    return enabled or legacy_enabled
-                if enabled:
-                    _remove_legacy_autostart_command()
-                    return True
-
-                should_repair = bool(
-                    (shortcut_info and getattr(sys, "frozen", False))
-                    or (
-                        not shortcut_info
-                        and (
-                            (stored_autostart and stored_backend != AUTOSTART_BACKEND)
-                            or (legacy_enabled and (stored_autostart or stored_backend != AUTOSTART_BACKEND))
-                        )
-                    )
-                )
-                if should_repair:
-                    _write_autostart_command(True)
-                    return _autostart_shortcut_matches_current(_read_autostart_shortcut())
-                if not shortcut_info:
-                    # An explicit off state in the current backend must also
-                    # remove a Run entry left behind by the incomplete migration.
-                    _remove_legacy_autostart_command()
-                return False
-            except OSError:
-                logging.exception("Could not reconcile Windows autostart")
-                return enabled or legacy_enabled or bool(stored_autostart)
-            except Exception:
-                logging.exception("Could not repair the portable Windows autostart shortcut")
-                return enabled or legacy_enabled
+            if _autostart_shortcut_matches_current(shortcut_info):
+                try:
+                    if repair_stale and _read_legacy_autostart_command():
+                        _remove_legacy_autostart_command()
+                except OSError:
+                    logging.warning("Could not remove the duplicate Run entry", exc_info=True)
+                return True
+            legacy_enabled = bool(_read_legacy_autostart_command())
+            if not repair_stale:
+                return legacy_enabled
+            stale = bool(shortcut_info) and getattr(sys, "frozen", False)
+            # Legacy installs may have only the opt-in or only the Run value.
+            # A missing modern shortcut can be an intentional OS-level opt-out.
+            restore_missing = (stored_autostart or legacy_enabled) if stored_backend != AUTOSTART_BACKEND else (
+                stored_autostart and legacy_enabled)
+            if stale or (not shortcut_info and restore_missing):
+                _write_autostart_command(True)
+                if not _autostart_shortcut_matches_current(_read_autostart_shortcut()):
+                    raise OSError("Could not verify the new Startup shortcut")
+                return True
+            if not shortcut_info and legacy_enabled:
+                # The current backend is explicitly off, including any
+                # Run entry left behind by an incomplete migration.
+                _remove_legacy_autostart_command()
+            return False
 
     def _start_deferred_autostart_sync(self):
         if not getattr(self, "_autostart_sync_pending", False):
@@ -11630,10 +11922,13 @@ class DarkThemeApp(QMainWindow):
                     or bool(self.config.get("autostart", False)) != stored_autostart
                 ):
                     return
-                enabled = self._probe_portable_windows_autostart(
-                    stored_autostart,
-                    stored_backend,
-                )
+                try:
+                    enabled = self._probe_portable_windows_autostart(stored_autostart, stored_backend)
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    # A blocked or timed-out probe says nothing about the
+                    # shortcut. Never overwrite it or mark migration complete.
+                    logging.warning("Could not verify the Startup shortcut", exc_info=True)
+                    return
 
             def apply_result():
                 # Do not overwrite a choice the user made while the shortcut
@@ -11650,16 +11945,26 @@ class DarkThemeApp(QMainWindow):
                 self.autostart = bool(enabled)
                 self.config["autostart"] = self.autostart
                 self.config["autostart_backend"] = AUTOSTART_BACKEND
+                settings = getattr(self, "settings_window", None) or getattr(self, "_cached_settings_window", None)
+                checkbox = getattr(settings, "autostart_checkbox", None)
+                if checkbox is not None:
+                    from PyQt5 import sip
+                    if not sip.isdeleted(checkbox):
+                        # The write path listens to clicked, not toggled.
+                        checkbox.setChecked(self.autostart)
                 if changed:
-                    self.save_config()
+                    _save_profile_if_possible(self, "Startup shortcut reconciliation")
 
             hotkey_dispatcher.triggered.emit(apply_result)
 
-        threading.Thread(
-            target=worker,
-            name="ClicknTranslate-autostart-probe",
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=worker,
+                name="ClicknTranslate-autostart-probe",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            logging.warning("Could not start the optional Startup shortcut check", exc_info=True)
 
     def save_config(self, *, capture_languages=True):
         if capture_languages:
@@ -11667,7 +11972,7 @@ class DarkThemeApp(QMainWindow):
         self.config["theme"] = self.current_theme
         self.config["interface_language"] = self.current_interface_language
         self.config["autostart"] = getattr(self, "autostart", False)
-        self.config["autostart_backend"] = AUTOSTART_BACKEND
+        self.config.setdefault("autostart_backend", AUTOSTART_BACKEND)
         self.config["translation_mode"] = getattr(self, "translation_mode",
                                                   LANGUAGES[self.current_interface_language][0])
         self.config["start_minimized"] = getattr(self, "start_minimized", False)
@@ -11676,6 +11981,8 @@ class DarkThemeApp(QMainWindow):
         invalidate_config_cache()  # Сбрасываем кэш после записи
 
     def _sync_desktop_assistant(self):
+        if not getattr(self, '_background_services', True) or getattr(self, 'force_quit', False):
+            return
         action = getattr(self, '_tray_assistant_action', None)
         suppressed = bool(getattr(self, '_desktop_assistant_suppressed_until_restart', False))
         if action is not None:
@@ -11700,9 +12007,6 @@ class DarkThemeApp(QMainWindow):
         button = getattr(settings, 'desktop_assistant_dismiss_button', None)
         if button is not None:
             button.setEnabled(False)
-        page = getattr(settings, 'settings_assistant_page', None)
-        if page is not None:
-            page.refresh()
 
     def ensure_mac_accessibility_for_selection(self):
         if not platform_support.IS_MAC:
@@ -11715,7 +12019,8 @@ class DarkThemeApp(QMainWindow):
         controller = getattr(self, "_selection_quick_translate", None)
         enabled = self.config.get("selection_quick_translate_enabled") is True
         mode = str(self.config.get("selection_quick_translate_mode") or "button")
-        if enabled and not LAYOUT_EDITOR_MODE:
+        if (enabled and not LAYOUT_EDITOR_MODE and getattr(self, '_background_services', True)
+                and not getattr(self, 'force_quit', False)):
             if controller is None:
                 from selection_quick_translate import SelectionQuickTranslateController
 
@@ -11727,6 +12032,25 @@ class DarkThemeApp(QMainWindow):
             controller.configure(True, mode)
         elif controller is not None:
             controller.configure(False, mode)
+
+    def _ensure_radial_menu(self):
+        controller = getattr(self, '_radial_menu', None)
+        if controller is None:
+            from radial_menu import RadialMenuController
+            self._radial_menu = controller = RadialMenuController(self)
+        return controller
+
+    def _sync_radial_menu(self):
+        enabled = (self.config.get('radial_menu_enabled') is True
+                   and self._background_services and not LAYOUT_EDITOR_MODE and not self.force_quit)
+        if enabled or getattr(self, '_radial_menu', None) is not None:
+            self._ensure_radial_menu().configure(enabled)
+
+    @_selection_hotkey
+    def show_radial_menu(self, *, _hotkey_window=None):
+        if _hotkey_window is not None and (not _hotkey_window or _windows_foreground_window() != _hotkey_window):
+            return
+        self._ensure_radial_menu().toggle_at_cursor()
 
     def _apply_translation_result_font_size(self):
         controller = getattr(self, "_selection_quick_translate", None)
@@ -11743,11 +12067,14 @@ class DarkThemeApp(QMainWindow):
         self._launch_translate_selection(replace_selection=False, preloaded_text=str(text or ""))
 
     def set_desktop_assistant_enabled(self, enabled):
-        self.config['desktop_assistant_enabled'] = bool(enabled)
-        if enabled:
+        # A temporary write refusal must not keep the mascot on the desktop.
+        # The next successful save, including normal shutdown, retries hiding it.
+        saved = try_save_preferences(self, {'desktop_assistant_enabled': bool(enabled)},
+                                     keep_for_session=not enabled)
+        if enabled and saved:
             self._desktop_assistant_suppressed_until_restart = False
-        self.save_config()
-        self._sync_desktop_assistant()
+        if saved or not enabled:
+            self._sync_desktop_assistant()
         settings = self.settings_window or self._cached_settings_window
         page = getattr(settings, 'settings_assistant_page', None)
         if page is not None:
@@ -11755,11 +12082,10 @@ class DarkThemeApp(QMainWindow):
 
     def set_main_assistant_visible(self, visible):
         from PyQt5 import sip
-        self.config['main_assistant_visible'] = bool(visible)
-        self.save_config()
+        try_save_preferences(self, {'main_assistant_visible': bool(visible)}, keep_for_session=not visible)
         preview = getattr(self, 'assistant_preview', None)
         if preview is not None and not sip.isdeleted(preview):
-            preview.setVisible(bool(visible))
+            preview.setVisible(self.settings_window is None and self.config.get('main_assistant_visible', True) is True)
         settings = self.settings_window or self._cached_settings_window
         page = getattr(settings, 'settings_assistant_page', None)
         if page is not None and not sip.isdeleted(page):
@@ -11773,7 +12099,7 @@ class DarkThemeApp(QMainWindow):
         from ui_scaling import normalize_ui_scale
         self.config["ui_scale_percent"] = normalize_ui_scale(value)
         actual = self._ui_scale_controller.set_percent(value, anchor_widget)
-        self.save_config()
+        try_save_preferences(self, {"ui_scale_percent": self.config["ui_scale_percent"]}, keep_for_session=True)
         from window_appearance import refresh_window_appearance
         refresh_window_appearance(percent=self.config['ui_scale_percent'])
         return actual
@@ -11784,12 +12110,19 @@ class DarkThemeApp(QMainWindow):
         if controller is not None:
             self._set_macos_dock_visible(True)
             controller.canvas.show()
+        if getattr(self, '_shadow_start_pending', False) and not self.isMinimized():
+            self._shadow_start_pending = False
+            if getattr(self, '_pending_hotkey_registration_errors', None):
+                self._hotkey_registration_error_timer.start(100)
 
     def hideEvent(self, event):
         controller = getattr(self, '_ui_scale_controller', None)
         if controller is not None:
             controller.canvas.hide()
         super().hideEvent(event)
+        self._restore_mac_space_if_inactive()
+        if getattr(self, '_mac_fullscreen_panel', None) is not None:
+            QTimer.singleShot(0, self._restore_hidden_mac_panel)
         ocr_module = sys.modules.get("ocr")
         invalidate_ocr = getattr(ocr_module, "invalidate_ocr_config_cache", None)
         if callable(invalidate_ocr):
@@ -11876,22 +12209,32 @@ class DarkThemeApp(QMainWindow):
         if normalized_mode == "main" and hasattr(self, "source_lang") and hasattr(self, "target_lang"):
             try:
                 self._restore_main_translation_languages()
+                self._refresh_main_result_caption()
             except RuntimeError:
                 # The main controls can be queued for deletion while settings
                 # are open. save_config() then keeps the just-written pair.
                 pass
-        self.save_config()
+        if normalized_mode == 'main' and getattr(self, '_main_translation_running', False):
+            # Restoring the controls blocks their signals. Retire the old
+            # request even if the pair changes back before its reply.
+            self._retire_main_translation_if_changed()
+        try_save_preferences(self, {source_key: source_code, target_key: target_code}, keep_for_session=True)
         refresh = getattr(self, "_refresh_selection_pair_hint", None)
         if callable(refresh):
             refresh()
 
     def _capture_main_translation_languages(self):
-        if not hasattr(self, "config"):
+        if not hasattr(self, "config") or getattr(self, "settings_window", None) is not None:
             return
         source_combo = getattr(self, "source_lang", None)
         target_combo = getattr(self, "target_lang", None)
         try:
             if source_combo is None or target_combo is None:
+                return
+            # A language change saves the profile before rebuilding the lists.
+            # Decoding e.g. French labels as German would replace a custom
+            # direction, and recognized labels can undo a new default pair.
+            if getattr(self, "_main_pair_locale", self.current_interface_language) != self.current_interface_language:
                 return
             if source_combo.count() == 0 or target_combo.count() == 0:
                 return
@@ -11942,6 +12285,7 @@ class DarkThemeApp(QMainWindow):
             )
             _apply_language_flags(self.source_lang, self.current_interface_language)
             _apply_language_flags(self.target_lang, self.current_interface_language)
+            self._main_pair_locale = self.current_interface_language
         finally:
             self.source_lang.blockSignals(False)
             self.target_lang.blockSignals(False)
@@ -11952,7 +12296,9 @@ class DarkThemeApp(QMainWindow):
 
     def _save_main_translation_languages(self):
         self._capture_main_translation_languages()
-        self.save_config()
+        source, target = self._configured_main_translation_pair()
+        try_save_preferences(self, {"main_translation_source_language": source,
+                                    "main_translation_target_language": target}, keep_for_session=True)
         if getattr(self, "_main_translation_running", False):
             self._retire_main_translation_if_changed()
         self._refresh_direction_summary()
@@ -12024,10 +12370,9 @@ class DarkThemeApp(QMainWindow):
             return False
         source_key, target_key = HOTKEY_LANGUAGE_CONFIG_KEYS[mode]
         source_changed = self.config.get(source_key) != source
-        self.config[source_key] = source
-        self.config[target_key] = target
-        self.config["hotkey_language_editor_mode"] = mode
-        self.save_config()
+        if not try_save_preferences(self, {source_key: source, target_key: target,
+                                           "hotkey_language_editor_mode": mode}):
+            return False
         if source_changed and mode in {'ocr', 'fullscreen', 'game'}:
             from ocr_readiness import selected
             selected(self.config, language=source)
@@ -12095,14 +12440,15 @@ class DarkThemeApp(QMainWindow):
             target_combo.setEnabled(ready)
             from ocr import ocr_ui_text
             for combo, hint_key in ((source_combo, 'source_language'), (target_combo, 'target_language')):
-                hint = ocr_ui_text(self.current_interface_language,
-                                  hint_key if ready else 'install_languages_first')
-                if combo is source_combo:
-                    hint = _hotkey_source_availability_hint(
-                        self.current_interface_language, mode, self.config, len(source_codes)
-                    ) or hint
-                combo.setToolTip(tooltip_text(hint))
-                combo.setAccessibleDescription(hint)
+                hint = (control_hint(self.current_interface_language, hint_key) if ready
+                        else ocr_ui_text(self.current_interface_language, 'install_languages_first'))
+                if combo is source_combo and isinstance(combo, OcrSourceCombo):
+                    engine = self.config.get('ocr_engine', platform_support.default_ocr_engine())
+                    combo.configure_packages(engine if mode in {'ocr', 'fullscreen', 'game'} else None,
+                                             self.current_interface_language, hint)
+                else:
+                    combo.setToolTip(tooltip_text(hint))
+                    combo.setAccessibleDescription(hint)
             swap_button = getattr(self, "hotkey_language_swap", None)
             if isinstance(swap_button, QToolButton):
                 swap_button.setEnabled(
@@ -12122,12 +12468,11 @@ class DarkThemeApp(QMainWindow):
         mode = str(combo.currentData() or "selection") if combo is not None else "selection"
         if mode not in HOTKEY_LANGUAGE_MODES:
             return
-        self.config["hotkey_language_editor_mode"] = mode
-        self._refresh_hotkey_language_controls()
         # Selecting which mode to edit is navigation. A temporary fallback
         # (for example while a language package is absent) must not replace
         # that mode's saved pair until the user actually edits its languages.
-        self.save_config()
+        try_save_preferences(self, {"hotkey_language_editor_mode": mode}, keep_for_session=True)
+        self._refresh_hotkey_language_controls()
 
     def _on_hotkey_source_changed(self, *_args):
         if getattr(self, "_hotkey_language_controls_loading", False):
@@ -12185,6 +12530,14 @@ class DarkThemeApp(QMainWindow):
         dialog.raise_()
         dialog.activateWindow()
 
+    def _open_hotkey_ocr_packages(self):
+        editor = getattr(self, '_hotkey_language_dialog', None)
+        if editor is not None:
+            editor.close()
+        if self.settings_window is None or getattr(self.settings_window, '_secondary_view_kind', None):
+            self.show_settings()
+        self.settings_window.show_ocr_packages()
+
     #: The short chip caption each hotkey mode is known by on this screen.
     HOTKEY_MODE_CAPTION_KEYS = {
         "ocr": "hotkey_ocr_translate",
@@ -12206,8 +12559,13 @@ class DarkThemeApp(QMainWindow):
         )
         source = str(self.config.get(source_key, "en") or "en").lower()
         target = str(self.config.get(target_key, "") or "").lower()
-        if (not valid_translation_source(source, self.config.get('translator_engine', 'Google'))
-                or (source == 'auto' and mode not in {'selection', 'replace'})):
+        text_mode = mode in {'selection', 'replace'}
+        valid_source = valid_translation_source(source, self.config.get('translator_engine', 'Google'))
+        if text_mode and get_language(target) is not None and (not valid_source or source == target):
+            # Match the picker when switching away from an auto-detect engine:
+            # retain the destination and use the first compatible text source.
+            source = next(code for code in self._main_translation_source_codes() if code != target)
+        elif not valid_source or (source == 'auto' and not text_mode):
             source = "en"
         if get_language(target) is None or target == source:
             target = default_target_for_source(source)
@@ -12389,15 +12747,21 @@ class DarkThemeApp(QMainWindow):
 
         stored_autostart = bool(self.config.get("autostart", DEFAULT_CONFIG["autostart"]))
         stored_backend = self.config.get("autostart_backend")
-        enabled = DarkThemeApp._probe_portable_windows_autostart(
-            stored_autostart, stored_backend, repair_stale=repair_stale
-        )
+        try:
+            enabled = DarkThemeApp._probe_portable_windows_autostart(
+                stored_autostart, stored_backend, repair_stale=repair_stale
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            logging.warning("Could not verify the Startup shortcut", exc_info=True)
+            self.autostart = stored_autostart
+            return stored_autostart
         self.autostart = enabled
         self.config["autostart"] = enabled
         self.config["autostart_backend"] = AUTOSTART_BACKEND
         return enabled
 
     def set_autostart(self, enable: bool):
+        self._autostart_sync_pending = False
         self._autostart_revision = getattr(self, "_autostart_revision", 0) + 1
         self._autostart_error = ''
         try:
@@ -12455,6 +12819,12 @@ class DarkThemeApp(QMainWindow):
         self.theme_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "theme")))
         self.theme_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.theme_button.clicked.connect(self.request_theme_change)
+
+        from assistant_preview import AssistantPreview
+        self.assistant_preview = AssistantPreview(self, self.current_interface_language, self.ui_root)
+        self.assistant_preview.hide()
+        self.assistant_preview.settings_requested.connect(self._offer_mascot_settings)
+        self.assistant_preview.dismiss_requested.connect(lambda: self.set_main_assistant_visible(False))
 
         self.minimize_button = ScaledIconButton(self.ui_root)
         self.minimize_button.setText("‒")
@@ -12520,10 +12890,11 @@ class DarkThemeApp(QMainWindow):
             for index, button in enumerate(buttons):
                 button.setGeometry(start + index * (size + gap), y, size, size)
                 button.setIconSize(QSize(20, 20) if button is self.flag_button else QSize(24, 24))
+        self.assistant_preview.move(left_inset + len(left) * (size + gap), y)
 
     def create_tray_icon(self):
         self.tray_icon = QSystemTrayIcon(load_icon(resource_path("icons/icon.ico")), self)
-        self.tray_icon.setToolTip(tooltip_text("Click'n'Translate"))
+        self.tray_icon.setToolTip(tooltip_text(APP_WINDOW_TITLE))
         self.update_tray_menu()
         self.tray_icon.activated.connect(self.on_tray_icon_activated)
         self.tray_icon.show()
@@ -12535,14 +12906,21 @@ class DarkThemeApp(QMainWindow):
         # would hide into a tray that does not exist.
         self.tray_available = bool(QSystemTrayIcon.isSystemTrayAvailable())
         if not self.tray_available:
-            logging.warning("No system tray on this desktop; the window will stay visible.")
+            logging.warning("System tray is unavailable at startup.")
 
     def has_tray(self):
+        # Explorer can finish initializing after the login shortcut. Qt will
+        # add the requested icon when the tray appears. Recheck on demand.
+        if (platform_support.IS_WINDOWS and not getattr(self, 'tray_available', True)
+                and getattr(self, 'tray_icon', None) is not None):
+            self.tray_available = bool(QSystemTrayIcon.isSystemTrayAvailable())
         return bool(getattr(self, "tray_available", True))
 
     def _set_macos_dock_visible(self, visible):
         app = QApplication.instance()
         if platform_support.IS_MAC and app is not None and app.platformName() == "cocoa":
+            if visible and getattr(self, '_mac_fullscreen_panel', None) is not None:
+                return
             try:
                 from macos_desktop import set_dock_visible
                 set_dock_visible(visible)
@@ -12590,6 +12968,8 @@ class DarkThemeApp(QMainWindow):
             self.show_window_from_tray()
 
     def show_window_from_tray(self, force_show=False):
+        if getattr(self, "force_quit", False) is True:
+            return
         if self.isVisible() and not force_show:
             if not self.has_tray():
                 # Nothing to hide into: raise the window instead of losing it.
@@ -12601,8 +12981,33 @@ class DarkThemeApp(QMainWindow):
         position = getattr(self, "_window_restore_position", None)
         if position is None:
             position = self.pos()
-        self._set_macos_dock_visible(True)
         native_mac = platform_support.IS_MAC and QApplication.instance().platformName() == "cocoa"
+        if native_mac:
+            from macos_desktop import (
+                _other_application_is_fullscreen, main_window_position, prepare_summoned_window,
+                restore_main_window_flags, show_main_panel_over_fullscreen,
+            )
+            try:
+                if _other_application_is_fullscreen():
+                    # Do not keep restoration work for a surface Qt is about to replace.
+                    self._restore_mac_space_if_inactive()
+                    show_main_panel_over_fullscreen(self, position)
+                    self._window_restore_position = None
+                    return
+            except Exception:
+                # A Space or display can vanish between querying WindowServer and
+                # mapping the panel. Recover the same editable widget as a window.
+                logging.exception("Could not present the translator in the active macOS Space")
+            if self._mac_fullscreen_panel is not None:
+                restore_main_window_flags(self)
+                position = self.pos()
+            if self._mac_summoned_window is None:
+                # Inspect the front app's Space before changing our Dock/activation policy.
+                try:
+                    self._mac_summoned_window = prepare_summoned_window(self)
+                except Exception:
+                    logging.exception("Could not move the translator into the active macOS Space")
+        self._set_macos_dock_visible(True)
         if native_mac:
             from macos_desktop import restore_minimized_window
             restore_minimized_window(self)
@@ -12617,7 +13022,7 @@ class DarkThemeApp(QMainWindow):
         # Changing AppKit's activation policy may relocate a hidden Qt window.
         # Restoring from shadow mode must keep the position chosen by the user.
         if platform_support.IS_MAC:
-            self.move(position)
+            self.move(main_window_position(self, position) if native_mac else position)
         self._window_restore_position = None
         if sys.platform == "win32":
             try:
@@ -12631,11 +13036,31 @@ class DarkThemeApp(QMainWindow):
 
     def minimize_to_taskbar(self):
         """Minimize normally and remember where the toggle key should return."""
+        if getattr(self, '_mac_fullscreen_panel', None) is not None:
+            from macos_desktop import restore_main_window_flags
+            restore_main_window_flags(self)
         self._window_hide_destination = "taskbar"
         if platform_support.IS_MAC and not self.isMinimized():
             self._window_restore_position = self.pos()
         self._set_macos_dock_visible(True)
         self.showMinimized()
+
+    def _restore_hidden_mac_panel(self):
+        if self.isHidden() and self._mac_fullscreen_panel is not None:
+            from macos_desktop import restore_main_window_flags
+            restore_main_window_flags(self)
+            self._window_restore_position = self.pos()
+
+    def _restore_mac_space_if_inactive(self, state=Qt.ApplicationInactive):
+        original = getattr(self, '_mac_summoned_window', None)
+        if original is not None and state != Qt.ApplicationActive:
+            self._mac_summoned_window = None
+            window, behavior, level = original
+            try:
+                window.setLevel_(level)
+                window.setCollectionBehavior_(behavior)
+            except Exception:
+                logging.exception("Could not restore a previous macOS window after deactivation")
 
     def toggle_window_visibility(self):
         """Restore the app, or hide it back to its last destination.
@@ -12647,6 +13072,12 @@ class DarkThemeApp(QMainWindow):
         if not self.isVisible() or bool(self.windowState() & Qt.WindowMinimized):
             self.show_window_from_tray(force_show=True)
             return
+        if (platform_support.IS_MAC and QApplication.platformName() == 'cocoa'
+                and self._mac_fullscreen_panel is None):
+            from macos_desktop import main_window_needs_summon
+            if main_window_needs_summon(self):
+                self.show_window_from_tray(force_show=True)
+                return
         if self._window_hide_destination == "tray" and self.has_tray():
             self.minimize_to_tray()
             return
@@ -12663,7 +13094,8 @@ class DarkThemeApp(QMainWindow):
 
         No dialog when the app is current, when the user skipped this version,
         or when updating is not ours to do (dev build, Microsoft Store)."""
-        if not self.config.get("update_check_on_launch", DEFAULT_CONFIG["update_check_on_launch"]):
+        if getattr(self, "force_quit", False) or not self.config.get(
+                "update_check_on_launch", DEFAULT_CONFIG["update_check_on_launch"]):
             return
         if not getattr(sys, "frozen", False) or portable_paths.is_windows_packaged():
             return
@@ -12683,7 +13115,11 @@ class DarkThemeApp(QMainWindow):
         usable. It remains modal to the main window so startup interactions do
         not compete for focus.
         """
-        if str(self.config.get("last_seen_startup_news_id", "")) == STARTUP_NEWS_ID:
+        seen = self.config.get("last_seen_startup_news_id")
+        # A legacy profile can still receive its first introduction. Once
+        # dismissed, a new set of release notes must respect the opt-out.
+        if (getattr(self, "force_quit", False) or seen == STARTUP_NEWS_ID
+                or (seen and self.config.get("show_update_info") is False)):
             return
         current = getattr(self, "_startup_news_dialog", None)
         if current is not None:
@@ -12698,21 +13134,13 @@ class DarkThemeApp(QMainWindow):
         box = WelcomeDialog(self)
         self._startup_news_dialog = box
 
-        def remember_and_close(_result):
+        def finish_announcement(_result):
             if getattr(self, "_startup_news_dialog", None) is box:
                 self._startup_news_dialog = None
-            self.config["last_seen_startup_news_id"] = STARTUP_NEWS_ID
-            # Retain the version for compatibility with older configurations
-            # and diagnostics, but the stable announcement ID is authoritative.
-            self.config["last_seen_startup_news_version"] = APP_VERSION
-            if box.start_guide_requested:
-                self.config["first_run_guide_completed"] = False
-                self.config["first_run_guide_pending"] = True
-            self.save_config()
             box.deleteLater()
             QTimer.singleShot(150, self._maybe_start_first_run_guide)
 
-        box.finished.connect(remember_and_close)
+        box.finished.connect(finish_announcement)
         box.open()
 
     def _launch_update_worker(self):
@@ -12728,9 +13156,17 @@ class DarkThemeApp(QMainWindow):
             self._launch_update_offer = offer
             self._launch_update_signal.emit(offer['latest_version'])
 
+    def _settings_for_update(self):
+        settings = self.settings_window or self._cached_settings_window
+        if settings is None:
+            from settings_window import SettingsWindow
+            settings = self._cached_settings_window = SettingsWindow(self)
+            settings.hide()
+        return settings
+
     @QtCore.pyqtSlot(str)
     def _on_launch_update_found(self, latest_version):
-        if not latest_version:
+        if not latest_version or getattr(self, "force_quit", False):
             return
         news = getattr(self, "_startup_news_dialog", None)
         if news is not None:
@@ -12747,42 +13183,35 @@ class DarkThemeApp(QMainWindow):
             return
         if getattr(self, "_update_flow_active", False) or latest_version == getattr(self, "_last_offered_update", ""):
             return
+        settings = self.settings_window or getattr(self, '_cached_settings_window', None)
+        dialog = getattr(settings, '_update_progress', None)
+        if isinstance(dialog, QDialog) and dialog.isVisible():
+            return
         if QApplication.activeModalWidget() is not None:
             QTimer.singleShot(1500, lambda: self._on_launch_update_found(latest_version))
             return
         self._last_offered_update = latest_version
-        if self.isVisible() and not self.isMinimized():
-            self.raise_()
-            self.activateWindow()
-        else:
-            self.show_window_from_tray(force_show=True)
-        settings = getattr(self, "settings_window", None)
-        if settings is None or getattr(settings, '_secondary_view_kind', None):
-            self.show_settings()
-            settings = self.settings_window
-        lang = self.current_interface_language
-        from inline_update import result, page
+        # The offer has its own top-level window. Leave the user's main
+        # window in the tray, minimized or on its current page.
+        settings = self._settings_for_update()
+        import update_dialog
         offer = getattr(self, '_launch_update_offer', {})
         if offer.get('latest_version') == latest_version:
             settings._on_update_check_result(json.dumps(offer))
         else:
-            result(settings, update_text(lang, "launch_prompt", latest=latest_version, current=APP_VERSION),
-                   update_text(lang, "launch_update"), settings.check_for_updates,
-                   update_text(lang, "launch_later"), settings._leave_update_page)
-        panel = page(settings)
+            settings._update_offer = None
+            update_dialog.result(settings, 'launch_prompt', latest=latest_version, current=APP_VERSION)
+        dialog = update_dialog.dialog_for(settings)
+
         def skip():
-            self.config["skipped_update_version"] = latest_version
-            self.save_config()
-            settings._leave_update_page()
-        panel.extra.setText(update_text(lang, "launch_skip"))
-        try:
-            panel.extra.clicked.disconnect()
-        except TypeError:
-            pass
-        panel.extra.clicked.connect(skip)
-        panel.extra.show()
+            try_save_preferences(self, {"skipped_update_version": latest_version}, keep_for_session=True)
+            dialog.reject()
+
+        dialog.set_skip(skip)
 
     def _show_pending_update_failure(self):
+        if getattr(self, "force_quit", False):
+            return
         from pathlib import Path
         path = Path(get_data_file("update-failure.txt"))
         if not path.is_file():
@@ -12792,20 +13221,11 @@ class DarkThemeApp(QMainWindow):
             path.unlink()
         except OSError:
             return
-        self.show_settings()
-        self.settings_window._on_update_failed(error)
-
-    def _start_update_from_launch_prompt(self):
-        if getattr(self, "settings_window", None) is None:
-            self.show_settings()
-        settings = getattr(self, "settings_window", None)
-        if settings is None:
-            return
-        # The same download the Update button runs, so there is one code path
-        # that fetches, verifies and applies a release.
-        QTimer.singleShot(150, settings.check_for_updates)
+        self._settings_for_update()._on_update_failed(error)
 
     def _maybe_start_first_run_guide(self):
+        if getattr(self, "force_quit", False):
+            return
         news = getattr(self, "_startup_news_dialog", None)
         if news is not None:
             try:
@@ -12896,7 +13316,7 @@ class DarkThemeApp(QMainWindow):
         if action == "api_connections":
             return getattr(settings_window, "translation_api_button", None)
         if action == "selection_behavior":
-            return getattr(settings_window, "hotkeys_button", None)
+            return getattr(settings_window, "selection_mode_button", None)
         if action == "language_packages":
             return getattr(settings_window, "translation_offline_button", None)
         if action == "hotkeys":
@@ -12944,13 +13364,13 @@ class DarkThemeApp(QMainWindow):
                     changed = True
                 settings = self.settings_window
                 page = GUIDE_SETTING_STEPS.get(action, (None, None, None))[1]
-                if action in {"translator", "result_behavior", "result_window"}:
+                if action in {"translator", "result_behavior", "result_window", "selection_behavior"}:
                     page = PAGE_TRANSLATION
                 elif action in {'language_packages', 'api_connections'}:
                     page = PAGE_APPLICATION
                 elif action in {"ocr_engine", "ocr_behavior"}:
                     page = PAGE_OCR
-                elif action in {"hotkeys", "result_text", "selection_behavior"}:
+                elif action in {"hotkeys", "result_text"}:
                     page = PAGE_APPLICATION
                 elif action == "game_controls":
                     page = PAGE_DYNAMIC
@@ -13236,9 +13656,8 @@ class DarkThemeApp(QMainWindow):
         self._guide_navigate(action)
 
     def skip_first_run_guide(self):
-        self.config["first_run_guide_completed"] = True
-        self.config["first_run_guide_pending"] = False
-        self.save_config()
+        try_save_preferences(self, {"first_run_guide_completed": True, "first_run_guide_pending": False},
+                             keep_for_session=True)
         self._guide_active = False
         self._guide_waiting_action = None
         self._guide_step_timer.stop()
@@ -13351,6 +13770,7 @@ class DarkThemeApp(QMainWindow):
             "fullscreen": self.launch_fullscreen_translate,
             "selection": self.launch_translate_selection,
             "game": self.launch_game_translate,
+            "radial-menu": self.show_radial_menu,
         }
         callback = actions.get(str(command or "").strip())
         if callback is None:
@@ -13500,12 +13920,10 @@ class DarkThemeApp(QMainWindow):
         self._hide_status_signal.connect(self._on_hide_status)
 
     def _on_show_status(self, text):
-        from styled_dialogs import position_popup_near_cursor
+        if getattr(self, "force_quit", False):
+            return
         self._status_dismiss.stop()
-        self._status_label.setText(text)
-        self._status_label.adjustSize()
-        position_popup_near_cursor(self._status_label)
-        self._status_label.show()
+        self._status_label.show_status(text)
 
     def _on_hide_status(self):
         self._status_dismiss.stop()
@@ -13513,6 +13931,8 @@ class DarkThemeApp(QMainWindow):
 
     @QtCore.pyqtSlot(str)
     def _show_copy_notification(self, language_code="", force=False):
+        if getattr(self, "force_quit", False):
+            return
         if not force and not bool(self.config.get("notifications", False)):
             return
         lang = normalize_interface_language(
@@ -13532,39 +13952,16 @@ class DarkThemeApp(QMainWindow):
 
     @QtCore.pyqtSlot(str)
     def _show_copy_failure(self, language_code=''):
+        if getattr(self, "force_quit", False):
+            return
         lang = normalize_interface_language(language_code or self.current_interface_language)
         self._copy_notice.show_message(TRANSLATION_RESULT_DIALOG_TEXT[lang]['copy_failed'],
                                        anchor=QApplication.activeWindow(), success=False)
 
     def _read_primary_selection(self):
-        """Text currently highlighted anywhere on a Linux desktop.
-
-        Qt reads the PRIMARY selection directly; `xclip`/`xsel` are only used
-        when Qt returns nothing, which happens for XWayland clients.
-        """
-        try:
-            clipboard = QApplication.clipboard()
-            text = clipboard.text(clipboard.Selection)
-            if text and text.strip():
-                return text
-        except Exception:
-            pass
-        for command in (["xclip", "-o", "-selection", "primary"], ["xsel", "-p"]):
-            if not shutil.which(command[0]):
-                continue
-            try:
-                completed = subprocess.run(
-                    command,
-                    capture_output=True,
-                    text=True,
-                    timeout=3,
-                    env=platform_support.system_subprocess_env(),
-                )
-                if completed.returncode == 0 and completed.stdout.strip():
-                    return completed.stdout
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-        return ""
+        """Read a manually requested PRIMARY on Wayland or X11 in the worker."""
+        from selection_platform import read_primary_selection
+        return read_primary_selection(use_qt=False, explicit=True)
 
     @_selection_hotkey
     def launch_translate_selection(self, expected_target=None, **request_options):
@@ -13581,6 +13978,8 @@ class DarkThemeApp(QMainWindow):
     def _launch_translate_selection(self, replace_selection=False, preloaded_text=None, expected_target=None,
                                     *, _request_token=None, _hotkey_window=None):
         """Shared selected-text workflow used by the safe and replacement hotkeys."""
+        if getattr(self, "force_quit", False):
+            return False
         preloaded = str(preloaded_text or "").strip()
         if platform_support.IS_MAC and not preloaded:
             from macos_desktop import ensure_permission
@@ -13595,6 +13994,11 @@ class DarkThemeApp(QMainWindow):
             else self._selected_text_translation_pair()
         )
         replace_selection = bool(replace_selection and (platform_support.IS_WINDOWS or platform_support.IS_MAC))
+        if platform_support.IS_LINUX and not preloaded and (_request_token is None or not _request_token.is_set()):
+            # Pin the selection before scheduling the worker. QClipboard belongs
+            # to the GUI thread and the user may select something else meanwhile.
+            from selection_platform import read_qt_primary_selection
+            preloaded = read_qt_primary_selection()
         if platform_support.IS_WINDOWS and (replace_selection or not preloaded):
             # Lazy preparation on the GUI thread; no model or automation
             # object is started at application launch or in a pool worker.
@@ -13616,6 +14020,13 @@ class DarkThemeApp(QMainWindow):
                 except Exception:
                     logging.debug("Could not identify the macOS selection window", exc_info=True)
 
+        # A visible dialog can auto-copy on the GUI thread. A hidden one copies
+        # from this worker. Both must respect copies made during translation.
+        watch_clipboard = (not replace_selection and (platform_support.IS_WINDOWS or platform_support.IS_MAC)
+                           and (self.config.get("copy_translated_text", False)
+                                or result_window_hidden_for(self.config, "selection")))
+        original_sequence = _clipboard_sequence_number() if watch_clipboard else None
+
         def _do_copy_and_translate():
             from PyQt5 import sip
             lang = self.config.get("interface_language", "ru")
@@ -13624,12 +14035,16 @@ class DarkThemeApp(QMainWindow):
             translation_received = False
             edit_target = None
             keep_newer_clipboard = False
+            copy_sequence = original_sequence
 
-            def owner_deleted():
-                return isinstance(self, QtCore.QObject) and sip.isdeleted(self)
+            def owner_closed():
+                # Qt can keep the Python wrapper alive during final teardown.
+                # A hotkey request has no companion cancellation token.
+                return ((isinstance(self, QtCore.QObject) and sip.isdeleted(self))
+                        or getattr(self, "force_quit", False))
 
             def request_cancelled():
-                return owner_deleted() or (_request_token is not None and _request_token.is_set())
+                return owner_closed() or (_request_token is not None and _request_token.is_set())
 
             def show_status(message):
                 if request_cancelled():
@@ -13649,8 +14064,10 @@ class DarkThemeApp(QMainWindow):
             def show_result(*payload):
                 if request_cancelled():
                     return
-                if _request_token is not None:
-                    self._companion_selection_result_signal.emit(_request_token, payload)
+                sequence = copy_sequence if payload[1] else None
+                delivery = getattr(self, '_companion_selection_result_signal', None)
+                if delivery is not None and (_request_token is not None or sequence is not None):
+                    delivery.emit(_request_token, (sequence, payload))
                 else:
                     self._show_selection_signal.emit(*payload)
 
@@ -13790,7 +14207,8 @@ class DarkThemeApp(QMainWindow):
                         return
                     if (replace_selection and self.config.get("replace_selection_select_all") is True):
                         if not select_all_text_in_foreground(
-                                selection_window, **({'expected_edit_target': edit_target}
+                                selection_window, cancel_callback=request_cancelled,
+                                **({'expected_edit_target': edit_target}
                                                     if platform_support.IS_WINDOWS else {})):
                             if platform_support.IS_WINDOWS and expected_target_is_active():
                                 reject_editor_target()
@@ -13815,8 +14233,17 @@ class DarkThemeApp(QMainWindow):
                         return
 
                     def ready_to_copy():
-                        return (capture_target_is_active() and (cleared_sequence is None
-                                or _clipboard_sequence_number() == cleared_sequence))
+                        if not capture_target_is_active():
+                            return False
+                        # A grid cell and its inline text editor can share the
+                        # same HWND. Do not copy if releasing modifiers opened
+                        # an editor after the original selection was captured.
+                        if (platform_support.IS_WINDOWS and edit_target is None
+                                and _windows_edit_target(selection_window) is not None):
+                            return reject_focus_change()
+                        if cleared_sequence is not None and _clipboard_sequence_number() != cleared_sequence:
+                            return False
+                        return not platform_support.IS_WINDOWS or expected_target_is_active()
 
                     if not _copy_from_focused_target(ready_to_copy):
                         restore_captured_clipboard(force=True)
@@ -13863,12 +14290,20 @@ class DarkThemeApp(QMainWindow):
                     return
                 original_selection = text
                 text = text.strip()
+                if watch_clipboard and clipboard_preservation is not None:
+                    # The explicit copy fallback legitimately advanced the
+                    # sequence. Its own claim is checked again after the wait.
+                    copy_sequence = _clipboard_sequence_number()
                 if request_cancelled():
                     restore_captured_clipboard(force=True)
                     return
                 # Show status
                 lang = self.config.get("interface_language", "ru")
-                status_msg = ui_text(lang, "translating")
+                if _request_token is not None:
+                    from assistant_text import assistant_text
+                    status_msg = assistant_text(lang, 'activity_busy')
+                else:
+                    status_msg = ui_text(lang, "translating")
                 show_status(status_msg)
                 print(f"[SEL] translating {source_code}->{target_code}, {len(text)} chars...")
                 from translater import translate_text
@@ -13880,12 +14315,26 @@ class DarkThemeApp(QMainWindow):
                 hide_status()
                 print(f"[SEL] result: {len(translated) if translated else 0} chars")
                 if not str(translated or "").strip():
-                    restore_captured_clipboard(force=True)
+                    if _request_token is not None:
+                        # The persistent panel displays failure on completion
+                        # and can re-enable its buttons immediately.
+                        restore_captured_clipboard(force=True)
+                    else:
+                        from assistant_text import assistant_text
+                        stop_capture(assistant_text(lang, 'activity_error'))
                     return
                 translation_received = True
 
                 save_translation_history(text, translated, target_code)
 
+                if request_cancelled():
+                    restore_captured_clipboard(force=True)
+                    return
+                if watch_clipboard and not keep_newer_clipboard:
+                    if clipboard_preservation is not None:
+                        keep_newer_clipboard = not clipboard_preservation.owns_clipboard()
+                    elif copy_sequence is not None:
+                        keep_newer_clipboard = _clipboard_sequence_number() != copy_sequence
                 if keep_newer_clipboard:
                     show_result(translated, False, lang, self.config.get('theme', 'Темная'),
                                 text, source_code, target_code)
@@ -13899,14 +14348,18 @@ class DarkThemeApp(QMainWindow):
                         original_selection, translated, selection_window,
                         clipboard_preservation=clipboard_preservation,
                         **({'expected_edit_target': edit_target} if platform_support.IS_WINDOWS else {}),
-                        **({'cancel_callback': request_cancelled} if _request_token is not None else {}),
+                        cancel_callback=request_cancelled,
                     )
                     if request_cancelled():
                         restore_captured_clipboard(force=True)
                         return
-                    if reason == "clipboard_changed":
-                        # Another copy took ownership during the final focus check.
-                        # Keep it and give the user the finished translation.
+                    if reason == "clipboard_changed" or (
+                        not replacement_succeeded and clipboard_preservation is not None
+                        and not clipboard_preservation.owns_clipboard()
+                    ):
+                        # A focus or editor change can reject the paste before
+                        # it checks the clipboard. Don't overwrite a newer copy
+                        # with a fallback write, even if its text is identical.
                         show_result(translated, False, lang, self.config.get('theme', 'Темная'),
                                     text, source_code, target_code)
                         return
@@ -13978,7 +14431,7 @@ class DarkThemeApp(QMainWindow):
                 # unrelated hotkey must not complete the panel's active job.
                 succeeded = translation_received and not request_cancelled()
                 try:
-                    if not owner_deleted():
+                    if not owner_closed():
                         if _request_token is not None:
                             self._companion_selection_finished_signal.emit(_request_token, succeeded)
                         if expected_target is not None:
@@ -13986,7 +14439,7 @@ class DarkThemeApp(QMainWindow):
                             if finished is not None:
                                 finished.emit(succeeded)
                 except RuntimeError:
-                    if not owner_deleted():
+                    if not owner_closed():
                         raise
 
         threading.Thread(target=_do_copy_and_translate, daemon=True).start()
@@ -14003,13 +14456,20 @@ class DarkThemeApp(QMainWindow):
             self._hide_status_signal.emit()
 
     @QtCore.pyqtSlot(object, object)
-    def _show_companion_selection_result(self, token, payload):
-        if not token.is_set():
-            self._show_selection_signal.emit(*payload)
+    def _show_companion_selection_result(self, token, delivery):
+        if getattr(self, "force_quit", False) or (token is not None and token.is_set()):
+            return
+        sequence, payload = delivery
+        if sequence is not None and _clipboard_sequence_number() != sequence:
+            # A user copy can also arrive between the worker and this Qt slot.
+            payload = (payload[0], False, *payload[2:])
+        self._show_selection_signal.emit(*payload)
 
     def _show_selection_translation(self, translated, auto_copy, lang, theme,
                                     source_text="", source_lang="", target_lang=""):
         """Show translation dialog from selection (called in UI thread)."""
+        if getattr(self, "force_quit", False):
+            return
         try:
             show_translation_dialog(
                 self,
@@ -14035,23 +14495,9 @@ class DarkThemeApp(QMainWindow):
         self.hotkey_thread = HotkeyListenerThread(self.config.get("ocr_hotkeys", "Ctrl+O"), self.launch_ocr)
         self.hotkey_thread.start()
 
-    def hotkey_registration_identity(self, shortcut, *, existing_key=None):
-        """Compare physical bindings without registering or stopping a listener."""
-        if not shortcut or not (platform_support.IS_WINDOWS or platform_support.IS_MAC):
-            return None
-        existing = getattr(self, existing_key + '_thread', None) if existing_key else None
-        if (isinstance(existing, HotkeyListenerThread) and existing.hotkey_str.strip() == shortcut.strip()
-                and existing.is_alive()):
-            # A layout can change without changing an already-registered Win32 key.
-            double_tap, modifiers, key = existing._double_tap, existing.modifiers, existing.vk
-        else:
-            from double_tap_hotkeys import parse_double_tap
-            double_tap = parse_double_tap(shortcut) if platform_support.IS_WINDOWS else None
-            modifiers, key = (0, double_tap[1]) if double_tap else HotkeyListenerThread.parse_hotkey(shortcut)
-        return (bool(double_tap), modifiers, key) if key is not None else None
-
     def restart_all_hotkey_listeners(self):
         """Re-register every configurable global shortcut after an import."""
+        _cancel_pending_hotkey_replacements(self)
         self._pending_hotkey_registration_errors = []
         timer = getattr(self, '_hotkey_registration_error_timer', None)
         if timer is not None:
@@ -14066,6 +14512,7 @@ class DarkThemeApp(QMainWindow):
             ("translate_replace_selection_hotkey_thread", "translate_replace_selection_hotkey", self.launch_translate_replace_selection, 6),
             ("toggle_window_hotkey_thread", "toggle_window_hotkey", self.toggle_window_visibility, 5),
             ("game_translate_hotkey_thread", "game_translate_hotkey", self.launch_game_translate, 7),
+            ("radial_menu_hotkey_thread", "radial_menu_hotkey", getattr(self, "show_radial_menu", None), 8),
         )
         for attribute, _key, _callback, _hotkey_id in bindings:
             thread = getattr(self, attribute, None)
@@ -14081,7 +14528,7 @@ class DarkThemeApp(QMainWindow):
         listener_class = getattr(self, "HotkeyListenerThread", HotkeyListenerThread)
         for attribute, key, callback, hotkey_id in bindings:
             shortcut = str(self.config.get(key, "") or "").strip()
-            if not shortcut:
+            if not shortcut or callback is None:
                 continue
             thread = None
             try:
@@ -14253,8 +14700,9 @@ class DarkThemeApp(QMainWindow):
         for name in ("flag_button", "theme_button", "document_button", "help_button", "settings_button"):
             control = getattr(self, name, None)
             if control is not None:
-                set_widget_stylesheet(control, styled_transparent_button_qss(
-                    is_dark, theme=self.current_theme))
+                set_widget_stylesheet(control, styled_transparent_button_qss(is_dark, theme=self.current_theme))
+        if hasattr(self, 'assistant_preview'):
+            set_widget_stylesheet(self.assistant_preview.button, styled_transparent_button_qss(is_dark, theme=self.current_theme))
         if picker is not None:
             self.update_interface_language_button()
 
@@ -14527,6 +14975,9 @@ class DarkThemeApp(QMainWindow):
                     self.config.pop('theme', None)
                 else:
                     self.config['theme'] = previous_config_theme
+                settings = self.settings_window or self._cached_settings_window
+                if settings is not None and not sip.isdeleted(settings):
+                    settings._sync_theme_combo(previous_theme)
                 raise
             yield 'theme'
             self.apply_theme()
@@ -14735,9 +15186,8 @@ class DarkThemeApp(QMainWindow):
         if importer is not None:
             importer.cancel()
         self.current_interface_language = language_code
-        self.config["interface_language"] = language_code
         follow_default_translation_language(self.config, language_code)
-        self.save_config()
+        try_save_preferences(self, {"interface_language": language_code}, keep_for_session=True)
         self.refresh_interface_language_ui()
         if self.settings_window is not None:
             refresh = getattr(self.settings_window, 'refresh_current_language', None)
@@ -14773,7 +15223,7 @@ class DarkThemeApp(QMainWindow):
         colors = button_palette(dark, theme=theme)
         dialog = CenteredFramelessDialog(self, drag_height=54)
         dialog.setObjectName('helpDialogRoot')
-        dialog.setWindowTitle(help_action_text(lang, 'title'))
+        dialog.setWindowTitle(f"{help_action_text(lang, 'title')} V {APP_VERSION}")
         dialog.setFixedSize(620, 520)
         dialog.setWindowIcon(load_icon(resource_path('icons/icon.ico')))
         outer = QVBoxLayout(dialog)
@@ -14792,7 +15242,7 @@ class DarkThemeApp(QMainWindow):
         layout.setContentsMargins(16, 12, 16, 14)
         layout.setSpacing(12)
         header = QHBoxLayout()
-        title = QLabel(help_action_text(lang, 'title'))
+        title = QLabel(dialog.windowTitle())
         title.setStyleSheet('font-size:18px; font-weight:600;')
         header.addWidget(title)
         header.addStretch(1)
@@ -14914,9 +15364,11 @@ class DarkThemeApp(QMainWindow):
         QTimer.singleShot(120, self.start_first_run_guide)
 
     def start_first_run_guide(self):
-        self.config["first_run_guide_completed"] = False
-        self.config["first_run_guide_pending"] = True
-        self.save_config()
+        if getattr(self, "force_quit", False):
+            return
+        try_save_preferences(self, {"first_run_guide_completed": False, "first_run_guide_pending": True},
+                             keep_for_session=True)
+        self._guide_step_timer.stop()
         self._guide_active = False
         self._guide_step_index = 0
         self._guide_waiting_action = None
@@ -15066,9 +15518,6 @@ class DarkThemeApp(QMainWindow):
             except RuntimeError:
                 area = None
         pairs = list(getattr(self, "main_hotkey_references", {}).values())
-        preview = getattr(self, 'assistant_preview', None)
-        if preview is not None:
-            pairs.append(preview.button)
         row_heights = []
         for pair in pairs:
             try:
@@ -15085,11 +15534,8 @@ class DarkThemeApp(QMainWindow):
                 pair.value_label.setStyleSheet(
                     f"font-size: 12px; font-weight:bold; color:{shortcut}; background:transparent; border:none; padding:0; margin:0;"
                 )
-                # Measure text rows first. A mascot thumbnail must fit that
-                # height rather than enlarging the final row of the legend.
                 row_heights.append(max(pair.caption_label.sizeHint().height(),
-                    pair.value_label.fontMetrics().height() if preview is not None and pair is preview.button
-                    else pair.value_label.sizeHint().height()))
+                                       pair.value_label.sizeHint().height()))
             except RuntimeError:
                 continue
 
@@ -15099,9 +15545,6 @@ class DarkThemeApp(QMainWindow):
                 for label in (pair.caption_label, pair.value_label):
                     label.setFixedHeight(row_height)
                 pair.setFixedHeight(row_height + 1)
-            if preview is not None:
-                preview.setFixedHeight(row_height + 1)
-                preview._update_thumbnail()
 
         if isinstance(area, QFrame) and area.layout() is not None:
             area.ensurePolished()
@@ -15169,6 +15612,16 @@ class DarkThemeApp(QMainWindow):
         return box.clickedButton() is open_button
 
     def _offer_hotkey_settings(self, config_key, action_name):
+        if config_key == "radial_menu_hotkey":
+            from radial_settings import RadialSettingsDialog
+            dialog = RadialSettingsDialog(self)
+            try:
+                accepted = dialog.exec_() == QDialog.Accepted
+                if accepted:
+                    self.show_main_screen()
+                return accepted
+            finally:
+                dialog.deleteLater()
         hotkey = str(self.config.get(config_key, "") or "").strip()
         if not self._confirm_open_hotkey_settings(action_name, hotkey):
             return False
@@ -15251,7 +15704,7 @@ class DarkThemeApp(QMainWindow):
             'ocr_engine', 'translator_engine', 'api_providers',
             'copy_hotkey', 'translate_hotkey', 'fullscreen_translate_hotkey',
             'game_translate_hotkey', 'translate_selection_hotkey',
-            'translate_replace_selection_hotkey', 'toggle_window_hotkey',
+            'translate_replace_selection_hotkey', 'toggle_window_hotkey', 'radial_menu_hotkey', 'radial_menu_enabled',
             'main_assistant_visible', 'desktop_assistant_mascot', 'desktop_assistant_reactions',
             'hotkey_language_editor_mode', 'main_translation_source_language',
             'main_translation_target_language', 'ocr_translate_source_language',
@@ -15285,9 +15738,13 @@ class DarkThemeApp(QMainWindow):
                     widget.deleteLater()
             self._main_page_widgets = ()
         self.main_layout.setContentsMargins(14, 48, 14, 14)
-        self.main_layout.setSpacing(8)
+        self.main_layout.setSpacing(7)
         self.settings_window = None
         self.set_settings_button_to_settings()
+        if not reuse:
+            self.assistant_preview.language = self.current_interface_language
+            self.assistant_preview.set_mascot(self.config.get('desktop_assistant_mascot'))
+        self.assistant_preview.setVisible(self.config.get('main_assistant_visible', True) is True)
         if reuse:
             for widget in cached:
                 self.main_layout.addWidget(widget)
@@ -15338,8 +15795,9 @@ class DarkThemeApp(QMainWindow):
         )
         self.mainShortcutSectionTitle.setObjectName("mainShortcutSectionTitle")
         self.mainShortcutSectionTitle.setFixedHeight(18)
+        self.mainShortcutSectionTitle.setContentsMargins(6, 0, 6, 0)
         self.mainShortcutSectionTitle.setAlignment(Qt.AlignCenter)
-        shortcut_section_layout.addWidget(self.mainShortcutSectionTitle)
+        shortcut_section_layout.addWidget(self.mainShortcutSectionTitle, 0, Qt.AlignHCenter)
         self.main_shortcut_section_title = self.mainShortcutSectionTitle
 
         self.label = None
@@ -15362,9 +15820,6 @@ class DarkThemeApp(QMainWindow):
         hotkey_row = QHBoxLayout()
         hotkey_row.setContentsMargins(0, 0, 0, 0)
         hotkey_row.setSpacing(6)
-        shortcut_header = QHBoxLayout()
-        shortcut_header.setContentsMargins(0, 0, 0, 0)
-        shortcut_header.setSpacing(8)
         self.hotkey_language_bar.setToolTip(
             tooltip_text(hotkey_language_text(self.current_interface_language, "bar_hint"))
         )
@@ -15381,9 +15836,8 @@ class DarkThemeApp(QMainWindow):
                 Qt.ToolTipRole,
             )
         self.hotkey_mode_combo.setFixedWidth(160)
-        shortcut_header.setContentsMargins(8, 0, 8, 0)
-        shortcut_section_layout.addLayout(shortcut_header)
-        self.hotkey_source_combo = DropDownCombo()
+        self.hotkey_source_combo = OcrSourceCombo()
+        self.hotkey_source_combo.packagesRequested.connect(self._open_hotkey_ocr_packages)
         self.hotkey_source_combo.setMaxVisibleItems(9)
         self.hotkey_target_combo = DropDownCombo()
         self.hotkey_target_combo.setMaxVisibleItems(9)
@@ -15636,7 +16090,11 @@ class DarkThemeApp(QMainWindow):
         game_hk = self.config.get("game_translate_hotkey", "") or not_set
         sel_hk = self.config.get("translate_selection_hotkey", "") or not_set
         toggle_hk = self.config.get("toggle_window_hotkey", "") or not_set
-        # All seven registered actions remain visible in the fixed main window.
+        from radial_text import radial_text
+        radial_caption = main_hotkey_compact_caption(lang, 'radial')
+        radial_hk = '' if platform_support.IS_LINUX else self.config.get('radial_menu_hotkey', '')
+        if not radial_hk:
+            radial_hk = radial_text(lang, 'chord' if self.config.get('radial_menu_enabled') is True else 'setup')
         replace_hk = self.config.get("translate_replace_selection_hotkey", "") or not_set
 
         tr_names = {
@@ -15697,6 +16155,7 @@ class DarkThemeApp(QMainWindow):
         game_reference = self._create_main_hotkey_pair(
             main_hotkey_compact_caption(lang, "game"), game_hk, compact=True
         )
+        radial_reference = self._create_main_hotkey_pair(radial_caption, radial_hk, compact=True)
         self.main_hotkey_references = {
             "copy": r1_copy,
             "ocr": r1_translate,
@@ -15705,6 +16164,7 @@ class DarkThemeApp(QMainWindow):
             "game": game_reference,
             "selection": r2_selection,
             "replace": r2_replace,
+            "radial": radial_reference,
         }
         self.replace_hotkey_reference = r2_replace
         for help_key, pair in (
@@ -15715,8 +16175,11 @@ class DarkThemeApp(QMainWindow):
             ("game", game_reference),
             ("selection", r2_selection),
             ("replace", r2_replace),
+            ("radial", radial_reference),
         ):
-            help_text = f"{hotkey_settings_prompt_text(lang, 'edit_hint')}\n{main_hotkey_tooltip(lang, help_key)}"
+            hint = radial_text(lang, 'help') if help_key == 'radial' else main_hotkey_tooltip(lang, help_key)
+            edit = radial_text(lang, 'configure') if help_key == 'radial' else hotkey_settings_prompt_text(lang, 'edit_hint')
+            help_text = f"{edit}\n{hint}"
             help_value = tooltip_text(help_text)
             pair.setToolTip(help_value)
             pair.setAccessibleDescription(help_text)
@@ -15731,6 +16194,7 @@ class DarkThemeApp(QMainWindow):
             (r2_selection, "translate_selection_hotkey", ui_text(lang, "hotkey_selection")),
             (r2_replace, "translate_replace_selection_hotkey", ui_text(lang, "hotkey_replace")),
             (r1_toggle, "toggle_window_hotkey", ui_text(lang, "hotkey_toggle")),
+            (radial_reference, "radial_menu_hotkey", radial_caption),
         )
         for pair, config_key, action_name in hotkey_bindings:
             self._connect_main_hotkey_pair(pair, config_key, action_name)
@@ -15807,14 +16271,6 @@ class DarkThemeApp(QMainWindow):
                 used.add(key)
         slot_order = (slot_order + [None] * 8)[:8]
         self.main_hotkey_slot_order = list(slot_order)
-        from assistant_preview import AssistantPreview
-        self.assistant_preview = AssistantPreview(self, lang, self.main_hotkey_area)
-        self.assistant_preview.settings_requested.connect(self._offer_mascot_settings)
-        self.assistant_preview.dismiss_requested.connect(lambda: self.set_main_assistant_visible(False))
-        preview_slot = slot_order.index(None)
-        self.assistant_preview.button.setProperty('lastShortcutRow', preview_slot // 2 == 3)
-        hotkey_grid.addWidget(self.assistant_preview, preview_slot // 2, preview_slot % 2)
-        self.assistant_preview.setVisible(self.config.get('main_assistant_visible', True) is True)
         for slot, key in enumerate(slot_order):
             if key is None:
                 continue
@@ -15878,7 +16334,7 @@ class DarkThemeApp(QMainWindow):
         detail = str(state.get('text') or '')
         tray = getattr(self, 'tray_icon', None)
         if tray is not None:
-            tray.setToolTip('ClicknTranslate' + ('\n' + detail if active and detail else ''))
+            tray.setToolTip(APP_WINDOW_TITLE + ('\n' + detail if active and detail else ''))
         button = getattr(self, 'main_engine_task_button', None)
         try:
             if button is None:
@@ -15926,6 +16382,7 @@ class DarkThemeApp(QMainWindow):
     def show_settings(self):
         self._remember_interface_language_panel()
         self._close_interface_language_picker(restore_focus=False)
+        self.assistant_preview.hide()
         importer = getattr(self, '_image_importer', None)
         if importer is not None:
             importer.cancel()
@@ -16287,6 +16744,10 @@ class DarkThemeApp(QMainWindow):
         menu = QMenu(self)
         self._apply_main_context_menu_style(menu)
         self._add_document_context_actions(menu)
+        from radial_text import radial_text
+        menu.addSeparator()
+        menu.addAction(radial_text(self.current_interface_language, 'title')).triggered.connect(
+            lambda: QTimer.singleShot(0, self.show_radial_menu))
         prepare_native_popup(menu, global_pos)
         menu.exec_(global_pos)
         menu.deleteLater()
@@ -16476,6 +16937,8 @@ class DarkThemeApp(QMainWindow):
             event.accept()
 
     def _invoke_callback_safely(self, cb):
+        if getattr(self, 'force_quit', False) is True:
+            return
         try:
             cb()
         except Exception:
@@ -16511,6 +16974,9 @@ class DarkThemeApp(QMainWindow):
     def _flush_hotkey_registration_errors(self):
         from PyQt5 import sip
         if sip.isdeleted(self) or getattr(self, '_hotkey_error_dialog_open', False):
+            return
+        if getattr(self, '_shadow_start_pending', False):
+            # Keep ownership/cancellation information until the first open.
             return
         pending = list(dict.fromkeys(
             text for text, cancelled in self._pending_hotkey_registration_errors
@@ -16564,31 +17030,50 @@ class DarkThemeApp(QMainWindow):
             event.ignore()
             settings._handle_update_progress_close_attempt()
             return
-        if not self.force_quit and self.has_tray():
-            # Сворачиваем в трей вместо закрытия
+        # A shell restart can change tray availability during a single close.
+        # Base both the decision and the hide on the same observation.
+        quit_on_close = not self.force_quit
+        if quit_on_close and self.has_tray():
             event.ignore()
-            self.minimize_to_tray()
-            # Опционально: показать уведомление при первом сворачивании (можно добавить позже)
+            self.minimize_to_tray(tray_available=True)
             return
         # Terminal close owns cancellation, unlike the tray hide above. A
         # completion already queued on Qt must not copy, save or reopen UI.
         self.force_quit = True
+        _cancel_pending_hotkey_replacements(self)
+        self._autostart_sync_pending = False
+        self._autostart_revision = getattr(self, '_autostart_revision', 0) + 1
+        self._guide_active = False
+        for name in ('_guide_step_timer', '_hotkey_registration_error_timer', '_update_recheck_timer',
+                     '_status_dismiss'):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.stop()
+        for name in ('_status_label', '_copy_notice'):
+            popup = getattr(self, name, None)
+            if popup is not None:
+                popup.hide()
+        selection = getattr(self, '_selection_quick_translate', None)
+        if selection is not None:
+            selection.dispose()
+            self._selection_quick_translate = None
         if getattr(self, '_main_translation_running', False):
             self._main_discard_result = True
             self._argos_cancel_requested.set()
+        radial = getattr(self, '_radial_menu', None)
+        if radial is not None:
+            radial.dispose()
         importer = getattr(self, '_image_importer', None)
         if importer is not None:
             importer.cancel()
-        if not getattr(self, '_background_services', True):
-            self.save_config()
-            super().closeEvent(event)
-            return
-
-        # Если force_quit=True, то выполняем полноценный выход
         assistant = getattr(self, '_desktop_assistant', None)
         if assistant is not None:
             assistant.dispose()
             self._desktop_assistant = None
+        if not getattr(self, '_background_services', True):
+            _save_profile_if_possible(self, "shutdown")
+            super().closeEvent(event)
+            return
         try:
             if hasattr(self, "hotkey_thread") and self.hotkey_thread is not None:
                 self.hotkey_thread.stop()
@@ -16640,6 +17125,13 @@ class DarkThemeApp(QMainWindow):
         except Exception as e:
             print(f"Error stopping dynamic translation hotkey thread: {e}")
         try:
+            listener = getattr(self, 'radial_menu_hotkey_thread', None)
+            if listener is not None:
+                listener.stop()
+                listener.join(timeout=0.5)
+        except Exception:
+            logging.exception("Could not stop the radial menu shortcut")
+        try:
             from mode_coordinator import stop_active_mode
             stop_active_mode()
         except Exception:
@@ -16648,11 +17140,17 @@ class DarkThemeApp(QMainWindow):
             pass
         from ocr_readiness import SERVICE
         SERVICE.shutdown()
-        self.save_config()
+        _save_profile_if_possible(self, "shutdown")
         tray_icon = getattr(self, "tray_icon", None)
         if tray_icon is not None:
             tray_icon.hide()  # Убираем иконку из трея
         event.accept()
+        if quit_on_close:
+            # setQuitOnLastWindowClosed(False) keeps the tray app alive.
+            # Without a tray the close button must also exit the event loop.
+            app = QApplication.instance()
+            if app is not None and app.thread().loopLevel():
+                app.quit()
 
     def exit_app(self):
         """Полный выход из приложения (вызывается из трея)."""
@@ -16665,21 +17163,27 @@ class DarkThemeApp(QMainWindow):
     def _confirm_argos_package_install(self, pair_label):
         from translation_availability import MissingProvider, offer_provider_recovery
         source, target = (part.strip().lower() for part in pair_label.split('→'))
+        context = _main_recovery_context(self)
+        if context is None:
+            return False
         choice = offer_provider_recovery(self, MissingProvider('argos', source, target),
                                          TRANSLATION_PROVIDER_OPTIONS, self.current_interface_language,
                                          allow_download=True)
+        if context != _main_recovery_context(self):
+            return False
         if choice == 'download':
             return True
         if choice == 'install':
             _open_translation_packages(self, 'argos', source, target)
-        elif choice:
-            self._set_translation_provider(choice)
+        elif choice and self._set_translation_provider(choice):
             self.translate_input_text()
         return False
 
     def _set_translation_provider(self, engine):
-        self.config['translator_engine'] = engine
-        self.save_config()
+        # Retries read the active provider from the persisted profile. A failed
+        # switch must never retry on a different service or leak into a later save.
+        if not try_save_preferences(self, {'translator_engine': engine}):
+            return False
         invalidate_config_cache()
         self._retire_main_translation_if_changed()
         panel = getattr(self, 'main_engine_status_panel', None)
@@ -16689,6 +17193,7 @@ class DarkThemeApp(QMainWindow):
         settings = getattr(self, '_cached_settings_window', None)
         if settings is not None:
             settings._set_translator_combo_silently(engine)
+        return True
 
     def _show_argos_progress(self, text, percent=0, determinate=False):
         if self._argos_progress is None:
@@ -16807,6 +17312,7 @@ class DarkThemeApp(QMainWindow):
     def _finish_main_translation_state(self, translated_text=None, error=''):
         self._main_request_context = None
         self._main_previous_snapshot = None
+        self._main_retry_context = None
         package_task = self._argos_install_required
         self._update_main_preview_windows(translated_text, error=error)
         self._main_translation_running = False
@@ -16898,11 +17404,13 @@ class DarkThemeApp(QMainWindow):
                 settings.show_ocr_language_manager('argos', source_code, target_code)
                 return
         if engine != 'argos':
+            context = _main_recovery_context(self)
             chosen = _resolve_translation_provider(self, engine, source_code, target_code, self.current_interface_language)
-            if not chosen:
+            if not chosen or context is None or context != _main_recovery_context(self):
                 return
             if chosen != engine:
-                self._set_translation_provider(chosen)
+                if not self._set_translation_provider(chosen):
+                    return
                 engine = chosen
         pair_label = f"{source_code.upper()}→{target_code.upper()}"
 
@@ -16912,6 +17420,7 @@ class DarkThemeApp(QMainWindow):
         provider_request_id = self._main_provider_request_id
         self._main_request_context = _main_translation_context(self)
         self._main_previous_snapshot = getattr(self, '_main_result_snapshot', None)
+        self._main_retry_context = _main_recovery_context(self)
         notify_activity(self, 'busy')
         self._argos_install_required = not package_installed
         self._argos_cancel_enabled = not package_installed
@@ -17038,15 +17547,17 @@ class DarkThemeApp(QMainWindow):
             self._on_argos_translation_cancelled()
             return
         background = self._argos_install_required and getattr(self._argos_progress, '_user_minimized', False)
+        context = self._main_retry_context
         self._finish_main_translation_state(error=issue.message(self.current_interface_language))
-        if background:
-            return  # The download center already shows the failure and its cause.
+        if background or context is None or context != _main_recovery_context(self):
+            return  # Never offer to send a newer draft to an alternative provider.
         from translation_availability import offer_provider_recovery
         chosen = offer_provider_recovery(self, issue, TRANSLATION_PROVIDER_OPTIONS, self.current_interface_language)
+        if context != _main_recovery_context(self):
+            return
         if chosen == 'install':
             _open_translation_packages(self, issue.engine, issue.source, issue.target)
-        elif chosen:
-            self._set_translation_provider(chosen)
+        elif chosen and self._set_translation_provider(chosen):
             self.translate_input_text()
 
     @QtCore.pyqtSlot(str)
@@ -17114,8 +17625,14 @@ class DarkThemeApp(QMainWindow):
         except RuntimeError:
             pass
 
-    def minimize_to_tray(self):
-        if not self.has_tray():
+    def minimize_to_tray(self, *, tray_available=None):
+        if tray_available is None:
+            tray_available = self.has_tray()
+        # At Windows login a missing tray may be temporary. Even calling
+        # showMinimized() here can flash a never-shown window. A manual
+        # shortcut still restores this instance while Explorer is starting.
+        waiting_for_shell = platform_support.IS_WINDOWS and getattr(self, '_shadow_start_pending', False)
+        if not tray_available and not waiting_for_shell:
             # Hiding without a tray icon would leave no way to bring the app
             # back, so minimize to the taskbar instead.
             self.minimize_to_taskbar()
@@ -17227,7 +17744,7 @@ def _warm_up_ocr_after_window_is_visible():
     try:
         config = get_cached_config()
         logging.info("=" * 50)
-        logging.info("ClicknTranslate Started")
+        logging.info("%s started", APP_WINDOW_TITLE)
         logging.info(f"OCR Engine: {config.get('ocr_engine', 'Windows').upper()}")
         logging.info(f"Translator: {config.get('translator_engine', 'Google').upper()}")
         logging.info(f"OCR Language: {config.get('last_ocr_language', 'ru').upper()}")
@@ -17284,7 +17801,11 @@ if __name__ == "__main__":
     if (platform_support.IS_LINUX or platform_support.IS_MAC) and not LAYOUT_EDITOR_MODE:
         import single_instance
 
-        _forward_status = single_instance.send_command_status(_requested_shortcut_action or "show")
+        # A second login entry can race the first launch after a migration.
+        # Observe ownership without opening a deliberately hidden window.
+        _probe_only = not _requested_shortcut_action and _started_from_autostart()
+        _forward_status = single_instance.send_command_status(
+            _requested_shortcut_action or "show", probe_only=_probe_only)
         if _forward_status is single_instance.CommandStatus.ACCEPTED:
             if _requested_shortcut_action or _started_from_autostart():
                 sys.exit(0)  # A desktop action is forwarded without an interactive prompt.
@@ -17310,7 +17831,8 @@ if __name__ == "__main__":
         if not _command_server.bind():
             # The first connect admitted nothing. Another launch may have won
             # ownership meanwhile; forwarding once here cannot replay that call.
-            _forward_status = single_instance.send_command_status(_requested_shortcut_action or "show")
+            _forward_status = single_instance.send_command_status(
+                _requested_shortcut_action or "show", probe_only=_probe_only)
             if _forward_status is single_instance.CommandStatus.ACCEPTED:
                 if _requested_shortcut_action or _started_from_autostart():
                     sys.exit(0)
@@ -17332,9 +17854,9 @@ if __name__ == "__main__":
         from instance_lifecycle import WindowsInstanceGuard
         _instance_guard = WindowsInstanceGuard()
         if not _instance_guard.acquire():
-            if _restore_same_install():
+            if _started_from_autostart() or _restore_same_install():
                 sys.exit(0)
-            if _started_from_autostart() or not _replace_existing_instance():
+            if not _replace_existing_instance():
                 _bring_existing_to_front()
                 sys.exit(0)
             if not _instance_guard.acquire():
@@ -17385,6 +17907,8 @@ if __name__ == "__main__":
             dispose_native_application(app)
         sys.exit(75)
     _main_window_ref = window
+    if _single_instance_event_filter is not None:
+        _single_instance_event_filter.set_ready()
     if platform_support.IS_MAC:
         from macos_desktop import install_dock_reopen_handler
         app._mac_reopen_handler = install_dock_reopen_handler(
@@ -17400,8 +17924,15 @@ if __name__ == "__main__":
         window.show()
         from layout_editor import start_layout_editor
         _layout_editor_panel = start_layout_editor(window)
-    elif _should_start_in_shadow_mode(window.start_minimized, show_after_update):
-        window.minimize_to_tray()
+    elif (_should_start_in_shadow_mode(window.start_minimized, show_after_update)
+          or (_requested_shortcut_action == "radial-menu" and not show_after_update)):
+        # A desktop shortcut can open the wheel over the user's selection on a cold start.
+        if _requested_shortcut_action == 'radial-menu' and app.platformName().startswith('wayland') and not window.has_tray():
+            # Compositors with no system tray can ignore showMinimized() and
+            # cover the source application. The launcher can always reopen us.
+            window.hide()
+        else:
+            window.minimize_to_tray()
     else:
         window.show()
         if show_after_update:

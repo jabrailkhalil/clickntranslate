@@ -138,7 +138,7 @@ def test_sleep_or_invalid_display_handle_stops_before_querying_bounds_and_can_re
 def test_native_cocoa_captures_only_the_generated_color_marker():
     from PyQt5.QtTest import QTest
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = QtWidgets.QApplication.instance()
     if app.platformName() != 'cocoa' or not macos_desktop.permission_granted('screen'):
         pytest.skip('requires existing Screen Recording permission on the Cocoa runner')
     for screen in app.screens():

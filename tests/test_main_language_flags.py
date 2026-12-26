@@ -5,6 +5,7 @@ import pytest
 from PyQt5 import QtCore,QtWidgets
 
 import main
+from engine_center import text as engine_text
 from languages import get_language, language_code_from_name, language_display_name
 from settings_window import CompactDynamicLanguageCombo
 from test_desktop_ux import app, window
@@ -180,19 +181,21 @@ def test_compact_field_paints_the_code_beside_its_flag(window,app,locale,theme):
 
 
 @pytest.mark.parametrize('locale',['ru','ar'])
-def test_unavailable_compact_languages_keep_the_reason_in_help_and_the_saved_pair(window,app,locale):
+@pytest.mark.parametrize('engine',['Tesseract', 'RapidOCR'])
+def test_unavailable_compact_languages_keep_the_reason_in_help_and_the_saved_pair(window,app,locale,engine):
     window.set_interface_language(locale)
-    window.config.update(ocr_engine='Windows',translator_engine='google',
+    window.config.update(ocr_engine=engine,translator_engine='google',
                          game_translate_source_language='en',game_translate_target_language='ru')
     window.show_settings()
     settings=window.settings_window
     with mock.patch('ocr.installed_ocr_language_codes',return_value=[]):
         settings._populate_game_language_controls()
     for combo in (settings.game_source_combo,settings.game_target_combo):
-        assert not combo.isEnabled() and combo.currentData() is None
+        can_add = combo is settings.game_source_combo and engine == 'Tesseract'
+        assert combo.isEnabled() == can_add and combo.currentData() is None
         option=QtWidgets.QStyleOptionComboBox()
         combo.initStyleOption(option)
-        assert option.currentText=='—'
+        assert option.currentText == (engine_text(locale, 'add_ocr_languages') if can_add else '—')
         assert len(combo.elided_value_tooltip())>len(combo.currentText())
     assert window.config['game_translate_source_language']=='en'
     assert window.config['game_translate_target_language']=='ru'

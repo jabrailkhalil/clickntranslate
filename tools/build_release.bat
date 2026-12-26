@@ -40,7 +40,7 @@ echo @echo off
 echo chcp 65001 ^>nul
 echo echo.
 echo echo ================================================================
-echo echo          CREATE SHORTCUT FOR ClicknTranslate
+echo echo          CREATE SHORTCUT FOR Click'n'Translate
 echo echo ================================================================
 echo echo.
 echo echo Move this folder to permanent location before creating shortcut!
@@ -52,7 +52,7 @@ echo set EXE_PATH=%%SCRIPT_DIR%%ClicknTranslate.exe
 echo set DESKTOP=%%USERPROFILE%%\Desktop
 echo set VBS=%%TEMP%%\shortcut.vbs
 echo echo Set oWS = WScript.CreateObject("WScript.Shell") ^> "%%VBS%%"
-echo echo sLinkFile = "%%DESKTOP%%\ClicknTranslate.lnk" ^>^> "%%VBS%%"
+echo echo sLinkFile = "%%DESKTOP%%\Click'n'Translate.lnk" ^>^> "%%VBS%%"
 echo echo Set oLink = oWS.CreateShortcut(sLinkFile) ^>^> "%%VBS%%"
 echo echo oLink.TargetPath = "%%EXE_PATH%%" ^>^> "%%VBS%%"
 echo echo oLink.WorkingDirectory = "%%SCRIPT_DIR%%" ^>^> "%%VBS%%"

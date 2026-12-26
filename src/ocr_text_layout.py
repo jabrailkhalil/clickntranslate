@@ -227,7 +227,40 @@ def parse_ocr_rows(rows):
     return order_ocr_items(items)
 
 
-def parse_rapidocr_output(output):
+def _confirm_overlapping_word(items, image, engine):
+    """Re-read at most one ambiguous crop. Never guess a word from spacing alone."""
+    from copy import copy
+
+    for i, ((a, left, _), (b, right, _)) in enumerate(zip(items, items[1:])):
+        # A detached prefix can include the first letter of the next crop.
+        if not (a and b and 2 <= len(left) <= 4 and 3 <= len(right) <= 32
+                and left[-1] == right[0] and left.isascii() and right.isascii()
+                and left.isalpha() and right.isalpha()):
+            continue
+        x0, top_a, end_a, bottom_a = ocr_box_bounds(a)
+        start_b, top_b, x1, bottom_b = ocr_box_bounds(b)
+        y0, y1 = min(top_a, top_b), max(bottom_a, bottom_b)
+        if not (0 <= x0 < start_b < end_a < x1 <= image.width
+                and 0 <= y0 < y1 <= image.height
+                and end_a - start_b >= .5 * (end_a - x0)
+                and min(bottom_a, bottom_b) - max(top_a, top_b) >= .6 * (y1 - y0)):
+            continue
+        try:
+            crop = image.crop((math.floor(x0), math.floor(y0), math.ceil(x1), math.ceil(y1)))
+            # RapidOCR stores per-call flags on the instance. Share only the loaded models.
+            check = copy(engine)(crop, use_det=False, use_cls=False)
+            if (tuple(check.txts) == (left + right[1:],) and len(check.scores) == 1
+                    and .98 <= float(check.scores[0]) <= 1):
+                box = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+                return items[:i] + [(box, check.txts[0], float(check.scores[0]))] + items[i + 2:]
+        except Exception:
+            # The original detection remains valid if a recognizer cannot retry.
+            pass
+        break
+    return items
+
+
+def parse_rapidocr_output(output, *, image=None, engine=None, language_code=''):
     # Legacy RapidOCR returns (rows, timings). PP-OCRv5 returns parallel
     # arrays, some of which may be absent or shorter than the text array.
     result = output[0] if isinstance(output, tuple) and output else output
@@ -238,7 +271,11 @@ def parse_rapidocr_output(output):
     raw_boxes, raw_scores = getattr(result, 'boxes', None), getattr(result, 'scores', None)
     boxes = iter(raw_boxes if raw_boxes is not None else ())
     scores = iter(raw_scores if raw_scores is not None else ())
-    return parse_ocr_rows((next(boxes, None), text, next(scores, 0.0)) for text in result.txts)
+    items = parse_ocr_rows((next(boxes, None), text, next(scores, 0.0)) for text in result.txts)
+    if (language_code == 'en' and 2 <= len(items) <= 24 and engine is not None
+            and image is not None and 22 <= image.height <= 192 and image.width >= 2 * image.height):
+        return _confirm_overlapping_word(items, image, engine)
+    return items
 
 
 def ocr_text_from_items(items, *, join_paragraphs=False):

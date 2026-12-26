@@ -132,7 +132,9 @@ def desktop(tmp_path, monkeypatch):
                     show_update_info=False, main_assistant_visible=False, history=False, copy_history=False,
                     keep_visible_on_ocr=True)
     profile.write_text(json.dumps(original), encoding='utf-8')
-    owner = main.DarkThemeApp(background_services=False)
+    # Keep the primary dispatch wiring, but do not start tray, OCR or native services.
+    monkeypatch.setattr(main, 'LAYOUT_EDITOR_MODE', True)
+    owner = main.DarkThemeApp(background_services=True)
     owner.show()
     owner.show_settings()
     settings = owner.settings_window
@@ -177,10 +179,16 @@ def desktop(tmp_path, monkeypatch):
                 assert reg._handle_event(None, event, None) == 0
 
         monkeypatch.setattr(owner, 'HotkeyListenerThread', create)
-        if copy_shortcut:
+        if copy_shortcut is not None:
+            # A previously configured binding can have a noncanonical label.
+            desktop_copy = create(copy_shortcut, owner.launch_copy, hotkey_id=1)
+            owner.config['copy_hotkey'] = copy_shortcut
+            owner.copy_hotkey_thread = desktop_copy
+            desktop_copy.start()
             with QtCore.QSignalBlocker(settings.copy_hotkey_input):
                 settings.copy_hotkey_input.setHotkeyText(copy_shortcut)
-        settings.save_copy_hotkey()
+        else:
+            settings.save_copy_hotkey()
         settings.save_translate_hotkey()
         wait_until(lambda: all(listener.is_alive() and
                     (listener._registered if platform == 'windows' else listener._mac_registration)
@@ -208,6 +216,7 @@ def desktop(tmp_path, monkeypatch):
 
     # Closing a focused editor can emit editingFinished during fixture teardown.
     owner._hotkey_services_enabled = False
+    owner._background_services = False
     mode_coordinator.stop_active_mode()
     for listener in listeners:
         listener.stop()
@@ -255,8 +264,9 @@ def test_russian_yo_records_the_same_grave_key_as_the_latin_layout(desktop, plat
     edited = desktop.record(field, ord('Ё'))
     desktop.finish(field)
     assert edited == 'Ctrl+Ё'
+    wait_until(lambda: desktop.owner.copy_hotkey_thread is not previous)
     current = desktop.owner.copy_hotkey_thread
-    assert current is not previous and not previous.is_alive()
+    assert not previous.is_alive()
     wait_until(lambda: current.is_alive() and
                (current._registered if platform == 'windows' else current._mac_registration))
     assert json.loads(desktop.profile.read_text(encoding='utf-8'))['copy_hotkey'] == 'Ctrl+Ё'
@@ -273,22 +283,26 @@ def test_russian_yo_records_the_same_grave_key_as_the_latin_layout(desktop, plat
 def test_failed_registration_can_retry_same_chord_without_restarting_other_actions(desktop):
     backend, press = desktop.start('windows')
     copy = desktop.owner.copy_hotkey_thread
+    previous = desktop.owner.translate_hotkey_thread
     field = desktop.settings.translate_hotkey_input
     possible = main.HotkeyListenerThread('Ctrl+F10', lambda: None)
     marker = (possible.modifiers, possible.vk)
     backend.denied.add(marker)
     assert desktop.record(field, QtCore.Qt.Key_F10) == 'Ctrl+F10'
     desktop.finish(field)
-    failed = desktop.owner.translate_hotkey_thread
-    wait_until(lambda: backend.refusals and not failed.is_alive())
-    wait_until(lambda: len(desktop.messages) == 1)
-    assert 'Ctrl+F10' in desktop.messages[0]
+    wait_until(lambda: backend.refusals and not desktop.owner._pending_hotkey_replacements)
+    assert previous is desktop.owner.translate_hotkey_thread and previous.is_alive()
+    assert field.hotkeyText() == 'Ctrl+Alt+F9'
+    assert json.loads(desktop.profile.read_text(encoding='utf-8'))['translate_hotkey'] == 'Ctrl+Alt+F9'
+    assert field.toolTip() and not desktop.messages
     assert desktop.owner.copy_hotkey_thread is copy and copy.is_alive()
     backend.denied.remove(marker)
-    # Finishing the same field again is a real retry, not an unchanged-setting no-op.
+    assert desktop.record(field, QtCore.Qt.Key_F10) == 'Ctrl+F10'
     desktop.finish(field)
+    wait_until(lambda: desktop.owner.translate_hotkey_thread is not previous)
     current = desktop.owner.translate_hotkey_thread
-    assert current is not failed
+    assert not previous.is_alive()
+    assert json.loads(desktop.profile.read_text(encoding='utf-8'))['translate_hotkey'] == 'Ctrl+F10'
     wait_until(lambda: current._registered and current.is_alive())
     assert desktop.owner.copy_hotkey_thread is copy and copy.is_alive()
     press(current)
@@ -328,10 +342,11 @@ def test_recording_focus_suppresses_capture_with_a_modal_open_then_focus_change_
         desktop.app.processEvents()
 
 def test_layout_change_does_not_reinterpret_a_shortcut_still_registered_by_another_action(desktop):
-    native, press = desktop.start('windows', copy_shortcut='Ctrl+?',
+    native, press = desktop.start('windows', copy_shortcut='ctrl+?',
                                   scans={'?': 0x01BF, '/': 0x00BF})
     copy = desktop.owner.copy_hotkey_thread
     translate = desktop.owner.translate_hotkey_thread
+    assert copy.hotkey_str == 'ctrl+?'
     assert (copy.modifiers, copy.vk) == (main.MOD_CONTROL | main.MOD_SHIFT | 0x4000, 0xBF)
     native.scans['?'] = 0x01BC  # A new layout, but the live registration has not changed.
     assert copy.parse_hotkey('Ctrl+?')[1] == 0xBC

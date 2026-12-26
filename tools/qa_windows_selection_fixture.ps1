@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'This fixture requires a disposable GitHub-hosted desktop.'
 }
+$startup = [Diagnostics.Stopwatch]::StartNew()
+Write-Output 'Starting the isolated WPF fixture'
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName UIAutomationProvider,UIAutomationTypes,System.Xaml
 $references = @([Windows.Controls.TextBox].Assembly.Location, [Windows.Media.Visual].Assembly.Location,
@@ -131,6 +133,11 @@ $script:sequence = 0
 $timer = [Windows.Threading.DispatcherTimer]::new()
 $timer.Interval = [TimeSpan]::FromMilliseconds(15)
 $timer.Add_Tick({
+    if ($startup.IsRunning) {
+        $startup.Stop()
+        [Console]::WriteLine("WPF dispatcher ready in $($startup.ElapsedMilliseconds) ms")
+        [IO.File]::WriteAllText((Join-Path $Exchange 'ready'), [string]$PID)
+    }
     $request = Join-Path $Exchange "request-$script:sequence.json"
     if (-not [IO.File]::Exists($request)) { return }
     $reply = Join-Path $Exchange "reply-$script:sequence.json"

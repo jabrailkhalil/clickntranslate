@@ -151,11 +151,12 @@ class SettingsSecondaryViewsTest(unittest.TestCase):
             self.settings.translate_replace_selection_hotkey_input,
             self.settings.game_translate_hotkey_input,
             self.settings.toggle_window_hotkey_input,
+            self.settings.radial_menu_hotkey_input,
         )
         input_rects = [self._rect_in(self.settings, field) for field in inputs]
         label_rects = [self._rect_in(self.settings, label) for label in self.settings.hotkey_labels]
 
-        self.assertEqual(len(label_rects), 7)
+        self.assertEqual(len(label_rects), 8)
         self.assertEqual({rect[0] for rect in input_rects}, {input_rects[0][0]})
         self.assertEqual({rect[2] for rect in input_rects}, {input_rects[0][2]})
         self.assertEqual({rect[3] for rect in input_rects}, {27})
@@ -170,7 +171,7 @@ class SettingsSecondaryViewsTest(unittest.TestCase):
             )
         self.assertEqual(
             [field.keySequence().toString() for field in inputs],
-            ["Ctrl+Alt+C", "Ctrl+Alt+T", "Ctrl+Alt+F", "Ctrl+Alt+Q", "Ctrl+Shift+Q", "Ctrl+Alt+G", "Ctrl+Shift+Space"],
+            ["Ctrl+Alt+C", "Ctrl+Alt+T", "Ctrl+Alt+F", "Ctrl+Alt+Q", "Ctrl+Shift+Q", "Ctrl+Alt+G", "Ctrl+Shift+Space", ""],
         )
         self.assertTrue(all(field.objectName() == "secondaryHotkeyInput" for field in inputs))
         self.assertEqual(self.settings.hotkey_back_button.objectName(), "secondaryBackButton")

@@ -92,11 +92,12 @@ def send_command(command, path=None):
     return send_command_status(command, path) is CommandStatus.ACCEPTED
 
 
-def send_command_status(command, path=None, *, target_pid=None):
+def send_command_status(command, path=None, *, target_pid=None, probe_only=False):
     """Forward once, distinguishing no listener from rejection/uncertain delivery.
 
     Never automatically replay after a write: a lost ACK can coexist with an
     admitted command. The legacy boolean API remains available above.
+    A probe only checks for an active listener and never sends an action.
     """
     if command == 'quit' and isinstance(target_pid, int) and target_pid > 0:
         wire_command = f'quit:{target_pid}'
@@ -117,6 +118,8 @@ def send_command_status(command, path=None, *, target_pid=None):
             if exc.errno in (errno.ENOENT, errno.ECONNREFUSED):
                 return CommandStatus.UNAVAILABLE
             return CommandStatus.FAILED
+        if probe_only:
+            return CommandStatus.ACCEPTED
         try:
             client.sendall(f"{wire_command}\n".encode("utf-8"))
         except (BrokenPipeError, ConnectionResetError):

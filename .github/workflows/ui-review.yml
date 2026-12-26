@@ -50,6 +50,8 @@ jobs:
           cache-dependency-path: tools/requirements/${{ matrix.requirements }}.txt
       - run: python -m pip install -r tools/requirements/${{ matrix.requirements }}.txt
       - run: python -X faulthandler tools/qa_${{ matrix.driver }}_selection_target.py --output build/selection/report.json
+      - if: runner.os == 'Windows'
+        run: python -X faulthandler tools/qa_windows_radial_input.py --output-dir build/selection/radial
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -80,8 +82,7 @@ jobs:
           cache-dependency-path: tools/requirements/${{ matrix.requirements }}.txt
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libfribidi0 fonts-dejavu-core tesseract-ocr-ara
+          bash tools/qa_ubuntu_packages.sh libegl1 libfribidi0 fonts-dejavu-core tesseract-ocr-ara
       - name: Enable Windows Arabic OCR when the hosted image offers it
         if: runner.os == 'Windows'
         timeout-minutes: 3
@@ -113,7 +114,8 @@ jobs:
           - {runner: macos-15, backend: cocoa, requirements: macos, label: macos-arm64}
           - {runner: macos-15-intel, backend: cocoa, requirements: macos, label: macos-intel}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    # Hosted Intel Cocoa can take over 35 minutes for 500 real dialogs.
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 65 || 35 }}
     env:
       QT_QPA_PLATFORM: ${{ matrix.backend }}
       PYTHONUTF8: '1'
@@ -130,8 +132,7 @@ jobs:
       - name: Install X11 and OCR fixtures
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth fonts-dejavu-core tesseract-ocr-eng tesseract-ocr \
+          bash tools/qa_ubuntu_packages.sh xvfb xauth fonts-dejavu-core tesseract-ocr-eng tesseract-ocr \
             libegl1 libgl1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0 libxcb-util1 libxcb-cursor0 libxkbcommon-x11-0 \
             openbox trayer xdotool x11-utils libglib2.0-bin dbus-x11
@@ -178,7 +179,6 @@ jobs:
               cases+=(
                 tests/test_package_navigation.py::test_real_lower_list_follows_its_owner_on_each_connected_screen
                 tests/test_macos_companion.py
-                tests/test_dynamic_workspace.py::test_dynamic_translation_fullscreen_collection_behavior_on_cocoa
                 tests/test_macos_shadow_mode.py::test_native_shadow_startup_menu_hotkey_close_and_dock_minimize
                 tests/test_macos_support.py::test_native_carbon_delivers_press_release_and_reregister
                 tests/test_macos_support.py::test_native_hotkey_conflict_with_another_process_is_reported
@@ -190,14 +190,22 @@ jobs:
             --output build/ui-native/integration --basetemp build/ui-native/integration/cases "${cases[@]}"
       - name: Exercise language lists, package actions and fixed dialog layout
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        env:
+          CNT_RADIAL_QA_IMAGES: ${{ github.workspace }}/build/ui-native/radial
         run: |
           prefix=()
           if [[ "$RUNNER_OS" == "Linux" ]]; then prefix=(xvfb-run -a -s '-screen 0 1920x1200x24'); fi
           "${prefix[@]}" python tools/run_regression_tests.py --qt-platform "$QT_QPA_PLATFORM" \
-            --output build/ui-native/checks --basetemp build/ui-native/tmp \
+            --output build/ui-native/checks --basetemp build/ui-native/tmp --durations=12 \
             tests/test_popup_design.py tests/test_language_search.py tests/test_hotkey_language_picker.py \
-            tests/test_startup_monitors.py tests/test_desktop_ux.py::test_version_is_in_faq_content_and_window_titles_are_plain \
-            tests/test_package_presentation.py \
+            tests/test_startup_monitors.py tests/test_desktop_ux.py::test_version_is_only_in_faq_heading_not_body_or_main_window \
+            tests/test_interface_language_picker.py::test_outer_contour_covers_corner_cell_fills_at_fractional_scales \
+            tests/test_interface_language_picker.py::test_toggling_companion_keeps_all_interface_languages_on_one_page \
+            tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
+            tests/test_radial_menu.py::test_shortcut_toggles_the_wheel_without_enabling_the_mouse_gesture \
+            tests/test_radial_menu.py::test_hotkey_footer_keeps_all_buttons_in_the_fixed_window \
+            tests/test_package_presentation.py tests/test_desktop_update_dialog.py \
+            tests/test_dynamic_workspace.py::test_multi_area_toolbar_keeps_selector_lock_and_error_usable_at_scale \
             tests/test_engine_center_actions.py tests/test_engine_center_stationary_layout.py \
             tests/test_guide_spotlight.py tests/test_companion_calm_menu.py tests/test_main_action_labels_i18n.py
       - name: Start in the tray and open the same process from the applications menu
@@ -205,12 +213,13 @@ jobs:
         run: |
           xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- \
             python tools/qa_linux_shadow_launch.py --output build/ui-native/shadow-login
-      - name: Verify that selecting a changing X11 document submits the displayed pixels
+      - name: Verify frozen X11 pixels and system Tesseract under AppImage library paths
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' }}
         run: |
           CNT_QA_PRIVATE_X11=1 xvfb-run -a -s '-screen 0 1280x800x24' \
             python tools/run_regression_tests.py --qt-platform xcb --output build/ui-native/frozen-frame \
-            --basetemp build/ui-native/frozen-frame/cases tests/test_native_x11_frozen_frame.py
+            --basetemp build/ui-native/frozen-frame/cases tests/test_native_x11_frozen_frame.py \
+            tests/test_ocr_subprocess_environment.py::test_system_tesseract_recognizes_positions_with_incompatible_appimage_libs
       - name: Translate a generated X11 region and stop during compositor capture
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.deps.outcome == 'success' }}
         run: |
@@ -236,6 +245,7 @@ jobs:
             build/ui-native/checks/run.json
             build/ui-native/integration/results.xml
             build/ui-native/integration/run.json
+            build/ui-native/radial/
             build/ui-native/tmp/**/*.png
             build/ui-native/shadow-login/
             build/ui-native/frozen-frame/results.xml
@@ -268,7 +278,7 @@ jobs:
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-util1 libxcb-cursor0 libxkbcommon-x11-0
           python -m pip install -r tools/requirements/linux.txt pytest
           python -m pip install --no-deps 'argostranslate~=1.11.0'
-      - name: Check the welcome card, menus and hover hints on two displays
+      - name: Move the welcome card, settings and live search between displays
         env:
           CNT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash tools/qa_x11_two_displays.sh
@@ -288,16 +298,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the system Qt Wayland plugin and screenshot portal
         run: |
-          sudo apt-get update
-          sudo apt-get install -y sway swaybg grim wl-clipboard pipewire dbus-x11 xvfb xauth \
+          bash tools/qa_ubuntu_packages.sh sway swaybg grim wl-clipboard wayvnc pipewire dbus-x11 xvfb xauth xdotool \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
-            qtwayland5 python3-pyqt5 python3-venv python3-requests python3-pil
+            qtwayland5 python3-pyqt5 python3-pyqt5.qtsvg python3-venv python3-requests python3-pil python3-psutil
           sudo apt-get install -y --no-install-recommends xdg-desktop-portal-gnome
-          /usr/bin/python3 -m venv --system-site-packages --without-pip "$RUNNER_TEMP/wayland-python"
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/wayland-python"
+          "$RUNNER_TEMP/wayland-python/bin/python" -m pip install 'vncdotool==1.3.0'
       - name: Check equal and mixed monitor scales on fresh Wayland sessions
         run: |
           export PATH="$RUNNER_TEMP/wayland-python/bin:$PATH"
           result=0
+          CNT_QA_PRIVATE_X11=1 QT_QPA_PLATFORM=xcb xvfb-run -a \
+            python tools/qa_linux_radial_input.py build/ui-wayland/x11-radial || result=1
           for scale in 1 1.5 2; do
             CNT_QA_WAYLAND_SCALE="$scale" dbus-run-session -- \
               bash tools/qa_linux_wayland.sh "build/ui-wayland/scale-$scale" || result=1

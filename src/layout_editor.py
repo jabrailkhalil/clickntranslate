@@ -25,10 +25,11 @@ HOTKEY_KEYS = (
     "selection",
     "game",
     "replace",
+    "radial",
 )
 DEFAULT_LAYOUT = {
     "main": {
-        "hotkey_order": [*HOTKEY_KEYS, None],
+        "hotkey_order": list(HOTKEY_KEYS),
         "hotkey_horizontal_spacing": 28,
         "engine_status_width": 672,
     },

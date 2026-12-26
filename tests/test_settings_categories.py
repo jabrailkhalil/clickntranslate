@@ -117,6 +117,32 @@ def test_flags_persist_and_ocr_options_are_reachable(window):
     assert settings.toggle_window_hotkey_input.isVisible()
 
 
+@pytest.mark.parametrize('before,edit', [(False, 'toggle'), (True, 'toggle'), (True, 'delay')])
+def test_failed_auto_translate_edit_restores_delay_and_enabled_state(window, before, edit):
+    window.config.update(auto_translate_enabled=before, auto_translate_delay_ms=200)
+    window.show_settings()
+    settings = window.settings_window
+    settings._set_settings_page(1)
+    check = settings.auto_translate_checkbox
+    step = settings.auto_translate_delay_controls
+    with mock.patch.object(settings_window, 'try_save_preferences', return_value=False) as save:
+        (check if edit == 'toggle' else step.increase).click()
+        QApplication.processEvents()
+    save.assert_called_once()
+    assert check.isChecked() == step.isEnabled() == settings.auto_translate_delay_label.isEnabled() == before
+    assert step.value() == pytest.approx(.2)
+    assert window.config['auto_translate_delay_ms'] == 200
+
+
+def test_nonfinite_auto_translation_delay_uses_default_and_settings_open(window):
+    profile = json.loads('{"auto_translate_delay_ms": 1e309}')
+    merged, _ = main.merge_config_defaults(profile)
+    assert merged['auto_translate_delay_ms'] == main.DEFAULT_CONFIG['auto_translate_delay_ms']
+    window.config.update(profile)
+    window.show_settings()
+    assert window.settings_window.auto_translate_delay_controls.value() == pytest.approx(.6)
+
+
 def test_auto_translate_delay_persists_without_conflicting_with_dynamic_interval(window):
     window.show_settings()
     settings = window.settings_window
@@ -139,7 +165,8 @@ def test_auto_translate_delay_persists_without_conflicting_with_dynamic_interval
     assert 'always_on_top' not in window.config
     assert not bool(window.windowFlags() & Qt.WindowStaysOnTopHint)
 
-def test_update_flow_uses_one_embedded_page_and_no_message_boxes(window):
+
+def test_update_flow_uses_one_compact_window_across_steps(window):
     window.show_settings()
     settings = window.settings_window
     top_levels = set(QApplication.topLevelWidgets())
@@ -152,15 +179,18 @@ def test_update_flow_uses_one_embedded_page_and_no_message_boxes(window):
         assert settings._update_progress is panel
         panel.primary.click()
         download.assert_called_once()
-        settings._on_update_download_progress('Downloading', 25, 100)
+        settings._update_in_progress = True
+        settings._on_update_download_progress('stage_download', 25, 100)
+        assert panel.progress_bar.isVisible() and panel.progress_bar.value() == 25
         assert settings._update_progress is panel
         settings._on_update_failed('checksum mismatch')
         assert settings._update_progress is panel
-        assert 'checksum' not in panel.label.text() or window.current_interface_language == 'en'
-        assert set(QApplication.topLevelWidgets()) == top_levels
+        assert 'checksum' not in panel.message_label.text() or window.current_interface_language == 'en'
+        assert panel.isWindow() and panel.isVisible()
+        assert set(w for w in QApplication.topLevelWidgets() if w.isVisible()) - top_levels == {panel}
 
 
-def test_active_update_survives_settings_rebuild_and_blocks_duplicate_navigation(window):
+def test_active_update_dialog_survives_settings_navigation(window):
     window.show_settings()
     settings = window.settings_window
     settings._update_in_progress = True
@@ -169,26 +199,29 @@ def test_active_update_survives_settings_rebuild_and_blocks_duplicate_navigation
     settings.init_ui()
     settings._set_settings_page(1)
     QApplication.processEvents()
-    assert settings.settings_pages.currentWidget() is panel
+    assert settings.settings_pages.currentIndex() == 1
+    assert panel.isWindow() and panel.isVisible()
     assert settings._update_progress is panel
     settings._update_in_progress = False
     settings._on_update_failed('Network interrupted')
     panel.secondary.click()
-    assert settings.settings_pages.currentWidget() is settings.settings_general_page
+    assert not panel.isVisible() and settings.settings_pages.currentIndex() == 1
 
 
 @pytest.mark.parametrize('status', ['no_asset', 'invalid_asset'])
-def test_unavailable_update_stays_in_app_without_a_release_download_link(window, status):
+def test_unavailable_update_offers_retry_and_a_github_release_page(window, status):
     window.show_settings()
     settings = window.settings_window
-    with mock.patch('webbrowser.open') as browser, \
+    with mock.patch('update_dialog.QtGui.QDesktopServices.openUrl', return_value=True) as browser, \
          mock.patch.object(settings, '_start_update_check') as retry:
         settings._on_update_check_result(json.dumps(dict(status=status, latest_version='9.9.9')))
         panel = settings._update_progress
         panel.primary.click()
         retry.assert_called_once()
         browser.assert_not_called()
-        assert 'GitHub' not in panel.label.text()
+        assert panel.browser_button.isVisible() and not panel.file_button.isVisible()
+        panel.browser_button.click()
+        assert browser.call_args.args[0].toString().endswith('/releases/latest')
 
 
 @pytest.mark.parametrize('language', ['ru','en','es','de','fr','zh','pt','it','ar','tr','hi','id'])

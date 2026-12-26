@@ -76,6 +76,26 @@ def test_arrow_limits_and_keyboard_steps(field):
     assert field.value() == 10
 
 
+@pytest.mark.parametrize("dark", (True, False))
+def test_arrow_ink_is_centered_in_both_buttons_in_rtl(field, app, dark):
+    field.parentWidget().setLayoutDirection(QtCore.Qt.RightToLeft)
+    field.set_theme(dark)
+    app.processEvents()
+    assert field.decrease.x() < field.increase.x()
+    for button in (field.decrease, field.increase):
+        image = button.grab().toImage()
+        glyph = button.text()
+        button.setText('')
+        background = button.grab().toImage()
+        button.setText(glyph)
+        ink = [(x, y) for x in range(image.width()) for y in range(image.height())
+               if abs(image.pixelColor(x, y).lightness() - background.pixelColor(x, y).lightness()) > 15]
+        assert ink, (dark, glyph)
+        xs, ys = zip(*ink)
+        for values, extent in ((xs, image.width()), (ys, image.height())):
+            assert abs((min(values) + max(values) + 1) / 2 - extent / 2) <= 1
+
+
 def test_arrow_commits_typed_draft_before_applying_step(field):
     _type(field, '1.25')
     QTest.mouseClick(field.increase, QtCore.Qt.LeftButton)

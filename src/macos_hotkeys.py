@@ -39,22 +39,30 @@ MODIFIERS = {"ctrl": 256, "control": 256, "alt": 2048, "option": 2048,
              "shift": 512, "cmd": 256, "command": 256, "meta": 4096,
              "win": 4096, "super": 4096}
 CYRILLIC = dict(zip("йцукенгшщзфывапролджэячсмитьбюхъё", "qwertyuiopasdfghjkl;'zxcvbnm,.[]`"))
+SHIFTED_SYMBOLS = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
 
 
 def parse_hotkey(text):
     modifiers, keys = 0, []
-    for part in str(text).lower().split("+"):
-        token = part.strip()
+    implicit_shift = 0
+    parts = [part.strip() for part in str(text).lower().split("+")]
+    if parts[-2:] == ["", ""]:
+        # QKeySequence.PortableText spells the plus key as Ctrl++.
+        parts = parts[:-2] + ["+"]
+    for token in parts:
         if token in MODIFIERS:
             modifiers |= MODIFIERS[token]
             continue
         token = ALIASES.get(token, CYRILLIC.get(token, token))
+        if token in SHIFTED_SYMBOLS:
+            token = SHIFTED_SYMBOLS[token]
+            implicit_shift = MODIFIERS["shift"]
         if token not in KEY_CODES:
-            raise ValueError(f"Unsupported macOS shortcut key: {part}")
+            raise ValueError(f"Unsupported macOS shortcut key: {token}")
         keys.append(KEY_CODES[token])
     if len(keys) != 1 or not modifiers:
         raise ValueError("A global shortcut needs modifiers and one main key.")
-    return modifiers, keys[0]
+    return modifiers | implicit_shift, keys[0]
 
 
 def _fourcc(text):
@@ -120,9 +128,15 @@ class HotkeyRegistry:
         return 0
 
     def register(self, text, callback):
+        return self._register(text, *parse_hotkey(text), callback)
+
+    def register_menu_escape(self, callback):
+        """A transient Escape shortcut while a non-activating menu is visible."""
+        return self._register("Escape", 0, KEY_CODES["escape"], callback)
+
+    def _register(self, text, modifiers, key, callback):
         if threading.current_thread() is not threading.main_thread():
             raise RuntimeError("macOS hotkeys must be registered on the GUI thread.")
-        modifiers, key = parse_hotkey(text)
         self._next_id += 1
         identifier = self._next_id
         reference = C.c_void_p()

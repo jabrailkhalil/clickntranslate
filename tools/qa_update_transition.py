@@ -30,6 +30,49 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def seed_histories(data):
+    """Use the same JSON record shapes as the desktop writers, in a disposable profile."""
+    copies = [{'timestamp': '2026-01-02 12:34:56', 'text': 'Заметка 📋\n第二行'}]
+    translations = [
+        {'timestamp': '2026-01-02T12:34:57', 'language': 'en',
+         'original': 'هذا مَلَكٌ', 'translated': 'This is an angel.'},
+        {'timestamp': '2026-01-02T12:35:10', 'language': 'ru',
+         'original': 'Keep the original.', 'translated': 'Сохранить оригинал.'},
+    ]
+    histories = {'copy_history.json': copies, 'translation_history.json': translations}
+    for name, records in histories.items():
+        (data / name).write_text(json.dumps(records, ensure_ascii=False, indent=4), encoding='utf-8')
+    return histories
+
+
+def migration_choices():
+    """Non-default settings shared by the public Windows and Linux baselines."""
+    return dict(copy_history=False, copy_translated_text=True, freeze_screen_on_ocr=True,
+                game_capture_interval_ms=1400)
+
+
+def verify_profile(data, config, histories):
+    stored = json.loads((data / 'config.json').read_text(encoding='utf-8'))
+    stable = ('interface_language', 'ui_scale_percent', 'theme', 'autostart', 'audit_marker',
+              'start_minimized', 'desktop_assistant_enabled', 'update_check_on_launch', *migration_choices())
+    for key in stable:
+        if key in config and (type(stored.get(key)) is not type(config[key]) or stored.get(key) != config[key]):
+            raise RuntimeError('Preference changed: ' + key)
+    for name, records in histories.items():
+        if json.loads((data / name).read_bytes()) != records:
+            raise RuntimeError('History contents or order changed: ' + name)
+
+
+def verify_failed_startup(install, log):
+    """Early archive rejection must never count as a successful backup restoration."""
+    proof = install / 'data/qa-candidate-started.txt'
+    exe = install / 'app/ClicknTranslateApp.exe'
+    if (not proof.is_file() or Path(proof.read_text(encoding='utf-8-sig').strip()) != exe
+            or log.count('program files against the release manifest.') < 2
+            or 'did not confirm startup' not in log or 'Rollback failed:' in log):
+        raise RuntimeError('Missing evidence of rollback after launching the installed candidate')
+
+
 def owned_processes(root):
     root = str(Path(root).resolve()).casefold() + os.sep
     result = []
@@ -73,7 +116,7 @@ def compare_archive(archive_path, install):
             if info.is_dir():
                 continue
             relative = Path(info.filename).relative_to('ClicknTranslate')
-            if relative.parts[0] in ('data', 'ocr', 'translators'):
+            if relative.parts[0].casefold() in ('data', 'ocr', 'translators', 'components'):
                 raise RuntimeError('Release archive includes user data')
             actual = install / relative
             expected = hashlib.sha256(archive.read(info)).hexdigest()
@@ -94,12 +137,15 @@ def main():
     parser.add_argument('--case', required=True)
     parser.add_argument('--long-temp', action='store_true')
     parser.add_argument('--expect-rollback', action='store_true')
+    parser.add_argument('--require-failure-at', choices=('prepare', 'startup'))
     parser.add_argument('--helper', type=Path, help='Override only for candidate-helper tests; recorded in evidence')
     parser.add_argument('--old-setup', type=Path)
     parser.add_argument('--old-setup-sha256')
     parser.add_argument('--new-setup', type=Path)
     parser.add_argument('--new-setup-sha256')
     args = parser.parse_args()
+    if args.require_failure_at and not args.expect_rollback:
+        parser.error('A failure stage requires --expect-rollback')
     if os.name != 'nt':
         parser.error('Windows only')
     if not args.case or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in args.case):
@@ -156,12 +202,13 @@ def main():
                   first_run_guide_completed=True, first_run_guide_pending=False,
                   autostart=False, start_minimized=False, hotkey_defaults_revision=5,
                   last_seen_startup_news_id='community-1000-downloads-gaming',
-                  desktop_assistant_enabled=False, audit_marker=args.case)
+                  desktop_assistant_enabled=False, audit_marker=args.case, **migration_choices())
     for key in ('copy_hotkey', 'translate_hotkey', 'fullscreen_translate_hotkey',
                 'translate_selection_hotkey', 'translate_replace_selection_hotkey',
                 'game_translate_hotkey', 'toggle_window_hotkey'):
         config[key] = ''
     (data / 'config.json').write_text(json.dumps(config, ensure_ascii=False), encoding='utf-8')
+    histories = seed_histories(data)
     markers = {}
     for relative in ('data/update-test-marker.bin', 'ocr/update-test-model.bin', 'translators/update-test-model.bin'):
         path = install / relative
@@ -204,6 +251,8 @@ def main():
                          cwd=install, env=env, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
         old_pid = wait_ready(old_ack, args.old_version, install)
         result['old_gui_pid'] = old_pid
+        verify_profile(data, config, histories)
+        result['initial_profile_verified'] = True
         encode = lambda value: base64.b64encode(str(value).encode()).decode()
         command = [str(runner), '--mode', result['mode'], '--app-dir', encode(install), '--package', encode(package),
                    '--exe', encode('ClicknTranslate.exe'), '--version', args.new_version, '--pid', str(old_pid)]
@@ -227,6 +276,16 @@ def main():
             shutil.copy2(update_log, case / 'updater.log')
         if updater_failed != args.expect_rollback:
             raise RuntimeError('Unexpected helper outcome; inspect updater.log')
+        if args.require_failure_at:
+            diagnostics = update_log.read_text(encoding='utf-8-sig', errors='replace')
+            if args.require_failure_at == 'startup':
+                verify_failed_startup(install, diagnostics)
+                result['installed_candidate_started'] = True
+                result['scope'] = 'Published updater and original GUI; versioned QA child exits without a startup acknowledgement'
+            elif ('PrepareZip(' not in diagnostics or 'wrong version' not in diagnostics
+                  or 'Rollback failed:' in diagnostics):
+                raise RuntimeError('Expected the invalid program version to be rejected before replacement')
+            result['failure_stage'] = args.require_failure_at
         expected_archive = args.old_zip if args.expect_rollback else args.new_zip
         result['verified_program_files'] = compare_archive(expected_archive, install)
         if not owned_processes(install):
@@ -234,16 +293,17 @@ def main():
         for relative, expected in markers.items():
             if digest(install / relative) != expected:
                 raise RuntimeError('User data changed: ' + relative)
-        actual_config = json.loads((data / 'config.json').read_text(encoding='utf-8'))
-        for key in ('interface_language', 'ui_scale_percent', 'theme', 'autostart', 'audit_marker'):
-            if actual_config[key] != config[key]:
-                raise RuntimeError('Preference changed: ' + key)
+        verify_profile(data, config, histories)
         result['preferences_preserved'] = True
+        result['history_entries_preserved'] = {key: len(rows) for key, rows in histories.items()}
         stop_owned(install)
         ack = case / 'restart-ready.txt'
         subprocess.Popen([str(install / 'ClicknTranslate.exe'), '--show-after-update', '--update-ack=' + str(ack)],
                          cwd=install, env=env, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
         result['restarted_gui_pid'] = wait_ready(ack, args.old_version if args.expect_rollback else args.new_version, install)
+        verify_profile(data, config, histories)
+        result['profile_verified_after_restart'] = True
+        result['additional_preferences_verified'] = migration_choices()
         result['status'] = 'passed'
     except Exception as error:
         result['status'] = 'failed'

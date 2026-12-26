@@ -118,8 +118,8 @@ class MissingProvider:
     def message(self, language):
         if self.component == 'runtime':
             return _RUNTIME.get(language, _RUNTIME['en'])
-        from languages import language_display_name
-        pair = f'{language_display_name(self.source, language)} → {language_display_name(self.target, language)}'
+        from languages import language_pair_name
+        pair = language_pair_name(self.source, self.target, language)
         return recovery_text(language, self.engine).format(pair=pair)
 
 

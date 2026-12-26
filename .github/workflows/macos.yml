@@ -16,6 +16,15 @@ on:
         description: Test and prepare signed files for a coordinated release, without publication
         type: boolean
         default: false
+      qa_revision:
+        description: Test this exact commit on macOS, without building or signing packages
+        type: string
+        required: false
+      qa_system:
+        description: macOS for an exact-commit QA run
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
   workflow_call:
     inputs:
       architecture:
@@ -50,8 +59,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.architecture == 'arm64' && '[{"runner":"macos-15","arch":"arm64"}]' || inputs.architecture == 'x86_64' && '[{"runner":"macos-15-intel","arch":"x86_64"}]' || '[{"runner":"macos-15","arch":"arm64"},{"runner":"macos-15-intel","arch":"x86_64"}]') }}
-    runs-on: ${{ matrix.runner }}
+        system:
+          - ${{ inputs.qa_revision && inputs.qa_system == 'macos-26' && 'macos-26' || 'macos-15' }}
+        arch: ${{ fromJSON(inputs.architecture == 'arm64' && '["arm64"]' || inputs.architecture == 'x86_64' && '["x86_64"]' || '["arm64","x86_64"]') }}
+    name: build (${{ matrix.system }}${{ matrix.arch == 'x86_64' && '-intel' || '' }}, ${{ matrix.arch }})
+    runs-on: ${{ format('{0}{1}', matrix.system, matrix.arch == 'x86_64' && '-intel' || '') }}
     timeout-minutes: 45
     env:
       VENV: .venv-macos
@@ -60,12 +72,21 @@ jobs:
     steps:
       - name: Select isolated signing directory
         run: echo "CLICKNTRANSLATE_SIGNING_DIR=$RUNNER_TEMP/clickntranslate-signing" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
       - name: Validate preparation mode
-        if: inputs.prepare_release && inputs.signing_only
+        if: (inputs.prepare_release && inputs.signing_only) || (inputs.qa_revision && (inputs.prepare_release || inputs.signing_only || startsWith(github.ref, 'refs/tags/')))
         run: |
-          echo 'Choose either signing_only or prepare_release, not both.' >&2
+          echo 'Choose one of QA, signing verification, or release preparation. Run QA from a branch.' >&2
           exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.qa_revision || github.sha }}
+      - name: Verify the tested commit
+        if: inputs.qa_revision
+        env:
+          REVISION: ${{ inputs.qa_revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          printf 'Tested revision: `%s`\n' "$REVISION" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -89,18 +110,83 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           .venv-macos/bin/python tools/run_regression_tests.py --output build/macos/portable-tests \
-            tests/test_macos_*.py tests/test_translation_chunks.py tests/test_ocr_text_layout.py \
-            tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py
-      - name: Check native Cocoa capture coordinates and popup transparency
+            tests/test_macos_*.py tests/test_dynamic_focus_lifetime.py tests/test_translation_chunks.py tests/test_ocr_text_layout.py \
+            tests/test_document_services.py tests/test_single_instance.py tests/test_theme_button.py tests/test_radial_posix.py \
+            tests/test_tesseract_request_lifetime.py tests/test_ocr_subprocess_environment.py \
+            tests/test_argos_request_lifetime.py tests/test_windows_hotkey_lifecycle.py \
+            tests/test_settings_import_reliability.py tests/test_settings_autosave_failures.py \
+            tests/test_capture_action_labels.py tests/test_radial_menu.py \
+            tests/test_rapidocr_single_line.py tests/test_rapidocr_v5.py \
+            tests/test_dynamic_controls_focus.py tests/test_dynamic_selector_displays.py \
+            tests/test_document_provider_ownership.py tests/test_translation_recovery_ownership.py \
+            tests/test_posix_update.py tests/test_translation_reconnection.py \
+            tests/test_result_window_routing.py \
+            tests/test_rounded_popup_edges.py::test_wrapped_arabic_scale_hint_keeps_its_right_padding \
+            tests/test_ui_operations.py::test_theme_choice_is_reset_after_write_failure_and_can_be_retried \
+            tests/test_ui_operations.py::test_theme_enter_does_not_call_settings_parent_attribute \
+            tests/test_settings_categories.py::test_failed_auto_translate_edit_restores_delay_and_enabled_state \
+            tests/test_settings_categories.py::test_nonfinite_auto_translation_delay_uses_default_and_settings_open \
+            tests/test_window_appearance.py::test_sand_primary_button_keeps_contrast_on_hover_and_press \
+            tests/test_window_appearance.py::test_engine_center_recolors_existing_tabs_and_cached_dialog
+      - name: Verify the native icon service on the Tahoe Intel runner
+        if: inputs.qa_revision && runner.environment == 'github-hosted' && matrix.system == 'macos-26' && matrix.arch == 'x86_64'
+        timeout-minutes: 3
+        run: |
+          "$VENV/bin/python" - <<'PY'
+          import os, plistlib, subprocess, sys
+          from pathlib import Path
+
+          probe = [sys.executable, "-c", (
+              "from AppKit import NSWorkspace; "
+              "image=NSWorkspace.sharedWorkspace().iconForFile_('/Applications'); "
+              "assert image.TIFFRepresentation().length() > 0"
+          )]
+          try:
+              subprocess.run(probe, check=True, timeout=12)
+          except subprocess.TimeoutExpired:
+              build = subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()
+              if build not in {"25G76", "25G342"}:
+                  raise
+              # actions/runner-images#14751: the virtual GPU in these Intel images
+              # aborts the per-user icon service during Metal shader loading.
+              label = "com.apple.iconservices.iconservicesagent"
+              session = f"gui/{os.getuid()}"
+              template = Path("/System/Library/LaunchAgents") / f"{label}.plist"
+              settings = plistlib.loads(template.read_bytes())
+              settings.setdefault("EnvironmentVariables", {})["MTL_ERROR_MODE"] = "nslog"
+              override = Path(os.environ["RUNNER_TEMP"]) / template.name
+              override.write_bytes(plistlib.dumps(settings))
+              print("The stock icon lookup stalled. Restarting this VM's icon renderer.", flush=True)
+              subprocess.run(["launchctl", "bootout", f"{session}/{label}"], check=False, timeout=25)
+              subprocess.run(["launchctl", "enable", f"{session}/{label}"], check=True, timeout=15)
+              subprocess.run(["launchctl", "bootstrap", session, str(override)], check=True, timeout=25)
+              subprocess.run(probe, check=True, timeout=30)
+          print("The native system icon returned a rendered bitmap.")
+          PY
+      - name: Test fullscreen overlays and render the radial menu on Cocoa
         if: '!inputs.signing_only'
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           CNT_QA_MAC_FULLSCREEN: '1'
+          CNT_RADIAL_QA_IMAGES: build/macos/fullscreen-tests/radial
+          PYTHONUNBUFFERED: '1'
         run: |
           .venv-macos/bin/python tools/run_regression_tests.py --qt-platform cocoa --output build/macos/fullscreen-tests \
-            --basetemp build/macos/fullscreen-tests/cases \
+            --basetemp=build/macos/fullscreen-tests/cases -vv --capture=tee-sys \
+            tests/test_macos_dynamic_spaces.py::test_native_output_and_shortcut_above_another_apps_fullscreen_space \
             tests/test_macos_capture_origins.py::test_native_cocoa_captures_only_the_generated_color_marker \
-            tests/test_macos_popup_rendering.py
+            tests/test_radial_menu.py::test_native_wheel_sectors_edges_and_rendering \
+            tests/test_hotkey_language_picker.py tests/test_macos_popup_rendering.py \
+            tests/test_language_popup_stability.py::test_main_and_hotkey_language_search_shrinks_without_moving_input \
+            tests/test_language_popup_stability.py::test_standalone_search_near_bottom_preserves_downward_anchor_and_keyboard_selection &
+          test_pid=$!
+          # An AppKit event can block inside native code. A Python traceback
+          # alone only shows processEvents, so sample just this test process.
+          "$VENV/bin/python" -c 'import os, sys, time; time.sleep(120); os.execl("/usr/bin/sample", "sample", sys.argv[1], "2", "-file", sys.argv[2])' \
+            "$test_pid" build/macos/fullscreen-tests/native-stall.txt &
+          sample_pid=$!
+          trap 'kill "$sample_pid" 2>/dev/null || true' EXIT
+          wait "$test_pid"
       - name: Keep platform test results
         if: always() && !inputs.signing_only
         uses: actions/upload-artifact@v4
@@ -111,10 +197,15 @@ jobs:
             build/macos/portable-tests/run.json
             build/macos/fullscreen-tests/results.xml
             build/macos/fullscreen-tests/run.json
+            build/macos/fullscreen-tests/native-stall.txt
+            build/macos/fullscreen-tests/radial/*.png
+            build/macos/fullscreen-tests/cases/test_main_and_hotkey_language*/*.png
             build/macos/fullscreen-tests/cases/test_native_menu_tracks*/*.png
+            build/macos/fullscreen-tests/cases/test_open_language_search*/*.png
+            build/macos/fullscreen-tests/cases/test_native_output*/*.png
           if-no-files-found: ignore
       - name: Build and exercise native bundle
-        if: '!inputs.signing_only'
+        if: '!inputs.signing_only && !inputs.qa_revision'
         env:
           # Only tags and explicit signed preparation use the permanent key.
           CLICKNTRANSLATE_ALLOW_ADHOC: ${{ (startsWith(github.ref, 'refs/tags/') || inputs.prepare_release) && '0' || '1' }}
@@ -152,7 +243,7 @@ jobs:
               output.write('Permanent self-signed certificate; not notarized. Native GUI, OCR and worker checks passed. No GitHub Release or tag was created.\n')
           PY
       - uses: actions/upload-artifact@v4
-        if: '!inputs.signing_only && !inputs.prepare_release'
+        if: '!inputs.signing_only && !inputs.prepare_release && !inputs.qa_revision'
         with:
           name: macos-${{ matrix.arch }}-release
           path: |
@@ -173,7 +264,7 @@ jobs:
         if: always() && github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/') || inputs.signing_only || inputs.prepare_release)
         run: python tools/macos_ci_signing.py cleanup
       - name: Keep build diagnostics on failure
-        if: failure()
+        if: failure() && !inputs.qa_revision
         run: |
           "$VENV/bin/python" - <<'PY'
           from pathlib import Path
@@ -203,7 +294,7 @@ jobs:
                               str(output / 'unpublished-app.zip')], check=True)
           PY
       - name: Upload failure diagnostics
-        if: failure()
+        if: failure() && !inputs.qa_revision
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}-diagnostics

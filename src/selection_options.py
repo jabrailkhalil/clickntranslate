@@ -94,12 +94,24 @@ class SelectionTriggerControl(QWidget):
 
     def _changed(self, *_args):
         mode = self.combo.currentData()
+        if mode not in ('hotkey', 'button', 'automatic'):
+            self.refresh()
+            return
         if mode != 'hotkey' and not self.owner.ensure_mac_accessibility_for_selection():
             self.refresh()
             return
-        self.owner.config['selection_quick_translate_enabled'] = mode != 'hotkey'
-        self.owner.config['selection_quick_translate_mode'] = 'automatic' if mode == 'automatic' else 'button'
-        self.owner.save_config()
+        from settings_persistence import try_save_preferences
+        # A failed write must never start passive translation. Turning it
+        # off, however, must always stop the active watcher immediately.
+        config = self.owner.config
+        automatic = (config.get('selection_quick_translate_enabled') is True
+                     and config.get('selection_quick_translate_mode') == 'automatic')
+        reducing = mode == 'hotkey' or (automatic and mode == 'button')
+        changes = dict(selection_quick_translate_enabled=mode != 'hotkey',
+                       selection_quick_translate_mode='automatic' if mode == 'automatic' else 'button')
+        if not try_save_preferences(self.owner, changes, keep_for_session=reducing) and not reducing:
+            self.refresh()
+            return
         self.owner._sync_selection_quick_translate()
         from settings_window import _invalidate_main_config_cache
         _invalidate_main_config_cache()

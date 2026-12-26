@@ -10,6 +10,25 @@ from interface_language_picker import InterfaceLanguagePicker
 from test_desktop_ux import app, window
 
 
+def test_toggling_companion_keeps_all_interface_languages_on_one_page(window, app):
+    window.set_interface_language('ru')
+    window.set_ui_scale_percent(125)
+    settle(app)
+    home = QtCore.QRect(window.main_text_section.geometry())
+    for visible in (False, True):
+        window.set_main_assistant_visible(visible)
+        settle(app)
+        assert window.assistant_preview.isVisible() == visible
+        assert window.main_text_section.geometry() == home
+        window.show_interface_language_menu()
+        settle(app)
+        picker = window._interface_language_picker
+        assert picker.scroll.verticalScrollBar().maximum() == 0
+        assert len(picker.visible_codes) == len(main.INTERFACE_LANGUAGE_OPTIONS)
+        window._close_interface_language_picker()
+        settle(app)
+
+
 def settle(app):
     for _ in range(5):
         app.processEvents()

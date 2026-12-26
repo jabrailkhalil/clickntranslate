@@ -66,6 +66,82 @@ def dispatch_now(helper):
     helper._dispatch()
 
 
+def test_open_menu_follows_the_mascot_to_a_new_position(palette):
+    helper = palette.helper
+    bounds = helper.anchor.screen().geometry()
+    before = helper.menu.geometry()
+    helper.anchor.move(bounds.topLeft() + QtCore.QPoint(41, 49))
+    helper.anchor.relocated.emit()
+    palette.app.processEvents()
+    assert helper.menu._anchor_rect == helper.anchor.geometry()
+    assert helper.menu.geometry() != before
+    assert not helper.menu.geometry().intersects(helper.anchor.geometry())
+
+
+def test_monitor_unplug_rebinds_the_open_menu_and_drops_old_screen_signals(palette, monkeypatch):
+    class Screen(QtCore.QObject):
+        availableGeometryChanged = QtCore.pyqtSignal(QtCore.QRect)
+        geometryChanged = QtCore.pyqtSignal(QtCore.QRect)
+        logicalDotsPerInchChanged = QtCore.pyqtSignal(float)
+
+        def __init__(self, name, rect):
+            super().__init__()
+            self.name = lambda: name
+            self.geometry = lambda: rect
+            self.availableGeometry = lambda: rect.adjusted(0, 0, 0, -38)
+
+    helper = palette.helper
+    left = Screen('Left', QtCore.QRect(-1200, 0, 1200, 800))
+    right = Screen('Right', QtCore.QRect(0, 0, 1280, 720))
+    screens = [left, right]
+    monkeypatch.setattr(QtWidgets.QApplication, 'screens', staticmethod(lambda: screens))
+    monkeypatch.setattr(QtWidgets.QApplication, 'screenAt', staticmethod(
+        lambda point: next((s for s in screens if s.geometry().contains(point)), None)))
+    monkeypatch.setattr(palette.owner, 'screen', lambda: right)
+    monkeypatch.setattr(helper.anchor, 'screen', lambda: screens[0])
+    monkeypatch.setattr('desktop_assistant.desktop_control_scale', lambda screen: 2. if screen is left else 1.)
+    palette.owner.config['desktop_assistant_position'] = dict(screen='Left', space='screen', x=.8, y=.6)
+    helper._screens_changed()
+    assert left.geometry().contains(helper.anchor.geometry())
+    assert helper.anchor.width() == 168
+    screens.remove(left)
+    helper._screens_changed()
+    assert right.geometry().contains(helper.anchor.geometry())
+    assert helper.anchor.width() == 84
+    assert helper.menu._anchor_rect == helper.anchor.geometry()
+    assert right.availableGeometry().contains(helper.menu.geometry())
+    assert left not in helper._screens
+    with mock.patch.object(helper, 'restore_position') as restore:
+        left.geometryChanged.emit(left.geometry())
+        restore.assert_not_called()
+
+
+@pytest.mark.parametrize("stage, expected", [
+    ('read', 'selection_reading'), ('empty', 'selection_empty'),
+    ('done', 'activity_success'), ('focus', 'selection_focus_lost'),
+])
+def test_open_menu_relabels_its_status_during_and_after_selection(palette, stage, expected):
+    helper = palette.helper
+    if stage == 'focus':
+        palette.native.current = 900
+        palette.native.restore_allowed = False
+    helper.menu.buttons['selection'].click()
+    if stage != 'focus':
+        dispatch_now(helper)
+    if stage in ('done', 'empty'):
+        palette.owner._selection_finished_signal.emit(stage == 'done')
+    assert helper.menu.activity_label.text() == assistant_text('en', expected)
+    for language in ('ar', 'ru'):
+        palette.owner.current_interface_language = language
+        helper.refresh()
+        palette.app.processEvents()
+        assert helper.menu.isVisible()
+        assert helper.menu.activity_label.text() == assistant_text(language, expected)
+    if stage == 'read':
+        palette.owner._selection_finished_signal.emit(False)
+        assert helper.menu.activity_label.text() == assistant_text('ru', 'selection_empty')
+
+
 @pytest.mark.parametrize('action', ('selection', 'replace'))
 def test_fresh_external_source_is_used_instead_of_the_source_at_opening(palette, action):
     helper, native, owner = palette.helper, palette.native, palette.owner

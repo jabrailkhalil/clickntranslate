@@ -5,7 +5,7 @@ from __future__ import annotations
 from button_styles import standard_buttons
 from theme_presets import SOFT_WHITE
 from scrollbar_styles import scrollbar_stylesheet, install_scrollbar_theme
-from ui_scaling import native_window_parent, interface_scale_factor, ScaledIconToolButton
+from ui_scaling import native_window_parent, interface_scale_factor, paint_centered_glyph, ScaledIconToolButton
 from dialog_text import LANGUAGES as DIALOG_LANGUAGES, dialog_action_text
 
 import ctypes
@@ -277,7 +277,10 @@ def _hover_tooltip_document(widget, anchor):
     owner = widget.property('_q_stylesheet_parent')
     factor = interface_scale_factor(widget=owner if isinstance(owner, QtWidgets.QWidget) else widget)
     font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont)
-    font.setPixelSize(max(12, round(13 * factor)))
+    # Small CJK fallback fonts lose interior strokes on low-DPI displays.
+    # Apply the same minimum to measurement and painting.
+    minimum_px = 15 if re.search(r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]', text) else 12
+    font.setPixelSize(max(minimum_px, round(13 * factor)))
     font.setWeight(QtGui.QFont.Normal)
     font.setItalic(False)
     document = QtGui.QTextDocument()
@@ -296,10 +299,11 @@ def _hover_tooltip_document(widget, anchor):
     # QTextDocument aligns RTL paragraphs against its layout width. Keeping
     # that width at the wrap limit while shrinking the window to idealWidth()
     # placed short Arabic hints entirely to the right of their visible bubble.
+    # Reflow can shrink idealWidth() again without moving the RTL origin.
     # Measure and paint with the same final content width in every direction.
     document.setTextWidth(max(1, math.ceil(document.idealWidth())))
     widget.setProperty('tooltip_padding', padding)
-    size = QtCore.QSize(math.ceil(document.idealWidth()) + 2 * padding.x(),
+    size = QtCore.QSize(math.ceil(document.textWidth()) + 2 * padding.x(),
                         math.ceil(document.size().height()) + 2 * padding.y())
     return document, size
 
@@ -429,6 +433,34 @@ def _apply_rounded_popup_mask(widget, radius: float = 8.0) -> None:
 _TOOLTIP_FILTER = None
 
 
+def set_compact_status(label, message, width, lines=3):
+    """Keep transient service messages readable without displacing controls."""
+    text = str(message or '')
+    label.setTextFormat(QtCore.Qt.PlainText)
+    label.ensurePolished()
+    metrics = label.fontMetrics()
+    bounds = QtCore.QRect(0, 0, max(1, width), lines * metrics.lineSpacing() + 1)
+
+    def fits(candidate):
+        size = metrics.boundingRect(bounds, QtCore.Qt.TextWordWrap, candidate).size()
+        return size.width() <= bounds.width() and size.height() <= bounds.height()
+
+    shown = text
+    if len(text) > 512 or not fits(text):
+        # Bound work even if a provider returns a whole HTML response.
+        prefix = ' '.join(text[:512].split())
+        low, high = 0, len(prefix)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if fits(prefix[:middle] + '…'):
+                low = middle
+            else:
+                high = middle - 1
+        shown = prefix[:low].rstrip() + '…'
+    label.setAccessibleDescription(text if shown != text else '')
+    label.setText(shown)
+
+
 class StatusPopup(QtWidgets.QLabel):
     """A non-activating status tip with a painted, translucent surface."""
 
@@ -457,6 +489,28 @@ class StatusPopup(QtWidgets.QLabel):
         self._refresh_theme()
         super().showEvent(event)
 
+    def show_status(self, message):
+        from ui_scaling import desktop_control_scale
+        anchor = QtGui.QCursor.pos()
+        screen = QtWidgets.QApplication.screenAt(anchor) or QtWidgets.QApplication.primaryScreen()
+        if screen is None:
+            return
+        self._placement_screen = screen
+        self._refresh_theme()
+        self.ensurePolished()
+        self.setWordWrap(False)
+        maximum = max(1, min(round(420 * desktop_control_scale(screen)), screen.availableGeometry().width() - 8))
+        margins = self.contentsMargins()
+        set_compact_status(self, message, maximum - margins.left() - margins.right() - 4)
+        natural = self.sizeHint()
+        if natural.width() > maximum:
+            self.setWordWrap(True)
+            self.resize(maximum, self.heightForWidth(maximum))
+        else:
+            self.resize(natural)
+        position_popup_near_cursor(self, anchor)
+        self.show()
+
     def paintEvent(self, event):
         # QLabel paints its text but can omit the stylesheet surface when
         # WA_TranslucentBackground is set. Draw that surface explicitly.
@@ -483,6 +537,10 @@ class CopyNotificationPopup(StatusPopup):
         self._dismiss = QtCore.QTimer(self)
         self._dismiss.setSingleShot(True)
         self._dismiss.timeout.connect(self.hide)
+
+    def hideEvent(self, event):
+        self._dismiss.stop()
+        super().hideEvent(event)
 
     def show_message(self, message, duration_ms=3000, anchor=None, *, success=True):
         anchor_rect = None
@@ -677,15 +735,13 @@ class AccentControlStyle(QtWidgets.QProxyStyle):
         rect = super().subElementRect(element, option, widget)
         if (element == QtWidgets.QStyle.SE_CheckBoxIndicator
                 and isinstance(widget, QtWidgets.QCheckBox) and '\n' in widget.text()):
-            # Match the height of Qt's shaped text, including fallback scripts.
-            # The primary font's lineSpacing() can be much smaller than the
-            # Arabic lines that Qt actually draws.
+            # Match the first rendered line. The primary font's line spacing
+            # can be smaller than the fallback glyphs used for Arabic or Hindi.
             text = widget.text()
-            text_rect = super().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, widget)
+            contents = super().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, widget)
             flags = QtCore.Qt.AlignVCenter | QtCore.Qt.TextShowMnemonic
-            metrics = option.fontMetrics
-            full = metrics.boundingRect(text_rect, flags, text).height()
-            first = metrics.boundingRect(text_rect, flags, text.split('\n', 1)[0] or ' ').height()
+            full = option.fontMetrics.boundingRect(contents, flags, text).height()
+            first = option.fontMetrics.boundingRect(contents, flags, text.partition('\n')[0] or ' ').height()
             offset = round(max(0, full - first) / 2)
             rect.moveTop(max(option.rect.top(), rect.top() - offset))
         return rect
@@ -1002,6 +1058,27 @@ class _TitleBar(QtWidgets.QFrame):
         super().mouseReleaseEvent(event)
 
 
+def _message_status_pixmap(color, glyph, size, ratio):
+    if color is None:
+        return QtGui.QPixmap()
+    pixels = round(size * ratio)
+    pixmap = QtGui.QPixmap(pixels, pixels)
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pixmap)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    painter.setPen(QtCore.Qt.NoPen)
+    painter.setBrush(QtGui.QColor(color))
+    bounds = QtCore.QRectF(0, 0, pixels / ratio, pixels / ratio)
+    painter.drawEllipse(bounds.adjusted(2, 2, -2, -2))
+    font = QtGui.QFont("Segoe UI")
+    font.setBold(True)
+    font.setPixelSize(round(size * 2 / 3))
+    paint_centered_glyph(painter, bounds, glyph, font, QtGui.QColor("#ffffff"))
+    painter.end()
+    return pixmap
+
+
 class StyledMessageBox(QtWidgets.QMessageBox):
     """Drop-in QMessageBox with the same chrome as Click'n'Translate windows."""
 
@@ -1175,26 +1252,7 @@ class StyledMessageBox(QtWidgets.QMessageBox):
         return None, ""
 
     def _status_pixmap(self, size=42):
-        color, glyph = self._status_color_and_glyph()
-        if color is None:
-            return QtGui.QPixmap()
-        ratio = max(1.0, float(self.devicePixelRatioF()))
-        px = int(size * ratio)
-        pixmap = QtGui.QPixmap(px, px)
-        pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(pixmap)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(color))
-        painter.drawEllipse(QtCore.QRectF(2, 2, size - 4, size - 4))
-        font = QtGui.QFont("Segoe UI", 21)
-        font.setBold(True)
-        from ui_scaling import paint_centered_glyph
-        paint_centered_glyph(painter, QtCore.QRectF(0, 0, size, size), glyph, font,
-                             QtGui.QColor("#ffffff"))
-        painter.end()
-        return pixmap
+        return _message_status_pixmap(*self._status_color_and_glyph(), size, max(1.0, self.devicePixelRatioF()))
 
     def _refresh_status_icon(self):
         label = self.findChild(QtWidgets.QLabel, "qt_msgboxex_icon_label")
@@ -1550,24 +1608,7 @@ class SilentStyledMessageBox(QtWidgets.QDialog):
         return None, ""
 
     def _status_pixmap(self, size=42):
-        color, glyph = self._status_color_and_glyph()
-        if color is None:
-            return QtGui.QPixmap()
-        ratio = max(1.0, float(self.devicePixelRatioF()))
-        pixmap = QtGui.QPixmap(int(size * ratio), int(size * ratio))
-        pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(QtCore.Qt.transparent)
-        painter = QtGui.QPainter(pixmap)
-        painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(color))
-        painter.drawEllipse(QtCore.QRectF(2, 2, size - 4, size - 4))
-        font = QtGui.QFont("Segoe UI", 21, QtGui.QFont.Bold)
-        from ui_scaling import paint_centered_glyph
-        paint_centered_glyph(painter, QtCore.QRectF(0, 0, size, size), glyph, font,
-                             QtGui.QColor("#ffffff"))
-        painter.end()
-        return pixmap
+        return _message_status_pixmap(*self._status_color_and_glyph(), size, max(1.0, self.devicePixelRatioF()))
 
     def _refresh_status_icon(self):
         pixmap = self._status_pixmap()

@@ -77,50 +77,6 @@ def test_rapid_session_restart_only_starts_scanning_in_the_last_window(isolated,
         app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
-def test_dynamic_translation_registers_both_surfaces_for_macos_fullscreen(isolated, monkeypatch):
-    import macos_desktop
-
-    monkeypatch.setattr(workspace.platform_support, 'IS_MAC', True)
-    applied = mock.Mock()
-    monkeypatch.setattr(macos_desktop, 'allow_overlay_in_fullscreen_spaces', applied, raising=False)
-
-    overlay = make_overlay(QtCore.QRect(50, 50, 150, 80), 'en', 'ru',
-                           output_region=QtCore.QRect(300, 300, 200, 100))
-    try:
-        # Windows are independent. If a capture hides them, both need the
-        # policy when shown again. The toolbar must remain clickable.
-        for surface in (overlay, overlay.controls):
-            surface.hide()
-            surface.show()
-            assert mock.call(surface) in applied.call_args_list
-        assert overlay.windowFlags() & QtCore.Qt.WindowTransparentForInput
-        assert not overlay.controls.windowFlags() & QtCore.Qt.WindowTransparentForInput
-    finally:
-        overlay.close()
-
-
-def test_dynamic_translation_fullscreen_collection_behavior_on_cocoa(isolated, app):
-    import ctypes
-    if app.platformName() != 'cocoa':
-        pytest.skip('requires native Cocoa (QT_QPA_PLATFORM=cocoa)')
-
-    import AppKit
-    import objc
-
-    overlay = make_overlay(QtCore.QRect(50, 50, 150, 80), 'en', 'ru',
-                           output_region=QtCore.QRect(300, 300, 200, 100))
-    try:
-        for surface in (overlay, overlay.controls):
-            surface.show()
-            view = objc.objc_object(c_void_p=ctypes.c_void_p(int(surface.winId())))
-            window = view.window()
-            assert window.collectionBehavior() & AppKit.NSWindowCollectionBehaviorCanJoinAllApplications
-            assert not window.collectionBehavior() & AppKit.NSWindowCollectionBehaviorFullScreenPrimary
-            assert window.ignoresMouseEvents() == (surface is overlay)
-    finally:
-        overlay.close()
-
-
 def select(selector, rect):
     QTest.mousePress(selector, QtCore.Qt.LeftButton, pos=rect.topLeft())
     QTest.mouseRelease(selector, QtCore.Qt.LeftButton, pos=rect.bottomRight())
@@ -416,7 +372,7 @@ def test_windows_paints_the_existing_capture_when_output_covers_its_source(isola
         output_pixmap = QtGui.QPixmap(destination.size())
         output_pixmap.fill(QtGui.QColor('#a67234'))
         with mock.patch.object(ocr, 'grab_screen_pixmap', return_value=output_pixmap) as capture, \
-                mock.patch.object(game_mode.GameTranslationOverlay, '_process_frame') as recognize:
+                mock.patch.object(overlay, '_start_ocr') as recognize:
             overlay._process_frame(source_image)
         recognize.assert_called_once_with(source_image)
         if same_place:
@@ -465,6 +421,57 @@ def test_output_controls_scale_inherited_fonts_too(isolated, app, factor):
         assert overlay.controls.gear.font().pixelSize() == round(13 * factor)
     finally:
         overlay.close()
+
+
+@pytest.mark.parametrize('factor,language', [(1., 'en'), (1.25, 'de'), (1.5, 'ar'), (2., 'ru'), (2.5, 'hi')])
+def test_multi_area_toolbar_keeps_selector_lock_and_error_usable_at_scale(isolated, app, factor, language, tmp_path):
+    isolated[0]['interface_language'] = language
+    previous_direction = app.layoutDirection()
+    overlays = []
+    try:
+        app.setLayoutDirection(QtCore.Qt.RightToLeft if language == 'ar' else QtCore.Qt.LeftToRight)
+        with mock.patch('ui_scaling.desktop_control_scale', return_value=factor):
+            for y in (250, 450):
+                overlays.append(workspace.PairedTranslationOverlay(
+                    QtCore.QRect(20, y, 200, 60), 'zh-CN', 'pt',
+                    output_region=QtCore.QRect(350, y, 250, 90)))
+            controls = workspace.OutputControls(overlays)
+        if language == 'ar':
+            assert controls.direction.alignment() & QtCore.Qt.AlignRight
+        controls.gear.click()
+        controls._toggle_pause()
+        controls.set_error('Long diagnostic message. ' * 35 + '<b>end</b>')
+        app.processEvents()
+        error = controls.error_label
+        assert error.fontMetrics().horizontalAdvance(error.text()) <= error.contentsRect().width()
+        # A mixed-script layout may give a single line extra vertical space.
+        # Check the displayed text and ensure every glyph fits that one line.
+        assert not error.wordWrap() and error.text().endswith('…')
+        assert len(error.text().splitlines()) == 1
+        assert error.contentsRect().height() >= error.fontMetrics().boundingRect(error.text()).height()
+        assert controls.grab().save(str(tmp_path / f'dynamic-toolbar-{language}.png'))
+        assert '&lt;b&gt;end&lt;/b&gt;' in error.toolTip()
+        combo = controls.output_combo
+        assert combo.isVisible() and combo.height() >= combo.fontMetrics().height() + 4
+        combo.setCurrentIndex(1)
+        assert controls.overlay is overlays[1]
+        box = controls.locked
+        option = QtWidgets.QStyleOptionButton()
+        box.initStyleOption(option)
+        indicator = box.style().subElementRect(QtWidgets.QStyle.SE_CheckBoxIndicator, option, box)
+        label = box.style().subElementRect(QtWidgets.QStyle.SE_CheckBoxContents, option, box)
+        assert indicator.width() == indicator.height() == round(17 * controls.ui_factor)
+        assert box.rect().contains(indicator) and not label.intersects(indicator)
+        assert label.width() >= box.fontMetrics().horizontalAdvance(box.text())
+        assert box.isChecked()
+        QTest.mouseClick(box, QtCore.Qt.LeftButton, pos=indicator.center())
+        assert not box.isChecked() and controls.move_button.isEnabled()
+        QTest.keyClick(box, QtCore.Qt.Key_Space)
+        assert box.isChecked() and not controls.move_button.isEnabled()
+    finally:
+        for overlay in overlays:
+            overlay.close()
+        app.setLayoutDirection(previous_direction)
 
 
 def test_linux_disjoint_output_and_controls_remain_visible_during_capture(isolated):

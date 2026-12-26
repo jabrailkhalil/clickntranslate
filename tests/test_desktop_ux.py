@@ -43,15 +43,24 @@ def window(app, tmp_path, monkeypatch):
         app.processEvents()
 
 
+def test_tray_keeps_product_name_during_background_work(app):
+    tray = QtWidgets.QSystemTrayIcon()
+    host = SimpleNamespace(tray_icon=tray)
+    for status in ("running", "failed", "idle"):
+        main.DarkThemeApp.set_engine_task_status(host, {"kind": status, "text": "OCR"})
+        suffix = "" if status == "idle" else "\nOCR"
+        assert tray.toolTip() == "Click'n'Translate" + suffix
+
+
 @pytest.mark.parametrize('language', main.INTERFACE_LANGUAGE_BY_CODE)
-def test_version_is_in_faq_content_and_window_titles_are_plain(window, app, monkeypatch, tmp_path, language):
+def test_version_is_only_in_faq_heading_not_body_or_main_window(window, app, monkeypatch, tmp_path, language):
     window.settings_button.click()
     window.set_interface_language(language)
     app.processEvents()
     heading = window.title_bar
     title = main.INTERFACE_TEXT[language]['title']
-    assert heading.text() == title
-    assert window.windowTitle() == main.APP_WINDOW_TITLE
+    assert heading.text() == title == main.APP_WINDOW_TITLE
+    assert window.windowTitle() == main.APP_WINDOW_TITLE == "Click'n'Translate"
     release_number = re.compile(r'\d+\.\d+\.\d+')
     assert not release_number.search(window.windowTitle())
     assert not release_number.search(title)
@@ -81,16 +90,16 @@ def test_version_is_in_faq_content_and_window_titles_are_plain(window, app, monk
     monkeypatch.setattr(main.CenteredFramelessDialog, 'exec_', read_faq)
     window.help_button.click()
     (system_title, labels, body), = observed
-    faq_title = main.help_action_text(language, 'title')
+    faq_title = f"{main.help_action_text(language, 'title')} V {main.APP_VERSION}"
     assert system_title == faq_title
-    assert faq_title in labels
-    assert body.splitlines().count(f'V{main.APP_VERSION}') == 1
-    assert not release_number.search('\n'.join([system_title, *labels]))
+    assert labels.count(faq_title) == 1
+    assert main.APP_VERSION not in body
+    assert len(release_number.findall('\n'.join(labels))) == 1
     settings._on_update_check_result('{"status": "up_to_date", "latest_version": "1.8.2"}')
-    assert settings._update_progress.label.isVisible()
-    assert main.APP_VERSION in settings._update_progress.label.text()
+    assert settings._update_progress.message_label.isVisible()
+    assert main.APP_VERSION in settings._update_progress.message_label.text()
     window.settings_button.click()
-    assert heading.text() == title
+    assert heading.text() == title == main.APP_WINDOW_TITLE
 
 
 @pytest.mark.parametrize('dpi,dpr,expected', [(96, 1, 1), (144, 1, 1.5), (192, 1, 2), (96, 2, 1)])

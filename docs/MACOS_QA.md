@@ -888,7 +888,7 @@ code requirement` для ScreenCapture. Запись разрешения всё
 Механизм подтверждён [Apple DTS](https://developer.apple.com/forums/thread/819406)
 и [описанием designated requirements](https://developer.apple.com/library/archive/technotes/tn2206/_index.html).
 
-Создан один бесплатный локальный сертификат **ClicknTranslate Local Development**.
+Создан один бесплатный локальный сертификат **Click'n'Translate Local Development**.
 Ключ хранится в отдельной зашифрованной связке вне репозитория; экспорт ключа
 через Keychain запрещён, временный PEM удалён. Пароль связки доступен только
 владельцу файла. Доверие ограничено текущим пользователем, политикой codeSign

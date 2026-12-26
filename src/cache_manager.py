@@ -236,6 +236,7 @@ def clear_all_cache(data_dir, portable_root=None):
         # Invalidate first so an already queued asynchronous write cannot
         # recreate a cache that the user has just cleared.
         _translation_caches.pop(cache_id, None)
+        _translation_sessions.pop(cache_id, {}).clear()
 
         for target in targets:
             before = _tree_size(target)
@@ -257,6 +258,17 @@ def clear_all_cache(data_dir, portable_root=None):
 
 _translation_caches = {}  # lazy loaded per data_dir
 _pending_cache_writes = {}
+_translation_sessions = {}
+
+
+def translation_cache_session(data_dir):
+    """Bind in-flight requests to the lifetime of this profile's cache.
+
+    Session entries never share a dictionary with the asynchronous disk writer.
+    Clearing the profile detaches its session, including still pending replies.
+    """
+    with _cache_lock:
+        return _translation_sessions.setdefault(os.path.abspath(data_dir), {})
 
 
 def _get_cache_path(data_dir):
@@ -305,7 +317,8 @@ def _legacy_translation_cache_key(text, source_code, target_code, engine=None):
     return f"{source_code}:{target_code}:{text}"
 
 
-def get_cached_translation(data_dir, text, source_code, target_code, engine=None, *, strict_engine=False):
+def get_cached_translation(data_dir, text, source_code, target_code, engine=None, *,
+                           strict_engine=False, private=False):
     """Look up a cached translation. Returns translated text or None."""
     keys = [_translation_cache_key(text, source_code, target_code, engine)]
     if engine and engine != "hymt" and not strict_engine:
@@ -314,6 +327,13 @@ def get_cached_translation(data_dir, text, source_code, target_code, engine=None
     if engine and engine != "hymt" and not strict_engine:
         keys.append(_legacy_translation_cache_key(text, source_code, target_code))
     with _cache_lock:
+        volatile = _translation_sessions.get(os.path.abspath(data_dir), {})
+        entry = volatile.get((private, keys[0]))
+        if entry:
+            entry["accessed"] = time.time()
+            return entry["translated"]
+        if private:
+            return None
         cache = _load_translation_cache(data_dir)
         for key in keys:
             entry = cache.get(key)
@@ -323,13 +343,22 @@ def get_cached_translation(data_dir, text, source_code, target_code, engine=None
     return None
 
 
-def save_cached_translation(data_dir, text, source_code, target_code, translated, engine=None):
+def save_cached_translation(data_dir, text, source_code, target_code, translated, engine=None, *,
+                            session=None, private=False, resume_only=False):
     """Save a translation to cache. Trims cache if over limit."""
     if not isinstance(translated, str) or not translated or len(text) > MAX_TEXT_LENGTH:
         return
     with _cache_lock:
-        cache = _load_translation_cache(data_dir)
+        cache_id = os.path.abspath(data_dir)
+        if session is not None and _translation_sessions.get(cache_id) is not session:
+            return
         key = _translation_cache_key(text, source_code, target_code, engine)
+        if private or resume_only:
+            cache = translation_cache_session(data_dir)
+            key = (private, key)
+        else:
+            cache = _load_translation_cache(data_dir)
+            _translation_sessions.get(cache_id, {}).pop((False, key), None)
         cache[key] = {
             "translated": translated,
             "created": time.time(),
@@ -339,7 +368,8 @@ def save_cached_translation(data_dir, text, source_code, target_code, translated
             sorted_keys = sorted(cache.keys(), key=lambda k: cache[k].get("accessed", 0))
             for k in sorted_keys[:len(cache) - MAX_TRANSLATION_CACHE]:
                 del cache[k]
-        cache_id = os.path.abspath(data_dir)
+        if private or resume_only:
+            return
         # Coalesce completions that arrive before the writer takes the lock.
         if _pending_cache_writes.get(cache_id) is not cache:
             _pending_cache_writes[cache_id] = cache
@@ -368,3 +398,6 @@ def invalidate_translation_cache():
     """Force reload of translation cache on next access."""
     with _cache_lock:
         _translation_caches.clear()
+        for session in _translation_sessions.values():
+            session.clear()
+        _translation_sessions.clear()

@@ -133,3 +133,42 @@ def test_menu_uses_the_application_header_and_joined_action_grid(app, locale, da
     finally:
         menu.close()
         menu.deleteLater()
+
+
+@pytest.mark.parametrize('locale, x', [('ru', 110), ('ar', 470), ('en', 860)])
+def test_short_screen_uses_free_side_without_covering_the_mascot(app, locale, x):
+    menu = AssistantMenu(locale, True, 1.15)
+    available = QtCore.QRect(0, 0, 1024, 540)
+    anchor = QtCore.QRect(x, 215, 84, 84)
+    try:
+        menu.open_beside(anchor, available)
+        menu.set_activity('busy')
+        app.processEvents()
+        assert available.contains(menu.geometry())
+        assert not menu.geometry().intersects(anchor)
+    finally:
+        menu.close()
+        menu.deleteLater()
+
+
+@pytest.mark.parametrize('message', ['details ' * 900, 'https://example.invalid/' + 'q' * 1700],
+                         ids=['long-answer', 'unbroken-url'])
+def test_long_error_does_not_push_the_menu_actions_off_screen(app, message):
+    menu = AssistantMenu('en', True, 1.)
+    available = QtCore.QRect(0, 0, 800, 550)
+    try:
+        menu.open_beside(QtCore.QRect(72, 73, 84, 84), available)
+        menu.set_status(message, error=True)
+        app.processEvents()
+        assert available.contains(menu.geometry())
+        assert menu.scroll.height() >= 34
+        assert menu.footer.isVisible()
+        assert menu.activity_label.text().endswith('…')
+        assert menu.activity_label.accessibleDescription() == message
+        assert menu.activity_label.toolTip()
+        menu.set_status('Retry')
+        assert menu.activity_label.text() == 'Retry'
+        assert not menu.activity_label.toolTip()
+    finally:
+        menu.close()
+        menu.deleteLater()

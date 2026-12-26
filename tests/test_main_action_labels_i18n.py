@@ -112,6 +112,19 @@ def test_invalid_hotkeys_and_manual_engine_hints_use_selected_language(window, a
 
 
 @pytest.mark.parametrize('lang', tuple(settings_window.SETTINGS_TEXT))
+def test_ocr_shortcut_conflicts_name_the_same_actions_as_the_editor(window, app, lang):
+    window.set_interface_language(lang)
+    window.show_settings()
+    settings = window.settings_window
+    settings.show_hotkeys_screen()
+    app.processEvents()
+    copy, area = settings.hotkey_labels[:2]
+    assert copy.isVisible() and area.isVisible()
+    message = settings_window._shortcut_import_warning(lang, ('copy_hotkey', 'translate_hotkey'))
+    assert copy.text() in message and area.text() in message, (lang, message)
+
+
+@pytest.mark.parametrize('lang', tuple(settings_window.SETTINGS_TEXT))
 def test_empty_hotkey_editor_localizes_its_prompt_and_rejects_ime_text(app, lang):
     host = QtWidgets.QWidget()
     layout = QtWidgets.QVBoxLayout(host)

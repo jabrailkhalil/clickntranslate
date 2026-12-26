@@ -1,9 +1,9 @@
 """Arrange program and translation preferences in the fixed settings viewport."""
-from PyQt5.QtCore import Qt, QSize
+from PyQt5.QtCore import Qt, QRect, QSize
 from PyQt5 import sip
 from PyQt5.QtWidgets import (
     QBoxLayout, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
-    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QStyleOptionButton, QVBoxLayout, QWidget,
 )
 from settings_sections import PAGE_OCR, section_text
 from ui_scaling import AlignedLabel
@@ -105,7 +105,7 @@ PARAGRAPH_TEXT = {
 # The compact Dynamic column keeps full explanations in the existing hints.
 DYNAMIC_COMPACT = {
     'en': ('Interval:', 'Opacity:', 'Pause when inactive', 'Pause / Stop toolbar'),
-    'ru': ('Интервал:', 'Непрозрачность:', 'Пауза, если окно неактивно', 'Панель паузы и остановки'),
+    'ru': ('Интервал:', 'Непрозрачность:', 'Пауза, если окно неактивно', 'Кнопки «Пауза» и «Стоп»'),
     'es': ('Intervalo:', 'Opacidad:', 'Pausa si la ventana está inactiva', 'Barra Pausa / Detener'),
     'de': ('Intervall:', 'Deckkraft:', 'Pause bei inaktivem Fenster', 'Pause-/Stopp-Leiste'),
     'fr': ('Intervalle :', 'Opacité :', 'Pause si fenêtre inactive', 'Barre Pause / Arrêt'),
@@ -221,12 +221,20 @@ def _fit_dynamic_flag(control, width):
         lines.append(line)
     control.setText('\n'.join(lines))
     control.setAccessibleName(original)
-    # Single-line fallback glyphs may fit the common row even when Qt's
-    # fallback font line box has a much taller sizeHint. Keep the two columns
-    # aligned in that case, while leaving genuinely wrapped captions room.
-    text_height = (control.sizeHint().height() if len(lines) > 1
-                   else metrics.tightBoundingRect(control.text()).height())
-    control.setFixedHeight(max(SETTINGS_ROW_HEIGHT, text_height + 2))
+    # A fallback font can add padding to sizeHint without needing a taller
+    # row. Keep the two columns aligned when the label and indicator fit.
+    if len(lines) == 1:
+        option = QStyleOptionButton()
+        control.initStyleOption(option)
+        option.rect = QRect(0, 0, width, SETTINGS_ROW_HEIGHT)
+        style = control.style()
+        label = style.subElementRect(style.SE_CheckBoxContents, option, control)
+        indicator = style.subElementRect(style.SE_CheckBoxIndicator, option, control)
+        if (option.rect.contains(indicator) and metrics.height() <= label.height()
+                and metrics.horizontalAdvance(control.text()) <= label.width()):
+            control.setFixedHeight(SETTINGS_ROW_HEIGHT)
+            return
+    control.setFixedHeight(max(SETTINGS_ROW_HEIGHT, control.sizeHint().height()+2))
 
 
 def fit_dynamic_flags(settings):
@@ -352,8 +360,10 @@ def _wrap_mode_pages(settings):
     fields = QHBoxLayout(template_fields)
     fields.setContentsMargins(0, 0, 0, 0)
     fields.setSpacing(6)
-    settings.game_template_combo.setFixedWidth(180)
-    fields.addWidget(settings.game_template_combo)
+    settings.game_template_combo.setMinimumWidth(0)
+    settings.game_template_combo.setMaximumWidth(template_fields.width())
+    settings.game_template_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+    fields.addWidget(settings.game_template_combo, 1)
     fields.addWidget(settings.game_delete_template_button)
     template_row.addWidget(template_fields)
     options.addWidget(settings.game_template_actions)
@@ -393,6 +403,26 @@ def _wrap_mode_pages(settings):
     footer.addWidget(page.menu_buttons)
     footer.addStretch(0)
     root.addWidget(settings.assistant_action_panel)
+
+
+def translate_navigation(settings, lang):
+    """Keep the entry points named after the screens they open."""
+    from main import hotkey_language_text
+    from radial_text import radial_text
+    from selection_options import TEXT
+    from styled_dialogs import tooltip_text
+
+    selection = TEXT.get(lang, TEXT['en'])
+    hotkeys = hotkey_language_text(lang, 'hotkey_section')
+    settings.hotkeys_button.setText(hotkeys)
+    settings.hotkeys_button.setAccessibleName(hotkeys)
+    for button, label, hint in (
+            (settings.radial_settings_button, radial_text(lang, 'title'), radial_text(lang, 'configure')),
+            (settings.selection_mode_button, selection[4], selection[5])):
+        button.setText(label)
+        button.setAccessibleName(label)
+        button.setToolTip(tooltip_text(hint))
+        button.setAccessibleDescription(hint)
 
 
 def organize(settings, general_layout, form, updates_layout, dim_row):
@@ -455,11 +485,13 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     settings.engines_button.setAccessibleName(center_text(lang, 'title'))
     settings.engines_button.setToolTip(tooltip_text(center_text(lang, 'intro')))
     settings.engines_button.clicked.connect(lambda _checked=False: settings.show_ocr_language_manager())
+    settings.radial_settings_button = OpticallyCenteredPushButton(parent=general)
+    settings.radial_settings_button.setObjectName('settingsRadialButton')
+    settings.radial_settings_button.clicked.connect(settings._show_radial_options)
     settings.application_action_panel = _panel(settings, general, (
-        (settings.clear_cache_btn, settings.reset_btn, settings.update_btn),
-        (settings.export_settings_btn, settings.import_settings_btn,
-         settings.create_bug_report_btn),
-        (settings.engines_button, settings.hotkeys_button)))
+        (settings.engines_button, settings.hotkeys_button, settings.radial_settings_button),
+        (settings.import_settings_btn, settings.export_settings_btn, settings.clear_cache_btn),
+        (settings.update_btn, settings.create_bug_report_btn, settings.reset_btn)))
     settings.settings_action_panel = settings.application_action_panel
     general_layout.addWidget(settings.application_action_panel)
     old_panel.hide()
@@ -501,8 +533,12 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         settings.auto_translate_delay_label.setEnabled(enabled)
         settings.auto_translate_delay_controls.setEnabled(enabled)
     set_delay_enabled(auto.isChecked())
-    auto.toggled.connect(set_delay_enabled)
-    auto.toggled.connect(lambda enabled: settings.auto_save_setting('auto_translate_enabled', enabled))
+    def save_auto_translate(enabled):
+        settings.auto_save_setting('auto_translate_enabled', enabled)
+        # A failed save rolls the checkbox back with signals blocked.
+        set_delay_enabled(auto.isChecked())
+
+    auto.toggled.connect(save_auto_translate)
     grid.addWidget(_flag(auto), 4, 0, Qt.AlignLeft)
     from capture_memory_settings import make_control, text as memory_text
     settings.capture_memory_label = AlignedLabel(memory_text(lang, 'label'), content)
@@ -541,8 +577,12 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     # guide/task integrations bound to that same widget, not duplicate routes.
     settings.translation_offline_button = settings.engines_button
     settings.translation_api_button = settings.engines_button
+    settings.selection_mode_button = OpticallyCenteredPushButton(parent=page)
+    settings.selection_mode_button.setObjectName('settingsSelectionModeButton')
+    settings.selection_mode_button.clicked.connect(settings._show_selection_mode_options)
+    translate_navigation(settings, lang)
     settings.translation_action_panel = _panel(settings, page, (
-        (settings.copy_history_btn, settings.translation_history_btn),))
+        (settings.selection_mode_button, settings.copy_history_btn, settings.translation_history_btn),))
     updates_layout.addWidget(settings.translation_action_panel)
 
     # OCR has its own complete form and package/API routes.

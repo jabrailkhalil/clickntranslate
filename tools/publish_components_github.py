@@ -42,7 +42,7 @@ def setup(client, repo, keys):
     found = client.get('https://api.github.com/repos/' + repo, timeout=30)
     if found.status_code == 404:
         request(client, 'POST', 'user/repos', json={'name': repo.split('/')[1], 'private': False,
-            'description': 'Verified OCR and translation components for ClicknTranslate', 'auto_init': False})
+            'description': 'Verified OCR and translation components for Click\'n\'Translate', 'auto_init': False})
     elif not found.ok:
         raise RuntimeError('Cannot inspect existing component repository')
     key = request(client, 'GET', f'repos/{repo}/actions/secrets/public-key')
@@ -63,7 +63,7 @@ def release(client, repo, archive, tag='rapidocr-windows-x64-r1', name=None):
     if existing.status_code == 404:
         value = request(client, 'POST', f'repos/{repo}/releases', json={'tag_name': tag,
             'name': name or tag, 'draft': True, 'prerelease': True,
-            'make_latest': 'false', 'body': 'Preview component runtime. Install through ClicknTranslate; this is not an application release.'})
+            'make_latest': 'false', 'body': 'Preview component runtime. Install through Click\'n\'Translate; this is not an application release.'})
     else:
         existing.raise_for_status()
         value = existing.json()

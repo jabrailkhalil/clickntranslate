@@ -1,5 +1,6 @@
 """Companion selection capture is tied to its source; all native I/O is fake."""
 from types import SimpleNamespace
+from threading import Thread, get_ident
 from unittest import mock
 import sys
 
@@ -243,6 +244,46 @@ def test_replacement_uses_the_explicit_source_instead_of_a_later_focus_snapshot(
     assert not owner.shown_dialogs
 
 
+@pytest.mark.parametrize("system", ["windows", "macos"])
+@pytest.mark.parametrize("stage", ["select_all", "capture", "verify", "paste"])
+def test_ordinary_replacement_stops_if_owner_exits_while_waiting_for_modifiers(
+        capture, monkeypatch, system, stage):
+    owner = SelectionRequest(replace_selection_select_all=stage == "select_all")
+    paste = mock.Mock()
+    monkeypatch.setattr(main, "simulate_paste", paste)
+
+    def interrupt(step):
+        if step == stage:
+            owner.force_quit = True
+        return True
+
+    if system == "windows":
+        after = iter(["initial", *(["select_all"] if stage == "select_all" else []),
+                      "capture", "verify", "paste"])
+        monkeypatch.setattr("windows_selection.wait_for_modifier_release", lambda: interrupt(next(after)))
+    else:
+        _, native = setup_fake_mac(capture, monkeypatch)
+
+        def guarded_edit(key, validate_target=None):
+            step = {"a": "select_all", "c": "verify" if capture.copy_shortcut.called else "capture",
+                    "v": "paste"}[key]
+            interrupt(step)
+            if not validate_target():
+                return False
+            {"a": capture.keys, "c": capture.copy_shortcut, "v": paste}[key]()
+            return True
+
+        native.send_edit_shortcut.side_effect = guarded_edit
+
+    assert owner.launch_translate_replace_selection()
+    assert owner.force_quit
+    assert capture.copy_shortcut.call_count == {"select_all": 0, "capture": 0, "verify": 1, "paste": 2}[stage]
+    capture.keys.assert_not_called()
+    paste.assert_not_called()
+    assert capture.clipboard.text == "Clipboard before selection"
+    assert not owner.shown_dialogs
+
+
 def test_select_all_revalidates_focus_before_copying(capture, monkeypatch):
     owner = SelectionRequest(replace_selection_select_all=True)
 
@@ -369,6 +410,35 @@ def ax_fields(capture, monkeypatch):
     return state
 
 
+@pytest.mark.parametrize('operation', ['copy', 'select_all', 'replace'])
+@pytest.mark.parametrize('new_pid', [9999, None])
+def test_mac_delayed_ax_response_cannot_authorize_shortcut_in_another_app(
+        capture, ax_fields, monkeypatch, operation, new_pid):
+    original = macos_desktop.foreground_target()
+    workspace = sys.modules['AppKit'].NSWorkspace.sharedWorkspace()
+    ax = sys.modules['ApplicationServices']
+    read = ax.AXUIElementCopyAttributeValue
+
+    def switch_during_query(application, attribute, out):
+        response = read(application, attribute, out)
+        if (attribute == ax.kAXFocusedUIElementAttribute
+                and (operation != 'replace' or capture.clipboard.text == 'Translation')):
+            # AX still answers for the previous process after an app switch.
+            front = None if new_pid is None else SimpleNamespace(processIdentifier=lambda: new_pid)
+            workspace.frontmostApplication = lambda: front
+        return response
+
+    monkeypatch.setattr(ax, 'AXUIElementCopyAttributeValue', switch_during_query)
+    if operation == 'copy':
+        assert not main._copy_from_focused_target(lambda: macos_desktop.same_foreground_target(original))
+    elif operation == 'select_all':
+        assert not main.select_all_text_in_foreground(original)
+    else:
+        assert main.replace_selected_text_in_foreground(
+            'Source selection', 'Translation', original) == (False, 'focus_changed')
+    assert ax_fields.delivered == ([('c', 'Field A')] if operation == 'replace' else [])
+
+
 @pytest.mark.parametrize('new_focus', ['Field B', None])
 @pytest.mark.parametrize('operation', ['select_all', 'replace'])
 def test_mac_replacement_never_targets_a_different_control_with_identical_text(capture, ax_fields, new_focus, operation):
@@ -433,6 +503,61 @@ def test_linux_primary_selection_with_zero_target_still_signals_completion(captu
     capture.copy_shortcut.assert_not_called()
     capture.provider.assert_called_once_with('Linux PRIMARY selection', 'es', 'en')
     assert owner.finished == [True]
+
+
+@pytest.mark.parametrize('source', ['qt', 'cli', 'unsupported', 'preloaded'])
+def test_linux_primary_is_pinned_before_the_worker_and_only_cli_runs_off_thread(
+        capture, monkeypatch, isolated_clipboard, source):
+    import selection_platform
+
+    app = main.QApplication.instance() or main.QApplication([])
+    gui_thread = get_ident()
+    owner = SelectionRequest()
+    owner._read_primary_selection = main.DarkThemeApp._read_primary_selection.__get__(owner)
+    monkeypatch.setattr(platform_support, 'IS_WINDOWS', False)
+    monkeypatch.setattr(platform_support, 'IS_LINUX', True)
+    monkeypatch.setattr(platform_support, 'is_wayland', lambda: False)
+    clipboard = isolated_clipboard
+    clipboard.setText('Clipboard untouched')
+    clipboard.setText('Original selection' if source == 'qt' else '', clipboard.Selection)
+    reads, jobs, cli = [], [], []
+    read = clipboard.text
+
+    def read_selection(mode):
+        reads.append((mode, get_ident()))
+        return read(mode)
+
+    def read_cli(command, **_kwargs):
+        cli.append((command, get_ident()))
+        if command[0] == 'xclip':
+            raise UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'bad selection')
+        return SimpleNamespace(returncode=0, stdout='CLI selection')
+
+    monkeypatch.setattr(clipboard, 'text', read_selection)
+    monkeypatch.setattr(clipboard, 'supportsSelection', lambda: source != 'unsupported')
+    monkeypatch.setattr(selection_platform.shutil, 'which', lambda name: name)
+    monkeypatch.setattr(selection_platform.subprocess, 'run', read_cli)
+    capture.thread.side_effect = lambda *, target, **_kw: SimpleNamespace(start=lambda: jobs.append(target))
+    preloaded = 'Earlier selection' if source == 'preloaded' else None
+    assert owner.launch_translate_selection(expected_target=0, preloaded_text=preloaded)
+    clipboard.setText('Unrelated later selection', clipboard.Selection)
+    worker = Thread(target=jobs.pop())
+    worker.start()
+    worker.join(3)
+    assert not worker.is_alive()
+    assert app.thread() == main.QtCore.QThread.currentThread()
+    assert reads == ([(clipboard.Selection, gui_thread)] if source in ('qt', 'cli') else [])
+    if source in ('cli', 'unsupported'):
+        assert [args[0] for args, _ in cli] == ['xclip', 'xsel']
+        assert all(thread == worker.ident for _, thread in cli)
+        assert '--output' in cli[-1][0] and '--primary' in cli[-1][0]
+        expected = 'CLI selection'
+    else:
+        assert not cli
+        expected = preloaded or 'Original selection'
+    capture.provider.assert_called_once_with(expected, 'es', 'en')
+    assert owner.finished == [True]
+    assert read(clipboard.Clipboard) == 'Clipboard untouched'
 
 
 def test_already_captured_text_needs_no_foreground_or_clipboard_access(capture):
@@ -517,6 +642,69 @@ def test_a_copy_made_while_preparing_capture_is_never_replaced_by_the_source(cap
     assert generations == [clipboard.sequence] and clipboard.text == external
     capture.copy_shortcut.assert_not_called()
     capture.provider.assert_not_called()
+
+
+@pytest.mark.parametrize('system', ['windows', 'macos'])
+@pytest.mark.parametrize('hidden', [True, False])
+@pytest.mark.parametrize('preloaded', [True, False])
+@pytest.mark.parametrize('external_copy', [None, 'same_text', 'different_text'])
+def test_plain_translation_preserves_copies_made_while_waiting_for_provider(
+        capture, monkeypatch, system, hidden, preloaded, external_copy):
+    owner = SelectionRequest(copy_translated_text=not hidden,
+                             result_window_hidden_modes=['selection'] if hidden else [])
+    target = setup_fake_mac(capture, monkeypatch)[0] if system == 'macos' else 42
+    clipboard = capture.clipboard
+    monkeypatch.setattr('selection_platform.read_selected_text', lambda **_kwargs: '')
+    publication = []
+
+    def translate(*_args):
+        if external_copy:
+            clipboard.copy(clipboard.text if external_copy == 'same_text' else 'My new copy')
+            publication.append((clipboard.sequence, clipboard.text))
+        return 'Translated selection'
+
+    capture.provider.side_effect = translate
+    owner.launch_translate_selection(expected_target=target, preloaded_text='Source selection' if preloaded else '')
+    assert owner.finished == [True]
+    if external_copy:
+        assert publication == [(clipboard.sequence, clipboard.text)]
+        assert owner.shown_dialogs[0][:2] == ('Translated selection', False)
+        main.save_copy_history.assert_not_called()
+    elif hidden:
+        assert clipboard.text == 'Translated selection'
+        assert not owner.shown_dialogs
+    else:
+        assert owner.shown_dialogs[0][:2] == ('Translated selection', True)
+
+
+@pytest.mark.parametrize('system', ['windows', 'macos'])
+@pytest.mark.parametrize('new_value', [None, 'Source selection', 'New external copy'])
+def test_replacement_fallback_after_switching_apps_keeps_the_users_new_copy(
+        capture, monkeypatch, system, new_value):
+    owner = SelectionRequest()
+    target = setup_fake_mac(capture, monkeypatch)[0] if system == 'macos' else 42
+    clipboard = capture.clipboard
+    paste = mock.Mock()
+    monkeypatch.setattr(main, 'simulate_paste', paste)
+    copied = []
+
+    def translate(*_args):
+        capture.foreground = 99
+        if new_value:
+            clipboard.copy(new_value)
+            copied.append(clipboard.sequence)
+        return 'Translated selection'
+
+    capture.provider.side_effect = translate
+    owner.launch_translate_replace_selection(expected_target=target)
+    paste.assert_not_called()
+    if new_value:
+        assert copied == [clipboard.sequence] and clipboard.text == new_value
+        assert len(owner.shown_dialogs) == 1
+        assert owner.shown_dialogs[0][:2] == ('Translated selection', False)
+    else:
+        assert clipboard.text == 'Translated selection'
+        assert not owner.shown_dialogs
 
 
 @pytest.mark.parametrize('system', ['windows', 'macos'])

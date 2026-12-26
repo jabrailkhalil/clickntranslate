@@ -264,7 +264,7 @@ _CUSTOM = {
             "pressed": "#ded0bc",
             "text": "#362a20",
             "border": "#cab8a0",
-            "accent": "#9a5c35",
+            "accent": "#975832",
             "accent_hover": "#864e2c",
             "accent_pressed": "#754326",
             "focus": "#c68b62",

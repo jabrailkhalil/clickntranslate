@@ -286,12 +286,11 @@ def test_keyboard_escape_closes_search_popup_without_selecting_a_result(app):
 
 
 @pytest.mark.parametrize('direction', (QtCore.Qt.LeftToRight, QtCore.Qt.RightToLeft))
-def test_filtering_preserves_flag_column_when_scrollbar_disappears(app, direction):
-    combo = DropDownCombo()
+def test_filtering_preserves_flag_column_when_scrollbar_disappears(app, active_dropdown, direction):
+    combo = active_dropdown
     combo.setLayoutDirection(direction)
     for language in LANGUAGES:
         combo.addItem(language.english_name, language.code)
-    combo.show()
     combo.showPopup()
     settle(app)
     popup = combo.view().window()
@@ -310,5 +309,3 @@ def test_filtering_preserves_flag_column_when_scrollbar_disappears(app, directio
         assert column() == before
     finally:
         combo.hidePopup()
-        combo.close()
-        combo.deleteLater()

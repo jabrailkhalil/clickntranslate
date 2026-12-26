@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore, QtWidgets, sip
+from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtTest import QTest
 
 import main
@@ -74,6 +74,28 @@ def test_cyrillic_oem_alias_is_physical_even_if_the_symbol_scan_differs(scanner,
     listener = main.HotkeyListenerThread('Ctrl+' + symbol, lambda: None)
     assert listener.vk == key
     assert listener.modifiers == main.MOD_CONTROL | 0x4000
+    scanner.assert_not_called()
+
+
+def test_recording_cyrillic_shortcuts_preserves_physical_keys_until_registration(scanner, monkeypatch):
+    from settings_window import ClearableKeySequenceEdit
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    monkeypatch.setattr(main.platform_support, 'IS_WINDOWS', True)
+    # On a Russian layout a literal semicolon is Shift+4. Ж is the physical
+    # key to the right of L. The recorder must not conflate the two.
+    scanner.side_effect = lambda _point: 0x0134
+    for symbol, key in [('Х', 0xDB), ('Ъ', 0xDD), ('Ж', 0xBA), ('Э', 0xDE),
+                        ('Б', 0xBC), ('Ю', 0xBE), ('Ё', 0xC0), ('Ф', ord('A'))]:
+        edit = ClearableKeySequenceEdit()
+        try:
+            app.sendEvent(edit, QtGui.QKeyEvent(
+                QtCore.QEvent.KeyPress, ord(symbol), QtCore.Qt.ControlModifier, symbol))
+            listener = main.HotkeyListenerThread(edit.hotkeyText(), lambda: None)
+            assert listener.vk == key, (symbol, edit.hotkeyText())
+            assert listener.modifiers == main.MOD_CONTROL | 0x4000
+        finally:
+            edit.deleteLater()
     scanner.assert_not_called()
 
 

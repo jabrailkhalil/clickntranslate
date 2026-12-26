@@ -29,6 +29,7 @@ def test_region_pause_uses_its_own_reason_without_changing_resume_or_activity(ap
                             config={'ocr_engine': 'windows'},
                             _ocr_generation=0, _revision=0, _translation_cancel=threading.Event(),
                             _translation_busy=False, _deferred_translation=None,
+                            _caption_deadline=game_mode.QtCore.QTimer(button),
                             _active_ocr_worker=None, _active_capture_worker=None,
                             _set_status=mock.Mock())
     try:

@@ -1,4 +1,4 @@
-"""The home mascot uses the same prompt-and-settings flow as hotkey rows."""
+"""The home mascot lives beside the title controls and opens its own settings."""
 from unittest import mock
 
 import pytest
@@ -11,19 +11,19 @@ from test_desktop_ux import app, window
 
 @pytest.mark.parametrize('language', ('en', 'ru', 'es', 'de', 'fr', 'zh'))
 @pytest.mark.parametrize('accept', (False, True))
-def test_mascot_caption_and_real_prompt_navigate_only_after_accepting(window, app, language, accept):
+def test_mascot_icon_and_real_prompt_navigate_only_after_accepting(window, app, language, accept):
     window.set_interface_language(language)
     window.show_main_screen()
     app.processEvents()
     preview = window.assistant_preview
     button = preview.button
-    assert isinstance(button, main.HotkeyReferenceRow)
-    assert button.caption_label.text() == assistant_text(language, 'companion_section')
-    assert button.caption_label.x() < button.value_label.x()
-    assert button.value_label.pixmap() is not None
-    assert button.caption_label.sizeHint().width() <= button.caption_label.width()
-    reference = window.main_hotkey_references['game']
-    assert button.caption_label.styleSheet() == reference.caption_label.styleSheet()
+    assert isinstance(button, main.ScaledIconButton)
+    assert not button.text() and not button.icon().isNull()
+    assert assistant_text(language, 'companion_settings') in button.accessibleName()
+    assert button.toolTip() == button.accessibleName()
+    assert button.size() == window.theme_button.size()
+    assert button.styleSheet() == window.theme_button.styleSheet()
+    assert window.ui_root.childAt(preview.geometry().center()) is button
     window.text_input.setPlainText('Unsent draft')
     button.click()
     app.processEvents()
@@ -50,8 +50,15 @@ def test_mascot_caption_and_real_prompt_navigate_only_after_accepting(window, ap
         assert assistant_text(language, 'preview_open_settings') == 'Open companion settings'
         assert assistant_text(language, 'preview_hint') == 'Open companion settings'
     if accept:
+        assert preview.isHidden()
         assert window.settings_window.settings_assistant_page.isVisible()
-        assert window.settings_window.settings_assistant_page.mascot_preview.next_button.hasFocus()
+        target = window.settings_window.settings_assistant_page.mascot_preview.next_button
+        if app.platformName() == 'cocoa' and not window.isActiveWindow():
+            # A background Cocoa test process can lose its key window when the
+            # sheet closes. Verify the proxy's focus before simulating return.
+            assert window.ui_root.focusWidget() is target
+            app.setActiveWindow(window)
+        assert target.hasFocus()
     else:
         assert window.settings_window is None
         assert window.text_input.toPlainText() == 'Unsent draft'
@@ -65,12 +72,13 @@ def test_home_companion_is_recognizable_without_animation_or_full_atlas_cache(wi
     preview.show()
     preview.set_mascot(mascot)
     app.processEvents()
-    thumbnail = preview.button.value_label.pixmap()
-    assert thumbnail is not None and not thumbnail.isNull()
-    assert max(thumbnail.width(), thumbnail.height()) >= 18
-    assert thumbnail.devicePixelRatio() >= 2
-    assert thumbnail.height()/thumbnail.devicePixelRatio() <= preview.button.value_label.height()
-    assert preview.button.height() == window.main_hotkey_references['game'].height()
+    icon = preview.button.icon()
+    assert not icon.isNull()
+    size = preview.button.iconSize()
+    assert max(s.height() for s in icon.availableSizes()) >= 2 * size.height()
+    assert preview.button.rect().contains(QtCore.QRect(QtCore.QPoint(), size))
+    assert size == window.theme_button.iconSize()
+    assert preview.height() == window.theme_button.height()
     assert preview.height() == preview.button.height()
     assert preview.rect().contains(preview.button.geometry())
     assert not preview.timer.isActive()

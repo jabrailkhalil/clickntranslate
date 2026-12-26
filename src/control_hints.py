@@ -31,12 +31,12 @@ HINTS = {
         'Rétablir les réglages par défaut de l’application après confirmation.',
         '恢复应用的默认设置，操作前会要求确认。', 'Restaure as configurações padrão do aplicativo. Uma confirmação aparece primeiro.', "Ripristina le impostazioni predefinite dell'applicazione. Prima viene visualizzata una conferma.", 'استعادة الإعدادات الافتراضية للتطبيق. تظهر رسالة تأكيد أولًا.', 'Varsayılan uygulama ayarlarını geri yükler. Önce onay istenir.', 'ऐप की डिफ़ॉल्ट सेटिंग्स लौटाएँ। पहले पुष्टि माँगी जाएगी।', 'Pulihkan pengaturan bawaan aplikasi. Konfirmasi ditampilkan dahulu.'),
     'update': (
-        'Check whether a newer version of Click’n’Translate is available.',
-        'Проверить, доступна ли новая версия Click’n’Translate.',
-        'Comprueba si hay una nueva versión de Click’n’Translate.',
-        'Prüfen, ob eine neuere Version von Click’n’Translate verfügbar ist.',
-        'Vérifier si une nouvelle version de Click’n’Translate est disponible.',
-        '检查 Click’n’Translate 是否有新版本。', 'Verifique se uma versão mais recente do Click’n’Translate está disponível.', 'Controlla se è disponibile una versione più recente di Click’n’Translate.', 'التحقق من توفر إصدار أحدث من Click’n’Translate.', "Click’n’Translate'in yeni sürümünü denetler.", 'Click’n’Translate का नया संस्करण जाँचें।', 'Periksa apakah versi baru Click’n’Translate tersedia.'),
+        "Check whether a newer version of Click'n'Translate is available.",
+        "Проверить, доступна ли новая версия Click'n'Translate.",
+        "Comprueba si hay una nueva versión de Click'n'Translate.",
+        "Prüfen, ob eine neuere Version von Click'n'Translate verfügbar ist.",
+        "Vérifier si une nouvelle version de Click'n'Translate est disponible.",
+        "检查 Click'n'Translate 是否有新版本。", "Verifique se uma versão mais recente do Click'n'Translate está disponível.", "Controlla se è disponibile una versione più recente di Click'n'Translate.", "التحقق من توفر إصدار أحدث من Click'n'Translate.", "Click'n'Translate'in yeni sürümünü denetler.", "Click'n'Translate का नया संस्करण जाँचें।", "Periksa apakah versi baru Click'n'Translate tersedia."),
     'copy_history': (
         'Open previously recognized and copied text saved in local history.',
         'Открыть ранее распознанный и скопированный текст из локальной истории.',

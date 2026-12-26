@@ -16,6 +16,12 @@ def default_output_paths(data_dir, source_file_name):
     base = _safe_base_name(source_file_name)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     root = translations_dir(data_dir)
+    # Leave space for the timestamp, a collision suffix and the extension.
+    # Only the suggested filename is shortened, never the source metadata.
+    name_limit = 255
+    if os.name == 'nt':
+        name_limit = min(name_limit, 259 - len(os.path.abspath(root)) - 1)
+    base = base[:max(1, name_limit - len(f"_{stamp}_4294967295.json"))]
     initial_prefix = f"{base}_{stamp}"
     prefix = initial_prefix
     # Exports also save an automatic session. Two saves within one second

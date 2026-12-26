@@ -331,7 +331,8 @@ class TranslationResultUiTest(unittest.TestCase):
             harness.launch_translate_replace_selection()
 
         replace.assert_called_once_with("Hola mundo", "Hello world", 42,
-                                        clipboard_preservation=mock.ANY, expected_edit_target=mock.ANY)
+                                        clipboard_preservation=mock.ANY, expected_edit_target=mock.ANY,
+                                        cancel_callback=mock.ANY)
         self.assertEqual(copy.call_args_list, [mock.call(""), mock.call("Hola mundo")])
         history.assert_not_called()
         self.assertEqual(harness.shown_dialogs, [])

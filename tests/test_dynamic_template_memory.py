@@ -265,7 +265,10 @@ def test_deleting_template_reads_current_preferences_after_config_cache_replacem
 
 @pytest.mark.parametrize('locale', LANGUAGES)
 @pytest.mark.parametrize('theme', ['Темная', 'Светлая'])
-def test_dynamic_memory_settings_fit_the_fixed_page_in_all_languages(window, app, locale, theme):
+def test_dynamic_memory_settings_fit_the_fixed_page_in_all_languages(window, app, locale, theme, isolated, monkeypatch):
+    _, store = isolated
+    monkeypatch.setattr(dynamic_templates, 'TemplateStore', lambda: store)
+    window.config['game_last_template'] = ''
     window.set_interface_language(locale)
     if window.current_theme != theme:
         window.toggle_theme()
@@ -275,6 +278,14 @@ def test_dynamic_memory_settings_fit_the_fixed_page_in_all_languages(window, app
     for _ in range(5):
         app.processEvents()
     page = settings.settings_game_page
+    assert not settings.game_delete_template_button.isVisible()
+    assert not settings.game_delete_template_button.isEnabled()
+    saved(store)
+    window.config['game_last_template'] = 'Dialogue'
+    settings._refresh_game_templates()
+    app.processEvents()
+    assert settings.game_template_combo.currentData() == 'Dialogue'
+    assert settings.game_delete_template_button.isEnabled()
     controls = [settings.game_pause_inactive_checkbox, settings.game_manual_output_checkbox,
                 settings.game_toolbar_checkbox, settings.game_remember_template_checkbox,
                 settings.game_template_combo, settings.game_delete_template_button,

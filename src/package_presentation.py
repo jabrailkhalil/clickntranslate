@@ -19,6 +19,24 @@ KEYS = ('title', 'intro', 'size', 'engine', 'models', 'total', 'unknown', 'inclu
 
 
 EXTRA_TEXT = {
+    'local_only': dict(zip(TEXT, ('Installed models work. No new downloads for this system.',
+        'Установленные модели доступны. Новых загрузок для этой системы пока нет.',
+        'Puedes usar los modelos instalados. No hay nuevas descargas para este sistema.',
+        'Installierte Modelle sind verfügbar. Keine neuen Downloads für dieses System.',
+        'Modèles installés disponibles. Aucun nouveau téléchargement pour ce système.',
+        '已安装的模型仍可使用。此系统暂无新下载。', 'Modelos instalados disponíveis. Sem novos downloads para este sistema.',
+        'Modelli installati disponibili. Nessun nuovo download per questo sistema.',
+        'النماذج المثبتة متاحة. لا توجد تنزيلات جديدة لهذا النظام.',
+        'Yüklü modeller kullanılabilir. Bu sistem için yeni indirme yok.',
+        'इंस्टॉल किए गए मॉडल उपलब्ध हैं। इस सिस्टम के लिए नए डाउनलोड नहीं हैं।',
+        'Model terpasang dapat digunakan. Belum ada unduhan baru untuk sistem ini.'))),
+    'preserve_pairs': dict(zip(TEXT, ('No update preserves these language pairs',
+        'Нет обновления с сохранением этих языковых пар', 'Ninguna actualización conserva estos pares',
+        'Kein Update erhält diese Sprachpaare', 'Aucune mise à jour ne conserve ces paires de langues',
+        '没有可保留以下语言对的更新', 'Nenhuma atualização mantém estes pares',
+        'Nessun aggiornamento mantiene queste coppie di lingue', 'لا يوجد تحديث يحتفظ بأزواج اللغات هذه',
+        'Bu dil çiftlerini koruyan güncelleme yok', 'इन भाषा युग्मों को बनाए रखने वाला अपडेट उपलब्ध नहीं है',
+        'Belum ada pembaruan yang mempertahankan pasangan bahasa ini'))),
     'catalog_failed': dict(zip(TEXT, ('Package catalog unavailable', 'Каталог пакетов недоступен',
         'Catálogo de paquetes no disponible', 'Paketkatalog nicht verfügbar', 'Catalogue de paquets indisponible',
         '软件包目录不可用', 'Catálogo de pacotes indisponível', 'Catalogo dei pacchetti non disponibile',
@@ -60,6 +78,8 @@ def format_size(size):
 class PackageSizes:
     def __init__(self, catalog, *, target=None, channel='stable'):
         self.catalog = catalog
+        self.target = target
+        self.channel = channel
         self.bundles = {}
         from app_version import APP_VERSION
         for engine, component in (('rapidocr', 'ocr.rapidocr'), ('easyocr', 'ocr.easyocr'),
@@ -81,6 +101,20 @@ class PackageSizes:
     def size(self, engine, codes=(), *, base=True):
         files = self.files(engine, codes, base=base)
         return sum(files.values()) if files is not None else None
+
+    def argos_transfer_size(self, installed, pending, *, first_install):
+        """A previous compatible revision can retain pairs missing in the newest one."""
+        from app_version import APP_VERSION
+        directions = installed | pending
+        try:
+            bundle = choose_bundle(self.catalog, 'translation.argos', APP_VERSION, target=self.target,
+                                   channel=self.channel, languages=directions)
+        except ComponentError:
+            return None
+        files = list(bundle['files']) if first_install else []
+        for code in (directions if first_install else pending):
+            files.extend(bundle.get('language_files', {}).get(code, ()))
+        return sum(self.catalog['artifacts'][digest]['size'] for digest in {f['sha256'] for f in files})
 
     def split_base(self, engine):
         return self.breakdown(engine)

@@ -13,6 +13,7 @@ from button_styles import button_qss
 from number_controls import NumberStepper
 from settings_window import DropDownCombo, compact_combo_style
 from dynamic_templates import TemplateStore, decode_rect, encode_rect, output_style, text
+from text_direction import directional_text_flags, text_option
 from windows_overlay import configure_surface, rounded_region, set_surface_region
 from ui_scaling import ScaledIconToolButton
 
@@ -210,7 +211,15 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
                 self.template_combo.addItem(value['name'], value)
         self.template_combo.setVisible(bool(values) and not self._template_builder)
 
+    def _saved_template_index(self, name):
+        # Index zero is a command, even when a layout shares its caption.
+        key = name.casefold()
+        return next((index for index in range(1, self.template_combo.count())
+                     if self.template_combo.itemText(index).casefold() == key), 0)
+
     def _load_template(self, index, *, use_current_languages=False):
+        if self._selection_closed_emitted:
+            return False
         value = self.template_combo.itemData(index)
         if not value:
             self.template_combo.setCurrentIndex(0)
@@ -229,7 +238,7 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         if source_index < 0 or target not in targets:
             self.selection_note.setText(text(self._language, 'unavailable'))
             with QtCore.QSignalBlocker(self.template_combo):
-                self.template_combo.setCurrentIndex(max(0, self.template_combo.findText(self._loaded_template_name)))
+                self.template_combo.setCurrentIndex(self._saved_template_index(self._loaded_template_name))
             self._layout_controls()
             return
         # Resolve every source and output before changing the current layout.
@@ -238,11 +247,15 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             origin = self.geometry().topLeft()
             sources = [decode_rect(pair['source'], self._screens).translated(-origin) for pair in value['pairs']]
             outputs = [decode_rect(pair['output'], self._screens).translated(-origin) for pair in value['pairs']]
+        except RuntimeError:
+            # A QScreen in the frozen desktop layout has already been deleted.
+            self.close()
+            return False
         except (ValueError, KeyError, TypeError):
             from capture_regions import text as region_text
             self.selection_note.setText(region_text(self._language, 'dynamic_missing'))
             with QtCore.QSignalBlocker(self.template_combo):
-                self.template_combo.setCurrentIndex(max(0, self.template_combo.findText(self._loaded_template_name)))
+                self.template_combo.setCurrentIndex(self._saved_template_index(self._loaded_template_name))
             self._layout_controls()
             return False
         self.selection_note.setText(text(self._language, 'selection_hint' if self._manual_output else 'simple_selection_hint'))
@@ -275,7 +288,7 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         name = self._config.get('game_last_template', '')
         if not isinstance(name, str) or not name:
             return
-        index = self.template_combo.findText(name, QtCore.Qt.MatchExactly)
+        index = self._saved_template_index(name)
         if index > 0:
             self._load_template(index, use_current_languages=True)
         else:
@@ -307,7 +320,9 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
 
     def _screen_local_bounds(self, point):
         global_point = point+self.geometry().topLeft()
-        screen = QtWidgets.QApplication.screenAt(global_point) or self._screen
+        screen = QtWidgets.QApplication.screenAt(global_point)
+        if screen is None:
+            return QtCore.QRect()
         return screen.geometry().translated(-self.geometry().topLeft())
 
     def mousePressEvent(self, event):
@@ -335,6 +350,8 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
         if self._drag_hit:
             rect = self._rect_for_hit(self._drag_hit)
             bounds = self._screen_local_bounds(event.pos())
+            if bounds.isEmpty():
+                return
             rect.setSize(QtCore.QSize(min(rect.width(), bounds.width()), min(rect.height(), bounds.height())))
             point = event.pos()-self._move_offset
             rect.moveTopLeft(QtCore.QPoint(max(bounds.left(), min(point.x(), bounds.right()-rect.width()+1)),
@@ -400,6 +417,9 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             from keyboard_navigation import edit_area
             current = (self._outputs if kind == 'output' else self._regions)[index]
             bounds = self._screen_local_bounds(current.center())
+            if bounds.isEmpty():
+                event.accept()
+                return
             edited = edit_area(current, bounds, key, event.modifiers(), minimum=(60, 24))
             (self._outputs if kind == 'output' else self._regions)[index] = edited
             if kind == 'output' and edited != self._regions[index]:
@@ -436,18 +456,25 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
                 target_window = window_number_at_point(center.x(), center.y()) or target_window
             except Exception:
                 logging.getLogger('clickntranslate.game').exception('Unable to bind selected source window')
+        if self._selection_closed_emitted or sip.isdeleted(self):
+            return
+        # Binding the target after close() can flush deferred widget deletion.
+        source, target = str(self.source_combo.currentData()), str(self.target_combo.currentData())
+        styles = list(self._styles)
+        selected = self.template_combo.currentData()
+        template_name = selected['name'] if selected else ''
         self._persist_pair()
         if self._config.get('game_remember_template') is True:
             from ocr import _write_ocr_config_updates
-            selected = self.template_combo.currentData()
-            _write_ocr_config_updates({'game_last_template': selected['name'] if selected else ''})
+            _write_ocr_config_updates({'game_last_template': template_name})
+        if self._selection_closed_emitted or sip.isdeleted(self):
+            return
         self._starting_session = True
         self.close()
         if platform_support.IS_WINDOWS:
             target_window = game_mode._window_at_point(sources[0].center())
-        game_mode._begin_game_session(sources, str(self.source_combo.currentData()), str(self.target_combo.currentData()),
-                                      target_window, output_regions=outputs, output_styles=self._styles,
-                                      template_name=self.template_combo.currentText() if self.template_combo.currentData() else '')
+        game_mode._begin_game_session(sources, source, target, target_window, output_regions=outputs,
+                                      output_styles=styles, template_name=template_name)
 
     def _save_template(self):
         name = self.template_name.text().strip() if self.template_name is not None else ''
@@ -464,7 +491,7 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
                 answer = StyledMessageBox.question(self, text(self._language, 'replace_title'),
                     '<p>' + html.escape(question) + '</p>',
                     StyledMessageBox.Yes | StyledMessageBox.No, StyledMessageBox.No)
-                if answer != StyledMessageBox.Yes:
+                if answer != StyledMessageBox.Yes or self._selection_closed_emitted or sip.isdeleted(self):
                     return
             value = self.store.save(make_template(name,
                 [rect.translated(origin) for rect in self._regions],
@@ -476,7 +503,14 @@ class PairedRegionSelector(game_mode.GameRegionSelector):
             self._layout_controls()
             return
         self.template_saved.emit(value)
-        self.close()
+        if not self._selection_closed_emitted and not sip.isdeleted(self):
+            self.close()
+
+    def _screen_removed(self, screen):
+        # Unlike a single-screen selector this canvas spans every display.
+        screens = getattr(self, '_screens', (self._screen,))
+        if not self._selection_closed_emitted and any(screen is item for item in screens):
+            self.close()
 
     def closeEvent(self, event):
         super().closeEvent(event)
@@ -567,11 +601,57 @@ def open_template_builder(owner, on_saved=None):
     return selector
 
 
+class _FittedCaption(QtWidgets.QLabel):
+    """Keep the selected output rectangle and use the preferred size when it fits."""
+
+    _fit_key = None
+
+    def _fit_font(self, painter, bounds, text, options):
+        font = self.font()
+        key = (hash(text), bounds.size(), font, self.logicalDpiY(), self.devicePixelRatioF())
+        if self._fit_key == key:
+            return self._fitted_font
+        preferred = font.pixelSize()
+        candidate = QtGui.QFont(font)
+        low, high = min(10, preferred), preferred
+        while low < high:
+            # Try the actual setting first. Short subtitles only need one pass.
+            size = preferred if high == preferred else (low + high + 1) // 2
+            candidate.setPixelSize(size)
+            painter.setFont(candidate)
+            extent = painter.boundingRect(bounds, text, options)
+            if extent.width() <= bounds.width() and extent.height() <= bounds.height():
+                low = size
+            else:
+                high = size - 1
+        if low > 0:
+            candidate.setPixelSize(low)
+        self._fit_key, self._fitted_font = key, candidate
+        return candidate
+
+    def paintEvent(self, event):
+        text = self.text()
+        bounds = QtCore.QRectF(self.contentsRect())
+        if not text or bounds.isEmpty():
+            return
+        painter = QtGui.QPainter(self)
+        # The text's leading edge follows the translation, independently of
+        # the settings UI. Do not mirror the explicit right edge a second time.
+        options = text_option(text, directional_text_flags(text) | QtCore.Qt.AlignAbsolute | QtCore.Qt.AlignTop)
+        options.setWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
+        painter.setFont(self._fit_font(painter, bounds, text, options))
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(bounds, text, options)
+        painter.end()
+
+
 class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
     """OCR reads region; this window paints only the translated text elsewhere."""
 
+    caption_type = _FittedCaption
+
     def __init__(self, region, source_language, target_language, target_window=0, *, output_region, style=None, start_delay_ms=0):
-        self.output_rect = QtCore.QRect(output_region)
+        self._remember_output_rect(output_region)
         self.output_style = output_style(style)
         self._output_frame = QtGui.QImage()
         self._output_ready = False
@@ -579,7 +659,6 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         super().__init__(region, source_language, target_language, target_window, start_delay_ms=start_delay_ms)
         self.translation_label.clear()
         self.translation_label.setTextFormat(QtCore.Qt.PlainText)
-        self.translation_label.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
         self.layout().setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
         self.translation_label.setMinimumSize(0, 0)
         self.translation_label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
@@ -588,11 +667,17 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         self._output_ready = True
         self._update_capture_shape()
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        if platform_support.IS_MAC:
-            from macos_desktop import allow_overlay_in_fullscreen_spaces
-            allow_overlay_in_fullscreen_spaces(self)
+    def _remember_output_rect(self, rect):
+        self.output_rect = QtCore.QRect(rect)
+        self._output_screen = QtWidgets.QApplication.screenAt(self.output_rect.center())
+
+    def _screen_removed(self, screen):
+        # Qt can move a tool window to the primary display after this signal.
+        # Retire only the affected pair before it can paint or read there.
+        if not self._closed and screen is self._output_screen:
+            self.close()
+        else:
+            super()._screen_removed(screen)
 
     def _apply_style(self):
         dark = is_dark_theme(self.config.get('theme', 'Темная'))
@@ -617,33 +702,43 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         follows_source = self.output_rect == previous
         super()._update_bound_region()
         if follows_source and self.region != previous:
-            self.output_rect = QtCore.QRect(self.region)
+            self._remember_output_rect(self.region)
             self._place_near_region()
 
     def moveEvent(self, event):
         super().moveEvent(event)
         if self._output_ready:
-            self.output_rect = self.geometry()
+            self._remember_output_rect(self.geometry())
+            # The composited background belongs to the old screen position.
+            # A paused session might not capture a replacement for a long time.
+            if not self._output_frame.isNull():
+                self._output_frame = QtGui.QImage()
+                self.update()
             if self.controls:
                 self.controls.place()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._output_ready:
-            self.output_rect = self.geometry()
+            self._remember_output_rect(self.geometry())
             self._output_frame = QtGui.QImage()
             self._update_capture_shape()
             if self.controls:
                 self.controls.place()
 
     def set_output_geometry(self, rect):
-        screen = QtWidgets.QApplication.screenAt(rect.center()) or QtWidgets.QApplication.primaryScreen()
+        # Mixed-DPI desktops can have gaps in logical coordinates. Clamp to
+        # the previous display until the drag reaches another real screen.
+        screen = (QtWidgets.QApplication.screenAt(rect.center())
+                  or QtWidgets.QApplication.screenAt(self.output_rect.center()))
+        if screen is None:
+            return
         bounds = screen.geometry()
         rect = QtCore.QRect(rect)
         rect.setSize(QtCore.QSize(min(bounds.width(), max(60, rect.width())), min(bounds.height(), max(24, rect.height()))))
         rect.moveTopLeft(QtCore.QPoint(max(bounds.left(), min(rect.x(), bounds.right()-rect.width()+1)),
                                        max(bounds.top(), min(rect.y(), bounds.bottom()-rect.height()+1))))
-        self.output_rect = rect
+        self._remember_output_rect(rect)
         self._place_near_region()
 
     def _capture_windows(self):
@@ -679,12 +774,15 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
             QTest.qWait(60)
         try:
-            if not game_mode._current_game_capture(self, generation):
+            if (not game_mode._current_game_capture(self, generation)
+                    or (hidden and not game_mode._game_target_available(self))):
                 return None
             # Same capture as the base class, but without its windowOpacity
             # dance: visibility here is managed by hide()/show() above.
             from ocr import grab_screen_pixmap
-            screen = QtWidgets.QApplication.screenAt(region.center()) or QtWidgets.QApplication.primaryScreen()
+            screen = QtWidgets.QApplication.screenAt(region.center())
+            if screen is None:
+                return QtGui.QPixmap()
             geometry = screen.geometry()
             local = region.translated(-geometry.left(), -geometry.top())
             return grab_screen_pixmap(screen, local.x(), local.y(), local.width(), local.height())
@@ -699,25 +797,57 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
                 elif widget._closed:
                     continue
                 if widget.isHidden():
-                    widget.show()
-                    widget.raise_()
+                    game_mode._show_dynamic_window(widget)
 
-    def _process_frame(self, image):
-        if platform_support.IS_WINDOWS:
-            if self.output_rect == self.region:
-                self._output_frame = image
-            else:
-                from ocr import grab_screen_pixmap
-                screen = QtWidgets.QApplication.screenAt(self.output_rect.center()) or QtWidgets.QApplication.primaryScreen()
-                local = self.output_rect.translated(-screen.geometry().topLeft())
-                self._output_frame = grab_screen_pixmap(screen, *local.getRect()).toImage()
-        super()._process_frame(image)
+    def _idle_output(self):
+        return self._empty_ocr_frames >= 2 and self.card.isHidden() and self.output_style['locked']
+
+    def _prepare_windows_background(self, image, *, scan):
+        # A hidden, locked result has no border or text to composite. Keep
+        # probing the source normally and refresh the output on any OCR tick.
+        if not scan and self._idle_output():
+            return True
+        if self.output_rect == self.region:
+            self._output_frame = image
+            return True
+        # A solid locked card hides every pixel in the second rectangle.
+        # Do not keep reading another monitor just to paint over those pixels.
+        if self.output_style['locked'] and self.output_style['opacity'] == 100:
+            self._output_frame = QtGui.QImage()
+            return True
+        from ocr import grab_screen_pixmap
+        destination = QtCore.QRect(self.output_rect)
+        screen = QtWidgets.QApplication.screenAt(destination.center())
+        if screen is None:
+            self._output_frame = QtGui.QImage()
+            return True
+        # This second compositor read can also dispatch stop, move or timer
+        # events. A discarded pair must not start OCR.
+        local = destination.translated(-screen.geometry().topLeft())
+        pixels = game_mode._grab_game_frame(self, lambda: grab_screen_pixmap(screen, *local.getRect()))
+        if (pixels is None or destination != self.output_rect
+                or QtWidgets.QApplication.screenAt(destination.center()) is not screen):
+            return False
+        self._output_frame = pixels.toImage()
+        return True
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         if platform_support.IS_WINDOWS:
-            if not self._output_frame.isNull():
-                painter.drawImage(self.rect(), self._output_frame)
+            solid = (not self.card.isHidden() and self.output_style['locked']
+                     and self.output_style['opacity'] == 100)
+            if not solid and not self._output_frame.isNull():
+                frame = self._output_frame
+                if self.output_rect == self.region and not self.card.isHidden():
+                    # In-place subtitles should pick up the scene colours, not
+                    # a second set of glyphs. Keep transparent and relocated
+                    # outputs sharp. The OCR worker always gets the original.
+                    step = round(32 * (self.output_style['opacity'] / 100) ** 2)
+                    if step > 1:
+                        frame = frame.scaled(max(1, self.width() // step), max(1, self.height() // step),
+                                             QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+                        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+                painter.drawImage(self.rect(), frame)
             else:
                 _cfg_theme = self.config.get('theme')
                 painter.fillRect(self.rect(), QtGui.QColor(
@@ -729,16 +859,22 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         painter.end()
 
     def _update_capture_shape(self):
-        if not hasattr(self, 'card'):
+        if not platform_support.IS_WINDOWS or not hasattr(self, 'card'):
+            return
+        shape = (self.size(), self.card.isHidden(), self.output_style['locked'])
+        if shape == getattr(self, '_output_shape', None):
             return
         region = rounded_region(self.rect(), 4) if not self.card.isHidden() else QtGui.QRegion()
         if not self.output_style['locked']:
             region |= QtGui.QRegion(self.rect()) - QtGui.QRegion(self.rect().adjusted(1, 1, -1, -1))
         set_surface_region(self, region, windows=platform_support.IS_WINDOWS)
+        self._output_shape = shape
 
     def _set_status(self, key, active=True):
         self._diagnostic_status = key
         self._startup_frame_visible = False
+        if key in {'no_text', 'waiting', 'ocr_error'} and self._idle_output() and not self._output_frame.isNull():
+            self._output_frame = QtGui.QImage()
         self.status_label.hide()
         self.original_label.hide()
         if self.controls:
@@ -746,10 +882,62 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             self.controls.set_error(error, self)
         self._update_capture_shape()
 
-    def _target_is_active(self):
-        if self.controls and self.controls.isActiveWindow():
-            return True
-        return super()._target_is_active()
+    def _can_preview_caption(self):
+        # A focused editor may preview its existing text. It never grants
+        # permission to capture, recognize or translate another frame.
+        if not self.target_window or self._bound_window_rect.isNull():
+            return False
+        try:
+            editor = self.controls
+            if (not editor or editor.overlay is not self or not editor.panel.isVisible()
+                    or not editor.isActiveWindow()
+                    or QtWidgets.QApplication.applicationState() != QtCore.Qt.ApplicationActive):
+                return False
+            point = self.region.center()
+            if platform_support.IS_WINDOWS:
+                if (game_mode._foreground_window() != int(editor.winId())
+                        or game_mode._window_is_minimized(self.target_window)):
+                    return False
+                visible = game_mode._window_at_point(point)
+            elif platform_support.IS_MAC:
+                from macos_desktop import window_number_at_point
+                visible = window_number_at_point(point.x(), point.y())
+            else:
+                return False
+            return (visible == self.target_window
+                    and game_mode._window_rect(visible) == self._bound_window_rect)
+        except Exception:
+            return False
+
+    def _scan_once(self):
+        if self._closed:
+            return
+        if self._target_suspended:
+            if not self.card.isHidden() and not self._can_preview_caption():
+                self._discard_preview()
+        elif self.paused and not self.card.isHidden():
+            # A manual pause stops captures, but the owner may still disappear.
+            game_mode._game_target_available(self)
+        super()._scan_once()
+
+    def _discard_preview(self):
+        self.card.hide()
+        self.original_label.clear()
+        self.translation_label.clear()
+        self._update_capture_shape()
+
+    def _clear_inactive_scene(self):
+        preview = (self._has_shown_translation and not self._caption_deadline.isActive()
+                   and not self.card.isHidden() and self._can_preview_caption())
+        self._output_frame = QtGui.QImage()
+        super()._clear_inactive_scene()
+        if preview:
+            self.original_label.clear()
+            self.card.show()
+            self._update_capture_shape()
+            self.update()
+        else:
+            self._discard_preview()
 
     def change_style(self, **values):
         self.output_style = output_style({**self.output_style, **values})
@@ -758,6 +946,7 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
         self.update()
 
     def closeEvent(self, event):
+        self._output_frame = QtGui.QImage()
         super().closeEvent(event)
         if self.controls:
             self.controls.detach(self)
@@ -765,12 +954,6 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
 
 class OutputControls(QtWidgets.QFrame):
     """One session toolbar for all outputs, with inline optional settings."""
-    def showEvent(self, event):
-        super().showEvent(event)
-        if platform_support.IS_MAC:
-            from macos_desktop import allow_overlay_in_fullscreen_spaces
-            allow_overlay_in_fullscreen_spaces(self)
-
     def __init__(self, overlays, template_name=''):
         super().__init__(None, QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.WindowStaysOnTopHint)
         self.overlays = list(overlays)
@@ -794,6 +977,8 @@ class OutputControls(QtWidgets.QFrame):
             QFrame#outputControls {{ background:{'#121212' if dark else '#f0edf3'};
                 border:1px solid {'#584963' if dark else '#bcaacb'}; border-radius:8px; }}
             QLabel, QCheckBox {{ color:{'#eee7f5' if dark else '#302639'}; background:transparent; border:0; font-size:13px; }}
+            QCheckBox {{ spacing:7px; }}
+            QCheckBox::indicator {{ width:17px; height:17px; }}
             QLineEdit, QSpinBox, QComboBox {{ background:{'#211d28' if dark else '#faf8fc'};
                 color:{'#eee7f5' if dark else '#302639'}; border:1px solid {'#584963' if dark else '#bcaacb'};
                 border-radius:5px; padding:3px 6px; font-size:13px; }}
@@ -807,6 +992,9 @@ class OutputControls(QtWidgets.QFrame):
         header.setSpacing(6)
         self.direction = QtWidgets.QLabel(f'{self.overlay.source_language.upper()} → {self.overlay.target_language.upper()}')
         self.direction.setStyleSheet('font-size:13px; font-weight:600;')
+        # Language codes stay LTR even when the toolbar is mirrored.
+        if self.layoutDirection() == QtCore.Qt.RightToLeft:
+            self.direction.setAlignment(QtCore.Qt.AlignAbsolute | QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         self.direction.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         header.addWidget(self.direction, 1)
         self.gear = QtWidgets.QPushButton(text(self.language, 'parameters'))
@@ -830,7 +1018,6 @@ class OutputControls(QtWidgets.QFrame):
         form.setSpacing(8)
         self.output_combo = DropDownCombo()
         self.output_combo.setStyleSheet(compact_combo_style(dark))
-        self.output_combo.setMinimumHeight(28)
         self.output_combo.setAccessibleName(text(self.language, 'output_choice'))
         form.addWidget(self.output_combo)
         fields = QtWidgets.QGridLayout()
@@ -904,7 +1091,7 @@ class OutputControls(QtWidgets.QFrame):
         root.addWidget(self.panel)
         self.panel.hide()
         self.error_label = QtWidgets.QLabel()
-        self.error_label.setWordWrap(True)
+        self.error_label.setTextFormat(QtCore.Qt.PlainText)
         self.error_label.hide()
         root.addWidget(self.error_label)
         self.gear.toggled.connect(self._toggle_panel)
@@ -928,6 +1115,9 @@ class OutputControls(QtWidgets.QFrame):
         available = screen.availableGeometry()
         self.ui_factor = min(desktop_control_scale(screen), available.width()/430, available.height()/360)
         scale_native_controls(self, self.ui_factor)
+        # The compact combo stylesheet resets the minimum to its two borders
+        # when polished. Size this row like the steppers after applying it.
+        self.output_combo.setFixedHeight(round(28 * self.ui_factor))
         for overlay in self.overlays:
             overlay.controls = self
         self._resize_panel()
@@ -938,9 +1128,11 @@ class OutputControls(QtWidgets.QFrame):
         self._toolbar_requested = bool(visible)
         if self._unmapped_for_capture:
             return
-        self.setVisible(self._toolbar_requested)
         if self._toolbar_requested:
+            game_mode._show_dynamic_window(self, raise_window=False)
             self._capture_excluded = game_mode._exclude_from_windows_capture(self)
+        else:
+            self.hide()
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
@@ -962,7 +1154,7 @@ class OutputControls(QtWidgets.QFrame):
         screen = screen or QtWidgets.QApplication.primaryScreen()
         self.setFixedWidth(min(round(430*self.ui_factor), screen.availableGeometry().width()))
         self.layout().activate()
-        height = max(self.layout().totalHeightForWidth(self.width()), self.layout().minimumSize().height())
+        height = max(self.layout().totalHeightForWidth(self.width()), self.layout().totalMinimumSize().height())
         self.setFixedHeight(height)
         set_surface_region(self, rounded_region(self.rect(), 8*self.ui_factor), windows=platform_support.IS_WINDOWS)
         self.place()
@@ -1044,7 +1236,10 @@ class OutputControls(QtWidgets.QFrame):
                 QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_Up, QtCore.Qt.Key_Down):
             from keyboard_navigation import edit_area
             rect = self.overlay.output_rect
-            screen = QtWidgets.QApplication.screenAt(rect.center()) or QtWidgets.QApplication.primaryScreen()
+            screen = QtWidgets.QApplication.screenAt(rect.center())
+            if screen is None:
+                event.accept()
+                return True
             modifiers = event.modifiers() | (QtCore.Qt.ShiftModifier if watched is self.resize_button else QtCore.Qt.NoModifier)
             self.overlay.set_output_geometry(edit_area(rect, screen.geometry(), event.key(), modifiers, minimum=(60, 24)))
             event.accept()
@@ -1072,6 +1267,8 @@ class OutputControls(QtWidgets.QFrame):
         if self._closing:
             return
         overlay = overlay or self.overlay
+        if not message and not self._errors and self.error_label.isHidden():
+            return
         if message:
             self._errors[overlay] = message
         else:
@@ -1081,12 +1278,13 @@ class OutputControls(QtWidgets.QFrame):
         message = errors[0] if errors else ''
         # Provider diagnostics can be arbitrarily long. Keep the session bar
         # on-screen, with the complete message available on hover.
+        available = self.contentsRect().marginsRemoved(self.layout().contentsMargins()).width()
         compact = self.error_label.fontMetrics().elidedText(
-            ' '.join(message.split()), QtCore.Qt.ElideRight,
-            max(80, self.width() - round(20 * self.ui_factor)))
-        if self.error_label.text() != compact or self.error_label.toolTip() != message:
+            ' '.join(message.split()), QtCore.Qt.ElideRight, max(1, available - 1))
+        tip = '<qt>' + html.escape(message).replace('\n', '<br>') + '</qt>' if '<' in message else message
+        if self.error_label.text() != compact or self.error_label.toolTip() != tip:
             self.error_label.setText(compact)
-            self.error_label.setToolTip(message)
+            self.error_label.setToolTip(tip)
             self.error_label.setVisible(bool(message))
             self._resize_panel()
 

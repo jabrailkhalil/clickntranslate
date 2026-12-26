@@ -28,6 +28,15 @@ def test_ready_checks_use_the_requested_pair_and_never_load_native_models(missin
     assert availability.missing_provider('argos', 'ru', 'ru') is None
 
 
+def test_arabic_offline_warning_points_from_the_source_to_the_target():
+    from languages import language_display_name
+
+    issue = availability.MissingProvider('argos', 'zh', 'pt')
+    src, dst = (language_display_name(code, 'ar') for code in ('zh', 'pt'))
+    assert f'{src} ← {dst}' in issue.message('ar')
+    assert 'Chinese → Portuguese' in issue.message('en')
+
+
 @pytest.mark.parametrize('language', ('en', 'ru', 'es', 'de', 'fr', 'zh'))
 @pytest.mark.parametrize('download', (False, True))
 def test_real_recovery_prompt_fits_and_lists_only_ready_choices(app, missing_models, language, download):

@@ -145,6 +145,23 @@ def test_no_token_selection_callers_keep_the_legacy_result_and_completion_contra
         assert owner.results[0][0] == 'Translated First source'
 
 
+def test_empty_provider_answer_cannot_leave_the_menu_stuck_on_translating(requests):
+    helper = requests.helper
+    requests.provider.side_effect = None
+    requests.provider.return_value = '  '
+    helper.menu.buttons['selection'].click()
+    persistent.dispatch_now(helper)
+    with mock.patch.object(main.time, 'sleep') as delay:
+        requests.jobs[-1].run()
+    assert mock.call(1.5) not in delay.call_args_list
+    requests.app.processEvents()
+    assert not helper._dispatching
+    assert helper.menu.buttons['selection'].isEnabled()
+    assert helper.menu.activity_label.text() == persistent.assistant_text('en', 'activity_error')
+    assert helper.menu.activity_label.property('statusError') is True
+    main.save_translation_history.assert_not_called()
+
+
 def test_dispose_during_provider_work_discards_the_returned_result_and_all_late_status(requests):
     owner, helper = requests.owner, requests.helper
     helper.request_action('selection')
@@ -164,6 +181,25 @@ def test_dispose_during_provider_work_discards_the_returned_result_and_all_late_
     main.save_translation_history.assert_not_called()
 
 
+@pytest.mark.parametrize('replace', [False, True])
+def test_terminal_exit_during_hotkey_translation_discards_pending_paste_and_result(requests, replace):
+    owner = requests.owner
+    method = owner.launch_translate_replace_selection if replace else owner.launch_translate_selection
+    assert method(expected_target=101)
+
+    def finish_after_exit(*_args, **_kwargs):
+        owner.force_quit = True
+        return "Too late"
+
+    requests.provider.side_effect = finish_after_exit
+    requests.jobs[-1].run()
+    requests.provider.assert_called_once()
+    main.replace_selected_text_in_foreground.assert_not_called()
+    main.copy_result_text.assert_not_called()
+    main.save_translation_history.assert_not_called()
+    assert owner.results == []
+
+
 def test_queued_result_and_status_are_rechecked_when_the_gui_delivers_them(requests):
     owner, helper = requests.owner, requests.helper
     helper.request_action('selection')
@@ -179,6 +215,26 @@ def test_queued_result_and_status_are_rechecked_when_the_gui_delivers_them(reque
     for _ in range(4):
         requests.app.processEvents()
     assert owner.statuses == [] and owner.results == [] and owner.hidden == []
+
+
+@pytest.mark.parametrize('companion', [True, False])
+@pytest.mark.parametrize('changed', [True, False])
+def test_auto_copy_checks_again_when_qt_delivers_the_result(requests, monkeypatch, companion, changed):
+    owner = requests.owner
+    owner.config['copy_translated_text'] = True
+    sequence = [11]
+    monkeypatch.setattr(main, '_clipboard_sequence_number', lambda: sequence[0])
+    assert owner.launch_translate_selection(expected_target=101, _request_token=Event() if companion else None)
+    worker = Thread(target=requests.jobs[-1].run)
+    worker.start()
+    worker.join(3)
+    assert not worker.is_alive() and not owner.results
+    if changed:
+        sequence[0] += 1
+    for _ in range(4):
+        requests.app.processEvents()
+    assert len(owner.results) == 1
+    assert owner.results[0][:2] == ('Translated First source', not changed)
 
 
 def test_native_owner_disposal_cannot_leave_worker_emitting_into_a_deleted_qobject(monkeypatch):

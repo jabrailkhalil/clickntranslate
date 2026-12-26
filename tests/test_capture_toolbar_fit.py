@@ -6,6 +6,22 @@ from test_desktop_ux import app
 from capture_regions import LANGUAGES
 
 
+def test_tall_arabic_font_fits_the_same_row_as_the_language_fields(capture, app):
+    config, _, _, create = capture
+    config.update(interface_language="ar")
+    value = create()
+    box = value.remember_area_checkbox
+    # Exercise the fallback-font case even on machines with short glyphs.
+    box.setStyleSheet("QCheckBox { font-size: 32px; }")
+    value._refresh_memory_controls(config)
+    value.update_combo_position()
+    app.processEvents()
+    assert box.height() >= box.sizeHint().height()
+    assert value.lang_combo.height() == value.target_lang_combo.height() == box.height()
+    assert value.memory_panel.contentsRect().contains(box.geometry())
+    assert value.capture_toolbar.contentsRect().contains(value.memory_panel.geometry())
+
+
 @pytest.mark.parametrize('locale', LANGUAGES)
 @pytest.mark.parametrize('dark', [True, False])
 @pytest.mark.parametrize('dpi', [96, 144, 192])

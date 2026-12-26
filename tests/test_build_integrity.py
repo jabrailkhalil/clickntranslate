@@ -12,6 +12,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -67,13 +68,20 @@ class SpecVerificationTest(unittest.TestCase):
 class VerificationLogicTest(unittest.TestCase):
     """Exercise the check itself, extracted from the spec, against fake payloads."""
 
-    def _load_checker(self):
-        source = (ROOT / "tools/packaging/ClicknTranslate.spec").read_text(encoding="utf-8")
+    def _load_checker(self, spec=SPECS[0]):
+        source = (ROOT / spec).read_text(encoding="utf-8")
         start = source.index("def _verify_frozen_executables")
         end = source.index("_verify_frozen_executables(_os.path.join(DISTPATH")
         namespace = {"_os": __import__("os")}
         exec(compile(source[start:end], "spec-fragment", "exec"), namespace)
         return namespace["_verify_frozen_executables"]
+
+    def test_missing_files_are_reported_without_pyinstaller(self):
+        for spec in SPECS:
+            with self.subTest(spec=spec), mock.patch.dict(sys.modules, {"PyInstaller.archive.readers": None}):
+                checker = self._load_checker(spec)
+                with self.assertRaisesRegex(SystemExit, "missing from the build"):
+                    checker(str(ROOT / "no-such-dist"))
 
     def test_missing_executables_are_reported(self):
         checker = self._load_checker()

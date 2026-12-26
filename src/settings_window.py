@@ -8,6 +8,7 @@ from button_styles import button_qss, button_palette, standard_buttons, paint_do
 from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE
 from number_controls import ChoiceStepper, StepperFrame
 from atomic_storage import ensure_json_file
+from settings_persistence import save_preferences, save_profile, try_save_preferences
 from numeric_stepper import NumericStepper
 from control_hints import control_hint
 from settings_sections import (
@@ -20,6 +21,7 @@ from ui_scaling import AlignedLabel, DEFAULT_SCALE, MAX_SCALE, MIN_SCALE, SCALE_
 from PyQt5 import sip
 import os
 import json
+import math
 import webbrowser
 import requests
 import zipfile
@@ -41,7 +43,9 @@ from package_installation import install_directory
 from rapidocr_models import RAPIDOCR_VERSION
 from component_runtime import managed_install_supported
 from component_texts import update_label as component_update_label
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
+import update_dialog
+from update_dialog import UpdateProgressDialog
 try:
     import winreg
 except ImportError:  # pragma: no cover - non-Windows development hosts
@@ -72,6 +76,7 @@ from languages import (
     LANGUAGES as APP_LANGUAGES,
     easyocr_language_codes,
     language_display_name,
+    language_pair_name,
     language_icon_path,
     locale_icon_path,
     tesseract_language_code,
@@ -571,6 +576,7 @@ class DropDownCombo(QComboBox):
         self._language_popup_bounds = None
         self._popup_filter_installed = False
         self._popup_host_handle = None
+        self._popup_frame = None
         self._prepared_popup_metrics = None
         self._popup_layout_timer = QtCore.QTimer(self)
         self._popup_layout_timer.setSingleShot(True)
@@ -679,6 +685,7 @@ class DropDownCombo(QComboBox):
         popup.setMinimumSize(0, 0)
         popup.setMaximumSize(16777215, 16777215)
         view.doItemsLayout()
+        self._popup_frame = popup
         popup.installEventFilter(self)
         model = self.model()
         if model is not self._popup_model:
@@ -850,8 +857,9 @@ class DropDownCombo(QComboBox):
                 if (watched is self or watched is native_window_parent(self).window()
                         or watched.isAncestorOf(self)):
                     self._queue_popup_layout()
-        if (getattr(self, '_popup_layout_timer', None) is not None
-                and watched is self.view().window()):
+        # A filter may still receive events while Qt destroys its item view.
+        # Never ask a partially destroyed view for its window or viewport.
+        if watched is getattr(self, '_popup_frame', None):
             if event.type() == QtCore.QEvent.Paint:
                 from combo_popup import popup_scale
                 colors = self.popup_colors()
@@ -1106,7 +1114,89 @@ class _ResultModeDelegate(PopupRowDelegate):
         super().paint(painter, option, index)
 
 
-class CompactDynamicLanguageCombo(DropDownCombo):
+class OcrSourceCombo(DropDownCombo):
+    """Keep package management out of the selected language and search results."""
+
+    packagesRequested = QtCore.pyqtSignal()
+    _package_label = ''
+    _package_button = None
+    single_source_hint = ''
+
+    def configure_packages(self, engine, lang, fallback_hint):
+        from engine_center import text
+        from ocr import usable_ocr_engine
+        # These engines support adding individual language packs in the center.
+        engine = usable_ocr_engine(engine) if engine else ''
+        has_packages = engine.lower() in {'windows', 'tesseract', 'easyocr'}
+        self._package_label = text(lang, 'add_ocr_languages') if has_packages else ''
+        if self._package_button is not None:
+            self._package_button.setText(self._package_label)
+            self._package_button.setVisible(has_packages)
+        if has_packages:
+            self.setEnabled(True)
+        self.setPlaceholderText(self._package_label)
+        hint = text(lang, 'installed_ocr_languages').format(engine=engine) if has_packages else fallback_hint
+        self.single_source_hint = (text(lang, 'single_ocr_source')
+                                   if has_packages and self.count() == 1 and self.itemData(0) else '')
+        self.setToolTip(tooltip_text('\n'.join(filter(None, (hint, self.single_source_hint)))))
+        self.setAccessibleDescription(hint)
+
+    def _open_packages(self):
+        self.hidePopup()
+        self.packagesRequested.emit()
+
+    def showPopup(self):
+        if self._package_label and (self.count() == 0 or self.count() == 1 and self.itemData(0) is None):
+            self.packagesRequested.emit()
+            return
+        super().showPopup()
+
+    def eventFilter(self, watched, event):
+        button = self._package_button
+        if button is not None and self._package_label and self._popup_filter_installed and event.type() == QtCore.QEvent.KeyPress:
+            if watched in (self.view(), getattr(self, '_language_search', None)) and event.key() == Qt.Key_Tab:
+                button.setFocus(Qt.TabFocusReason)
+                return True
+            if watched is button:
+                if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+                    self._open_packages()
+                    return True
+                if event.key() in (Qt.Key_Backtab, Qt.Key_Up):
+                    self.view().setFocus(Qt.BacktabFocusReason)
+                    return True
+        return super().eventFilter(watched, event)
+
+    def _prepare_popup(self):
+        popup = super()._prepare_popup()
+        if self._package_label:
+            if self._package_button is None:
+                button = QPushButton(popup)
+                button.setObjectName('addOcrLanguages')
+                button.setFocusPolicy(Qt.StrongFocus)
+                button.clicked.connect(self._open_packages)
+                popup.layout().addWidget(button)
+                self._package_button = button
+            from combo_popup import popup_font, popup_scale
+            button = self._package_button
+            button.setText(self._package_label)
+            font = popup_font(self)
+            font_px = font.pixelSize() if font.pixelSize() > 0 else QtGui.QFontInfo(font).pixelSize()
+            button.setFont(font)
+            scale = popup_scale(self)
+            colors = self.popup_colors()
+            set_widget_stylesheet(button, f'''
+                QPushButton {{ color: {colors['accent']}; background: {colors['surface']};
+                    border: 0; border-top: 1px solid {colors['border']}; border-radius: 0; padding: 0 6px;
+                    font-size: {font_px}px; font-weight: normal; }}
+                QPushButton:hover, QPushButton:focus {{ background: {colors['hover']}; }}
+            ''')
+            button.ensurePolished()
+            button.setFixedHeight(max(round(30 * scale), button.fontMetrics().height() + round(8 * scale)))
+            button.show()
+        return popup
+
+
+class CompactDynamicLanguageCombo(OcrSourceCombo):
     """Flag and code in the field; full localized names in the shared popup."""
 
     def initStyleOption(self, option):
@@ -1116,7 +1206,7 @@ class CompactDynamicLanguageCombo(DropDownCombo):
             option.currentText = language_short_label(self.currentData())
             option.direction = Qt.LeftToRight
         else:
-            option.currentText = '—'  # The localized unavailability reason remains in the tooltip.
+            option.currentText = self._package_label or '—'
 
     def elided_value_tooltip(self):
         hint = self.toolTip()
@@ -1205,17 +1295,19 @@ class ResultWindowModeCombo(DropDownCombo):
         # list stays open and no row ever looks like the chosen one.
         self.view().pressed.connect(self._toggle_pressed)
         self.view().setItemDelegate(_ResultModeDelegate(self))
-        self.view().installEventFilter(self)
-        self.view().viewport().installEventFilter(self)
+        self._mode_view = self.view()
+        self._mode_viewport = self._mode_view.viewport()
+        self._mode_view.installEventFilter(self)
+        self._mode_viewport.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if (watched is self.view() and event.type() == QtCore.QEvent.ShortcutOverride
+        if (event.type() == QtCore.QEvent.ShortcutOverride and watched is self._mode_view
                 and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)):
             # Keep Qt's single-choice popup from accepting these before the
             # existing key handler toggles an independent mode in place.
             event.accept()
             return True
-        if watched is self.view() and event.type() == QtCore.QEvent.KeyPress:
+        if event.type() == QtCore.QEvent.KeyPress and watched is self._mode_view:
             rows = [row for row in range(self.count()) if self.itemData(row) in self._modes]
             key = event.key()
             current = self.view().currentIndex().row()
@@ -1234,8 +1326,8 @@ class ResultWindowModeCombo(DropDownCombo):
                 self.view().viewport().update()
                 event.accept()
                 return True
-        elif watched is self.view().viewport() and event.type() == QtCore.QEvent.MouseMove:
-            self.view().setProperty('keyboardModeSelection', False)
+        elif event.type() == QtCore.QEvent.MouseMove and watched is self._mode_viewport:
+            self._mode_view.setProperty('keyboardModeSelection', False)
         return super().eventFilter(watched, event)
 
     # --- state ---------------------------------------------------------------
@@ -1401,6 +1493,11 @@ class OpticallyCenteredPushButton(QPushButton):
     def _label_ink_bounds(self, metrics):
         return metrics.boundingRect(self.text())
 
+    def _label_fits(self, metrics):
+        bounds = self._label_ink_bounds(metrics)
+        area = self._label_area()
+        return bounds.width() <= area.width() and bounds.height() <= area.height()
+
     def label_layout(self):
         self.ensurePolished()
         area = self._label_area()
@@ -1422,11 +1519,7 @@ class OpticallyCenteredPushButton(QPushButton):
         for pixels in range(size, 11, -1):
             font.setPixelSize(pixels)
             metrics = QtGui.QFontMetricsF(font)
-            if all(
-                peer._label_ink_bounds(metrics).width() <= peer._label_area().width()
-                and peer._label_ink_bounds(metrics).height() <= peer._label_area().height()
-                for peer in peers
-            ):
+            if all(peer._label_fits(metrics) for peer in peers):
                 break
         return font, area
 
@@ -1561,8 +1654,8 @@ class SettingsPageTabButton(OpticallyCenteredPushButton):
         return self.sizeHint()
 
     def _label_ink_bounds(self, metrics):
-        # For fallback scripts, boundingRect includes the full font line box.
-        # Centre the actual glyphs instead of shrinking an already fitting label.
+        # A fallback font's line box can include several unused pixels above
+        # the caption. Centre the painted glyphs in the fixed tab instead.
         return metrics.tightBoundingRect(self.text())
 
     def _label_area(self):
@@ -1957,150 +2050,6 @@ def _center_progress_dialog(dialog, owner):
     center_window(dialog, owner=owner)
 
 
-class UpdateProgressDialog(QDialog):
-    def __init__(self, owner):
-        super().__init__(None)
-        self._owner = owner
-        self._drag_position = None
-        self._user_minimized = False
-        owner_parent = getattr(owner, "parent", None)
-        self._lang = getattr(owner_parent, "current_interface_language", "en")
-        self.setWindowTitle(settings_text(self._lang, "update"))
-        _configure_progress_dialog_window(self)
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        self.frame = QWidget(self)
-        self.frame.setObjectName("progressDialogFrame")
-        self.frame.setAttribute(QtCore.Qt.WA_StyledBackground, True)
-        outer.addWidget(self.frame)
-
-        frame_layout = QVBoxLayout(self.frame)
-        frame_layout.setContentsMargins(1, 1, 1, 1)
-        frame_layout.setSpacing(0)
-
-        title_row = QHBoxLayout()
-        title_row.setContentsMargins(12, 8, 8, 5)
-        title_row.setSpacing(6)
-        self._title_label = QLabel(settings_text(self._lang, "update"), self)
-        self._title_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #c5b3e9;")
-        title_row.addWidget(self._title_label)
-        title_row.addStretch()
-        self._minimize_button = ScaledIconToolButton(self)
-        self._minimize_button.setText("-")
-        self._minimize_button.setToolTip(tooltip_text(settings_text(self._lang, "minimize")))
-        self._minimize_button.setFixedSize(28, 24)
-        self._minimize_button.clicked.connect(self._minimize_to_taskbar)
-        title_row.addWidget(self._minimize_button)
-        self._close_button = ScaledIconToolButton(self)
-        self._close_button.setObjectName("progressClose")
-        self._close_button.setText("x")
-        self._close_button.setToolTip(tooltip_text(settings_text(self._lang, "cancel")))
-        self._close_button.setFixedSize(28, 24)
-        self._close_button.clicked.connect(self.reject)
-        title_row.addWidget(self._close_button)
-        frame_layout.addLayout(title_row)
-
-        body = QVBoxLayout()
-        body.setContentsMargins(16, 8, 16, 16)
-        body.setSpacing(10)
-        self.message_label = QLabel("")
-        self.message_label.setAlignment(Qt.AlignCenter)
-        self.message_label.setWordWrap(True)
-        body.addWidget(self.message_label)
-        self.progress_bar = QProgressBar(self)
-        self.progress_bar.setRange(0, 100)
-        body.addWidget(self.progress_bar)
-        self.cancel_button = QPushButton(settings_text(self._lang, "cancel"))
-        self.cancel_button.clicked.connect(self.reject)
-        body.addWidget(self.cancel_button, alignment=Qt.AlignRight)
-        frame_layout.addLayout(body)
-
-    def _minimize_to_taskbar(self):
-        self._user_minimized = True
-        self.showMinimized()
-
-    def bring_to_front(self):
-        _bring_progress_dialog_to_front(self)
-
-    def center_on_owner(self):
-        _center_progress_dialog(self, self._owner)
-
-    def showEvent(self, event):
-        self.center_on_owner()
-        super().showEvent(event)
-        QtCore.QTimer.singleShot(0, self.center_on_owner)
-
-    def setWindowTitle(self, title):
-        super().setWindowTitle(title)
-        if hasattr(self, "_title_label"):
-            self._title_label.setText(title)
-
-    def setCancelButtonText(self, text):
-        self.cancel_button.setText(text)
-        if hasattr(self, "_close_button"):
-            self._close_button.setToolTip(tooltip_text(text))
-
-    def setLabelText(self, text):
-        self.message_label.setText(text)
-
-    def setRange(self, minimum, maximum):
-        self.progress_bar.setRange(minimum, maximum)
-
-    def setValue(self, value):
-        self.progress_bar.setValue(value)
-
-    def setAutoClose(self, _value):
-        pass
-
-    def setAutoReset(self, _value):
-        pass
-
-    def setMinimumDuration(self, _value):
-        pass
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and event.pos().y() <= 38:
-            self._drag_position = event.globalPos() - self.frameGeometry().topLeft()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        if self._drag_position is not None and event.buttons() & Qt.LeftButton:
-            self.move(event.globalPos() - self._drag_position)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        self._drag_position = None
-        super().mouseReleaseEvent(event)
-
-    def changeEvent(self, event):
-        if event.type() == QtCore.QEvent.WindowStateChange:
-            self._user_minimized = self.isMinimized()
-        super().changeEvent(event)
-
-    def closeEvent(self, event):
-        if self._owner and getattr(self._owner, "_update_in_progress", False):
-            self._owner._handle_update_progress_close_attempt()
-            event.ignore()
-            return
-        super().closeEvent(event)
-
-    def reject(self):
-        if self._owner and getattr(self._owner, "_update_in_progress", False):
-            self._owner._handle_update_progress_close_attempt()
-            return
-        super().reject()
-
-    def _request_cancel(self):
-        if self._owner and getattr(self._owner, "_update_in_progress", False):
-            self._owner._handle_update_progress_close_attempt()
-
-
 class TesseractInstallProgressDialog(QDialog):
     canceled = QtCore.pyqtSignal()
     backgrounded = QtCore.pyqtSignal(str)
@@ -2430,6 +2379,12 @@ def _desktop_release_offer(release, current_version, pick_asset=_desktop_update_
         if url and checksum:
             offer = {'status': 'ready', 'latest_version': latest, 'asset_name': asset['name'],
                      'asset_url': url, 'checksum_url': checksum}
+            release_tag = tag.strip()
+            if release_tag != 'v' + latest:
+                offer['tag'] = release_tag
+            public_url = GITHUB_RELEASES_PAGE + 'download/' + quote(release_tag, safe='') + '/' + quote(asset['name'], safe='')
+            if asset.get('browser_download_url') == public_url:
+                offer['browser_url'] = public_url
             digest = asset.get('digest')
             if isinstance(digest, str) and re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest):
                 offer['sha256'] = digest[7:].lower()
@@ -2439,22 +2394,39 @@ def _desktop_release_offer(release, current_version, pick_asset=_desktop_update_
     return {'status': 'no_asset', 'latest_version': latest}
 
 
-def _check_desktop_update(current_version, *, timeout=15, cancelled=None,
+def _check_desktop_update(current_version, *, timeout=(3.05, 6), cancelled=None, manifest_only=False,
+                          fallback_on_error=True,
                           pick_asset=_desktop_update_asset, pick_checksum=_desktop_checksum_url):
     url = _update_feed_api_url()
     headers = _update_request_headers(url, accept_json=True)
 
-    def read(endpoint):
+    def check_cancelled():
         if cancelled and cancelled():
             raise UpdateCancelledError('Update canceled by the user.')
+
+    def read(endpoint):
+        check_cancelled()
         response = requests.get(endpoint, headers=headers, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        if cancelled and cancelled():
-            raise UpdateCancelledError('Update canceled by the user.')
+        check_cancelled()
         return data, response
 
-    release, _ = read(url)
+    def public_manifest():
+        from update_manifest import published_manifest
+        release, checksum = published_manifest(GITHUB_RELEASES_PAGE, check_cancelled)
+        check_cancelled()
+        return _desktop_release_offer(release, current_version, pick_asset, lambda *_: checksum)
+
+    if manifest_only and url == GITHUB_LATEST_RELEASE_API:
+        return public_manifest()
+    try:
+        release, _ = read(url)
+    except requests.RequestException:
+        if not fallback_on_error or url != GITHUB_LATEST_RELEASE_API:
+            raise
+        # github.com often works even when api.github.com is blocked or rate-limited.
+        return public_manifest()
     offer = _desktop_release_offer(release, current_version, pick_asset, pick_checksum)
     if offer['status'] != 'no_asset' or url != GITHUB_LATEST_RELEASE_API:
         return offer
@@ -2539,6 +2511,7 @@ SETTINGS_TEXT = {
         "back": "Back",
         "remove_hotkey": "Press ESC to remove hotkey",
         "hotkey_record_prompt": "Press a shortcut",
+        "hotkey_update_failed": "Could not apply this shortcut.",
         "invalid_hotkey_format": "Use a single key combination. Double-tap shortcuts are available on Windows.",
         "history_view": "View translation history",
         "start_minimized": "Start in shadow mode",
@@ -2609,8 +2582,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Translate immediately after selecting",
         "close_result_window_on_outside_click": "Close translation window on outside click",
         "close_result_window_on_outside_click_tooltip": "Closes the translation window when you click another app or anywhere outside it, so you do not need the close button.",
-        "copy_hotkey_label": "Copy Selected:",
-        "translate_hotkey_label": "Translate:",
+        "copy_hotkey_label": "Copy text",
+        "translate_hotkey_label": "Translate area",
         "remove_local_tesseract": "Remove local Tesseract",
         "remove_local_rapidocr": "Remove local RapidOCR",
         "remove_local_easyocr": "Remove local EasyOCR",
@@ -2683,6 +2656,7 @@ SETTINGS_TEXT = {
         "back": "Назад",
         "remove_hotkey": "Нажмите ESC для удаления горячей клавиши",
         "hotkey_record_prompt": "Нажмите сочетание клавиш",
+        "hotkey_update_failed": "Не удалось задать сочетание клавиш.",
         "invalid_hotkey_format": "Используйте одно сочетание клавиш. Двойное нажатие одной клавиши доступно в Windows.",
         "history_view": "Посмотреть историю переводов",
         "start_minimized": "Запускать в режиме тени",
@@ -2753,8 +2727,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Переводить сразу после выделения",
         "close_result_window_on_outside_click": "Закрывать результат кликом снаружи",
         "close_result_window_on_outside_click_tooltip": "Окно перевода закроется, если кликнуть другое приложение или мимо него — нажимать крестик не нужно.",
-        "copy_hotkey_label": "Копировать выделенное:",
-        "translate_hotkey_label": "Перевод выделенного (OCR)",
+        "copy_hotkey_label": "Копировать текст",
+        "translate_hotkey_label": "Перевести область",
         "remove_local_tesseract": "Удалить локальный Tesseract",
         "remove_local_rapidocr": "Удалить локальный RapidOCR",
         "remove_local_easyocr": "Удалить локальный EasyOCR",
@@ -2825,6 +2799,7 @@ SETTINGS_TEXT = {
         "back": "Volver",
         "remove_hotkey": "Pulsa ESC para quitar el atajo",
         "hotkey_record_prompt": "Pulsa una combinación de teclas",
+        "hotkey_update_failed": "No se pudo asignar el atajo.",
         "invalid_hotkey_format": "Usa una sola combinación de teclas. Los atajos de doble pulsación están disponibles en Windows.",
         "history_view": "Ver historial de traducciones",
         "start_minimized": "Iniciar en modo sombra",
@@ -2895,8 +2870,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Traducir inmediatamente tras seleccionar",
         "close_result_window_on_outside_click": "Cerrar la ventana de traducción al hacer clic fuera",
         "close_result_window_on_outside_click_tooltip": "Cierra la ventana de traducción al hacer clic en otra app o fuera de ella, sin usar el botón de cierre.",
-        "copy_hotkey_label": "Copiar selección:",
-        "translate_hotkey_label": "Traducir:",
+        "copy_hotkey_label": "Copiar texto",
+        "translate_hotkey_label": "Traducir área",
         "remove_local_tesseract": "Eliminar Tesseract local",
         "remove_local_rapidocr": "Eliminar RapidOCR local",
         "remove_local_easyocr": "Eliminar EasyOCR local",
@@ -2967,6 +2942,7 @@ SETTINGS_TEXT = {
         "back": "Zurück",
         "remove_hotkey": "ESC drücken, um das Tastenkürzel zu entfernen",
         "hotkey_record_prompt": "Tastenkürzel drücken",
+        "hotkey_update_failed": "Tastenkürzel nicht übernommen.",
         "invalid_hotkey_format": "Verwenden Sie eine einzelne Tastenkombination. Doppeltipp-Tastenkürzel sind unter Windows verfügbar.",
         "history_view": "Übersetzungsverlauf anzeigen",
         "start_minimized": "Im Schattenmodus starten",
@@ -3037,8 +3013,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Sofort nach der Auswahl übersetzen",
         "close_result_window_on_outside_click": "Übersetzungsfenster bei Klick außerhalb schließen",
         "close_result_window_on_outside_click_tooltip": "Schließt das Übersetzungsfenster, wenn Sie eine andere App oder außerhalb klicken. Der Schließen-Knopf ist dann nicht nötig.",
-        "copy_hotkey_label": "Auswahl kopieren:",
-        "translate_hotkey_label": "Übersetzen:",
+        "copy_hotkey_label": "Text kopieren",
+        "translate_hotkey_label": "Bereich übersetzen",
         "remove_local_tesseract": "Lokales Tesseract entfernen",
         "remove_local_rapidocr": "Lokales RapidOCR entfernen",
         "remove_local_easyocr": "Lokales EasyOCR entfernen",
@@ -3109,6 +3085,7 @@ SETTINGS_TEXT = {
         "back": "Retour",
         "remove_hotkey": "Appuyez sur ESC pour supprimer le raccourci",
         "hotkey_record_prompt": "Appuyez sur un raccourci",
+        "hotkey_update_failed": "Impossible d’attribuer ce raccourci.",
         "invalid_hotkey_format": "Utilisez une seule combinaison de touches. Les raccourcis par double appui sont disponibles sous Windows.",
         "history_view": "Voir l'historique des traductions",
         "start_minimized": "Démarrer en mode ombre",
@@ -3179,8 +3156,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "Traduire immédiatement après la sélection",
         "close_result_window_on_outside_click": "Fermer la fenêtre de traduction en cliquant à l’extérieur",
         "close_result_window_on_outside_click_tooltip": "Ferme la fenêtre de traduction si vous cliquez une autre app ou à l’extérieur, sans le bouton de fermeture.",
-        "copy_hotkey_label": "Copier la sélection :",
-        "translate_hotkey_label": "Traduire :",
+        "copy_hotkey_label": "Copier le texte",
+        "translate_hotkey_label": "Traduire une zone",
         "remove_local_tesseract": "Supprimer Tesseract local",
         "remove_local_rapidocr": "Supprimer RapidOCR local",
         "remove_local_easyocr": "Supprimer EasyOCR local",
@@ -3251,6 +3228,7 @@ SETTINGS_TEXT = {
         "back": "返回",
         "remove_hotkey": "按 ESC 删除快捷键",
         "hotkey_record_prompt": "按下快捷键",
+        "hotkey_update_failed": "无法设置此快捷键。",
         "invalid_hotkey_format": "请使用单个组合键。Windows 支持连续按两次同一按键的快捷方式。",
         "history_view": "查看翻译历史",
         "start_minimized": "以阴影模式启动",
@@ -3321,8 +3299,8 @@ SETTINGS_TEXT = {
         "selection_quick_translate_mode_automatic": "选中后立即翻译",
         "close_result_window_on_outside_click": "点击窗口外时关闭翻译窗口",
         "close_result_window_on_outside_click_tooltip": "点击其他应用或翻译窗口外时自动关闭，无需点关闭按钮。",
-        "copy_hotkey_label": "复制选区：",
-        "translate_hotkey_label": "翻译：",
+        "copy_hotkey_label": "复制文字",
+        "translate_hotkey_label": "翻译屏幕区域",
         "remove_local_tesseract": "删除本地 Tesseract",
         "remove_local_rapidocr": "删除本地 RapidOCR",
         "remove_local_easyocr": "删除本地 EasyOCR",
@@ -3406,6 +3384,7 @@ SETTINGS_TEXT = {
      'back': 'Voltar',
      'remove_hotkey': 'Pressione ESC para remover o atalho',
      'hotkey_record_prompt': 'Pressione um atalho',
+     'hotkey_update_failed': 'Não foi possível aplicar o atalho.',
      'invalid_hotkey_format': 'Use uma única combinação de teclas. Atalhos de toque duplo estão '
                               'disponíveis em Windows.',
      'history_view': 'Ver histórico de tradução',
@@ -3488,8 +3467,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click_tooltip': 'Fecha a janela de tradução quando você clica em '
                                                      'outro aplicativo ou em qualquer lugar fora dele, '
                                                      'portanto você não precisa do botão Fechar.',
-     'copy_hotkey_label': 'Copiar seleção:',
-     'translate_hotkey_label': 'Traduzir:',
+     'copy_hotkey_label': 'Copiar texto',
+     'translate_hotkey_label': 'Traduzir área',
      'remove_local_tesseract': 'Remover Tesseractlocal',
      'remove_local_rapidocr': 'Remover RapidOCRlocal',
      'remove_local_easyocr': 'Remover EasyOCRlocal',
@@ -3571,6 +3550,7 @@ SETTINGS_TEXT = {
      'back': 'Indietro',
      'remove_hotkey': 'Premere ESC per rimuovere la scorciatoia',
      'hotkey_record_prompt': 'Premi una combinazione di tasti',
+     'hotkey_update_failed': 'Impossibile impostare la scorciatoia.',
      'invalid_hotkey_format': "Utilizza un'unica combinazione di tasti. Le scorciatoie con doppio "
                               'tocco sono disponibili su Windows.',
      'history_view': 'Visualizza la cronologia delle traduzioni',
@@ -3655,8 +3635,8 @@ SETTINGS_TEXT = {
                                                      "su un'altra app o in qualsiasi punto al di fuori "
                                                      'di essa, quindi non è necessario il pulsante di '
                                                      'chiusura.',
-     'copy_hotkey_label': 'Copia selezione:',
-     'translate_hotkey_label': 'Traduci:',
+     'copy_hotkey_label': 'Copia testo',
+     'translate_hotkey_label': 'Traduci area',
      'remove_local_tesseract': 'Rimuovere Tesseractlocale',
      'remove_local_rapidocr': 'Rimuovere RapidOCRlocale',
      'remove_local_easyocr': 'Rimuovere EasyOCRlocale',
@@ -3734,6 +3714,7 @@ SETTINGS_TEXT = {
      'back': 'رجوع',
      'remove_hotkey': 'اضغط ESC لإزالة الاختصار',
      'hotkey_record_prompt': 'اضغط اختصار لوحة المفاتيح',
+     'hotkey_update_failed': 'تعذّر تعيين هذا الاختصار.',
      'invalid_hotkey_format': 'استخدم مجموعة مفاتيح واحدة. تتوفر اختصارات الضغط المزدوج في Windows.',
      'history_view': 'عرض سجل الترجمات',
      'start_minimized': 'البدء بالوضع المصغر',
@@ -3811,8 +3792,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click': 'إغلاق نافذة الترجمة بالنقر خارجها',
      'close_result_window_on_outside_click_tooltip': 'يغلق نافذة الترجمة عند النقر على تطبيق آخر أو في '
                                                      'أي مكان خارجها، فلا تحتاج إلى زر الإغلاق.',
-     'copy_hotkey_label': 'نسخ التحديد:',
-     'translate_hotkey_label': 'ترجمة:',
+     'copy_hotkey_label': 'نسخ النص',
+     'translate_hotkey_label': 'ترجمة منطقة',
      'remove_local_tesseract': 'إزالة Tesseract المحلي',
      'remove_local_rapidocr': 'إزالة RapidOCR المحلي',
      'remove_local_easyocr': 'إزالة EasyOCR المحلي',
@@ -3889,6 +3870,7 @@ SETTINGS_TEXT = {
      'back': 'Geri',
      'remove_hotkey': "Kısayolu silmek için ESC'ye basın",
      'hotkey_record_prompt': 'Kısayol tuşlarına basın',
+     'hotkey_update_failed': 'Kısayol atanamadı.',
      'invalid_hotkey_format': "Tek bir tuş birleşimi kullanın. Çift basış kısayolları Windows'ta "
                               'kullanılabilir.',
      'history_view': 'Çeviri geçmişini görüntüle',
@@ -3969,8 +3951,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click_tooltip': 'Başka uygulamaya veya dışarı tıkladığınızda '
                                                      'çeviri penceresini kapatır; kapatma düğmesi '
                                                      'gerekmez.',
-     'copy_hotkey_label': 'Seçimi kopyala:',
-     'translate_hotkey_label': 'Çevir:',
+     'copy_hotkey_label': 'Metni kopyala',
+     'translate_hotkey_label': 'Alanı çevir',
      'remove_local_tesseract': "Yerel Tesseract'ı kaldır",
      'remove_local_rapidocr': "Yerel RapidOCR'ı kaldır",
      'remove_local_easyocr': "Yerel EasyOCR'ı kaldır",
@@ -4046,6 +4028,7 @@ SETTINGS_TEXT = {
      'back': 'वापस',
      'remove_hotkey': 'शॉर्टकट हटाने के लिए ESC दबाएँ',
      'hotkey_record_prompt': 'शॉर्टकट कुंजियाँ दबाएँ',
+     'hotkey_update_failed': 'यह शॉर्टकट सेट नहीं हो सका।',
      'invalid_hotkey_format': 'एक कुंजी जोड़ी इस्तेमाल करें। दो बार दबाने वाले शॉर्टकट Windows पर हैं।',
      'history_view': 'अनुवाद इतिहास देखें',
      'start_minimized': 'छाया मोड में शुरू करें',
@@ -4122,8 +4105,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click': 'बाहर क्लिक पर अनुवाद विंडो बंद करें',
      'close_result_window_on_outside_click_tooltip': 'दूसरे ऐप या बाहर क्लिक पर अनुवाद विंडो बंद करता '
                                                      'है, इसलिए बंद करें बटन नहीं चाहिए।',
-     'copy_hotkey_label': 'चयन कॉपी करें:',
-     'translate_hotkey_label': 'अनुवाद करें:',
+     'copy_hotkey_label': 'टेक्स्ट कॉपी करें',
+     'translate_hotkey_label': 'क्षेत्र का अनुवाद करें',
      'remove_local_tesseract': 'स्थानीय Tesseract हटाएँ',
      'remove_local_rapidocr': 'स्थानीय RapidOCR हटाएँ',
      'remove_local_easyocr': 'स्थानीय EasyOCR हटाएँ',
@@ -4201,6 +4184,7 @@ SETTINGS_TEXT = {
      'back': 'Kembali',
      'remove_hotkey': 'Tekan ESC untuk menghapus pintasan',
      'hotkey_record_prompt': 'Tekan kombinasi tombol',
+     'hotkey_update_failed': 'Pintasan tidak dapat ditetapkan.',
      'invalid_hotkey_format': 'Gunakan satu kombinasi tombol. Pintasan ketuk dua kali tersedia di '
                               'Windows.',
      'history_view': 'Lihat riwayat terjemahan',
@@ -4280,8 +4264,8 @@ SETTINGS_TEXT = {
      'close_result_window_on_outside_click': 'Tutup jendela terjemahan saat klik di luar',
      'close_result_window_on_outside_click_tooltip': 'Tutup jendela terjemahan saat mengklik aplikasi '
                                                      'lain atau di luarnya tanpa tombol tutup.',
-     'copy_hotkey_label': 'Salin pilihan:',
-     'translate_hotkey_label': 'Terjemahkan:',
+     'copy_hotkey_label': 'Salin teks',
+     'translate_hotkey_label': 'Terjemahkan area',
      'remove_local_tesseract': 'Hapus Tesseract lokal',
      'remove_local_rapidocr': 'Hapus RapidOCR lokal',
      'remove_local_easyocr': 'Hapus EasyOCR lokal',
@@ -4332,6 +4316,9 @@ for _locale, _copy in RESULT_PRESENTATION_TEXT.items():
         SETTINGS_TEXT[_locale][_setting_key] = _value
 
 def settings_text(lang, key):
+    if key == 'radial_menu_label':
+        from radial_text import radial_text
+        return radial_text(lang, 'title')
     texts = SETTINGS_TEXT.get(lang, SETTINGS_TEXT["en"])
     from text_direction import ui_directional_text
     return ui_directional_text(texts.get(key, SETTINGS_TEXT["en"].get(key, key)), lang)
@@ -4483,21 +4470,21 @@ def _read_settings_payload(path, lang):
         content = source.read(1024 * 1024 + 1)
     if len(content) > 1024 * 1024:
         messages = {
-            'en': 'This settings file is too large. Choose a ClicknTranslate export.',
-            'ru': 'Файл настроек слишком большой. Выберите экспорт ClicknTranslate.',
-            'es': 'El archivo es demasiado grande. Elige una exportación de ClicknTranslate.',
-            'de': 'Die Einstellungsdatei ist zu groß. Wählen Sie einen ClicknTranslate-Export.',
-            'fr': 'Ce fichier est trop volumineux. Choisissez un export ClicknTranslate.',
-            'zh': '设置文件过大，请选择 ClicknTranslate 导出的文件。',
+            'en': "This settings file is too large. Choose a Click'n'Translate export.",
+            'ru': "Файл настроек слишком большой. Выберите экспорт Click'n'Translate.",
+            'es': "El archivo es demasiado grande. Elige una exportación de Click'n'Translate.",
+            'de': "Die Einstellungsdatei ist zu groß. Wählen Sie einen Click'n'Translate-Export.",
+            'fr': "Ce fichier est trop volumineux. Choisissez un export Click'n'Translate.",
+            'zh': "设置文件过大，请选择 Click'n'Translate 导出的文件。",
 
-            'pt': 'Este arquivo de configurações é muito grande. Escolha uma exportação ClicknTranslate.',
-            'it': "Questo file delle impostazioni è troppo grande. Scegli un'esportazione ClicknTranslate.",
+            'pt': "Este arquivo de configurações é muito grande. Escolha uma exportação Click'n'Translate.",
+            'it': "Questo file delle impostazioni è troppo grande. Scegli un'esportazione Click'n'Translate.",
 
-            'ar': 'ملف الإعدادات كبير جدًا. اختر ملفًا مصدّرًا من ClicknTranslate.',
+            'ar': "ملف الإعدادات كبير جدًا. اختر ملفًا مصدّرًا من Click'n'Translate.",
 
-            'tr': 'Ayar dosyası çok büyük. ClicknTranslate dışa aktarımı seçin.',
-            'hi': 'सेटिंग्स फ़ाइल बहुत बड़ी है। ClicknTranslate निर्यात चुनें।',
-            'id': 'Berkas pengaturan terlalu besar. Pilih ekspor ClicknTranslate.',
+            'tr': "Ayar dosyası çok büyük. Click'n'Translate dışa aktarımı seçin.",
+            'hi': "सेटिंग्स फ़ाइल बहुत बड़ी है। Click'n'Translate निर्यात चुनें।",
+            'id': "Berkas pengaturan terlalu besar. Pilih ekspor Click'n'Translate.",
         }
         raise ValueError(messages.get(lang, messages['en']))
     payload = json.loads(content.decode('utf-8-sig'))
@@ -4506,6 +4493,65 @@ def _read_settings_payload(path, lang):
 
 SETTINGS_EXPORT_FORMAT = "clickntranslate-settings"
 SETTINGS_EXPORT_SCHEMA = 1
+
+_HOTKEY_LABELS = {
+    "copy_hotkey": "copy_hotkey_label",
+    "translate_hotkey": "translate_hotkey_label",
+    "fullscreen_translate_hotkey": "fullscreen_translate_label",
+    "translate_selection_hotkey": "selection_translate_label",
+    "translate_replace_selection_hotkey": "replace_selection_translate_label",
+    "toggle_window_hotkey": "toggle_window_hotkey_label",
+    "game_translate_hotkey": "game_translate_label",
+    "radial_menu_hotkey": "radial_menu_label",
+}
+
+
+def _resolve_import_shortcuts(profile, previous):
+    """Reconcile the final set, so a valid two-way exchange is never a conflict."""
+    if platform_support.IS_LINUX:
+        return ()  # Shortcuts are assigned by the desktop environment.
+    from double_tap_hotkeys import canonical_double_tap
+    restored = set()
+    while True:
+        bindings, conflicts = {}, set()
+        for key in _HOTKEY_LABELS:
+            shortcut = str(profile.get(key) or "").strip()
+            if not shortcut:
+                continue
+            double = canonical_double_tap(shortcut)
+            identity = double if double and platform_support.IS_WINDOWS else SettingsWindow._native_hotkey_id(shortcut)
+            if identity is None:
+                continue
+            if identity in bindings:
+                conflicts.update((bindings[identity], key))
+            bindings[identity] = key
+        # Restoring a previous combination may collide with a third edit.
+        # Each field is restored at most once, even for an old invalid profile.
+        conflicts -= restored
+        if not conflicts:
+            return tuple(key for key in _HOTKEY_LABELS if key in restored)
+        for key in conflicts:
+            profile[key] = previous.get(key) or ""
+        restored.update(conflicts)
+
+
+def _shortcut_import_warning(language, keys):
+    messages = {
+        "en": "Some shortcuts conflict. Kept the previous shortcuts for {actions}.",
+        "ru": "Некоторые сочетания клавиш совпали. Сохранены прежние сочетания для действий «{actions}».",
+        "es": "Hay atajos en conflicto. Se conservaron los anteriores para {actions}.",
+        "de": "Einige Tastenkürzel sind doppelt belegt. Die bisherigen Kürzel bleiben für {actions} erhalten.",
+        "fr": "Certains raccourcis sont en conflit. Les raccourcis précédents sont conservés pour {actions}.",
+        "zh": "部分快捷键已被占用。以下操作保留原快捷键：{actions}。",
+        "pt": "Há atalhos em conflito. Os atalhos anteriores foram mantidos para {actions}.",
+        "it": "Alcune scorciatoie sono in conflitto. Sono state mantenute quelle precedenti per {actions}.",
+        "ar": "تعارضت بعض الاختصارات. احتفظنا بالاختصارات السابقة للإجراءات التالية: {actions}.",
+        "tr": "Bazı kısayollar çakışıyor. Şu işlemler için önceki kısayollar korundu: {actions}.",
+        "hi": "कुछ शॉर्टकट एक जैसे हैं। इन कार्रवाइयों के पुराने शॉर्टकट रखे गए हैं: {actions}।",
+        "id": "Beberapa pintasan bertentangan. Pintasan sebelumnya dipertahankan untuk {actions}.",
+    }
+    actions = [settings_text(language, _HOTKEY_LABELS[key]).rstrip(":：") for key in keys]
+    return messages.get(language, messages["en"]).format(actions=" · ".join(actions))
 
 
 def settings_export_payload(config):
@@ -4536,23 +4582,33 @@ def _settings_import_error(error, lang):
             'The settings file must', 'This is not a Click', 'The settings schema',
             'Unsupported settings schema', 'The export does not', 'The export contains')):
         labels = {
-            'en': 'Invalid settings file. Choose a compatible ClicknTranslate JSON export.',
-            'ru': 'Неверный файл настроек. Выберите совместимый JSON-экспорт ClicknTranslate.',
-            'es': 'Archivo de ajustes no válido. Elige una exportación JSON compatible de ClicknTranslate.',
-            'de': 'Ungültige Einstellungsdatei. Einen kompatiblen ClicknTranslate-JSON-Export wählen.',
-            'fr': 'Fichier de réglages invalide. Choisissez un export JSON ClicknTranslate compatible.',
-            'zh': '设置文件无效。请选择兼容的 ClicknTranslate JSON 导出文件。',
-            'pt': 'Arquivo de configurações inválido. Escolha um JSON compatível exportado pelo ClicknTranslate.',
-            'it': 'File delle impostazioni non valido. Scegli un’esportazione JSON compatibile di ClicknTranslate.',
+            'en': "Invalid settings file. Choose a compatible Click'n'Translate JSON export.",
+            'ru': "Неверный файл настроек. Выберите совместимый JSON-экспорт Click'n'Translate.",
+            'es': "Archivo de ajustes no válido. Elige una exportación JSON compatible de Click'n'Translate.",
+            'de': "Ungültige Einstellungsdatei. Einen kompatiblen Click'n'Translate-JSON-Export wählen.",
+            'fr': 'Fichier de réglages invalide. Choisissez un export JSON Click\'n\'Translate compatible.',
+            'zh': "设置文件无效。请选择兼容的 Click'n'Translate JSON 导出文件。",
+            'pt': "Arquivo de configurações inválido. Escolha um JSON compatível exportado pelo Click'n'Translate.",
+            'it': "File delle impostazioni non valido. Scegli un’esportazione JSON compatibile di Click'n'Translate.",
 
-            'ar': 'ملف الإعدادات غير صالح. اختر ملف JSON متوافقًا ومصدّرًا من ClicknTranslate.',
+            'ar': "ملف الإعدادات غير صالح. اختر ملف JSON متوافقًا ومصدّرًا من Click'n'Translate.",
 
-            'tr': 'Geçersiz ayar dosyası. Uyumlu bir ClicknTranslate JSON dışa aktarımı seçin.',
-            'hi': 'अमान्य सेटिंग्स फ़ाइल। अनुकूल ClicknTranslate JSON निर्यात चुनें।',
-            'id': 'Berkas pengaturan tidak valid. Pilih ekspor JSON ClicknTranslate yang kompatibel.',
+            'tr': "Geçersiz ayar dosyası. Uyumlu bir Click'n'Translate JSON dışa aktarımı seçin.",
+            'hi': "अमान्य सेटिंग्स फ़ाइल। अनुकूल Click'n'Translate JSON निर्यात चुनें।",
+            'id': 'Berkas pengaturan tidak valid. Pilih ekspor JSON Click\'n\'Translate yang kompatibel.',
         }
         return labels.get(lang,labels['en'])
     return str(error)
+
+
+def _finite_setting(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # A JSON integer may be too large for a floating point control.
+        return False
 
 
 def validated_import_settings(payload, defaults):
@@ -4561,9 +4617,12 @@ def validated_import_settings(payload, defaults):
         raise ValueError("The settings file must contain a JSON object.")
     if payload.get("format") != SETTINGS_EXPORT_FORMAT:
         raise ValueError("This is not a Click'n'Translate settings export.")
+    schema = payload.get("schema", 0)
+    if isinstance(schema, bool) or (isinstance(schema, float) and not schema.is_integer()):
+        raise ValueError("The settings schema is invalid.")
     try:
-        schema = int(payload.get("schema", 0))
-    except (TypeError, ValueError) as exc:
+        schema = int(schema)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("The settings schema is invalid.") from exc
     if schema < 1 or schema > SETTINGS_EXPORT_SCHEMA:
         raise ValueError(f"Unsupported settings schema: {schema}")
@@ -4595,12 +4654,10 @@ def validated_import_settings(payload, defaults):
                 accepted[key] = [mode for mode in MEMORY_MODES if mode in value]
             continue
         if key == 'desktop_assistant_position':
-            import math
             if value is None:
                 accepted[key] = None
             elif (isinstance(value, dict) and isinstance(value.get('screen', ''), str)
-                  and all(isinstance(value.get(axis), (int, float)) and not isinstance(value.get(axis), bool)
-                          and math.isfinite(value[axis]) for axis in ('x', 'y'))):
+                  and all(_finite_setting(value.get(axis)) for axis in ('x', 'y'))):
                 accepted[key] = dict(screen=value.get('screen', '')[:256],
                                      x=max(0., min(1., value['x'])), y=max(0., min(1., value['y'])))
                 if value.get('space') == 'screen':
@@ -4612,11 +4669,9 @@ def validated_import_settings(payload, defaults):
         elif isinstance(default, int) and not isinstance(default, bool):
             valid = isinstance(value, int) and not isinstance(value, bool)
         elif isinstance(default, float):
-            valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+            valid = _finite_setting(value)
             if valid:
                 value = float(value)
-                import math
-                valid = math.isfinite(value)
         elif isinstance(default, str):
             valid = isinstance(value, str)
         elif isinstance(default, (tuple, list)):
@@ -4678,7 +4733,7 @@ UPDATE_TEXT = {
         "downloading_button": "Downloading...", "apply_wait": "The update is being applied.\nPlease wait...",
         "apply_close": "The update is already being applied. Closing is disabled right now.\nPlease wait.",
         "canceling_button": "Canceling...", "canceling_clean": "Canceling the update...\nCleaning temporary files, please wait.",
-        "canceling_wait": "Canceling the update...\nPlease wait.", "check_failed": "Failed to check for updates:\n{error}",
+        "canceling_wait": "Canceling the update...\nPlease wait.", "check_failed": "Couldn’t check for updates. Try again later or open GitHub.",
         "parse_failed": "Failed to parse update response.", "check_cancelled": "Update check was canceled.",
         "error_title": "Update error", "unknown_error": "Unknown update error.",
         "up_to_date": "No updates available. Installed version {version}.",
@@ -4703,7 +4758,7 @@ UPDATE_TEXT = {
         "downloading_button": "Скачивание...", "apply_wait": "Обновление уже применяется.\nПожалуйста, подождите...",
         "apply_close": "Обновление уже применяется. Закрытие сейчас недоступно.\nПожалуйста, подождите.",
         "canceling_button": "Отмена...", "canceling_clean": "Отмена обновления...\nУдаляем временные файлы, пожалуйста, подождите.",
-        "canceling_wait": "Отмена обновления...\nПожалуйста, подождите.", "check_failed": "Не удалось проверить обновления:\n{error}",
+        "canceling_wait": "Отмена обновления...\nПожалуйста, подождите.", "check_failed": "Не удалось проверить обновления. Попробуйте позже или откройте GitHub.",
         "parse_failed": "Не удалось обработать ответ от сервера обновлений.", "check_cancelled": "Проверка обновлений отменена.",
         "error_title": "Ошибка обновления", "unknown_error": "Неизвестная ошибка обновления.",
         "up_to_date": "Обновлений нет. Установлена версия {version}.",
@@ -4728,7 +4783,7 @@ UPDATE_TEXT = {
         "downloading_button": "Descargando...", "apply_wait": "La actualización se está aplicando.\nEspera...",
         "apply_close": "La actualización ya se está aplicando. No se puede cerrar ahora.\nEspera.",
         "canceling_button": "Cancelando...", "canceling_clean": "Cancelando la actualización...\nEliminando archivos temporales, espera.",
-        "canceling_wait": "Cancelando la actualización...\nEspera.", "check_failed": "No se pudo buscar actualizaciones:\n{error}",
+        "canceling_wait": "Cancelando la actualización...\nEspera.", "check_failed": "No se pudieron buscar actualizaciones. Inténtalo más tarde o abre GitHub.",
         "parse_failed": "No se pudo procesar la respuesta del servidor de actualizaciones.", "check_cancelled": "Se canceló la búsqueda de actualizaciones.",
         "error_title": "Error de actualización", "unknown_error": "Error de actualización desconocido.",
         "up_to_date": "No hay actualizaciones disponibles. Tienes instalada la versión {version}.",
@@ -4753,7 +4808,7 @@ UPDATE_TEXT = {
         "downloading_button": "Herunterladen...", "apply_wait": "Das Update wird angewendet.\nBitte warten...",
         "apply_close": "Das Update wird bereits angewendet. Schließen ist momentan nicht möglich.\nBitte warten.",
         "canceling_button": "Abbrechen...", "canceling_clean": "Update wird abgebrochen...\nTemporäre Dateien werden entfernt. Bitte warten.",
-        "canceling_wait": "Update wird abgebrochen...\nBitte warten.", "check_failed": "Updates konnten nicht geprüft werden:\n{error}",
+        "canceling_wait": "Update wird abgebrochen...\nBitte warten.", "check_failed": "Die Suche nach Updates ist fehlgeschlagen. Versuche es später erneut oder öffne GitHub.",
         "parse_failed": "Die Antwort des Update-Servers konnte nicht verarbeitet werden.", "check_cancelled": "Die Update-Prüfung wurde abgebrochen.",
         "error_title": "Update-Fehler", "unknown_error": "Unbekannter Update-Fehler.",
         "up_to_date": "Keine Updates verfügbar. Installiert ist Version {version}.",
@@ -4778,7 +4833,7 @@ UPDATE_TEXT = {
         "downloading_button": "Téléchargement...", "apply_wait": "La mise à jour est en cours d’application.\nVeuillez patienter...",
         "apply_close": "La mise à jour est déjà en cours d’application. La fermeture est momentanément impossible.\nVeuillez patienter.",
         "canceling_button": "Annulation...", "canceling_clean": "Annulation de la mise à jour...\nSuppression des fichiers temporaires, veuillez patienter.",
-        "canceling_wait": "Annulation de la mise à jour...\nVeuillez patienter.", "check_failed": "Impossible de rechercher les mises à jour :\n{error}",
+        "canceling_wait": "Annulation de la mise à jour...\nVeuillez patienter.", "check_failed": "Impossible de vérifier les mises à jour. Réessayez plus tard ou ouvrez GitHub.",
         "parse_failed": "Impossible de traiter la réponse du serveur de mises à jour.", "check_cancelled": "La recherche de mises à jour a été annulée.",
         "error_title": "Erreur de mise à jour", "unknown_error": "Erreur de mise à jour inconnue.",
         "up_to_date": "Aucune mise à jour disponible. La version {version} est installée.",
@@ -4803,7 +4858,7 @@ UPDATE_TEXT = {
         "downloading_button": "正在下载...", "apply_wait": "正在应用更新。\n请稍候...",
         "apply_close": "更新已在应用中，现在无法关闭。\n请稍候。",
         "canceling_button": "正在取消...", "canceling_clean": "正在取消更新...\n正在清理临时文件，请稍候。",
-        "canceling_wait": "正在取消更新...\n请稍候。", "check_failed": "无法检查更新：\n{error}",
+        "canceling_wait": "正在取消更新...\n请稍候。", "check_failed": "无法检查更新。请稍后重试或打开 GitHub。",
         "parse_failed": "无法处理更新服务器的响应。", "check_cancelled": "已取消更新检查。",
         "error_title": "更新错误", "unknown_error": "未知更新错误。",
         "up_to_date": "暂无可用更新。已安装版本 {version}。",
@@ -4834,7 +4889,7 @@ UPDATE_TEXT = {
      'canceling_button': 'Cancelando...',
      'canceling_clean': 'Cancelando a atualização...\nLimpando arquivos temporários, aguarde.',
      'canceling_wait': 'Cancelando a atualização...\nAguarde.',
-     'check_failed': 'Falha ao verificar atualizações:\n{error}',
+     'check_failed': 'Não foi possível verificar se há atualizações. Tente mais tarde ou abra o GitHub.',
      'parse_failed': 'Falha ao analisar a resposta de atualização.',
      'check_cancelled': 'A verificação de atualização foi cancelada.',
      'error_title': 'Erro de atualização',
@@ -4876,7 +4931,7 @@ UPDATE_TEXT = {
      'canceling_clean': "Annullamento dell'aggiornamento in corso...\n"
                         'Pulizia dei file temporanei, attendere.',
      'canceling_wait': 'Annullamento aggiornamento in corso...\nAttendere prego.',
-     'check_failed': 'Impossibile verificare la disponibilità di aggiornamenti:\n{error}',
+     'check_failed': 'Impossibile verificare gli aggiornamenti. Riprova più tardi o apri GitHub.',
      'parse_failed': "Impossibile analizzare la risposta all'aggiornamento.",
      'check_cancelled': "Il controllo dell'aggiornamento è stato annullato.",
      'error_title': 'Errore di aggiornamento',
@@ -4917,7 +4972,7 @@ UPDATE_TEXT = {
      'canceling_button': 'جارٍ الإلغاء...',
      'canceling_clean': 'جارٍ إلغاء التحديث...\nيرجى الانتظار أثناء تنظيف الملفات المؤقتة.',
      'canceling_wait': 'جارٍ إلغاء التحديث...\nيرجى الانتظار.',
-     'check_failed': 'تعذر التحقق من التحديثات:\n{error}',
+     'check_failed': 'تعذّر البحث عن تحديثات. حاول لاحقًا أو افتح GitHub.',
      'parse_failed': 'تعذر تحليل استجابة التحديث.',
      'check_cancelled': 'أُلغي التحقق من التحديثات.',
      'error_title': 'خطأ في التحديث',
@@ -4958,7 +5013,7 @@ UPDATE_TEXT = {
      'canceling_button': 'İptal ediliyor...',
      'canceling_clean': 'Güncelleme iptal ediliyor...\nGeçici dosyalar temizleniyor, lütfen bekleyin.',
      'canceling_wait': 'Güncelleme iptal ediliyor...\nLütfen bekleyin.',
-     'check_failed': 'Güncelleme denetlenemedi:\n{error}',
+     'check_failed': 'Güncellemeler denetlenemedi. Daha sonra tekrar deneyin veya GitHub’ı açın.',
      'parse_failed': 'Güncelleme yanıtı çözümlenemedi.',
      'check_cancelled': 'Güncelleme denetimi iptal edildi.',
      'error_title': 'Güncelleme hatası',
@@ -4994,7 +5049,7 @@ UPDATE_TEXT = {
      'canceling_button': 'रद्द हो रहा है...',
      'canceling_clean': 'अपडेट रद्द हो रहा है...\nअस्थायी फ़ाइलें हट रही हैं, प्रतीक्षा करें।',
      'canceling_wait': 'अपडेट रद्द हो रहा है...\nप्रतीक्षा करें।',
-     'check_failed': 'अपडेट जाँच विफल:\n{error}',
+     'check_failed': 'अपडेट की जाँच नहीं हो सकी। बाद में फिर कोशिश करें या GitHub खोलें।',
      'parse_failed': 'अपडेट उत्तर पढ़ नहीं सके।',
      'check_cancelled': 'अपडेट जाँच रद्द हुई।',
      'error_title': 'अपडेट त्रुटि',
@@ -5030,7 +5085,7 @@ UPDATE_TEXT = {
      'canceling_button': 'Membatalkan...',
      'canceling_clean': 'Membatalkan pembaruan...\nMembersihkan berkas sementara, harap tunggu.',
      'canceling_wait': 'Membatalkan pembaruan...\nHarap tunggu.',
-     'check_failed': 'Gagal memeriksa pembaruan:\n{error}',
+     'check_failed': 'Tidak dapat memeriksa pembaruan. Coba lagi nanti atau buka GitHub.',
      'parse_failed': 'Gagal membaca respons pembaruan.',
      'check_cancelled': 'Pemeriksaan pembaruan dibatalkan.',
      'error_title': 'Kesalahan pembaruan',
@@ -5464,6 +5519,113 @@ UPDATE_TEXT['hi'].update(open_github='GitHub खोलें', choose_package='�
 UPDATE_TEXT['id'].update(open_github='Buka GitHub', choose_package='Pilih berkas unduhan…', copy_package='Menyalin paket…')
 
 
+for _lang, _captions in {
+    'en': ('Update in app', 'Download from GitHub', 'Version {latest} is available.', 'Choose the downloaded file to install it.', 'Couldn’t open the browser. Release page', 'Choose file…'),
+    'ru': ('Обновить в приложении', 'Скачать с GitHub', 'Доступна версия {latest}.', 'После загрузки выберите файл для установки.', 'Браузер не открылся. Страница релиза', 'Выбрать файл…'),
+    'es': ('Actualizar en la aplicación', 'Descargar de GitHub', 'La versión {latest} está disponible.', 'Elige el archivo descargado para instalarlo.', 'No se pudo abrir el navegador. Página de la versión', 'Elegir archivo…'),
+    'de': ('In der App aktualisieren', 'Von GitHub laden', 'Version {latest} ist verfügbar.', 'Wähle die heruntergeladene Datei zur Installation aus.', 'Der Browser konnte nicht geöffnet werden. Seite zur Version', 'Datei wählen…'),
+    'fr': ('Mettre à jour ici', 'Télécharger sur GitHub', 'La version {latest} est disponible.', 'Sélectionnez le fichier téléchargé pour l’installer.', 'Impossible d’ouvrir le navigateur. Page de la version', 'Choisir un fichier…'),
+    'zh': ('在应用内更新', '从 GitHub 下载', '新版本 {latest} 可用。', '下载完成后，选择文件进行安装。', '无法打开浏览器。发布页面', '选择文件…'),
+    'pt': ('Atualizar no aplicativo', 'Baixar do GitHub', 'A versão {latest} está disponível.', 'Selecione o arquivo baixado para instalá-lo.', 'Não foi possível abrir o navegador. Página da versão', 'Escolher arquivo…'),
+    'it': ('Aggiorna nell’app', 'Scarica da GitHub', 'È disponibile la versione {latest}.', 'Seleziona il file scaricato per installarlo.', 'Impossibile aprire il browser. Pagina della versione', 'Scegli file…'),
+    'ar': ('تحديث من داخل التطبيق', 'تنزيل من GitHub', 'الإصدار {latest} متاح.', 'بعد التنزيل، اختر الملف لتثبيته.', 'تعذّر فتح المتصفح. صفحة الإصدار', 'اختيار ملف…'),
+    'tr': ('Uygulamada güncelle', 'GitHub’dan indir', '{latest} sürümü hazır.', 'Yüklemek için indirdiğiniz dosyayı seçin.', 'Tarayıcı açılamadı. Sürüm sayfası', 'Dosya seç…'),
+    'hi': ('ऐप में अपडेट करें', 'GitHub से डाउनलोड करें', 'संस्करण {latest} उपलब्ध है।', 'इंस्टॉल करने के लिए डाउनलोड की गई फ़ाइल चुनें।', 'ब्राउज़र नहीं खुला। रिलीज़ पेज', 'फ़ाइल चुनें…'),
+    'id': ('Perbarui di aplikasi', 'Unduh dari GitHub', 'Versi {latest} tersedia.', 'Pilih berkas yang sudah diunduh untuk memasangnya.', 'Peramban tidak dapat dibuka. Halaman rilis', 'Pilih berkas…'),
+}.items():
+    UPDATE_TEXT[_lang].update(zip(('in_app', 'github_download', 'source_prompt', 'manual_hint', 'browser_failed', 'choose_file'), _captions))
+
+
+_UPDATE_FAILURE_TEXT = {
+    'en': {
+        'verify_unavailable': "Couldn’t retrieve the SHA-256 checksum. Check your connection and choose the file again.",
+        'transfer_interrupted': "The download stopped. Check your connection or choose a file you already downloaded.",
+        'package_invalid': "The file failed verification. Download the update again or choose a different file.",
+        'kept_current': "Couldn’t install the update. Your current version was kept. Close other copies of the app and try again.",
+        'folder_denied': "Windows blocked access to the application folder. Close other copies of Click'n'Translate and approve the administrator prompt, then try again.",
+    },
+    'ru': {
+        'verify_unavailable': "Не удалось получить контрольную сумму SHA-256. Проверьте подключение и выберите файл ещё раз.",
+        'transfer_interrupted': "Загрузка прервалась. Проверьте подключение или выберите уже скачанный файл.",
+        'package_invalid': "Файл не прошёл проверку. Скачайте обновление заново или выберите другой файл.",
+        'kept_current': "Не удалось установить обновление. Текущая версия сохранена. Закройте другие копии программы и повторите попытку.",
+        'folder_denied': "Windows запретила доступ к папке программы. Закройте другие копии Click'n'Translate, подтвердите запрос администратора и повторите попытку.",
+    },
+    'es': {
+        'verify_unavailable': "No se pudo obtener la suma SHA-256. Comprueba la conexión y vuelve a elegir el archivo.",
+        'transfer_interrupted': "Se interrumpió la descarga. Comprueba la conexión o elige un archivo que ya hayas descargado.",
+        'package_invalid': "El archivo no pasó la verificación. Descarga la actualización de nuevo o elige otro archivo.",
+        'kept_current': "No se pudo instalar la actualización. Se conservó la versión actual. Cierra las demás copias y vuelve a intentarlo.",
+        'folder_denied': "Windows bloqueó el acceso a la carpeta. Cierra otras copias de Click'n'Translate, acepta el permiso de administrador e inténtalo de nuevo.",
+    },
+    'de': {
+        'verify_unavailable': "Die SHA-256-Prüfsumme ist nicht verfügbar. Prüfe die Verbindung und wähle die Datei erneut aus.",
+        'transfer_interrupted': "Der Download wurde unterbrochen. Prüfe die Verbindung oder wähle eine bereits heruntergeladene Datei aus.",
+        'package_invalid': "Die Datei hat die Prüfung nicht bestanden. Lade das Update erneut herunter oder wähle eine andere Datei aus.",
+        'kept_current': "Das Update konnte nicht installiert werden. Die aktuelle Version bleibt erhalten. Schließe weitere Instanzen und versuche es erneut.",
+        'folder_denied': "Windows hat den Zugriff auf den Programmordner blockiert. Schließen Sie weitere App-Kopien, bestätigen Sie die Administratorabfrage und versuchen Sie es erneut.",
+    },
+    'fr': {
+        'verify_unavailable': "Impossible de récupérer la somme de contrôle SHA-256. Vérifiez la connexion et sélectionnez à nouveau le fichier.",
+        'transfer_interrupted': "Téléchargement interrompu. Vérifiez la connexion ou sélectionnez un fichier déjà téléchargé.",
+        'package_invalid': "La vérification du fichier a échoué. Téléchargez à nouveau la mise à jour ou choisissez un autre fichier.",
+        'kept_current': "Échec de l’installation. La version actuelle a été conservée. Fermez les autres instances et réessayez.",
+        'folder_denied': "Windows a bloqué l’accès au dossier. Fermez les autres copies, acceptez la demande administrateur puis réessayez.",
+    },
+    'zh': {
+        'verify_unavailable': "无法获取 SHA-256 校验值。请检查网络连接，然后重新选择文件。",
+        'transfer_interrupted': "下载中断。请检查网络连接或选择已下载的文件。",
+        'package_invalid': "文件未通过验证。请重新下载更新或选择其他文件。",
+        'kept_current': "无法安装更新，已保留当前版本。请关闭其他应用实例后重试。",
+        'folder_denied': "Windows 阻止访问程序文件夹。请关闭其他 Click'n'Translate 实例，确认管理员提示后重试。",
+    },
+    'pt': {
+        'verify_unavailable': "Não foi possível obter a soma SHA-256. Verifique a conexão e escolha o arquivo novamente.",
+        'transfer_interrupted': "O download foi interrompido. Verifique a conexão ou escolha um arquivo já baixado.",
+        'package_invalid': "O arquivo não passou na verificação. Baixe a atualização novamente ou escolha outro arquivo.",
+        'kept_current': "Não foi possível instalar a atualização. A versão atual foi mantida. Feche outras cópias do aplicativo e tente novamente.",
+        'folder_denied': "Windows bloqueou o acesso à pasta do aplicativo. Feche outras cópias de Click'n'Translate, aprove o prompt do administrador e tente novamente.",
+    },
+    'it': {
+        'verify_unavailable': "Impossibile ottenere il codice di controllo SHA-256. Controlla la connessione e seleziona di nuovo il file.",
+        'transfer_interrupted': "Download interrotto. Controlla la connessione o scegli un file già scaricato.",
+        'package_invalid': "Il file non ha superato la verifica. Scarica di nuovo l’aggiornamento o scegli un altro file.",
+        'kept_current': "Impossibile installare l’aggiornamento. È stata mantenuta la versione attuale. Chiudi le altre istanze e riprova.",
+        'folder_denied': "Windows ha bloccato l'accesso alla cartella dell'applicazione. Chiudi le altre copie di Click'n'Translate e approva la richiesta dell'amministratore, quindi riprova.",
+    },
+    'ar': {
+        'verify_unavailable': "تعذّر جلب قيمة التحقق SHA-256. تحقق من اتصالك واختر الملف مرة أخرى.",
+        'transfer_interrupted': "توقف التنزيل. تحقق من اتصالك أو اختر ملفًا سبق تنزيله.",
+        'package_invalid': "لم يجتز الملف التحقق. نزّل التحديث مجددًا أو اختر ملفًا آخر.",
+        'kept_current': "تعذّر تثبيت التحديث. احتُفظ بالإصدار الحالي. أغلق النسخ الأخرى من التطبيق وحاول مرة أخرى.",
+        'folder_denied': "حظر Windows الوصول إلى مجلد التطبيق. أغلق النسخ الأخرى من Click'n'Translate ووافق على طلب المسؤول ثم حاول مجددًا.",
+    },
+    'tr': {
+        'verify_unavailable': "SHA-256 sağlama toplamı alınamadı. Bağlantınızı kontrol edip dosyayı yeniden seçin.",
+        'transfer_interrupted': "İndirme kesildi. Bağlantınızı kontrol edin veya önceden indirdiğiniz bir dosyayı seçin.",
+        'package_invalid': "Dosya doğrulanamadı. Güncellemeyi yeniden indirin veya başka bir dosya seçin.",
+        'kept_current': "Güncelleme yüklenemedi. Mevcut sürüm korundu. Uygulamanın diğer kopyalarını kapatıp tekrar deneyin.",
+        'folder_denied': "Windows uygulama klasörüne erişimi engelledi. Diğer Click'n'Translate kopyalarını kapatıp yönetici istemini onaylayın ve tekrar deneyin.",
+    },
+    'hi': {
+        'verify_unavailable': "SHA-256 चेकसम नहीं मिला। कनेक्शन जाँचें और फ़ाइल फिर से चुनें।",
+        'transfer_interrupted': "डाउनलोड रुक गया। कनेक्शन जाँचें या पहले से डाउनलोड की गई फ़ाइल चुनें।",
+        'package_invalid': "फ़ाइल की पुष्टि नहीं हो सकी। अपडेट फिर से डाउनलोड करें या दूसरी फ़ाइल चुनें।",
+        'kept_current': "अपडेट इंस्टॉल नहीं हुआ। मौजूदा संस्करण सुरक्षित है। ऐप की दूसरी प्रतियाँ बंद करके फिर कोशिश करें।",
+        'folder_denied': "Windows ने ऐप फ़ोल्डर की पहुँच रोकी। Click'n'Translate की दूसरी प्रतियाँ बंद करें, व्यवस्थापक अनुरोध स्वीकारें और फिर कोशिश करें।",
+    },
+    'id': {
+        'verify_unavailable': "Nilai SHA-256 tidak dapat diambil. Periksa koneksi lalu pilih kembali berkas.",
+        'transfer_interrupted': "Unduhan terputus. Periksa koneksi atau pilih berkas yang sudah diunduh.",
+        'package_invalid': "Berkas gagal diverifikasi. Unduh ulang pembaruan atau pilih berkas lain.",
+        'kept_current': "Pembaruan tidak dapat dipasang. Versi saat ini tetap tersimpan. Tutup salinan aplikasi lain lalu coba lagi.",
+        'folder_denied': "Windows memblokir akses folder aplikasi. Tutup salinan Click'n'Translate lain dan setujui permintaan administrator, lalu coba lagi.",
+    },
+}
+for _lang, _captions in _UPDATE_FAILURE_TEXT.items():
+    UPDATE_TEXT[_lang].update(_captions)
+
+
 def update_text(lang, key, **values):
     texts = UPDATE_TEXT.get(lang, UPDATE_TEXT["en"])
     template = texts.get(key, UPDATE_TEXT["en"].get(key, key))
@@ -5476,7 +5638,7 @@ def engine_text(lang, key, **values):
     return template.format(**values)
 
 class ClearableKeySequenceEdit(QKeySequenceEdit):
-    """QKeySequenceEdit that always stores English key names regardless of keyboard layout."""
+    """Keep shortcut names portable while preserving physical-key aliases."""
 
     _CYR_TO_LAT = {
         'Й': 'Q', 'Ц': 'W', 'У': 'E', 'К': 'R', 'Е': 'T', 'Н': 'Y', 'Г': 'U', 'Ш': 'I', 'Щ': 'O', 'З': 'P',
@@ -5601,7 +5763,11 @@ class ClearableKeySequenceEdit(QKeySequenceEdit):
         for ch in hotkey_str:
             upper = ch.upper()
             if upper in cls._CYR_TO_LAT:
-                result.append(cls._CYR_TO_LAT[upper])
+                latin = cls._CYR_TO_LAT[upper]
+                # The Windows parser knows the physical key for Ж, Х, etc.
+                # Rewriting Ж to a literal semicolon here would ask the active
+                # keyboard layout for a different chord (Shift+4 in Russian).
+                result.append(upper if platform_support.IS_WINDOWS and not latin.isalpha() else latin)
             else:
                 result.append(ch)
         return ''.join(result)
@@ -6760,6 +6926,12 @@ class OcrLanguageManagerDialog(QDialog):
     _engine_states_ready = QtCore.pyqtSignal(object)
     _argos_result_ready = QtCore.pyqtSignal(str, object)
 
+    def hasHeightForWidth(self):
+        # Win32 calls QLayout::closestAcceptableSize before showing the window.
+        # Wrapped notes belong to the scrollable pages and cannot resize the
+        # fixed frame while changing engines, themes or UI scale.
+        return False
+
     def __init__(self, owner):
         super().__init__(native_window_parent(owner))
         self.owner = owner
@@ -7020,10 +7192,11 @@ class OcrLanguageManagerDialog(QDialog):
         self.task_cancel_button.hide()
         bottom.addWidget(self.task_cancel_button)
         bottom.addStretch()
-        self.download_access_btn = EngineActivationButton(center_text(self.lang, 'connection'), self.content_widget)
+        self.download_access_btn = EngineActivationButton(self.content_widget)
+        # Reserve the same space for both states, including during downloads.
         self.download_access_btn.captions = tuple(center_text(self.lang, key) for key in ('connection', 'back'))
         self.download_access_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.download_access_btn.setToolTip(tooltip_text(center_text(self.lang, 'network_intro')))
+        self._set_download_access_action()
         self.download_access_btn.clicked.connect(self._toggle_download_access)
         bottom.addWidget(self.download_access_btn)
         self.refresh_btn = QtWidgets.QAction(center_text(self.lang, 'refresh_list'), self)
@@ -7039,17 +7212,7 @@ class OcrLanguageManagerDialog(QDialog):
         self._surface_refresh_timer.setSingleShot(True)
         self._surface_refresh_timer.timeout.connect(self._refresh_surfaces)
 
-        self._apply_style()
-        for package_table in (
-            self.windows_table,
-            self.tesseract_table,
-            self.easyocr_table,
-            self.rapidocr_table,
-            self.hymt_table,
-            self.argos_table,
-        ):
-            self._apply_missing_engine_card_style(package_table)
-        self._apply_package_tab_styles()
+        self.refresh_theme(self._theme_key())
         # Four OCR tabs must fit without tiny scroll arrows in the fixed-size
         # window, including at 125–150% Windows scaling.
         self.ocr_tabs.tabBar().setUsesScrollButtons(False)
@@ -7146,6 +7309,15 @@ class OcrLanguageManagerDialog(QDialog):
         theme = getattr(self._owner_app(), "current_theme", "")
         return chrome_tokens(theme)['font_preview_bg']
 
+    def refresh_theme(self, theme):
+        # DialogAppearance also reaches this non-modal window while Settings
+        # is hidden. Avoid applying the same unscaled styles a second time.
+        if getattr(self, '_applied_theme', None) == theme:
+            return
+        self._apply_style()
+        self._apply_package_tab_styles()
+        self._applied_theme = self._theme_key()
+
     def _apply_style(self):
         theme = getattr(self._owner_app(), "current_theme", "")
         dark = is_dark_theme(theme)
@@ -7203,8 +7375,14 @@ class OcrLanguageManagerDialog(QDialog):
         self.api_page.apply_theme()
         return self.api_page
 
-    def _toggle_download_access(self):
+    def _set_download_access_action(self, *, back=False):
         from engine_center import text as center_text
+        self.download_access_btn.setText(center_text(self.lang, 'back' if back else 'connection'))
+        self.download_access_btn.setAccessibleName(center_text(self.lang, 'back' if back else 'check_access'))
+        hint = center_text(self.lang, 'back' if back else 'network_intro')
+        self.download_access_btn.setToolTip(tooltip_text(hint))
+
+    def _toggle_download_access(self):
         if self.body_stack.currentWidget() is self.tabs:
             if self._download_access_page is None:
                 from download_access import DownloadAccessPage
@@ -7213,12 +7391,12 @@ class OcrLanguageManagerDialog(QDialog):
             self.body_stack.setCurrentWidget(self._download_access_page)
             self.intro_label.hide()
             self.refresh_btn.setVisible(False)
-            self.download_access_btn.setText(center_text(self.lang, 'back'))
+            self._set_download_access_action(back=True)
             catalog = self._package_sizes.catalog if self._package_sizes is not None else None
             self._download_access_page.start(catalog)
         else:
             self.body_stack.setCurrentWidget(self.tabs)
-            self.download_access_btn.setText(center_text(self.lang, 'connection'))
+            self._set_download_access_action()
             self._on_tab_changed(self.tabs.currentIndex())
 
     def _apply_package_tab_styles(self):
@@ -7249,15 +7427,22 @@ class OcrLanguageManagerDialog(QDialog):
             picker.set_popup_background(self._popup_surface_color())
             picker.ensurePolished()
             picker.setFixedHeight(30)
-        for table in (self.windows_table, self.tesseract_table, self.easyocr_table, self.rapidocr_table,
-                      self.hymt_table, self.argos_table):
-            if table is not None:
-                for button in _package_controls(table):
-                    if isinstance(button, QWidget) and button.property('packageAction') in ('update', 'settings'):
-                        button.ensurePolished()
-                        button.setFixedHeight(30)
-                        if button.property('packageAction') == 'update':
-                            self._set_update_button_caption(button)
+        # Child styles override the dialog stylesheet even on hidden tabs.
+        theme = self._theme_key()
+        tokens = chrome_tokens(theme)
+        for table in self.findChildren(PackageTable):
+            self._apply_missing_engine_card_style(table)
+            set_widget_stylesheet(table.horizontalHeader(),
+                "QHeaderView::section { background-color: " + tokens['table_header_bg']
+                + "; color: " + tokens['settings_text'] + "; border: 0; padding: 5px; }")
+            for button in table._package_action_buttons:
+                set_widget_stylesheet(button, button_qss(self._is_dark_theme(), button.property('buttonRole'), theme=theme))
+            for button in _package_controls(table):
+                if isinstance(button, QWidget) and button.property('packageAction') in ('update', 'settings'):
+                    button.ensurePolished()
+                    button.setFixedHeight(30)
+                    if button.property('packageAction') == 'update':
+                        self._set_update_button_caption(button)
 
     @staticmethod
     def _apply_tab_bar_font(tab_bar, pixel_size, bold=False):
@@ -7278,7 +7463,7 @@ class OcrLanguageManagerDialog(QDialog):
         border = tokens['missing_card_border']
         text = tokens['missing_card_text']
         muted = tokens['missing_card_muted']
-        frame.setStyleSheet(f"""
+        set_widget_stylesheet(frame, f"""
             QFrame#languagePackageEmptyState {{
                 background-color: {card};
                 border: none;
@@ -7419,6 +7604,14 @@ class OcrLanguageManagerDialog(QDialog):
         page = inner.currentWidget() if inner is not None else None
         return page.findChild(PackageTable) if page is not None else None
 
+    def _engine_can_activate(self, table):
+        if table is None or getattr(table, '_package_is_missing', True):
+            return False
+        # The Argos tab remains visible before installation. It is the
+        # installed pairs, not the current search results, that make it usable.
+        return (table._package_engine != 'argos'
+                or any(pair.get('installed') for pair in self._argos_catalog))
+
     def _refresh_activation(self):
         from engine_center import text as center_text
         from provider_catalog import provider_id
@@ -7431,7 +7624,7 @@ class OcrLanguageManagerDialog(QDialog):
             page = inner.currentWidget()
             table = page.findChild(PackageTable) if page is not None else None
             online = page.property('translationEngine') if page is not None else None
-            ready = bool(online) or (table is not None and not getattr(table, '_package_is_missing', True))
+            ready = bool(online) or self._engine_can_activate(table)
             engine = table._package_engine if table is not None else online or ''
             active = ready and provider_id(config.get(key)) == engine
             button.setText(center_text(self.lang, 'active' if active else 'activate'))
@@ -7447,7 +7640,7 @@ class OcrLanguageManagerDialog(QDialog):
             if self.tabs.currentWidget() is not self.translation_section_page or not online:
                 return
             engine = online
-        elif getattr(table, '_package_is_missing', True):
+        elif not self._engine_can_activate(table):
             return
         else:
             engine = table._package_engine
@@ -7706,10 +7899,6 @@ class OcrLanguageManagerDialog(QDialog):
         header.setSectionResizeMode(2, QHeaderView.Fixed)
         header.setSectionResizeMode(3, QHeaderView.Fixed)
         header.setSectionResizeMode(4, QHeaderView.Fixed)
-        theme_tokens = chrome_tokens(self._theme_key())
-        header.setStyleSheet(
-            "QHeaderView::section { background-color: " + theme_tokens['table_header_bg']
-            + "; color: " + theme_tokens['settings_text'] + "; border: 0; padding: 5px; }")
         table.setColumnWidth(0, 34)
         table.setColumnHidden(2, True)
         table._package_filter_edit = filter_edit
@@ -7747,7 +7936,6 @@ class OcrLanguageManagerDialog(QDialog):
                 button.setObjectName("languagePackageAction")
                 button.setMinimumHeight(32)
                 button.setAccessibleName(text)
-                button.setStyleSheet(button_qss(self._is_dark_theme(), role))
                 trigger = button.clicked
                 table._package_action_buttons.append(button)
             button.setProperty("buttonRole", role)
@@ -8195,6 +8383,8 @@ class OcrLanguageManagerDialog(QDialog):
                 self._sync_package_selection(table)
 
     def _package_model_codes(self, engine, code):
+        if not code:
+            return []
         if engine == 'tesseract':
             return [tesseract_language_code(code)]
         if engine == 'easyocr':
@@ -8220,6 +8410,10 @@ class OcrLanguageManagerDialog(QDialog):
         table._package_missing_body.setToolTip(tooltip_text(catalog_error or table._package_default_note))
         pending_codes = set()
         selected = set()
+        installed_pairs = set()
+        if engine == 'argos':
+            installed_pairs = {f"{p.get('source_code')}__{p.get('target_code')}".lower()
+                               for p in self._argos_catalog if p.get('installed')}
         label.setVisible(not getattr(table, '_package_is_missing', False))
         if engine in ('windows', 'apple vision'):
             summary = package_text(self.lang, 'windows' if engine == 'windows' else 'included')
@@ -8228,6 +8422,8 @@ class OcrLanguageManagerDialog(QDialog):
         elif engine not in sizes.bundles:
             summary = package_text(self.lang, 'unavailable' if unavailable else 'unknown')
             if unavailable:
+                if installed_pairs:
+                    summary = package_text(self.lang, 'local_only')
                 table._pending_package_codes.clear()
                 blocker = QtCore.QSignalBlocker(table)
                 for row in range(table.rowCount()):
@@ -8259,6 +8455,8 @@ class OcrLanguageManagerDialog(QDialog):
                 if check is None or size_item is None:
                     continue
                 code = str(check.data(Qt.UserRole) or '')
+                if not code:
+                    continue
                 codes = self._package_model_codes(engine, code)
                 original_flags = check.data(Qt.UserRole + 2)
                 if original_flags is not None:
@@ -8303,7 +8501,7 @@ class OcrLanguageManagerDialog(QDialog):
                     pending_codes.update(codes)
                 else:
                     table._pending_package_codes.discard(code)
-            selected.update(pending_codes)
+            selected.update(pending_codes, installed_pairs)
             runtime, models = sizes.breakdown(engine, selected)
             summary = (f"{package_text(self.lang, 'engine')}: {format_size(runtime)}"
                        f"   ·   {package_text(self.lang, 'models')}: {format_size(models)}")
@@ -8316,10 +8514,23 @@ class OcrLanguageManagerDialog(QDialog):
             for button in _package_controls(table):
                 action = button.property('packageAction')
                 base_text = str(button.property('packageBaseText'))
-                if action == 'install' and pending_codes:
+                if action == 'install' and pending_codes and engine == 'argos':
                     from component_runtime import managed_runtime
-                    include_base = engine == 'argos' and managed_runtime('argos') is None
-                    value = sizes.size(engine, pending_codes, base=include_base)
+                    value = sizes.argos_transfer_size(installed_pairs, pending_codes,
+                                                      first_install=managed_runtime('argos') is None)
+                    if value is None:
+                        table._package_download_unavailable = True
+                        button.setText(base_text)
+                        missing = installed_pairs.difference(sizes.bundles[engine]['languages'])
+                        names = [code.upper().replace('__', '→') for code in sorted(missing)
+                                 if re.fullmatch(r'[a-z0-9_-]{1,32}', code)]
+                        summary = package_text(self.lang, 'preserve_pairs')
+                        if names:
+                            summary += ' · ' + ', '.join(names[:2]) + ('…' if len(names) > 2 else '')
+                    else:
+                        button.setText(base_text + ' · ' + format_size(value))
+                elif action == 'install' and pending_codes:
+                    value = sizes.size(engine, pending_codes, base=False)
                     button.setText(base_text + ' · ' + format_size(value))
                 elif action == 'update':
                     self._set_update_button_caption(button)
@@ -8871,12 +9082,7 @@ class OcrLanguageManagerDialog(QDialog):
         self._set_language_rows(table, rows)
 
     def _argos_direction_name(self, source_code, target_code):
-        by_code = {language.code: language for language in APP_LANGUAGES}
-        source = by_code.get(source_code)
-        target = by_code.get(target_code)
-        source_name = source.display_name(self.lang) if source else source_code.upper()
-        target_name = target.display_name(self.lang) if target else target_code.upper()
-        return f"{source_name} → {target_name}"
+        return language_pair_name(source_code, target_code, self.lang)
 
     def _populate_argos_table(self, table):
         self._set_engine_missing_state(table, False)
@@ -8911,10 +9117,11 @@ class OcrLanguageManagerDialog(QDialog):
             source = languages_by_code[source_code]
             target = languages_by_code[target_code]
             pair_code = f"{source_code}->{target_code}"
+            direction = self._argos_direction_name(source_code, target_code)
             searchable = " ".join(
                 (
                     pair_code,
-                    pair_code.replace("->", "→"),
+                    direction,
                     source.english_name,
                     source.russian_name,
                     source.display_name(self.lang),
@@ -8936,7 +9143,7 @@ class OcrLanguageManagerDialog(QDialog):
             rows.append({
                 "code": pair_code,
                 "icon": language_icon_path(source_code),
-                "name": self._argos_direction_name(source_code, target_code),
+                "name": direction,
                 "package": str(package.get("package_name") or f"translate-{source_code}_{target_code}"),
                 "status": status,
                 "checked": installed,
@@ -8945,10 +9152,10 @@ class OcrLanguageManagerDialog(QDialog):
         if not rows:
             if self._argos_catalog_loading:
                 message = language_manager_text(self.lang, "loading")
-            elif self._argos_catalog_error:
-                message = language_manager_text(self.lang, "load_error") + self._argos_catalog_error
-            elif query:
+            elif query and self._argos_catalog:
                 message = language_manager_text(self.lang, "no_match")
+            elif self._argos_catalog_error and not getattr(table, '_package_download_unavailable', False):
+                message = language_manager_text(self.lang, "load_error") + self._argos_catalog_error
             else:
                 message = language_manager_text(self.lang, "no_packages")
             rows = [{
@@ -8959,6 +9166,7 @@ class OcrLanguageManagerDialog(QDialog):
                 "status": "",
                 "checked": False,
                 "selectable": False,
+                "show_checkbox": False,
             }]
         self._set_language_rows(table, rows)
 
@@ -9399,6 +9607,8 @@ class OcrLanguageManagerDialog(QDialog):
         self._run_language_task("EasyOCR", codes, self._install_easyocr_worker)
 
     def _install_selected_argos(self):
+        if getattr(self.argos_table, '_package_download_unavailable', False):
+            return
         codes = self._selected_codes(self.argos_table)
         if not codes:
             self._show_no_selection()
@@ -11142,7 +11352,244 @@ try {{
             self._finish_language_task('Argos', error_text(self.lang, exc) if isinstance(exc, ComponentError) else str(exc))
 
 
-class SettingsWindow(QWidget):
+class HotkeyBindings:
+    """Shared recorder validation and OS registration for settings and the wheel."""
+
+    _stage_first_hotkey = False
+
+    def _write_hotkey(self, key, hotkey):
+        save_preferences(self.parent, {key: hotkey})
+
+    def _hotkey_edit_hint(self):
+        lang = self.parent.current_interface_language
+        if not platform_support.IS_WINDOWS:
+            return settings_text(lang, 'remove_hotkey')
+        hints = {
+            'ru': 'Сочетание или два нажатия (Shift → Shift). Esc — убрать.',
+            'en': 'Shortcut or double tap (Shift → Shift). Esc to clear.',
+            'de': 'Tastenkürzel oder zweimal (Shift → Shift). Esc löscht.',
+            'es': 'Atajo o doble pulsación (Shift → Shift). Esc: borrar.',
+            'fr': 'Raccourci ou double appui (Shift → Shift). Échap : effacer.',
+            'zh': '组合键或双击（Shift → Shift）。Esc 清除。',
+
+            'pt': 'Atalho ou toque duplo (Shift → Shift). Esc para limpar.',
+            'it': 'Scorciatoia o doppio tocco (Maiusc → Maiusc). Esc per cancellare.',
+
+            'ar': 'اختصار أو ضغط مزدوج (Shift → Shift). اضغط Esc للمسح.',
+
+            'tr': 'Kısayol veya çift basış (Shift → Shift). Silmek için Esc.',
+            'hi': 'शॉर्टकट या दो बार दबाएँ (Shift → Shift)। साफ़ करने को Esc।',
+            'id': 'Pintasan atau ketuk dua kali (Shift → Shift). Esc untuk menghapus.',
+        }
+        return hints.get(lang, hints['en'])
+
+    @staticmethod
+    def _native_hotkey_id(hotkey, listener=None):
+        if not hotkey or platform_support.IS_LINUX:
+            return None
+        from double_tap_hotkeys import canonical_double_tap
+        if canonical_double_tap(hotkey):
+            return None
+        # A keyboard layout change must not change the identity of a shortcut
+        # already registered under the previous layout.
+        if (listener is not None and getattr(listener, 'hotkey_str', None) == hotkey
+                and isinstance(getattr(listener, 'vk', None), int) and listener.is_alive()):
+            return listener.modifiers, listener.vk
+        from main import HotkeyListenerThread
+        modifiers, vk = HotkeyListenerThread.parse_hotkey(hotkey)
+        return (modifiers, vk) if vk is not None else None
+
+    def _reject_hotkey(self, key, message, *, attempted=None):
+        field = getattr(self, key + "_input", None)
+        if (field is None or sip.isdeleted(field)
+                or (attempted is not None and field.hotkeyText() != attempted)):
+            return  # A newer edit may have begun while waiting for the OS.
+        with QtCore.QSignalBlocker(field):
+            field.setHotkeyText(self.parent.config.get(key, "") or "")
+        hint = getattr(self, "hotkey_hint_label", None)
+        if hint is not None and not sip.isdeleted(hint):
+            hint.setText(message)
+            hint.setToolTip(tooltip_text(message))
+        field.setToolTip(tooltip_text(message))
+
+    def _checked_hotkey(self, key):
+        field = getattr(self, key + "_input")
+        hotkey = field.hotkeyText()
+        from double_tap_hotkeys import canonical_double_tap
+        double = canonical_double_tap(hotkey)
+        if ((double and not platform_support.IS_WINDOWS)
+                or (not double and QKeySequence(hotkey).count() > 1)):
+            self._reject_hotkey(key, settings_text(
+                self.parent.current_interface_language, 'invalid_hotkey_format'))
+            return None
+        native = self._native_hotkey_id(hotkey)
+        if hotkey and not double and not platform_support.IS_LINUX and native is None:
+            self._reject_hotkey(key, settings_text(self.parent.current_interface_language, 'hotkey_update_failed'))
+            return None
+        hotkey = double or hotkey
+        lang = self.parent.current_interface_language
+        hint = getattr(self, "hotkey_hint_label", None)
+        for other, label in _HOTKEY_LABELS.items():
+            if other == key or not hotkey:
+                continue
+            raw_existing = str(self.parent.config.get(other, "") or "").strip()
+            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
+            existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
+            listener = getattr(self.parent, other + '_thread', None)
+            pending = getattr(self.parent, '_pending_hotkey_replacements', {}).get(other)
+            if (existing.casefold() == hotkey.casefold()
+                    or (native is not None and native == self._native_hotkey_id(raw_existing, listener))
+                    or (pending is not None and (pending.hotkey_str.casefold() == hotkey.casefold()
+                        or native == (pending.modifiers, pending.vk)))):
+                messages = {
+                    "ru": "{hotkey} уже занято: {action}",
+                    "en": "{hotkey} is already used: {action}",
+                    "de": "{hotkey} bereits belegt: {action}",
+                    "fr": "{hotkey} déjà utilisé : {action}",
+                    "es": "{hotkey} ya está en uso: {action}",
+                    "zh": "{hotkey} 已被占用：{action}",
+
+                    'pt': '{hotkey} já está em uso: {action}',
+                    'it': '{hotkey} è già utilizzato: {action}',
+
+                    'ar': 'الاختصار {hotkey} مستخدم بالفعل: {action}',
+
+                    'tr': '{hotkey} zaten kullanılıyor: {action}',
+                    'hi': '{hotkey} पहले से उपयोग में है: {action}',
+                    'id': '{hotkey} sudah digunakan: {action}',
+                }
+                message = messages.get(lang, messages["en"]).format(
+                    hotkey=hotkey, action=settings_text(lang, label).rstrip(":"))
+                self._reject_hotkey(key, message)
+                return None
+        if hint is not None:
+            hint.setText(self._hotkey_edit_hint())
+            hint.setToolTip("")
+        field.setToolTip("")
+        return hotkey
+
+    def _hotkey_registration_enabled(self):
+        return (not platform_support.IS_LINUX and bool(getattr(
+            self.parent, '_hotkey_services_enabled', getattr(self.parent, '_background_services', True))))
+
+    def _hotkey_is_unchanged_and_active(self, key, value):
+        if self.parent.config.get(key, '') != value:
+            return False
+        if not value or not self._hotkey_registration_enabled():
+            return True
+        listener = getattr(self.parent, key + '_thread', None)
+        return listener is not None and listener.is_alive()
+
+    @staticmethod
+    def _retire_hotkey(listener):
+        if listener is None:
+            return
+        try:
+            listener.stop()
+            if listener.is_alive():
+                listener.join(timeout=0.5)
+        except Exception:
+            logging.exception("Could not stop hotkey listener")
+
+    def _save_hotkey(self, key, callback_name, hotkey_id):
+        owner = self.parent
+        if getattr(owner, 'force_quit', False):
+            return
+        pending = getattr(owner, '_pending_hotkey_replacements', None)
+        if pending is None:
+            pending = owner._pending_hotkey_replacements = {}
+        hotkey = self._checked_hotkey(key)
+        if key in pending:
+            if pending[key].hotkey_str == hotkey:
+                return  # editingFinished can fire twice on focus loss.
+            pending.pop(key).stop()
+        if hotkey is None or self._hotkey_is_unchanged_and_active(key, hotkey):
+            return
+        profile = owner.config
+        previous = profile.get(key)
+        old = getattr(owner, key + '_thread', None)
+        if not self._hotkey_registration_enabled():
+            return self._commit_hotkey(key, hotkey, old, old)
+        native = self._native_hotkey_id(hotkey)
+        if (native is not None and old is not None and old.is_alive()
+                and native == self._native_hotkey_id(previous, old)):
+            return self._commit_hotkey(key, hotkey, old, old)
+        if not hotkey:
+            return self._commit_hotkey(key, hotkey, old, None)
+
+        def finish(registered):
+            if pending.get(key) is not candidate:
+                return
+            pending.pop(key)
+            if (sip.isdeleted(owner) or getattr(owner, 'force_quit', False)
+                    or owner.config is not profile or profile.get(key) != previous
+                    or getattr(owner, key + '_thread', None) is not old):
+                candidate.stop()
+                if self._stage_first_hotkey and not sip.isdeleted(owner):
+                    self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'))
+                return
+            if not registered or not candidate.is_alive():
+                self._retire_hotkey(candidate)
+                self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
+                                    attempted=hotkey)
+                return
+            self._commit_hotkey(key, hotkey, old, candidate, staged=True)
+
+        candidate = None
+        try:
+            candidate = owner.HotkeyListenerThread(
+                hotkey, getattr(owner, callback_name), hotkey_id=hotkey_id)
+            if ((self._stage_first_hotkey or (old is not None and old.is_alive()))
+                    and callable(getattr(type(candidate), 'start_pending', None))):
+                # Thread.start() does not mean that Windows granted RegisterHotKey.
+                # Keep the working binding until both native and disk writes succeed.
+                pending[key] = candidate
+                candidate.start_pending(finish)
+                return
+            # With no working binding retain the previous retry behaviour:
+            # the requested shortcut is saved and native failures are reported.
+            candidate.start()
+        except Exception:
+            logging.exception("Could not start shortcut %s", key)
+            pending.pop(key, None)
+            self._retire_hotkey(candidate)
+            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'))
+            return
+        self._commit_hotkey(key, hotkey, old, candidate)
+
+    def _commit_hotkey(self, key, hotkey, old, candidate, *, staged=False):
+        owner = self.parent
+        previous = owner.config.get(key)
+        try:
+            self._write_hotkey(key, hotkey)
+        except (OSError, UnicodeError):
+            logging.exception("Could not save shortcut %s", key)
+            if candidate is not old:
+                self._retire_hotkey(candidate)
+            self._reject_hotkey(key, settings_text(owner.current_interface_language, 'hotkey_update_failed'),
+                                attempted=hotkey if staged else None)
+            return
+        if candidate is not old:
+            self._retire_hotkey(old)
+            setattr(owner, key + '_thread', candidate)
+            if staged:
+                candidate.activate()
+                # The editor may have been rebuilt from the old profile while
+                # the new shortcut was being registered in the background.
+                field = getattr(self, key + '_input', None)
+                if field is not None and not sip.isdeleted(field) and field.hotkeyText() == previous:
+                    with QtCore.QSignalBlocker(field):
+                        field.setHotkeyText(hotkey)
+        elif old is not None:
+            old.hotkey_str = hotkey
+        if staged and not self._stage_first_hotkey and getattr(owner, 'settings_window', None) is None:
+            owner.show_main_screen()
+        elif key == 'game_translate_hotkey' and hasattr(owner, "refresh_interface_language_ui"):
+            owner.refresh_interface_language_ui()
+        return True
+
+
+class SettingsWindow(QWidget, HotkeyBindings):
     def _read_ui_scale_value(self):
         controller = getattr(self.parent, '_ui_scale_controller', None)
         try:
@@ -11219,8 +11666,8 @@ class SettingsWindow(QWidget):
     def switch_startup(self, state):
         enabled = self._apply_startup_checkbox()
         self.parent.autostart = enabled
-        self.parent.config["autostart"] = enabled
-        self.parent.save_config()
+        # The OS has already applied this change independently of config.json.
+        try_save_preferences(self.parent, {"autostart": enabled}, keep_for_session=True)
         _invalidate_main_config_cache()  # Сбрасываем кэш после сохранения
         if enabled:
             complete = getattr(self.parent, "_complete_guide_step", None)
@@ -11228,7 +11675,21 @@ class SettingsWindow(QWidget):
                 complete("autostart")
 
     def auto_save_setting(self, key, value):
-        self.parent.config[key] = value
+        # save_config serializes these two fields from the live owner.
+        on_owner = key in ("start_minimized", "autostart")
+        previous = self.parent.config.get(key)
+        if on_owner:
+            setattr(self.parent, key, value)
+        if not try_save_preferences(self.parent, {key: value}):
+            if on_owner:
+                setattr(self.parent, key, previous)
+            self._restore_setting_control(key, previous)
+            return False
+        _invalidate_main_config_cache()
+        if key == 'translator_engine':
+            retire = getattr(self.parent, '_retire_main_translation_if_changed', None)
+            if callable(retire):
+                retire()
         if key == "button_tooltips_enabled":
             app = QApplication.instance()
             if app is not None:
@@ -11239,10 +11700,6 @@ class SettingsWindow(QWidget):
             for toolbar in controls:
                 if toolbar is not None and hasattr(toolbar, 'set_toolbar_visible'):
                     toolbar.set_toolbar_visible(bool(value))
-        if key == "start_minimized":
-            self.parent.start_minimized = value
-        if key == "autostart":
-            self.parent.autostart = value
         if key in ("selection_quick_translate_enabled", "selection_quick_translate_mode"):
             sync = getattr(self.parent, "_sync_selection_quick_translate", None)
             if callable(sync):
@@ -11251,15 +11708,43 @@ class SettingsWindow(QWidget):
             apply = getattr(self.parent, "_apply_translation_result_font_size", None)
             if callable(apply):
                 apply()
-        self.parent.save_config()
-        _invalidate_main_config_cache()  # Сбрасываем кэш после сохранения
-        if key == 'translator_engine':
-            retire = getattr(self.parent, '_retire_main_translation_if_changed', None)
-            if callable(retire):
-                retire()
         complete = getattr(self.parent, "_complete_guide_setting", None)
         if callable(complete):
             complete(key)
+        return True
+
+    def _restore_setting_control(self, key, previous):
+        """Undo one failed edit without emitting a second save or rebuilding the page."""
+        sender = self.sender()
+        if isinstance(sender, QCheckBox):
+            with QtCore.QSignalBlocker(sender):
+                sender.setChecked(bool(previous))
+        elif key == "result_window_hidden_modes":
+            from main import RESULT_WINDOW_MODES, result_window_hidden_modes
+            hidden = result_window_hidden_modes(self.parent.config)
+            self.result_window_control.set_checked_modes(
+                mode for mode in RESULT_WINDOW_MODES if mode not in hidden)
+        elif key == "translation_result_font_size":
+            from main import normalize_translation_result_font_size
+            with QtCore.QSignalBlocker(self.translation_font_control):
+                self.translation_font_control.setValue(normalize_translation_result_font_size(previous))
+            self._refresh_translation_font_preview()
+        elif key == "auto_translate_delay_ms":
+            from main import normalize_auto_translate_delay
+            with QtCore.QSignalBlocker(self.auto_translate_delay_controls):
+                self.auto_translate_delay_controls.setValue(normalize_auto_translate_delay(previous) / 1000)
+        elif key in ("game_capture_interval_ms", "game_overlay_opacity", "ocr_dim_strength"):
+            from main import DEFAULT_CONFIG
+            control = {"game_capture_interval_ms": self.game_interval_controls,
+                       "game_overlay_opacity": self.game_opacity_controls,
+                       "ocr_dim_strength": self.ocr_dim_strength_control}[key]
+            previous = previous if previous is not None else DEFAULT_CONFIG[key]
+            with QtCore.QSignalBlocker(control):
+                control.setValue(int(previous) / 1000 if key == "game_capture_interval_ms" else int(previous))
+        elif key == "translator_engine":
+            self._set_translator_combo_silently(previous)
+        elif key == "ocr_engine":
+            self._set_ocr_combo_silently(previous)
 
     def _refresh_selection_quick_translate_mode_enabled(self):
         checkbox = getattr(self, "selection_quick_translate_checkbox", None)
@@ -11340,7 +11825,8 @@ class SettingsWindow(QWidget):
 
     def _on_start_minimized_toggled(self, state):
         enabled = bool(state)
-        self.auto_save_setting("start_minimized", enabled)
+        if self.auto_save_setting("start_minimized", enabled) is False:
+            return
         if enabled:
             complete = getattr(self.parent, "_complete_guide_step", None)
             if callable(complete):
@@ -11477,7 +11963,11 @@ class SettingsWindow(QWidget):
             hint = ocr_ui_text(self.parent.current_interface_language, "source_language")
             if source_combo.currentData() is None:
                 hint += "\n" + ocr_ui_text(self.parent.current_interface_language, "install_languages_first")
-            source_combo.setToolTip(tooltip_text(hint))
+            if isinstance(source_combo, OcrSourceCombo):
+                source_combo.configure_packages(config.get('ocr_engine', platform_support.default_ocr_engine()),
+                                                self.parent.current_interface_language, hint)
+            else:
+                source_combo.setToolTip(tooltip_text(hint))
         finally:
             source_combo.blockSignals(False)
         self._populate_game_targets(current_target, fast=fast)
@@ -11516,9 +12006,10 @@ class SettingsWindow(QWidget):
             self._update_game_swap_enabled()
             return
         source_changed = str(self.parent.config.get("game_translate_source_language", "")) != str(source)
-        self.parent.config["game_translate_source_language"] = str(source)
-        self.parent.config["game_translate_target_language"] = str(target)
-        self.parent.save_config()
+        if not try_save_preferences(self.parent, dict(game_translate_source_language=str(source),
+                                                    game_translate_target_language=str(target))):
+            self._populate_game_language_controls()
+            return
         _invalidate_main_config_cache()
         if source_changed:
             from ocr_readiness import selected
@@ -11567,13 +12058,14 @@ class SettingsWindow(QWidget):
 
     def _set_ocr_dimming_enabled(self, enabled):
         enabled = bool(enabled)
+        if self.auto_save_setting("dim_screen_during_ocr", enabled) is False:
+            return
         control = getattr(self, "ocr_dim_strength_control", None)
         if control is not None:
             control.setEnabled(enabled)
         options = getattr(self, 'ocr_dimming_options', None)
         if options is not None:
             options.setEnabled(enabled)
-        self.auto_save_setting("dim_screen_during_ocr", enabled)
 
     def _create_bug_report_from_settings(self):
         creator = getattr(self.parent, "_create_bug_report", None)
@@ -11708,6 +12200,7 @@ class SettingsWindow(QWidget):
             )
             # Dynamic translation has one supported workflow in this release.
             merged["game_capture_mode"] = "region"
+            restored_shortcuts = _resolve_import_shortcuts(merged, self.parent.config)
 
             # Publish runtime/UI and OS changes only after the imported profile
             # has been saved atomically. save_config reads these attributes,
@@ -11722,7 +12215,7 @@ class SettingsWindow(QWidget):
                 self.parent.start_minimized = bool(merged.get("start_minimized", False))
                 self.parent.translation_mode = merged.get("translation_mode", "English")
                 self.parent.autostart = bool(merged.get("autostart", False))
-                self.parent.save_config(capture_languages=False)
+                save_profile(self.parent, capture_languages=False)
             except Exception:
                 for name, value in previous.items():
                     setattr(self.parent, name, value)
@@ -11754,7 +12247,7 @@ class SettingsWindow(QWidget):
                 self.parent.config["autostart"] = actual_autostart
                 if actual_autostart != requested_autostart:
                     try:
-                        self.parent.save_config(capture_languages=False)
+                        save_profile(self.parent, capture_languages=False)
                     except Exception:
                         logging.exception("Imported settings applied; actual autostart state could not be saved")
                         autostart_warning = 1
@@ -11767,6 +12260,7 @@ class SettingsWindow(QWidget):
                     ('hotkeys', getattr(self.parent, 'restart_all_hotkey_listeners', None)),
                     ('application theme', self.parent.apply_theme),
                     ('selection', getattr(self.parent, '_sync_selection_quick_translate', None)),
+                    ('radial menu', getattr(self.parent, '_sync_radial_menu', None)),
                     ('interface language', self.parent.refresh_interface_language_ui),
                     ('settings controls', self.init_ui),
                     ('settings theme', self.apply_theme),
@@ -11788,6 +12282,8 @@ class SettingsWindow(QWidget):
 
         applied_lang = self.parent.current_interface_language
         followup_warnings = []
+        if restored_shortcuts:
+            followup_warnings.append(_shortcut_import_warning(applied_lang, restored_shortcuts))
         if autostart_warning is not None:
             messages = {
                 'en': ('The requested autostart setting could not be confirmed. Check autostart in the application and system settings.',
@@ -11841,6 +12337,10 @@ class SettingsWindow(QWidget):
         self._update_phase = "idle"
         self._update_temp_dir = ""
         self._update_cancel_requested = threading.Event()
+        self._update_handoff_lock = threading.Lock()
+        self._update_progress = None
+        self._update_offer = None
+        self._pending_update_source = None
         self._tesseract_install_in_progress = False
         self._tesseract_install_phase = "idle"
         self._tesseract_temp_dir = ""
@@ -11920,7 +12420,6 @@ class SettingsWindow(QWidget):
         self.ui_scale_control = None
         self.ui_scale_value = None
         self.translation_font_control = None
-        self._update_progress = None
         self.selection_quick_translate_mode_combo = None
         self.clear_main_layout()
         # Clear page references as well as the layout during a rebuild.
@@ -11980,6 +12479,11 @@ class SettingsWindow(QWidget):
             for combo in (self.ocr_engine_combo, self.translator_combo):
                 combo.setPlaceholderText(center_text(lang, 'select'))
                 combo.setToolTip(tooltip_text(center_text(lang, 'ready_help')))
+        self._game_language_controls_verified = False
+        self._verify_game_language_controls()
+        refresh_hotkeys = getattr(self.parent, '_refresh_hotkey_language_controls', None)
+        if callable(refresh_hotkeys):
+            refresh_hotkeys()
 
     def init_ui(self):
         if self._update_in_progress and getattr(self, 'settings_pages', None) is not None:
@@ -12367,9 +12871,7 @@ class SettingsWindow(QWidget):
             self.theme_combo.addItem(
                 settings_text(lang, PRESETS[key]['label_key']), key)
         current_theme = normalize_theme(self.parent.current_theme)
-        with QtCore.QSignalBlocker(self.theme_combo):
-            self.theme_combo.setCurrentIndex(
-                max(0, self.theme_combo.findData(current_theme)))
+        self._sync_theme_combo(current_theme)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
         self._apply_engine_combo_style(self.theme_combo)
         self.theme_combo.setFixedWidth(engine_combo_width)
@@ -12387,11 +12889,8 @@ class SettingsWindow(QWidget):
         self.auto_translate_delay_label.setStyleSheet("margin:0; padding:0;")
         self.auto_translate_delay_label.setFixedHeight(engine_control_height)
         self.auto_translate_delay_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        try:
-            auto_delay = int(self.parent.config.get("auto_translate_delay_ms", 600))
-        except (TypeError, ValueError):
-            auto_delay = 600
-        auto_delay = max(200, min(5000, auto_delay))
+        from main import normalize_auto_translate_delay
+        auto_delay = normalize_auto_translate_delay(self.parent.config.get("auto_translate_delay_ms"))
         self.auto_translate_delay_controls = NumericStepper(
             self, dark=is_dark_theme(self.parent.current_theme), decimals=2
         )
@@ -12630,7 +13129,8 @@ class SettingsWindow(QWidget):
         self.copy_notification_checkbox.setObjectName("settingsPageCheckbox")
         self.copy_notification_checkbox.setFixedHeight(page_checkbox_height)
         def set_copy_notifications(checked):
-            self.auto_save_setting("notifications", bool(checked))
+            if self.auto_save_setting("notifications", bool(checked)) is False:
+                return
             if checked:
                 preview = getattr(self.parent, '_preview_copy_notification', None)
                 if callable(preview):
@@ -12764,6 +13264,7 @@ class SettingsWindow(QWidget):
         language_row.setContentsMargins(0, 0, 0, 0)
         language_row.setSpacing(6)
         self.game_source_combo = CompactDynamicLanguageCombo(self.settings_game_page)
+        self.game_source_combo.packagesRequested.connect(self.show_ocr_packages)
         self.game_target_combo = CompactDynamicLanguageCombo(self.settings_game_page)
         for combo in (self.game_source_combo, self.game_target_combo):
             # A click can beat the deferred installed-language probe. Finish
@@ -13260,7 +13761,9 @@ class SettingsWindow(QWidget):
             self.game_remember_template_checkbox.setChecked(self.parent.config.get('game_remember_template') is True)
         self.game_template_combo.setEnabled(True)
         self.game_template_combo.setVisible(True)
-        self.game_delete_template_button.setEnabled(any(item['name'] == name for item in templates))
+        can_delete = any(item['name'] == name for item in templates)
+        self.game_delete_template_button.setEnabled(can_delete)
+        self.game_delete_template_button.setVisible(can_delete)
         set_widget_stylesheet(self.game_delete_template_button,
             button_qss(is_dark_theme(self.parent.current_theme), 'close', 'QToolButton', icon=True))
         hint = (region_text(lang, 'dynamic_missing') if missing
@@ -13269,9 +13772,6 @@ class SettingsWindow(QWidget):
         self.game_remember_template_checkbox.setToolTip(tooltip_text(hint))
 
     def _set_settings_page(self, index):
-        progress = getattr(self, '_update_progress', None)
-        if self._update_in_progress and progress is not None:
-            index = self.settings_pages.indexOf(progress)
         updates_page = getattr(self, "settings_updates_page", None)
         game_page = getattr(self, "settings_game_page", None)
         if updates_page is None or game_page is None:
@@ -13418,6 +13918,13 @@ class SettingsWindow(QWidget):
         self.show_ocr_language_manager()
         dialog = self._language_manager_dialog
         dialog.tabs.setCurrentWidget(dialog.ocr_section_page)
+        from ocr import usable_ocr_engine
+        engine = usable_ocr_engine(self.parent.config.get('ocr_engine')).lower()
+        for index in range(dialog.ocr_tabs.count()):
+            table = dialog.ocr_tabs.widget(index).findChild(PackageTable)
+            if table is not None and table._package_engine == engine:
+                dialog.ocr_tabs.setCurrentIndex(index)
+                break
 
     def show_ocr_language_manager(self, engine=None, source='', target=''):
         # Completion is an unread badge until the user follows it. Opening the
@@ -13460,11 +13967,9 @@ class SettingsWindow(QWidget):
             if dialog.argos_table.isVisible():
                 dialog._start_argos_catalog_refresh(False)
         dialog.body_stack.setCurrentWidget(dialog.tabs)
-        from engine_center import text as center_text
-        dialog.download_access_btn.setText(center_text(dialog.lang, 'connection'))
+        dialog._set_download_access_action()
         dialog._on_tab_changed(dialog.tabs.currentIndex())
-        dialog._apply_style()
-        dialog._apply_package_tab_styles()
+        dialog.refresh_theme(self.parent.current_theme)
         dialog.show()
         if isinstance(engine, str):
             dialog.focus_translation_engine(engine, source, target)
@@ -13485,6 +13990,13 @@ class SettingsWindow(QWidget):
         theme = getattr(getattr(self, "parent", None), "current_theme", "")
         return chrome_tokens(theme)['font_preview_bg']
 
+    def _sync_theme_combo(self, theme):
+        from PyQt5 import sip
+        combo = getattr(self, 'theme_combo', None)
+        if combo is not None and not sip.isdeleted(combo):
+            with QtCore.QSignalBlocker(combo):
+                combo.setCurrentIndex(max(0, combo.findData(normalize_theme(theme))))
+
     def _on_theme_combo_changed(self, index):
         if index < 0:
             return
@@ -13495,13 +14007,8 @@ class SettingsWindow(QWidget):
         if normalize_theme(key) == normalize_theme(parent.current_theme):
             return
         request = getattr(parent, 'request_theme_selection', None)
-        if callable(request):
-            if request(key) is False:
-                with QtCore.QSignalBlocker(self.theme_combo):
-                    current = normalize_theme(parent.current_theme)
-                    index = self.theme_combo.findData(current)
-                    if index >= 0:
-                        self.theme_combo.setCurrentIndex(index)
+        if callable(request) and request(key) is False:
+            self._sync_theme_combo(parent.current_theme)
 
     def _apply_engine_combo_style(self, combo):
         if combo is None:
@@ -13728,24 +14235,19 @@ class SettingsWindow(QWidget):
         self.main_layout.setSpacing(0)
 
         lang = self.parent.current_interface_language
-        shell_layout = self._create_secondary_shell(settings_text(lang, "hotkeys"))
+        from main import hotkey_language_text, main_hotkey_compact_caption
+        shell_layout = self._create_secondary_shell(hotkey_language_text(lang, 'hotkey_section'))
+        shell_layout.setContentsMargins(4, 2, 4, 2)
+        shell_layout.setSpacing(4)
 
         hotkey_card = QFrame()
         hotkey_card.setObjectName("secondaryCard")
         hotkey_grid = QGridLayout(hotkey_card)
-        hotkey_grid.setContentsMargins(12, 9, 12, 9)
+        hotkey_grid.setContentsMargins(12, 4, 12, 4)
         hotkey_grid.setHorizontalSpacing(14)
-        # The shell has 320 logical pixels in the fixed main window. Six 36 px
-        # fields plus five 7 px gaps and the card margins need 269 px, while Qt
-        # can give the card only 219 px. It consequently placed rows 34–35 px
-        # apart and their 36 px rounded frames overlapped. Keep a deliberate,
-        # visible 4 px gutter and size the card to the exact non-overlapping
-        # requirement. Seven 27 px rows plus six 3 px gaps and the card
-        # margins need 225 px; this still fits without adding a scrollbar.
         hotkey_grid.setVerticalSpacing(3)
         hotkey_grid.setColumnStretch(0, 1)
         hotkey_grid.setColumnMinimumWidth(1, 230)
-        hotkey_card.setFixedHeight(227)
         self.hotkey_card = hotkey_card
 
         self.copy_hotkey_input = ClearableKeySequenceEdit()
@@ -13776,18 +14278,27 @@ class SettingsWindow(QWidget):
         self.game_translate_hotkey_input = ClearableKeySequenceEdit()
         saved_game_hotkey = self.parent.config.get("game_translate_hotkey", "")
         self.game_translate_hotkey_input.setHotkeyText(saved_game_hotkey)
+        self.radial_menu_hotkey_input = ClearableKeySequenceEdit()
+        if not platform_support.IS_LINUX:
+            self.radial_menu_hotkey_input.setHotkeyText(self.parent.config.get('radial_menu_hotkey', ''))
+        else:
+            from radial_text import radial_text
+            self.radial_menu_hotkey_input.setEnabled(False)
+            self.radial_menu_hotkey_input.setToolTip(tooltip_text(radial_text(lang, 'app-only')))
 
         hotkey_rows = (
-            (settings_text(lang, "copy_hotkey_label"), self.copy_hotkey_input),
-            (settings_text(lang, "translate_hotkey_label"), self.translate_hotkey_input),
-            (settings_text(lang, "fullscreen_translate_label"), self.fullscreen_translate_hotkey_input),
-            (settings_text(lang, "selection_translate_label"), self.translate_selection_hotkey_input),
-            (settings_text(lang, "replace_selection_translate_label"), self.translate_replace_selection_hotkey_input),
-            (settings_text(lang, "game_translate_label"), self.game_translate_hotkey_input),
-            (settings_text(lang, "toggle_window_hotkey_label"), self.toggle_window_hotkey_input),
+            ('copy', self.copy_hotkey_input),
+            ('ocr', self.translate_hotkey_input),
+            ('fullscreen', self.fullscreen_translate_hotkey_input),
+            ('selection', self.translate_selection_hotkey_input),
+            ('replace', self.translate_replace_selection_hotkey_input),
+            ('game', self.game_translate_hotkey_input),
+            ('toggle', self.toggle_window_hotkey_input),
+            ('radial', self.radial_menu_hotkey_input),
         )
         self.hotkey_labels = []
-        for row, (label_text, key_input) in enumerate(hotkey_rows):
+        for row, (action, key_input) in enumerate(hotkey_rows):
+            label_text = main_hotkey_compact_caption(lang, action)
             label = QLabel(label_text.rstrip(":"))
             label.setObjectName("secondaryFieldLabel")
             label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -13807,6 +14318,10 @@ class SettingsWindow(QWidget):
             if key_input is self.translate_replace_selection_hotkey_input and platform_support.IS_LINUX:
                 label.setToolTip(settings_text(lang, "replace_selection_unavailable"))
             self.hotkey_labels.append(label)
+        # Reserve the exact field and gutter heights, including both frame edges.
+        hotkey_card.setFixedHeight(len(hotkey_rows) * 27 + (len(hotkey_rows) - 1) * 3 + 8 + 2)
+        if platform_support.IS_LINUX:
+            self.radial_menu_hotkey_input.findChild(QLineEdit).setPlaceholderText('--radial-menu')
         shell_layout.addWidget(hotkey_card)
 
         self.copy_hotkey_input.editingFinished.connect(self.save_copy_hotkey)
@@ -13818,10 +14333,13 @@ class SettingsWindow(QWidget):
         )
         self.toggle_window_hotkey_input.editingFinished.connect(self.save_toggle_window_hotkey)
         self.game_translate_hotkey_input.editingFinished.connect(self.save_game_translate_hotkey)
+        self.radial_menu_hotkey_input.editingFinished.connect(self.save_radial_menu_hotkey)
 
         remove_label = QLabel(self._hotkey_edit_hint())
         remove_label.setObjectName("secondaryHint")
-        remove_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        remove_label.setAlignment(Qt.AlignLeading | Qt.AlignVCenter)
+        remove_label.setWordWrap(True)
+        remove_label.setMinimumWidth(0)
         self.hotkey_hint_label = remove_label
 
         back_button = QPushButton(settings_text(lang, "back"))
@@ -13832,11 +14350,6 @@ class SettingsWindow(QWidget):
         footer = QHBoxLayout()
         footer.setContentsMargins(2, 0, 2, 0)
         footer.addWidget(remove_label, 1)
-        from selection_options import TEXT as SELECTION_TEXT
-        self.selection_mode_button = QPushButton(SELECTION_TEXT.get(lang, SELECTION_TEXT['en'])[4])
-        self._configure_secondary_button(self.selection_mode_button, 'secondaryBackButton')
-        self.selection_mode_button.clicked.connect(self._show_selection_mode_options)
-        footer.addWidget(self.selection_mode_button)
         footer.addWidget(back_button, 0)
         shell_layout.addLayout(footer)
 
@@ -13844,6 +14357,14 @@ class SettingsWindow(QWidget):
         install_accent_controls(self, dark=is_dark_theme(self.parent.current_theme))
         if hasattr(self.parent, "_complete_guide_step"):
             self.parent._complete_guide_step("hotkeys")
+
+    def _show_radial_options(self):
+        from radial_settings import RadialSettingsDialog
+        dialog = RadialSettingsDialog(self.parent)
+        try:
+            dialog.exec_()
+        finally:
+            dialog.deleteLater()
 
     def _show_selection_mode_options(self):
         self.parent.show_hotkey_language_dialog(anchor=self.selection_mode_button, mode='selection')
@@ -13860,6 +14381,7 @@ class SettingsWindow(QWidget):
             "translate_replace_selection_hotkey": "translate_replace_selection_hotkey_input",
             "game_translate_hotkey": "game_translate_hotkey_input",
             "toggle_window_hotkey": "toggle_window_hotkey_input",
+            "radial_menu_hotkey": "radial_menu_hotkey_input",
         }
         field = getattr(self, field_names.get(str(config_key), ""), None)
         if field is None:
@@ -13877,260 +14399,30 @@ class SettingsWindow(QWidget):
         QtCore.QTimer.singleShot(0, activate_field)
         return True
 
-    def _hotkey_edit_hint(self):
-        lang = self.parent.current_interface_language
-        if not platform_support.IS_WINDOWS:
-            return settings_text(lang, 'remove_hotkey')
-        hints = {
-            'ru': 'Сочетание или два нажатия (Shift → Shift). Esc — убрать.',
-            'en': 'Shortcut or double tap (Shift → Shift). Esc to clear.',
-            'de': 'Tastenkürzel oder zweimal (Shift → Shift). Esc löscht.',
-            'es': 'Atajo o doble pulsación (Shift → Shift). Esc: borrar.',
-            'fr': 'Raccourci ou double appui (Shift → Shift). Échap : effacer.',
-            'zh': '组合键或双击（Shift → Shift）。Esc 清除。',
-
-            'pt': 'Atalho ou toque duplo (Shift → Shift). Esc para limpar.',
-            'it': 'Scorciatoia o doppio tocco (Maiusc → Maiusc). Esc per cancellare.',
-
-            'ar': 'اختصار أو ضغط مزدوج (Shift → Shift). اضغط Esc للمسح.',
-
-            'tr': 'Kısayol veya çift basış (Shift → Shift). Silmek için Esc.',
-            'hi': 'शॉर्टकट या दो बार दबाएँ (Shift → Shift)। साफ़ करने को Esc।',
-            'id': 'Pintasan atau ketuk dua kali (Shift → Shift). Esc untuk menghapus.',
-        }
-        return hints.get(lang, hints['en'])
-
-    def _checked_hotkey(self, key):
-        field = getattr(self, key + "_input")
-        hotkey = field.hotkeyText()
-        from double_tap_hotkeys import canonical_double_tap
-        double = canonical_double_tap(hotkey)
-        if ((double and not platform_support.IS_WINDOWS)
-                or (not double and QKeySequence(hotkey).count() > 1)):
-            with QtCore.QSignalBlocker(field):
-                field.setHotkeyText(self.parent.config.get(key, ''))
-            self.hotkey_hint_label.setText(settings_text(
-                self.parent.current_interface_language, 'invalid_hotkey_format'))
-            return None
-        hotkey = double or hotkey
-        labels = {
-            "copy_hotkey": "copy_hotkey_label",
-            "translate_hotkey": "translate_hotkey_label",
-            "fullscreen_translate_hotkey": "fullscreen_translate_label",
-            "translate_selection_hotkey": "selection_translate_label",
-            "translate_replace_selection_hotkey": "replace_selection_translate_label",
-            "toggle_window_hotkey": "toggle_window_hotkey_label",
-            "game_translate_hotkey": "game_translate_label",
-        }
-        lang = self.parent.current_interface_language
-        hint = getattr(self, "hotkey_hint_label", None)
-        native_identity = getattr(self.parent, "hotkey_registration_identity", None)
-        requested = native_identity(hotkey) if native_identity and hotkey else None
-        for other, label in labels.items():
-            if other == key or not hotkey:
-                continue
-            raw_existing = str(self.parent.config.get(other, "") or "")
-            existing = ClearableKeySequenceEdit._normalize_hotkey(raw_existing)
-            existing = canonical_double_tap(existing) or QKeySequence(existing).toString(QKeySequence.PortableText)
-            if (existing.casefold() == hotkey.casefold()
-                    or (requested is not None and requested == native_identity(raw_existing, existing_key=other))):
-                blocker = QtCore.QSignalBlocker(field)
-                field.setHotkeyText(self.parent.config.get(key, ""))
-                del blocker
-                messages = {
-                    "ru": "{hotkey} уже занято: {action}",
-                    "en": "{hotkey} is already used: {action}",
-                    "de": "{hotkey} bereits belegt: {action}",
-                    "fr": "{hotkey} déjà utilisé : {action}",
-                    "es": "{hotkey} ya está en uso: {action}",
-                    "zh": "{hotkey} 已被占用：{action}",
-
-                    'pt': '{hotkey} já está em uso: {action}',
-                    'it': '{hotkey} è già utilizzato: {action}',
-
-                    'ar': 'الاختصار {hotkey} مستخدم بالفعل: {action}',
-
-                    'tr': '{hotkey} zaten kullanılıyor: {action}',
-                    'hi': '{hotkey} पहले से उपयोग में है: {action}',
-                    'id': '{hotkey} sudah digunakan: {action}',
-                }
-                message = messages.get(lang, messages["en"]).format(
-                    hotkey=hotkey, action=settings_text(lang, label).rstrip(":"))
-                if hint is not None:
-                    hint.setText(hint.fontMetrics().elidedText(message, Qt.ElideRight, max(100, hint.width())))
-                    hint.setToolTip(tooltip_text(message))
-                field.setToolTip(tooltip_text(message))
-                return None
-        if hint is not None:
-            hint.setText(self._hotkey_edit_hint())
-            hint.setToolTip("")
-        field.setToolTip("")
-        return hotkey
-
-    def _hotkey_registration_enabled(self):
-        return (not platform_support.IS_LINUX and bool(getattr(
-            self.parent, '_hotkey_services_enabled', getattr(self.parent, '_background_services', True))))
-
-    def _hotkey_is_unchanged_and_active(self, key, value):
-        if self.parent.config.get(key, '') != value:
-            return False
-        if not value or not self._hotkey_registration_enabled():
-            return True
-        listener = getattr(self.parent, key + '_thread', None)
-        return listener is not None and listener.is_alive()
-
     def save_copy_hotkey(self):
-        hotkey_str = self._checked_hotkey("copy_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('copy_hotkey', hotkey_str):
-            return
-        self.parent.config["copy_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        # Перезапуск слушателя горячих клавиш для копирования
-        if hasattr(self.parent, "copy_hotkey_thread") and self.parent.copy_hotkey_thread is not None:
-            # Правильно останавливаем старый поток
-            try:
-                self.parent.copy_hotkey_thread.stop()
-                # Даём потоку время на завершение
-                self.parent.copy_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping copy hotkey thread: {e}")
-            self.parent.copy_hotkey_thread = None
-        if hotkey_str:
-            self.parent.copy_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_copy, hotkey_id=1)
-            self.parent.copy_hotkey_thread.start()
+        self._save_hotkey('copy_hotkey', 'launch_copy', 1)
 
     def save_translate_hotkey(self):
-        hotkey_str = self._checked_hotkey("translate_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('translate_hotkey', hotkey_str):
-            return
-        self.parent.config["translate_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        if hasattr(self.parent, "translate_hotkey_thread") and self.parent.translate_hotkey_thread is not None:
-            try:
-                self.parent.translate_hotkey_thread.stop()
-                self.parent.translate_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping translate hotkey thread: {e}")
-            self.parent.translate_hotkey_thread = None
-        if hotkey_str:
-            self.parent.translate_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_translate, hotkey_id=2)
-            self.parent.translate_hotkey_thread.start()
+        self._save_hotkey('translate_hotkey', 'launch_translate', 2)
 
     def save_fullscreen_translate_hotkey(self):
-        hotkey_str = self._checked_hotkey("fullscreen_translate_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('fullscreen_translate_hotkey', hotkey_str):
-            return
-        self.parent.config["fullscreen_translate_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        if hasattr(self.parent, "fullscreen_translate_hotkey_thread") and self.parent.fullscreen_translate_hotkey_thread is not None:
-            try:
-                self.parent.fullscreen_translate_hotkey_thread.stop()
-                self.parent.fullscreen_translate_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping fullscreen translate hotkey thread: {e}")
-            self.parent.fullscreen_translate_hotkey_thread = None
-        if hotkey_str:
-            self.parent.fullscreen_translate_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_fullscreen_translate, hotkey_id=3)
-            self.parent.fullscreen_translate_hotkey_thread.start()
+        self._save_hotkey('fullscreen_translate_hotkey', 'launch_fullscreen_translate', 3)
 
     def save_translate_selection_hotkey(self):
-        hotkey_str = self._checked_hotkey("translate_selection_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('translate_selection_hotkey', hotkey_str):
-            return
-        self.parent.config["translate_selection_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        if hasattr(self.parent, "translate_selection_hotkey_thread") and self.parent.translate_selection_hotkey_thread is not None:
-            try:
-                self.parent.translate_selection_hotkey_thread.stop()
-                self.parent.translate_selection_hotkey_thread.join(timeout=0.5)
-            except Exception as e:
-                print(f"Error stopping translate selection hotkey thread: {e}")
-            self.parent.translate_selection_hotkey_thread = None
-        if hotkey_str:
-            self.parent.translate_selection_hotkey_thread = self.parent.HotkeyListenerThread(hotkey_str, self.parent.launch_translate_selection, hotkey_id=4)
-            self.parent.translate_selection_hotkey_thread.start()
+        self._save_hotkey('translate_selection_hotkey', 'launch_translate_selection', 4)
 
     def save_translate_replace_selection_hotkey(self):
-        hotkey_str = self._checked_hotkey("translate_replace_selection_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('translate_replace_selection_hotkey', hotkey_str):
-            return
-        self.parent.config["translate_replace_selection_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        thread = getattr(self.parent, "translate_replace_selection_hotkey_thread", None)
-        if thread is not None:
-            try:
-                thread.stop()
-                thread.join(timeout=0.5)
-            except Exception as exc:
-                print(f"Error stopping replace-selection hotkey thread: {exc}")
-            self.parent.translate_replace_selection_hotkey_thread = None
-        if hotkey_str:
-            self.parent.translate_replace_selection_hotkey_thread = self.parent.HotkeyListenerThread(
-                hotkey_str,
-                self.parent.launch_translate_replace_selection,
-                hotkey_id=6,
-            )
-            self.parent.translate_replace_selection_hotkey_thread.start()
+        self._save_hotkey('translate_replace_selection_hotkey', 'launch_translate_replace_selection', 6)
 
     def save_toggle_window_hotkey(self):
-        hotkey_str = self._checked_hotkey("toggle_window_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('toggle_window_hotkey', hotkey_str):
-            return
-        self.parent.config["toggle_window_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if not self._hotkey_registration_enabled():
-            return
-        thread = getattr(self.parent, "toggle_window_hotkey_thread", None)
-        if thread is not None:
-            try:
-                thread.stop()
-                thread.join(timeout=0.5)
-            except Exception as exc:
-                print(f"Error stopping window toggle hotkey thread: {exc}")
-            self.parent.toggle_window_hotkey_thread = None
-        if hotkey_str:
-            self.parent.toggle_window_hotkey_thread = self.parent.HotkeyListenerThread(
-                hotkey_str,
-                self.parent.toggle_window_visibility,
-                hotkey_id=5,
-            )
-            self.parent.toggle_window_hotkey_thread.start()
+        self._save_hotkey('toggle_window_hotkey', 'toggle_window_visibility', 5)
 
     def save_game_translate_hotkey(self):
-        hotkey_str = self._checked_hotkey("game_translate_hotkey")
-        if hotkey_str is None or self._hotkey_is_unchanged_and_active('game_translate_hotkey', hotkey_str):
-            return
-        self.parent.config["game_translate_hotkey"] = hotkey_str
-        self.parent.save_config()
-        if hasattr(self.parent, "refresh_interface_language_ui"):
-            self.parent.refresh_interface_language_ui()
-        if not self._hotkey_registration_enabled():
-            return
-        thread = getattr(self.parent, "game_translate_hotkey_thread", None)
-        if thread is not None:
-            try:
-                thread.stop()
-                thread.join(timeout=0.5)
-            except Exception as exc:
-                print(f"Error stopping dynamic translation hotkey thread: {exc}")
-            self.parent.game_translate_hotkey_thread = None
-        if hotkey_str:
-            self.parent.game_translate_hotkey_thread = self.parent.HotkeyListenerThread(
-                hotkey_str,
-                self.parent.launch_game_translate,
-                hotkey_id=7,
-            )
-            self.parent.game_translate_hotkey_thread.start()
+        self._save_hotkey('game_translate_hotkey', 'launch_game_translate', 7)
+
+    def save_radial_menu_hotkey(self):
+        if not platform_support.IS_LINUX:
+            self._save_hotkey('radial_menu_hotkey', 'show_radial_menu', 8)
 
     def back_from_hotkeys(self):
         self._return_from_secondary_view()
@@ -14155,8 +14447,6 @@ class SettingsWindow(QWidget):
 
         self.history_scroll_area, self.history_cards_layout = self._create_history_scroll()
         shell_layout.addWidget(self.history_scroll_area, 1)
-        self.load_history_embedded()
-
         clear_button = QPushButton(settings_text(lang, "clear_translation_history"))
         self._configure_secondary_button(clear_button, "secondaryClearButton")
         clear_button.clicked.connect(self.clear_history)
@@ -14165,6 +14455,7 @@ class SettingsWindow(QWidget):
         back_button.clicked.connect(self.back_from_history)
         self.history_clear_button = clear_button
         self.history_back_button = back_button
+        self.load_history_embedded()
 
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 0, 0)
@@ -14364,6 +14655,9 @@ class SettingsWindow(QWidget):
         cards_layout = self.copy_history_cards_layout if copy_mode else self.history_cards_layout
         count_label = self.copy_history_count_label if copy_mode else self.history_count_label
         count_label.setText(str(len(records)))
+        count_label.setVisible(bool(records))
+        clear = self.copy_history_clear_button if copy_mode else self.history_clear_button
+        clear.setVisible(bool(records))
         previous = getattr(cards_layout, '_history_pager', None)
         language = self.parent.current_interface_language
         if (previous is not None and not sip.isdeleted(previous) and previous.current()
@@ -14377,9 +14671,9 @@ class SettingsWindow(QWidget):
             empty_label.setObjectName("historyEmptyState")
             empty_label.setAlignment(Qt.AlignCenter)
             empty_label.setWordWrap(True)
-            cards_layout.addWidget(empty_label)
-        cards_layout.addStretch(1)
+            cards_layout.addWidget(empty_label, 1)
         if records:
+            cards_layout.addStretch(1)
             from history_paging import HistoryCardPager
             name = 'copy_history_scroll_area' if copy_mode else 'history_scroll_area'
             kind = 'copy_history' if copy_mode else 'history'
@@ -14397,7 +14691,7 @@ class SettingsWindow(QWidget):
             self.history_record_cards = cards
         if records:
             pager.append_batch()
-            # The footer is created after this first population.
+            # The first layout pass can change the viewport height.
             QtCore.QTimer.singleShot(0, lambda: self._history_batch_added(pager, copy_mode)
                                      if not sip.isdeleted(pager) and pager.current() else None)
 
@@ -14456,12 +14750,13 @@ class SettingsWindow(QWidget):
             self._populate_history_cards(history)
         except Exception:
             self.history_count_label.setText("!")
+            self.history_count_label.show()
+            self.history_clear_button.hide()
             self._clear_history_cards(self.history_cards_layout)
             error_label = QLabel(settings_text(lang, "history_error"))
             error_label.setObjectName("historyEmptyState")
             error_label.setAlignment(Qt.AlignCenter)
-            self.history_cards_layout.addWidget(error_label)
-            self.history_cards_layout.addStretch(1)
+            self.history_cards_layout.addWidget(error_label, 1)
 
     def clear_history(self):
         try:
@@ -14527,8 +14822,6 @@ class SettingsWindow(QWidget):
 
         self.copy_history_scroll_area, self.copy_history_cards_layout = self._create_history_scroll()
         shell_layout.addWidget(self.copy_history_scroll_area, 1)
-        self.load_copy_history_embedded()
-
         clear_button = QPushButton(settings_text(lang, "clear_copy_history"))
         self._configure_secondary_button(clear_button, "secondaryClearButton")
         clear_button.clicked.connect(self.clear_copy_history)
@@ -14537,6 +14830,7 @@ class SettingsWindow(QWidget):
         back_button.clicked.connect(self.back_from_copy_history)
         self.copy_history_clear_button = clear_button
         self.copy_history_back_button = back_button
+        self.load_copy_history_embedded()
 
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 0, 0)
@@ -14555,12 +14849,13 @@ class SettingsWindow(QWidget):
             self._populate_history_cards(history, copy_mode=True)
         except Exception:
             self.copy_history_count_label.setText("!")
+            self.copy_history_count_label.show()
+            self.copy_history_clear_button.hide()
             self._clear_history_cards(self.copy_history_cards_layout)
             error_label = QLabel(settings_text(lang, "history_error"))
             error_label.setObjectName("historyEmptyState")
             error_label.setAlignment(Qt.AlignCenter)
-            self.copy_history_cards_layout.addWidget(error_label)
-            self.copy_history_cards_layout.addStretch(1)
+            self.copy_history_cards_layout.addWidget(error_label, 1)
 
     def clear_copy_history(self):
         try:
@@ -14603,18 +14898,16 @@ class SettingsWindow(QWidget):
                 )
             return
 
+        dialog = self._update_progress
+        if dialog is not None and not sip.isdeleted(dialog) and (dialog.isVisible() or self._update_in_progress):
+            dialog.present(activate=True)
+            return
         if not getattr(sys, "frozen", False):
-            from inline_update import result
-            result(self, update_text(lang, "dev_build"),
-                   settings_text(lang, "back"), self._leave_update_page)
+            update_dialog.result(self, 'dev_build')
             return
-
-        if self._update_in_progress:
-            return
-
         self._start_update_check()
 
-    def _start_update_check(self):
+    def _start_update_check(self, *, local_file=None):
         if self._update_in_progress:
             return
         lang = self.parent.current_interface_language
@@ -14622,17 +14915,50 @@ class SettingsWindow(QWidget):
         self._update_cancel_requested.clear()
         self._update_phase = "checking"
         self._update_temp_dir = ""
-        self._set_update_controls_enabled(False, update_text(lang, "checking_button"))
-        self._show_update_progress(update_text(lang, "checking"))
+        self._update_offer = None
+        self._pending_update_source = None
+        self._pending_update_file = local_file
+        self._check_generation = generation = getattr(self, '_check_generation', 0) + 1
+        self._check_stop = stop = threading.Event()
+        # Manual checks can race a slow DNS/HTTPS lookup against the other
+        # official GitHub host. Private feeds never contact a public fallback.
+        public = _update_feed_api_url() == GITHUB_LATEST_RELEASE_API
+        self._check_alternate = ('api' if local_file else 'manifest') if public else None
+        self._check_running = 1
         self._update_in_progress = True
+        self._set_update_controls_enabled(False, update_text(lang, "checking_button"))
+        self._show_update_progress('checking')
 
         try:
-            worker = threading.Thread(target=self._check_latest_release_worker, daemon=True)
+            worker = threading.Thread(target=self._check_latest_release_worker,
+                                      args=(generation, stop, bool(local_file)), daemon=True)
             worker.start()
+            if isinstance(self, QWidget):
+                if public:
+                    QtCore.QTimer.singleShot(3000, lambda: self._try_alternate_check(generation))
+                # Socket timeouts do not cover DNS resolution or a stream of slow bytes.
+                QtCore.QTimer.singleShot(15000, lambda: self._expire_update_check(generation))
         except Exception as error:
             self._on_update_check_result(json.dumps({
-                'status': 'error', 'error': update_text(lang, 'check_failed', error=str(error)),
+                'status': 'error', 'error': str(error),
             }, ensure_ascii=False))
+
+    def _try_alternate_check(self, generation):
+        if (sip.isdeleted(self) or generation != self._check_generation
+                or self._update_phase != 'checking' or not self._check_alternate):
+            return
+        route, self._check_alternate = self._check_alternate, None
+        try:
+            worker = threading.Thread(target=self._check_latest_release_worker,
+                                      args=(generation, self._check_stop, route == 'manifest'), daemon=True)
+            worker.start()
+        except RuntimeError:
+            return  # The first route still owns the terminal result.
+        self._check_running += 1
+
+    def _expire_update_check(self, generation):
+        if not sip.isdeleted(self) and self._check_generation == generation and self._update_phase == 'checking':
+            self._on_update_check_result('{"status":"error"}')
 
     def _set_parent_update_flow_active(self, active):
         parent = getattr(self, "parent", None)
@@ -14644,58 +14970,36 @@ class SettingsWindow(QWidget):
             return
         if text is None:
             text = settings_text(self.parent.current_interface_language, "update")
-        self.update_btn.setEnabled(enabled)
+        # Clicking the progress caption restores the same window, including from the taskbar.
+        self.update_btn.setEnabled(True)
         self.update_btn.setText(text)
         for tab in getattr(self, 'settings_page_tabs', ()):
             tab.setEnabled(enabled)
 
-    def _leave_update_page(self):
-        if self._update_in_progress:
-            self._handle_update_progress_close_attempt()
-            return
-        self._set_parent_update_flow_active(False)
-        self._set_settings_page(PAGE_APPLICATION)
-
-    def _show_update_progress(self, text, determinate=False, value=0):
-        from inline_update import page
-        current = page(self)
-        current.setLabelText(text)
-        current.setRange(0, 100 if determinate else 0)
-        if determinate:
-            current.setValue(max(0, min(100, int(value))))
-        cancelable = self._is_update_cancelable()
-        current.actions(secondary=settings_text(self.parent.current_interface_language, "cancel") if cancelable else "",
-                        secondary_callback=self._handle_update_progress_close_attempt)
+    def _show_update_progress(self, message, value=None, detail='', **values):
+        update_dialog.dialog_for(self).show_progress(message, value, detail, **values)
 
     @QtCore.pyqtSlot(str)
-    def _on_update_progress_text(self, text):
-        self._show_update_progress(text, determinate=False)
+    def _on_update_progress_text(self, message):
+        if self._update_in_progress and not self._update_cancel_requested.is_set():
+            self._show_update_progress(message)
 
-    @QtCore.pyqtSlot(str, int, int)
-    def _on_update_download_progress(self, stage_text, downloaded_bytes, total_bytes):
-        lang = self.parent.current_interface_language
-        downloaded_bytes = max(0, int(downloaded_bytes))
-        total_bytes = max(0, int(total_bytes))
-        downloaded_mb = downloaded_bytes / (1024 * 1024)
-
-        if total_bytes > 0:
-            percent = int((downloaded_bytes * 100) / total_bytes)
-            total_mb = total_bytes / (1024 * 1024)
-            label = f"{stage_text}\n{downloaded_mb:.1f}/{total_mb:.1f} MB ({percent}%)"
-            self._show_update_progress(label, determinate=True, value=percent)
-            prefix = update_text(lang, "downloading_word")
-            self._set_update_controls_enabled(False, f"{prefix} {percent}%")
+    @QtCore.pyqtSlot(str, 'qint64', 'qint64')
+    def _on_update_download_progress(self, stage, downloaded_bytes, total_bytes):
+        if not self._update_in_progress or self._update_cancel_requested.is_set():
             return
-
-        label = f"{stage_text}\n{downloaded_mb:.1f} MB"
-        self._show_update_progress(label, determinate=False)
-        self._set_update_controls_enabled(False, update_text(lang, "downloading_button"))
-
-    def _hide_update_progress(self):
-        # Terminal states stay on the same embedded page until Back is pressed.
-        current = getattr(self, "_update_progress", None)
-        if current is not None:
-            current.progress.hide()
+        lang = self.parent.current_interface_language
+        done, total = max(0, downloaded_bytes), max(0, total_bytes)
+        amount = done / (1024 * 1024)
+        percent = min(100, done * 100 // total) if total else None
+        if total:
+            detail = f"\n{amount:.1f}/{total / (1024 * 1024):.1f} MiB ({percent}%)"
+            caption = f"{update_text(lang, 'downloading_word')} {percent}%"
+        else:
+            detail = f"\n{amount:.1f} MiB"
+            caption = update_text(lang, 'downloading_button')
+        self._show_update_progress(stage, percent, detail)
+        self._set_update_controls_enabled(False, caption)
 
     def _cleanup_update_temp_dir(self):
         temp_dir = getattr(self, "_update_temp_dir", "") or ""
@@ -14711,35 +15015,29 @@ class SettingsWindow(QWidget):
     def _is_update_apply_stage(self):
         return getattr(self, "_update_phase", "") in ("applying", "restarting")
 
-    def _is_update_cancelable(self):
-        return self._update_in_progress and not self._is_update_apply_stage()
-
     def _handle_update_progress_close_attempt(self):
         if not self._update_in_progress:
             return
+        if self._update_phase == 'checking':
+            # There is no installer or staged file yet. Detach from the pending
+            # read immediately and never allow its reply to overwrite a retry.
+            self._on_update_check_result('{"status":"cancelled"}')
+            return True
 
-        lang = self.parent.current_interface_language
-        if self._is_update_apply_stage():
-            self._show_update_progress(
-                update_text(lang, "apply_wait"),
-                determinate=False
-            )
-            return
-
-        if not self._update_cancel_requested.is_set():
-            self._update_cancel_requested.set()
-            self._update_phase = "canceling"
-            self._set_update_controls_enabled(False, update_text(lang, "canceling_button"))
-            self._show_update_progress(
-                update_text(lang, "canceling_clean"),
-                determinate=False
-            )
-            return
-
-        self._show_update_progress(
-            update_text(lang, "canceling_wait"),
-            determinate=False
-        )
+        # Serialize accepting a cancel/switch with the worker's final installer handoff.
+        with self._update_handoff_lock:
+            applying = self._is_update_apply_stage()
+            if not applying:
+                self._update_cancel_requested.set()
+                self._update_phase = 'canceling'
+        if applying:
+            self._pending_update_source = None
+            self._show_update_progress('apply_wait')
+        else:
+            lang = self.parent.current_interface_language
+            self._set_update_controls_enabled(False, update_text(lang, 'canceling_button'))
+            self._show_update_progress('canceling_clean')
+        return not applying
 
     def _check_update_cancel_requested(self):
         if self._update_cancel_requested.is_set():
@@ -14760,65 +15058,76 @@ class SettingsWindow(QWidget):
             QtCore.Q_ARG(str, payload_text)
         )
 
-    def _check_latest_release_worker(self):
-        lang = self.parent.current_interface_language
+    def _check_latest_release_worker(self, generation=None, stop=None, manifest_only=False):
+        cancellation = stop or self._update_cancel_requested
         try:
-            payload = _check_desktop_update(APP_VERSION, timeout=20, cancelled=self._update_cancel_requested.is_set,
+            payload = _check_desktop_update(APP_VERSION, cancelled=cancellation.is_set, manifest_only=manifest_only,
+                                            fallback_on_error=generation is None,
                                             pick_asset=self._pick_update_asset, pick_checksum=self._pick_checksum_url)
         except UpdateCancelledError:
             payload = {"status": "cancelled"}
         except Exception as e:
-            payload = {"status": "error", "error": update_text(lang, "check_failed", error=str(e))}
-        if self._update_cancel_requested.is_set():
+            payload = {"status": "error", "error": str(e)}
+        if stop is not None and stop.is_set():
+            return
+        if cancellation.is_set():
             payload = {"status": "cancelled"}
+        if generation is not None:
+            payload['generation'] = generation
         # Every response, including malformed JSON values, releases the UI's
         # busy state through exactly one terminal callback.
         self._post_update_check_result(payload)
 
     @QtCore.pyqtSlot(str)
     def _on_update_check_result(self, payload_text):
-        from inline_update import result
-        lang = self.parent.current_interface_language
+        try:
+            payload = json.loads(payload_text)
+        except (ValueError, TypeError):
+            payload = None
+        if not isinstance(payload, dict):
+            payload = {'status': 'parse_failed'}
+        generation = payload.pop('generation', None)
+        if generation is not None and (generation != getattr(self, '_check_generation', None)
+                                       or self._update_phase != 'checking'):
+            return
+        if generation is not None and payload.get('status') == 'error':
+            # Start the alternate immediately on failure. If it is already
+            # running, its failure alone must not dismiss a slower valid offer.
+            self._try_alternate_check(generation)
+            self._check_running -= 1
+            if self._check_running:
+                return
+        stop = getattr(self, '_check_stop', None)
+        if stop is not None:
+            stop.set()
+        local_file = getattr(self, '_pending_update_file', None)
+        self._pending_update_file = None
         self._update_in_progress = False
         self._update_phase = "idle"
         self._set_update_controls_enabled(True)
         self._set_parent_update_flow_active(False)
-        try:
-            payload = json.loads(payload_text)
-        except Exception:
-            payload = {"status": "error", "error": update_text(lang, "parse_failed")}
-        status = payload.get("status")
-        latest = payload.get("latest_version") or APP_VERSION
-        back = settings_text(lang, "back")
-        if status == "cancelled" or self._update_cancel_requested.is_set():
+        status = payload.get('status')
+        self._update_offer = None
+        if status == 'cancelled' or self._update_cancel_requested.is_set():
             self._update_cancel_requested.clear()
-            result(self, update_text(lang, "check_cancelled"), back, self._leave_update_page)
-        elif status == "error":
-            result(self, payload.get("error", update_text(lang, "unknown_error")),
-                   settings_text(lang, "update"), self._start_update_check, back, self._leave_update_page)
-        elif status == "up_to_date":
-            result(self, update_text(lang, "up_to_date", version=APP_VERSION), back, self._leave_update_page)
-        elif status == "ready" and payload.get("asset_url") and platform_support.supports_in_app_update():
-            def install(local_file=None):
-                self._start_update_download(payload['asset_url'], payload['asset_name'], latest,
-                                            payload.get('checksum_url', ''), local_file, payload.get('sha256', ''))
-            prompt = update_text(lang, "available_prompt", latest=latest, current=APP_VERSION)
-            result(self, f"{prompt}\n{payload['asset_name']}",
-                   settings_text(lang, "install"), install, settings_text(lang, "later"), self._leave_update_page)
-            from inline_update import page
-            panel = page(self)
-            def choose_file():
-                suffix = '.tar.gz' if payload['asset_name'].lower().endswith('.tar.gz') else os.path.splitext(payload['asset_name'])[1]
-                source, _ = QtWidgets.QFileDialog.getOpenFileName(
-                    self, update_text(lang, 'choose_package'), QtCore.QStandardPaths.writableLocation(
-                        QtCore.QStandardPaths.DownloadLocation), f"{payload['asset_name']} (*{suffix})")
-                if source:
-                    install(source)
-            panel.manual_actions(lang, lambda: QDesktopServices.openUrl(QUrl(
-                GITHUB_RELEASES_PAGE + "tag/v" + latest)), choose_file)
+            update_dialog.result(self, 'check_cancelled')
+        elif status == 'error':
+            update_dialog.result(self, 'verify_unavailable' if local_file else 'check_failed')
+        elif status == 'parse_failed':
+            update_dialog.result(self, 'parse_failed')
+        elif status == 'up_to_date':
+            update_dialog.result(self, 'up_to_date', version=APP_VERSION)
+        elif (status == 'ready' and all(payload.get(k) for k in ('asset_url', 'asset_name', 'latest_version', 'checksum_url'))
+              and platform_support.supports_in_app_update()):
+            self._update_offer = payload
+            if local_file:
+                # Use the same private snapshot and SHA-256 verification as an in-app download.
+                self._start_update_download(payload['asset_url'], payload['asset_name'], payload['latest_version'],
+                                            payload['checksum_url'], local_file, payload.get('sha256', ''))
+            else:
+                update_dialog.result(self, 'offer')
         else:
-            result(self, update_text(lang, "no_asset"), settings_text(lang, "update"),
-                   self._start_update_check, back, self._leave_update_page)
+            update_dialog.result(self, 'no_asset')
 
     def _start_update_download(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         if self._update_in_progress:
@@ -14830,7 +15139,7 @@ class SettingsWindow(QWidget):
         self._update_temp_dir = ""
         self._update_cancel_requested.clear()
         self._set_update_controls_enabled(False, update_text(lang, "downloading_button"))
-        self._show_update_progress(update_text(lang, "preparing_download"), determinate=False)
+        self._show_update_progress('preparing_download')
         try:
             worker = threading.Thread(
                 target=self._download_and_prepare_update,
@@ -14872,13 +15181,18 @@ class SettingsWindow(QWidget):
                 matches.append(bsd[2].lower())
         return matches[0] if len(matches) == 1 else ""
 
-    def _compute_sha256(self, filepath):
+    def _compute_sha256(self, filepath, *, check_cancel=None):
         digest = hashlib.sha256()
         try:
             with open(filepath, "rb") as f:
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                while True:
+                    if check_cancel is not None:
+                        check_cancel()
+                    chunk = f.read(1024 * 1024)
+                    if not chunk:
+                        break
                     digest.update(chunk)
-        except Exception:
+        except OSError:
             return ""
         return digest.hexdigest().lower()
 
@@ -14892,9 +15206,12 @@ class SettingsWindow(QWidget):
         max_attempts=5,
     ):
         """Download atomically with retry and HTTP Range resume support."""
+        from component_download import strong_etag
+
         partial_path = destination_path + ".part"
         last_error = None
         validator = None
+        total_bytes = 0
         max_attempts = max(1, int(max_attempts))
         for attempt in range(1, max_attempts + 1):
             if cancel_callback and cancel_callback():
@@ -14908,6 +15225,9 @@ class SettingsWindow(QWidget):
                 downloaded_bytes = os.path.getsize(partial_path)
             except OSError:
                 downloaded_bytes = 0
+            if not downloaded_bytes:
+                validator = None
+                total_bytes = 0
 
             headers = _update_request_headers(url)
             # iter_content decodes gzip, whereas byte ranges refer to the wire
@@ -14934,18 +15254,25 @@ class SettingsWindow(QWidget):
                         raise IOError("The partial file no longer matches the server file")
                     response.raise_for_status()
                     status = getattr(response, "status_code", 200)
+                    if status not in (200, 206):
+                        raise IOError("Unexpected download status")
                     content_range = response.headers.get("Content-Range") or ""
-                    range_match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range.strip())
+                    range_match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range.strip(), re.ASCII | re.IGNORECASE)
+                    etag = strong_etag(response.headers.get("ETag"))
+                    modified = response.headers.get("Last-Modified")
                     if status == 206:
+                        returned_validator = etag if strong_etag(validator) else modified
                         if not range_match or not (
                             int(range_match[1]) == downloaded_bytes
                             and int(range_match[1]) <= int(range_match[2]) < int(range_match[3])
+                            and (not total_bytes or total_bytes == int(range_match[3]))
+                            and (not validator or not returned_validator or validator == returned_validator)
                         ):
                             if os.path.exists(partial_path):
                                 os.remove(partial_path)
                             validator = None
                             raise IOError("The server returned an invalid download range")
-                    encoding = (response.headers.get("Content-Encoding") or "identity").lower()
+                    encoding = (response.headers.get("Content-Encoding") or "identity").strip().lower()
                     if encoding != "identity":
                         if os.path.exists(partial_path):
                             os.remove(partial_path)
@@ -14958,8 +15285,9 @@ class SettingsWindow(QWidget):
                         except OSError:
                             pass
 
-                    etag = response.headers.get("ETag")
-                    validator = (etag if etag and not etag.startswith('W/') else None) or response.headers.get("Last-Modified")
+                    # Preserve the original validator through repeated partial
+                    # responses. A full restart always takes the new file's value.
+                    validator = etag or (validator if resumed else None) or modified
                     if status == 206:
                         total_bytes = int(range_match[3])
                     else:
@@ -15001,6 +15329,8 @@ class SettingsWindow(QWidget):
                     if downloaded_bytes <= 0:
                         raise IOError("The server returned an empty update file")
 
+                if cancel_callback and cancel_callback():
+                    raise UpdateCancelledError("Update canceled by the user.")
                 os.replace(partial_path, destination_path)
                 return
             except UpdateCancelledError:
@@ -15034,12 +15364,6 @@ class SettingsWindow(QWidget):
     def _download_and_prepare_update(self, asset_url, asset_name, latest_version, checksum_url="", local_file=None, expected_hash=""):
         temp_dir = None
         try:
-            lang = getattr(getattr(self, "parent", None), "current_interface_language", "en")
-            stage_download = update_text(lang, "stage_download")
-            stage_checksum = update_text(lang, "stage_checksum")
-            stage_verify = update_text(lang, "stage_verify")
-            stage_prepare = update_text(lang, "stage_prepare")
-
             def _emit_stage_text(stage_text):
                 QMetaObject.invokeMethod(
                     self,
@@ -15061,8 +15385,8 @@ class SettingsWindow(QWidget):
                     "_on_update_download_progress",
                     Qt.QueuedConnection,
                     QtCore.Q_ARG(str, stage_text),
-                    QtCore.Q_ARG(int, int(downloaded)),
-                    QtCore.Q_ARG(int, int(total))
+                    QtCore.Q_ARG('qint64', int(downloaded)),
+                    QtCore.Q_ARG('qint64', int(total))
                 )
 
             temp_dir = tempfile.mkdtemp(prefix="clickntranslate_update_")
@@ -15083,7 +15407,7 @@ class SettingsWindow(QWidget):
             transfer_start = time.monotonic()
             if local_file:
                 self._update_phase = "copying"
-                stage = update_text(lang, 'copy_package')
+                stage = 'copy_package'
                 _emit_stage_text(stage)
                 # Take a private snapshot. Only the verified snapshot is handed to the updater.
                 with open(local_file, 'rb') as source, open(package_path, 'xb') as dest:
@@ -15096,10 +15420,10 @@ class SettingsWindow(QWidget):
                         _emit_download_progress(stage, copied, total)
             else:
                 self._update_phase = "downloading"
-                _emit_stage_text(stage_download)
+                _emit_stage_text('stage_download')
                 self._download_file(
                     asset_url, package_path, timeout=120,
-                    progress_callback=lambda done, total: _emit_download_progress(stage_download, done, total),
+                    progress_callback=lambda done, total: _emit_download_progress('stage_download', done, total),
                     cancel_callback=self._update_cancel_requested.is_set,
                 )
             self._check_update_cancel_requested()
@@ -15109,23 +15433,23 @@ class SettingsWindow(QWidget):
             if not re.fullmatch(r'[0-9a-f]{64}', expected):
                 checksum_path = os.path.join(temp_dir, f"{safe_name}.sha256")
                 self._update_phase = "checksum"
-                _emit_stage_text(stage_checksum)
+                _emit_stage_text('stage_checksum')
                 self._download_file(
                     checksum_url, checksum_path, timeout=120,
-                    progress_callback=lambda done, total: _emit_download_progress(stage_checksum, done, total),
+                    progress_callback=lambda done, total: _emit_download_progress('stage_checksum', done, total),
                     cancel_callback=self._update_cancel_requested.is_set,
                 )
                 expected = self._read_checksum(checksum_path, safe_name)
             if not expected:
                 raise RuntimeError("The release checksum is invalid or does not identify this update package.")
             self._update_phase = "verifying"
-            _emit_stage_text(stage_verify)
+            _emit_stage_text('stage_verify')
             verify_start = time.monotonic()
-            actual = self._compute_sha256(package_path)
+            actual = self._compute_sha256(package_path, check_cancel=self._check_update_cancel_requested)
             logger.info("Update SHA-256 verification took %.2f s", time.monotonic() - verify_start)
+            self._check_update_cancel_requested()
             if not actual or actual != expected:
                 raise RuntimeError("Контрольная сумма обновления не совпала (checksum mismatch).")
-            self._check_update_cancel_requested()
             if package_kind == ".zip" and not zipfile.is_zipfile(package_path):
                 raise RuntimeError("Скачанный файл не является zip архивом.")
 
@@ -15139,7 +15463,7 @@ class SettingsWindow(QWidget):
 
             self._check_update_cancel_requested()
             self._update_phase = "preparing"
-            _emit_stage_text(stage_prepare)
+            _emit_stage_text('stage_prepare')
             ok, err = self._launch_apply_updater(
                 package_path,
                 package_kind,
@@ -15173,13 +15497,19 @@ class SettingsWindow(QWidget):
                 QtCore.Q_ARG(str, str(e))
             )
 
+    def _begin_update_handoff(self):
+        with self._update_handoff_lock:
+            self._check_update_cancel_requested()
+            self._update_phase = 'applying'
+        QMetaObject.invokeMethod(self, '_on_update_progress_text', Qt.QueuedConnection,
+                                 QtCore.Q_ARG(str, 'apply_wait'))
+
     def _launch_apply_updater(self, package_path, package_kind, latest_version):
         if not platform_support.IS_WINDOWS:
             try:
                 from posix_update import prepare, launch
                 plan = prepare(package_path, latest_version)
-                self._check_update_cancel_requested()
-                self._update_phase = "applying"
+                self._begin_update_handoff()
                 launch(plan, get_data_file("update-failure.txt"))
                 # The POSIX runner owns a fully extracted same-volume stage;
                 # it never reads the original download again after handoff.
@@ -15191,7 +15521,7 @@ class SettingsWindow(QWidget):
                 if self._update_cancel_requested.is_set():
                     raise UpdateCancelledError("Update cancelled") from error
                 return False, str(error)
-        self._update_phase = "applying"
+        self._begin_update_handoff()
         if portable_paths.is_windows_packaged():
             return False, "Microsoft Store manages updates for this package"
         if not getattr(sys, "frozen", False):
@@ -15543,7 +15873,7 @@ function Clear-PyInstallerEnv {
 
 function Test-PreservedInstallItem {
     param([System.IO.FileSystemInfo]$Item)
-    if ($Item.Name -ieq "data" -or $Item.Name -ieq "ocr" -or $Item.Name -ieq "translators") {
+    if ($Item.Name -ieq "data" -or $Item.Name -ieq "ocr" -or $Item.Name -ieq "translators" -or $Item.Name -ieq "components") {
         return $true
     }
     if (-not $Item.PSIsContainer -and $Item.Name -match '^unins\d*\.(exe|dat|msg)$') {
@@ -15741,7 +16071,7 @@ try {
     $backupComplete = $true
 
     Get-ChildItem -LiteralPath $payloadRoot -Force | ForEach-Object {
-        if ($_.Name -ieq "data" -or $_.Name -ieq "ocr" -or $_.Name -ieq "translators") { return }
+        if ($_.Name -ieq "data" -or $_.Name -ieq "ocr" -or $_.Name -ieq "translators" -or $_.Name -ieq "components") { return }
         Write-UpdateLog "Copying update item: $($_.FullName)"
         Copy-Item -LiteralPath $_.FullName -Destination $AppDir -Recurse -Force
     }
@@ -15853,41 +16183,21 @@ finally {
             return False, f"Failed to launch updater: {e}"
 
     @QtCore.pyqtSlot()
-    def _restore_update_button_after_download(self):
-        self._update_in_progress = False
-        self._set_parent_update_flow_active(False)
-        self._update_phase = "idle"
-        self._update_cancel_requested.clear()
-        self._cleanup_update_temp_dir()
-        self._set_update_controls_enabled(True)
-        self._hide_update_progress()
-
-    @QtCore.pyqtSlot()
     def _on_update_cancelled(self):
-        self._update_in_progress = False
-        self._set_parent_update_flow_active(False)
-        self._update_phase = "idle"
-        self._cleanup_update_temp_dir()
-        self._update_cancel_requested.clear()
-        self._set_update_controls_enabled(True)
-        self._hide_update_progress()
-
-        lang = self.parent.current_interface_language
-        from inline_update import result
-        result(self, update_text(lang, "cancelled"), settings_text(lang, "back"), self._leave_update_page)
+        self._finish_update_transfer('cancelled')
 
     @pyqtSlot(str)
     def _on_update_failed(self, error_text):
+        self._finish_update_transfer('failed', error=error_text)
+
+    def _finish_update_transfer(self, state, **values):
         self._update_in_progress = False
         self._set_parent_update_flow_active(False)
-        self._update_phase = "idle"
+        self._update_phase = 'idle'
         self._cleanup_update_temp_dir()
         self._update_cancel_requested.clear()
         self._set_update_controls_enabled(True)
-        lang = self.parent.current_interface_language
-        from inline_update import result
-        result(self, self._friendly_update_error(error_text, lang), settings_text(lang, "update"),
-               self._start_update_check, settings_text(lang, "back"), self._leave_update_page)
+        update_dialog.transfer_result(self, state, **values)
 
     def _friendly_update_error(self, error_text, lang=None):
         raw = str(error_text or "").strip()
@@ -15897,93 +16207,6 @@ finally {
             "current_interface_language",
             "en",
         )
-        messages = {
-            "en": {
-                "network": "The download was interrupted. Check the connection and click Update again — the app will resume safely.",
-                "checksum": "The downloaded update was incomplete or damaged. It was not installed; click Update to download it again.",
-                "permission": "Windows blocked access to the application folder. Close other copies of Click'n'Translate and approve the administrator prompt, then try again.",
-                "generic": "The update could not be installed. Your current version was kept. Close other copies of the app and try Update again.",
-            },
-            "ru": {
-                "network": "Загрузка прервалась. Проверьте интернет и снова нажмите «Обновление» — программа безопасно продолжит загрузку.",
-                "checksum": "Обновление скачалось не полностью или было повреждено. Оно не установлено; нажмите «Обновление», чтобы скачать заново.",
-                "permission": "Windows запретила доступ к папке программы. Закройте другие копии Click'n'Translate, подтвердите запрос администратора и повторите попытку.",
-                "generic": "Не удалось установить обновление. Текущая версия сохранена. Закройте другие копии программы и снова нажмите «Обновление».",
-            },
-            "es": {
-                "network": "La descarga se interrumpió. Comprueba Internet y pulsa Actualizar de nuevo; la aplicación continuará de forma segura.",
-                "checksum": "La actualización descargada está incompleta o dañada. No se instaló; pulsa Actualizar para descargarla otra vez.",
-                "permission": "Windows bloqueó el acceso a la carpeta. Cierra otras copias de Click'n'Translate, acepta el permiso de administrador e inténtalo de nuevo.",
-                "generic": "No se pudo instalar la actualización. Se conservó la versión actual. Cierra otras copias e inténtalo de nuevo.",
-            },
-            "de": {
-                "network": "Der Download wurde unterbrochen. Prüfen Sie das Internet und klicken Sie erneut auf Update; die App setzt sicher fort.",
-                "checksum": "Das Update wurde unvollständig oder beschädigt geladen und nicht installiert. Klicken Sie erneut auf Update.",
-                "permission": "Windows hat den Zugriff auf den Programmordner blockiert. Schließen Sie weitere App-Kopien, bestätigen Sie die Administratorabfrage und versuchen Sie es erneut.",
-                "generic": "Das Update konnte nicht installiert werden. Die aktuelle Version blieb erhalten. Schließen Sie weitere App-Kopien und versuchen Sie es erneut.",
-            },
-            "fr": {
-                "network": "Le téléchargement a été interrompu. Vérifiez Internet puis cliquez de nouveau sur Mettre à jour ; l’application reprendra en sécurité.",
-                "checksum": "La mise à jour téléchargée est incomplète ou endommagée. Elle n’a pas été installée ; relancez la mise à jour.",
-                "permission": "Windows a bloqué l’accès au dossier. Fermez les autres copies, acceptez la demande administrateur puis réessayez.",
-                "generic": "La mise à jour n’a pas pu être installée. La version actuelle a été conservée. Fermez les autres copies puis réessayez.",
-            },
-            "zh": {
-                "network": "下载已中断。请检查网络并再次点击“更新”，程序会安全地继续下载。",
-                "checksum": "下载的更新不完整或已损坏，因此未安装。请再次点击“更新”重新下载。",
-                "permission": "Windows 阻止访问程序文件夹。请关闭其他 Click'n'Translate 实例，确认管理员提示后重试。",
-                "generic": "无法安装更新，当前版本已保留。请关闭其他程序实例后再次点击“更新”。",
-            },
-
-            'pt': {'network': 'O download foi interrompido. Verifique a conexão e clique em Atualizar novamente – o '
-                        'aplicativo será retomado com segurança.',
-             'checksum': 'A atualização baixada estava incompleta ou danificada. Não foi instalado; clique em '
-                         'Atualizar para baixá-lo novamente.',
-             'permission': 'Windows bloqueou o acesso à pasta do aplicativo. Feche outras cópias de '
-                           "Click'n'Translate, aprove o prompt do administrador e tente novamente.",
-             'generic': 'A atualização não pôde ser instalada. Sua versão atual foi mantida. Feche outras '
-                        'cópias do aplicativo e tente atualizar novamente.'},
-            'it': {'network': 'Il download è stato interrotto. Controlla la connessione e fai di nuovo clic su '
-                        "Aggiorna: l'app riprenderà in sicurezza.",
-             'checksum': "L'aggiornamento scaricato era incompleto o danneggiato. Non è stato installato; fare "
-                         'clic su Aggiorna per scaricarlo di nuovo.',
-             'permission': "Windows ha bloccato l'accesso alla cartella dell'applicazione. Chiudi le altre "
-                           "copie di Click'n'Translate e approva la richiesta dell'amministratore, quindi "
-                           'riprova.',
-             'generic': "Impossibile installare l'aggiornamento. La tua versione attuale è stata mantenuta. "
-                        "Chiudi le altre copie dell'app e riprova ad aggiornare."},
-
-            'ar': {'network': 'انقطع التنزيل. تحقق من الاتصال واضغط تحديث مجددًا؛ سيُستأنف التنزيل بأمان.',
-             'checksum': 'التحديث الذي تم تنزيله ناقص أو تالف. لم يُثبَّت؛ اضغط تحديث لتنزيله مجددًا.',
-             'permission': "حظر Windows الوصول إلى مجلد التطبيق. أغلق النسخ الأخرى من Click'n'Translate ووافق "
-                           'على طلب المسؤول ثم حاول مجددًا.',
-             'generic': 'تعذر تثبيت التحديث. احتُفظ بالإصدار الحالي. أغلق النسخ الأخرى من التطبيق وحاول '
-                        'التحديث مجددًا.'},
-
-            'tr': {'network': "İndirme kesildi. Bağlantıyı kontrol edip tekrar Güncelle'ye tıklayın; uygulama "
-                        'güvenle sürdürür.',
-             'checksum': "İndirilen güncelleme eksik veya bozuk. Kurulmadı; yeniden indirmek için Güncelle'ye "
-                         'tıklayın.',
-             'permission': "Windows uygulama klasörüne erişimi engelledi. Diğer Click'n'Translate kopyalarını "
-                           'kapatıp yönetici istemini onaylayın ve tekrar deneyin.',
-             'generic': "Güncelleme kurulamadı. Mevcut sürüm korundu. Diğer kopyaları kapatıp Güncelle'yi "
-                        'yeniden deneyin.'},
-            'hi': {'network': 'डाउनलोड रुक गया। कनेक्शन जाँचकर अपडेट फिर दबाएँ — ऐप सुरक्षित जारी रखेगा।',
-             'checksum': 'डाउनलोड हुआ अपडेट अधूरा या खराब था। इंस्टॉल नहीं हुआ; फिर डाउनलोड के लिए अपडेट '
-                         'दबाएँ।',
-             'permission': "Windows ने ऐप फ़ोल्डर की पहुँच रोकी। Click'n'Translate की दूसरी प्रतियाँ बंद करें, "
-                           'व्यवस्थापक अनुरोध स्वीकारें और फिर कोशिश करें।',
-             'generic': 'अपडेट इंस्टॉल नहीं हुआ। मौजूदा संस्करण सुरक्षित है। ऐप की दूसरी प्रतियाँ बंद करके '
-                        'अपडेट फिर आज़माएँ।'},
-            'id': {'network': 'Unduhan terputus. Periksa koneksi dan klik Perbarui lagi — aplikasi melanjutkan '
-                        'dengan aman.',
-             'checksum': 'Pembaruan yang diunduh tidak lengkap atau rusak. Tidak dipasang; klik Perbarui untuk '
-                         'mengunduh lagi.',
-             'permission': "Windows memblokir akses folder aplikasi. Tutup salinan Click'n'Translate lain dan "
-                           'setujui permintaan administrator, lalu coba lagi.',
-             'generic': 'Pembaruan tidak dapat dipasang. Versi saat ini dipertahankan. Tutup salinan aplikasi '
-                        'lain dan coba Perbarui lagi.'},
-        }
         lowered = raw.lower()
         if not platform_support.IS_WINDOWS and any(token in lowered for token in (
                 'permission', 'not writable', 'writable application folder', 'access is denied')):
@@ -16011,15 +16234,17 @@ finally {
                  'beranda dan coba lagi. Versi saat ini dipertahankan.'),
             }
             return locations.get(language, locations['en'])
-        if any(token in lowered for token in ("incompleteread", "connection", "timeout", "interrupted repeatedly", "download")):
-            key = "network"
-        elif any(token in lowered for token in ("checksum", "sha256", "not a valid", "not a zip", "damaged")):
-            key = "checksum"
-        elif any(token in lowered for token in ("access is denied", "permission", "winerror 5", "administrator")):
-            key = "permission"
+        if any(token in lowered for token in ("access is denied", "permission", "winerror 5", "administrator")):
+            key = "folder_denied"
+        elif any(token in lowered for token in ("missing its sha256", "release checksum is invalid")):
+            key = "verify_unavailable"
+        elif any(token in lowered for token in ("checksum", "sha256", "not a valid", "not a zip", "damaged", "не является zip")):
+            key = "package_invalid"
+        elif any(token in lowered for token in ("incompleteread", "connection", "timeout", "interrupted repeatedly", "download")):
+            key = "transfer_interrupted"
         else:
-            key = "generic"
-        return messages.get(language, messages["en"])[key]
+            key = "kept_current"
+        return update_text(language, key)
 
     @pyqtSlot(str)
     def _on_update_ready_to_restart(self, latest_version):
@@ -16029,9 +16254,9 @@ finally {
         self._update_cancel_requested.clear()
 
         lang = self.parent.current_interface_language
-        restart_text = update_text(lang, "restart_ready", version=latest_version)
+        self._pending_update_source = None
         self._set_update_controls_enabled(False, update_text(lang, "restarting"))
-        self._show_update_progress(restart_text, determinate=False)
+        self._show_update_progress('restart_ready', version=latest_version)
         QtCore.QTimer.singleShot(800, self._exit_application_for_update_restart)
 
     @QtCore.pyqtSlot()
@@ -16179,12 +16404,7 @@ finally {
         # The theme sets the font this box is measured with, so its width can
         # only be worked out here.
         self._fit_copy_translated_checkbox()
-        theme_combo = getattr(self, "theme_combo", None)
-        if theme_combo is not None and not sip.isdeleted(theme_combo):
-            with QtCore.QSignalBlocker(theme_combo):
-                index = theme_combo.findData(normalize_theme(theme_key))
-                if index >= 0:
-                    theme_combo.setCurrentIndex(index)
+        self._sync_theme_combo(theme_key)
         for combo_name in (
             "ocr_engine_combo",
             "translator_combo",
@@ -16225,8 +16445,7 @@ finally {
         self._refresh_secondary_view_theme()
         dialog = getattr(self, '_language_manager_dialog', None)
         if dialog is not None and not sip.isdeleted(dialog):
-            dialog._apply_style()
-            dialog._apply_package_tab_styles()
+            dialog.refresh_theme(theme_key)
         secondary_kind = getattr(self, "_secondary_view_kind", None)
         if secondary_kind == "history":
             try:
@@ -16340,7 +16559,8 @@ finally {
 
         checked = set(control.checked_modes())
         hidden_modes = [mode for mode in RESULT_WINDOW_MODES if mode not in checked]
-        self.auto_save_setting("result_window_hidden_modes", hidden_modes)
+        if self.auto_save_setting("result_window_hidden_modes", hidden_modes) is False:
+            return
         complete_guide_step = getattr(self.parent, "_complete_guide_step", None)
         if callable(complete_guide_step):
             complete_guide_step("result_window")
@@ -16621,7 +16841,8 @@ finally {
     def handle_ocr_engine_change(self, text):
         from api_providers import VISION_ENGINES, validate, ProviderError
         if text in VISION_ENGINES:
-            self.save_ocr_engine(text)
+            if self.save_ocr_engine(text) is False:
+                return
             provider = VISION_ENGINES[text]
             try:
                 item = validate(provider, self.parent.config)
@@ -16786,7 +17007,8 @@ finally {
 
     def save_ocr_engine(self, text):
         changed = self.parent.config.get('ocr_engine') != text
-        self.auto_save_setting("ocr_engine", text)
+        if self.auto_save_setting("ocr_engine", text) is False:
+            return False
         from provider_settings import refresh_provider_routing
         refresh_provider_routing(self)
         if changed:
@@ -16924,7 +17146,8 @@ finally {
                     return
                 value = choice
                 self._set_translator_combo_silently(value)
-        self.auto_save_setting('translator_engine', value)
+        if self.auto_save_setting('translator_engine', value) is False:
+            return
         from provider_settings import refresh_provider_routing
         refresh_provider_routing(self)
         if value in {'openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'}:
@@ -18855,6 +19078,9 @@ finally {
         sync_selection = getattr(self.parent, "_sync_selection_quick_translate", None)
         if callable(sync_selection):
             sync_selection()
+        sync_radial = getattr(self.parent, "_sync_radial_menu", None)
+        if callable(sync_radial):
+            sync_radial()
 
         # Перестроить интерфейс под новую тему и сброшенные настройки до показа диалогов
         self.init_ui()

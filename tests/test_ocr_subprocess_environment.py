@@ -35,6 +35,39 @@ def frozen_tesseract(monkeypatch, tmp_path):
     return pytesseract, user_libraries, inherited
 
 
+@pytest.mark.skipif(
+    not platform_support.IS_LINUX or os.environ.get("CNT_QA_PRIVATE_X11") != "1",
+    reason="requires the Ubuntu native test runner with system Tesseract and eng",
+)
+def test_system_tesseract_recognizes_positions_with_incompatible_appimage_libs(
+    frozen_tesseract, monkeypatch,
+):
+    """Recreate #8 in a temporary AppDir, including the failing version probe."""
+    from PIL import ImageDraw, ImageFont
+
+    _pytesseract, _user_libs, inherited = frozen_tesseract
+    internal = Path(inherited.split(os.pathsep)[0])
+    internal.mkdir(parents=True)
+    # An empty file deterministically simulates the dynamic linker rejecting
+    # a library from the frozen application, without shipping a second runtime.
+    (internal / "libstdc++.so.6").touch()
+    command = "/usr/bin/tesseract"
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+    monkeypatch.setattr(ocr.ScreenCaptureOverlay, "get_tesseract_cmd", lambda: command)
+    probe = subprocess.run([command, "--version"], capture_output=True, timeout=10)
+    assert probe.returncode and b"libstdc++.so.6" in probe.stderr
+
+    image = Image.new("RGB", (880, 150), "white")
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 52)
+    ImageDraw.Draw(image).text((65, 34), "Translate this sentence", font=font, fill="black")
+    positioned = ocr._recognize_image_layout(image, "tesseract", "en")
+    assert "Translate this sentence" in " ".join(row[4] for row in positioned)
+    assert all(0 <= x < x + w <= image.width and 0 <= y < y + h <= image.height
+               for x, y, w, h, _ in positioned)
+    assert "en" in ocr._tesseract_installed_language_codes()
+    assert os.environ["LD_LIBRARY_PATH"] == inherited
+
+
 @pytest.mark.parametrize("entry_point", ["version", "fullscreen", "paragraphs"])
 def test_real_pytesseract_version_probe_uses_system_environment(
     frozen_tesseract, monkeypatch, entry_point,

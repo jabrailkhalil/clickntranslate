@@ -41,18 +41,33 @@ def clean_keyboard_context(app):
 
 @pytest.mark.parametrize('direction', [-1, 1])
 @pytest.mark.parametrize('busy', [False, True])
-def test_ctrl_tab_does_not_crash_on_embedded_update_page(window, app, direction, busy):
+def test_ctrl_tab_only_changes_the_focused_settings_window_during_updates(window, app, direction, busy):
+    from settings_sections import VISUAL_PAGE_ORDER
+
     window.show_settings()
     settings = window.settings_window
-    settings._show_update_progress('An isolated update status; no update job is running')
     settings._update_in_progress = busy
-    settings._set_settings_page(settings.settings_pages.indexOf(settings._update_progress))
-    app.processEvents()
-    assert settings._settings_page_index not in (0, 1, 2, 3, 4)
-    assert isinstance(app._keyboard_navigation._settings_tab(window, direction), bool)
     if busy:
-        assert settings.settings_pages.currentWidget() is settings._update_progress
-    settings._update_in_progress = False
+        settings._show_update_progress('checking')
+    else:
+        settings._on_update_check_result(json.dumps({'status': 'up_to_date'}))
+    panel = settings._update_progress
+    app.processEvents()
+    key = QtCore.Qt.Key_Backtab if direction < 0 else QtCore.Qt.Key_Tab
+    modifiers = QtCore.Qt.ControlModifier
+    if direction < 0:
+        modifiers |= QtCore.Qt.ShiftModifier
+    try:
+        assert panel.isWindow() and panel.isVisible()
+        QTest.keyClick(panel.browser_button, key, modifiers)
+        assert settings._settings_page_index == VISUAL_PAGE_ORDER[0]
+        QTest.keyClick(settings.settings_page_tabs[VISUAL_PAGE_ORDER[0]], key, modifiers)
+        assert settings._settings_page_index == VISUAL_PAGE_ORDER[direction]
+        assert panel.isVisible() and settings._update_in_progress is busy
+        assert not settings._update_cancel_requested.is_set()
+    finally:
+        settings._update_in_progress = False
+        panel.close()
 
 
 @pytest.mark.parametrize('mode', ['copy', 'translate'])
