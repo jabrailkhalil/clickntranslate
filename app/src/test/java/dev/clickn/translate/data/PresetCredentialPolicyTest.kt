@@ -35,8 +35,8 @@ class PresetCredentialPolicyTest {
             Case(Settings(translatorEngine = TranslatorEngine.GOOGLE, ttsEnabled = true, ttsProvider = TtsProvider.VOLCENGINE), setOf("ttsVolcengineApiKey")),
             Case(Settings(translatorEngine = TranslatorEngine.GOOGLE, ttsEnabled = true, ttsProvider = TtsProvider.MINIMAX), setOf("ttsMiniMaxApiKey")),
             Case(Settings(translatorEngine = TranslatorEngine.GOOGLE, ttsEnabled = true, ttsProvider = TtsProvider.MIMO), setOf("ttsMimoApiKey")),
-            Case(Settings(translatorEngine = TranslatorEngine.LOCAL_HY_MT2), setOf("apiKey")),
-            Case(Settings(translatorEngine = TranslatorEngine.LOCAL_SAKURA), setOf("apiKey")),
+            Case(Settings(translatorEngine = TranslatorEngine.LOCAL_HY_MT2), emptySet()),
+            Case(Settings(translatorEngine = TranslatorEngine.LOCAL_SAKURA), emptySet()),
             Case(Settings(translatorEngine = TranslatorEngine.GOOGLE_ML_KIT), emptySet()),
         )
         cases.forEachIndexed { index, case ->
@@ -48,6 +48,28 @@ class PresetCredentialPolicyTest {
             PresetCredentialPolicy.credentialFields.forEach { field ->
                 assertEquals("$index $field", "${if (field in case.fields) "saved" else "current"}-$field", restored[field]?.jsonPrimitive?.content)
             }
+        }
+    }
+
+    @Test
+    fun legacyLocalOpenAiBindingIsInertButSelectedOcrStillRequiresItsOwnCredentials() {
+        val old = Settings(baseUrl = "https://old.example/v1", apiKey = "old",
+            ocrEngine = OcrEngineKind.YOUDAO, youdaoAppKey = "ocr-id", youdaoAppSecret = "ocr-secret")
+        val legacy = PresetCredentialPolicy.capture("old", old)
+        for (local in listOf(TranslatorEngine.LOCAL_SAKURA, TranslatorEngine.LOCAL_HY_MT2)) {
+            val saved = old.copy(translatorEngine = local)
+            val preset = TranslationPresetCatalog.fromSettings("old", "Old", "Old", saved)
+            val current = old.copy(baseUrl = "https://new.example/v1", apiKey = "new", youdaoAppSecret = "changed")
+            val restored = PresetCredentialPolicy.apply(preset.id, preset.applyTo(current), legacy)
+            assertEquals(current.baseUrl, restored.baseUrl)
+            assertEquals(current.apiKey, restored.apiKey)
+            assertEquals(old.youdaoAppSecret, restored.youdaoAppSecret)
+            assertTrue(PresetCredentialPolicy.matches("old", restored, legacy))
+            assertFalse(PresetCredentialPolicy.matches("other", restored, legacy))
+            assertFalse(PresetCredentialPolicy.matches("old", restored.copy(youdaoAppSecret = "different"), legacy))
+            assertEquals(setOf("YOUDAO"), PresetCredentialPolicy.capture("old", restored).groups.keys)
+            val signedOut = PresetCredentialPolicy.apply("old", preset.applyTo(current.copy(apiKey = "")), legacy)
+            assertEquals("", signedOut.apiKey)
         }
     }
 

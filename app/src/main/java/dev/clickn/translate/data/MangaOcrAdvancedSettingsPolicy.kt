@@ -23,7 +23,7 @@ object MangaOcrAdvancedSettingsPolicy {
 
     fun normalize(preset: TranslationPreset): TranslationPreset = with(preset) {
         if (legacy(bubbleClusterGap, mangaOcrCropPaddingPx)) {
-            TranslationPresetCatalog.fromSettings(id, name, shortName, applyTo(Settings()))
+            TranslationPresetCatalog.fromSettings(id, name, shortName, applyPayloadTo(Settings()))
         } else preset
     }
 }

@@ -97,7 +97,7 @@ object TranslationPresetTransfer {
             val title = entry.name.trim()
             if (title.isEmpty() || TranslationPresetCatalog.isBuiltIn(entry.id)) continue
             val portable = TranslationPresetCatalog.fromSettings(entry.id.trim(), title,
-                entry.shortName.trim().ifEmpty { title.take(8) }, entry.applyTo(defaults))
+                entry.shortName.trim().ifEmpty { title.take(8) }, entry.applyPayloadTo(defaults))
             byName[identity(title)] = portable
         }
         return byName.values.toList()

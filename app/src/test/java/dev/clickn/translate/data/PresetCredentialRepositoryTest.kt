@@ -56,18 +56,50 @@ class PresetCredentialRepositoryTest {
         sources.zip(presets).forEach { (source, preset) -> repo.saveTranslationPreset(preset, source) }
         val reopened = fixture.repo()
         for (index in listOf(0, 1, 2, 0, 3, 4, 1)) {
+            val before = reopened.get()
             val result = requireNotNull(reopened.applyTranslationPreset(presets[index].id))
             val expected = sources[index]
-            assertEquals(expected.model, result.model)
-            assertEquals(expected.baseUrl, result.baseUrl)
-            if (expected.translatorEngine == TranslatorEngine.ANTHROPIC) assertEquals(expected.anthropicApiKey, result.anthropicApiKey)
-            else assertEquals(expected.apiKey, result.apiKey)
+            val openAi = if (expected.translatorEngine == TranslatorEngine.OPENAI) expected else before
+            val anthropic = if (expected.translatorEngine == TranslatorEngine.ANTHROPIC) expected else before
+            assertEquals(openAi.model, result.model)
+            assertEquals(openAi.baseUrl, result.baseUrl)
+            assertEquals(openAi.apiKey, result.apiKey)
+            assertEquals(anthropic.anthropicModel, result.anthropicModel)
+            assertEquals(anthropic.anthropicBaseUrl, result.anthropicBaseUrl)
+            assertEquals(anthropic.anthropicApiKey, result.anthropicApiKey)
         }
         reopened.saveTranslationPreset(presets[0], sources[0].copy(apiKey = ""))
         assertEquals("", reopened.applyTranslationPreset(presets[0].id)?.apiKey)
         assertEquals("glm-secret", reopened.applyTranslationPreset(presets[1].id)?.apiKey)
         val raw = File(fixture.root, "datastore/clickntranslate_settings.preferences_pb").readBytes().toString(Charsets.ISO_8859_1)
         listOf("deepseek-secret", "glm-secret", "other-account-secret", "anthropic-secret").forEach { assertFalse(raw.contains(it)) }
+    }
+
+    @Test
+    fun localAndBuiltInPresetsPreserveConnectionsAcrossReopenAndExplicitOnlineSelection() = runBlocking {
+        val fixture = Fixture()
+        val repo = fixture.repo()
+        val old = Settings(sourceLang = "ja", targetLang = "zh-CN", translatorEngine = TranslatorEngine.LOCAL_SAKURA,
+            baseUrl = "https://old.example/v1", apiKey = "old-key", anthropicBaseUrl = "https://old.example/messages")
+        val current = old.copy(translatorEngine = TranslatorEngine.ANTHROPIC,
+            baseUrl = "https://current.example/v1", apiKey = "current-key",
+            anthropicBaseUrl = "https://current.example/messages", anthropicApiKey = "current-anthropic")
+        val offline = preset("saved-local", old)
+        repo.saveTranslationPreset(offline, old)
+        repo.update { current.copy(translationPresets = it.translationPresets) }
+        val reopened = fixture.repo()
+        for (id in listOf(offline.id, TranslationPresetCatalog.BUILTIN_MANGA_JA_ZH)) {
+            val local = requireNotNull(reopened.applyTranslationPreset(id))
+            assertEquals(TranslatorEngine.LOCAL_SAKURA, local.translatorEngine)
+            assertTrue(id in reopened.matchingCredentialPresetIds(local))
+            assertEquals(offline.settingsHash, local.translationPresets.single { it.id == offline.id }.settingsHash)
+            reopened.selectTranslation { it.copy(translatorEngine = TranslatorEngine.OPENAI) }
+            assertEquals(current.baseUrl, reopened.get().baseUrl)
+            assertEquals(current.apiKey, reopened.get().apiKey)
+            reopened.selectTranslation { it.copy(translatorEngine = TranslatorEngine.ANTHROPIC) }
+            assertEquals(current.anthropicBaseUrl, reopened.get().anthropicBaseUrl)
+            assertEquals(current.anthropicApiKey, reopened.get().anthropicApiKey)
+        }
     }
 
     @Test

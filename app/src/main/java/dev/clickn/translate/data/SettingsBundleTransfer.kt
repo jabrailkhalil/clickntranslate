@@ -86,7 +86,7 @@ object SettingsBundleTransfer {
         val base = Settings()
         val shareableProfiles = settings.translationPresets.map { profile ->
             TranslationPresetCatalog.fromSettings(profile.id, profile.name, profile.shortName,
-                publicFields(profile.applyTo(base)))
+                publicFields(profile.applyPayloadTo(base)))
         }
         val profiles = TranslationPresetTransfer.planImport(emptyList(), shareableProfiles).importedPresets
         val layout = resolveTranslationOutputSettings(settings.translationOutputFollowRecognition,

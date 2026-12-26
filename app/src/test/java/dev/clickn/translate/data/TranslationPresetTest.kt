@@ -9,6 +9,56 @@ import org.junit.Test
 class TranslationPresetTest {
 
     @Test
+    fun switchingTranslatorsOnlyRestoresTheSelectedConnectionAndRecognizesTheProfile() {
+        fun source(label: String) = Settings(sourceLang = "ja", targetLang = "zh-CN",
+            baseUrl = "https://$label.example/v1", apiKey = "$label-openai", model = "$label-model",
+            anthropicBaseUrl = "https://$label.example/messages", anthropicApiKey = "$label-anthropic",
+            anthropicModel = "$label-anthropic-model", lingvaBaseUrl = "https://$label.example/lingva",
+            libreTranslateBaseUrl = "https://$label.example/libre", libreTranslateApiKey = "$label-libre",
+            deeplBaseUrl = "https://$label.example/deepl", deeplCustomToken = "$label-deepl", deeplBearerAuth = label == "saved")
+        val current = source("current")
+        for (engine in TranslatorEngine.entries) {
+            val saved = source("saved").copy(translatorEngine = engine)
+            val preset = TranslationPresetCatalog.fromSettings("p", "Preset", "P", saved)
+            val restored = PresetCredentialPolicy.apply(preset.id, preset.applyTo(current),
+                PresetCredentialPolicy.capture(preset.id, saved))
+            fun expected(forEngine: TranslatorEngine) = if (engine == forEngine) saved else current
+            val openAi = expected(TranslatorEngine.OPENAI)
+            assertEquals(openAi.baseUrl, restored.baseUrl)
+            assertEquals(openAi.apiKey, restored.apiKey)
+            assertEquals(openAi.model, restored.model)
+            val anthropic = expected(TranslatorEngine.ANTHROPIC)
+            assertEquals(anthropic.anthropicBaseUrl, restored.anthropicBaseUrl)
+            assertEquals(anthropic.anthropicApiKey, restored.anthropicApiKey)
+            assertEquals(anthropic.anthropicModel, restored.anthropicModel)
+            assertEquals(expected(TranslatorEngine.LINGVA).lingvaBaseUrl, restored.lingvaBaseUrl)
+            val libre = expected(TranslatorEngine.LIBRETRANSLATE)
+            assertEquals(libre.libreTranslateBaseUrl, restored.libreTranslateBaseUrl)
+            assertEquals(libre.libreTranslateApiKey, restored.libreTranslateApiKey)
+            val deepL = expected(TranslatorEngine.DEEPL)
+            assertEquals(deepL.deeplBaseUrl, restored.deeplBaseUrl)
+            assertEquals(deepL.deeplCustomToken, restored.deeplCustomToken)
+            assertEquals(deepL.deeplBearerAuth, restored.deeplBearerAuth)
+            assertTrue(engine.name, TranslationPresetCatalog.matchesSettings(preset, restored))
+            assertTrue(engine.name, TranslationPresetCatalog.matchesSettings(preset.copy(settingsHash = ""), restored))
+            assertFalse(engine.name, TranslationPresetCatalog.matchesSettings(preset, restored.copy(sourceLang = "en")))
+            if (engine == TranslatorEngine.ANTHROPIC) assertFalse(TranslationPresetCatalog.matchesSettings(
+                preset, restored.copy(anthropicBaseUrl = "https://other.example/messages")))
+        }
+    }
+
+    @Test
+    fun switchingToOfficialDeepLRetiresThePreviousCustomToken() {
+        val current = Settings(deeplBaseUrl = "https://previous.example/v1", deeplCustomToken = "previous-token")
+        val saved = Settings(translatorEngine = TranslatorEngine.DEEPL, deeplApiKey = "official")
+        val preset = TranslationPresetCatalog.fromSettings("p", "Official", "P", saved)
+        val restored = PresetCredentialPolicy.apply("p", preset.applyTo(current), PresetCredentialPolicy.capture("p", saved))
+        assertEquals("", restored.deeplBaseUrl)
+        assertEquals("", restored.deeplCustomToken)
+        assertEquals("official", restored.deeplApiKey)
+    }
+
+    @Test
     fun communityServerProfilesRestoreTheAddressAndInvalidateOldKeys() {
         val source = Settings(translatorEngine = TranslatorEngine.LIBRETRANSLATE,
             libreTranslateBaseUrl = "https://first.test", libreTranslateApiKey = "first-key",
@@ -519,7 +569,7 @@ class TranslationPresetTest {
             bubbleClusterGap = 47,
             mangaOcrCropPaddingPx = 29,
         )
-        val applied = preset.applyTo(Settings())
+        val applied = preset.applyPayloadTo(Settings())
         val rebuilt = TranslationPresetCatalog.fromSettings(
             id = preset.id,
             name = preset.name,
@@ -541,7 +591,7 @@ class TranslationPresetTest {
                 "mangaOcrCropPaddingPx" -> MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX
                 else -> presetField.get(preset)
             }
-            assertEquals("applyTo ${presetField.name}", expected, settingsField.get(applied))
+            assertEquals("applyPayloadTo ${presetField.name}", expected, settingsField.get(applied))
             assertEquals("fromSettings ${presetField.name}", expected, presetField.get(rebuilt))
         }
     }

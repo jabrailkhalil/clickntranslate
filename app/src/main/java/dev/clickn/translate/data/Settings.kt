@@ -703,7 +703,30 @@ data class TranslationPreset(
     val mangaOcrCropPaddingPx: Int = MangaOcrAdvancedSettingsPolicy.CROP_PADDING_PX,
     val settingsHash: String = ""
 ) {
+    // A profile may contain old addresses for other translators. Their credentials remain on
+    // this device, so keep each inactive connection together when switching profiles.
+    internal fun withInactiveConnections(current: Settings): TranslationPreset = copy(
+        baseUrl = if (translatorEngine == TranslatorEngine.OPENAI) baseUrl else current.baseUrl,
+        model = if (translatorEngine == TranslatorEngine.OPENAI) model else current.model,
+        anthropicBaseUrl = if (translatorEngine == TranslatorEngine.ANTHROPIC) anthropicBaseUrl else current.anthropicBaseUrl,
+        anthropicModel = if (translatorEngine == TranslatorEngine.ANTHROPIC) anthropicModel else current.anthropicModel,
+        lingvaBaseUrl = if (translatorEngine == TranslatorEngine.LINGVA) lingvaBaseUrl else current.lingvaBaseUrl,
+        libreTranslateBaseUrl = if (translatorEngine == TranslatorEngine.LIBRETRANSLATE) libreTranslateBaseUrl else current.libreTranslateBaseUrl,
+        deeplBaseUrl = if (translatorEngine == TranslatorEngine.DEEPL) deeplBaseUrl else current.deeplBaseUrl,
+        deeplProtocol = if (translatorEngine == TranslatorEngine.DEEPL) deeplProtocol else current.deeplProtocol,
+        deeplPro = if (translatorEngine == TranslatorEngine.DEEPL) deeplPro else current.deeplPro,
+        deeplBearerAuth = if (translatorEngine == TranslatorEngine.DEEPL) deeplBearerAuth else current.deeplBearerAuth,
+    )
+
     fun applyTo(settings: Settings): Settings {
+        val selected = withInactiveConnections(settings).applyPayloadTo(settings)
+        // Official DeepL has no custom endpoint to which a previous token could remain bound.
+        return if (translatorEngine == TranslatorEngine.DEEPL && deeplBaseUrl.isBlank() && settings.deeplBaseUrl.isNotBlank())
+            selected.copy(deeplCustomToken = "") else selected
+    }
+
+    /** Full payload for export, import and migration only. Live selection goes through applyTo. */
+    internal fun applyPayloadTo(settings: Settings): Settings {
         val layout = resolveTranslationOutputSettings(translationOutputFollowRecognition, translationOutputLayout, translationOutputDirection)
         return settings.copy(
             sourceLang = sourceLang, targetLang = targetLang, translatorEngine = translatorEngine,
@@ -834,9 +857,12 @@ object TranslationPresetCatalog {
     }
 
     fun matchesSettings(preset: TranslationPreset, settings: Settings) = matchesHash(preset, hashForSettings(settings))
-    fun hashForSettings(settings: Settings): String = settingsHash(capture(UNSAVED_DRAFT_ID, "", "", settings))
+    // Keep persisted hashes byte-compatible. Compare the same active connections that applyTo restores.
+    private val matchingDefaults by lazy { Settings() }
+    private fun selectionHash(preset: TranslationPreset) = settingsHash(preset.withInactiveConnections(matchingDefaults))
+    fun hashForSettings(settings: Settings): String = selectionHash(capture(UNSAVED_DRAFT_ID, "", "", settings))
     fun matchesHash(preset: TranslationPreset, settingsHash: String) =
-        settingsHash == preset.settingsHash || settingsHash == settingsHash(preset)
+        settingsHash == preset.settingsHash || settingsHash == selectionHash(preset)
 
     // The field order, float bit patterns and UTF-16 length prefixes belong to the saved hash format.
     private fun settingsHash(s: TranslationPreset): String {
@@ -1126,7 +1152,7 @@ object MangaOcrModelPolicy {
     fun normalize(preset: TranslationPreset): TranslationPreset {
         val chosen = effectiveDetectorVersion(preset.ocrEngine, preset.paddleModelVersion)
         if (chosen == preset.paddleModelVersion) return preset
-        val values = preset.applyTo(Settings()).copy(paddleModelVersion = chosen)
+        val values = preset.applyPayloadTo(Settings()).copy(paddleModelVersion = chosen)
         return TranslationPresetCatalog.fromSettings(preset.id, preset.name, preset.shortName, values)
     }
 }

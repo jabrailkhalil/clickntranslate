@@ -44,8 +44,6 @@ internal object PresetCredentialPolicy {
 
     private val translationAccounts = mapOf(
         TranslatorEngine.OPENAI to Account.OPENAI,
-        TranslatorEngine.LOCAL_SAKURA to Account.OPENAI,
-        TranslatorEngine.LOCAL_HY_MT2 to Account.OPENAI,
         TranslatorEngine.ANTHROPIC to Account.ANTHROPIC,
         TranslatorEngine.LIBRETRANSLATE to Account.LIBRETRANSLATE,
         TranslatorEngine.NIUTRANS to Account.NIUTRANS,
@@ -80,7 +78,12 @@ internal object PresetCredentialPolicy {
     fun matches(id: String, settings: Settings, record: PresetCredentialRecord?): Boolean {
         val selected = accounts(settings)
         if (record == null) return selected.all { account -> account.secrets.all { it.get(settings).isEmpty() } }
-        if (id != record.ownerId || selected.size != record.groups.size) return false
+        // Older local profiles captured an OpenAI fallback. It must neither activate an
+        // account nor make a local profile appear modified after an upgrade.
+        val legacyOpenAi = settings.translatorEngine in setOf(TranslatorEngine.LOCAL_SAKURA, TranslatorEngine.LOCAL_HY_MT2) &&
+            Account.OPENAI.name in record.groups
+        val expectedGroups = if (legacyOpenAi) selected.size + 1 else selected.size
+        if (id != record.ownerId || expectedGroups != record.groups.size) return false
         return selected.all { account ->
             val saved = record.groups[account.name] ?: return@all false
             account.identity(settings) == saved.binding && account.secrets.size == saved.values.size &&
