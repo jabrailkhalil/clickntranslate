@@ -81,19 +81,25 @@ def _inline_text(words, text_of, spaced):
     return ''.join(parts)
 
 
+def _word_gap(gap, height):
+    # Vision returns normalized coordinates. Converting both edges to pixels
+    # can put an exact 0.6-height gap a few ulps above the threshold.
+    return gap > .6 * height + 1e-8
+
+
 def _windows_gap(previous, current):
     # Unknown geometry cannot justify a space inside a Han or kana sequence.
     rects = windows_word_rects((previous, current))
     if not rects:
         return False
     a, b = rects
-    return b.x - (a.x + a.width) > .6 * max(a.height, b.height)
+    return _word_gap(b.x - (a.x + a.width), max(a.height, b.height))
 
 
 def _row_gap(previous, current):
     if previous[0] is None or current[0] is None:
         return False
-    return current[0] - (previous[0] + previous[2]) > .6 * max(previous[3], current[3])
+    return _word_gap(current[0] - (previous[0] + previous[2]), max(previous[3], current[3]))
 
 
 def positioned_line_text(rows):
@@ -317,7 +323,7 @@ def _item_gap(previous, current):
     a, b = previous[1], current[1]
     if not a or not b:
         return False
-    return b[0] - a[2] > .6 * max(a[3] - a[1], b[3] - b[1])
+    return _word_gap(b[0] - a[2], max(a[3] - a[1], b[3] - b[1]))
 
 
 def ocr_text_from_items(items, *, join_paragraphs=False):

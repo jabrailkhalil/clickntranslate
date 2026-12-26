@@ -57,6 +57,32 @@ def test_vision_receives_the_same_pixels_without_copying_an_entire_rgb_frame(vis
     vision.request.setRecognitionLanguages_.assert_called_once_with(['ru-RU', 'en-US'])
 
 
+@pytest.mark.parametrize('gap, expected', [(11.9, '東京駅'), (12, '東京駅'), (12.1, '東京 駅')])
+def test_vision_normalized_coordinates_keep_the_cjk_spacing_boundary(vision, gap, expected):
+    from ocr_text_layout import ocr_text_from_items
+
+    frame = Image.new('RGB', (1280, 720))
+    # A 20-pixel high line 10 pixels below the top of a Vision frame.
+    observations = []
+    for x, word in ((10, '東京'), (34 + gap, '駅')):
+        observation = mock.Mock()
+        candidate = mock.Mock()
+        candidate.string.return_value = word
+        candidate.confidence.return_value = .95
+        observation.topCandidates_.return_value = [candidate]
+        observation.boundingBox.return_value = SimpleNamespace(
+            origin=SimpleNamespace(x=x / frame.width, y=690 / frame.height),
+            size=SimpleNamespace(width=24 / frame.width, height=20 / frame.height))
+        observations.append(observation)
+    vision.request.results.return_value = observations
+    items = macos_ocr.recognize_image(frame, 'auto')
+    layout = ocr._recognize_image_layout(frame, 'apple vision', 'auto')
+    for paragraphs in (False, True):
+        assert ocr_text_from_items(items, join_paragraphs=paragraphs) == expected
+        blocks = ocr._group_screen_ocr_lines(layout, join_paragraphs=paragraphs)
+        assert [row[4] for row in blocks] == [expected]
+
+
 def test_unsupported_vision_language_does_not_encode_the_screenshot(vision):
     frame = Image.new('RGB', (32, 20))
     with pytest.raises(ValueError, match='does not support'):
