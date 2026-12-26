@@ -107,6 +107,23 @@ def test_restore_minimized_waiting_for_new_surface_uses_qt_instead_of_a_null_nsw
     window.setWindowState.assert_called_once_with(QtCore.Qt.WindowNoState)
 
 
+@pytest.mark.parametrize("miniaturized", [True, False])
+def test_restore_after_panel_swap_uses_the_state_of_the_current_nswindow(monkeypatch, miniaturized):
+    native = mock.Mock()
+    native.isMiniaturized.return_value = miniaturized
+    window = mock.Mock()
+    window.isMinimized.return_value = True
+    window.windowState.return_value = QtCore.Qt.WindowMinimized | QtCore.Qt.WindowActive
+    monkeypatch.setattr(desktop, '_native_window', lambda _: native)
+    desktop.restore_minimized_window(window)
+    if miniaturized:
+        native.deminiaturize_.assert_called_once_with(None)
+        window.setWindowState.assert_not_called()
+    else:
+        native.deminiaturize_.assert_not_called()
+        window.setWindowState.assert_called_once_with(QtCore.Qt.WindowActive)
+
+
 def test_app_deactivation_after_window_replacement_does_not_restore_stale_state_twice():
     native = mock.Mock()
     native.setLevel_.side_effect = RuntimeError('previous NSWindow has closed')

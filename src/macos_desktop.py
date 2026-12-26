@@ -620,7 +620,10 @@ def restore_minimized_window(window):
     """Let AppKit restore its frame without Qt forcing a subsequent zoom."""
     if window.isMinimized():
         native = _native_window(window)
-        if native is not None:
+        # A fullscreen NSPanel can be replaced while its Dock animation is
+        # pending. The new NSWindow may already be normal while Qt still
+        # reports minimized. AppKit sends no restore event in that case.
+        if native is not None and native.isMiniaturized():
             native.deminiaturize_(None)
         else:
             from PyQt5.QtCore import Qt

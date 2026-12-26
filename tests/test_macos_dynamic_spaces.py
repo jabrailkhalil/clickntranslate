@@ -189,6 +189,7 @@ def test_borderless_front_application_with_no_presentation_flag(monkeypatch, coc
 def test_native_output_and_shortcut_above_another_apps_fullscreen_space(tmp_path, monkeypatch):
     import AppKit
     import Quartz
+    from PyQt5 import sip
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QApplication
     import dynamic_workspace
@@ -293,8 +294,18 @@ app.run()
                     for label, widget in (('main', owner), ('output', overlay), ('controls', controls),
                                           ('wheel', wheel), ('selector', selector)):
                         if widget is not None:
+                            # Diagnostics should keep the original timeout even after
+                            # the selector has been disposed by Qt on Escape.
+                            if sip.isdeleted(widget):
+                                ours[label] = 'deleted'
+                                continue
                             native = desktop._native_window(widget)
+                            if native is None:
+                                ours[label] = 'no native surface'
+                                continue
                             ours[label] = dict(number=int(native.windowNumber()), level=int(native.level()),
+                                               qt_visible=widget.isVisible(), qt_minimized=widget.isMinimized(),
+                                               miniaturized=bool(native.isMiniaturized()),
                                                collection=int(native.collectionBehavior()), style=int(native.styleMask()),
                                                visible=bool(native.isVisible()), active_space=bool(native.isOnActiveSpace()),
                                                key=bool(native.isKeyWindow()), can_key=bool(native.canBecomeKeyWindow()),
