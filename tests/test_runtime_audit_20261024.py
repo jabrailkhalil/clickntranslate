@@ -339,6 +339,11 @@ def test_area_failure_can_retry_in_the_same_workspace_without_another_ocr(area_o
         assert dialog.translate_button.isEnabled() and not dialog.copy_button.isEnabled()
         assert 'Lingva' in dialog.status_label.toolTip()
         dialog.engine_combo.setCurrentIndex(dialog.engine_combo.findData('google'))
+        QApplication.processEvents()
+        translate.assert_not_called()
+        assert dialog.source_edit.toPlainText() == worker.text
+        assert dialog.translate_button.isEnabled()
+        dialog.translate_button.click()
         _wait_for(lambda: dialog.text_edit.toPlainText() == 'الفقرة المترجمة')
         assert translate.call_args.args == ('Recognized paragraph', 'en', 'ar')
         assert translate.call_args.kwargs['engine'] == 'google'
