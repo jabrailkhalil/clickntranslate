@@ -53,6 +53,30 @@ def test_status_glyphs_stay_centered_in_the_colored_disc(monkeypatch):
         box.deleteLater()
 
 
+def test_message_box_status_glyphs_are_optically_centered():
+    _app()
+    for icon in (StyledMessageBox.Question, StyledMessageBox.Warning, StyledMessageBox.Critical):
+        box = StyledMessageBox()
+        box.setIcon(icon)
+        pixmap = box._status_pixmap()
+        image = pixmap.toImage()
+        dpr = image.devicePixelRatio()
+        white = [
+            (x, y)
+            for y in range(image.height())
+            for x in range(image.width())
+            if (color := image.pixelColor(x, y)).red() > 240
+            and color.green() > 240 and color.blue() > 240
+        ]
+        assert white, icon
+        xs = [x for x, _ in white]
+        ys = [y for _, y in white]
+        center_x = image.width() / 2
+        center_y = image.height() / 2
+        assert abs((min(xs) + max(xs) + 1) / 2 - center_x) <= dpr, icon
+        assert abs((min(ys) + max(ys) + 1) / 2 - center_y) <= dpr, icon
+
+
 def test_external_message_style_cannot_remove_shared_chrome():
     _app()
     box = StyledMessageBox()

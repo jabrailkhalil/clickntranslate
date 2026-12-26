@@ -178,6 +178,7 @@ class UiScalingTest(unittest.TestCase):
         self.assertEqual(self.window.title_bar.width(), canvas_width)
         self.assertEqual(self.window.close_button.geometry().right(), canvas_width - 10 - 1)
         self.assertEqual(self.window.flag_button.x(), 6)
+        self.assertEqual(self.window.theme_button.x(), self.window.flag_button.x() + 36)
 
     def test_clicks_and_multiline_typing_reach_the_scaled_controls(self):
         self.window.set_ui_scale_percent(175)
@@ -203,6 +204,11 @@ class UiScalingTest(unittest.TestCase):
             self.window.toggle_theme()
         title = self.window.title_bar
         bounds = title.fontMetrics().boundingRect(title.text())
+        # Dark-theme ink is a soft violet-tinted off-white, so every anti-aliased
+        # pixel lies between that ink and the gray header without extra fringing.
+        ink = QColor(main.THEMES[self.window.current_theme]['text_color'])
+        ink_spread = max(ink.red(), ink.green(), ink.blue()) - min(ink.red(), ink.green(), ink.blue())
+        allowed_spread = max(1, ink_spread + 1)
         for percent in (80, 100, 137, 150, 200):
             with self.subTest(percent=percent):
                 self.window.set_ui_scale_percent(percent)
@@ -218,7 +224,7 @@ class UiScalingTest(unittest.TestCase):
                     for x in range(round(top_left.x() * ratio), round(bottom_right.x() * ratio)):
                         color = picture.pixelColor(x, y)
                         self.assertLessEqual(max(color.red(), color.green(), color.blue()) -
-                                             min(color.red(), color.green(), color.blue()), 1)
+                                             min(color.red(), color.green(), color.blue()), allowed_spread)
                         shades.add(color.red())
                 self.assertGreater(len(shades), 10)
                 self.assertGreater(max(shades) - min(shades), 100)

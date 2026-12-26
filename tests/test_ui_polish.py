@@ -584,11 +584,12 @@ def test_preview_click_opens_current_assistant_settings(app, monkeypatch):
     app.processEvents()
     try:
         preview = window.assistant_preview
-        def choose_settings(box):
-            next(button for button in box.findChildren(QtWidgets.QPushButton)
-                 if box.buttonRole(button) == main.QMessageBox.AcceptRole).click()
-        with mock.patch.object(main.QMessageBox, 'exec_', choose_settings):
-            preview.button.click()
+        preview.button.click()
+        app.processEvents()
+        prompt = window._mascot_settings_prompt
+        assert prompt is not None and prompt.isVisible()
+        next(button for button in prompt.findChildren(QtWidgets.QPushButton)
+             if prompt.buttonRole(button) == main.QMessageBox.AcceptRole).click()
         app.processEvents()
         assert preview._choice_dialog is None
         app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)

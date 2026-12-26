@@ -5,13 +5,22 @@ uses two columns in a wide window and stacks the fields when narrowed. Both
 fields accept plain-text editing with independent undo; long lines, including
 unbroken words and URLs, wrap inside their own scrollable editor.
 
-The language selectors belong to their respective fields. Swap exchanges both
-languages **and the current edited texts**, then translates the new source.
-Typing does not automatically send text to a provider. The Translate button and
-Ctrl+Enter (Command+Enter on macOS through Qt's native mapping) translate the
-current source; ordinary Enter inserts a new line. Copy always copies the
-current output. Editing source and output no longer requires changing tabs or
-guessing why the bottom action changed from Google search to translation.
+Each language selector belongs to its own field. Swap exchanges the languages
+and the current texts. Switching languages or providers keeps unsubmitted drafts
+local. By default, press Translate or Ctrl+Enter to submit the current text.
+
+**Translate as I type** is off by default. When you enable it in Translation
+settings, the selected engine receives source edits after a pause in the
+translation window. Online engines and APIs receive this text over the internet.
+The delay (`auto_translate_delay_ms`, 0.2–5 s, default 0.6 s) is independent of the
+Dynamic translation interval. Offline engines use that delay directly. Online
+and API providers wait at least one second between automatic requests. Further
+edits restart the timer. Automatic requests leave history and the clipboard
+untouched and report missing providers in the status line. Editing the result
+or clearing the source cancels the timer.
+
+Press Translate or Ctrl+Enter (Command+Enter on macOS) to send immediately.
+Enter inserts a new line. Copy always copies the current output.
 
 Every request captures its source text, language pair and selected engine. An
 edit, another language selection, a swap or closing the window cancels that

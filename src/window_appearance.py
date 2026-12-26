@@ -55,13 +55,37 @@ def themed_stylesheet(style, dark):
                     if not dark and light > 140:
                         return '#302837'
                     if dark and light < 120:
-                        return '#f1edf5'
+                        from theme_presets import SOFT_WHITE
+                        return SOFT_WHITE
                 return token.group()
             return name + ':' + _COLOUR.sub(colour, value)
         return '{' + re.sub(r'([\w-]+)\s*:\s*([^;{}]+)', declaration, body) + '}'
     if style.strip() and '{' not in style:
-        return re.sub(r'\{([^{}]*)\}', block, '{' + style + '}')[1:-1]
-    return re.sub(r'\{([^{}]*)\}', block, style)
+        result = re.sub(r'\{([^{}]*)\}', block, '{' + style + '}')[1:-1]
+    else:
+        result = re.sub(r'\{([^{}]*)\}', block, style)
+    return _customize_theme_output(result, dark)
+
+
+def _customize_theme_output(style, dark):
+    """Map the historical neutral substitutions onto an active custom preset."""
+    from theme_presets import active_theme, is_dark_theme
+    from classic_style import classic_palette
+    active = active_theme()
+    if not active or is_dark_theme(active) != bool(dark):
+        return style
+    colors = classic_palette(dark, theme=active)
+    replacements = {
+        '#f2eef5': colors['field'], '#e9e4ed': colors['card'],
+        '#1d1a22': colors['field'], '#141217': colors['background'],
+        '#9684a6': colors['border'], '#776585': colors['border'],
+        '#302837': colors['text'], '#f1edf5': colors['text'],
+        '#f4f6fb': colors['text'], '#f2f2f2': colors['text'],
+        '#f7f7f7': colors['text'], '#f2eff6': colors['text'],
+    }
+    for source, target in replacements.items():
+        style = re.sub(re.escape(source), target, style, flags=re.IGNORECASE)
+    return style
 
 
 def scaled_stylesheet(style, factor):
@@ -101,7 +125,8 @@ class DialogAppearance(QtCore.QObject):
         app.installEventFilter(self)
         app.setProperty('ui_theme', theme)
         from styled_dialogs import install_tooltip_style
-        install_tooltip_style(app, theme != 'Светлая')
+        from theme_presets import is_dark_theme
+        install_tooltip_style(app, is_dark_theme(theme))
 
     def _eligible(self, window):
         return (isinstance(window, (QtWidgets.QDialog, QtWidgets.QMenu)) and window.isWindow()
@@ -230,7 +255,8 @@ class DialogAppearance(QtCore.QObject):
         if not changed:
             return
         from styled_dialogs import install_tooltip_style
-        install_tooltip_style(self.app, self.theme != 'Светлая')
+        from theme_presets import is_dark_theme
+        install_tooltip_style(self.app, is_dark_theme(self.theme))
         for window in list(self.app.topLevelWidgets()):
             if self._eligible(window) and (window.isVisible() or window in self._windows):
                 self.apply(window)
@@ -295,7 +321,8 @@ class DialogAppearance(QtCore.QObject):
                 if callable(refresh):
                     refresh(self.theme)
                 elif hasattr(window, '_dark') and callable(getattr(window, '_apply_style', None)):
-                    window._dark = self.theme != 'Светлая'
+                    from theme_presets import is_dark_theme
+                    window._dark = is_dark_theme(self.theme)
                     window._apply_style()
                 state['theme'] = self.theme
             # Preserve resizing done by the user between scale changes.
@@ -349,7 +376,8 @@ class DialogAppearance(QtCore.QObject):
                 elif isinstance(widget, QtWidgets.QLabel) and '<' in widget.text():
                     if widget.text() != record.get('last_html'):
                         record['html'] = widget.text()
-            dark = self.theme != 'Светлая'
+            from theme_presets import is_dark_theme
+            dark = is_dark_theme(self.theme)
             if 'title_height' in state:
                 window._TITLE_HEIGHT = round(state['title_height'] * factor)
             for widget in widgets:
@@ -391,11 +419,13 @@ class DialogAppearance(QtCore.QObject):
                 # Bypass message-box style composition: its source stays unscaled.
                 QtWidgets.QWidget.setStyleSheet(widget, style)
                 palette = widget.palette()
-                for role, colour in ((QtGui.QPalette.Window, '#161319' if dark else '#eee9f2'),
-                                     (QtGui.QPalette.Base, '#201c25' if dark else '#faf8fc'),
-                                     (QtGui.QPalette.Text, '#f1edf5' if dark else '#302837'),
-                                     (QtGui.QPalette.WindowText, '#f1edf5' if dark else '#302837'),
-                                     (QtGui.QPalette.ButtonText, '#f1edf5' if dark else '#302837')):
+                from theme_presets import chrome_tokens
+                tokens = chrome_tokens(self.theme)
+                for role, colour in ((QtGui.QPalette.Window, tokens['dialog_window']),
+                                     (QtGui.QPalette.Base, tokens['dialog_base']),
+                                     (QtGui.QPalette.Text, tokens['dialog_text']),
+                                     (QtGui.QPalette.WindowText, tokens['dialog_text']),
+                                     (QtGui.QPalette.ButtonText, tokens['dialog_text'])):
                     palette.setColor(role, QtGui.QColor(colour))
                 if isinstance(widget, QtWidgets.QLineEdit):
                     # Repolishing a Qt 5 stylesheet restores a half-transparent
@@ -463,7 +493,8 @@ class DialogAppearance(QtCore.QObject):
                 self._windows[menu] = state
             elif menu.styleSheet() != state['last_style']:
                 state['style'] = menu.styleSheet()
-            dark = self.theme != 'Светлая'
+            from theme_presets import is_dark_theme
+            dark = is_dark_theme(self.theme)
             if state['style']:
                 style = themed_stylesheet(state['style'], dark)
             else:
@@ -511,7 +542,8 @@ def refresh_window_appearance(percent=None, theme=None):
     elif app is not None and theme is not None:
         app.setProperty('ui_theme', theme)
         from styled_dialogs import install_tooltip_style
-        install_tooltip_style(app, theme != 'Светлая')
+        from theme_presets import is_dark_theme
+        install_tooltip_style(app, is_dark_theme(theme))
 
 
 def scale_native_controls(root, factor):
@@ -559,7 +591,9 @@ def style_capture_controls(overlay, config, controls):
     app = QtWidgets.QApplication.instance()
     if app is not None and 'button_tooltips_enabled' in config:
         app.setProperty('buttonTooltipsEnabled', bool(config['button_tooltips_enabled']))
-    dark = config.get('theme', 'Темная') != 'Светлая'
+    from theme_presets import is_dark_theme
+    capture_theme = config.get('theme', 'Темная')
+    dark = is_dark_theme(capture_theme)
     for widget in controls:
         if widget.property('capture_base_size') is None:
             widget.setProperty('capture_base_size', widget.size())
@@ -580,7 +614,7 @@ def style_capture_controls(overlay, config, controls):
     overlay.setProperty('ui_effective_scale', factor)
     for widget in controls:
         if isinstance(widget, CaptureLanguageCombo):
-            widget.set_capture_theme(dark, config.get('interface_language', 'en'), factor)
+            widget.set_capture_theme(dark, config.get('interface_language', 'en'), factor, theme=capture_theme)
             continue
         if isinstance(widget, QtWidgets.QComboBox):
             style = compact_combo_style(dark) + """
@@ -589,7 +623,7 @@ def style_capture_controls(overlay, config, controls):
             """
             if isinstance(widget, DropDownCombo):
                 widget.setMaxVisibleItems(9)
-                widget.set_popup_background(classic_palette(dark)['field'])
+                widget.set_popup_background(classic_palette(dark, theme=capture_theme)['field'])
             # Reserve the icon, the language code and the chevron separately.
             # The settings-field padding hid the code in these compact fields.
             widget.setFixedSize(round(max(112, widget.property('capture_base_size').width()) * factor), round(44 * factor))
@@ -597,10 +631,12 @@ def style_capture_controls(overlay, config, controls):
         else:
             style = button_qss(dark, 'secondary',
                                selector='QToolButton' if isinstance(widget, QtWidgets.QToolButton) else 'QPushButton',
-                               icon=isinstance(widget, QtWidgets.QToolButton), compact=True)
+                               icon=isinstance(widget, QtWidgets.QToolButton), compact=True,
+                               theme=capture_theme)
             widget.setFixedSize(round(max(36, widget.property('capture_base_size').width()) * factor), round(36 * factor))
             widget.setIconSize(widget.property('capture_base_icon') * factor)
         widget.setStyleSheet(scaled_stylesheet(style, factor))
         palette = widget.palette()
-        palette.setColor(QtGui.QPalette.ButtonText, QtGui.QColor('#f1edf5' if dark else '#302837'))
+        from theme_presets import chrome_tokens
+        palette.setColor(QtGui.QPalette.ButtonText, QtGui.QColor(chrome_tokens(capture_theme)['dialog_text']))
         widget.setPalette(palette)

@@ -2,6 +2,13 @@
 
 LANGUAGES = ('en', 'ru', 'es', 'de', 'fr', 'zh', 'pt', 'it', 'ar', 'tr', 'hi', 'id')
 HINTS = {
+    'auto_translate_delay': (
+        'Wait this long after source text changes before translating automatically. Offline engines use this delay; online engines wait at least one second.',
+        'Ждать столько после изменения исходного текста перед автопереводом. Офлайн-движки используют эту задержку; онлайн-движки ждут не менее секунды.',
+        'Espera este tiempo tras cambiar el texto original antes de traducir automáticamente. Los motores sin conexión usan este retraso; los motores en línea esperan al menos un segundo.',
+        'So lange nach einer Änderung des Ausgangstextes warten, bevor automatisch übersetzt wird. Offline-Engines nutzen diese Verzögerung; Online-Engines warten mindestens eine Sekunde.',
+        'Attendre ce délai après une modification du texte source avant de traduire automatiquement. Les moteurs hors ligne utilisent ce délai ; les moteurs en ligne attendent au moins une seconde.',
+        '源文本更改后等待这段时间再自动翻译。离线引擎使用这个等待时间；在线引擎至少等待一秒。', 'Aguarde esse tempo após alterar o texto original antes de traduzir automaticamente. Mecanismos off-line usam esse atraso; mecanismos on-line aguardam pelo menos um segundo.', 'Attendi questo intervallo dopo una modifica del testo sorgente prima di tradurre automaticamente. I motori offline usano questo ritardo; i motori online attendono almeno un secondo.', 'انتظر هذه المدة بعد تغيير النص الأصلي قبل الترجمة التلقائية. تستخدم المحركات دون اتصال هذا التأخير؛ وتنتظر المحركات عبر الإنترنت ثانية واحدة على الأقل.', 'Kaynak metin değiştikten sonra otomatik çevirmeden önce bu süre kadar bekle. Çevrimdışı motorlar bu gecikmeyi kullanır; çevrimiçi motorlar en az bir saniye bekler.', 'स्रोत टेक्स्ट बदलने के बाद स्वचालित अनुवाद से पहले इतना इंतज़ार करें। ऑफ़लाइन इंजन यह विलंब लगाते हैं; ऑनलाइन इंजन कम से कम एक सेकंड रुकते हैं।', 'Tunggu selama ini setelah teks sumber berubah sebelum menerjemahkan otomatis. Mesin luring memakai jeda ini; mesin daring menunggu setidaknya satu detik.'),
     'hover_tips': (
         'Show explanations when you hold the pointer over a control.',
         'Показывать пояснения, когда указатель задерживается на элементе интерфейса.',
@@ -115,6 +122,13 @@ HINTS = {
         'Den Desktop-Begleiter an seine gespeicherte Position zurücksetzen.',
         'Ramener le compagnon à sa position enregistrée sur le bureau.',
         '将桌面吉祥物移回已保存的位置。', 'Retornar o mascote à posição salva na área de trabalho.', 'Riporta la mascotte alla posizione salvata sul desktop.', 'إعادة رفيق سطح المكتب إلى موضعه المحفوظ.', 'Masaüstü maskotunu kayıtlı konumuna taşır.', 'डेस्कटॉप मास्कॉट सहेजी जगह लौटाएँ।', 'Kembalikan maskot desktop ke posisi tersimpan.'),
+    'scroll': (
+        'Scroll to see more settings.',
+        'Прокрутите, чтобы увидеть остальные настройки.',
+        'Desplázate para ver más ajustes.',
+        'Scrollen, um weitere Einstellungen zu sehen.',
+        'Faites défiler pour voir plus de réglages.',
+        '拖动以查看更多设置。', 'Role para ver mais configurações.', 'Scorri per vedere altre impostazioni.', 'مرّر لرؤية المزيد من الإعدادات.', 'Diğer ayarları görmek için kaydırın.', 'और सेटिंग्स देखने के लिए स्क्रॉल करें।', 'Gulir untuk melihat pengaturan lainnya.'),
     'shadow_mode': (
         'Hide the main window and keep translation hotkeys available through the system tray.',
         'Скрыть главное окно и продолжить перевод горячими клавишами. Вернуть окно можно из трея.',

@@ -6,6 +6,7 @@ from classic_style import classic_palette
 from styled_dialogs import tooltip_text
 from languages import LANGUAGES, LOCALIZED_LANGUAGE_NAMES
 from language_search import SEARCH_TEXT, language_search_key
+from ui_scaling import AlignedLabel, ScaledIconToolButton
 
 
 _PICKER_LABELS = {
@@ -124,7 +125,7 @@ class InterfaceLanguagePicker(QtWidgets.QFrame):
         for control in self.search.findChildren(QtWidgets.QAbstractButton):
             control.installEventFilter(self)
         row.addWidget(self.search)
-        self.close_button = QtWidgets.QToolButton(self.header)
+        self.close_button = ScaledIconToolButton(self.header)
         self.close_button.setText('×')
         self.close_button.setFixedSize(24, 24)
         self.close_button.setFocusPolicy(QtCore.Qt.TabFocus)
@@ -178,7 +179,7 @@ class InterfaceLanguagePicker(QtWidgets.QFrame):
             flag.setFixedSize(18, 18)
             flag.setAlignment(QtCore.Qt.AlignCenter)
             content.addWidget(flag)
-            label = QtWidgets.QLabel(name, cell)
+            label = AlignedLabel(name, cell)
             label.setObjectName('interfaceLanguageName')
             label.setLayoutDirection(QtCore.Qt.RightToLeft if code.split('-')[0] in ('ar', 'he', 'fa', 'ur')
                                      else QtCore.Qt.LeftToRight)

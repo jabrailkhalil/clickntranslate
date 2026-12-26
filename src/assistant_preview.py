@@ -6,6 +6,7 @@ from assistant_art import art_path, mascot_id, load_custom_art
 from assistant_text import assistant_text, companion_display_name
 from assistant_motion import PetMotion
 from button_styles import button_qss
+from theme_presets import is_dark_theme
 from ui_scaling import ScaledIconButton
 
 
@@ -42,7 +43,7 @@ class AssistantPreview(QtWidgets.QWidget):
         self.button.setIconSize(QtCore.QSize(24, 24))
         self.button.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.button.setCursor(QtCore.Qt.PointingHandCursor)
-        self.button.setStyleSheet(button_qss(getattr(activity_owner, 'current_theme', '') != 'Светлая',
+        self.button.setStyleSheet(button_qss(is_dark_theme(getattr(activity_owner, 'current_theme', '')),
                                              'quiet', icon=True))
         self.button.clicked.connect(self.settings_requested)
         # Retain the shared activity API without a repaint timer or atlas decode.

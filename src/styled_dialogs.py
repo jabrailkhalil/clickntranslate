@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from button_styles import standard_buttons
+from theme_presets import SOFT_WHITE
 from scrollbar_styles import scrollbar_stylesheet, install_scrollbar_theme
-from ui_scaling import native_window_parent, interface_scale_factor, paint_centered_glyph
+from ui_scaling import native_window_parent, interface_scale_factor, paint_centered_glyph, ScaledIconToolButton
 from dialog_text import LANGUAGES as DIALOG_LANGUAGES, dialog_action_text
 
 import ctypes
@@ -66,9 +67,15 @@ def tooltip_stylesheet(dark=None, *, use_palette=False) -> str:
     if dark is None:
         dark = _uses_dark_theme()
     background, foreground, border = (
-        ("#303030", "#f2f2f2", "#505050") if dark else
+        ("#303030", SOFT_WHITE, "#505050") if dark else
         ("#f7f7f7", "#252525", "#c9c9c9")
     )
+    from theme_presets import active_theme, chrome_tokens, is_dark_theme
+    active = active_theme()
+    if active and is_dark_theme(active) == bool(dark):
+        tokens = chrome_tokens(active)
+        background, foreground, border = (
+            tokens['tooltip_bg'], tokens['tooltip_text'], tokens['tooltip_border'])
     if QtWidgets.QApplication.instance() is not None:
         family = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont).family()
     else:
@@ -312,7 +319,7 @@ def _paint_hover_tooltip(widget):
     owner = widget.property('_q_stylesheet_parent')
     dark = _uses_dark_theme(owner if isinstance(owner, QtWidgets.QWidget) else widget)
     background, foreground, border = (
-        ('#303030', '#f2f2f2', '#505050') if dark else
+        ('#303030', SOFT_WHITE, '#505050') if dark else
         ('#f7f7f7', '#252525', '#c9c9c9')
     )
     painter = QtGui.QPainter(widget)
@@ -599,7 +606,7 @@ def install_tooltip_style(app=None, dark=None) -> None:
     install_scrollbar_theme(app, _uses_dark_theme)
     palette = QtWidgets.QToolTip.palette()
     palette.setColor(QtGui.QPalette.ToolTipBase, QtGui.QColor('#303030' if dark else '#f7f7f7'))
-    palette.setColor(QtGui.QPalette.ToolTipText, QtGui.QColor('#f2f2f2' if dark else '#252525'))
+    palette.setColor(QtGui.QPalette.ToolTipText, QtGui.QColor(SOFT_WHITE if dark else '#252525'))
     palette.setColor(QtGui.QPalette.Mid, QtGui.QColor('#505050' if dark else '#c9c9c9'))
     QtWidgets.QToolTip.setPalette(palette)
     font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont)
@@ -686,13 +693,11 @@ def _uses_dark_theme(widget=None) -> bool:
     if not value:
         app = QtWidgets.QApplication.instance()
         value = str(app.property('ui_theme') or _theme_value(app.activeWindow())) if app is not None else ""
-    value = value.lower()
-    if any(marker in value for marker in ("свет", "light")):
-        return False
-    if any(marker in value for marker in ("тем", "dark")):
+    if not value:
+        # The application's default and release screenshots use the dark theme.
         return True
-    # The application's default and release screenshots use the dark theme.
-    return True
+    from theme_presets import is_dark_theme
+    return is_dark_theme(value)
 
 
 #: The accent used by every purple control in the application.
@@ -753,7 +758,10 @@ class AccentControlStyle(QtWidgets.QProxyStyle):
         half = size / 2.0
         enabled = bool(option.state & QtWidgets.QStyle.State_Enabled)
 
-        color = QtGui.QColor(ACCENT_LIGHT if self.dark else "#6c5b8c")
+        from theme_presets import custom_classic_palette
+        custom = custom_classic_palette(self.dark)
+        color = QtGui.QColor(custom['accent_text'] if custom else
+                             (ACCENT_LIGHT if self.dark else "#6c5b8c"))
         if not enabled:
             color.setAlpha(110)
 
@@ -779,18 +787,26 @@ class AccentControlStyle(QtWidgets.QProxyStyle):
         checked = bool(state & QtWidgets.QStyle.State_On)
         partially = bool(state & QtWidgets.QStyle.State_NoChange)
 
-        if self.dark:
-            empty, border = QtGui.QColor("#17181d"), QtGui.QColor("#4b415d")
+        from theme_presets import custom_classic_palette
+        custom = custom_classic_palette(self.dark)
+        if custom:
+            empty = QtGui.QColor(custom['field'])
+            border = QtGui.QColor(custom['border'])
+            accent, accent_hover = custom['accent'], custom['accent_hover']
         else:
-            empty, border = QtGui.QColor("#ffffff"), QtGui.QColor("#c9bdd8")
+            if self.dark:
+                empty, border = QtGui.QColor("#17181d"), QtGui.QColor("#4b415d")
+            else:
+                empty, border = QtGui.QColor("#ffffff"), QtGui.QColor("#c9bdd8")
+            accent, accent_hover = ACCENT, ACCENT_HOVER
 
         if checked or partially:
-            fill = QtGui.QColor(ACCENT)
-            border = QtGui.QColor(ACCENT_HOVER)
+            fill = QtGui.QColor(accent)
+            border = QtGui.QColor(accent_hover)
         else:
             fill = empty
             if hovered:
-                border = QtGui.QColor(ACCENT_HOVER)
+                border = QtGui.QColor(accent_hover)
 
         if not enabled:
             fill.setAlpha(110)
@@ -1011,7 +1027,7 @@ class _TitleBar(QtWidgets.QFrame):
         self.title_label.setObjectName("styledMessageTitle")
         layout.addWidget(self.title_label, 1)
 
-        self.close_button = QtWidgets.QToolButton(self)
+        self.close_button = ScaledIconToolButton(self)
         self.close_button.setObjectName("styledMessageClose")
         self.close_button.setText("×")
         self.close_button.setCursor(QtCore.Qt.PointingHandCursor)
@@ -1163,7 +1179,7 @@ class StyledMessageBox(QtWidgets.QMessageBox):
                 border-bottom: 1px solid #29292d;
             }}
             QLabel#styledMessageTitle {{
-                color: #f7f7f7;
+                color: {SOFT_WHITE};
                 background: transparent;
                 border: none;
                 font-size: 13px;
@@ -1182,7 +1198,7 @@ class StyledMessageBox(QtWidgets.QMessageBox):
                 font-weight: 300;
             }}
             QToolButton#styledMessageClose:hover {{
-                color: #ffffff;
+                color: {SOFT_WHITE};
                 background: #c42b1c;
             }}
             QWidget#styledMessageBox QLabel {{
@@ -1212,11 +1228,11 @@ class StyledMessageBox(QtWidgets.QMessageBox):
             }}
             QWidget#styledMessageBox QPushButton:pressed {{
                 background: #735397;
-                color: #ffffff;
+                color: {SOFT_WHITE};
             }}
             QWidget#styledMessageBox QPushButton:default {{
                 background: #7959a0;
-                color: #ffffff;
+                color: {SOFT_WHITE};
                 border-color: #a985d2;
             }}
         """

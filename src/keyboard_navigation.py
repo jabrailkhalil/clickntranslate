@@ -1,4 +1,5 @@
 """Keyboard access for native dialogs and the scaled main-window canvas."""
+from theme_presets import chrome_tokens, is_dark_theme
 import weakref
 import sys
 
@@ -264,8 +265,9 @@ class _FocusRing(QtWidgets.QWidget):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        dark = QtWidgets.QApplication.instance().property('ui_theme') != 'Светлая'
-        painter.setPen(QtGui.QPen(QtGui.QColor('#c5ace3' if dark else '#79569b'), 1.5))
+        dark = is_dark_theme(QtWidgets.QApplication.instance().property('ui_theme'))
+        from classic_style import classic_palette
+        painter.setPen(QtGui.QPen(QtGui.QColor(classic_palette(dark)['accent_text']), 1.5))
         painter.setBrush(QtCore.Qt.NoBrush)
         painter.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
 

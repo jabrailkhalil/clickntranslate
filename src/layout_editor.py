@@ -1133,7 +1133,7 @@ class LayoutEditorPanel(QtWidgets.QWidget):
 
     def _build_ui(self):
         self.setStyleSheet(
-            "QWidget { background:#17141c; color:#f7f3fb; font:14px 'Segoe UI'; }"
+            "QWidget { background:#17141c; color:#eee7f5; font:14px 'Segoe UI'; }"
             "QComboBox, QSpinBox, QLineEdit { min-height:30px; border:1px solid #68547d;"
             " border-radius:7px; padding:2px 8px; background:#241e2d; }"
             "QPushButton { min-height:30px; }"

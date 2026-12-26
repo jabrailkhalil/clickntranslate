@@ -1,8 +1,10 @@
 """API connection editor embedded in the language package manager."""
+from theme_presets import chrome_tokens, is_dark_theme
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
                             QLineEdit, QPushButton, QScrollArea, QFrame)
 from api_providers import PROVIDERS, BY_KEY, profile, validate_url, ProviderError
+from ui_scaling import AlignedLabel
 
 _KEYS = ('connections', 'service', 'address', 'key', 'model', 'vision', 'direct',
          'save', 'back', 'delete', 'saved', 'session', 'help', 'stored', 'empty')
@@ -442,7 +444,7 @@ class ProviderSettingsPage(QWidget):
             widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             widget.setAccessibleName(tr(name).rstrip(':： '))
             widget.setToolTip(tooltip_text(tr('help') if name == 'service' else tr(name)))
-            label = QLabel(tr(name), content)
+            label = AlignedLabel(tr(name), content)
             label.setBuddy(widget)
             label.setMinimumWidth(label.sizeHint().width())
             self.labels.append(label)
@@ -451,7 +453,7 @@ class ProviderSettingsPage(QWidget):
         self.usage.setFixedHeight(28)
         self.usage.setAccessibleName(connection_text(self.lang, 0))
         self.usage.setToolTip(tooltip_text(tr('help')))
-        label = QLabel(connection_text(self.lang, 0), content)
+        label = AlignedLabel(connection_text(self.lang, 0), content)
         label.setBuddy(self.usage)
         self.labels.append(label)
         form.addRow(label, self.usage)
@@ -514,7 +516,7 @@ class ProviderSettingsPage(QWidget):
         from styled_dialogs import install_accent_controls, set_widget_stylesheet
         from button_styles import standard_buttons
         from classic_style import classic_palette
-        dark = self.app.current_theme != 'Светлая'
+        dark = is_dark_theme(self.app.current_theme)
         colors = classic_palette(dark)
         field, text, border, muted = (colors[key] for key in ('field', 'text', 'border', 'muted'))
         if not dark:

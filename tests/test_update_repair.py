@@ -11,7 +11,18 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@unittest.skipUnless(os.name == "nt", "The update repair tool is Windows-only")
+def _elevated_windows_session():
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+@unittest.skipUnless(_elevated_windows_session(),
+                     "The update repair tool needs an elevated Windows session")
 class TestUpdateRepair(unittest.TestCase):
     def test_repair_installs_full_package_and_keeps_user_data(self):
         powershell = shutil.which("powershell.exe") or shutil.which("powershell")

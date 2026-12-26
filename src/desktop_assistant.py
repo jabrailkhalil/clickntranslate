@@ -3,6 +3,7 @@
 No keyboard hooks, screen polling, translation engine or network access lives
 here. Capture ownership hides both windows before the first screenshot.
 """
+from theme_presets import chrome_tokens, is_dark_theme
 import logging
 import math
 import sys
@@ -704,7 +705,7 @@ class DesktopAssistant(QtCore.QObject):
         factor = desktop_control_scale(screen)
         available = screen.availableGeometry()
         menu_factor = min(factor, available.width()/360, available.height()/360)
-        context = (self.owner.current_interface_language, self.owner.current_theme != 'Светлая', menu_factor,
+        context = (self.owner.current_interface_language, is_dark_theme(self.owner.current_theme), menu_factor,
                    preferences['desktop_assistant_behavior'], preferences['desktop_assistant_appearance'],
                    preferences['desktop_assistant_mascot'], tuple(preferences['desktop_assistant_actions']))
         if context != self._context:

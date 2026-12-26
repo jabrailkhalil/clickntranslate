@@ -1,10 +1,10 @@
 """Compact value controls with bounded arrows and a centered value."""
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui_scaling import ScaleArrowButton
+from ui_scaling import AlignedLineEdit, ScaleArrowButton
 
 
-class _NumberEdit(QtWidgets.QLineEdit):
+class _NumberEdit(AlignedLineEdit):
     def focusOutEvent(self, event):
         self._select_after_click = False
         super().focusOutEvent(event)
@@ -112,15 +112,20 @@ class StepperFrame(QtWidgets.QFrame):
         self.editor.lineEdit().deselect()
 
     def set_theme(self, dark, *, inset=True):
-        from button_styles import button_qss
-        background, border, ink = (('#17181d', '#3d3948', '#f4f6fb') if dark
-                                   else ('#e9e4ed', '#d7cde7', '#202124'))
+        from button_styles import button_palette, button_qss
+        from classic_style import classic_palette
+        from theme_presets import active_theme
+        theme = active_theme()
+        colors = classic_palette(dark, theme=theme)
+        buttons = button_palette(dark, theme=theme)
+        background, border, ink = colors['field'], colors['border'], colors['text']
+        disabled = buttons['disabled']
         self.setStyleSheet(f'''
             QFrame[numberStepper="true"] {{ background:{background}; border:1px solid {border};
                 border-radius:7px; margin:{'1px 3px' if inset else '0'}; }}
             QLineEdit, QSpinBox {{ color:{ink}; background:transparent; border:0;
                 padding:0; margin:0; min-height:0; font-size:{self._editor_font_size}px; font-weight:400; }}
-            QLineEdit:disabled, QSpinBox:disabled {{ color:{'#7d7487' if dark else '#958b9f'}; }}
+            QLineEdit:disabled, QSpinBox:disabled {{ color:{disabled}; }}
         ''' + button_qss(dark, 'quiet', 'QToolButton', icon=True, radius=4) + '''
             QToolButton { padding:0; margin:0; min-width:0; min-height:0; font-size:15px; }
             QToolButton:disabled { background:transparent; border-color:transparent; }
@@ -136,7 +141,7 @@ class ChoiceStepper(StepperFrame):
         if not self._choices:
             raise ValueError('ChoiceStepper needs at least one choice')
         self._index = 0
-        editor = QtWidgets.QLineEdit()
+        editor = _NumberEdit()
         editor.setReadOnly(True)
         editor.setAlignment(QtCore.Qt.AlignCenter)
         editor.setFocusPolicy(QtCore.Qt.NoFocus)

@@ -61,13 +61,13 @@ class CaptureLanguageCombo(DropDownCombo):
         finally:
             QtWidgets.QApplication.setEffectEnabled(effect, animated)
 
-    def set_capture_theme(self, dark, language='en', factor=1.0):
+    def set_capture_theme(self, dark, language='en', factor=1.0, theme=None):
         self.ui_factor = factor
         self.interface_language = language
         # The capture toolbar keeps its compact source/target order. Its lists
         # still follow the interface reading direction like the other pickers.
         self.setLayoutDirection(QtCore.Qt.RightToLeft if language == 'ar' else QtCore.Qt.LeftToRight)
-        self.colors = popup_palette(dark)
+        self.colors = popup_palette(dark, theme=theme)
         c = self.colors
         font = QtWidgets.QApplication.font()
         font.setPixelSize(max(12, round(14 * factor)))

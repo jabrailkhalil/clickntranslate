@@ -209,3 +209,36 @@ def test_complete_six_language_dictionaries_preserve_format_fields(filename):
                 assert fields(values[lang][key]) == fields(value), (filename, node.lineno, lang, key)
         checked += 1
     assert checked >= 9
+
+
+HOTKEY_WORD_TERMS = {
+    'en': ('hotkey', 'shortcut'),
+    'ru': ('горяч', 'сочетани', 'клавиш'),
+    'es': ('atajo',),
+    'de': ('kürzel', 'tastenk'),
+    'fr': ('raccourci',),
+    'zh': ('快捷键',),
+    'pt': ('atalho',),
+    'it': ('scorciatoia',),
+    'ar': ('اختصار',),
+    'tr': ('kısayol',),
+    'hi': ('शॉर्टकट',),
+    'id': ('pintasan',),
+}
+
+
+@pytest.mark.parametrize('lang', tuple(settings_window.SETTINGS_TEXT))
+def test_configure_hotkeys_field_labels_do_not_repeat_the_hotkey_word(window, app, lang):
+    window.set_interface_language(lang)
+    window.show_settings()
+    settings = window.settings_window
+    settings.show_hotkeys_screen()
+    app.processEvents()
+    assert settings.hotkey_labels
+    for label in settings.hotkey_labels:
+        text = label.text()
+        assert text.strip()
+        assert label.isVisible(), (lang, text)
+        folded = text.casefold()
+        for term in HOTKEY_WORD_TERMS[lang]:
+            assert term.casefold() not in folded, (lang, term, text)

@@ -8,6 +8,8 @@ from PyQt5.QtCore import Qt
 import platform_support
 from assistant_text import assistant_action_text
 from button_styles import button_palette, button_qss
+from classic_style import classic_palette
+from theme_presets import is_dark_theme
 from dialog_text import dialog_action_text
 from keyboard_navigation import ActionScrollArea
 from numeric_stepper import NumericStepper
@@ -74,8 +76,8 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         self.owner = owner
         self.controller = owner._ensure_radial_menu()
         self.language = owner.current_interface_language
-        dark = owner.current_theme != 'Светлая'
-        colors = button_palette(dark)
+        dark = is_dark_theme(owner.current_theme)
+        colors = button_palette(dark, theme=owner.current_theme)
         actions, seconds = preferences(owner.config)
         self.setWindowTitle(radial_text(self.language, 'title'))
         self.setWindowFlag(Qt.BypassGraphicsProxyWidget, True)
@@ -234,8 +236,8 @@ class RadialSettingsDialog(CenteredFramelessDialog):
         buttons.addWidget(cancel)
         buttons.addWidget(self.save)
         box.addLayout(buttons)
-        background = '#121212' if dark else '#f0edf3'
-        field = '#18181f' if dark else '#ffffff'
+        palette = classic_palette(dark, theme=owner.current_theme)
+        background, field = palette['background'], palette['field']
         card.setStyleSheet(f"QFrame#radialSettingsCard {{ background:{background}; "
                            f"border:1px solid {colors['border']}; border-radius:8px; }}"
                            "QScrollArea#radialSettingsScroll, QWidget#radialSettingsViewport, "

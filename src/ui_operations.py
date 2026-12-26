@@ -1,4 +1,5 @@
 """Lazy file work and short GUI stages, with one delayed in-window indicator."""
+from theme_presets import chrome_tokens, is_dark_theme
 import logging
 import threading
 import time
@@ -118,7 +119,8 @@ class OperationIndicator(QtWidgets.QWidget):
         super().hideEvent(event)
 
     def paintEvent(self, event):
-        colors = classic_palette((self.display_theme or getattr(self.owner, 'current_theme', 'Темная')) != 'Светлая')
+        _theme = self.display_theme or getattr(self.owner, 'current_theme', 'Темная')
+        colors = classic_palette(is_dark_theme(_theme), theme=_theme)
         painter = QtGui.QPainter(self)
         painter.scale(self._factor, self._factor)
         width, height = self.width()/self._factor, self.height()/self._factor

@@ -11,6 +11,7 @@ from assistant_text import assistant_action_text
 from button_styles import button_palette
 from radial_gesture import RadialGesture
 from radial_text import radial_text
+from theme_presets import is_dark_theme
 from ui_scaling import DEFAULT_SCALE, desktop_control_scale, native_window_parent, normalize_ui_scale
 
 
@@ -467,7 +468,7 @@ class RadialMenuController(QtCore.QObject):
             self.wheel.dismissed.connect(self._dismissed)
             self.wheel.destroyed.connect(self._wheel_destroyed)
         if not self.wheel.present(point, self.owner.config, self.owner.current_interface_language,
-                                  self.owner.current_theme != 'Светлая'):
+                                  is_dark_theme(self.owner.current_theme)):
             self.close()
             return
         if hasattr(self.monitor, 'set_open'):

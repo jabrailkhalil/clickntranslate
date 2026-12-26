@@ -1,3 +1,4 @@
+from theme_presets import SOFT_WHITE, chrome_tokens, is_dark_theme
 import sys
 import asyncio
 import os
@@ -20,6 +21,7 @@ from itertools import chain, count
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from ui_scaling import ScaledIconToolButton
 from button_styles import button_qss
 from settings_window import LanguageSwapButton
 from capture_widgets import CaptureLanguageCombo as DropDownCombo
@@ -4290,7 +4292,7 @@ class ScreenCaptureOverlay(QWidget):
         self.repeat_area_button.setAutoDefault(False)
         self.memory_grid.addWidget(self.remember_area_checkbox, 0, 0)
         self.memory_grid.addWidget(self.repeat_area_button, 0, 1)
-        self.capture_close_button = QtWidgets.QToolButton(self.capture_toolbar)
+        self.capture_close_button = ScaledIconToolButton(self.capture_toolbar)
         self.capture_close_button.setText('×')
         self.capture_close_button.clicked.connect(self.close)
         self.memory_hint = QtWidgets.QLabel(self)
@@ -4323,7 +4325,7 @@ class ScreenCaptureOverlay(QWidget):
         self.remember_area_checkbox.setToolTip(text(locale, 'hint'))
         self.repeat_area_button.setText(text(locale, 'repeat'))
         self.repeat_area_button.setToolTip(text(locale, 'ready'))
-        dark = config.get('theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(config.get('theme', 'Темная'))
         from styled_dialogs import install_accent_controls
         from ui_scaling import desktop_control_scale
         factor = self.property('ui_effective_scale') or desktop_control_scale(self._active_screen or self.screen)
@@ -4334,7 +4336,7 @@ class ScreenCaptureOverlay(QWidget):
         self.capture_languages.layout().setSpacing(round(6*factor))
         self.memory_grid.setContentsMargins(0, 0, 0, 0)
         self.memory_grid.setSpacing(round(6*factor))
-        ink, field, border, accent = (('#f5f0fc', '#211d29', '#544760', '#c3a5eb') if dark
+        ink, field, border, accent = ((SOFT_WHITE, '#211d29', '#544760', '#c3a5eb') if dark
                                       else ('#302638', '#faf7fd', '#c8b9d7', '#765099'))
         self.capture_toolbar.setStyleSheet(f'''
             QFrame#captureToolbar {{ background:{'#121212' if dark else '#f0edf3'};
@@ -4371,7 +4373,7 @@ class ScreenCaptureOverlay(QWidget):
         close_label = dialog_action_text(self, 'Cancel')
         self.capture_close_button.setToolTip(close_label + ' · Esc')
         self.capture_close_button.setAccessibleName(close_label)
-        self.memory_hint.setStyleSheet(f'color:{"#f1edf5" if dark else "#302837"}; background:{"#20212a" if dark else "#f1edf4"}; border-radius:4px; padding:4px; font-size:{round(12*factor)}px;')
+        self.memory_hint.setStyleSheet(f'color:{SOFT_WHITE if dark else "#302837"}; background:{"#20212a" if dark else "#f1edf4"}; border-radius:4px; padding:4px; font-size:{round(12*factor)}px;')
         self.memory_hint.clear()
         self._update_memory_actions()
 
@@ -5378,20 +5380,20 @@ class ScreenCaptureOverlay(QWidget):
 
     @staticmethod
     def _apply_message_box_theme(msg, theme):
-        if theme == "Темная":
+        if is_dark_theme(theme):
             msg.setStyleSheet("""
                 QMessageBox {
                     background-color: #111216;
-                    color: #f4f6fb;
+                    color: #eee7f5;
                 }
                 QMessageBox QLabel {
-                    color: #f4f6fb;
+                    color: #eee7f5;
                     font-size: 13px;
                     line-height: 1.35;
                 }
                 QPushButton {
                     background-color: #7A5FA1;
-                    color: #ffffff;
+                    color: #eee7f5;
                     border: 1px solid #9b7fca;
                     border-radius: 7px;
                     padding: 7px 16px;
@@ -5414,7 +5416,7 @@ class ScreenCaptureOverlay(QWidget):
                 }
                 QPushButton {
                     background-color: #7A5FA1;
-                    color: #ffffff;
+                    color: #eee7f5;
                     border: none;
                     border-radius: 7px;
                     padding: 7px 16px;
@@ -6251,18 +6253,18 @@ class ScreenCaptureOverlay(QWidget):
 
             msg.setStandardButtons(QMessageBox.Ok)
 
-            if theme == "Темная":
+            if is_dark_theme(theme):
                 msg.setStyleSheet("""
                     QMessageBox {
                         background-color: #1a1a2e;
                     }
                     QMessageBox QLabel {
-                        color: #ffffff;
+                        color: #eee7f5;
                         font-size: 14px;
                     }
                     QPushButton {
                         background-color: #7A5FA1;
-                        color: #ffffff;
+                        color: #eee7f5;
                         border: none;
                         border-radius: 6px;
                         padding: 8px 24px;
@@ -6284,7 +6286,7 @@ class ScreenCaptureOverlay(QWidget):
                     }
                     QPushButton {
                         background-color: #7A5FA1;
-                        color: #ffffff;
+                        color: #eee7f5;
                         border: none;
                         border-radius: 6px;
                         padding: 8px 24px;

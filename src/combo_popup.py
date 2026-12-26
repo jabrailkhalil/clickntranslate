@@ -39,10 +39,19 @@ def popup_scale(combo):
     return max(.75, min(3., pixels/14 if pixels > 0 else combo.fontMetrics().height()/18)) * native
 
 
-def popup_palette(dark, surface=None):
-    colors = classic_palette(dark)
+def popup_palette(dark, surface=None, theme=None):
+    colors = classic_palette(dark, theme=theme)
+    from theme_presets import chrome_tokens, normalize_theme
+    border = '#584963' if dark else '#897397'
+    if theme is not None and normalize_theme(theme) not in ('Темная', 'Светлая'):
+        border = chrome_tokens(theme)['popup_border']
+    else:
+        from theme_presets import active_theme
+        active = active_theme()
+        if active:
+            border = chrome_tokens(active)['popup_border']
     return dict(surface=surface or colors['field'], text=colors['text'],
-                muted=colors['muted'], border='#584963' if dark else '#897397',
+                muted=colors['muted'], border=border,
                 hover=colors['hover'], selected=colors['selected'],
                 accent=colors['accent_text'])
 

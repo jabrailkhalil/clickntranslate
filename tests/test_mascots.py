@@ -209,11 +209,12 @@ def test_selected_main_character_opens_settings_without_a_desktop_menu(window, a
         app.processEvents()
         rail = window.assistant_preview
         assert tuple(rail.buttons) == (mascot,)
-        def choose_settings(box):
-            next(button for button in box.findChildren(QtWidgets.QPushButton)
-                 if box.buttonRole(button) == main.QMessageBox.AcceptRole).click()
-        with mock.patch.object(main.QMessageBox, 'exec_', choose_settings):
-            rail.buttons[mascot].click()
+        rail.buttons[mascot].click()
+        app.processEvents()
+        box = window._mascot_settings_prompt
+        assert box is not None and box.isVisible() and not box.isModal()
+        next(button for button in box.findChildren(QtWidgets.QPushButton)
+             if box.buttonRole(button) == main.QMessageBox.AcceptRole).click()
         app.processEvents()
         assert window.settings_window.settings_assistant_page.isVisible()
         assert helper.menu is None

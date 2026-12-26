@@ -4,7 +4,7 @@ import sys
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore
+from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
 
@@ -300,3 +300,28 @@ def test_panel_action_restores_tray_window_without_toggling_off(app, action, met
     finally:
         owner.controller.dispose()
         owner.deleteLater()
+
+
+@pytest.mark.parametrize("theme", ["midnight", "frost", "ember", "sand"])
+def test_wheel_settings_and_preview_follow_the_active_preset(app, theme):
+    from button_styles import button_palette
+    from classic_style import classic_palette
+    from theme_presets import is_dark_theme
+    previous = app.property("ui_theme")
+    app.setProperty("ui_theme", theme)
+    dark = is_dark_theme(theme)
+    owner = Owner("ar" if not dark else "en", dark=dark)
+    owner.current_theme = theme
+    form = RadialSettingsDialog(owner)
+    try:
+        form.show()
+        app.processEvents()
+        assert form.preview.colors == button_palette(dark, theme=theme)
+        _image(form, "settings-" + theme)
+        card = form.findChild(QtWidgets.QFrame, "radialSettingsCard")
+        assert classic_palette(dark, theme=theme)["background"] in card.styleSheet()
+        assert not form._scroll.horizontalScrollBar().maximum()
+    finally:
+        form.reject()
+        owner.close()
+        app.setProperty("ui_theme", previous)

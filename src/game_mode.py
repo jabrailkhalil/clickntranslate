@@ -7,6 +7,7 @@ paints translations over the source location instead of a separate result UI.
 
 from __future__ import annotations
 
+from theme_presets import SOFT_WHITE, chrome_tokens, is_dark_theme
 import ctypes
 import difflib
 from functools import partial
@@ -27,6 +28,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets, sip
 
 import platform_support
 from settings_window import LanguageSwapButton
+from ui_scaling import ScaledIconToolButton
 
 try:
     from ctypes import wintypes
@@ -924,13 +926,13 @@ class GameRegionSelector(QtWidgets.QWidget):
         self._fill_targets(pair[1])
 
         combo_qss = """
-            QComboBox { background: rgba(20, 23, 30, 248); color: #f7f8fb;
+            QComboBox { background: rgba(20, 23, 30, 248); color: #eee7f5;
                 border: 1px solid rgba(142, 116, 178, 210); border-radius: 11px;
                 padding: 6px 9px; font: 700 14px 'Segoe UI'; }
             QComboBox:hover { border-color: #b596dd; background: rgba(31, 35, 45, 252); }
             QComboBox::drop-down { width: 0; border: none; }
             QComboBox::down-arrow { image: none; width: 0; }
-            QComboBox QAbstractItemView { background: #15131a; color: #fff;
+            QComboBox QAbstractItemView { background: #15131a; color: #eee7f5;
                 border: 1px solid #725b8d; selection-background-color: #5d4777;
                 outline: none; padding: 5px; }
             QComboBox QAbstractItemView::item { min-height: 30px; padding: 3px 7px; }
@@ -1396,13 +1398,13 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         header.addSpacing(5)
         header.addWidget(self.pair_label)
         header.addStretch()
-        self.reselect_button = QtWidgets.QToolButton()
+        self.reselect_button = ScaledIconToolButton()
         self.reselect_button.setText("⌖")
         self.reselect_button.setToolTip(game_text(self.language, "reselect"))
-        self.pause_button = QtWidgets.QToolButton()
+        self.pause_button = ScaledIconToolButton()
         self.pause_button.setText("Ⅱ")
         self.pause_button.setToolTip(game_text(self.language, "pause"))
-        self.close_button = QtWidgets.QToolButton()
+        self.close_button = ScaledIconToolButton()
         self.close_button.setText("×")
         self.close_button.setToolTip(game_text(self.language, "close"))
         for button in (self.reselect_button, self.pause_button, self.close_button):
@@ -1504,7 +1506,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         set_surface_region(self, region, windows=True)
 
     def _apply_style(self):
-        dark = self.config.get("theme", "Темная") == "Темная"
+        dark = is_dark_theme(self.config.get("theme", "Темная"))
         opacity = max(45, min(100, int(self.config.get("game_overlay_opacity", 88))))
         alpha = round(255 * opacity / 100)
         background = (
@@ -1512,7 +1514,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             if dark else f"rgba(235, 230, 239, {alpha})"
         )
         border = "#6b587d" if dark else "#c5b2d7"
-        text = "#fbf9fd" if dark else "#251f2b"
+        text = SOFT_WHITE if dark else "#251f2b"
         muted = "#a79caf" if dark else "#716879"
         source = "#bba6ce" if dark else "#745b88"
         hover = "#352b40" if dark else "#e9dff0"
@@ -2161,7 +2163,7 @@ class GameSessionControls(QtWidgets.QFrame):
         from windows_overlay import configure_surface
         configure_surface(self, windows=platform_support.IS_WINDOWS)
         _keep_overlay_visible_without_focus(self)
-        dark = overlay.config.get('theme', 'Темная') != 'Светлая'
+        dark = is_dark_theme(overlay.config.get('theme', 'Темная'))
         background, foreground, border = ('#201d28', '#f5f0fa', '#746087') if dark else ('#f7f3fa', '#302837', '#a18bb9')
         self._surface = QtGui.QColor(background)
         self._border = QtGui.QColor(border)

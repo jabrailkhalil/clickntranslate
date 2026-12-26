@@ -1,4 +1,5 @@
 """Desktop companion preferences; independent of its enabled runtime instance."""
+from theme_presets import chrome_tokens, is_dark_theme
 from PyQt5 import QtCore, QtWidgets, sip
 from settings_persistence import save_preferences, try_save_preferences
 
@@ -7,11 +8,12 @@ from assistant_art import APPEARANCES, LEGACY_APPEARANCES, MASCOTS, DEFAULT_MASC
 from header_icons import header_icon
 from control_hints import control_hint
 from styled_dialogs import CenteredFramelessDialog
-from settings_metrics import SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
+from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE, SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
 from pathlib import Path
 
 
 from number_controls import NumberStepper as AssistantNumberBox
+from ui_scaling import AlignedLabel, ScaledIconToolButton
 
 
 BEHAVIORS = ('idle',)
@@ -90,7 +92,7 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         from classic_style import classic_palette
         self.language = owner.current_interface_language
         tr = lambda key: assistant_text(self.language, key)
-        dark = owner.current_theme != 'Светлая'
+        dark = is_dark_theme(owner.current_theme)
         self.setWindowTitle(tr('menu_buttons').rstrip('…'))
         self.setWindowModality(QtCore.Qt.WindowModal)
         self.setLayoutDirection(QtCore.Qt.RightToLeft if self.language == 'ar' else QtCore.Qt.LeftToRight)
@@ -107,7 +109,7 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         title.setObjectName('assistantActionsTitle')
         title.setWordWrap(True)
         header.addWidget(title, 1)
-        self.close_button = QtWidgets.QToolButton()
+        self.close_button = ScaledIconToolButton()
         self.close_button.setText('×')
         self.close_button.setAccessibleName(dialog_action_text(self, 'Close'))
         self.close_button.setToolTip(self.close_button.accessibleName())
@@ -156,12 +158,12 @@ class AssistantActionsDialog(CenteredFramelessDialog):
         self.done_button.clicked.connect(self.accept)
         footer.addWidget(self.done_button)
         panel.addLayout(footer)
-        palette = classic_palette(dark)
+        palette = classic_palette(dark, theme=owner.current_theme)
         background, ink, border, muted = (palette[key] for key in ('background', 'text', 'border', 'muted'))
         self.setStyleSheet(f'''
             QFrame#assistantActionsSurface {{ background:{background}; border:1px solid {border}; border-radius:8px; }}
             QScrollArea, QScrollArea > QWidget > QWidget {{ background:transparent; border:0; }}
-            QLabel, QCheckBox {{ color:{ink}; background:transparent; border:0; font-size:14px; }}
+            QLabel, QCheckBox {{ color:{ink}; background:transparent; border:0; font-size:{SETTINGS_FONT_SIZE}px; }}
             QLabel#assistantActionsTitle {{ font-size:16px; font-weight:600; }}
             QLabel#assistantActionsNote {{ color:{muted}; font-size:12px; }}
             QCheckBox {{ spacing:8px; }}
@@ -233,7 +235,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.reactions.toggled.connect(lambda checked: self.save('reactions', checked))
         for row, checkbox in enumerate((self.main_visible, self.toggle, self.topmost, self.reactions)):
             checkbox.setFixedHeight(SETTINGS_ROW_HEIGHT)
-            checkbox.setStyleSheet('margin:0; padding:0;')
+            checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
             form.addWidget(checkbox, row, 0)
 
         self.mode_combo = DropDownCombo()
@@ -244,7 +246,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.mode_combo.currentIndexChanged.connect(lambda: self.choose_appearance(self.mode_combo.currentData()))
         self.values = {}
         for key, low, high in (('size', 60, 180), ('opacity', 40, 100)):
-            field = AssistantNumberBox(dark=self.owner.current_theme != 'Светлая', font_size=14)
+            field = AssistantNumberBox(dark=is_dark_theme(self.owner.current_theme), font_size=SETTINGS_FONT_SIZE)
             field.setRange(low, high)
             field.setSuffix('%')
             field.setKeyboardTracking(False)
@@ -254,10 +256,10 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.field_labels = {}
         for row, (name, field) in enumerate((('display_mode', self.mode_combo),
                                               ('size', self.values['size']), ('opacity', self.values['opacity']))):
-            label = QtWidgets.QLabel(tr(name))
+            label = AlignedLabel(tr(name))
             label.setFixedHeight(SETTINGS_ROW_HEIGHT)
             label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-            label.setStyleSheet('margin:0; padding:0; font-size:14px;')
+            label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
             label.setBuddy(field)
             label.setToolTip(field.toolTip())
             field.setAccessibleName(tr(name))
@@ -306,7 +308,7 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         self.image_combo.setFixedHeight(28)
         self.image_combo.currentIndexChanged.connect(self._select_saved_image)
         image_row.addWidget(self.image_combo, 1)
-        self.remove_image = QtWidgets.QToolButton()
+        self.remove_image = ScaledIconToolButton()
         self.remove_image.setText('×')
         self.remove_image.setFixedSize(28, 28)
         self.remove_image.clicked.connect(self._remove_saved_image)
@@ -480,13 +482,17 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         from settings_window import compact_combo_style
         from styled_dialogs import set_widget_stylesheet
         from button_styles import button_qss
-        dark = self.owner.current_theme != 'Светлая'
+        dark = is_dark_theme(self.owner.current_theme)
         self.appearance_buttons['custom'].setIcon(header_icon('image_add', self.owner.current_theme))
         for combo in (self.mode_combo, self.image_combo):
             set_widget_stylesheet(combo, compact_combo_style(dark))
+            # Qt recalculates a combo's minimum height from the new QSS and
+            # would otherwise let the Display field collapse to 24px.
+            combo.setFixedHeight(SETTINGS_ROW_HEIGHT)
         set_widget_stylesheet(self.remove_image, button_qss(dark, 'close', 'QToolButton', icon=True))
-        surface = '#302938' if dark else '#e2d8ec'
-        border = '#8c739f' if dark else '#927aa8'
+        tokens = chrome_tokens(self.owner.current_theme)
+        surface = tokens['shadow_surface']
+        border = tokens['shadow_border']
         set_widget_stylesheet(self.menu_buttons,
             button_qss(dark, selector='QPushButton#assistantMenuButton', compact=True)
             + f'''QPushButton#assistantMenuButton {{ background:{surface}; border-color:{border};

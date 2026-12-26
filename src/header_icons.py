@@ -5,14 +5,103 @@ import math
 from PyQt5 import QtCore, QtGui
 
 
-class _HeaderIcon(QtGui.QIconEngine):
-    def __init__(self, kind, dark):
+# Title-bar glyphs sit on the header stripe, one shade quieter than body text:
+# pure white glares on dark presets and pure black feels harsher than the
+# rest of a light header, so both are blended a little toward that surface.
+_INK_MIX = {True: 0.05, False: 0.16}
+
+_SOURCE_IMAGES = {}
+
+
+def header_icon_color(theme):
+    """Ink shared by the title-bar icons, theme toggle and window glyphs."""
+    from classic_style import classic_palette
+    from theme_presets import (LEGACY_DARK, LEGACY_LIGHT, active_theme,
+                               is_dark_theme, normalize_theme)
+    if isinstance(theme, str) and theme.strip():
+        key = normalize_theme(theme)
+    elif isinstance(theme, bool):
+        key = LEGACY_DARK if theme else LEGACY_LIGHT
+    else:
+        key = active_theme() or LEGACY_DARK
+    dark = is_dark_theme(key)
+    palette = classic_palette(dark, key)
+    text = QtGui.QColor(palette["text"])
+    surface = QtGui.QColor(palette["header"])
+    mix = _INK_MIX[dark]
+    return QtGui.QColor(*(round(a * (1 - mix) + b * mix) for a, b in (
+        (text.red(), surface.red()),
+        (text.green(), surface.green()),
+        (text.blue(), surface.blue()),
+    )))
+
+
+def _source_image(path):
+    path = str(path)
+    image = _SOURCE_IMAGES.get(path)
+    if image is None:
+        image = QtGui.QImage(path)
+        if image.isNull():
+            return image
+        image = image.convertToFormat(QtGui.QImage.Format_ARGB32_Premultiplied)
+        _SOURCE_IMAGES[path] = image
+    return image
+
+
+class _TintedIcon(QtGui.QIconEngine):
+    """Recolour a monochrome raster icon to the title bar's ink."""
+
+    def __init__(self, path, color):
         super().__init__()
-        self.kind = kind
-        self.dark = dark
+        self.path = path
+        self.color = QtGui.QColor(color)
 
     def clone(self):
-        return _HeaderIcon(self.kind, self.dark)
+        return _TintedIcon(self.path, self.color)
+
+    def pixmap(self, size, mode, state):
+        source = _source_image(self.path)
+        if source.isNull():
+            return QtGui.QPixmap()
+        width, height = max(1, size.width()), max(1, size.height())
+        side = min(width, height)
+        scaled = source.scaled(side, side, QtCore.Qt.IgnoreAspectRatio,
+                               QtCore.Qt.SmoothTransformation)
+        painter = QtGui.QPainter(scaled)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+        color = QtGui.QColor(self.color)
+        if mode == QtGui.QIcon.Disabled:
+            color.setAlpha(95)
+        painter.fillRect(scaled.rect(), color)
+        painter.end()
+        pixmap = QtGui.QPixmap(width, height)
+        pixmap.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(pixmap)
+        painter.drawImage((width - scaled.width()) // 2, (height - scaled.height()) // 2, scaled)
+        painter.end()
+        return pixmap
+
+
+def tinted_icon(path, color):
+    return QtGui.QIcon(_TintedIcon(path, color))
+
+
+def theme_toggle_icon(theme, moon_path, sun_path):
+    """Moon on dark presets (in header ink), sun on light ones."""
+    from theme_presets import is_dark_theme
+    if is_dark_theme(theme):
+        return tinted_icon(moon_path, header_icon_color(theme))
+    return QtGui.QIcon(sun_path)
+
+
+class _HeaderIcon(QtGui.QIconEngine):
+    def __init__(self, kind, color):
+        super().__init__()
+        self.kind = kind
+        self.color = QtGui.QColor(color)
+
+    def clone(self):
+        return _HeaderIcon(self.kind, self.color)
 
     def paint(self, painter, rect, mode, state):
         painter.save()
@@ -30,7 +119,7 @@ class _HeaderIcon(QtGui.QIconEngine):
             painter.scale(glyph_scale, glyph_scale)
             painter.translate(-12.25 if self.kind == 'document' else -12, -12)
             painter.setRenderHint(QtGui.QPainter.Antialiasing)
-            color = QtGui.QColor('#ffffff' if self.dark else '#000000')
+            color = QtGui.QColor(self.color)
             if mode == QtGui.QIcon.Disabled:
                 color.setAlpha(95)
             # Match the stroke weight of the original settings icon.
@@ -129,4 +218,4 @@ class _HeaderIcon(QtGui.QIconEngine):
 def header_icon(kind, theme):
     if kind not in ('help', 'home', 'document', 'settings', 'image_add'):
         raise ValueError(f'Unknown header icon: {kind}')
-    return QtGui.QIcon(_HeaderIcon(kind, theme == 'Темная'))
+    return QtGui.QIcon(_HeaderIcon(kind, header_icon_color(theme)))

@@ -11,11 +11,15 @@ BUTTON_FONT_SIZE = 13
 def paint_down_arrow(painter, rect, font, color, factor=1.0):
     """The stepper's light › glyph, turned down and optically centered."""
     from PyQt5.QtCore import QPointF, Qt
-    from PyQt5.QtGui import QFont, QFontMetricsF
+    from PyQt5.QtGui import QFont, QFontMetricsF, QPainterPath
     font = QFont(font)
     font.setPixelSize(max(1, round(15 * factor)))
     font.setWeight(QFont.Normal)
-    bounds = QFontMetricsF(font).tightBoundingRect('›')
+    path = QPainterPath()
+    path.addText(0, 0, font, '›')
+    bounds = path.boundingRect()
+    if bounds.isEmpty():
+        bounds = QFontMetricsF(font).tightBoundingRect('›')
     painter.save()
     # These are directional icons, not RTL text. Bidi mirroring would turn
     # the down arrow upwards when the Arabic interface is selected.
@@ -196,7 +200,11 @@ def _install_keyboard_focus_tracking():
     app.installEventFilter(app._button_focus_filter)
 
 
-def button_palette(dark):
+def button_palette(dark, theme=None):
+    from theme_presets import custom_button_palette
+    custom = custom_button_palette(dark, theme)
+    if custom is not None:
+        return custom
     return {
         "surface": "#211d28" if dark else "#f2edf6",
         "hover": "#302737" if dark else "#e7ddee",
@@ -217,14 +225,15 @@ def button_palette(dark):
 
 
 def button_qss(dark, role="secondary", selector="QPushButton", *, compact=False,
-               icon=False, radius=BUTTON_RADIUS):
+               icon=False, radius=BUTTON_RADIUS, theme=None):
     _install_keyboard_focus_tracking()
-    colors = button_palette(dark)
+    colors = button_palette(dark, theme=theme)
     background, hover, pressed = colors["surface"], colors["hover"], colors["pressed"]
     ink, border = colors["text"], colors["border"]
     if role == "primary":
         background, hover, pressed = colors["accent"], colors["accent_hover"], colors["accent_pressed"]
-        ink = "#ffffff"
+        from theme_presets import SOFT_WHITE
+        ink = SOFT_WHITE
         border = colors["accent"]
     elif role == "danger":
         ink = colors["danger"]

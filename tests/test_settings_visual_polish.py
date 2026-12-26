@@ -46,7 +46,8 @@ def assert_language_text_fits(combo, context):
         document.setHtml(combo.elided_value_tooltip())
         assert value in document.toPlainText(), (context, value)
     assert combo.fontMetrics().height() <= field.height(), (context, combo.fontMetrics().height(), field)
-    assert combo.font().pixelSize() == 14
+    from settings_metrics import SETTINGS_FONT_SIZE
+    assert combo.font().pixelSize() == SETTINGS_FONT_SIZE
     before = combo.geometry()
     try:
         combo.showPopup()
