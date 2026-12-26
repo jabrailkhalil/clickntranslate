@@ -88,7 +88,7 @@ Installez l’APK et choisissez les langues de départ et d’arrivée. Lancez l
 
 | Rang | Contributeur | Points |
 | --- | --- | ---: |
-| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | [**80**](../CONTRIBUTORS.md#user-jabrailkhalil) |
+| 🥇 | [@jabrailkhalil](https://github.com/jabrailkhalil) | [**111**](../CONTRIBUTORS.md#user-jabrailkhalil) |
 | 🥈 | [@artloop](https://github.com/artloop) | [**15**](../CONTRIBUTORS.md#user-artloop) |
 | 🥉 | [@DocStep](https://github.com/DocStep) | [**3**](../CONTRIBUTORS.md#user-docstep) |
 | 4 | [@0Amiir0](https://github.com/0Amiir0) | [**1**](../CONTRIBUTORS.md#user-0amiir0) |
