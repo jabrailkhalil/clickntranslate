@@ -65,6 +65,14 @@ def test_hotkey_panel_uses_the_games_monitor_without_moving_an_ordinary_restore(
     assert displays.bounds[0].contains(QtCore.QRect(recovered, widget.size()))
 
 
+def _dispose_panel(app, owner):
+    # A mocked Cocoa failure can keep the window alive in a traceback until
+    # GC runs during native creation of the next test's main window.
+    owner.close()
+    owner.deleteLater()
+    app.sendPostedEvents(owner, QtCore.QEvent.DeferredDelete)
+
+
 @pytest.mark.parametrize('drag', [False, True])
 def test_restoring_panel_preserves_only_intentional_moves(app, monkeypatch, drag):
     assert app.platformName() == 'offscreen'
@@ -87,7 +95,7 @@ def test_restoring_panel_preserves_only_intentional_moves(app, monkeypatch, drag
         assert owner._mac_fullscreen_panel is None
         assert owner._window_restore_position == owner.pos() == (user_choice if drag else desktop_position)
     finally:
-        owner.close()
+        _dispose_panel(app, owner)
 
 
 def test_restore_minimized_waiting_for_new_surface_uses_qt_instead_of_a_null_nswindow(monkeypatch):
@@ -132,4 +140,4 @@ def test_failed_fullscreen_conversion_restores_a_usable_main_window(monkeypatch,
         assert not owner.testAttribute(QtCore.Qt.WA_ShowWithoutActivating)
         assert owner.centralWidget() is editor and editor.text() == 'Unsent message'
     finally:
-        owner.close()
+        _dispose_panel(app, owner)
