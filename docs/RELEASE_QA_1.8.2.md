@@ -1,4 +1,4 @@
-# Click’n’Translate 1.8.2 validation
+# Click'n'Translate 1.8.2 validation
 
 Checked on 22 October 2026. Desktop runtime packages use source commit
 `4de4e107797f050cfc5e1d6725252742ab362993`. Later release-documentation commits

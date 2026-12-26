@@ -103,4 +103,4 @@ Signed targets must retain exact bytes across Windows/Linux checkouts. The compo
 
 ## Required next gate
 
-Before publishing the remaining POSIX profiles or releasing an application: finish the relevant redistribution review, build a new application only when authorized, check the frozen client without developer Python on each target, then exercise installed/portable paths and another controlled component revision. Native component success is not frozen-application qualification. Component archives are not ClicknTranslate application releases.
+Before publishing the remaining POSIX profiles or releasing an application: finish the relevant redistribution review, build a new application only when authorized, check the frozen client without developer Python on each target, then exercise installed/portable paths and another controlled component revision. Native component success is not frozen-application qualification. Component archives are not Click'n'Translate application releases.

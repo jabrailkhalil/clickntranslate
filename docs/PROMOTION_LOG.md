@@ -1,4 +1,4 @@
-# Click’n’Translate: placement and submission log
+# Click'n'Translate: placement and submission log
 
 Last verified: **25 October 2026**. Current public release: **1.8.2** for
 Windows, macOS, Linux and Android. Product website: https://translate.clickn.dev/.
@@ -22,13 +22,13 @@ An edit submitted for moderation does not mean that the public page has changed.
 
 Scientific manuscripts and editorial decisions are tracked separately in the
 owner’s private submission register. They are not software-directory listings
-or published articles. Unrelated Telegram/VPS articles are not Click’n’Translate
+or published articles. Unrelated Telegram/VPS articles are not Click'n'Translate
 placements. Automatically generated repository mirrors are not owner submissions.
 
 ## Drafts: no confirmed publication or package acceptance
 
 Habr, Reddit, Product Hunt, Show HN and WinGet have preparation materials, but
-this audit found no confirmed final Click’n’Translate publication/package URL
+this audit found no confirmed final Click'n'Translate publication/package URL
 for them. Do not count a prepared text, login attempt or local manifest as a
 submission. Medium and HackerNoon records found in the owner’s dossier concern
 another project and were left untouched.

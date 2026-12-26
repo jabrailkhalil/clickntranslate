@@ -4470,21 +4470,21 @@ def _read_settings_payload(path, lang):
         content = source.read(1024 * 1024 + 1)
     if len(content) > 1024 * 1024:
         messages = {
-            'en': 'This settings file is too large. Choose a ClicknTranslate export.',
-            'ru': 'Файл настроек слишком большой. Выберите экспорт ClicknTranslate.',
-            'es': 'El archivo es demasiado grande. Elige una exportación de ClicknTranslate.',
-            'de': 'Die Einstellungsdatei ist zu groß. Wählen Sie einen ClicknTranslate-Export.',
-            'fr': 'Ce fichier est trop volumineux. Choisissez un export ClicknTranslate.',
-            'zh': '设置文件过大，请选择 ClicknTranslate 导出的文件。',
+            'en': "This settings file is too large. Choose a Click'n'Translate export.",
+            'ru': "Файл настроек слишком большой. Выберите экспорт Click'n'Translate.",
+            'es': "El archivo es demasiado grande. Elige una exportación de Click'n'Translate.",
+            'de': "Die Einstellungsdatei ist zu groß. Wählen Sie einen Click'n'Translate-Export.",
+            'fr': "Ce fichier est trop volumineux. Choisissez un export Click'n'Translate.",
+            'zh': "设置文件过大，请选择 Click'n'Translate 导出的文件。",
 
-            'pt': 'Este arquivo de configurações é muito grande. Escolha uma exportação ClicknTranslate.',
-            'it': "Questo file delle impostazioni è troppo grande. Scegli un'esportazione ClicknTranslate.",
+            'pt': "Este arquivo de configurações é muito grande. Escolha uma exportação Click'n'Translate.",
+            'it': "Questo file delle impostazioni è troppo grande. Scegli un'esportazione Click'n'Translate.",
 
-            'ar': 'ملف الإعدادات كبير جدًا. اختر ملفًا مصدّرًا من ClicknTranslate.',
+            'ar': "ملف الإعدادات كبير جدًا. اختر ملفًا مصدّرًا من Click'n'Translate.",
 
-            'tr': 'Ayar dosyası çok büyük. ClicknTranslate dışa aktarımı seçin.',
-            'hi': 'सेटिंग्स फ़ाइल बहुत बड़ी है। ClicknTranslate निर्यात चुनें।',
-            'id': 'Berkas pengaturan terlalu besar. Pilih ekspor ClicknTranslate.',
+            'tr': "Ayar dosyası çok büyük. Click'n'Translate dışa aktarımı seçin.",
+            'hi': "सेटिंग्स फ़ाइल बहुत बड़ी है। Click'n'Translate निर्यात चुनें।",
+            'id': "Berkas pengaturan terlalu besar. Pilih ekspor Click'n'Translate.",
         }
         raise ValueError(messages.get(lang, messages['en']))
     payload = json.loads(content.decode('utf-8-sig'))
@@ -4582,20 +4582,20 @@ def _settings_import_error(error, lang):
             'The settings file must', 'This is not a Click', 'The settings schema',
             'Unsupported settings schema', 'The export does not', 'The export contains')):
         labels = {
-            'en': 'Invalid settings file. Choose a compatible ClicknTranslate JSON export.',
-            'ru': 'Неверный файл настроек. Выберите совместимый JSON-экспорт ClicknTranslate.',
-            'es': 'Archivo de ajustes no válido. Elige una exportación JSON compatible de ClicknTranslate.',
-            'de': 'Ungültige Einstellungsdatei. Einen kompatiblen ClicknTranslate-JSON-Export wählen.',
-            'fr': 'Fichier de réglages invalide. Choisissez un export JSON ClicknTranslate compatible.',
-            'zh': '设置文件无效。请选择兼容的 ClicknTranslate JSON 导出文件。',
-            'pt': 'Arquivo de configurações inválido. Escolha um JSON compatível exportado pelo ClicknTranslate.',
-            'it': 'File delle impostazioni non valido. Scegli un’esportazione JSON compatibile di ClicknTranslate.',
+            'en': "Invalid settings file. Choose a compatible Click'n'Translate JSON export.",
+            'ru': "Неверный файл настроек. Выберите совместимый JSON-экспорт Click'n'Translate.",
+            'es': "Archivo de ajustes no válido. Elige una exportación JSON compatible de Click'n'Translate.",
+            'de': "Ungültige Einstellungsdatei. Einen kompatiblen Click'n'Translate-JSON-Export wählen.",
+            'fr': 'Fichier de réglages invalide. Choisissez un export JSON Click\'n\'Translate compatible.',
+            'zh': "设置文件无效。请选择兼容的 Click'n'Translate JSON 导出文件。",
+            'pt': "Arquivo de configurações inválido. Escolha um JSON compatível exportado pelo Click'n'Translate.",
+            'it': "File delle impostazioni non valido. Scegli un’esportazione JSON compatibile di Click'n'Translate.",
 
-            'ar': 'ملف الإعدادات غير صالح. اختر ملف JSON متوافقًا ومصدّرًا من ClicknTranslate.',
+            'ar': "ملف الإعدادات غير صالح. اختر ملف JSON متوافقًا ومصدّرًا من Click'n'Translate.",
 
-            'tr': 'Geçersiz ayar dosyası. Uyumlu bir ClicknTranslate JSON dışa aktarımı seçin.',
-            'hi': 'अमान्य सेटिंग्स फ़ाइल। अनुकूल ClicknTranslate JSON निर्यात चुनें।',
-            'id': 'Berkas pengaturan tidak valid. Pilih ekspor JSON ClicknTranslate yang kompatibel.',
+            'tr': "Geçersiz ayar dosyası. Uyumlu bir Click'n'Translate JSON dışa aktarımı seçin.",
+            'hi': "अमान्य सेटिंग्स फ़ाइल। अनुकूल Click'n'Translate JSON निर्यात चुनें।",
+            'id': 'Berkas pengaturan tidak valid. Pilih ekspor JSON Click\'n\'Translate yang kompatibel.',
         }
         return labels.get(lang,labels['en'])
     return str(error)

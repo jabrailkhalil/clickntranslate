@@ -2,7 +2,7 @@
 
 <p align="center" dir="ltr"><a href="../../README.md" title="English" aria-label="English">EN</a>   <strong>Русский</strong>   <a href="README.es.md" title="Español" aria-label="Español">ES</a>   <a href="README.de.md" title="Deutsch" aria-label="Deutsch">DE</a>   <a href="README.fr.md" title="Français" aria-label="Français">FR</a>   <a href="README.zh-CN.md" title="简体中文" aria-label="简体中文">ZH</a>　<a href="README.pt.md" title="Português" aria-label="Português">PT</a>   <a href="README.it.md" title="Italiano" aria-label="Italiano">IT</a>   <a href="README.ar.md" title="العربية" aria-label="العربية">AR</a>   <a href="README.tr.md" title="Türkçe" aria-label="Türkçe">TR</a>   <a href="README.hi.md" title="हिन्दी" aria-label="हिन्दी">HI</a>   <a href="README.id.md" title="Bahasa Indonesia" aria-label="Bahasa Indonesia">ID</a></p>
 
-<h1 align="center">Click’n’Translate</h1>
+<h1 align="center">Click'n'Translate</h1>
 
 <p align="center"><a aria-label="GitHub · загрузки" href="https://github.com/jabrailkhalil/clickntranslate/releases"><img src="https://img.shields.io/github/downloads/jabrailkhalil/clickntranslate/total?style=flat&amp;logo=github&amp;label=%D0%B7%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&amp;labelColor=352b46&amp;color=7955a5" alt="" title="GitHub · загрузки"></a></p>
 

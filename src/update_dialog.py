@@ -201,9 +201,10 @@ class UpdateProgressDialog(CenteredFramelessDialog):
                     extensions = '*.zip *.exe'
                 else:
                     extensions = '*.AppImage *.tar.gz'
+            file_label = name or "Click'n'Translate"
             path, _ = QtWidgets.QFileDialog.getOpenFileName(self, update_text(self._language(), 'choose_package'),
                 QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DownloadLocation),
-                f'{name or "ClicknTranslate"} ({extensions})')
+                f'{file_label} ({extensions})')
             if path:
                 if offer:
                     self._install(path)

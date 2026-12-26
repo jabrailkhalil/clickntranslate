@@ -218,13 +218,13 @@ class OverlayCapture:
                 raise RuntimeError('The selected display is no longer available')
             own_apps = [app for app in content.applications() if app.processID() == os.getpid()]
             if not own_apps:
-                raise RuntimeError('Unable to exclude ClicknTranslate from screen capture')
+                raise RuntimeError("Unable to exclude Click'n'Translate from screen capture")
             # Application filtering also excludes newly opened translation
             # areas, so multiple simultaneous overlays never capture each other.
             self._filter = SCK.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
                 display, own_apps, [])
             if self._filter is None:
-                raise RuntimeError('Unable to exclude ClicknTranslate from screen capture')
+                raise RuntimeError("Unable to exclude Click'n'Translate from screen capture")
             self._display_id = display.displayID()
             self._screen_key = key
 

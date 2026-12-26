@@ -97,7 +97,8 @@ app = BUNDLE(collection, name='ClicknTranslate.app', icon=str(_PROJECT_ROOT / 'b
                  # the whole application as background-only.
                  'CFBundleExecutable': 'ClicknTranslate',
                  'LSBackgroundOnly': False,
-                 'CFBundleDisplayName': "Click’n’Translate",
+                 'CFBundleName': "Click'n'Translate",
+                 'CFBundleDisplayName': "Click'n'Translate",
                  'CFBundleShortVersionString': APP_VERSION,
                  'CFBundleVersion': APP_VERSION,
                  # ONNX Runtime's wheels are tagged macosx_13_0 but their
@@ -106,7 +107,7 @@ app = BUNDLE(collection, name='ClicknTranslate.app', icon=str(_PROJECT_ROOT / 'b
                  'NSHighResolutionCapable': True,
                  'NSSupportsAutomaticGraphicsSwitching': True,
                  'NSPrincipalClass': 'NSApplication',
-                 'NSHumanReadableCopyright': 'Click’n’Translate contributors',
+                 'NSHumanReadableCopyright': "Click'n'Translate contributors",
              })
 
 # Verify all three appended Python archives, including the final bundle paths.

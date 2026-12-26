@@ -29,9 +29,9 @@ $versionSource = Join-Path ([System.IO.Path]::GetTempPath()) ("ClicknTranslateLa
 try {
     $versionCode = @"
 using System.Reflection;
-[assembly: AssemblyTitle("ClicknTranslate")]
+[assembly: AssemblyTitle("Click'n'Translate")]
 [assembly: AssemblyCompany("Jabrail Digital")]
-[assembly: AssemblyProduct("ClicknTranslate")]
+[assembly: AssemblyProduct("Click'n'Translate")]
 [assembly: AssemblyVersion("$Version")]
 [assembly: AssemblyFileVersion("$Version")]
 "@

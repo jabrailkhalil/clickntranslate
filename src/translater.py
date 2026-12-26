@@ -89,7 +89,7 @@ class _SentenceSplitter:
         return split_sentences(text)
 
     def __str__(self):
-        return "ClicknTranslate sentence splitter"
+        return "Click'n'Translate sentence splitter"
 
 
 def _make_module_stub(name, attributes):
@@ -102,7 +102,7 @@ def _make_module_stub(name, attributes):
 
 def _unavailable_sentencizer(*args, **kwargs):
     raise RuntimeError(
-        "This sentence splitter is not bundled; ClicknTranslate splits sentences itself."
+        "This sentence splitter is not bundled; Click'n'Translate splits sentences itself."
     )
 
 

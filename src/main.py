@@ -1012,7 +1012,8 @@ def _ensure_startup_application():
             QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
         app = QApplication([])
     _startup_qt_app = app
-    app.setApplicationName('ClicknTranslate')
+    app.setApplicationName('ClicknTranslate')  # Stable Qt paths and Linux WM_CLASS
+    app.setApplicationDisplayName(APP_WINDOW_TITLE)
     app.setApplicationVersion(APP_VERSION)
     if not getattr(app, '_startup_appearance_ready', False):
         from ui_scaling import configure_interface_font
@@ -1859,7 +1860,7 @@ LANGUAGES = {
 
 INTERFACE_TEXT = {
     "en": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Select languages for translation",
         "start": "Start",
         "translation_selected": "Selected translation: {src} → {tgt}",
@@ -1912,7 +1913,7 @@ INTERFACE_TEXT = {
         "install_argos_packages_hint": "Install the required Argos direction in Settings → {path}."
     },
     "ru": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Выберите языки перевода",
         "start": "Старт",
         "translation_selected": "Выбран перевод: {src} → {tgt}",
@@ -1965,7 +1966,7 @@ INTERFACE_TEXT = {
         "install_argos_packages_hint": "Установите языковую пару в разделе «Настройки → {path}»."
     },
     "es": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Selecciona idiomas",
         "start": "Iniciar",
         "translation_selected": "Traducción: {src} → {tgt}",
@@ -2018,7 +2019,7 @@ INTERFACE_TEXT = {
         "install_argos_packages_hint": "Instala la dirección Argos necesaria en Ajustes → {path}."
     },
     "de": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Sprachen wählen",
         "start": "Start",
         "translation_selected": "Übersetzung: {src} → {tgt}",
@@ -2071,7 +2072,7 @@ INTERFACE_TEXT = {
         "install_argos_packages_hint": "Installiere die benötigte Argos-Richtung unter Einstellungen → {path}."
     },
     "fr": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "Choisir les langues",
         "start": "Démarrer",
         "translation_selected": "Traduction : {src} → {tgt}",
@@ -2124,7 +2125,7 @@ INTERFACE_TEXT = {
         "install_argos_packages_hint": "Installez la direction Argos requise dans Réglages → {path}."
     },
     "zh": {
-        "title": "Click'n'Translate",
+        "title": APP_WINDOW_TITLE,
         "select_language": "选择翻译语言",
         "start": "开始",
         "translation_selected": "已选翻译：{src} → {tgt}",
@@ -12853,7 +12854,7 @@ class DarkThemeApp(QMainWindow):
 
     def create_tray_icon(self):
         self.tray_icon = QSystemTrayIcon(load_icon(resource_path("icons/icon.ico")), self)
-        self.tray_icon.setToolTip(tooltip_text("Click'n'Translate"))
+        self.tray_icon.setToolTip(tooltip_text(APP_WINDOW_TITLE))
         self.update_tray_menu()
         self.tray_icon.activated.connect(self.on_tray_icon_activated)
         self.tray_icon.show()
@@ -16290,7 +16291,7 @@ class DarkThemeApp(QMainWindow):
         detail = str(state.get('text') or '')
         tray = getattr(self, 'tray_icon', None)
         if tray is not None:
-            tray.setToolTip('ClicknTranslate' + ('\n' + detail if active and detail else ''))
+            tray.setToolTip(APP_WINDOW_TITLE + ('\n' + detail if active and detail else ''))
         button = getattr(self, 'main_engine_task_button', None)
         try:
             if button is None:
@@ -17700,7 +17701,7 @@ def _warm_up_ocr_after_window_is_visible():
     try:
         config = get_cached_config()
         logging.info("=" * 50)
-        logging.info("ClicknTranslate Started")
+        logging.info("%s started", APP_WINDOW_TITLE)
         logging.info(f"OCR Engine: {config.get('ocr_engine', 'Windows').upper()}")
         logging.info(f"Translator: {config.get('translator_engine', 'Google').upper()}")
         logging.info(f"OCR Language: {config.get('last_ocr_language', 'ru').upper()}")

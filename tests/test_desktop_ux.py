@@ -43,6 +43,15 @@ def window(app, tmp_path, monkeypatch):
         app.processEvents()
 
 
+def test_tray_keeps_product_name_during_background_work(app):
+    tray = QtWidgets.QSystemTrayIcon()
+    host = SimpleNamespace(tray_icon=tray)
+    for status in ("running", "failed", "idle"):
+        main.DarkThemeApp.set_engine_task_status(host, {"kind": status, "text": "OCR"})
+        suffix = "" if status == "idle" else "\nOCR"
+        assert tray.toolTip() == "Click'n'Translate" + suffix
+
+
 @pytest.mark.parametrize('language', main.INTERFACE_LANGUAGE_BY_CODE)
 def test_version_is_only_in_faq_heading_not_body_or_main_window(window, app, monkeypatch, tmp_path, language):
     window.settings_button.click()
@@ -50,8 +59,8 @@ def test_version_is_only_in_faq_heading_not_body_or_main_window(window, app, mon
     app.processEvents()
     heading = window.title_bar
     title = main.INTERFACE_TEXT[language]['title']
-    assert heading.text() == title
-    assert window.windowTitle() == main.APP_WINDOW_TITLE
+    assert heading.text() == title == main.APP_WINDOW_TITLE
+    assert window.windowTitle() == main.APP_WINDOW_TITLE == "Click'n'Translate"
     release_number = re.compile(r'\d+\.\d+\.\d+')
     assert not release_number.search(window.windowTitle())
     assert not release_number.search(title)
@@ -90,7 +99,7 @@ def test_version_is_only_in_faq_heading_not_body_or_main_window(window, app, mon
     assert settings._update_progress.message_label.isVisible()
     assert main.APP_VERSION in settings._update_progress.message_label.text()
     window.settings_button.click()
-    assert heading.text() == title
+    assert heading.text() == title == main.APP_WINDOW_TITLE
 
 
 @pytest.mark.parametrize('dpi,dpr,expected', [(96, 1, 1), (144, 1, 1.5), (192, 1, 2), (96, 2, 1)])
