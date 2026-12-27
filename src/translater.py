@@ -14,6 +14,7 @@ import hashlib
 import threading
 from contextlib import nullcontext
 from atomic_storage import read_cached_settings
+from provider_catalog import API_TRANSLATORS
 from copy import deepcopy
 from languages import language_english_name, translator_api_code
 from translation_chunks import (
@@ -1762,7 +1763,7 @@ class _TranslationCache:
     def _engine_key(engine, segment=False, *, config=None, api_key=None, libre_connection=None):
         if engine == 'argos':
             engine = _argos_cache_identity(_managed_argos_runtime())
-        if engine in {'openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'}:
+        if engine in API_TRANSLATORS:
             from api_providers import cache_identity
             engine = cache_identity(engine, get_cached_translator_config() if config is None else config,
                                     api_key=api_key)
@@ -1801,7 +1802,7 @@ class _TranslationCache:
             if engine not in self._bound_identities:
                 self._bound_identities[engine] = self._engine_key(engine)
             return ('segment-v2:' if segment else '') + self._bound_identities[engine]
-        if engine not in {'openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'}:
+        if engine not in API_TRANSLATORS:
             return self._engine_key(engine, segment)
         if engine not in self._bound_identities:
             self._bound_identities[engine] = self._engine_key(engine, config=self.config,
@@ -1891,7 +1892,7 @@ def translate_text(
         return _cache_and_return(hymt_translate(text, source_code, target_code, status_callback=status_callback,
             cancel_callback=cancel_callback, _cache=cache, partial_callback=partial_callback))
 
-    if engine in {'openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'}:
+    if engine in API_TRANSLATORS:
         from api_providers import translate, ProviderError, display_error
         try:
             result = translate(engine, text, source_code, target_code, cache.config, cancel_callback,

@@ -156,7 +156,9 @@ AUTO_LANGUAGE_NAMES = {
 
 def supports_auto_source(engine):
     """Text detection is a provider capability, not an OCR language."""
-    return str(engine or '').lower() in {'google', 'openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'}
+    from provider_catalog import API_TRANSLATORS
+    key = str(engine or '').lower()
+    return key == 'google' or key in API_TRANSLATORS
 
 
 def valid_translation_source(code, engine):

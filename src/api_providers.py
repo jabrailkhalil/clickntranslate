@@ -15,6 +15,7 @@ import requests
 from runtime_metrics import measure
 from languages import get_language, language_english_name
 from translation_chunks import valid_provider_text
+import yandex_cloud
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ PROVIDERS = (
     Provider('gemini', 'Gemini', 'https://generativelanguage.googleapis.com/v1beta', 'gemini', True),
     Provider('anthropic', 'Claude', 'https://api.anthropic.com/v1', 'anthropic', True),
     Provider('deepl', 'DeepL API', 'https://api-free.deepl.com/v2', 'deepl'),
+    Provider('yandex-cloud', 'Yandex Cloud', yandex_cloud.ENDPOINT, 'chat', True),
     Provider('libretranslate', 'LibreTranslate', 'https://libretranslate.com', 'libre'),
 )
 BY_KEY = {p.key: p for p in PROVIDERS}
@@ -233,6 +235,8 @@ def clean_profiles(raw):
             item['url'] = BY_KEY[provider].url
         if provider == 'deepl' and item['url'] not in _DEEPL_SERVERS:
             continue
+        if provider == 'yandex-cloud':
+            item['model'] = yandex_cloud.model_uri(item['model'], vision=item['vision'])
         item['model'] = item['model'][:200]
         result[provider] = item
     return result
@@ -263,9 +267,13 @@ def validate(provider, config, *, api_key=None):
         raise ProviderError('Use the official service address, or create a Custom API connection.')
     if provider == 'deepl' and item['url'] not in _DEEPL_SERVERS:
         raise ProviderError('DeepL API accepts only the official Free or Pro address.')
+    if provider == 'yandex-cloud':
+        item['model'] = yandex_cloud.model_uri(item['model'], vision=item['vision'])
     if BY_KEY[provider].protocol not in {'deepl', 'libre'} and not item['model']:
         raise ProviderError('Set the model in Settings > Translation and OCR > API connections.')
     key = credential(provider, config) if api_key is None else api_key
+    if provider == 'yandex-cloud' and key and not yandex_cloud.api_key(key):
+        raise ProviderError('API key rejected.')
     if not key and not (provider == 'openai-compatible' and urlsplit(item['url']).hostname in {'localhost', '127.0.0.1', '::1'}):
         raise ProviderError('Add an API key in Settings > Translation and OCR > API connections.')
     return item
@@ -345,7 +353,11 @@ def _text_response(spec, item, key, instruction, text, image=None, cancel=None):
     url = item['url']
     model = item['model']
     if spec.protocol in {'responses', 'chat'}:
-        if key:
+        if spec.key == 'yandex-cloud':
+            headers['Authorization'] = 'Api-Key ' + yandex_cloud.api_key(key)
+            headers['OpenAI-Project'] = yandex_cloud.project_id(model)
+            headers['x-data-logging-enabled'] = 'false'
+        elif key:
             headers['Authorization'] = 'Bearer ' + key
         if spec.protocol == 'responses':
             content = [{'type': 'input_text', 'text': text}]

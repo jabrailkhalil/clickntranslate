@@ -479,11 +479,16 @@ def merge_config_defaults(config):
         merged["theme"] = DEFAULT_CONFIG["theme"]
         missing_keys += ("theme",)
     if platform_support.IS_MAC and str(merged.get("ocr_engine", "")).lower() not in platform_support.available_ocr_engines():
-        # Importing Windows settings cannot retain a WinRT selection on a Mac.
-        # Persist the visible native default before constructing any UI/workers.
-        merged["ocr_engine"] = platform_support.default_ocr_engine()
-        if "ocr_engine" not in missing_keys:
-            missing_keys += ("ocr_engine",)
+        # The platform inventory lists local engines only. Retain cloud OCR
+        # across restarts without probing the key vault during startup.
+        from api_providers import VISION_ENGINES
+        current = str(merged.get("ocr_engine", "")).strip().lower()
+        choice = next((name for name in VISION_ENGINES if name.lower() == current),
+                      platform_support.default_ocr_engine())
+        if merged.get("ocr_engine") != choice:
+            merged["ocr_engine"] = choice
+            if "ocr_engine" not in missing_keys:
+                missing_keys += ("ocr_engine",)
     from ui_scaling import normalize_ui_scale
     merged["ui_scale_percent"] = normalize_ui_scale(merged["ui_scale_percent"])
     merged.update(assistant_preferences(merged, for_storage=True))

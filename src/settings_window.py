@@ -231,7 +231,7 @@ EASYOCR_PIP_PACKAGES_ANY_PYTHON = (
 # Do not apply this lock to an untested future Python version either.
 EASYOCR_PINNED_PYTHONS = {(3, 12), (3, 13)}
 
-from provider_catalog import TRANSLATION_PROVIDERS as TRANSLATOR_ENGINE_OPTIONS
+from provider_catalog import API_TRANSLATORS, TRANSLATION_PROVIDERS as TRANSLATOR_ENGINE_OPTIONS
 
 
 def _update_feed_api_url():
@@ -17283,7 +17283,7 @@ finally {
             return
         from provider_settings import refresh_provider_routing
         refresh_provider_routing(self)
-        if value in {'openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'}:
+        if value in API_TRANSLATORS:
             from api_providers import validate, ProviderError
             try:
                 validate(value, self.parent.config)

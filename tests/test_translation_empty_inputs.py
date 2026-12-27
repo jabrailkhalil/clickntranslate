@@ -10,7 +10,7 @@ from test_api_document_failures import api_config
 from test_translation_chunks import isolated_translation
 
 
-@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'])
+@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl', 'yandex-cloud'])
 def test_blank_translation_never_calls_the_paid_adapter(api_config, provider, monkeypatch):
     translate = mock.Mock(return_value='unexpected translation')
     monkeypatch.setattr(api, 'translate', translate)
@@ -19,7 +19,7 @@ def test_blank_translation_never_calls_the_paid_adapter(api_config, provider, mo
     translate.assert_not_called()
 
 
-@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'])
+@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl', 'yandex-cloud'])
 def test_whitespace_document_pieces_keep_source_and_skip_the_paid_adapter(api_config, provider, monkeypatch):
     source = 'First paragraph.' + ' ' * 80 + 'Last paragraph.'
     calls = []

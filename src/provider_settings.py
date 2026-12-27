@@ -5,6 +5,58 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLa
                             QLineEdit, QPushButton, QScrollArea, QFrame)
 from api_providers import PROVIDERS, BY_KEY, profile, validate_url, ProviderError
 from ui_scaling import AlignedLabel
+import yandex_cloud
+
+_YANDEX = {
+    # Import action, consent hint, missing profile, model input, draft status.
+    'en': ('From OpenCode', 'Load the Yandex Cloud key and model from OpenCode. Save to apply.',
+           'No active Yandex Cloud API key and model found in OpenCode.',
+           'Enter the Yandex Cloud folder ID or full model URI.',
+           'Loaded from OpenCode. Check the model and save.'),
+    'ru': ('Из OpenCode', 'Подставить ключ и модель Яндекс Облака из OpenCode. Для подключения нажмите «Сохранить».',
+           'В OpenCode не найдена активная пара ключа и модели Яндекс Облака.',
+           'Введите ID каталога Яндекс Облака или полный URI модели.',
+           'Данные из OpenCode подставлены. Проверьте модель и сохраните.'),
+    'de': ('Aus OpenCode', 'Schlüssel und Modell aus OpenCode laden. Zum Übernehmen speichern.',
+           'Kein aktiver Yandex Cloud-Schlüssel mit Modell in OpenCode gefunden.',
+           'Ordner-ID von Yandex Cloud oder vollständigen Modell-URI eingeben.',
+           'Aus OpenCode geladen. Modell prüfen und speichern.'),
+    'es': ('Desde OpenCode', 'Cargar la clave y el modelo de Yandex Cloud de OpenCode. Guarda para aplicar.',
+           'No se encontró una clave activa con modelo de Yandex Cloud en OpenCode.',
+           'Indica el ID de carpeta de Yandex Cloud o el URI completo del modelo.',
+           'Datos de OpenCode cargados. Revisa el modelo y guarda.'),
+    'fr': ('Depuis OpenCode', 'Charger la clé et le modèle Yandex Cloud depuis OpenCode. Enregistrez pour appliquer.',
+           'Aucune clé Yandex Cloud active avec un modèle dans OpenCode.',
+           'Indiquez l’ID du dossier Yandex Cloud ou l’URI complet du modèle.',
+           'Données chargées depuis OpenCode. Vérifiez le modèle et enregistrez.'),
+    'zh': ('从 OpenCode 导入', '从 OpenCode 加载 Yandex Cloud 密钥和模型，保存后生效。',
+           '在 OpenCode 中未找到有效的 Yandex Cloud 密钥和模型。', '请输入 Yandex Cloud 文件夹 ID 或完整的模型 URI。',
+           '已从 OpenCode 加载。请检查模型并保存。'),
+    'it': ('Da OpenCode', 'Carica chiave e modello Yandex Cloud da OpenCode. Salva per applicare.',
+           'Nessuna chiave Yandex Cloud attiva con modello in OpenCode.',
+           'Inserisci l’ID della cartella Yandex Cloud o l’URI completo del modello.',
+           'Dati caricati da OpenCode. Controlla il modello e salva.'),
+    'pt': ('Do OpenCode', 'Carregar a chave e o modelo do Yandex Cloud do OpenCode. Salve para aplicar.',
+           'Chave ativa e modelo do Yandex Cloud não encontrados no OpenCode.',
+           'Digite o ID da pasta do Yandex Cloud ou o URI completo do modelo.',
+           'Dados do OpenCode carregados. Confira o modelo e salve.'),
+    'ar': ('من OpenCode', 'تحميل مفتاح Yandex Cloud والنموذج من OpenCode. احفظ لتطبيق التغييرات.',
+           'لم يُعثر على مفتاح Yandex Cloud نشط مع نموذج في OpenCode.',
+           'أدخل معرّف مجلد Yandex Cloud أو عنوان URI الكامل للنموذج.',
+           'تم التحميل من OpenCode. تحقّق من النموذج واحفظ.'),
+    'tr': ('OpenCode’dan', 'Yandex Cloud anahtarını ve modelini OpenCode’dan al. Uygulamak için kaydedin.',
+           'OpenCode’da etkin bir Yandex Cloud anahtarı ve modeli bulunamadı.',
+           'Yandex Cloud klasör kimliğini veya tam model URI’sini girin.',
+           'OpenCode’dan alındı. Modeli kontrol edip kaydedin.'),
+    'hi': ('OpenCode से', 'OpenCode से Yandex Cloud कुंजी और मॉडल लोड करें। लागू करने के लिए सहेजें।',
+           'OpenCode में सक्रिय Yandex Cloud कुंजी और मॉडल नहीं मिले।',
+           'Yandex Cloud फ़ोल्डर आईडी या मॉडल का पूरा URI डालें।',
+           'OpenCode से लोड हुआ। मॉडल जाँचकर सहेजें।'),
+    'id': ('Dari OpenCode', 'Muat kunci dan model Yandex Cloud dari OpenCode. Simpan untuk menerapkan.',
+           'Kunci aktif dan model Yandex Cloud tidak ditemukan di OpenCode.',
+           'Masukkan ID folder Yandex Cloud atau URI model lengkap.',
+           'Dimuat dari OpenCode. Periksa model dan simpan.'),
+}
 
 _KEYS = ('connections', 'service', 'address', 'key', 'model', 'vision', 'direct',
          'save', 'back', 'delete', 'saved', 'session', 'help', 'stored', 'empty')
@@ -436,7 +488,14 @@ class ProviderSettingsPage(QWidget):
             'hi': 'मॉडल ID',
             'id': 'ID model',
         }
-        self.model.setPlaceholderText(model_placeholder.get(self.lang,model_placeholder['en']))
+        self._model_hint = model_placeholder.get(self.lang, model_placeholder['en'])
+        self._yandex = _YANDEX.get(self.lang, _YANDEX['en'])
+        self.import_opencode = QPushButton(self._yandex[0], content)
+        self.import_opencode.setProperty('buttonRole', 'secondary')
+        self.import_opencode.setFixedHeight(28)
+        self.import_opencode.setToolTip(tooltip_text(self._yandex[1]))
+        self.import_opencode.setAccessibleDescription(self._yandex[1])
+        self.import_opencode.clicked.connect(self._import_opencode)
         self.labels = []
         for name, widget in (('service', self.service), ('address', self.address), ('key', self.key), ('model', self.model)):
             widget.setFixedHeight(28)
@@ -448,7 +507,14 @@ class ProviderSettingsPage(QWidget):
             label.setBuddy(widget)
             label.setMinimumWidth(label.sizeHint().width())
             self.labels.append(label)
-            form.addRow(label, widget)
+            if widget is self.key:
+                key_row = QHBoxLayout()
+                key_row.setSpacing(6)
+                key_row.addWidget(widget, 1)
+                key_row.addWidget(self.import_opencode)
+                form.addRow(label, key_row)
+            else:
+                form.addRow(label, widget)
         self.usage = DropDownCombo(content)
         self.usage.setFixedHeight(28)
         self.usage.setAccessibleName(connection_text(self.lang, 0))
@@ -601,6 +667,9 @@ class ProviderSettingsPage(QWidget):
         translator = names.get(provider_id(config.get('translator_engine')), str(config.get('translator_engine', '')))
         ocr = str(config.get('ocr_engine', ''))
         model = self.model.text().strip()
+        if self.active == 'yandex-cloud':
+            uri = yandex_cloud.model_uri(model, vision=self.usage.currentData() in ('ocr', 'direct'))
+            model = uri.removeprefix('gpt://').partition('/')[2]
         service = BY_KEY[self.active].name + (' · ' + model if model else '')
         usage = self.usage.currentData() or 'text'
         text = routing_text(self.lang, {'text': 1, 'ocr': 2, 'direct': 3}[usage],
@@ -612,7 +681,20 @@ class ProviderSettingsPage(QWidget):
         self.routing_label.setToolTip(tooltip_text(text))
         self.usage.setAccessibleDescription(self.note.text() + '\n\n' + provider_text(self.lang, 'help') + '\n\n' + text)
 
+    def _import_opencode(self):
+        if self.active != 'yandex-cloud' or self.address.text() != yandex_cloud.ENDPOINT:
+            return
+        draft = yandex_cloud.import_opencode()
+        if not draft:
+            self._set_status(self._yandex[2])
+            return
+        key, model = draft
+        self.key.setText(key)
+        self.model.setText(model)
+        self._set_status(self._yandex[4])
+
     def load_profile(self, *_args):
+        from styled_dialogs import tooltip_text
         self._loading_profile = True
         if self.active:
             self.drafts[self.active] = self._capture()
@@ -621,6 +703,10 @@ class ProviderSettingsPage(QWidget):
         item = self.drafts.get(self.active, profile(self.active, self.app.config))
         self.address.setText(item['url'])
         self.address.setReadOnly(self.active not in {'openai-compatible', 'libretranslate', 'deepl'})
+        is_yandex = self.active == 'yandex-cloud'
+        self.import_opencode.setVisible(is_yandex)
+        self.model.setPlaceholderText('gpt://<folder-id>/yandexgpt/latest' if is_yandex else self._model_hint)
+        self.model.setToolTip(tooltip_text(self._yandex[3] if is_yandex else provider_text(self.lang, 'model')))
         self.model.setText(item['model'])
         self.model.setEnabled(spec.protocol not in {'deepl', 'libre'})
         self.key.setText(item.get('key', ''))
@@ -670,6 +756,17 @@ class ProviderSettingsPage(QWidget):
         values = {'api_providers': profiles}
         try:
             item['url'] = validate_url(item['url'].strip())
+            if self.active == 'yandex-cloud':
+                if item['url'] != yandex_cloud.ENDPOINT:
+                    raise ProviderError('Use the official service address.')
+                item['model'] = yandex_cloud.model_uri(item['model'], vision=item['vision'])
+                if not item['model']:
+                    self._set_status(self._yandex[3])
+                    return False
+                if key:
+                    key = yandex_cloud.api_key(key)
+                    if not key:
+                        raise ProviderError('API key rejected.')
             if self.active == 'deepl' and item['url'] not in {'https://api-free.deepl.com/v2', 'https://api.deepl.com/v2'}:
                 raise ProviderError('DeepL API accepts only the official Free or Pro address.')
             if spec.protocol not in {'deepl', 'libre'} and not item['model']:
@@ -699,6 +796,8 @@ class ProviderSettingsPage(QWidget):
         refresh_provider_routing(self.settings)
         self._refresh_routing_preview()
         self.key.clear()
+        if self.active == 'yandex-cloud':
+            self.model.setText(item['model'])
         self._refresh_key_hint()
         self.drafts[self.active] = item
         status = provider_text(self.lang, 'saved' if persisted else 'session')

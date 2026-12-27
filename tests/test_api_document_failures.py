@@ -17,8 +17,9 @@ def api_config(isolated_translation, monkeypatch):
     config = {'interface_language': 'ru', 'api_providers': {
         item.key: {'model': 'test-model', 'url': item.url or 'https://custom.test/v1'}
         for item in api.PROVIDERS}}
+    config['api_providers']['yandex-cloud']['model'] = 'gpt://' + 'a' * 20 + '/yandexgpt/latest'
     monkeypatch.setattr(translater, 'get_cached_translator_config', lambda: config)
-    monkeypatch.setattr(api, 'credential', lambda *args: 'test-secret')
+    monkeypatch.setattr(api, 'credential', lambda name, *_: 'AQVN' + 'x' * 36 if name == 'yandex-cloud' else 'test-secret')
     return config
 
 
@@ -33,7 +34,7 @@ def response(status, translated='translated'):
     return result
 
 
-@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'])
+@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl', 'yandex-cloud'])
 def test_plain_translation_preserves_indentation_line_breaks_and_cached_spacing(api_config, provider):
     source = '\t\u00a0Hello\r\n\n '
     expected = '\t\u00a0Привет\r\n\n '
@@ -50,7 +51,7 @@ def test_existing_stripped_api_cache_retains_the_original_format_without_a_new_r
         assert translater.translate_text(source, 'en', 'ru', engine='openai') == '  Привет\u202f\n'
 
 
-@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl'])
+@pytest.mark.parametrize('provider', ['openai', 'openai-compatible', 'gemini', 'anthropic', 'deepl', 'yandex-cloud'])
 @pytest.mark.parametrize('status', [401, 403, 429])
 def test_blocked_connection_stops_remaining_api_document_requests(api_config, provider, status):
     post = mock.Mock(return_value=response(status))

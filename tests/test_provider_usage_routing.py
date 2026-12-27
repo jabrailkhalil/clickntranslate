@@ -139,6 +139,56 @@ def test_preview_updates_from_model_and_usage_without_saving_or_using_the_key(pa
     store.assert_not_called()
 
 
+def test_opencode_import_is_a_masked_draft_until_saved(page, app, monkeypatch):
+    import yandex_cloud
+    editor, owner, store = page
+    fake_key = 'AQVN' + 'x' * 36
+    fake_uri = 'gpt://' + 'b' * 20 + '/qwen3.6-35b-a3b/latest'
+    load = mock.Mock(return_value=(fake_key, fake_uri))
+    monkeypatch.setattr(yandex_cloud, 'import_opencode', load)
+    provider_secrets.get_key.side_effect = lambda name, url: fake_key if store.called else ''
+    assert editor.import_opencode.isHidden()
+    editor.service.setCurrentIndex(editor.service.findData('yandex-cloud'))
+    app.processEvents()
+    assert editor.import_opencode.isVisible()
+    assert editor.address.isReadOnly()
+    load.assert_not_called()
+    editor.import_opencode.click()
+    assert editor.key.echoMode() == QtWidgets.QLineEdit.Password
+    assert editor.key.text() == fake_key and editor.model.text() == fake_uri
+    assert fake_key not in editor.status.text()
+    assert owner.config['api_providers'] == {}
+    store.assert_not_called()
+    editor.service.setCurrentIndex(editor.service.findData('openai'))
+    assert editor.import_opencode.isHidden() and not editor.key.text()
+    editor.service.setCurrentIndex(editor.service.findData('yandex-cloud'))
+    load.assert_called_once()
+    editor.usage.setCurrentIndex(editor.usage.findData('direct'))
+    editor.use.click()
+    store.assert_called_once_with('yandex-cloud', yandex_cloud.ENDPOINT, fake_key)
+    assert editor.key.text() == ''
+    assert fake_key not in str(owner.config)
+    assert owner.config['translator_engine'] == 'yandex-cloud'
+    assert owner.config['ocr_engine'] == 'Yandex Cloud API'
+    assert editor.settings.translator_combo.currentData() == 'yandex-cloud'
+    assert editor.settings.ocr_engine_combo.currentText() == 'Yandex Cloud API'
+
+
+def test_opencode_missing_or_bad_key_does_not_change_connection(page, monkeypatch):
+    import yandex_cloud
+    editor, owner, store = page
+    editor.service.setCurrentIndex(editor.service.findData('yandex-cloud'))
+    editor.model.setText('a' * 20)
+    editor.key.setText('bad')
+    monkeypatch.setattr(yandex_cloud, 'import_opencode', lambda: None)
+    editor.import_opencode.click()
+    assert 'OpenCode' in editor.status.text()
+    assert editor.model.text() == 'a' * 20 and editor.key.text() == 'bad'
+    assert not editor.save_profile()
+    assert owner.config['api_providers'] == {}
+    store.assert_not_called()
+
+
 @pytest.mark.parametrize('locale', tuple(main.INTERFACE_LANGUAGE_BY_CODE))
 @pytest.mark.parametrize('dark', (True, False))
 def test_routing_preview_is_localized_and_fits_the_existing_api_page(window, app, locale, dark):

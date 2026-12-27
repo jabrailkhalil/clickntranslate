@@ -43,7 +43,7 @@ def test_window_selection_reaches_exact_backend(workspaces, owner, monkeypatch, 
         assert calls[function_name].call_args.kwargs['allow_install'] is False
 
 
-@pytest.mark.parametrize('key',['openai','openai-compatible','gemini','anthropic','deepl'])
+@pytest.mark.parametrize('key',['openai','openai-compatible','gemini','anthropic','deepl','yandex-cloud'])
 def test_result_and_document_api_choices_reach_the_selected_backend(workspaces, owner, monkeypatch, key):
     import main
     import translater

@@ -11,7 +11,9 @@ TRANSLATION_PROVIDERS = (
     ('gemini', 'Gemini', 'api'),
     ('anthropic', 'Claude', 'api'),
     ('deepl', 'DeepL API', 'api'),
+    ('yandex-cloud', 'Yandex Cloud', 'api'),
 )
+API_TRANSLATORS = frozenset(key for key, _, kind in TRANSLATION_PROVIDERS if kind == 'api')
 
 
 def provider_id(value):
