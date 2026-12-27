@@ -604,7 +604,7 @@ def install_tooltip_style(app=None, dark=None) -> None:
     style = base + '\n' + tooltip_stylesheet(use_palette=True) + scrollbar_stylesheet()
     if style != existing:
         app.setStyleSheet(style)
-    install_scrollbar_theme(app, _uses_dark_theme)
+    install_scrollbar_theme(app, _resolved_theme)
     palette = QtWidgets.QToolTip.palette()
     palette.setColor(QtGui.QPalette.ToolTipBase, QtGui.QColor('#303030' if dark else '#f7f7f7'))
     palette.setColor(QtGui.QPalette.ToolTipText, QtGui.QColor(SOFT_WHITE if dark else '#252525'))
@@ -689,16 +689,17 @@ def _theme_value(widget) -> str:
     return ""
 
 
-def _uses_dark_theme(widget=None) -> bool:
+def _resolved_theme(widget=None) -> str:
     value = _theme_value(widget)
     if not value:
         app = QtWidgets.QApplication.instance()
         value = str(app.property('ui_theme') or _theme_value(app.activeWindow())) if app is not None else ""
-    if not value:
-        # The application's default and release screenshots use the dark theme.
-        return True
+    return value or 'Темная'
+
+
+def _uses_dark_theme(widget=None) -> bool:
     from theme_presets import is_dark_theme
-    return is_dark_theme(value)
+    return is_dark_theme(_resolved_theme(widget))
 
 
 #: The accent used by every purple control in the application.

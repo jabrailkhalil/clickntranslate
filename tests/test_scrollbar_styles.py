@@ -117,6 +117,32 @@ def test_scrollbars_are_slim_in_both_axes_and_keep_input(app, dark, kind):
         owner.deleteLater()
 
 
+def test_scroll_handle_follows_palette_even_at_same_brightness(app):
+    from classic_style import classic_palette
+    from theme_presets import is_dark_theme
+
+    area = _area('list', None)
+    area.resize(300, 220)
+    area.show()
+    try:
+        initial = app.styleSheet()
+        bar = area.verticalScrollBar()
+        for theme in ('forest', 'midnight', 'ember', 'sand', 'frost', 'winter_forest', 'Темная'):
+            app.setProperty('ui_theme', theme)
+            app.processEvents()
+            assert app.styleSheet() == initial
+            assert bar.width() == SCROLLBAR_WIDTH
+            handle = _rect(bar, QtWidgets.QStyle.SC_ScrollBarSlider)
+            pixels = bar.grab().toImage()
+            center = handle.center() * pixels.devicePixelRatio()
+            palette = classic_palette(is_dark_theme(theme), theme=theme)
+            expected = {'#66527e', '#aa91c9'} if theme == 'Темная' else {palette['scroll'], palette['accent_text']}
+            assert pixels.pixelColor(center).name() in expected, theme
+    finally:
+        area.close()
+        area.deleteLater()
+
+
 def test_theme_switch_does_not_replace_application_stylesheet(app):
     area = _area('editor', None)
     area.show()

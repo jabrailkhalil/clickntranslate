@@ -1,15 +1,31 @@
 """One slim scrollbar style for every window and popup in the application."""
 
+from functools import lru_cache
+
 from PyQt5 import QtCore, QtWidgets
+
+from theme_presets import LEGACY_MAIN_THEMES, PRESET_ORDER, custom_classic_palette, is_dark_theme
 
 
 SCROLLBAR_WIDTH = 6
 
 
+_PALETTES = tuple(key for key in PRESET_ORDER if key not in LEGACY_MAIN_THEMES)
+
+
+@lru_cache(maxsize=1)
 def scrollbar_stylesheet():
     # Keep this application rule independent of the theme and UI text scale.
     # Replacing QApplication's stylesheet on a theme change repolishes every
     # rich-text document; only the scrollbar theme properties need to change instead.
+    colors = []
+    for key in _PALETTES:
+        palette = custom_classic_palette(is_dark_theme(key), key)
+        selector = f'QScrollBar[_cntScrollPalette="{key}"]::handle'
+        colors.append(f"""
+        {selector} {{ background: {palette['scroll']}; }}
+        {selector}:hover, {selector}:pressed {{ background: {palette['accent_text']}; }}
+        """)
     return '''
         /* clickntranslate-scrollbars */
         QScrollBar:vertical {
@@ -40,15 +56,16 @@ def scrollbar_stylesheet():
             width: 0; height: 0; background: transparent; border: none;
         }
         QAbstractScrollArea::corner { background: transparent; border: none; }
+    ''' + ''.join(colors) + '''
         /* end-clickntranslate-scrollbars */
     '''
 
 
 class _ScrollbarTheme(QtCore.QObject):
-    def __init__(self, app, is_dark):
+    def __init__(self, app, resolve_theme):
         super().__init__(app)
         self.app = app
-        self.is_dark = is_dark
+        self.resolve_theme = resolve_theme
         self._applying = False
 
     def apply(self, bar, *, polishing=False):
@@ -56,9 +73,12 @@ class _ScrollbarTheme(QtCore.QObject):
             return
         self._applying = True
         try:
-            dark = bool(self.is_dark(bar))
-            if bar.property('_cntScrollDark') != dark:
+            theme = self.resolve_theme(bar)
+            dark = is_dark_theme(theme)
+            palette = theme if theme in _PALETTES else ''
+            if bar.property('_cntScrollDark') != dark or bar.property('_cntScrollPalette') != palette:
                 bar.setProperty('_cntScrollDark', dark)
+                bar.setProperty('_cntScrollPalette', palette)
                 if not polishing:
                     bar.style().unpolish(bar)
                     bar.style().polish(bar)
@@ -84,9 +104,9 @@ class _ScrollbarTheme(QtCore.QObject):
         return False
 
 
-def install_scrollbar_theme(app, is_dark):
+def install_scrollbar_theme(app, resolve_theme):
     """Cover existing scrollbars and those created later, including popups."""
     if not hasattr(app, '_thin_scrollbar_theme'):
-        app._thin_scrollbar_theme = _ScrollbarTheme(app, is_dark)
+        app._thin_scrollbar_theme = _ScrollbarTheme(app, resolve_theme)
         app.installEventFilter(app._thin_scrollbar_theme)
     app._thin_scrollbar_theme.refresh()
