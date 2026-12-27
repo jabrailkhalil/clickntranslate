@@ -1849,9 +1849,13 @@ def translate_text(
     cancel_callback=None,
     partial_callback=None,
     _context=None,
+    *,
+    request_config=None,
 ):
     """Translate with the selected engine; failures never change providers."""
-    config = _context.config if _context is not None else get_cached_translator_config()
+    config = _context.config if _context is not None else request_config
+    if config is None:
+        config = get_cached_translator_config()
     from provider_catalog import provider_id
     engine = provider_id(engine or config.get("translator_engine", "Google"))
     _check_translation_cancelled(cancel_callback)
@@ -1893,13 +1897,12 @@ def translate_text(
             cancel_callback=cancel_callback, _cache=cache, partial_callback=partial_callback))
 
     if engine in API_TRANSLATORS:
-        from api_providers import translate, ProviderError, display_error
+        from api_providers import translate, ProviderError, LocalizedProviderError
         try:
             result = translate(engine, text, source_code, target_code, cache.config, cancel_callback,
                                api_key=cache.connection_key(engine))
         except ProviderError as error:
-            raise ProviderError(display_error(error, config.get('interface_language', 'en')),
-                                status_code=error.status_code) from None
+            raise LocalizedProviderError(error, config.get('interface_language', 'en')) from None
         return _cache_and_return(result)
 
     if engine in online_engines:

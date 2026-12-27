@@ -50,6 +50,13 @@ class ProviderError(RuntimeError):
         self.status_code = status_code
 
 
+class LocalizedProviderError(ProviderError):
+    """Only application-owned messages may pass through a second UI layer."""
+
+    def __init__(self, error, lang):
+        super().__init__(display_error(error, lang), status_code=error.status_code)
+
+
 def _valid_response(function):
     @wraps(function)
     def call(*args, **kwargs):
@@ -62,7 +69,25 @@ def _valid_response(function):
 
 def display_error(error, lang):
     """Localize actionable failures without reflecting arbitrary server text."""
+    if isinstance(error, LocalizedProviderError):
+        return str(error)
     raw = str(error)
+    if getattr(error, 'status_code', None) == 403:
+        denied = {
+            'en': 'Access denied (403). Check whether the key has permission to use this service or model.',
+            'ru': 'Ошибка API 403. Доступ запрещён. Проверьте права ключа на этот сервис или модель.',
+            'es': 'Acceso denegado (403). Comprueba los permisos de la clave para este servicio o modelo.',
+            'de': 'Zugriff verweigert (403). Prüfe die Berechtigungen des Schlüssels für den Dienst oder das Modell.',
+            'fr': 'Accès refusé (403). Vérifiez les droits de la clé pour ce service ou ce modèle.',
+            'zh': '访问被拒绝（403）。请检查密钥是否有权使用此服务或模型。',
+            'pt': 'Acesso negado (403). Verifique se a chave permite usar este serviço ou modelo.',
+            'it': 'Accesso negato (403). Verifica i permessi della chiave per questo servizio o modello.',
+            'ar': 'رُفض الوصول (403). تحقق من صلاحيات المفتاح لاستخدام هذه الخدمة أو هذا النموذج.',
+            'tr': 'Erişim reddedildi (403). Anahtarın bu hizmet veya model için izinlerini kontrol edin.',
+            'hi': 'पहुँच अस्वीकृत (403)। जाँचें कि कुंजी को इस सेवा या मॉडल के इस्तेमाल की अनुमति है।',
+            'id': 'Akses ditolak (403). Periksa izin kunci untuk layanan atau model ini.',
+        }
+        return denied.get(lang, denied['en'])
     address_prefixes = ('Use an HTTPS API address', 'Use the official service address',
                         'DeepL API accepts only')
     address_index = next((i for i,prefix in enumerate(address_prefixes) if raw.startswith(prefix)),None)

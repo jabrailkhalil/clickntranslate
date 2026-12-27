@@ -1332,6 +1332,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._workers = set()
         self._revision = 0
         self._last_frame = ()
+        self._last_api_frame = None
         self._unchanged_ticks = 0
         self._last_source_text = ""
         self._similar_source_text = ""
@@ -1610,6 +1611,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._update_capture_shape()
 
     def _discard_source(self):
+        self._last_api_frame = None
         self._caption_deadline.stop()
         self.card.hide()
         self._last_source_text = ''
@@ -1742,6 +1744,10 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             direct_target = self.target_language if profile(api_provider, self.config)['direct'] else None
             worker = ApiOCRWorker(api_provider, _qimage_to_pil_rgb(qimage),
                                   self.source_language, direct_target, self.config)
+            worker.live_region = True
+            if not getattr(self, '_ocr_frame_changed', True):
+                worker.previous_frame = self._last_api_frame
+            self._last_api_frame = None
         elif engine.lower() == "windows":
             variants = _prepare_game_ocr_variants(qimage, windows_ocr=True)
         else:
@@ -1800,7 +1806,15 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object)
     def _on_api_ocr_result(self, result):
+        worker = self._active_ocr_worker
         self._consume_ocr_result(result.source, result.translation)
+        # A first empty read or an uncertain glyph needs independent
+        # confirmation. Never cache an error, a cancelled job or an image.
+        key = getattr(worker, 'frame_key', None)
+        if (key and worker is self._active_ocr_worker and not self._closed and not self.paused
+                and not self._target_suspended and not self._similar_source_text
+                and self._empty_ocr_frames != 1):
+            self._last_api_frame = (key, result)
 
     @QtCore.pyqtSlot(str)
     def _on_api_ocr_error(self, error):
@@ -1972,6 +1986,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
             if self._caption_deadline.isActive():
                 self._expire_caption()
             _cancel_game_session(self)
+            self._last_api_frame = None
             self._last_frame = ()
             self._last_source_text = ''
             self._similar_source_text = ''
@@ -2017,6 +2032,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._timer.stop()
         self._caption_deadline.stop()
         self._closed = True
+        self._last_api_frame = None
         self._source_frame = QtGui.QImage()
         from ocr_readiness import end_activity
         end_activity(f'game-region:{id(self)}')
