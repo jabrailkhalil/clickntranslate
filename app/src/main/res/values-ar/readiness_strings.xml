@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="readiness_title">جاهزية التطبيق</string>
+    <string name="readiness_core_progress">الإعدادات الأساسية المكتملة %1$d من %2$d</string>
+    <string name="readiness_more_available">افتح القائمة لمراجعة إعدادات تسهّل الاستخدام.</string>
+    <string name="readiness_recommendations_done">اكتملت الإعدادات الإضافية.</string>
+    <string name="readiness_body">راجع ما تم تفعيله واضغط على أي عنصر لضبطه.</string>
+    <string name="readiness_core">لترجمة الشاشة</string>
+    <string name="readiness_recommended">لتسهيل الاستخدام</string>
+    <string name="readiness_recommended_body">هذه الإعدادات اختيارية. اختر ما تحتاج إليه.</string>
+    <string name="readiness_hero">الرفيق العائم</string>
+    <string name="readiness_system_capture">التقاط النظام. يطلب Android الإذن عند البدء.</string>
+    <string name="readiness_shizuku_enabled">تم الاتصال بـ Shizuku</string>
+    <string name="readiness_not_enabled">غير مفعّل</string>
+</resources>

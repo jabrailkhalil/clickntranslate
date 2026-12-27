@@ -102,6 +102,7 @@
     <string name="settings_app_lang_ru">Русский</string>
     <string name="settings_app_lang_de">Deutsch</string>
     <string name="settings_app_lang_fr">Français</string>
+    <string name="settings_app_lang_ar">العربية</string>
     <string name="settings_app_lang_es">Español</string>
     <string name="mobile_history_loading">Загружаем историю…</string>
     <string name="mobile_history_import_error">Не удалось перенести прежнюю историю. Исходные данные сохранены; новые переводы можно сохранять.</string>

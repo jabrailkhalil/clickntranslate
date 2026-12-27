@@ -24,7 +24,7 @@ data class PortableUiPreferences(
     }
 
     companion object {
-        internal val LANGUAGE_TAGS = setOf("", "en", "ru", "de", "fr", "es", "zh-CN")
+        internal val LANGUAGE_TAGS = setOf("", "en", "ru", "de", "fr", "es", "zh-CN", "ar")
         internal val COMPANIONS = setOf("chester", "doc", "pancake", "bubu", "momo", "action", "logo")
     }
 }

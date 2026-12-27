@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="shizuku_start_intro">اختر طريقة التقاط الشاشة. يمكنك تغييرها في أي وقت.</string>
+    <string name="shizuku_start_system_body">يستخدم إذن التقاط الشاشة في Android ويطلب التأكيد عند الحاجة.</string>
+    <string name="shizuku_start_body">التقط الشاشة دون تكرار طلب المشاركة. ثبّت Shizuku وشغّله بشكل منفصل.</string>
+    <string name="shizuku_start_checking">جارٍ التحقق من Shizuku…</string>
+    <string name="shizuku_start_ready">Shizuku جاهز. يمكنك التقاط الشاشة.</string>
+    <string name="shizuku_start_permission">Shizuku قيد التشغيل. اسمح لتطبيق Click’n’Translate بالوصول.</string>
+    <string name="shizuku_start_no_privilege">تم الاتصال بالخدمة لكن تعذّر تأكيد صلاحيات ADB أو الروت. أعد تشغيلها من Shizuku.</string>
+    <string name="shizuku_start_compatibility">خدمة التوافق غير متصلة. افتح تطبيق إدارة Shizuku المثبّت.</string>
+    <string name="shizuku_start_not_installed">لم يتم تثبيت Shizuku. يمكنك استخدام التقاط النظام الآن.</string>
+    <string name="shizuku_start_not_running">Shizuku متوقف. افتحه وشغّل الخدمة.</string>
+    <string name="shizuku_start_authorize">استخدام Shizuku</string>
+    <string name="shizuku_start_authorizing">بانتظار إذن Shizuku والتحقق من الوصول…</string>
+    <string name="shizuku_start_cancel">إلغاء الاتصال</string>
+    <string name="shizuku_start_not_confirmed">لم يتأكد الاتصال. اسمح لهذا التطبيق بالوصول في Shizuku ثم حاول مجددًا.</string>
+    <string name="shizuku_start_install">تثبيت Shizuku</string>
+    <string name="shizuku_start_open">فتح Shizuku</string>
+    <string name="shizuku_start_guide">دليل الإعداد</string>
+    <string name="shizuku_start_refresh">إعادة التحقق</string>
+</resources>

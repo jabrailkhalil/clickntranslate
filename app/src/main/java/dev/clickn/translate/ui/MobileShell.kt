@@ -1043,7 +1043,7 @@ internal fun AppearanceSheet() {
     }
 }
 
-internal val interfaceLanguages = listOf("en" to "English", "ru" to "Русский", "de" to "Deutsch", "fr" to "Français", "es" to "Español", "zh-CN" to "中文")
+internal val interfaceLanguages = listOf("en" to "English", "ru" to "Русский", "de" to "Deutsch", "fr" to "Français", "es" to "Español", "zh-CN" to "中文", "ar" to "العربية")
 
 @Composable
 internal fun interfaceLanguageOptions(): List<Pair<String, String>> {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="gallery_item_partial_error">تمت ترجمة %1$d من أصل %2$d من المقاطع. أعد محاولة ترجمة المقاطع المتبقية.</string>
+</resources>

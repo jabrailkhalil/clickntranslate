@@ -13,11 +13,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobileSetupAndLocalesTest {
-    private val translatedFolders = listOf("values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN")
+    private val translatedFolders = listOf("values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN", "values-ar")
 
     @Test fun initialInterfaceLanguageSetsTargetWithoutReplacingAnEditedPair() {
         val automatic = dev.clickn.translate.data.Settings(sourceLang = "auto", targetLang = "en")
-        for ((tag, target) in listOf("en" to "en", "ru" to "ru", "de" to "de", "fr" to "fr", "es" to "es", "zh-CN" to "zh-CN")) {
+        for ((tag, target) in listOf("en" to "en", "ru" to "ru", "de" to "de", "fr" to "fr", "es" to "es", "zh-CN" to "zh-CN", "ar" to "ar")) {
             val locale = java.util.Locale.forLanguageTag(tag)
             assertEquals(target, setupInterfaceLanguageSettings(automatic, locale, true, false, "en").targetLang)
             assertEquals(automatic, setupInterfaceLanguageSettings(automatic, locale, false, false, "en"))
@@ -29,6 +29,30 @@ class MobileSetupAndLocalesTest {
         }
         assertEquals("fr", setupInterfaceLanguageSettings(automatic.copy(targetLang = "ru"),
             java.util.Locale.FRENCH, true, false, "ru").targetLang)
+    }
+
+    @Test fun arabicIsSelectableAndAllCountsHaveArabicPluralForms() {
+        assertTrue("ar" to "العربية" in interfaceLanguages)
+        val root = File("src/main/res")
+        val xml = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val locales = xml.parse(root.resolve("xml/locales_config.xml")).getElementsByTagName("locale")
+        val tags = (0 until locales.length).map { locales.item(it).attributes.getNamedItem("android:name").nodeValue }
+        assertEquals(interfaceLanguages.map { it.first }.toSet(), tags.toSet())
+        fun counts(dir: String) = root.resolve(dir).listFiles().orEmpty().filter { it.extension == "xml" }.flatMap { file ->
+            val groups = xml.parse(file).getElementsByTagName("plurals")
+            (0 until groups.length).map { groups.item(it) as org.w3c.dom.Element }
+        }.associate { group ->
+            val items = group.getElementsByTagName("item")
+            group.getAttribute("name") to (0 until items.length).map {
+                val item = items.item(it) as org.w3c.dom.Element
+                assertTrue(item.textContent.isNotBlank())
+                item.getAttribute("quantity")
+            }.toSet()
+        }
+        val arabic = counts("values-ar")
+        assertEquals(counts("values").keys, arabic.keys)
+        for ((key, forms) in arabic)
+            assertEquals(key, setOf("zero", "one", "two", "few", "many", "other"), forms)
     }
 
     @Test fun guidedLanguageSelectionRequiresASourceForServicesWithoutDetection() {
@@ -45,7 +69,7 @@ class MobileSetupAndLocalesTest {
             assertEquals(section, index, settingsSectionIndex(section))
     }
 
-    @Test fun allSixInterfaceLanguagesHaveEveryTranslatedStringAndMatchingFormatArguments() {
+    @Test fun allInterfaceLanguagesHaveEveryTranslatedStringAndMatchingFormatArguments() {
         val base = resources("values")
         val dimension = Regex("""\b(?:dp|sp|px)\b""")
         val placeholder = Regex("%(?:\\d+\\$)?[-+# 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]|\\{[A-Za-z_][A-Za-z0-9_]*\\}")
@@ -55,7 +79,7 @@ class MobileSetupAndLocalesTest {
                 assertTrue("$locale missing $key", strings[key].orEmpty().isNotBlank())
                 // The language picker must remain usable after accidentally switching languages.
                 if (key in listOf("settings_app_lang_en", "settings_app_lang_ru", "settings_app_lang_de",
-                        "settings_app_lang_fr", "settings_app_lang_es", "settings_app_lang_zh")) {
+                        "settings_app_lang_fr", "settings_app_lang_es", "settings_app_lang_zh", "settings_app_lang_ar")) {
                     assertEquals("$locale/$key", value, strings[key])
                 }
                 if (key.endsWith("_format") || key == "llm_status_ready") {
@@ -86,7 +110,7 @@ class MobileSetupAndLocalesTest {
         val gluedScripts = Regex("""[a-zA-Z][а-яА-ЯёЁ]|[а-яА-ЯёЁ][a-zA-Z]""")
         val escapes = Regex("""\\[nt]|%(?:\d+\$)?[a-zA-Z]""")
         val malformed = mutableListOf<String>()
-        for (locale in listOf("values", "values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN")) {
+        for (locale in listOf("values", "values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN", "values-ar")) {
             for ((key, text) in resources(locale)) {
                 if (literalEntity.containsMatchIn(text) || repeatedWord.containsMatchIn(text) ||
                     locale == "values-ru" && gluedScripts.containsMatchIn(text.replace(escapes, " "))) {
@@ -106,7 +130,7 @@ class MobileSetupAndLocalesTest {
             "onboarding_cloud_provider_scnet" to listOf("SCNet"),
             "settings_paddle_help" to listOf("det.onnx", "rec.onnx", "inference.yml"),
         )
-        for (locale in listOf("values", "values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN")) {
+        for (locale in listOf("values", "values-ru", "values-de", "values-fr", "values-es", "values-zh-rCN", "values-ar")) {
             val strings = resources(locale)
             for ((key, names) in literals) {
                 for (name in names) assertTrue("$locale/$key missing $name", name in strings.getValue(key))

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="offline_installed_translation_languages">لغات الترجمة المثبّتة (%1$d)</string>
+    <string name="offline_installed_translation_help">اضغط على لغة مثبّتة لاستخدامها كلغة المصدر. تتوفّر لغات أخرى في قائمتي المصدر والهدف أعلاه.</string>
+    <string name="offline_builtin_english">مضمّنة في ML Kit</string>
+</resources>

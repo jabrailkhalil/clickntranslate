@@ -102,6 +102,7 @@
     <string name="settings_app_lang_ru">Русский</string>
     <string name="settings_app_lang_de">Deutsch</string>
     <string name="settings_app_lang_fr">Français</string>
+    <string name="settings_app_lang_ar">العربية</string>
     <string name="settings_app_lang_es">Español</string>
     <string name="mobile_history_loading">Verlauf wird geladen…</string>
     <string name="mobile_history_import_error">Der bisherige Verlauf konnte nicht importiert werden. Die Originaldaten bleiben erhalten; neue Übersetzungen können gespeichert werden.</string>

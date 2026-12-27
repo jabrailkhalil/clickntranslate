@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="gallery_export_text_action">تصدير النص المترجم (.txt)</string>
+    <string name="gallery_text_actions">إجراءات النص</string>
+    <string name="gallery_text_copy">نسخ</string>
+    <string name="gallery_text_share">مشاركة</string>
+</resources>

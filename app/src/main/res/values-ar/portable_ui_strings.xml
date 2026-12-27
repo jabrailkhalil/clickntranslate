@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="settings_bundle_ui_preferences_notice">ستُطبّق أيضًا تفضيلات الواجهة في هذا الملف. تبقى الصور المخصّصة وأيقونة التطبيق على هذا الجهاز.</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="settings_ocr_chip_tesseract_arabic">Tesseract للعربية والإنجليزية</string>
+    <string name="settings_tesseract_language_scope">يتعرّف على العربية والإنجليزية على الجهاز. يقرأ الوضع التلقائي اللغتين. نزّل النماذج مرة واحدة لتعمل محليًا.</string>
+    <string name="settings_tesseract_models_missing">لم تُثبّت نماذج التعرّف على العربية والإنجليزية. نزّلها هنا قبل قراءة النص العربي.</string>
+    <string name="settings_tesseract_models_ready">تم التحقق من نموذجي العربية والإنجليزية وهما جاهزان للاستخدام.</string>
+    <string name="settings_tesseract_download">تنزيل النماذج</string>
+    <string name="settings_tesseract_retry">إعادة محاولة التنزيل</string>
+    <string name="settings_tesseract_cancel">إلغاء التنزيل</string>
+    <string name="settings_tesseract_delete">حذف النماذج</string>
+    <string name="settings_tesseract_download_failed">تعذّر تنزيل نماذج التعرّف. تحقق من الاتصال وحاول مجددًا.</string>
+    <string name="settings_tesseract_models_invalid">نماذج التعرّف تالفة. أعد تنزيلها.</string>
+</resources>

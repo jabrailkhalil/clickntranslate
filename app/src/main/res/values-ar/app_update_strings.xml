@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="update_notification_channel">تحديثات التطبيق</string>
+    <string name="update_download_progress">جارٍ تنزيل التحديث (%1$d%%)</string>
+    <string name="update_download_failed">توقف التنزيل. تحقق من اتصالك والمساحة المتاحة ثم حاول مجددًا.</string>
+    <string name="update_invalid_apk">تعذّر التحقق من توافق ملف APK مع التطبيق المثبّت. أعد تنزيله من صفحة الإصدار الرسمية.</string>
+    <string name="update_install_failed">تعذّر على Android فتح أداة التثبيت. يمكنك المحاولة مجددًا من الإعدادات.</string>
+    <string name="update_no_compatible">لا تتوفّر حزمة Android أحدث متوافقة مع جهازك.</string>
+    <string name="update_ready">الإصدار %1$s جاهز. سيطلب منك Android تأكيد التحديث.</string>
+    <string name="update_install">تثبيت التحديث</string>
+    <string name="update_error_title">التحديث غير متاح</string>
+    <string name="update_compare_build">يتوفّر ملف APK آخر للإصدار %1$s. يمكنك تنزيله للتحقق من رقم البنية. لن يثبّت Android إلا بنية أحدث.</string>
+</resources>

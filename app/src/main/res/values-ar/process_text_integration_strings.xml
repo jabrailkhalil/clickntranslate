@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="process_text_replace">استبدال التحديد</string>
+    <string name="process_text_retry">إعادة المحاولة</string>
+    <string name="process_text_too_long">حدّد نصًا لا يتجاوز %1$d حرفًا. لم يتغيّر النص.</string>
+    <string name="process_text_copy_failed">تعذّر النسخ. لا تزال الترجمة متاحة.</string>
+    <string name="process_text_interrupted">توقفت الترجمة. اضغط على «إعادة المحاولة» للمتابعة.</string>
+    <string name="integration_tile_start">بدء ترجمة الشاشة</string>
+    <string name="integration_tile_stop">إيقاف ترجمة الشاشة</string>
+    <string name="integration_tile_launch_failed">تعذّر فتح ترجمة الشاشة. افتح التطبيق وحاول مجددًا.</string>
+</resources>

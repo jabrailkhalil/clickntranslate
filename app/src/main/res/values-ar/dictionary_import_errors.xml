@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="dictionary_error_storage">تعذّر حفظ حزمة القاموس. تحقق من المساحة المتاحة وحاول مجددًا.</string>
+    <string name="dictionary_error_read">تعذّرت قراءة الملف. حدّده مجددًا واسمح بالوصول إليه.</string>
+    <string name="dictionary_error_too_large">يتجاوز حجم حزمة القاموس الحد الأقصى البالغ 2 GiB.</string>
+    <string name="dictionary_error_corrupt">الملف تالف أو ليس حزمة قاموس SQLite صالحة.</string>
+    <string name="dictionary_error_schema">تنسيق حزمة القاموس غير مدعوم.</string>
+    <string name="dictionary_error_wrong_pack">هذه الحزمة لقاموس آخر. اختر الحزمة المناسبة لهذا القاموس.</string>
+    <string name="dictionary_error_version">إصدار حزمة القاموس غير مدعوم. اختر حزمة متوافقة.</string>
+    <string name="dictionary_error_unknown">تعذّرت معالجة حزمة القاموس. اختر حزمة صالحة وحاول مجددًا.</string>
+</resources>

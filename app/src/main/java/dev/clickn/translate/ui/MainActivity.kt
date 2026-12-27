@@ -40,6 +40,8 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.clickn.translate.gallery.GalleryTranslationWorkPolicy
@@ -142,7 +144,16 @@ class MainActivity : ComponentActivity() {
                 accent = choice
                 ThemeAccentPrefs.write(context, choice)
             }
-            CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration, LocalThemeMode provides controller, LocalThemeAccent provides accentController) {
+            val localized = context.resources.configuration
+            val direction = if (localized.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
+                LayoutDirection.Rtl else LayoutDirection.Ltr
+            CompositionLocalProvider(
+                LocalContext provides context,
+                LocalConfiguration provides localized,
+                LocalLayoutDirection provides direction,
+                LocalThemeMode provides controller,
+                LocalThemeAccent provides accentController,
+            ) {
                 MainWindowTheme(themeMode, accent) {
                     val recovery by settingsImportRecoveryGate.state.collectAsStateWithLifecycle()
                     if (recovery == SettingsImportRecoveryState.READY) {

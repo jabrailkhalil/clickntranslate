@@ -27,6 +27,17 @@ class PortableUiSettingsBundleTest {
         assertFalse(manifest.contains("portable_revision"))
     }
 
+    @Test fun arabicUiRoundTripPreservesAnExplicitTranslationPair() {
+        val ui = PortableUiPreferences(languageTag = "ar")
+        val output = ByteArrayOutputStream()
+        SettingsBundleTransfer.write(output, Settings(sourceLang = "de", targetLang = "fr"),
+            uiPreferences = ui, resolveFontFile = { null })
+        val restored = SettingsBundleTransfer.readPreview(output.toByteArray().inputStream())
+        assertEquals(ui, restored.uiPreferences)
+        assertEquals("de", restored.settings!!.sourceLang)
+        assertEquals("fr", restored.settings!!.targetLang)
+    }
+
     @Test fun v1AndV2FilesDoNotInventUiChoices() {
         for ((version, settings) in listOf(1 to "{}", 2 to """{"values":{"targetLang":"de"}}""")) {
             val preview = SettingsBundleTransfer.readPreview(bundle(version, settings).inputStream())

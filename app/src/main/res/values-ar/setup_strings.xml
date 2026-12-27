@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="setup_title">إعداد المترجم</string>
+    <string name="setup_intro">خطوات قليلة لتتمكن من ترجمة النصوص والصور والتطبيقات والألعاب. يمكنك تغيير أي خيار لاحقاً.</string>
+    <string name="setup_next">متابعة</string>
+    <string name="setup_previous">رجوع</string>
+    <string name="setup_finish">إنهاء الإعداد</string>
+    <string name="setup_text_only">استخدام النصوص والصور حالياً</string>
+    <string name="setup_step">الخطوة %1$d من %2$d</string>
+    <string name="setup_translation">اللغات والترجمة</string>
+    <string name="setup_translation_body">اختر اللغة التي تقرأها وخدمة الترجمة. يعمل Google بدون مفتاح API. أما MyMemory والترجمة دون إنترنت فتتطلب تحديد لغة المصدر.</string>
+    <string name="setup_overlay">عرض الترجمات فوق التطبيقات الأخرى</string>
+    <string name="setup_overlay_body">لتفعيل زر الترجمة العائم، اسمح بالظهور فوق التطبيقات الأخرى. إذا عرض Android قائمة فاختر %1$s.</string>
+    <string name="overlay_guide_open_overlay">فتح إعدادات الظهور فوق التطبيقات</string>
+    <string name="overlay_guide_locked">هل مفتاح التفعيل مقفل؟</string>
+    <string name="overlay_guide_open_info">فتح معلومات التطبيق</string>
+    <string name="overlay_guide_info_body">في معلومات تطبيق %1$s، افتح قائمة ⋮ واختر «السماح بالإعدادات المقيّدة»، ثم عد إلى هنا. قد لا يظهر هذا الخيار على بعض الهواتف إلا بعد الضغط على المفتاح المقفل وإغلاق تحذير Android.</string>
+    <string name="overlay_guide_still_off">ما زال الظهور فوق التطبيقات معطّلًا. حاول مجددًا أو استخدم ترجمة النصوص والصور.</string>
+    <string name="overlay_guide_retry">افتح إعدادات الظهور فوق التطبيقات الأخرى مجددًا وفعّل المفتاح بجوار %1$s.</string>
+    <string name="overlay_guide_manual_info">في إعدادات Android افتح التطبيقات ← %1$s ← ⋮. إذا ظهر خيار «السماح بالإعدادات المقيّدة» فراجعه ثم عد إلى هنا.</string>
+    <string name="overlay_guide_manual_overlay">في إعدادات Android افتح التطبيقات ← وصول خاص للتطبيقات ← الظهور فوق التطبيقات الأخرى واختر %1$s.</string>
+    <string name="overlay_guide_later">ليس الآن</string>
+    <string name="setup_notifications">الإشعارات</string>
+    <string name="setup_notifications_body">اسمح بالإشعارات لمتابعة عمل المترجم، وإيقاف الالتقاط، ومراقبة تنزيل النماذج. ويمكن للترجمة العمل أيضاً دون هذا الإذن.</string>
+    <string name="setup_enabled">مفعّل</string>
+    <string name="setup_pending">يتطلب إعداداً</string>
+    <string name="setup_open">فتح الإعداد المطلوب</string>
+    <string name="setup_capture">كيفية التقاط الشاشة</string>
+    <string name="setup_capture_body">سيطلب أندرويد إذن مشاركة الشاشة عند بدء الترجمة. في أندرويد 14 وما بعده، اختر مشاركة الشاشة بالكامل للترجمة عبر التطبيقات. يمكنك إيقاف الالتقاط في أي وقت.</string>
+    <string name="setup_accessibility">خدمة تسهيل الاستخدام</string>
+    <string name="setup_accessibility_body">يمكن لهذه الخدمة الاختيارية قراءة شاشتك. فعّلها لترجمة ما تكتبه أو استخدام اختصارات الصوت أو التقاط الشاشة على Android 11 والإصدارات الأحدث. اختر %1$s من قائمة خدمات النظام.</string>
+    <string name="setup_recognition">التعرف على النصوص والنماذج</string>
+    <string name="setup_recognition_body">محرك OCR الافتراضي يتعرف على الأحرف اللاتينية والصينية واليابانية والكورية. للغات السيريلية وغيرها اختر محرك OCR مناسباً. النماذج المحلية يجب تنزيلها قبل الاستخدام.</string>
+    <string name="setup_ocr">اختيار OCR وتنزيل النماذج</string>
+    <string name="setup_models">نماذج الترجمة وإعدادات API</string>
+    <string name="setup_background">إبقاء الترجمة متاحة في الخلفية</string>
+    <string name="setup_background_body">إذا أوقف هاتفك الزر العائم في الخلفية، اسمح بالنشاط في الخلفية أو استثنِ Click’n’Translate من قيود البطارية.</string>
+    <string name="setup_battery">إعدادات البطارية</string>
+    <string name="setup_ready">جاهز للتجربة</string>
+    <string name="setup_ready_body">في تبويب الشاشة اضغط «بدء» وأكّد مشاركة الشاشة. افتح أي تطبيق أو لعبة واستخدم زر الشعار العائم لتحديد النص. كما تتوفر ترجمة النصوص والصور مباشرة دون التقاط الشاشة.</string>
+    <string name="setup_shortcuts">الزر العائم والاختصارات</string>
+    <string name="setup_reopen">إعادة تشغيل الإعداد</string>
+    <string name="setup_settings_unavailable">لم يفتح الهاتف هذا الإعداد. افتح إعدادات Android وابحث عن Click’n’Translate يدويًا.</string>
+    <string name="setup_restricted_settings">معلومات التطبيق: الإعدادات المقيدة</string>
+    <string name="language_list_pinned">اللغات المثبّتة في أعلى القائمة</string>
+    <string name="language_list_recent">اللغات المستخدمة مؤخرًا</string>
+    <string name="language_list_all">كل اللغات</string>
+    <string name="access_guide_open">فتح إعدادات تسهيل الاستخدام</string>
+    <string name="access_guide_still_off">لا تزال الخدمة معطّلة. يمكنك متابعة ترجمة النصوص والصور.</string>
+    <string name="access_guide_retry">افتح «تسهيل الاستخدام» في إعدادات Android، واختر %1$s ضمن التطبيقات التي تم تنزيلها وفعّل الخدمة.</string>
+    <string name="engine_preferences">اللغات والمحرّكات</string>
+    <string name="engine_setup_body">اختر اللغات وخدمة الترجمة وطريقة التعرّف على النص على الشاشة.</string>
+    <string name="engine_edit_connection">تعديل الاتصال</string>
+    <string name="engine_key_for_host">مفتاح API لخدمة %1$s</string>
+</resources>

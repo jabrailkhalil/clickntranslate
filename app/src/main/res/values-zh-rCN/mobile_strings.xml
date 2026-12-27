@@ -102,6 +102,7 @@
     <string name="settings_app_lang_ru">Русский</string>
     <string name="settings_app_lang_de">Deutsch</string>
     <string name="settings_app_lang_fr">Français</string>
+    <string name="settings_app_lang_ar">العربية</string>
     <string name="settings_app_lang_es">Español</string>
     <string name="mobile_history_loading">正在加载历史记录…</string>
     <string name="mobile_history_import_error">无法导入旧历史记录。原始数据已保留，仍可保存新的翻译。</string>

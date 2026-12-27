@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="setup_hero_title">اختر رفيقك</string>
+    <string name="setup_hero_body">تظهر هذه الصورة على الزر العائم فوق التطبيقات الأخرى. اختر رفيقًا أو رمز الإجراء أو الشعار. يمكنك تغييره لاحقًا.</string>
+    <string name="setup_hero_custom_unavailable">المعاينة غير متاحة. تم حفظ اختيارك.</string>
+</resources>

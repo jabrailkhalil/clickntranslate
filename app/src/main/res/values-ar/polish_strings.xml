@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="polish_choose_theme">اختر المظهر</string>
+    <string name="polish_floating_body">اختر شخصية أو صورتك الخاصة. اسحب الزر لتحريكه، واضغط مطولاً لفتح قائمته. تُطبّق التغييرات فوراً.</string>
+    <string name="polish_floating_summary">الشخصية، الصورة، الحجم والشفافية</string>
+    <string name="polish_action_icon">أيقونة الإجراء</string>
+    <string name="polish_custom_picture">صورتي</string>
+    <string name="polish_button_actions">إجراءات الزر وموقعه</string>
+    <string name="polish_ready">جاهز لترجمة الشاشة</string>
+    <string name="polish_less">عرض أقل</string>
+    <string name="polish_readiness_details">الأذونات والفحوصات</string>
+    <string name="polish_more_services">خدمات إضافية</string>
+    <string name="polish_specialized_models">نماذج متخصصة</string>
+    <string name="polish_specialized_body">هذه النماذج مخصّصة لأزواج لغات محددة. افتحها فقط إذا كنت تحتاج هذا الزوج.</string>
+    <string name="companion_chester">Chester</string>
+    <string name="companion_doc">Doc</string>
+    <string name="companion_pancake">Pancake</string>
+    <string name="companion_raf">Raf</string>
+    <string name="companion_lola">Lola</string>
+    <string name="setup_settings_read_failed">تعذّر تحميل إعداداتك.</string>
+    <string name="setup_settings_write_failed">تعذّر حفظ الإعدادات. حاول مجددًا.</string>
+    <string name="library_write_failed">تعذّر تعديل هذا الإدخال. حاول مجددًا.</string>
+</resources>

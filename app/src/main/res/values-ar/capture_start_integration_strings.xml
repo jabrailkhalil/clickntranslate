@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
+<resources>
+    <string name="capture_start_overlay_denied">لم تبدأ ترجمة الشاشة لعدم منح إذن الظهور فوق التطبيقات الأخرى.</string>
+    <string name="capture_start_permission_unavailable">تعذّر فتح شاشة الأذونات. حاول مجددًا من داخل التطبيق.</string>
+</resources>

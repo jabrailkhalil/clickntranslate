@@ -8629,6 +8629,7 @@ private val APP_LANGUAGE_OPTIONS: List<AppLanguageOption> = listOf(
     AppLanguageOption("de", R.string.settings_app_lang_de),
     AppLanguageOption("fr", R.string.settings_app_lang_fr),
     AppLanguageOption("es", R.string.settings_app_lang_es),
+    AppLanguageOption("ar", R.string.settings_app_lang_ar),
 )
 
 /** A local override survives recreation. Follow system uses Android's language list for this app. */
