@@ -7,6 +7,7 @@ import pytest
 import api_ocr
 from api_ocr import ApiOCRWorker
 import api_providers as api
+from ocr import create_position_ocr_worker
 from test_desktop_ux import app
 from test_dynamic_periodic_freshness import frame, NEW, OLD
 from test_dynamic_session_boundaries import live_overlays
@@ -119,3 +120,133 @@ def test_stable_empty_region_requires_confirmation_then_waits_for_new_pixels(liv
     ticks(frame(NEW, dark=True))
     assert overlay.translation_label.text() == 'T:' + NEW
     assert post.call_count == 3
+
+
+@pytest.fixture
+def live_yandex(live_overlays, monkeypatch):
+    from unittest.mock import MagicMock
+    from types import SimpleNamespace
+    from PyQt5 import QtGui
+    import game_mode
+    import ocr
+    from test_dynamic_worker_admission import actual_tick
+    from test_yandex_cloud import KEY, MODEL, PROVIDER
+
+    def run(worker):
+        worker.run()
+        worker.finished.emit()
+
+    monkeypatch.setattr(api_ocr, 'ApiOCRWorker', ApiOCRWorker)
+    monkeypatch.setattr(ApiOCRWorker, 'start', run)
+    monkeypatch.setattr(ocr, 'create_position_ocr_worker', create_position_ocr_worker)
+    monkeypatch.setattr(ocr.FullScreenOCRWorker, 'start', run)
+    key = Mock(return_value=KEY)
+    monkeypatch.setattr(api, 'credential', key)
+    clock = SimpleNamespace(monotonic=Mock(return_value=1000.0))
+    monkeypatch.setattr(game_mode, 'time', clock)
+
+    def start(fullscreen):
+        overlay = live_overlays(fullscreen, direct=True)
+        actual_tick(overlay, monkeypatch, fullscreen)
+        overlay.config['ocr_engine'] = 'Yandex Cloud API'
+        overlay.config['api_providers'] = {PROVIDER: dict(model=MODEL, vision=True, direct=True)}
+        grab = Mock(return_value=QtGui.QPixmap.fromImage(frame(OLD)))
+        monkeypatch.setattr(overlay, '_grab_screen' if fullscreen else '_grab_region', grab)
+        reply = {'source': 'Bank', 'translation': 'Банк'}
+        if fullscreen:
+            reply = {'regions': [dict(reply, box=[10, 10, 100, 100]),
+                                  dict(reply, box=[10, 200, 100, 300], translation='Берег')]}
+        payload = {'choices': [{'message': {'content': json.dumps(reply)}}]}
+        response = MagicMock(status_code=200, headers={})
+        response.__enter__.return_value = response
+        response.iter_content.return_value = [json.dumps(payload).encode()]
+        session = Mock()
+        session.post.return_value = response
+        monkeypatch.setattr(api, '_session', lambda: session)
+        return overlay, grab, session.post, response, clock.monotonic, key
+    return start
+
+
+def test_fullscreen_periodic_refresh_reuses_only_pixel_identical_cloud_layout(live_yandex):
+    from PyQt5 import QtGui
+    overlay, grab, post, _, _, key = live_yandex(True)
+    for _ in range(61):
+        overlay._scan_once()
+    assert [block[5] for block in overlay._blocks] == ['Банк', 'Берег']
+    assert post.call_count == 1
+    image = frame(OLD)
+    image.setPixel(image.width() - 1, image.height() - 1, 0xff000000)
+    grab.return_value = QtGui.QPixmap.fromImage(image)
+    overlay._unchanged_ticks = 100
+    overlay._scan_once()
+    assert post.call_count == 2
+    key.return_value = 'AQVN' + 'y' * 36
+    overlay._unchanged_ticks = 100
+    overlay._scan_once()
+    assert post.call_count == 3
+    overlay._toggle_pause()
+    overlay._toggle_pause()
+    assert post.call_count == 4
+
+
+@pytest.mark.parametrize('fullscreen', [False, True])
+@pytest.mark.parametrize('status', [401, 403, 429])
+def test_dynamic_denial_stops_screen_reads_until_retry_then_recovers(live_yandex, fullscreen, status):
+    from PyQt5 import QtGui
+    overlay, grab, post, response, clock, _ = live_yandex(fullscreen)
+    response.status_code = status
+    response.headers = {'Retry-After': '37'} if status == 429 else {}
+    overlay._scan_once()
+    assert post.call_count == 1
+    if fullscreen:
+        assert overlay._status_is_error
+    else:
+        assert not overlay.status_label.isHidden() and overlay.status_label.toolTip()
+    for i in range(8):
+        clock.return_value += 1
+        grab.return_value = QtGui.QPixmap.fromImage(frame(NEW, dark=not bool(i % 2)))
+        overlay._scan_once()
+    assert post.call_count == grab.call_count == 1
+    response.status_code = 200
+    if status == 429:
+        clock.return_value = 1036
+        overlay._scan_once()
+        assert post.call_count == 1
+        clock.return_value = 1037
+    else:
+        clock.return_value = 1060
+    overlay._scan_once()
+    assert post.call_count == 2
+    if fullscreen:
+        assert not overlay._status_is_error and overlay._blocks[0][5] == 'Банк'
+    else:
+        assert overlay.status_label.isHidden() and overlay.translation_label.text() == 'Банк'
+
+
+def test_fullscreen_first_empty_response_needs_an_independent_confirmation(live_yandex):
+    overlay, _, post, response, _, _ = live_yandex(True)
+    response.iter_content.return_value = [json.dumps({
+        'choices': [{'message': {'content': '{"regions":[]}'}}]}).encode()]
+    for _ in range(45):
+        overlay._scan_once()
+    assert post.call_count == 2
+    assert not overlay._blocks
+
+
+@pytest.mark.parametrize('fullscreen', [False, True])
+def test_manual_resume_rechecks_connection_without_replaying_denied_frames(live_yandex, fullscreen):
+    overlay, grab, post, response, _, _ = live_yandex(fullscreen)
+    response.status_code = 403
+    overlay._scan_once()
+    response.status_code = 200
+    overlay._scan_once()
+    assert grab.call_count == 1
+    overlay._toggle_pause()
+    overlay._toggle_pause()
+    overlay._scan_once()
+    assert post.call_count == 2
+    assert not overlay._ocr_busy
+    if fullscreen:
+        assert overlay._blocks[0][5] == 'Банк'
+    else:
+        assert overlay.translation_label.text() == 'Банк'

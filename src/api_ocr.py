@@ -2,6 +2,52 @@
 from PyQt5.QtCore import QThread, pyqtSignal
 
 
+def recognize_frame(worker, provider, image, source, target, config, cancel, *, regions=False):
+    """Reuse only a pixel-identical frame from the same live OCR session."""
+    from api_providers import cache_identity, recognize, recognize_regions
+    from translater import _check_translation_cancelled
+    _check_translation_cancelled(cancel)
+    read = recognize_regions if regions else recognize
+    if not getattr(worker, 'live_region', False) or image.mode != 'RGB' or image.width * image.height > 16_000_000:
+        return read(provider, image, source, target, config, cancel)
+
+    # Hash original pixels off the GUI thread. The downsampled motion
+    # detector alone cannot distinguish small text edits.
+    import hashlib
+    digest = hashlib.sha256()
+    width, height = image.size
+    rows = max(1, 1_048_576 // max(1, 3 * width))
+    for top in range(0, height, rows):
+        _check_translation_cancelled(cancel)
+        band = image if rows >= height else image.crop((0, top, width, min(height, top + rows)))
+        digest.update(band.tobytes())
+    _check_translation_cancelled(cancel)
+    connection = cache_identity(provider, config)
+    key = (connection, image.size, digest.digest(), source, target, regions,
+           config.get('ocr_join_paragraphs', True) is True)
+    previous = worker.previous_frame
+    worker.previous_frame = None
+    if previous and previous[0] == key:
+        worker.frame_key = key
+        return previous[1]
+    result = read(provider, image, source, target, config, cancel)
+    _check_translation_cancelled(cancel)
+    if connection == cache_identity(provider, config):
+        worker.frame_key = key  # Never reuse an answer across a key rotation.
+    return result
+
+
+def retry_delay(error):
+    """Rate-limit automatic capture only. A manual operation stays independent."""
+    status = getattr(error, 'status_code', None)
+    if status in {401, 403}:
+        return 60
+    if status == 429:
+        delay = getattr(error, 'retry_after', None)
+        return 30 if delay is None else min(86400, max(1, delay))
+    return 0
+
+
 class ApiOCRWorker(QThread):
     result_ready = pyqtSignal(object)
     failed = pyqtSignal(str)
@@ -17,50 +63,36 @@ class ApiOCRWorker(QThread):
         self.live_region = False
         self.previous_frame = None
         self.frame_key = None
+        self.cancel_requested = False
+        self.retry_after = 0
 
     def cancel(self):
+        # QThread ignores requestInterruption() before start().
+        self.cancel_requested = True
         self.requestInterruption()
 
-    def _recognize(self):
-        from api_providers import cache_identity, recognize
-        if self.live_region and self.image.mode == 'RGB' and self.image.width * self.image.height <= 16_000_000:
-            # Hash the original pixels off the GUI thread. The downsampled
-            # motion detector alone cannot distinguish small text edits.
-            import hashlib
-            from translater import _check_translation_cancelled
-            digest = hashlib.sha256()
-            width, height = self.image.size
-            rows = max(1, 1_048_576 // max(1, 3 * width))
-            for top in range(0, height, rows):
-                _check_translation_cancelled(self.isInterruptionRequested)
-                band = self.image if rows >= height else self.image.crop((0, top, width, min(height, top + rows)))
-                digest.update(band.tobytes())
-            connection = cache_identity(self.provider, self.config)
-            self.frame_key = (connection, self.image.size, digest.digest(), self.source, self.target,
-                              self.config.get('ocr_join_paragraphs', True) is True)
-            if self.previous_frame and self.previous_frame[0] == self.frame_key:
-                return self.previous_frame[1]
-        result = recognize(self.provider, self.image, self.source, self.target,
-                           self.config, self.isInterruptionRequested)
-        if self.frame_key and self.frame_key[0] != cache_identity(self.provider, self.config):
-            self.frame_key = None  # Key changed while the request was in flight.
-        return result
+    def _is_cancelled(self):
+        return self.cancel_requested or self.isInterruptionRequested()
 
     def run(self):
         from api_providers import VisionResult, display_error
         from translater import translate_text, TranslationCancelledError
         try:
-            result = self._recognize()
+            result = recognize_frame(self, self.provider, self.image, self.source, self.target,
+                                     self.config, self._is_cancelled)
+            if self._is_cancelled():
+                return
             if self.target and result.source.strip() and result.translation is None:
                 # Keep the captured destination, model and history preference
                 # even if the user edits the connection while OCR is running.
                 translation = translate_text(result.source, self.source, self.target,
-                    request_config=self.config, cancel_callback=self.isInterruptionRequested)
+                    request_config=self.config, cancel_callback=self._is_cancelled)
                 result = VisionResult(result.source, translation)
-            if not self.isInterruptionRequested():
+            if not self._is_cancelled():
                 self.result_ready.emit(result)
         except TranslationCancelledError:
             pass
         except Exception as error:
-            if not self.isInterruptionRequested():
+            if not self._is_cancelled():
+                self.retry_after = retry_delay(error)
                 self.failed.emit(display_error(error, self.config.get('interface_language', 'en')))

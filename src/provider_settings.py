@@ -1,11 +1,26 @@
 """API connection editor embedded in the language package manager."""
 from theme_presets import chrome_tokens, is_dark_theme
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QSignalBlocker, Qt
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
                             QLineEdit, QPushButton, QScrollArea, QFrame)
 from api_providers import PROVIDERS, BY_KEY, profile, validate_url, ProviderError
 from ui_scaling import AlignedLabel
 import yandex_cloud
+
+_MODEL_CHOICE = {
+    'en': 'Choose a model for this folder. You can also paste a different model URI above.',
+    'ru': 'Выберите модель для этого каталога. Для другой модели вставьте её URI в поле выше.',
+    'de': 'Modell für diesen Ordner auswählen. Für ein anderes Modell oben die URI einfügen.',
+    'es': 'Elige un modelo para esta carpeta. También puedes pegar el URI de otro modelo arriba.',
+    'fr': 'Choisissez un modèle pour ce dossier ou collez l’URI d’un autre modèle ci-dessus.',
+    'zh': '为此文件夹选择模型，或在上方粘贴其他模型的 URI。',
+    'pt': 'Escolha um modelo para esta pasta ou cole o URI de outro modelo acima.',
+    'it': 'Scegli un modello per questa cartella o incolla sopra l’URI di un altro modello.',
+    'ar': 'اختر نموذجًا لهذا المجلد أو ألصق معرّف URI لنموذج آخر في الحقل أعلاه.',
+    'tr': 'Bu klasör için bir model seçin veya yukarıya başka bir modelin URI’sini yapıştırın.',
+    'hi': 'इस फ़ोल्डर के लिए मॉडल चुनें या ऊपर किसी दूसरे मॉडल का URI पेस्ट करें।',
+    'id': 'Pilih model untuk folder ini atau tempel URI model lain di atas.',
+}
 
 _YANDEX = {
     # Import action, consent hint, missing profile, model input, draft status.
@@ -496,6 +511,17 @@ class ProviderSettingsPage(QWidget):
         self.import_opencode.setToolTip(tooltip_text(self._yandex[1]))
         self.import_opencode.setAccessibleDescription(self._yandex[1])
         self.import_opencode.clicked.connect(self._import_opencode)
+        self.cloud_model = DropDownCombo(content)
+        self.cloud_model.setPlaceholderText(self._model_hint)
+        self.cloud_model.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.cloud_model.setMinimumWidth(0)
+        self.cloud_model.setAccessibleName(tr('model').rstrip(':： '))
+        hint = _MODEL_CHOICE.get(self.lang, _MODEL_CHOICE['en'])
+        self.cloud_model.setAccessibleDescription(hint)
+        self.cloud_model.setToolTip(tooltip_text(hint))
+        for display, name in yandex_cloud.MODEL_PRESETS:
+            self.cloud_model.addItem(display, name)
+        self.cloud_model.currentIndexChanged.connect(self._select_cloud_model)
         self.labels = []
         for name, widget in (('service', self.service), ('address', self.address), ('key', self.key), ('model', self.model)):
             widget.setFixedHeight(28)
@@ -514,7 +540,13 @@ class ProviderSettingsPage(QWidget):
                 key_row.addWidget(self.import_opencode)
                 form.addRow(label, key_row)
             else:
+                if widget is self.model:
+                    self.model_label = label
                 form.addRow(label, widget)
+        self.cloud_label = AlignedLabel(tr('model'), content)
+        self.cloud_label.setBuddy(self.cloud_model)
+        self.labels.append(self.cloud_label)
+        form.addRow(self.cloud_label, self.cloud_model)
         self.usage = DropDownCombo(content)
         self.usage.setFixedHeight(28)
         self.usage.setAccessibleName(connection_text(self.lang, 0))
@@ -595,8 +627,11 @@ class ProviderSettingsPage(QWidget):
             QLineEdit {{ color:{text}; background:{field}; border:1px solid {border}; border-radius:6px; margin:0; padding:1px 8px; font-size:14px; }}
             QLineEdit:focus {{ border-color:{colors['accent_text']}; }}
         """ + standard_buttons(dark, compact=True))
-        for combo in (self.service, self.usage):
-            set_widget_stylesheet(combo, compact_combo_style(dark))
+        # Dialog rescaling reapplies QSS after the widget limits. Include
+        # the 26px content height so the 1px borders still fill a 28px row.
+        combo_style = compact_combo_style(dark) + 'QComboBox { min-height:26px; }'
+        for combo in (self.service, self.usage, self.cloud_model):
+            set_widget_stylesheet(combo, combo_style)
             combo.set_popup_background(field)
             # QSS min-height resets QComboBox's native minimum; keep the form
             # row identical to its line edits after the style has been polished.
@@ -670,6 +705,13 @@ class ProviderSettingsPage(QWidget):
         if self.active == 'yandex-cloud':
             uri = yandex_cloud.model_uri(model, vision=self.usage.currentData() in ('ocr', 'direct'))
             model = uri.removeprefix('gpt://').partition('/')[2]
+            # The edit remains the source of truth for custom models and
+            # drafts. Merely loading a profile must never rewrite its URI.
+            self.cloud_model.setEnabled(bool(uri))
+            self.cloud_model.setPlaceholderText(model or self._model_hint)
+            with QSignalBlocker(self.cloud_model):
+                name = model if '/' in model else model + '/latest'
+                self.cloud_model.setCurrentIndex(self.cloud_model.findData(name))
         service = BY_KEY[self.active].name + (' · ' + model if model else '')
         usage = self.usage.currentData() or 'text'
         text = routing_text(self.lang, {'text': 1, 'ocr': 2, 'direct': 3}[usage],
@@ -680,6 +722,14 @@ class ProviderSettingsPage(QWidget):
         self.routing_label.setText(routing_text(self.lang, 0) + '\n' + text)
         self.routing_label.setToolTip(tooltip_text(text))
         self.usage.setAccessibleDescription(self.note.text() + '\n\n' + provider_text(self.lang, 'help') + '\n\n' + text)
+
+    def _select_cloud_model(self, index):
+        if self.active != 'yandex-cloud' or index < 0:
+            return
+        uri = yandex_cloud.model_uri(self.model.text())
+        if uri:
+            folder = yandex_cloud.project_id(uri)
+            self.model.setText(f'gpt://{folder}/{self.cloud_model.itemData(index)}')
 
     def _import_opencode(self):
         if self.active != 'yandex-cloud' or self.address.text() != yandex_cloud.ENDPOINT:
@@ -705,7 +755,11 @@ class ProviderSettingsPage(QWidget):
         self.address.setReadOnly(self.active not in {'openai-compatible', 'libretranslate', 'deepl'})
         is_yandex = self.active == 'yandex-cloud'
         self.import_opencode.setVisible(is_yandex)
-        self.model.setPlaceholderText('gpt://<folder-id>/yandexgpt/latest' if is_yandex else self._model_hint)
+        self.cloud_model.setVisible(is_yandex)
+        self.cloud_label.setVisible(is_yandex)
+        self.model_label.setText('ID / URI:' if is_yandex else provider_text(self.lang, 'model'))
+        self.model.setAccessibleName(self.model_label.text().rstrip(':： '))
+        self.model.setPlaceholderText(self._yandex[3] if is_yandex else self._model_hint)
         self.model.setToolTip(tooltip_text(self._yandex[3] if is_yandex else provider_text(self.lang, 'model')))
         self.model.setText(item['model'])
         self.model.setEnabled(spec.protocol not in {'deepl', 'libre'})

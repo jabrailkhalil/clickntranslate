@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 import api_providers
 import main
@@ -217,3 +217,138 @@ def test_routing_preview_is_localized_and_fits_the_existing_api_page(window, app
             folder.mkdir(parents=True, exist_ok=True)
             assert window.settings_window._language_manager_dialog.grab().save(str(folder/f'{locale}-{dark}.png'))
         window.settings_window._language_manager_dialog.close()
+
+
+def test_cloud_model_choice_keeps_folder_and_only_saves_on_explicit_selection(page, app, monkeypatch):
+    from PyQt5.QtTest import QTest
+    import yandex_cloud
+    editor, owner, store = page
+    prefix = 'gpt://' + 'b' * 20 + '/'
+    key = 'AQVN' + 'x' * 36
+    monkeypatch.setattr(yandex_cloud, 'import_opencode', lambda: (key, prefix + 'deepseek-v4.1-flash/latest'))
+    assert editor.cloud_model.isHidden()
+    editor.service.setCurrentIndex(editor.service.findData('yandex-cloud'))
+    app.processEvents()
+    presets = editor.cloud_model
+    assert presets.isVisible() and not presets.isEnabled()
+    editor.import_opencode.click()
+    assert presets.isEnabled() and presets.currentText() == 'DeepSeek V4.1 Flash'
+    editor.usage.setCurrentIndex(editor.usage.findData('direct'))
+    presets.showPopup()
+    app.processEvents()
+    assert presets.view().isVisible()
+    QTest.keyClick(presets.view(), QtCore.Qt.Key_Down)
+    QTest.keyClick(presets.view(), QtCore.Qt.Key_Return)
+    app.processEvents()
+    assert not presets.view().isVisible()
+    assert editor.model.text() == prefix + 'qwen4-35b-a3b/latest'
+    assert 'qwen4-35b-a3b' in editor.routing_label.text()
+    assert editor.key.text() == key
+    assert owner.config['api_providers'] == {}
+    store.assert_not_called()
+    editor.model.setText(prefix + 'custom/rc')
+    assert presets.currentIndex() == -1
+    editor.service.setCurrentIndex(editor.service.findData('openai'))
+    assert presets.isHidden() and not editor.key.text()
+    editor.service.setCurrentIndex(editor.service.findData('yandex-cloud'))
+    assert editor.model.text() == prefix + 'custom/rc'
+    presets.setCurrentIndex(presets.findData('glm-5.4/latest'))
+    editor.use.click()
+    assert owner.config['api_providers']['yandex-cloud']['model'] == prefix + 'glm-5.4/latest'
+    store.assert_called_once_with('yandex-cloud', yandex_cloud.ENDPOINT, key)
+
+
+@pytest.mark.parametrize('locale', tuple(main.INTERFACE_LANGUAGE_BY_CODE))
+@pytest.mark.parametrize('dark', [False, True])
+def test_cloud_model_row_fits_in_translated_dialog(window, app, locale, dark):
+    window.set_interface_language(locale)
+    window.current_theme = 'Темная' if dark else 'Светлая'
+    window.show_settings()
+    with (mock.patch.object(provider_secrets, 'get_key', return_value=''),
+          mock.patch.object(settings_window.OcrLanguageManagerDialog, '_start_runtime_probe'),
+          mock.patch.object(settings_window.OcrLanguageManagerDialog, '_start_argos_catalog_refresh')):
+        editor = show_provider_settings(window.settings_window, 'yandex-cloud')
+        editor.model.setText('gpt://' + 'a' * 20 + '/deepseek-v4.1-flash/latest')
+        editor.usage.setCurrentIndex(editor.usage.findData('direct'))
+        dialog = window.settings_window._language_manager_dialog
+        try:
+            for _ in range(3):
+                app.processEvents()
+            choice = editor.cloud_model
+            assert choice.isVisible() and choice.isEnabled()
+            assert choice.toolTip() and choice.accessibleName()
+            assert choice.currentText() == 'DeepSeek V4.1 Flash'
+            assert editor.model.width() >= 160
+            assert editor.scroll.horizontalScrollBar().maximum() == 0
+            assert choice.width() == editor.model.width() == editor.usage.width()
+            assert editor.model.geometry().bottom() < choice.geometry().top() < editor.usage.geometry().top()
+            assert not editor.model.geometry().intersects(choice.geometry())
+            assert editor.routing_label.height() >= editor.routing_label.heightForWidth(editor.routing_label.width())
+            for field in (editor.model, choice, editor.import_opencode, editor.usage, editor.save, editor.use):
+                assert editor.rect().contains(QtCore.QRect(field.mapTo(editor, QtCore.QPoint()), field.size()))
+            if locale in ('ru', 'ar', 'en'):
+                folder = Path('.tmp/provider-routing-images')
+                folder.mkdir(parents=True, exist_ok=True)
+                assert dialog.grab().save(str(folder/f'model-{locale}-{dark}.png'))
+                choice.showPopup()
+                app.processEvents()
+                assert choice.view().isVisible()
+                assert choice.view().window().grab().save(str(folder/f'model-menu-{locale}-{dark}.png'))
+                choice.hidePopup()
+            assert not choice.elided_value_tooltip()
+        finally:
+            dialog.close()
+
+
+def test_cloud_model_draft_survives_language_scale_and_mouse_selection(appearance, page, app):
+    from PyQt5.QtTest import QTest
+    editor, owner, store = page
+    editor.service.setCurrentIndex(editor.service.findData('yandex-cloud'))
+    prefix = 'gpt://' + 'b' * 20 + '/'
+    editor.model.setText(prefix + 'deepseek-v4.1-flash/latest')
+    editor.usage.setCurrentIndex(editor.usage.findData('ocr'))
+    editor.key.setText('test-only-draft')
+    for locale, percent in [('ru', 137), ('ar', 81), ('en', 160)]:
+        owner.set_interface_language(locale)
+        app.processEvents()
+        dialog = owner.settings_window._language_manager_dialog
+        appearance.refresh(percent)
+        appearance.apply(dialog)
+        for _ in range(3):
+            app.processEvents()
+        editor = dialog.api_page
+        choice = editor.cloud_model
+        assert editor.lang == locale and choice.isVisible() and choice.isEnabled()
+        assert editor.model.text() == prefix + 'deepseek-v4.1-flash/latest'
+        assert editor.key.text() == 'test-only-draft' and editor.key.echoMode() == QtWidgets.QLineEdit.Password
+        assert editor.usage.currentData() == 'ocr'
+        assert not choice.elided_value_tooltip()
+        assert editor.scroll.horizontalScrollBar().maximum() == 0
+        assert editor.scroll.verticalScrollBar().maximum() == 0
+        assert choice.geometry().bottom() < editor.usage.geometry().top()
+        assert 'URI' in choice.toolTip() and 'URI' in choice.accessibleDescription()
+        assert abs(choice.height() - editor.model.height()) <= 1
+        folder = Path('.tmp/provider-routing-images')
+        folder.mkdir(parents=True, exist_ok=True)
+        assert dialog.grab().save(str(folder/f'model-scale-{locale}.png'))
+    QTest.mouseClick(choice, QtCore.Qt.LeftButton)
+    app.processEvents()
+    view = choice.view()
+    assert view.isVisible()
+    index = view.model().index(choice.findData('glm-5.4/latest'), 0)
+    view.scrollTo(index)
+    app.processEvents()
+    row = view.visualRect(index)
+    assert view.viewport().rect().contains(row.center()), (view.viewport().rect(), row, view.window().geometry())
+    assert view.indexAt(row.center()).row() == index.row()
+    point = row.center()
+    # Send the real hover transition from field to row without moving the system cursor.
+    move = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(point),
+                             QtCore.QPointF(view.viewport().mapToGlobal(point)), QtCore.Qt.NoButton,
+                             QtCore.Qt.NoButton, QtCore.Qt.NoModifier)
+    app.sendEvent(view.viewport(), move)
+    QTest.mouseClick(view.viewport(), QtCore.Qt.LeftButton, pos=point)
+    app.processEvents()
+    assert not view.isVisible() and editor.model.text() == prefix + 'glm-5.4/latest'
+    assert owner.config['api_providers'] == {}
+    store.assert_not_called()

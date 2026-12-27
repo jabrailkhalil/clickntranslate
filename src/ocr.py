@@ -6865,9 +6865,17 @@ class FullScreenOCRWorker(QtCore.QThread):
         self.engine = engine
         self._cancel_check = cancel_check
         self._interface_language = interface_language
+        self.cancel_requested = False
+        self.retry_after = 0
+
+    def requestInterruption(self):
+        # Keep a close or language change that arrived before QThread.start().
+        self.cancel_requested = True
+        super().requestInterruption()
 
     def _is_cancelled(self):
-        return self.isInterruptionRequested() or bool(self._cancel_check and self._cancel_check())
+        return (self.cancel_requested or self.isInterruptionRequested()
+                or bool(self._cancel_check and self._cancel_check()))
 
     def run(self):
         lines_data = []
@@ -6884,16 +6892,21 @@ class FullScreenOCRWorker(QtCore.QThread):
                     self.result_ready.emit([])
                     return
             if self.engine != "windows":
-                from api_providers import VISION_ENGINES, ProviderError, display_error, recognize_regions
+                from api_providers import VISION_ENGINES, ProviderError, display_error
                 api_engine = {name.lower(): key for name, key in VISION_ENGINES.items()}.get(self.engine)
                 if api_engine:
                     config = getattr(self, 'request_config', None)
                     if config is None:
                         config = get_cached_ocr_config()
+                    from api_ocr import recognize_frame, retry_delay
+                    from translater import TranslationCancelledError
                     try:
-                        lines_data = recognize_regions(api_engine, self.bitmap, self.language_code,
-                            getattr(self, 'translation_target_code', None), config, self._is_cancelled)
+                        lines_data = recognize_frame(self, api_engine, self.bitmap, self.language_code,
+                            getattr(self, 'translation_target_code', None), config, self._is_cancelled, regions=True)
+                    except TranslationCancelledError:
+                        return
                     except ProviderError as error:
+                        self.retry_after = retry_delay(error)
                         self.error_message = display_error(error, config.get('interface_language', 'en'))
                 else:
                     lines_data = _recognize_image_layout(self.bitmap, self.engine, self.language_code,

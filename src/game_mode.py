@@ -636,6 +636,17 @@ def _cancel_game_session(overlay):
                 pass
 
 
+def _back_off_cloud_ocr(overlay):
+    """Stop capturing on a refused connection and force a fresh scan on recovery."""
+    delay = getattr(overlay._active_ocr_worker, 'retry_after', 0)
+    if not delay:
+        return False
+    overlay._ocr_retry_at = time.monotonic() + delay
+    overlay._last_frame = ()
+    overlay._last_api_frame = None
+    return True
+
+
 def _current_game_capture(overlay, generation):
     return not overlay._closed and not overlay.paused and overlay._ocr_generation == generation
 
@@ -1326,6 +1337,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._ocr_busy = False
         self._capture_busy = False
         self._ocr_generation = 0
+        self._ocr_retry_at = 0
         self._active_ocr_worker = None
         self._active_capture_worker = None
         self._closed = False
@@ -1635,7 +1647,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     def _scan_once(self):
         if (self._closed or self.paused or not _game_target_available(self)
-                or self._capture_busy or self._ocr_busy):
+                or self._capture_busy or self._ocr_busy
+                or (self._ocr_retry_at and time.monotonic() < self._ocr_retry_at)):
             return
         try:
             self._update_bound_region()
@@ -1822,7 +1835,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         if self._closed or self.paused or not _game_target_available(self):
             return
         from styled_dialogs import tooltip_text
-        if getattr(self, '_ocr_frame_changed', False):
+        if _back_off_cloud_ocr(self) or getattr(self, '_ocr_frame_changed', False):
             self._discard_source()
         self._set_status("ocr_error", active=False)
         self.status_label.setToolTip(tooltip_text(error))
@@ -1982,6 +1995,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
 
     def _toggle_pause(self):
         self.paused = not self.paused
+        self._ocr_retry_at = 0
         from ocr_readiness import begin_activity, end_activity
         owner = f'game-region:{id(self)}'
         if self.paused:
@@ -2277,6 +2291,7 @@ def _set_fullscreen_frame(overlay, pixmap=None):
 def _reset_fullscreen_scene(overlay):
     overlay._settle_timer.stop()
     overlay._live.reset_visible()
+    overlay._last_api_frame = None
     overlay._blocks = []
     overlay._last_frame = ()
     overlay._last_layout_signature = ()
@@ -2324,6 +2339,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._ocr_busy = False
         self._capture_busy = False
         self._ocr_generation = 0
+        self._ocr_retry_at = 0
         self._active_ocr_worker = None
         self._active_capture_worker = None
         self._closed = False
@@ -2331,6 +2347,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._workers = set()
         self._revision = 0
         self._last_frame = ()
+        self._last_api_frame = None
         self._unchanged_ticks = 0
         self._last_layout_signature = ()
         self._pending_lines = None
@@ -2467,7 +2484,8 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
 
     def _scan_once(self):
         if (self._closed or self.paused or not _game_target_available(self)
-                or self._capture_busy or self._ocr_busy):
+                or self._capture_busy or self._ocr_busy
+                or (self._ocr_retry_at and time.monotonic() < self._ocr_retry_at)):
             return
         if platform_support.IS_MAC:
             try:
@@ -2558,6 +2576,9 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._workers.add(worker)
         worker.request_config = self.config
         worker.translation_target_code = self.target_language
+        worker.live_region = True
+        worker.previous_frame = self._last_api_frame
+        self._last_api_frame = None
         _connect_game_worker_result(self, worker, worker.result_ready, '_on_position_ocr_result', 'ocr')
         worker.finished.connect(self._position_ocr_finished)
         worker.finished.connect(worker.deleteLater)
@@ -2568,6 +2589,15 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         from ocr import _group_screen_ocr_lines
 
         if self._closed or self.paused or not _game_target_available(self):
+            return
+        if _back_off_cloud_ocr(self):
+            self._revision += 1
+            _discard_game_translation(self)
+            _reset_fullscreen_scene(self)
+            self._set_status('ocr_error', error=True)
+            from styled_dialogs import tooltip_text
+            if hasattr(self, 'controls'):
+                self.controls.label.setToolTip(tooltip_text(self._active_ocr_worker.error_message))
             return
         direct_values = getattr(lines, 'translations', None)
         # Vision providers already return paragraph bounds and matching
@@ -2586,6 +2616,11 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         grouped = visible
         now = time.monotonic()
         self._live.observe(grouped, now, translations=visible_translations)
+        # Preserve the frame's individual boxes and their translations together.
+        # An empty first read still needs one independent confirmation.
+        key = getattr(self._active_ocr_worker, 'frame_key', None)
+        if key and (grouped or (not lines and self._empty_ocr_frames)):
+            self._last_api_frame = (key, lines)
         if not grouped:
             self._empty_ocr_frames += 1
             self._last_layout_signature = ()
@@ -2774,6 +2809,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
 
     def _toggle_pause(self):
         self.paused = not self.paused
+        self._ocr_retry_at = 0
         from ocr_readiness import begin_activity, end_activity
         owner = f'game-fullscreen:{id(self)}'
         if self.paused:

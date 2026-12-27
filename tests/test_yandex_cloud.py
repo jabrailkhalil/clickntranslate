@@ -170,3 +170,66 @@ def test_image_input_modes(config, direct):
     assert headers['OpenAI-Project'] == FOLDER
     assert body['messages'][1]['content'][1]['image_url']['url'].startswith('data:image/png;base64,')
     assert api.VISION_ENGINES['Yandex Cloud API'] == PROVIDER
+
+
+@pytest.mark.parametrize('model,effort', [
+    ('deepseek-v4.1-flash', 'none'), ('qwen4-35b-a3b', 'none'), ('glm-5.4', 'low'),
+])
+@pytest.mark.parametrize('suffix', ['', '/latest'])
+def test_multimodal_request_uses_exact_model_for_text_crop_and_boxes(config, model, effort, suffix):
+    uri = f'gpt://{FOLDER}/{model}{suffix}'
+    config['api_providers'][PROVIDER]['model'] = uri
+    original = 'Нажмите Shift + F2, чтобы открыть меню.'
+    translated = 'Press Shift + F2 to open the menu.'
+    area = dict(source=original, translation=translated)
+    rows = dict(regions=[dict(area, box=[0, 0, 1000, 1000])])
+    replies = [{'choices': [{'message': {'content': json.dumps(body)}}]}
+               for body in ({'translation': translated}, area, rows)]
+    image = sample_image((128, 48))
+    with mock.patch.object(api, '_post', side_effect=replies) as post:
+        assert api.translate(PROVIDER, original, 'ru', 'en', config) == translated
+        assert api.recognize(PROVIDER, image, 'ru', 'en', config) == api.VisionResult(original, translated)
+        assert api.recognize_regions(PROVIDER, image, 'ru', 'en', config).translations == [translated]
+    assert post.call_count == 3
+    for call, fields in zip(post.call_args_list, [['translation'], ['source', 'translation'], ['regions']]):
+        url, headers, body, _ = call.args
+        assert url == yc.ENDPOINT + '/chat/completions'
+        assert headers['OpenAI-Project'] == FOLDER and headers['x-data-logging-enabled'] == 'false'
+        assert body['model'] == uri and body['reasoning_effort'] == effort
+        schema = body['response_format']['json_schema']
+        assert schema['strict'] is True and schema['schema']['required'] == fields
+        assert KEY not in json.dumps(body)
+
+
+@pytest.mark.parametrize('bad', [
+    'Translation: example', '[]', 'null', '{"translation":null}', '{"translation":"  "}',
+    '{"translation":"\\u0000"}', '{"translation":"\\ud800"}', '{"translation":"OK","note":"extra"}',
+])
+def test_bad_structured_translation_is_never_returned_or_retried(config, bad):
+    config['api_providers'][PROVIDER]['model'] = f'gpt://{FOLDER}/qwen4-35b-a3b/latest'
+    reply = {'choices': [{'message': {'content': bad}}]}
+    with mock.patch.object(api, '_post', return_value=reply) as post, pytest.raises(api.ProviderError):
+        api.translate(PROVIDER, 'Hello!', 'en', 'ru', config)
+    post.assert_called_once()
+
+
+def test_explicit_import_prefers_deepseek_only_in_the_current_project(opencode):
+    path, data = opencode
+    _insert(data, [('yandex', 1, KEY)])
+    other = f'gpt://{"b" * 20}/deepseek-v4.1-flash/latest'
+    source = path.read_text().replace(MODEL, other)
+    qwen = f'gpt://{FOLDER}/qwen4-35b-a3b/latest'
+    source = source.replace(f'gpt://{FOLDER}/yandexgpt/latest', qwen)
+    path.write_text(source)
+    assert yc.import_opencode() == (KEY, qwen)
+    deepseek = f'gpt://{FOLDER}/deepseek-v4.1-flash/latest'
+    path.write_text(source.replace(other, deepseek))
+    assert yc.import_opencode() == (KEY, deepseek)
+
+
+@pytest.mark.parametrize('unverified', ['deepseek-v4-flash/latest', 'qwen4-35b-a3b/rc', 'glm-5.4/custom'])
+def test_another_model_revision_keeps_the_existing_chat_contract(config, unverified):
+    config['api_providers'][PROVIDER]['model'] = f'gpt://{FOLDER}/{unverified}'
+    with mock.patch.object(api, '_post', return_value={'choices': [{'message': {'content': 'Привет'}}]}) as post:
+        assert api.translate(PROVIDER, 'Hello!', 'en', 'ru', config) == 'Привет'
+    assert not {'response_format', 'temperature', 'reasoning_effort'}.intersection(post.call_args.args[2])

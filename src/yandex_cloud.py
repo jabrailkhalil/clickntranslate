@@ -6,6 +6,16 @@ import re
 ENDPOINT = 'https://ai.api.cloud.yandex.net/v1'
 _GPT = 'yandexgpt/latest'
 _VISION = 'qwen3.6-35b-a3b/latest'
+# Only verified model revisions receive structured text and vision requests.
+# GLM rejects "none" with HTTP 400. Never retry with another model.
+_MULTIMODAL = {
+    'deepseek-v4.1-flash': ('DeepSeek V4.1 Flash', 'none'),
+    'qwen4-35b-a3b': ('Qwen4 35B', 'none'),
+    'glm-5.4': ('GLM 5.4', 'low'),
+}
+MODEL_PRESETS = tuple((label, name + '/latest') for name, (label, _) in _MULTIMODAL.items()) + (
+    ('Qwen3.6 35B', _VISION),
+)
 _FOLDER = re.compile(r'[a-z0-9]{20}')
 _MODEL = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)?')
 _KEY = re.compile(r'AQVN[A-Za-z0-9_-]{20,128}')
@@ -39,37 +49,56 @@ def model_uri(text, *, vision=False):
     return uri
 
 
+def _model_name(model):
+    return model.removeprefix('gpt://').partition('/')[2].removesuffix('/latest')
+
+
+def structured_translation(model):
+    return _model_name(model) in _MULTIMODAL
+
+
 def is_builtin_vision(model):
-    return model.removeprefix('gpt://').partition('/')[2] == _VISION
+    return _model_name(model) == _VISION.removesuffix('/latest') or structured_translation(model)
+
+
+def _object_schema(fields):
+    return {'type': 'object', 'properties': fields, 'required': list(fields),
+            'additionalProperties': False}
 
 
 def chat_options(model, *, vision, regions, direct):
-    """Use only the capabilities verified on the built-in Qwen deployment."""
+    """Use only the capabilities verified for the selected deployment."""
     if not is_builtin_vision(model):
         return {}
+    options = {'temperature': 0}
+    profile = _MULTIMODAL.get(_model_name(model))
+    if profile:
+        options['reasoning_effort'] = profile[1]
+    elif not vision:
+        return dict(options, reasoning_effort='none')
     if not vision:
-        return {'temperature': 0, 'reasoning_effort': 'none'}
+        schema = _object_schema({'translation': {'type': 'string'}})
+    else:
+        schema = _vision_schema(regions, direct)
+    options['response_format'] = {'type': 'json_schema', 'json_schema': {
+        'name': 'ocr' if vision else 'translated_text', 'strict': True, 'schema': schema}}
+    return options
 
-    def object_schema(fields):
-        return {'type': 'object', 'properties': fields, 'required': list(fields),
-                'additionalProperties': False}
 
+def _vision_schema(regions, direct):
     fields = {'source': {'type': 'string'}}
     if regions:
         fields['box'] = {'type': 'array', 'minItems': 4, 'maxItems': 4,
                          'items': {'type': 'integer', 'minimum': 0, 'maximum': 1000}}
     fields['translation'] = {'type': 'string' if direct else 'null'}
-    schema = object_schema(fields)
+    schema = _object_schema(fields)
     if regions:
-        schema = object_schema({'regions': {'type': 'array', 'items': schema}})
-    # Without a schema, Qwen sometimes returns a bare list with bbox_2d
-    # and text_content instead of translated, position-matched regions.
-    return {'temperature': 0, 'response_format': {'type': 'json_schema',
-            'json_schema': {'name': 'ocr', 'strict': True, 'schema': schema}}}
+        schema = _object_schema({'regions': {'type': 'array', 'items': schema}})
+    return schema
 
 
 def align_menu_rows(image, regions):
-    """Correct displaced Qwen boxes only on an unambiguous single-column menu."""
+    """Correct displaced vision boxes only on an unambiguous single-column menu."""
     width, height = image.size
     if not 2 <= len(regions) <= 32 or width * height > 2_500_000:
         return
@@ -182,7 +211,8 @@ def import_opencode():
             raise ValueError
         models = provider.get('models') or {}
         # Prefer an image-capable model already configured for this project.
-        candidates = [f'gpt://{folder}/{name}' for name in (_VISION, _GPT, 'yandexgpt-5.1/latest')]
+        names = [name for _, name in MODEL_PRESETS] + [_GPT, 'yandexgpt-5.1/latest']
+        candidates = [f'gpt://{folder}/{name}' for name in names]
         model = next((uri for uri in candidates if uri in models), None)
         if not model:
             model = next((uri for uri in models if model_uri(uri) == uri and project_id(uri) == folder), None)
