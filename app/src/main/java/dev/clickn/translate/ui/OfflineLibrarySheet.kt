@@ -34,7 +34,8 @@ internal fun OfflineLibrarySheet(selection: TranslationSelectionSnapshot, viewMo
     val settings = selection.settings
     val models by viewModel.modelState.collectAsState()
     val localLlmSupported = remember { LocalLlmDeviceCapability.supportsNativeInference() }
-    val locale = LocalContext.current.resources.configuration.locales[0]
+    val context = LocalContext.current
+    val locale = context.resources.configuration.locales[0]
     val scope = rememberCoroutineScope()
     var openingLocalModel by remember { mutableStateOf(false) }
     var showSpecialized by rememberSaveable { mutableStateOf(false) }
@@ -85,7 +86,7 @@ internal fun OfflineLibrarySheet(selection: TranslationSelectionSnapshot, viewMo
         }
         items(pairWork, key = { "translation:${it.first.id}" }) { (work, languages) ->
             val pairs = languages.joinToString { (from, to) ->
-                "${languageDisplayName(from, locale)} → ${languageDisplayName(to, locale)}"
+                context.getString(R.string.gallery_confirm_language, languageDisplayName(from, locale), languageDisplayName(to, locale))
             }
             val status = work.progress.getString(ModelDownloadWorker.KEY_STATUS).orEmpty().ifBlank {
                 stringResource(if (work.state == WorkInfo.State.RUNNING) R.string.refine_downloading else R.string.gallery_status_queued)

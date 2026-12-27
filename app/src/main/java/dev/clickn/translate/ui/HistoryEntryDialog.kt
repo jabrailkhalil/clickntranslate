@@ -35,7 +35,7 @@ internal fun HistoryEntryDialog(entry: TextHistoryEntry, onDismiss: () -> Unit, 
         title = { Text(stringResource(R.string.mobile_history_entry_title)) },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                Text("${languageName(entry.from)} → ${languageName(entry.to)}",
+                Text(stringResource(R.string.gallery_confirm_language, languageName(entry.from), languageName(entry.to)),
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale).format(Date(entry.createdAtMs)),
                     style = MaterialTheme.typography.labelSmall)

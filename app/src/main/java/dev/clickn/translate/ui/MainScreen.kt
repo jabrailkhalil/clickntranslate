@@ -1335,8 +1335,9 @@ private fun PresetLanguageDirection(preset: TranslationPreset, label: String) {
     val context = LocalContext.current
     val source = Languages.nameOf(context, preset.sourceLang)
     val target = Languages.nameOf(context, preset.targetLang)
-    val names = source + " → " + target
-    val codes = preset.sourceLang.uppercase(java.util.Locale.ROOT) + " → " + preset.targetLang.uppercase(java.util.Locale.ROOT)
+    val names = stringResource(R.string.gallery_confirm_language, source, target)
+    val codes = stringResource(R.string.gallery_confirm_language,
+        preset.sourceLang.uppercase(java.util.Locale.ROOT), preset.targetLang.uppercase(java.util.Locale.ROOT))
     PresetDetailText("preset-direction-" + preset.id, label, names, codes, maxLines = 2)
 }
 

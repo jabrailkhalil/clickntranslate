@@ -55,6 +55,29 @@ class MobileSetupAndLocalesTest {
             assertEquals(key, setOf("zero", "one", "two", "few", "many", "other"), forms)
     }
 
+    @Test fun arabicDirectionIsExplicitForLocalizedNamesAndLatinCodes() {
+        val strings = resources("values-ar")
+        val locale = java.util.Locale.forLanguageTag("ar-EG")
+        for ((source, target) in listOf(
+            strings.getValue("lang_en") to strings.getValue("lang_ar"),
+            strings.getValue("lang_ar") to strings.getValue("lang_en"),
+            "JA" to "ZH-CN", "EN" to strings.getValue("lang_ar")
+        )) {
+            val direction = "من $source إلى $target"
+            for (key in listOf("gallery_confirm_language", "language_quick_updated_format",
+                    "settings_mlkit_download_pair", "onboarding_mlkit_body", "mlkit_missing_models_dialog_message")) {
+                val text = strings.getValue(key).format(locale, source, target, "ML Kit")
+                assertTrue("$key — $text", direction in text)
+            }
+            for (key in listOf("preset_quick_summary_format", "gallery_task_settings_summary")) {
+                val text = strings.getValue(key).format(locale, "OCR", "Google", source, target, "TTS")
+                assertTrue("$key — $text", direction in text.split("\\n")[2])
+            }
+        }
+        // The small preset card relies on one line per setting.
+        assertEquals(4, strings.getValue("preset_quick_summary_format").split("\\n").size)
+    }
+
     @Test fun guidedLanguageSelectionRequiresASourceForServicesWithoutDetection() {
         for (engine in listOf(dev.clickn.translate.data.TranslatorEngine.MYMEMORY, dev.clickn.translate.data.TranslatorEngine.GOOGLE_ML_KIT)) {
             assertFalse(setupLanguagePairReady(dev.clickn.translate.data.Settings(translatorEngine = engine)))

@@ -174,7 +174,7 @@ class LanguageQuickSwitchOverlay(context: Context) {
         refresh = {
             val a = Languages.nameOf(locale, pair.source)
             val b = Languages.nameOf(locale, pair.target)
-            summary.text = "$a → $b"
+            summary.text = locale.getString(R.string.gallery_confirm_language, a, b)
             heading.setText(R.string.language_quick_title)
             close.contentDescription = locale.getString(R.string.word_card_dismiss)
             search.setHint(R.string.lang_picker_search_placeholder)
