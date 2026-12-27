@@ -114,8 +114,20 @@ class ShortcutCommandTest(unittest.TestCase):
     def test_every_windows_hotkey_action_has_a_shortcut_action(self):
         self.assertEqual(
             set(platform_support.SHORTCUT_ACTIONS),
-            {"ocr", "copy", "translate", "fullscreen", "selection", "game", "toggle", "radial-menu"},
+            {"ocr", "copy", "translate", "fullscreen", "selection", "game", "toggle", "radial-menu", "repeat-area"},
         )
+
+    def test_repeat_area_shortcut_reaches_the_registered_capture_handler(self):
+        import main
+        import single_instance
+
+        self.assertIn("repeat-area", single_instance.COMMANDS)
+        command = platform_support.shortcut_command("repeat-area", "/opt/Click n Translate")
+        self.assertEqual(command, '"/opt/Click n Translate" --repeat-area')
+        owner = mock.Mock()
+        with mock.patch.object(main, "hotkey_dispatcher") as dispatcher:
+            main.DarkThemeApp.handle_shortcut_command(owner, "repeat-area")
+            dispatcher.triggered.emit.assert_called_once_with(owner.launch_repeat_area)
 
     def test_command_uses_the_appimage_path_when_running_from_one(self):
         with mock.patch.multiple(platform_support, IS_LINUX=True, IS_WINDOWS=False, IS_MAC=False):
