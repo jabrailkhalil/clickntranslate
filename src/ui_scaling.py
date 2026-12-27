@@ -8,7 +8,7 @@ import weakref
 from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QRegularExpression, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QIcon, QPainter, QPainterPath, QPalette, QRegularExpressionValidator
 from PyQt5.QtWidgets import (
-    QApplication, QGraphicsScene, QGraphicsView, QLabel, QLineEdit, QMainWindow, QMenu, QPushButton,
+    QApplication, QCheckBox, QGraphicsScene, QGraphicsView, QLabel, QLineEdit, QMainWindow, QMenu, QPushButton,
     QGraphicsProxyWidget, QStyle, QStyleOption, QStyleOptionButton, QStyleOptionFrame,
     QStyleOptionToolButton, QStylePainter, QToolButton, QToolTip, QWidget,
 )
@@ -444,6 +444,31 @@ class ScaledIconToolButton(QToolButton):
         paint_scaled_icon(painter, self, option)
 
 
+def align_row_text(painter):
+    """Apply the same optical lift to all text without moving the row chrome."""
+    painter.translate(0.0, -1.0 / (painter.deviceTransform().m22() or 1.0))
+
+
+class AlignedCheckBox(QCheckBox):
+    """Match the label baseline while Qt still paints the indicator and focus."""
+    def paintEvent(self, event):
+        if not self.text() or '\n' in self.text() or not self.icon().isNull():
+            return super().paintEvent(event)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        style = self.style()
+        contents = style.subElementRect(QStyle.SE_CheckBoxContents, option, self)
+        label, option.text = option.text, ''
+        painter = QStylePainter(self)
+        painter.drawControl(QStyle.CE_CheckBox, option)
+        flags = Qt.AlignLeading | Qt.AlignVCenter | Qt.TextShowMnemonic
+        if not style.styleHint(QStyle.SH_UnderlineShortcut, option, self):
+            flags |= Qt.TextHideMnemonic
+        align_row_text(painter)
+        style.drawItemText(painter, contents, int(flags), option.palette,
+                           self.isEnabled(), label, self.foregroundRole())
+
+
 class AlignedLabel(QLabel):
     """Settings row label whose visible ink matches its control's value.
 
@@ -453,8 +478,6 @@ class AlignedLabel(QLabel):
     device pixel regardless of the fractional proxy scale; rich text, wrapped
     text and pixmaps keep Qt's own multi-line rendering.
     """
-
-    lift_device_pixels = 1.0
 
     def paintEvent(self, event):
         if (not self.text() or self.pixmap() is not None or self.wordWrap()
@@ -466,10 +489,9 @@ class AlignedLabel(QLabel):
         option.initFrom(self)
         painter = QPainter(self)
         self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
-        scale = painter.worldTransform().m22() or 1.0
-        painter.translate(0.0, -self.lift_device_pixels / scale)
+        align_row_text(painter)
         self.style().drawItemText(
-            painter, self.contentsRect(), int(self.alignment()), self.palette(),
+            painter, self.contentsRect(), int(QStyle.visualAlignment(option.direction, self.alignment())), self.palette(),
             self.isEnabled(), self.text(), self.foregroundRole())
 
 
@@ -530,9 +552,7 @@ class AlignedLineEdit(QLineEdit):
         self.initStyleOption(option)
         self.style().drawPrimitive(QStyle.PE_PanelLineEdit, option, painter, self)
         rect = self._value_rect()
-        scale = painter.worldTransform().m22()
-        if scale:
-            painter.translate(0.0, -1.0 / scale)
+        align_row_text(painter)
         metrics = QFontMetricsF(self.font())
         palette = self.palette()
         group = QPalette.Active if self.isEnabled() else QPalette.Disabled
@@ -561,7 +581,7 @@ class AlignedLineEdit(QLineEdit):
         if self.hasFocus() and self._cursor_visible and not self.hasSelectedText():
             position = self.cursorPosition()
             cursor_x = text_left + metrics.horizontalAdvance(text[:position])
-            cursor_width = 1.0 / scale if scale else 1.0
+            cursor_width = 1.0 / (painter.deviceTransform().m11() or 1.0)
             painter.fillRect(QRectF(cursor_x, baseline - metrics.ascent(),
                                     cursor_width, metrics.height()),
                              palette.color(group, QPalette.Text))

@@ -12821,7 +12821,6 @@ class DarkThemeApp(QMainWindow):
 
         self.theme_button = ScaledIconButton(self.ui_root)
         self.update_theme_icon()
-        self.theme_button.setToolTip(tooltip_text(ui_text(self.current_interface_language, "theme")))
         self.theme_button.setStyleSheet(styled_transparent_button_qss(is_dark_theme(self.current_theme), theme=self.current_theme))
         self.theme_button.clicked.connect(self.request_theme_change)
 
@@ -14907,6 +14906,10 @@ class DarkThemeApp(QMainWindow):
                 resource_path("icons/sun.png"),
             )
         self.theme_button.setIcon(icons[self.current_theme])
+        action = 'theme_to_light' if is_dark_theme(self.current_theme) else 'theme_to_dark'
+        hint = settings_text(self.current_interface_language, action)
+        self.theme_button.setToolTip(tooltip_text(hint))
+        self.theme_button.setAccessibleName(hint)
 
     def update_help_icon(self):
         """Обновить иконку кнопки помощи в зависимости от темы."""
@@ -15056,8 +15059,7 @@ class DarkThemeApp(QMainWindow):
         if hasattr(self, "flag_button"):
             self.update_interface_language_button()
         if hasattr(self, "theme_button"):
-            self.theme_button.setToolTip(tooltip_text(ui_text(lang, "theme")))
-            self.theme_button.setAccessibleName(ui_text(lang, "theme"))
+            self.update_theme_icon()
         if hasattr(self, "minimize_button"):
             self.minimize_button.setToolTip(tooltip_text(ui_text(lang, "minimize")))
             self.minimize_button.setAccessibleName(ui_text(lang, "minimize"))

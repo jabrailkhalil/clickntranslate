@@ -13,46 +13,27 @@ DEFAULT_THEME = LEGACY_DARK
 # and button captions do not glare against the near-black surfaces.
 SOFT_WHITE = "#eee7f5"
 
-# Display order in the Application settings picker: dark presets first, then
-# the light one that belongs to each pair.
-PRESET_ORDER = (
-    LEGACY_DARK, LEGACY_LIGHT,
-    "midnight", "frost",
-    "ember", "sand",
+# One picker row per palette. The concrete keys are also the on-disk values,
+# so all six original presets keep their appearance across an upgrade.
+FAMILIES = (
+    ("theme_classic", LEGACY_DARK, LEGACY_LIGHT),
+    ("theme_ocean", "midnight", "frost"),
+    ("theme_amber", "ember", "sand"),
+    ("theme_forest", "forest", "winter_forest"),
 )
-
 PRESETS = {
-    LEGACY_DARK: {
-        "dark": True,
-        "pair": LEGACY_LIGHT,
-        "label_key": "theme_classic_dark",
-    },
-    LEGACY_LIGHT: {
-        "dark": False,
-        "pair": LEGACY_DARK,
-        "label_key": "theme_classic_light",
-    },
-    "midnight": {
-        "dark": True,
-        "pair": "frost",
-        "label_key": "theme_midnight",
-    },
-    "frost": {
-        "dark": False,
-        "pair": "midnight",
-        "label_key": "theme_frost",
-    },
-    "ember": {
-        "dark": True,
-        "pair": "sand",
-        "label_key": "theme_ember",
-    },
-    "sand": {
-        "dark": False,
-        "pair": "ember",
-        "label_key": "theme_sand",
-    },
+    key: {"dark": key == night, "pair": day if key == night else night,
+          "label_key": label}
+    for label, night, day in FAMILIES for key in (night, day)
 }
+PRESET_ORDER = tuple(PRESETS)
+
+
+def theme_choices(theme):
+    """Offer the same brightness in all families, in a stable order."""
+    dark = is_dark_theme(theme)
+    return tuple(night if dark else day for _, night, day in FAMILIES)
+
 
 LEGACY_MAIN_THEMES = {
     LEGACY_DARK: {
@@ -274,6 +255,60 @@ _CUSTOM = {
             "disabled": "#998a7a",
             "disabled_surface": "#ebe3d7",
             "disabled_border": "#d7c9b8",
+        },
+    },
+    "forest": {
+        "background": "#0f1b18",
+        "text_color": "#e2f1e9",
+        "button_background": "#1b322a",
+        "button_border": "#456459",
+        "button_hover": "#264239",
+        "item_hover_background": "#203b32",
+        "item_hover_color": "#f0fbf6",
+        "item_selected_background": "#2b4d40",
+        "item_selected_color": "#f0fbf6",
+        "classic": {
+            "background": "#0f1b18", "surface": "#13241e", "card": "#182d26",
+            "field": "#162a23", "field_alt": "#1d332b", "text": "#e2f1e9",
+            "muted": "#9ebcb0", "border": "#39584c", "soft_border": "#2e4a3e",
+            "header": "#13261f", "header_border": "#2a483b", "accent": "#29765b",
+            "accent_hover": "#308365", "accent_text": "#87dcb2",
+            "selected": "#254b3b", "hover": "#213d32", "danger": "#ffada8",
+            "danger_hover": "#472b2a", "scroll": "#538d72",
+        },
+        "button": {
+            "surface": "#1b322a", "hover": "#264239", "pressed": "#345646",
+            "text": "#e2f1e9", "border": "#456459", "accent": "#29765b",
+            "accent_hover": "#308365", "accent_pressed": "#205e49", "focus": "#87dcb2",
+            "danger": "#ffada8", "danger_hover": "#472b2a", "danger_pressed": "#603233",
+            "disabled": "#849c92", "disabled_surface": "#172820", "disabled_border": "#32483f",
+        },
+    },
+    "winter_forest": {
+        "background": "#f6fbf9",
+        "text_color": "#17352d",
+        "button_background": "#e1eee9",
+        "button_border": "#aac8bd",
+        "button_hover": "#daeee5",
+        "item_hover_background": "#e2f1eb",
+        "item_hover_color": "#17352d",
+        "item_selected_background": "#c7e6d9",
+        "item_selected_color": "#153128",
+        "classic": {
+            "background": "#f6fbf9", "surface": "#eef7f3", "card": "#e8f4ee",
+            "field": "#ffffff", "field_alt": "#ebf5f0", "text": "#17352d",
+            "muted": "#526e63", "border": "#accbbe", "soft_border": "#c7ded4",
+            "header": "#deeee7", "header_border": "#b9d7c9", "accent": "#247256",
+            "accent_hover": "#1c6249", "accent_text": "#135d43",
+            "selected": "#cae9dc", "hover": "#e0f2e9", "danger": "#a53646",
+            "danger_hover": "#ffe5e5", "scroll": "#6d9e8d",
+        },
+        "button": {
+            "surface": "#edf7f2", "hover": "#daeee5", "pressed": "#c1e3d4",
+            "text": "#17352d", "border": "#a7c7ba", "accent": "#247256",
+            "accent_hover": "#1c6249", "accent_pressed": "#174e3c", "focus": "#1e7858",
+            "danger": "#a53646", "danger_hover": "#ffe5e5", "danger_pressed": "#f7ced0",
+            "disabled": "#748e83", "disabled_surface": "#edf3ef", "disabled_border": "#ccdcd4",
         },
     },
 }

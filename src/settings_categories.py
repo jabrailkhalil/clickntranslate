@@ -2,11 +2,11 @@
 from PyQt5.QtCore import Qt, QRect, QSize
 from PyQt5 import sip
 from PyQt5.QtWidgets import (
-    QBoxLayout, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
+    QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
     QScrollArea, QSizePolicy, QStyleOptionButton, QVBoxLayout, QWidget,
 )
 from settings_sections import PAGE_OCR, section_text
-from ui_scaling import AlignedLabel
+from ui_scaling import AlignedCheckBox, AlignedLabel
 from settings_metrics import SETTINGS_CHECKBOX_STYLE, SETTINGS_FONT_SIZE, SETTINGS_ROW_GAP, SETTINGS_ROW_HEIGHT
 
 
@@ -446,13 +446,13 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
             settings.history_checkbox, settings.button_tooltips_checkbox,
             settings.update_check_on_launch_checkbox)):
         control.setParent(content)
-        # The display fields end above these rows. Let the long localized
-        # hover-help caption use the free space instead of widening column zero;
-        # the shorter update label shares its row with the theme field.
-        form.addWidget(_flag(control), row, 0, 1, 3 if row == 4 else 1, Qt.AlignLeft)
+        # The preview sits directly below the font stepper. Captions beside
+        # it may use the label column, but never overlap the sample.
+        span = 1 if row < 3 else 2 if row < 5 else 3
+        form.addWidget(_flag(control), row, 0, 1, span, Qt.AlignLeft)
     for row, label, control in (
-            (0, settings.ui_scale_label, settings.ui_scale_control),
-            (1, settings.translation_font_label, settings.translation_font_control)):
+            (1, settings.ui_scale_label, settings.ui_scale_control),
+            (2, settings.translation_font_label, settings.translation_font_control)):
         label.setParent(content)
         control.setParent(content)
         label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
@@ -460,7 +460,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         form.addWidget(label, row, 1)
         form.addWidget(control, row, 2)
     settings.translation_font_preview.setParent(content)
-    form.addWidget(settings.translation_font_preview, 2, 2, 2, 1, Qt.AlignVCenter)
+    form.addWidget(settings.translation_font_preview, 3, 2, 2, 1, Qt.AlignVCenter)
     theme_label = getattr(settings, 'theme_label', None)
     theme_combo = getattr(settings, 'theme_combo', None)
     if theme_label is not None and theme_combo is not None:
@@ -469,8 +469,8 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         theme_label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
         theme_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         theme_combo.setFixedSize(180, 28)
-        form.addWidget(theme_label, 5, 1)
-        form.addWidget(theme_combo, 5, 2)
+        form.addWidget(theme_label, 0, 1)
+        form.addWidget(theme_combo, 0, 2)
     form.setRowStretch(6, 1)
     settings.application_settings_content = content
     settings.application_settings_scroll = _scroll(general, content, 'applicationSettingsScroll')
@@ -514,18 +514,18 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         grid.addWidget(label, row, 1)
         grid.addWidget(control, row, 2)
     settings.restore_clipboard_checkbox.setText(compact[0])
-    settings.close_result_on_outside_click_checkbox = QCheckBox(compact[1], content)
+    settings.close_result_on_outside_click_checkbox = AlignedCheckBox(compact[1], content)
     close_flag = settings.close_result_on_outside_click_checkbox
     close_flag.setChecked(settings.parent.config.get('close_result_window_on_outside_click', True) is True)
     close_flag.setToolTip(tooltip_text(settings_text(lang, 'close_result_window_on_outside_click_tooltip')))
     close_flag.toggled.connect(lambda checked: settings.auto_save_setting(
         'close_result_window_on_outside_click', bool(checked)))
     for row, control in enumerate((settings.copy_translated_checkbox,
-            settings.replace_select_all_checkbox, settings.restore_clipboard_checkbox,
-            close_flag)):
+            settings.replace_select_all_checkbox, settings.restore_clipboard_checkbox)):
         control.setParent(content)
-        grid.addWidget(_flag(control), row, 0, 1, 3 if control is close_flag else 1, Qt.AlignLeft)
-    settings.auto_translate_checkbox = auto = QCheckBox(settings_text(lang, 'auto_translate_enabled'), content)
+        grid.addWidget(_flag(control), row, 0, Qt.AlignLeft)
+    grid.addWidget(_flag(close_flag), 4, 0, 1, 3, Qt.AlignLeft)
+    settings.auto_translate_checkbox = auto = AlignedCheckBox(settings_text(lang, 'auto_translate_enabled'), content)
     auto.setToolTip(tooltip_text(settings_text(lang, 'auto_translate_hint')))
     auto.setAccessibleDescription(settings_text(lang, 'auto_translate_hint'))
     auto.setChecked(settings.parent.config.get('auto_translate_enabled') is True)
@@ -539,7 +539,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         set_delay_enabled(auto.isChecked())
 
     auto.toggled.connect(save_auto_translate)
-    grid.addWidget(_flag(auto), 4, 0, Qt.AlignLeft)
+    grid.addWidget(_flag(auto), 3, 0, Qt.AlignLeft)
     from capture_memory_settings import make_control, text as memory_text
     settings.capture_memory_label = AlignedLabel(memory_text(lang, 'label'), content)
     settings.capture_memory_label.setFixedHeight(SETTINGS_ROW_HEIGHT)
@@ -556,8 +556,8 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     settings.auto_translate_delay_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     settings.auto_translate_delay_label.setStyleSheet(f'margin:0; padding:0; font-size:{SETTINGS_FONT_SIZE}px;')
     settings.auto_translate_delay_controls.setFixedSize(180, 28)
-    grid.addWidget(settings.auto_translate_delay_label, 4, 1)
-    grid.addWidget(settings.auto_translate_delay_controls, 4, 2)
+    grid.addWidget(settings.auto_translate_delay_label, 3, 1)
+    grid.addWidget(settings.auto_translate_delay_controls, 3, 2)
     settings.provider_routing_note = QLabel(content)
     settings.provider_routing_note.setObjectName('assistantNote')
     settings.provider_routing_note.setFixedHeight(28)
@@ -604,7 +604,7 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
     grid.addWidget(settings.ocr_engine_label, 0, 1)
     grid.addWidget(settings.ocr_engine_combo, 0, 2)
     caption, hint = PARAGRAPH_TEXT.get(lang, PARAGRAPH_TEXT['en'])
-    settings.ocr_join_paragraphs_checkbox = QCheckBox(caption, content)
+    settings.ocr_join_paragraphs_checkbox = AlignedCheckBox(caption, content)
     paragraph_flag = settings.ocr_join_paragraphs_checkbox
     paragraph_flag.setChecked(settings.parent.config.get('ocr_join_paragraphs', True) is True)
     paragraph_flag.setToolTip(tooltip_text(hint))
@@ -615,26 +615,25 @@ def organize(settings, general_layout, form, updates_layout, dim_row):
         control.setParent(content)
         grid.addWidget(_flag(control), row, 0, 1, 1 if row == 0 else 3, Qt.AlignLeft)
     settings.dim_screen_during_ocr_checkbox.setParent(content)
-    grid.addWidget(_flag(settings.dim_screen_during_ocr_checkbox), 3, 0, 1, 3, Qt.AlignLeft)
+    grid.addWidget(_flag(settings.dim_screen_during_ocr_checkbox), 3, 0, Qt.AlignLeft)
     dim_controls = QWidget(content)
     settings.ocr_dimming_options = dim_controls
     dim_controls.setFixedHeight(28)
     dim_layout = QHBoxLayout(dim_controls)
-    rtl = settings.layoutDirection() == Qt.RightToLeft
-    dim_layout.setContentsMargins(0 if rtl else 30, 0, 30 if rtl else 0, 0)
-    dim_layout.setSpacing(8)
+    dim_layout.setContentsMargins(0, 0, 0, 0)
+    dim_layout.setSpacing(grid.horizontalSpacing())
+    dim_layout.addStretch(1)
     settings.ocr_dim_strength_label = AlignedLabel(section_text(lang, 'dim_strength'), dim_controls)
     settings.ocr_dim_strength_label.setStyleSheet(f'font-size:{SETTINGS_FONT_SIZE}px; margin:0; padding:0;')
     settings.ocr_dim_strength_label.setBuddy(settings.ocr_dim_strength_control)
     settings.ocr_dim_strength_label.setToolTip(settings.ocr_dim_strength_control.toolTip())
     dim_layout.addWidget(settings.ocr_dim_strength_label)
     dim_layout.addWidget(settings.ocr_dim_strength_control)
-    dim_layout.addStretch(1)
     dim_controls.setEnabled(settings.dim_screen_during_ocr_checkbox.isChecked())
-    grid.addWidget(dim_controls, 4, 0, 1, 3)
+    grid.addWidget(dim_controls, 3, 1, 1, 2)
     settings.copy_notification_checkbox.setParent(content)
-    grid.addWidget(_flag(settings.copy_notification_checkbox), 5, 0, 1, 3, Qt.AlignLeft)
-    grid.setRowStretch(6, 1)
+    grid.addWidget(_flag(settings.copy_notification_checkbox), 4, 0, 1, 3, Qt.AlignLeft)
+    grid.setRowStretch(5, 1)
     settings.ocr_settings_content = content
     settings.ocr_settings_scroll = _scroll(settings.settings_ocr_page, content, 'ocrSettingsScroll')
     root.addWidget(settings.ocr_settings_scroll, 1)

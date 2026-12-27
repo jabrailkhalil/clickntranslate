@@ -851,8 +851,7 @@ class PairedTranslationOverlay(game_mode.GameTranslationOverlay):
             else:
                 _cfg_theme = self.config.get('theme')
                 painter.fillRect(self.rect(), QtGui.QColor(
-                    chrome_tokens(_cfg_theme)['overlay_bg'] if _cfg_theme in ('midnight', 'frost', 'ember', 'sand')
-                    else ('#121016' if is_dark_theme(_cfg_theme) else '#f5f3f7')))
+                    chrome_tokens(_cfg_theme)['overlay_bg']))
         if not self.output_style['locked']:
             painter.setPen(QtGui.QPen(QtGui.QColor('#79c9ae'), 1, QtCore.Qt.DashLine))
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))

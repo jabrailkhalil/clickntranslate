@@ -9,7 +9,7 @@ import main
 from classic_style import classic_palette
 from settings_window import OcrLanguageManagerDialog, settings_text
 from styled_dialogs import tooltip_text
-from theme_presets import PRESET_ORDER, PRESETS
+from theme_presets import PRESET_ORDER, PRESETS, is_dark_theme, theme_choices, paired_theme
 from test_desktop_ux import app, window
 from test_language_package_manager import _AppParent, _ManagerOwner
 from test_ui_operations import wait_until
@@ -18,6 +18,9 @@ from test_ui_operations import wait_until
 def _select_theme(window, app, key):
     settings = window.settings_window
     combo = settings.theme_combo
+    if is_dark_theme(window.current_theme) != is_dark_theme(key):
+        window.theme_button.click()
+        wait_until(app, lambda: not window._ui_operation.active)
     index = combo.findData(key)
     assert index >= 0, key
     combo.setCurrentIndex(index)
@@ -56,6 +59,7 @@ def test_every_preset_applies_to_main_and_settings_and_persists(window, app):
 @pytest.mark.parametrize('dark_key,light_key', [
     ('midnight', 'frost'),
     ('ember', 'sand'),
+    ('forest', 'winter_forest'),
 ])
 def test_theme_button_pairs_custom_presets(window, app, dark_key, light_key):
     window.save_config.side_effect = None
@@ -63,6 +67,7 @@ def test_theme_button_pairs_custom_presets(window, app, dark_key, light_key):
     window.show_settings()
     settings = window.settings_window
     _select_theme(window, app, dark_key)
+    name = settings.theme_combo.currentText()
     for expected in (light_key, dark_key):
         window.theme_button.click()
         app.processEvents()
@@ -71,9 +76,26 @@ def test_theme_button_pairs_custom_presets(window, app, dark_key, light_key):
         assert window.current_theme == expected
         assert app.property('ui_theme') == expected
         assert settings.theme_combo.currentData() == expected
+        assert settings.theme_combo.currentText() == name
+        assert [settings.theme_combo.itemData(i) for i in range(settings.theme_combo.count())] == list(theme_choices(expected))
+        assert window.theme_button.accessibleName() == settings_text(
+            window.current_interface_language, 'theme_to_light' if is_dark_theme(expected) else 'theme_to_dark')
         background = QtGui.QColor(main.THEMES[expected]['background'])
         assert window._ui_scale_controller.scene.backgroundBrush().color() == background
         assert main.THEMES[expected]['background'] in settings.styleSheet()
+
+
+@pytest.mark.parametrize("theme", ["forest", "winter_forest"])
+def test_swap_arrows_use_active_palette_after_return_to_main(window, app, theme):
+    window.show_settings()
+    _select_theme(window, app, theme)
+    window.show_main_screen()
+    app.processEvents()
+    accent = classic_palette(is_dark_theme(theme), theme=theme)["accent_text"]
+    for button in (window.main_language_swap, window.hotkey_language_swap):
+        icon = button.icon().pixmap(88, 64, QtGui.QIcon.Normal).toImage()
+        assert any(icon.pixelColor(x, y).name() == accent
+                   for y in range(icon.height()) for x in range(icon.width()))
 
 
 def test_theme_picker_labels_follow_interface_language(window, app):
@@ -85,10 +107,18 @@ def test_theme_picker_labels_follow_interface_language(window, app):
         window.set_interface_language(language)
         app.processEvents()
         combo = settings.theme_combo
-        assert combo.count() == len(PRESET_ORDER)
+        choices = theme_choices(window.current_theme)
+        assert combo.count() == len(choices) == 4
         assert [combo.itemText(i) for i in range(combo.count())] == [
-            settings_text(language, PRESETS[key]['label_key']) for key in PRESET_ORDER]
-        assert settings.theme_label.text() == settings_text(language, 'theme_label')
+            settings_text(language, PRESETS[key]['label_key']) for key in choices]
+        assert len({combo.itemText(i) for i in range(combo.count())}) == combo.count()
+        for row, key in enumerate(choices):
+            assert not combo.itemIcon(row).isNull()
+            assert PRESETS[key]['label_key'] == PRESETS[paired_theme(key)]['label_key']
+            assert combo.fontMetrics().horizontalAdvance(combo.itemText(row)) < combo.width() - 54
+        assert settings.theme_label.text() == settings_text(language, 'theme_caption')
+        assert combo.accessibleName() == settings_text(language, 'theme_label')
+        assert settings.theme_label.text()[-1] == settings.ui_scale_label.text()[-1]
         hint = tooltip_text(settings_text(language, 'theme_tooltip'))
         assert combo.toolTip() == hint
         assert combo.accessibleDescription() == settings_text(language, 'theme_tooltip')
@@ -117,7 +147,7 @@ def test_language_manager_dialog_follows_selected_custom_theme_preset(app):
 
 
 @pytest.mark.parametrize("request_native", [False, True])
-@pytest.mark.parametrize("language,percent,index,room", [("ru", 100, 2, 104), ("ar", 125, 5, 91)])
+@pytest.mark.parametrize("language,percent,index,room", [("ru", 100, 2, 104), ("ar", 125, 3, 91)])
 def test_theme_menu_at_screen_edge_shows_whole_rows(window, app, language, percent, index, room, request_native, monkeypatch):
     from ui_scaling import is_embedded_combo_popup, widget_global_rect
     window.set_interface_language(language)
@@ -125,6 +155,10 @@ def test_theme_menu_at_screen_edge_shows_whole_rows(window, app, language, perce
     window._ui_scale_controller.set_percent(percent)
     app.processEvents()
     combo = window.settings_window.theme_combo
+    # The four families fit below the first row in a full canvas. Limit the
+    # embedded menu here so it still exercises scrolling at the boundary.
+    if not request_native:
+        combo.setMaxVisibleItems(2)
     combo.setCurrentIndex(index)
     wait_until(app, lambda: not window._ui_operation.active)
     app.processEvents()

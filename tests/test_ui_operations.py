@@ -253,7 +253,7 @@ def test_theme_choice_is_reset_after_write_failure_and_can_be_retried(window, ap
     window.show_settings()
     combo = window.settings_window.theme_combo
     old = window.current_theme
-    new = 'ember' if old != 'ember' else 'frost'
+    new = combo.itemData((combo.currentIndex() + 1) % combo.count())
     with (mock.patch.object(window, 'save_config', side_effect=PermissionError('locked')),
           mock.patch.object(main.QMessageBox, 'warning') as warning):
         combo.setCurrentIndex(combo.findData(new))

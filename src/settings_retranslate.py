@@ -19,7 +19,7 @@ BINDINGS = (
     ('ui_scale_label', 'setText', 'settings_text', 'ui_scale_caption'),
     ('translation_font_label', 'setText', 'settings_text', 'translation_result_font_label'),
     ('translation_font_preview', 'setText', 'settings_text', 'translation_result_font_sample'),
-    ('theme_label', 'setText', 'settings_text', 'theme_label'),
+    ('theme_label', 'setText', 'settings_text', 'theme_caption'),
     ('keep_visible_checkbox', 'setText', 'settings_text', 'keep_visible_on_ocr'),
     ('freeze_screen_checkbox', 'setText', 'settings_text', 'freeze_screen_on_ocr'),
     ('clear_cache_btn', 'setText', 'settings_text', 'clear_cache'),
@@ -125,9 +125,6 @@ def retranslate(settings):
     settings.ocr_join_paragraphs_checkbox.setToolTip(tooltip_text(hint))
     settings.ocr_join_paragraphs_checkbox.setAccessibleDescription(hint)
     settings.ocr_dim_strength_label.setText(section_text(lang, 'dim_strength'))
-    margin = settings.ocr_dimming_options.layout()
-    rtl = settings.layoutDirection() == QtCore.Qt.RightToLeft
-    margin.setContentsMargins(0 if rtl else 30, 0, 30 if rtl else 0, 0)
     from text_direction import ui_directional_text
     dynamic = [ui_directional_text(value, lang) for value in DYNAMIC_COMPACT[lang]]
     for control, value in zip((settings.game_scan_interval_label, settings.game_overlay_opacity_label,
@@ -142,15 +139,7 @@ def retranslate(settings):
     translate_navigation(settings, lang)
     for control in (settings.ui_scale_label, settings.ui_scale_control):
         control.setToolTip(tooltip_text(settings_text(lang, 'ui_scale_hint')))
-    theme_combo = getattr(settings, 'theme_combo', None)
-    if theme_combo is not None:
-        from theme_presets import PRESETS
-        with QtCore.QSignalBlocker(theme_combo):
-            for row in range(theme_combo.count()):
-                key = theme_combo.itemData(row)
-                if key in PRESETS:
-                    theme_combo.setItemText(
-                        row, settings_text(lang, PRESETS[key]['label_key']))
+    settings._sync_theme_combo(settings.parent.current_theme)
     for button, key in ((settings.ui_scale_decrease,'ui_scale_decrease'), (settings.ui_scale_increase,'ui_scale_increase')):
         label = settings_text(lang, key)
         button.setAccessibleName(label)

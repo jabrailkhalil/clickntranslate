@@ -1,7 +1,7 @@
 from icon_rendering import load_icon
 from classic_style import classic_palette
 from theme_presets import (
-    PRESET_ORDER, PRESETS, SOFT_WHITE, chrome_tokens, is_dark_theme,
+    PRESETS, theme_choices, SOFT_WHITE, chrome_tokens, is_dark_theme,
     main_theme_for, normalize_theme,
 )
 from button_styles import button_qss, button_palette, standard_buttons, paint_down_arrow
@@ -17,7 +17,7 @@ from settings_sections import (
 )
 from package_table import PackageTable
 from engine_center_widgets import EngineCenterSurface, EngineActivationButton, EngineTaskLabel
-from ui_scaling import AlignedLabel, DEFAULT_SCALE, MAX_SCALE, MIN_SCALE, SCALE_STEP, ScalePercentEdit, ScaleArrowButton, ScaledIconToolButton, native_window_parent, position_embedded_combo_popup, combo_popup_geometry, widget_global_point, widget_global_rect
+from ui_scaling import AlignedCheckBox, AlignedLabel, align_row_text, DEFAULT_SCALE, MAX_SCALE, MIN_SCALE, SCALE_STEP, ScalePercentEdit, ScaleArrowButton, ScaledIconToolButton, native_window_parent, position_embedded_combo_popup, combo_popup_geometry, widget_global_point, widget_global_rect
 from PyQt5 import sip
 import os
 import json
@@ -429,6 +429,19 @@ class _DropDownProxyStyle(QtWidgets.QProxyStyle):
         return super().styleHint(hint, option, widget, returnData)
 
 
+def _theme_swatch(key):
+    """Use the palette's accent in both the field and the menu."""
+    color = classic_palette(is_dark_theme(key), theme=key)
+    pixmap = QtGui.QPixmap(64, 64)
+    pixmap.fill(Qt.transparent)
+    with QtGui.QPainter(pixmap) as painter:
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QtGui.QColor(color['accent_text' if is_dark_theme(key) else 'accent']))
+        painter.drawEllipse(3, 3, 58, 58)
+    return QtGui.QIcon(pixmap)
+
+
 class DropDownCombo(QComboBox):
     """Combo whose list opens under the field instead of on top of it.
 
@@ -509,7 +522,7 @@ class DropDownCombo(QComboBox):
         rtl = option.direction == Qt.RightToLeft
         # Centre the value by its optical ink rather than the taller native
         # line box, which sits uppercase codes and short labels one pixel low.
-        text_rect = field.adjusted(0, -1, 0, -1)
+        text_rect = field
         colour = option.palette.color(
             QtGui.QPalette.Active if self.isEnabled() else QtGui.QPalette.Disabled,
             QtGui.QPalette.ButtonText)
@@ -533,6 +546,7 @@ class DropDownCombo(QComboBox):
             painter.setFont(self.font())
             painter.setPen(colour)
             value = self.fontMetrics().elidedText(option.currentText,Qt.ElideRight,max(0,text_rect.width()))
+            align_row_text(painter)
             painter.drawText(text_rect,(Qt.AlignRight if rtl else Qt.AlignLeft)
                              |Qt.AlignVCenter|Qt.AlignAbsolute,value)
             painter.restore()
@@ -545,7 +559,7 @@ class DropDownCombo(QComboBox):
             # see CE_ComboBoxLabel, but shift its line box up by the same pixel
             # used for the icon path's optical centre.
             painter.save()
-            painter.translate(0, -1)
+            align_row_text(painter)
             painter.setFont(self.font())
             painter.drawControl(QtWidgets.QStyle.CE_ComboBoxLabel, option)
             painter.restore()
@@ -723,7 +737,14 @@ class DropDownCombo(QComboBox):
             QtWidgets.QApplication.setEffectEnabled(Qt.UI_AnimateCombo, animated)
         self._sync_popup_host_metrics()
         self._layout_open_popup()
-        self.view().scrollTo(self.view().currentIndex(), QtWidgets.QAbstractItemView.EnsureVisible)
+        view = self.view()
+        view.scrollTo(view.currentIndex(), QtWidgets.QAbstractItemView.EnsureVisible)
+        # Native opening may leave a fractional row offset in a scene popup
+        # even when the viewport fits an exact number of items.
+        step = getattr(self, '_popup_row_step', 0)
+        if step and view.verticalScrollMode() == QtWidgets.QAbstractItemView.ScrollPerPixel:
+            bar = view.verticalScrollBar()
+            bar.setValue(((bar.value() + step // 2) // step) * step)
         search = getattr(self, '_language_search', None)
         if search is not None and not search.isHidden():
             search.setFocus(Qt.PopupFocusReason)
@@ -1605,8 +1626,10 @@ class LanguageSwapButton(ScaledIconToolButton):
         # A transparent button has no usable Window colour. Its foreground
         # follows the actual theme even on the borderless main-page controls.
         dark = self.palette().color(QtGui.QPalette.Active, QtGui.QPalette.ButtonText).lightness() > 128
-        normal = "#c5b3e9" if dark else "#6b4f96"
-        active = "#e0d4f7" if dark else "#7a5fa1"
+        from theme_presets import custom_classic_palette
+        palette = custom_classic_palette(dark)
+        normal = palette["accent_text"] if palette else ("#c5b3e9" if dark else "#6b4f96")
+        active = palette["text"] if palette else ("#e0d4f7" if dark else "#7a5fa1")
         disabled = QtGui.QColor(normal)
         disabled.setAlpha(90)
         icon = QtGui.QIcon()
@@ -4397,36 +4420,36 @@ for _scale_lang, (_caption, _hint) in {
 
 
 for _theme_lang, _theme_labels in {
-    'en': ('Theme', 'Choose the application color theme.',
-           ('Classic Dark', 'Classic Light', 'Midnight', 'Frost', 'Ember', 'Sand')),
-    'ru': ('Тема', 'Выберите цветовую тему приложения.',
-           ('Классическая тёмная', 'Классическая светлая', 'Полночь', 'Иней', 'Угли', 'Песок')),
-    'es': ('Tema', 'Elige el tema de color de la aplicación.',
-           ('Oscuro clásico', 'Claro clásico', 'Medianoche', 'Escarcha', 'Brasa', 'Arena')),
-    'de': ('Thema', 'Wähle das Farbthema der Anwendung.',
-           ('Klassisch dunkel', 'Klassisch hell', 'Mitternacht', 'Frost', 'Glut', 'Sand')),
-    'fr': ('Thème', 'Choisissez le thème de couleur de l’application.',
-           ('Sombre classique', 'Clair classique', 'Minuit', 'Givre', 'Braise', 'Sable')),
-    'zh': ('主题', '选择应用主题配色',
-           ('经典深色', '经典浅色', '星空', '冰白', '大地', '沙色')),
-    'pt': ('Tema', 'Escolha o tema de cores do aplicativo.',
-           ('Escuro clássico', 'Claro clássico', 'Meia-noite', 'Geada', 'Brasa', 'Areia')),
-    'it': ('Tema', 'Scegli il tema colori dell’applicazione.',
-           ('Scuro classico', 'Chiaro classico', 'Mezzanotte', 'Brina', 'Brace', 'Sabbia')),
-    'ar': ('السمة', 'اختر سمة ألوان التطبيق.',
-           ('داكن كلاسيكي', 'فاتح كلاسيكي', 'منتصف الليل', 'صقيع', 'جمر', 'رمل')),
-    'tr': ('Tema', 'Uygulama renk temasını seçin.',
-           ('Klasik koyu', 'Klasik açık', 'Gece yarısı', 'Ayaz', 'Kor', 'Kum')),
-    'hi': ('थीम', 'ऐप की रंग थीम चुनें।',
-           ('क्लासिक गहरा', 'क्लासिक हल्का', 'मध्यरात्रि', 'तुषार', 'अंगार', 'रेत')),
-    'id': ('Tema', 'Pilih tema warna aplikasi.',
-           ('Gelap klasik', 'Terang klasik', 'Tengah malam', 'Embun beku', 'Bara', 'Pasir')),
+    'en': ('Theme', 'Choose a palette. Use the sun or moon at the top to switch between light and dark.',
+           'Classic', 'Ocean', 'Amber', 'Forest', 'Switch to light mode', 'Switch to dark mode'),
+    'ru': ('Тема', 'Выберите палитру. Солнце или луна в шапке переключает светлый и тёмный режимы.',
+           'Классика', 'Океан', 'Янтарь', 'Лес', 'Включить светлый режим', 'Включить тёмный режим'),
+    'es': ('Tema', 'Elige una paleta. El sol o la luna de la barra superior alterna entre el modo claro y el oscuro.',
+           'Clásico', 'Océano', 'Ámbar', 'Bosque', 'Usar el modo claro', 'Usar el modo oscuro'),
+    'de': ('Design', 'Wähle die Farbpalette. Mit der Sonne oder dem Mond oben wechselst du zwischen Hell und Dunkel.',
+           'Klassisch', 'Ozean', 'Bernstein', 'Wald', 'Hellen Modus einschalten', 'Dunklen Modus einschalten'),
+    'fr': ('Thème', 'Choisissez une palette. Le soleil ou la lune en haut permet de passer du mode clair au mode sombre.',
+           'Classique', 'Océan', 'Ambre', 'Forêt', 'Activer le mode clair', 'Activer le mode sombre'),
+    'zh': ('主题', '选择配色。点击顶部的太阳或月亮即可切换浅色和深色模式。',
+           '经典', '海洋', '琥珀', '森林', '切换到浅色模式', '切换到深色模式'),
+    'pt': ('Tema', 'Escolha uma paleta. Use o sol ou a lua no topo para alternar entre os modos claro e escuro.',
+           'Clássico', 'Oceano', 'Âmbar', 'Floresta', 'Usar modo claro', 'Usar modo escuro'),
+    'it': ('Tema', 'Scegli una tavolozza. Usa il sole o la luna in alto per passare dalla modalità chiara a quella scura.',
+           'Classico', 'Oceano', 'Ambra', 'Foresta', 'Attiva modalità chiara', 'Attiva modalità scura'),
+    'ar': ('السمة', 'اختر مجموعة ألوان. اضغط على الشمس أو القمر في الأعلى للتبديل بين الوضع الفاتح والداكن.',
+           'كلاسيكي', 'المحيط', 'الكهرمان', 'الغابة', 'تفعيل الوضع الفاتح', 'تفعيل الوضع الداكن'),
+    'tr': ('Tema', 'Bir renk paleti seçin. Açık ve koyu mod arasında geçiş yapmak için üstteki güneşe veya aya dokunun.',
+           'Klasik', 'Okyanus', 'Kehribar', 'Orman', 'Açık moda geç', 'Koyu moda geç'),
+    'hi': ('थीम', 'रंग पैलेट चुनें। लाइट और डार्क मोड बदलने के लिए ऊपर सूरज या चाँद पर क्लिक करें।',
+           'क्लासिक', 'महासागर', 'एम्बर', 'जंगल', 'लाइट मोड चालू करें', 'डार्क मोड चालू करें'),
+    'id': ('Tema', 'Pilih palet warna. Gunakan ikon matahari atau bulan di atas untuk beralih antara mode terang dan gelap.',
+           'Klasik', 'Samudra', 'Ambar', 'Hutan', 'Gunakan mode terang', 'Gunakan mode gelap'),
 }.items():
-    SETTINGS_TEXT[_theme_lang].update(
-        theme_label=_theme_labels[0], theme_tooltip=_theme_labels[1],
-        **{key: label for key, label in zip(
-            ('theme_classic_dark', 'theme_classic_light', 'theme_midnight',
-             'theme_frost', 'theme_ember', 'theme_sand'), _theme_labels[2])})
+    SETTINGS_TEXT[_theme_lang].update(zip(
+        ('theme_label', 'theme_tooltip', 'theme_classic', 'theme_ocean',
+         'theme_amber', 'theme_forest', 'theme_to_light', 'theme_to_dark'), _theme_labels))
+    _suffix = {'fr': ' :', 'zh': '：'}.get(_theme_lang, ':')
+    SETTINGS_TEXT[_theme_lang]['theme_caption'] = _theme_labels[0] + _suffix
 
 
 for _refresh_lang, _refresh_text in {
@@ -12585,7 +12608,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         form_grid.setVerticalSpacing(2)
         form_grid.setColumnStretch(0, 1)
         self.settings_form_grid = form_grid
-        self.autostart_checkbox = QCheckBox(settings_text(lang, "autostart"))
+        self.autostart_checkbox = AlignedCheckBox(settings_text(lang, "autostart"))
         self.autostart_checkbox.setChecked(self.parent.config.get("autostart", False))
         self.autostart_checkbox.clicked.connect(self.switch_startup)
         self.autostart_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
@@ -12653,7 +12676,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.ocr_engine_label.setToolTip(self.ocr_engine_combo.toolTip())
 
         # --- СТРОКА 2: Запускать в режиме тень + Переводчик ---
-        self.start_minimized_checkbox = QCheckBox(settings_text(lang, "start_minimized"))
+        self.start_minimized_checkbox = AlignedCheckBox(settings_text(lang, "start_minimized"))
         self.start_minimized_checkbox.setChecked(self.parent.config.get("start_minimized", False))
         self.start_minimized_checkbox.toggled.connect(self._on_start_minimized_toggled)
         self.start_minimized_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
@@ -12721,7 +12744,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         # Не оставляем пустую строку в левой колонке: третий основной чекбокс
         # продолжает последовательность, а управление результатом остаётся
         # выровнено с OCR и переводчиком справа.
-        self.copy_translated_checkbox = QCheckBox(settings_text(lang, "copy_translated_text"))
+        self.copy_translated_checkbox = AlignedCheckBox(settings_text(lang, "copy_translated_text"))
         self.copy_translated_checkbox.setChecked(self.parent.config.get("copy_translated_text", False))
         self.copy_translated_checkbox.toggled.connect(
             lambda state: self.auto_save_setting("copy_translated_text", state)
@@ -12795,21 +12818,21 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.main_layout.addLayout(form_grid)
 
         # Остальные чекбоксы
-        self.copy_history_checkbox = QCheckBox(settings_text(lang, "copy_history"))
+        self.copy_history_checkbox = AlignedCheckBox(settings_text(lang, "copy_history"))
         self.copy_history_checkbox.setChecked(self.parent.config.get("copy_history", True))
         self.copy_history_checkbox.toggled.connect(lambda state: self.auto_save_setting("copy_history", state))
         self.copy_history_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.copy_history_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.copy_history_checkbox, 3, 0, alignment=Qt.AlignLeft)
 
-        self.history_checkbox = QCheckBox(settings_text(lang, "history"))
+        self.history_checkbox = AlignedCheckBox(settings_text(lang, "history"))
         self.history_checkbox.setChecked(self.parent.config.get("history", True))
         self.history_checkbox.toggled.connect(self.on_history_checkbox_toggled)
         self.history_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
         self.history_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.history_checkbox, 4, 0, alignment=Qt.AlignLeft)
 
-        self.button_tooltips_checkbox = QCheckBox(settings_text(lang, "button_hover_tips"))
+        self.button_tooltips_checkbox = AlignedCheckBox(settings_text(lang, "button_hover_tips"))
         self.button_tooltips_checkbox.setChecked(
             self.parent.config.get("button_tooltips_enabled", True) is True
         )
@@ -12820,7 +12843,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.button_tooltips_checkbox.setFixedHeight(fixed_height)
         form_grid.addWidget(self.button_tooltips_checkbox, 5, 0, alignment=Qt.AlignLeft)
 
-        self.replace_select_all_checkbox = QCheckBox(settings_text(lang, "replace_select_all"))
+        self.replace_select_all_checkbox = AlignedCheckBox(settings_text(lang, "replace_select_all"))
         self.replace_select_all_checkbox.setChecked(self.parent.config.get("replace_selection_select_all") is True)
         self.replace_select_all_checkbox.setToolTip(tooltip_text(settings_text(lang, "replace_select_all_hint")))
         self.replace_select_all_checkbox.setAccessibleDescription(settings_text(lang, "replace_select_all_hint"))
@@ -12915,16 +12938,14 @@ class SettingsWindow(QWidget, HotkeyBindings):
         form_grid.addWidget(self.translation_font_control, 4, 2, Qt.AlignVCenter)
         form_grid.addWidget(self.translation_font_preview, 5, 2, 2, 1, Qt.AlignVCenter)
 
-        self.theme_label = AlignedLabel(settings_text(lang, "theme_label"))
+        self.theme_label = AlignedLabel(settings_text(lang, "theme_caption"))
         self.theme_label.setObjectName('themeLabel')
         self.theme_label.setStyleSheet("margin:0; padding:0;")
         self.theme_label.setFixedHeight(engine_control_height)
         self.theme_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.theme_combo = DropDownCombo()
         self.theme_combo.setObjectName('themeCombo')
-        for key in PRESET_ORDER:
-            self.theme_combo.addItem(
-                settings_text(lang, PRESETS[key]['label_key']), key)
+        self.theme_combo.setIconSize(QtCore.QSize(14, 14))
         current_theme = normalize_theme(self.parent.current_theme)
         self._sync_theme_combo(current_theme)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
@@ -12972,7 +12993,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         from assistant_text import assistant_text
 
         # Чекбокс "Не сворачивать при OCR"
-        self.keep_visible_checkbox = QCheckBox(settings_text(lang, "keep_visible_on_ocr"))
+        self.keep_visible_checkbox = AlignedCheckBox(settings_text(lang, "keep_visible_on_ocr"))
         self.keep_visible_checkbox.setChecked(self.parent.config.get("keep_visible_on_ocr", False))
         self.keep_visible_checkbox.toggled.connect(lambda state: self.auto_save_setting("keep_visible_on_ocr", state))
         self.keep_visible_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
@@ -12980,7 +13001,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.main_layout.addWidget(self.keep_visible_checkbox, alignment=Qt.AlignLeft)
 
         # Последний чекбокс в фиксированном окне: заморозка экрана при OCR
-        self.freeze_screen_checkbox = QCheckBox(settings_text(lang, "freeze_screen_on_ocr"))
+        self.freeze_screen_checkbox = AlignedCheckBox(settings_text(lang, "freeze_screen_on_ocr"))
         self.freeze_screen_checkbox.setChecked(self.parent.config.get("freeze_screen_on_ocr", False))
         self.freeze_screen_checkbox.toggled.connect(lambda state: self.auto_save_setting("freeze_screen_on_ocr", state))
         self.freeze_screen_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
@@ -13107,7 +13128,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
             checkbox.setFixedHeight(page_checkbox_height)
             updates_layout.addWidget(checkbox, alignment=Qt.AlignLeft)
 
-        self.dim_screen_during_ocr_checkbox = QCheckBox(
+        self.dim_screen_during_ocr_checkbox = AlignedCheckBox(
             settings_text(lang, "dim_screen_during_ocr"), self.settings_updates_page
         )
         self.dim_screen_during_ocr_checkbox.setChecked(
@@ -13151,7 +13172,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
             self.dim_screen_during_ocr_checkbox.isChecked()
         )
 
-        self.restore_clipboard_checkbox = QCheckBox(
+        self.restore_clipboard_checkbox = AlignedCheckBox(
             settings_text(lang, "restore_clipboard_after_selection"),
             self.settings_updates_page,
         )
@@ -13171,7 +13192,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         )
         updates_layout.addWidget(self.restore_clipboard_checkbox, alignment=Qt.AlignLeft)
 
-        self.copy_notification_checkbox = QCheckBox(
+        self.copy_notification_checkbox = AlignedCheckBox(
             settings_text(lang, "copy_notification"), self.settings_updates_page
         )
         self.copy_notification_checkbox.setChecked(
@@ -13199,7 +13220,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
             self.copy_notification_checkbox, alignment=Qt.AlignLeft
         )
 
-        self.update_check_on_launch_checkbox = QCheckBox(
+        self.update_check_on_launch_checkbox = AlignedCheckBox(
             settings_text(lang, "update_check_on_launch")
         )
         self.update_check_on_launch_checkbox.setChecked(
@@ -13383,7 +13404,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         game_layout.addWidget(self.game_overlay_opacity_label, 4, 0)
         game_layout.addWidget(self.game_opacity_controls, 4, 1)
 
-        self.game_pause_inactive_checkbox = QCheckBox(
+        self.game_pause_inactive_checkbox = AlignedCheckBox(
             settings_text(lang, "game_pause_inactive"), self.settings_game_page
         )
         self.game_pause_inactive_checkbox.setChecked(
@@ -13399,7 +13420,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
             self.game_pause_inactive_checkbox, 5, 0, 1, 2, Qt.AlignLeft | Qt.AlignVCenter
         )
 
-        self.game_show_original_checkbox = QCheckBox(
+        self.game_show_original_checkbox = AlignedCheckBox(
             settings_text(lang, "game_show_original"), self.settings_game_page
         )
         self.game_show_original_checkbox.setChecked(
@@ -13416,8 +13437,8 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.game_show_original_checkbox.hide()
 
         from dynamic_templates import text as dynamic_text
-        self.game_manual_output_checkbox = QCheckBox(dynamic_text(lang, 'manual_output'), self.settings_game_page)
-        self.game_toolbar_checkbox = QCheckBox(dynamic_text(lang, 'show_toolbar'), self.settings_game_page)
+        self.game_manual_output_checkbox = AlignedCheckBox(dynamic_text(lang, 'manual_output'), self.settings_game_page)
+        self.game_toolbar_checkbox = AlignedCheckBox(dynamic_text(lang, 'show_toolbar'), self.settings_game_page)
         for row, checkbox, key, default in (
                 (6, self.game_manual_output_checkbox, 'game_manual_output', False),
                 (7, self.game_toolbar_checkbox, 'game_show_toolbar', True)):
@@ -13430,7 +13451,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.game_toolbar_checkbox.setToolTip(tooltip_text(dynamic_text(lang, 'toolbar_hint').format(
             hotkey=self.parent.config.get('game_translate_hotkey') or 'Ctrl+Alt+G')))
         from capture_regions import text as region_text
-        self.game_remember_template_checkbox = QCheckBox(region_text(lang, 'dynamic_remember'), self.settings_game_page)
+        self.game_remember_template_checkbox = AlignedCheckBox(region_text(lang, 'dynamic_remember'), self.settings_game_page)
         self.game_remember_template_checkbox.setObjectName('settingsPageCheckbox')
         self.game_remember_template_checkbox.setFixedHeight(page_checkbox_height)
         self.game_remember_template_checkbox.setStyleSheet(SETTINGS_CHECKBOX_STYLE)
@@ -14050,7 +14071,18 @@ class SettingsWindow(QWidget, HotkeyBindings):
         combo = getattr(self, 'theme_combo', None)
         if combo is not None and not sip.isdeleted(combo):
             with QtCore.QSignalBlocker(combo):
-                combo.setCurrentIndex(max(0, combo.findData(normalize_theme(theme))))
+                keys = theme_choices(theme)
+                for row, key in enumerate(keys):
+                    text = settings_text(self.parent.current_interface_language, PRESETS[key]['label_key'])
+                    if row >= combo.count():
+                        combo.addItem(_theme_swatch(key), text, key)
+                    else:
+                        if combo.itemData(row) != key:
+                            combo.setItemData(row, key)
+                            combo.setItemIcon(row, _theme_swatch(key))
+                        if combo.itemText(row) != text:
+                            combo.setItemText(row, text)
+                combo.setCurrentIndex(keys.index(normalize_theme(theme)))
 
     def _on_theme_combo_changed(self, index):
         if index < 0:

@@ -807,7 +807,7 @@ class SettingsEngineLayoutTest(unittest.TestCase):
             settings._set_settings_page(0)
             self.app.processEvents()
             control = settings.translation_font_control
-            history = self._rect_in_settings(settings, settings.start_minimized_checkbox)
+            history = self._rect_in_settings(settings, settings.copy_history_checkbox)
             label = self._rect_in_settings(settings, settings.translation_font_label)
             font = self._rect_in_settings(settings, control)
             scale = self._rect_in_settings(settings, settings.ui_scale_control)

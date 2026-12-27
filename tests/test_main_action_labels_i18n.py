@@ -34,8 +34,10 @@ def test_main_close_and_home_actions_keep_distinct_localized_hints(window, app, 
         expected = main.ui_text(lang, 'back' if window.settings_window is not None else 'settings')
         assert tooltip(window.settings_button) == window.settings_button.accessibleName() == expected
         assert expected != close
+    action = 'theme_to_light' if main.is_dark_theme(window.current_theme) else 'theme_to_dark'
+    assert tooltip(window.theme_button) == window.theme_button.accessibleName() == settings_window.settings_text(lang, action)
     for button, key in ((window.flag_button, 'choose_interface_language'),
-                        (window.theme_button, 'theme'), (window.minimize_button, 'minimize'),
+                        (window.minimize_button, 'minimize'),
                         (window.help_button, 'help')):
         assert button.accessibleName() == main.ui_text(lang, key)
         if button is window.help_button:

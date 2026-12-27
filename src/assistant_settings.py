@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 from number_controls import NumberStepper as AssistantNumberBox
-from ui_scaling import AlignedLabel, ScaledIconToolButton
+from ui_scaling import AlignedCheckBox, AlignedLabel, ScaledIconToolButton
 
 
 BEHAVIORS = ('idle',)
@@ -223,14 +223,14 @@ class AssistantSettingsPage(QtWidgets.QWidget):
         form.setVerticalSpacing(SETTINGS_ROW_GAP)
         form.setColumnStretch(0, 1)
         self.form_grid = form
-        self.main_visible = QtWidgets.QCheckBox(tr('main_visible_short'))
+        self.main_visible = AlignedCheckBox(tr('main_visible_short'))
         self.main_visible.setAccessibleName(tr('main_visible'))
-        self.toggle = QtWidgets.QCheckBox(tr('enabled'))
-        self.topmost = QtWidgets.QCheckBox(tr('topmost'))
+        self.toggle = AlignedCheckBox(tr('enabled'))
+        self.topmost = AlignedCheckBox(tr('topmost'))
         for control, key in ((self.main_visible, 'desktop_main'), (self.toggle, 'desktop_enabled'),
                              (self.topmost, 'desktop_topmost')):
             control.setToolTip(control_hint(self.language, key))
-        self.reactions = QtWidgets.QCheckBox(tr('reactions'))
+        self.reactions = AlignedCheckBox(tr('reactions'))
         self.reactions.setToolTip(tr('reactions_hint'))
         self.reactions.toggled.connect(lambda checked: self.save('reactions', checked))
         for row, checkbox in enumerate((self.main_visible, self.toggle, self.topmost, self.reactions)):

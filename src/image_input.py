@@ -79,11 +79,15 @@ def attachment_text(locale, key):
 
 
 def browse_icon(dark=True):
-    pixmap = QtGui.QPixmap(24, 24)
+    from theme_presets import custom_classic_palette
+    palette = custom_classic_palette(dark)
+    ink = palette['text'] if palette else ('#eeeaf2' if dark else '#332a3d')
+    pixmap = QtGui.QPixmap(96, 96)
     pixmap.fill(QtCore.Qt.transparent)
     painter = QtGui.QPainter(pixmap)
     painter.setRenderHint(QtGui.QPainter.Antialiasing)
-    painter.setPen(QtGui.QPen(QtGui.QColor('#eeeaf2' if dark else '#332a3d'), 1.6,
+    painter.scale(4, 4)
+    painter.setPen(QtGui.QPen(QtGui.QColor(ink), 1.6,
                               QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
     painter.drawEllipse(QtCore.QRectF(3, 3, 12, 12))
     painter.drawLine(QtCore.QPointF(13.5, 13.5), QtCore.QPointF(21, 21))
