@@ -47,6 +47,52 @@ def write_profile(path, values):
     path.write_text(json.dumps(values, ensure_ascii=False), encoding='utf-8')
 
 
+@pytest.mark.parametrize("revision", [1, main.HOTKEY_DEFAULTS_REVISION])
+def test_bad_shortcut_types_cannot_register_key_codes_or_break_the_editor(temporary_profile, app, revision):
+    path, launch = temporary_profile
+    bad = dict(copy_hotkey=23, game_translate_hotkey=True, repeat_area_hotkey=["Ctrl+A"],
+               translate_selection_hotkey=None, radial_menu_hotkey={"shortcut": "F1"})
+    write_profile(path, dict(main.fresh_config("de"), hotkey_defaults_revision=revision, theme="winter_forest",
+                             translate_hotkey="Ctrl+F10", area_result_compact="false", **bad))
+    window = launch()
+    window.show_settings()
+    window.settings_window.show_hotkeys_screen()
+    app.processEvents()
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    for key in bad:
+        assert window.config[key] == stored[key] == ""
+        assert getattr(window.settings_window, key + "_input").hotkeyText() == ""
+    assert stored["translate_hotkey"] == "Ctrl+F10" and stored["theme"] == "winter_forest"
+    assert stored["area_result_compact"] is False
+    assert not main.merge_config_defaults(stored)[1]
+
+
+def test_palette_and_area_preferences_survive_relaunch_in_rtl(temporary_profile, app):
+    from combo_popup import CHECKED_ROLE
+
+    path, launch = temporary_profile
+    write_profile(path, dict(main.fresh_config("en"), theme="sand", repeat_area_hotkey="Ctrl+Alt+R",
+                             area_result_compact=True))
+    window = launch()
+    window.show_settings()
+    combo = window.settings_window.theme_combo
+    combo.setCurrentIndex(combo.findData("winter_forest"))
+    wait_until(app, lambda: not window._ui_operation.active)
+    window.set_interface_language("ar")
+    window.close()
+    assert json.loads(path.read_text(encoding="utf-8"))["theme"] == "winter_forest"
+    fresh = launch()
+    fresh.show_settings()
+    picker = fresh.settings_window.theme_combo
+    assert picker.currentData() == "winter_forest"
+    assert picker.currentText() == settings.settings_text("ar", "theme_forest")
+    assert fresh.settings_window.result_window_control._item("area_card").data(CHECKED_ROLE)
+    assert fresh.config["repeat_area_hotkey"] == "Ctrl+Alt+R"
+    fresh.theme_button.click()
+    wait_until(app, lambda: not fresh._ui_operation.active)
+    assert fresh.current_theme == "forest"
+
+
 def test_invalid_fields_do_not_prevent_opening_the_rest_of_a_profile(temporary_profile, app):
     path, launch = temporary_profile
     valid = dict(main.fresh_config("fr"), main_translation_source_language="ja",

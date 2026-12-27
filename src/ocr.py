@@ -6197,7 +6197,8 @@ class ScreenCaptureOverlay(QWidget):
             auto_copy = False
 
         self.hide()
-        def open_dialog(copy=False):
+
+        def open_dialog(copy=False, *, lang=lang, theme=theme):
             dialog = show_translation_dialog(
                 ScreenCaptureOverlay._result_owner(), translated_text, auto_copy=copy, lang=lang, theme=theme,
                 source_text=text, source_lang=source_code, target_lang=target_code,

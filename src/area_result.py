@@ -71,6 +71,7 @@ def show_card(area, translated, config, expand, repeat):
     app._area_result_card = card
     app.screenRemoved.connect(card.display_removed)
     card.display = screen
+    screen.availableGeometryChanged.connect(card.available_geometry_changed)
     card.show()
     if config.get('copy_translated_text') is True:
         card.copy_result()
@@ -80,96 +81,154 @@ def show_card(area, translated, config, expand, repeat):
 class AreaResultCard(QtWidgets.QWidget):
     def __init__(self, value, config, expand, repeat, anchor, bounds):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        from main import (TRANSLATION_RESULT_DIALOG_TEXT, clipboard_copy_icon,
-                          document_expand_icon, translation_result_font_px)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setProperty('_cntTransientChrome', True)
         self.value = value
-        self._config = config
         self._drag = None
         self.display = None
         self._expand = expand
         self._repeat = repeat
-        locale = config.get('interface_language', 'en')
-        apply_interface_direction(locale, self)
-        self.words = TRANSLATION_RESULT_DIALOG_TEXT.get(locale, TRANSLATION_RESULT_DIALOG_TEXT['en'])
-        self.setWindowTitle(self.words['title'])
-        theme = config.get('theme', 'Темная')
-        colors = chrome_tokens(theme)
-        factor = min(config.get('ui_scale_percent', 100) / 100, bounds.width() / 256, bounds.height() / 142)
-        self.setProperty('ui_effective_scale', factor)
-        def px(n):
-            return max(1, round(n * factor))
+        self._anchor = QtCore.QRect(anchor)
+        self._bounds = QtCore.QRect(bounds)
+        self._appearance = None
+        self._copy_status = None
 
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        frame = QtWidgets.QFrame()
-        frame.setObjectName('areaCard')
-        outer.addWidget(frame)
-        clip_rounded_window(self, frame, 10)
-        frame.setStyleSheet(
-            f"QFrame#areaCard {{background: {colors['combo_popup_bg']}; "
-            f"border: 1px solid {colors['combo_field_border']}; border-radius: {px(10)}px;}}")
-        layout = QtWidgets.QVBoxLayout(frame)
-        layout.setContentsMargins(px(10), px(7), px(10), px(9))
-        layout.setSpacing(px(5))
-        bar = QtWidgets.QHBoxLayout()
-        bar.setSpacing(px(5))
-        layout.addLayout(bar)
+        self.frame = QtWidgets.QFrame()
+        self.frame.setObjectName('areaCard')
+        outer.addWidget(self.frame)
+        clip_rounded_window(self, self.frame, 10)
+        self.content = QtWidgets.QVBoxLayout(self.frame)
+        self.bar = QtWidgets.QHBoxLayout()
+        self.content.addLayout(self.bar)
         self.status = QtWidgets.QLabel()
-        self.status.setMinimumWidth(0)
         self.status.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        self.status.setStyleSheet(f"font-size: {px(12)}px; color: {colors['settings_text']};")
         self.status.setAttribute(Qt.WA_TransparentForMouseEvents)
-        bar.addWidget(self.status, 1)
-        style = scaled_stylesheet(button_qss(is_dark_theme(theme), compact=True, icon=True, theme=theme), factor)
+        self.bar.addWidget(self.status, 1)
 
-        def action(name, icon, callback):
+        def action(callback):
             button = QtWidgets.QPushButton()
-            button.setStyleSheet(style)
-            button.setFixedSize(px(30), px(28))
-            if isinstance(icon, str):
-                button.setText(icon)
-            else:
-                button.setIcon(icon)
-                button.setIconSize(QtCore.QSize(px(18), px(18)))
-            button.setAccessibleName(name)
-            button.setToolTip(tooltip_text(name))
             button.setCursor(Qt.PointingHandCursor)
             button.clicked.connect(callback)
-            bar.addWidget(button)
+            self.bar.addWidget(button)
             return button
 
-        _, _, again, copy, close = labels(locale)
-        self.copy_button = action(copy, clipboard_copy_icon(theme), self.copy_result)
-        self.repeat_button = action(again, _repeat_icon(colors['combo_focus']), self.retry)
-        self.expand_button = action(self.words['open_result'], document_expand_icon(theme), self.expand)
-        self.close_button = action(close + ' (Esc)', '×', self.close)
+        self.copy_button = action(self.copy_result)
+        self.repeat_button = action(self.retry)
+        self.expand_button = action(self.expand)
+        self.close_button = action(self.close)
+        self.close_button.setText('×')
         QtWidgets.QShortcut(QtGui.QKeySequence(Qt.Key_Escape), self, activated=self.close)
 
-        self.body = body = QtWidgets.QTextEdit()
-        body.setReadOnly(True)
-        body.setFrameShape(QtWidgets.QFrame.NoFrame)
-        body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        body.setWordWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
-        body.setAccessibleName(self.words['title'])
-        body.setStyleSheet(f"background: transparent; color: {colors['settings_text']}; "
-                           f"font-size: {px(translation_result_font_px(config))}px;")
-        body.setMinimumSize(0, 0)
-        body.setPlainText(value)
-        layout.addWidget(body, 1)
-        body.ensurePolished()
-        width = min(max(px(300), anchor.width()), px(620), bounds.width() - 12)
-        body.document().setTextWidth(width - px(25))
-        height = min(max(px(96), int(body.document().size().height()) + px(56)),
-                     max(px(110), int(bounds.height() * .55)), bounds.height() - 12)
-        self._bounds = bounds.adjusted(6, 6, -6, -6)
+        self.body = QtWidgets.QTextEdit()
+        self.body.setReadOnly(True)
+        self.body.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body.setWordWrapMode(QtGui.QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.body.setMinimumSize(0, 0)
+        self.body.setPlainText(value)
+        self.content.addWidget(self.body, 1)
+        self._scroll_fraction = None
+        self.body.verticalScrollBar().rangeChanged.connect(self._restore_reading_position)
+        self.body.verticalScrollBar().actionTriggered.connect(self._stop_restoring_position)
+        self.refresh_preferences(config)
+
+    def refresh_preferences(self, config):
+        """Repaint in place. Never replace the document or repeat OCR or clipboard actions."""
+        from main import (TRANSLATION_RESULT_DIALOG_TEXT, clipboard_copy_icon,
+                          document_expand_icon, translation_result_font_px)
+        from ui_scaling import normalize_ui_scale
+        from theme_presets import normalize_theme
+
+        self._config = config
+        locale = config.get('interface_language', 'en')
+        self.locale = locale if isinstance(locale, str) and locale in TRANSLATION_RESULT_DIALOG_TEXT else 'en'
+        self.theme = normalize_theme(config.get('theme'))
+        bounds = self._bounds.adjusted(6, 6, -6, -6)
+        factor = min(normalize_ui_scale(config.get('ui_scale_percent')) / 100,
+                     bounds.width() / 256, bounds.height() / 142)
+        font_px = translation_result_font_px(config)
+        appearance = (self.locale, self.theme, factor, font_px, bounds.size())
+        if self._appearance == appearance:
+            return
+        position = self._anchor.topLeft() if self._appearance is None else self.pos()
+        self._appearance = appearance
+        scroll = self.body.verticalScrollBar()
+        self._scroll_fraction = scroll.value() / max(1, scroll.maximum())
+
+        def px(n):
+            return max(1, round(n * factor))
+
+        self.setProperty('ui_effective_scale', factor)
+        apply_interface_direction(self.locale, self)
+        self.words = TRANSLATION_RESULT_DIALOG_TEXT[self.locale]
+        self.setWindowTitle(self.words['title'])
+        colors = chrome_tokens(self.theme)
+        self.frame.setStyleSheet(
+            f"QFrame#areaCard {{background: {colors['combo_popup_bg']}; "
+            f"border: 1px solid {colors['combo_field_border']}; border-radius: {px(10)}px;}}")
+        self.content.setContentsMargins(px(10), px(7), px(10), px(9))
+        self.content.setSpacing(px(5))
+        self.bar.setSpacing(px(5))
+        self.status.setStyleSheet(f"font-size: {px(12)}px; color: {colors['settings_text']};")
+        style = scaled_stylesheet(button_qss(is_dark_theme(self.theme), compact=True, icon=True, theme=self.theme), factor)
+        _, _, again, copy, close = labels(self.locale)
+        self.copy_button.setIcon(clipboard_copy_icon(self.theme))
+        self.repeat_button.setIcon(_repeat_icon(colors['combo_focus']))
+        self.expand_button.setIcon(document_expand_icon(self.theme))
+        for button, name in ((self.copy_button, copy), (self.repeat_button, again),
+                             (self.expand_button, self.words['open_result']), (self.close_button, close + ' (Esc)')):
+            button.setStyleSheet(style)
+            button.setFixedSize(px(30), px(28))
+            button.setIconSize(QtCore.QSize(px(18), px(18)))
+            button.setAccessibleName(name)
+            button.setToolTip(tooltip_text(name))
+
+        self.body.setAccessibleName(self.words['title'])
+        self.body.setStyleSheet(f"background: transparent; color: {colors['settings_text']}; "
+                                f"font-size: {px(font_px)}px;")
+        self.body.ensurePolished()
+        width = min(max(px(300), self._anchor.width()), px(620), bounds.width())
+        self.body.document().setTextWidth(width - px(25))
+        # A small work area may still have room for the whole translation.
+        # Avoid adding a scrollbar just to hide the bottom of the last line.
+        natural = max(px(96), int(self.body.document().size().height()) + px(56))
+        limit = max(px(180), int(bounds.height() * .55))
+        if natural - limit <= self.body.fontMetrics().lineSpacing() + px(6):
+            limit = natural
+        height = min(natural, limit, bounds.height())
+        self.layout().activate()
         self.resize(width, height)
-        self._place(anchor.topLeft())
+        self.content.activate()
+        self._place(position)
+        self._restore_reading_position()
+        if self._copy_status:
+            self._show_copy_status()
+
+    def _restore_reading_position(self):
+        # QTextEdit may report several ranges as the font and viewport settle.
+        if self._scroll_fraction is not None:
+            scroll = self.body.verticalScrollBar()
+            scroll.setValue(round(self._scroll_fraction * scroll.maximum()))
+
+    def _stop_restoring_position(self):
+        self._scroll_fraction = None
+
+    def available_geometry_changed(self, bounds):
+        if not self.isVisible():
+            return
+        if bounds.width() < 260 or bounds.height() < 150:
+            self.close()
+            return
+        position = self.pos() + (bounds.topLeft() - self._bounds.topLeft())
+        self._bounds = QtCore.QRect(bounds)
+        self.refresh_preferences(self._config)
+        self._place(position)
 
     def _place(self, pos):
-        bounds = self._bounds
+        bounds = self._bounds.adjusted(6, 6, -6, -6)
         self.move(max(bounds.left(), min(pos.x(), bounds.right() + 1 - self.width())),
                   max(bounds.top(), min(pos.y(), bounds.bottom() + 1 - self.height())))
 
@@ -187,7 +246,11 @@ class AreaResultCard(QtWidgets.QWidget):
     def copy_result(self):
         from main import copy_result_text
         ok = copy_result_text(self.value, config=self._config)
-        msg = self.words['copied' if ok else 'copy_failed']
+        self._copy_status = 'copied' if ok else 'copy_failed'
+        self._show_copy_status()
+
+    def _show_copy_status(self):
+        msg = self.words[self._copy_status]
         self.status.setAccessibleName(msg)
         self.status.setToolTip(tooltip_text(msg))
         self.status.setText(self.status.fontMetrics().elidedText(msg, Qt.ElideRight, self.status.width()))
@@ -195,7 +258,7 @@ class AreaResultCard(QtWidgets.QWidget):
     def expand(self):
         expand = self._expand
         self.close()
-        expand()
+        expand(lang=self.locale, theme=self.theme)
 
     def retry(self):
         repeat = self._repeat

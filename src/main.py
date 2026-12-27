@@ -386,6 +386,14 @@ def normalize_translation_result_font_size(value):
     return key if key in TRANSLATION_RESULT_FONT_SIZE_PX else "medium"
 
 
+def _refresh_area_card(owner):
+    card = getattr(QApplication.instance(), "_area_result_card", None)
+    if card is not None:
+        from PyQt5 import sip
+        if not sip.isdeleted(card) and card.isVisible():
+            card.refresh_preferences(owner.config)
+
+
 def translation_result_font_px(config):
     key = normalize_translation_result_font_size(
         (config or {}).get("translation_result_font_size")
@@ -445,7 +453,7 @@ def merge_config_defaults(config):
     # Older checkboxes can carry 0/1. Neither a malformed value nor the
     # string "false" should opt a user into copying or retaining text.
     for key in ("autostart", "start_minimized", "copy_translated_text", "copy_history",
-                "history", "keep_visible_on_ocr", "freeze_screen_on_ocr"):
+                "history", "keep_visible_on_ocr", "freeze_screen_on_ocr", "area_result_compact"):
         value = merged[key]
         if not isinstance(value, bool):
             merged[key] = isinstance(value, int) and value == 1
@@ -559,6 +567,13 @@ def merge_config_defaults(config):
         for key, default_hotkey in all_action_defaults.items():
             if not str(merged.get(key, "") or "").strip():
                 merged[key] = default_hotkey
+    # A non-string is neither a deliberate key code nor an old shipped
+    # binding. QKeySequence accepts integers as key codes and rejects arrays.
+    # Clear only the damaged binding, even for pre-migration profiles.
+    for key in DEFAULT_CONFIG:
+        if key.endswith("_hotkey") and not isinstance(source.get(key, ""), str):
+            merged[key] = ""
+            missing_keys += (key,)
     merged["hotkey_defaults_revision"] = HOTKEY_DEFAULTS_REVISION
     return merged, missing_keys
 
@@ -12069,6 +12084,7 @@ class DarkThemeApp(QMainWindow):
         self._ensure_radial_menu().toggle_at_cursor()
 
     def _apply_translation_result_font_size(self):
+        _refresh_area_card(self)
         controller = getattr(self, "_selection_quick_translate", None)
         clear = getattr(controller, "clear_auto_dedupe", None)
         if callable(clear):
@@ -12118,6 +12134,7 @@ class DarkThemeApp(QMainWindow):
         try_save_preferences(self, {"ui_scale_percent": self.config["ui_scale_percent"]}, keep_for_session=True)
         from window_appearance import refresh_window_appearance
         refresh_window_appearance(percent=self.config['ui_scale_percent'])
+        _refresh_area_card(self)
         return actual
 
     def showEvent(self, event):
@@ -14581,6 +14598,7 @@ class DarkThemeApp(QMainWindow):
         theme = THEMES.get(self.current_theme) or THEMES[DEFAULT_THEME]
         from window_appearance import refresh_window_appearance
         refresh_window_appearance(percent=self.config.get('ui_scale_percent', DEFAULT_SCALE), theme=self.current_theme)
+        _refresh_area_card(self)
         # Remember the stylesheet already installed on the fixed main window.
         # Reapplying it while the cached Settings tree is merely hidden makes
         # Qt repolish hundreds of controls and caused the visible pause on Back.
@@ -15075,6 +15093,7 @@ class DarkThemeApp(QMainWindow):
         self.title_bar.setText(INTERFACE_TEXT[self.current_interface_language]["title"])
 
     def refresh_interface_language_ui(self):
+        _refresh_area_card(self)
         lang = self.current_interface_language
         from interface_direction import apply_interface_direction
         apply_interface_direction(lang, self, application=True)

@@ -1,4 +1,4 @@
-"""The result selector explains destinations and keeps three independent switches."""
+"""Three independent actions, with two alternative views for area translations."""
 import pytest
 import main
 from result_presentation_text import RESULT_PRESENTATION_TEXT
@@ -29,6 +29,19 @@ def test_result_menu_explains_checked_and_unchecked_destinations(window, app, lo
         item = control._item(mode)
         assert item.toolTip() == settings_text(locale, 'result_window_mode_'+mode+'_tooltip')
         assert item.text() == settings_text(locale, 'result_window_row_'+mode)
+    from area_result import labels
+    from combo_popup import CHECKED_ROLE
+    from styled_dialogs import tooltip_text
+    compact = control._item("area_card")
+    assert compact.text() == labels(locale)[0]
+    assert compact.toolTip() == labels(locale)[1]
+    control._toggle_pressed(compact.index())
+    assert compact.data(CHECKED_ROLE) and not control._item("area").data(CHECKED_ROLE)
+    assert compact.text() in control.detail_text()
+    assert control._item("area").text() not in control.detail_text()
+    description = settings_text(locale, 'result_window_tooltip') + "\n" + control.detail_text()
+    assert control.accessibleDescription() == description
+    assert control.toolTip() == tooltip_text(description)
     before = control.checked_modes()
     control._toggle_pressed(note.index())
     assert control.checked_modes() == before

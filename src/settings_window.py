@@ -1487,12 +1487,10 @@ class ResultWindowModeCombo(DropDownCombo):
         # The closed control may only have room for "2 of 3", so the tooltip and
         # the screen reader always spell out which actions are on.
         detail = self.detail_text()
-        accessible_detail = detail
-        self.setAccessibleDescription(
-            f"{self._help}. {accessible_detail}" if self._help else accessible_detail
-        )
+        description = f"{self._help}\n{detail}" if self._help else detail
+        self.setAccessibleDescription(description)
         if self._help:
-            self.setToolTip(tooltip_text(f"{self._help}\n{accessible_detail}"))
+            self.setToolTip(tooltip_text(description))
         self.update()
 
     def paintEvent(self, event):
