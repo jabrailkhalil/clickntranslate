@@ -139,13 +139,14 @@ class SettingsSecondaryViewsTest(unittest.TestCase):
             self.assertFalse(self.parent.config['game_show_toolbar'])
             toolbar.set_toolbar_visible.assert_called_once_with(False)
 
-    def test_hotkeys_are_seven_aligned_rows_inside_one_card(self):
+    def test_hotkeys_are_nine_aligned_rows_inside_one_card(self):
         self.settings.show_hotkeys_screen()
         self.app.processEvents()
 
         inputs = (
             self.settings.copy_hotkey_input,
             self.settings.translate_hotkey_input,
+            self.settings.repeat_area_hotkey_input,
             self.settings.fullscreen_translate_hotkey_input,
             self.settings.translate_selection_hotkey_input,
             self.settings.translate_replace_selection_hotkey_input,
@@ -156,7 +157,7 @@ class SettingsSecondaryViewsTest(unittest.TestCase):
         input_rects = [self._rect_in(self.settings, field) for field in inputs]
         label_rects = [self._rect_in(self.settings, label) for label in self.settings.hotkey_labels]
 
-        self.assertEqual(len(label_rects), 8)
+        self.assertEqual(len(label_rects), 9)
         self.assertEqual({rect[0] for rect in input_rects}, {input_rects[0][0]})
         self.assertEqual({rect[2] for rect in input_rects}, {input_rects[0][2]})
         self.assertEqual({rect[3] for rect in input_rects}, {27})
@@ -171,7 +172,7 @@ class SettingsSecondaryViewsTest(unittest.TestCase):
             )
         self.assertEqual(
             [field.keySequence().toString() for field in inputs],
-            ["Ctrl+Alt+C", "Ctrl+Alt+T", "Ctrl+Alt+F", "Ctrl+Alt+Q", "Ctrl+Shift+Q", "Ctrl+Alt+G", "Ctrl+Shift+Space", ""],
+            ["Ctrl+Alt+C", "Ctrl+Alt+T", "", "Ctrl+Alt+F", "Ctrl+Alt+Q", "Ctrl+Shift+Q", "Ctrl+Alt+G", "Ctrl+Shift+Space", ""],
         )
         self.assertTrue(all(field.objectName() == "secondaryHotkeyInput" for field in inputs))
         self.assertEqual(self.settings.hotkey_back_button.objectName(), "secondaryBackButton")

@@ -84,10 +84,10 @@ def capture(app, monkeypatch):
         return True
     monkeypatch.setattr(ocr, '_write_ocr_config_updates', write)
     monkeypatch.setattr(ocr.ScreenCaptureOverlay, 'capture_and_copy', lambda self, rect: captures.append(QtCore.QRect(rect)))
-    def create(mode='translate'):
+    def create(mode='translate', **options):
         value = ocr.ScreenCaptureOverlay(mode, defer_show=True)
         overlays.append(value)
-        value.show_overlay()
+        value.show_overlay(**options)
         app.processEvents()
         return value
     yield config, writes, captures, create

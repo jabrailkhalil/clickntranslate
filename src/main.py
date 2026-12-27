@@ -288,6 +288,8 @@ DEFAULT_CONFIG = {
     "game_last_template": "",
     "remember_copy_area": False,
     "remember_translate_area": False,
+    "area_result_compact": False,
+    "repeat_area_hotkey": "",
     # None keeps earlier opt-ins; an explicit list controls which capture modes
     # expose the contextual memory switch, independently of its current value.
     "capture_area_memory_modes": None,
@@ -11139,6 +11141,9 @@ MAIN_HOTKEY_COMPACT_CAPTIONS = {
 
 def main_hotkey_compact_caption(language, action):
     language = normalize_interface_language(language)
+    if action == 'repeat_area':
+        from area_result import labels
+        return labels(language)[2]
     if action == 'radial':
         from radial_text import radial_text
         return radial_text(language, 'title')
@@ -11788,6 +11793,12 @@ class DarkThemeApp(QMainWindow):
                 hotkey_id=7,
             )
             self.game_translate_hotkey_thread.start()
+
+        repeat_shortcut = self.config.get("repeat_area_hotkey", "")
+        if repeat_shortcut and services and not platform_support.IS_LINUX:
+            self.repeat_area_hotkey_thread = HotkeyListenerThread(
+                repeat_shortcut, self.launch_repeat_area, hotkey_id=9)
+            self.repeat_area_hotkey_thread.start()
 
         radial_shortcut = self.config.get("radial_menu_hotkey", "")
         if radial_shortcut and services and not platform_support.IS_LINUX:
@@ -13775,6 +13786,7 @@ class DarkThemeApp(QMainWindow):
             "selection": self.launch_translate_selection,
             "game": self.launch_game_translate,
             "radial-menu": self.show_radial_menu,
+            "repeat-area": getattr(self, "launch_repeat_area", None),
         }
         callback = actions.get(str(command or "").strip())
         if callback is None:
@@ -13845,6 +13857,14 @@ class DarkThemeApp(QMainWindow):
             if not self.config.get("keep_visible_on_ocr", False):
                 self.hide()
 
+    def launch_repeat_area(self):
+        if not self._ensure_capture_permission():
+            return
+        from ocr import run_screen_capture
+        if not self.config.get("keep_visible_on_ocr", False):
+            self.hide()
+        run_screen_capture(mode="translate", repeat=True)
+
     def launch_fullscreen_translate(self):
         if not self._ensure_capture_permission():
             return
@@ -13887,6 +13907,9 @@ class DarkThemeApp(QMainWindow):
                 return
 
             already_active = game_mode_active()
+            if not already_active and getattr(QApplication.instance(), '_area_result_card', None) is not None:
+                from area_result import close_card
+                close_card()
             if not already_active and not self.config.get("keep_visible_on_ocr", False):
                 self.hide()
             # Give the game focus back before binding the region to its window.
@@ -14517,6 +14540,7 @@ class DarkThemeApp(QMainWindow):
             ("toggle_window_hotkey_thread", "toggle_window_hotkey", self.toggle_window_visibility, 5),
             ("game_translate_hotkey_thread", "game_translate_hotkey", self.launch_game_translate, 7),
             ("radial_menu_hotkey_thread", "radial_menu_hotkey", getattr(self, "show_radial_menu", None), 8),
+            ("repeat_area_hotkey_thread", "repeat_area_hotkey", getattr(self, "launch_repeat_area", None), 9),
         )
         for attribute, _key, _callback, _hotkey_id in bindings:
             thread = getattr(self, attribute, None)
@@ -15504,6 +15528,7 @@ class DarkThemeApp(QMainWindow):
         return pair
 
     def _apply_main_hotkey_theme(self):
+        from PyQt5 import sip
         dark = is_dark_theme(self.current_theme)
         tokens = chrome_tokens(self.current_theme)
         caption = tokens['hotkey_caption']
@@ -15525,6 +15550,9 @@ class DarkThemeApp(QMainWindow):
             except RuntimeError:
                 area = None
         pairs = list(getattr(self, "main_hotkey_references", {}).values())
+        repeat = getattr(self, 'repeat_area_reference', None)
+        if repeat is not None and not sip.isdeleted(repeat):
+            pairs.append(repeat)
         row_heights = []
         for pair in pairs:
             try:
@@ -15709,7 +15737,7 @@ class DarkThemeApp(QMainWindow):
         # any setting, including a theme that can be applied to existing items.
         keys = (
             'ocr_engine', 'translator_engine', 'api_providers',
-            'copy_hotkey', 'translate_hotkey', 'fullscreen_translate_hotkey',
+            'copy_hotkey', 'translate_hotkey', 'repeat_area_hotkey', 'fullscreen_translate_hotkey',
             'game_translate_hotkey', 'translate_selection_hotkey',
             'translate_replace_selection_hotkey', 'toggle_window_hotkey', 'radial_menu_hotkey', 'radial_menu_enabled',
             'main_assistant_visible', 'desktop_assistant_mascot', 'desktop_assistant_reactions',
@@ -15804,7 +15832,32 @@ class DarkThemeApp(QMainWindow):
         self.mainShortcutSectionTitle.setFixedHeight(18)
         self.mainShortcutSectionTitle.setContentsMargins(6, 0, 6, 0)
         self.mainShortcutSectionTitle.setAlignment(Qt.AlignCenter)
-        shortcut_section_layout.addWidget(self.mainShortcutSectionTitle, 0, Qt.AlignHCenter)
+        self.repeat_area_reference = None
+        repeat_hk = '' if platform_support.IS_LINUX else self.config.get('repeat_area_hotkey', '')
+        if repeat_hk:
+            # Keep the four-row legend and its editable slot order intact.
+            # Only an assigned shortcut takes space beside the centered title.
+            from capture_regions import text as region_text
+            locale = self.current_interface_language
+            name = main_hotkey_compact_caption(locale, 'repeat_area')
+            repeat = self._create_main_hotkey_pair(region_text(locale, 'repeat'), repeat_hk, compact=True)
+            repeat.setProperty('lastShortcutRow', True)
+            repeat.setAccessibleName(f'{name}: {repeat.value_label.text()}')
+            hint = f"{hotkey_settings_prompt_text(locale, 'edit_hint')}\n{name}"
+            repeat.setToolTip(tooltip_text(hint))
+            repeat.setAccessibleDescription(hint)
+            self._connect_main_hotkey_pair(repeat, 'repeat_area_hotkey', name)
+            self.repeat_area_reference = repeat
+            heading = QGridLayout()
+            heading.setContentsMargins(0, 0, 0, 0)
+            heading.setHorizontalSpacing(0)
+            for column in (0, 2):
+                heading.setColumnStretch(column, 1)
+            heading.addWidget(self.mainShortcutSectionTitle, 0, 1, Qt.AlignCenter)
+            heading.addWidget(repeat, 0, 2, Qt.AlignRight | Qt.AlignVCenter)
+            shortcut_section_layout.addLayout(heading)
+        else:
+            shortcut_section_layout.addWidget(self.mainShortcutSectionTitle, 0, Qt.AlignHCenter)
         self.main_shortcut_section_title = self.mainShortcutSectionTitle
 
         self.label = None
@@ -17131,6 +17184,13 @@ class DarkThemeApp(QMainWindow):
                 thread.join(timeout=0.5)
         except Exception as e:
             print(f"Error stopping dynamic translation hotkey thread: {e}")
+        try:
+            listener = getattr(self, 'repeat_area_hotkey_thread', None)
+            if listener is not None:
+                listener.stop()
+                listener.join(timeout=0.5)
+        except Exception:
+            logging.exception("Could not stop the repeat area shortcut")
         try:
             listener = getattr(self, 'radial_menu_hotkey_thread', None)
             if listener is not None:

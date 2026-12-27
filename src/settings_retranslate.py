@@ -174,11 +174,15 @@ def retranslate(settings):
             combo.setPlaceholderText(center_text(lang, 'select'))
             combo.setToolTip(tooltip_text(center_text(lang, 'ready_help')))
     settings.translator_engine_label.setToolTip(settings.translator_combo.toolTip())
+    from area_result import labels as area_labels
     result = settings.result_window_control
+    title, tip = area_labels(lang)[:2]
+    result._item('area_card').setText(title)
+    result._item('area_card').setToolTip(tip)
     result.set_labels({mode: settings_text(lang, 'result_window_row_'+mode) for mode in result._modes},
         {key: settings_text(lang, 'result_window_summary_'+key) for key in ('all','none','count','on','off')},
         {mode: settings_text(lang, 'result_window_mode_'+mode) for mode in result._modes},
-        header=settings_text(lang, 'result_window_header'), footer=settings_text(lang, 'result_window_footer'))
+        header=settings_text(lang, 'result_window_modes_header'), footer=settings_text(lang, 'result_window_footer'))
     for mode in result._modes:
         result._item(mode).setToolTip(settings_text(lang, 'result_window_mode_'+mode+'_tooltip'))
     result.set_help_text(settings_text(lang, 'result_window_tooltip'))

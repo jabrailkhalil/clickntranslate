@@ -73,6 +73,7 @@ SAFE_CONFIG_KEYS = (
     "translate_replace_selection_hotkey",
     "game_translate_hotkey",
     "radial_menu_hotkey",
+    "repeat_area_hotkey",
     "toggle_window_hotkey",
 )
 

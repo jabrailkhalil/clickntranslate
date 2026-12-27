@@ -1,4 +1,24 @@
-# Editable translation window (1.7.1)
+# Translation results
+
+## Translating a screen area
+
+In **Settings → Translation → Show result**, choose the full window or the
+compact card for a screen area. The card sits over the selection. Drag its
+header to move it. Copy, capture the same region again, open the editable
+window or press Esc to close. Expanding the card keeps the original text,
+translation and engine without sending another request or adding history twice.
+
+To repeat a capture without opening the card, assign **Translate the same area
+again** in **Application → Keyboard shortcuts**. On Linux, bind
+`clickntranslate --repeat-area` in the desktop's shortcut settings. The
+shortcut starts unassigned. Only the rectangle is kept for the session.
+Reuse across restarts requires enabling area memory and saving a selection.
+If the display or scaling has changed, select the area again.
+
+The compact translation and repeat action were inspired by
+[Reda6Dev’s Arabic edition](https://github.com/Reda6Dev/clickntranslate).
+
+## Editable translation window
 
 The result window now keeps the source and translation visible together. It
 uses two columns in a wide window and stacks the fields when narrowed. Both

@@ -1276,9 +1276,14 @@ class ResultWindowModeCombo(DropDownCombo):
     ROW_HEIGHT = 28
 
     def __init__(self, modes, labels, summaries, dark=True, parent=None,
-                 short_labels=None, header="", header_color=SOFT_WHITE, footer=""):
+                 short_labels=None, header="", header_color=SOFT_WHITE, footer="", area_style=None):
         super().__init__(parent)
         self._modes = tuple(modes)
+        self._rows = list(self._modes)
+        self.compact_area = False
+        if area_style is not None:
+            self._rows.insert(self._rows.index('area') + 1, 'area_card')
+            labels = dict(labels, area_card=area_style[0])
         self._summaries = dict(summaries)
         self._dark = bool(dark)
         self._help = ""
@@ -1302,7 +1307,7 @@ class ResultWindowModeCombo(DropDownCombo):
             _configure_engine_group_header(self, self.count() - 1, header_color)
 
         append_header(header)
-        for mode in self._modes:
+        for mode in self._rows:
             item = QtGui.QStandardItem(labels[mode])
             item.setData(mode, Qt.UserRole)
             item.setFlags(Qt.ItemIsEnabled)
@@ -1312,6 +1317,8 @@ class ResultWindowModeCombo(DropDownCombo):
             self.model().appendRow(item)
 
         append_header(footer)
+        if area_style is not None:
+            self._item('area_card').setToolTip(area_style[1])
         self._refresh_icons()
         # Toggle on press instead of letting the view "select" a row, so the
         # list stays open and no row ever looks like the chosen one.
@@ -1330,7 +1337,7 @@ class ResultWindowModeCombo(DropDownCombo):
             event.accept()
             return True
         if event.type() == QtCore.QEvent.KeyPress and watched is self._mode_view:
-            rows = [row for row in range(self.count()) if self.itemData(row) in self._modes]
+            rows = [row for row in range(self.count()) if self.itemData(row) in self._rows]
             key = event.key()
             current = self.view().currentIndex().row()
             if rows and key in (Qt.Key_Down, Qt.Key_Up, Qt.Key_Home, Qt.Key_End, Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
@@ -1389,18 +1396,25 @@ class ResultWindowModeCombo(DropDownCombo):
         if item is None or not item.isEnabled():
             return
         value = item.data(Qt.UserRole)
-        if value in self._modes:
+        if value in ('area', 'area_card') and 'area_card' in self._rows:
+            compact = value == 'area_card'
+            enable = not self.is_mode_checked('area') or compact != self.compact_area
+            self.compact_area = compact
+            self.set_mode_checked('area', enable)
+        elif value in self._modes:
             self.toggle_mode(value)
 
     def _refresh_icons(self):
         # Independent switches keep their state while sharing the ordinary
         # language selector's trailing tick, row padding and selection colour.
         from combo_popup import CHECKED_ROLE
-        for mode in self._modes:
+        for mode in self._rows:
             item = self._item(mode)
             if item is None:
                 continue
             checked = self._checked.get(mode, False)
+            if mode in ('area', 'area_card'):
+                checked = self.is_mode_checked('area') and self.compact_area == (mode == 'area_card')
             item.setIcon(QIcon())
             item.setData(bool(checked), CHECKED_ROLE)
             state = self._summaries.get("on" if checked else "off", "")
@@ -1436,7 +1450,8 @@ class ResultWindowModeCombo(DropDownCombo):
         if not checked:
             return self._summaries["none"]
         return ", ".join(
-            item.text() for item in (self._item(mode) for mode in checked)
+            item.text() for item in (self._item('area_card' if mode == 'area' and self.compact_area else mode)
+                                     for mode in checked)
             if item is not None
         )
 
@@ -4340,6 +4355,9 @@ for _locale, _copy in RESULT_PRESENTATION_TEXT.items():
         SETTINGS_TEXT[_locale][_setting_key] = _value
 
 def settings_text(lang, key):
+    if key == 'repeat_area_label':
+        from area_result import labels
+        return labels(lang)[2]
     if key == 'radial_menu_label':
         from radial_text import radial_text
         return radial_text(lang, 'title')
@@ -4527,6 +4545,7 @@ _HOTKEY_LABELS = {
     "toggle_window_hotkey": "toggle_window_hotkey_label",
     "game_translate_hotkey": "game_translate_label",
     "radial_menu_hotkey": "radial_menu_label",
+    "repeat_area_hotkey": "repeat_area_label",
 }
 
 
@@ -11800,6 +11819,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         elif key == "result_window_hidden_modes":
             from main import RESULT_WINDOW_MODES, result_window_hidden_modes
             hidden = result_window_hidden_modes(self.parent.config)
+            self.result_window_control.compact_area = self.parent.config.get('area_result_compact') is True
             self.result_window_control.set_checked_modes(
                 mode for mode in RESULT_WINDOW_MODES if mode not in hidden)
         elif key == "translation_result_font_size":
@@ -12765,6 +12785,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         # A drop-down keeps this row consistent with the two engine pickers
         # above it. The three actions are independent switches, so each row in
         # the list carries its own check box rather than being a single choice.
+        from area_result import labels as area_labels
         self.result_window_control = ResultWindowModeCombo(
             RESULT_WINDOW_MODES,
             {mode: settings_text(lang, f"result_window_row_{mode}")
@@ -12782,7 +12803,9 @@ class SettingsWindow(QWidget, HotkeyBindings):
             header=settings_text(lang, "result_window_modes_header"),
             header_color=chrome_tokens(self.parent.current_theme)['settings_text'],
             footer=settings_text(lang, 'result_window_footer'),
+            area_style=area_labels(lang)[:2],
         )
+        self.result_window_control.compact_area = self.parent.config.get('area_result_compact') is True
         self.result_window_control.setObjectName("resultWindowModes")
         self.result_window_control.setFixedSize(engine_combo_width, engine_control_height)
         self.result_window_control.setCursor(Qt.PointingHandCursor)
@@ -14367,6 +14390,12 @@ class SettingsWindow(QWidget, HotkeyBindings):
         self.game_translate_hotkey_input = ClearableKeySequenceEdit()
         saved_game_hotkey = self.parent.config.get("game_translate_hotkey", "")
         self.game_translate_hotkey_input.setHotkeyText(saved_game_hotkey)
+        self.repeat_area_hotkey_input = ClearableKeySequenceEdit()
+        if platform_support.IS_LINUX:
+            self.repeat_area_hotkey_input.setEnabled(False)
+            self.repeat_area_hotkey_input.setToolTip(tooltip_text("clickntranslate --repeat-area"))
+        else:
+            self.repeat_area_hotkey_input.setHotkeyText(self.parent.config.get("repeat_area_hotkey", ""))
         self.radial_menu_hotkey_input = ClearableKeySequenceEdit()
         if not platform_support.IS_LINUX:
             self.radial_menu_hotkey_input.setHotkeyText(self.parent.config.get('radial_menu_hotkey', ''))
@@ -14378,6 +14407,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         hotkey_rows = (
             ('copy', self.copy_hotkey_input),
             ('ocr', self.translate_hotkey_input),
+            ('repeat_area', self.repeat_area_hotkey_input),
             ('fullscreen', self.fullscreen_translate_hotkey_input),
             ('selection', self.translate_selection_hotkey_input),
             ('replace', self.translate_replace_selection_hotkey_input),
@@ -14410,6 +14440,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         # Reserve the exact field and gutter heights, including both frame edges.
         hotkey_card.setFixedHeight(len(hotkey_rows) * 27 + (len(hotkey_rows) - 1) * 3 + 8 + 2)
         if platform_support.IS_LINUX:
+            self.repeat_area_hotkey_input.findChild(QLineEdit).setPlaceholderText('--repeat-area')
             self.radial_menu_hotkey_input.findChild(QLineEdit).setPlaceholderText('--radial-menu')
         shell_layout.addWidget(hotkey_card)
 
@@ -14422,6 +14453,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
         )
         self.toggle_window_hotkey_input.editingFinished.connect(self.save_toggle_window_hotkey)
         self.game_translate_hotkey_input.editingFinished.connect(self.save_game_translate_hotkey)
+        self.repeat_area_hotkey_input.editingFinished.connect(self.save_repeat_area_hotkey)
         self.radial_menu_hotkey_input.editingFinished.connect(self.save_radial_menu_hotkey)
 
         remove_label = QLabel(self._hotkey_edit_hint())
@@ -14470,6 +14502,7 @@ class SettingsWindow(QWidget, HotkeyBindings):
             "translate_replace_selection_hotkey": "translate_replace_selection_hotkey_input",
             "game_translate_hotkey": "game_translate_hotkey_input",
             "toggle_window_hotkey": "toggle_window_hotkey_input",
+            "repeat_area_hotkey": "repeat_area_hotkey_input",
             "radial_menu_hotkey": "radial_menu_hotkey_input",
         }
         field = getattr(self, field_names.get(str(config_key), ""), None)
@@ -14508,6 +14541,10 @@ class SettingsWindow(QWidget, HotkeyBindings):
 
     def save_game_translate_hotkey(self):
         self._save_hotkey('game_translate_hotkey', 'launch_game_translate', 7)
+
+    def save_repeat_area_hotkey(self):
+        if not platform_support.IS_LINUX:
+            self._save_hotkey('repeat_area_hotkey', 'launch_repeat_area', 9)
 
     def save_radial_menu_hotkey(self):
         if not platform_support.IS_LINUX:
@@ -16648,7 +16685,16 @@ finally {
 
         checked = set(control.checked_modes())
         hidden_modes = [mode for mode in RESULT_WINDOW_MODES if mode not in checked]
-        if self.auto_save_setting("result_window_hidden_modes", hidden_modes) is False:
+        if control.compact_area != (self.parent.config.get('area_result_compact') is True):
+            # Switching directly from clipboard-only to the card must be atomic.
+            if not try_save_preferences(self.parent, {
+                "area_result_compact": control.compact_area,
+                "result_window_hidden_modes": hidden_modes,
+            }):
+                self._restore_setting_control("result_window_hidden_modes", None)
+                return
+            _invalidate_main_config_cache()
+        elif self.auto_save_setting("result_window_hidden_modes", hidden_modes) is False:
             return
         complete_guide_step = getattr(self.parent, "_complete_guide_step", None)
         if callable(complete_guide_step):

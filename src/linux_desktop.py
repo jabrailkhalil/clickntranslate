@@ -33,6 +33,7 @@ DESKTOP_ACTIONS = (
     # user-visible name changed from Gaming to Dynamic translation.
     ("Game", "Start dynamic translation", "game"),
     ("RadialMenu", "Open radial menu", "radial-menu"),
+    ("RepeatArea", "Translate the same area again", "repeat-area"),
 )
 
 

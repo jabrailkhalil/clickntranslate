@@ -4747,13 +4747,14 @@ class ScreenCaptureOverlay(QWidget):
             self._frozen_background = None
             self._frozen_background_rect = QtCore.QRect()
 
-    def show_overlay(self):
+    def show_overlay(self, *, repeat=None):
         session_id = self._session_id
         try:
             self._cancel_area_translation()
             self._session_id = _new_ocr_session_id(self.mode)
             session_id = self._session_id
             self._capture_translator = None
+            self._result_area = None
             self.start_point = None
             self.end_point = None
             self.last_rect = None
@@ -4792,6 +4793,23 @@ class ScreenCaptureOverlay(QWidget):
 
             self.setGeometry(overlay_rect)
             self._restore_area(config)
+            # A hotkey or a result card can repeat only a validated rectangle on
+            # this display. Never silently capture a different screen or scale.
+            immediate = False
+            if repeat is not None and self.mode == "translate":
+                from capture_regions import resolve_area, screen_identity
+                global_area = resolve_area(repeat, self._active_screen)
+                if global_area is not None:
+                    self._preview_rect = global_area.translated(-self.geometry().topLeft())
+                    self._preview_screen_identity = screen_identity(self._active_screen)
+                    # Legacy records lack a device ratio. Keep them as a preview
+                    # until the user confirms the selection on the new display.
+                    immediate = 'dpr' in repeat['screen'] and sum(
+                        resolve_area(repeat, screen) is not None for screen in QApplication.screens()
+                    ) == 1
+                else:
+                    self._preview_rect = None
+                self._update_memory_actions()
             logging.info(
                 f"[OCR:{self._session_id}] Active screen: {_screen_to_text(self._active_screen)}; "
                 f"overlay_rect=({_rect_to_text(overlay_rect)}); freeze={self._freeze_required()}; "
@@ -4806,6 +4824,9 @@ class ScreenCaptureOverlay(QWidget):
                 raise _CaptureRequestDeclined("The selected display changed during capture")
             _watch_capture_display(self, self._active_screen, display_state)
 
+            # A pooled selection toolbar must not flash over a repeated capture.
+            if immediate:
+                self.capture_toolbar.hide()
             self.show()
             self.raise_()
             self.activateWindow()
@@ -4826,6 +4847,10 @@ class ScreenCaptureOverlay(QWidget):
             QApplication.processEvents()
             if self._ignore_ocr_results or self._session_id != session_id:
                 return
+            if immediate and self._preview_rect is not None:
+                self._repeat_area()
+                if self._ocr_in_progress or self._ignore_ocr_results or self._session_id != session_id:
+                    return
             self.memory_panel.setVisible(self._area_memory_available)
             self.capture_toolbar.show()
             self.update_combo_position()
@@ -5679,6 +5704,12 @@ class ScreenCaptureOverlay(QWidget):
             self._allow_capture_retry(rect)
             return
 
+        if self.mode == "translate":
+            from capture_regions import encode_area
+            self._result_area = encode_area(captured_global_rect, target_screen)
+            # This shortcut remembers geometry only for the lifetime of the app.
+            # Cross-session memory still requires the existing explicit opt-in.
+            QApplication.instance()._last_translation_region = self._result_area
         # Debug snapshots can otherwise keep the full colour capture and all
         # preprocessing variants alive for the lifetime of a network request.
         keep_diagnostics = _ocr_debug_artifacts_enabled()
@@ -6166,17 +6197,26 @@ class ScreenCaptureOverlay(QWidget):
             auto_copy = False
 
         self.hide()
-        dialog_parent = ScreenCaptureOverlay._result_owner()
-        result_dialog = show_translation_dialog(
-            dialog_parent, translated_text, auto_copy=auto_copy, lang=lang, theme=theme,
-            source_text=text, source_lang=source_code, target_lang=target_code,
-            result_mode="area",
-        )
-        if engine is not None:
-            result_dialog.set_window_engine(engine)
-            result_dialog._engine_override = True
-        if copy_failed:
-            result_dialog._set_status(result_dialog.text['copy_failed'])
+        def open_dialog(copy=False):
+            dialog = show_translation_dialog(
+                ScreenCaptureOverlay._result_owner(), translated_text, auto_copy=copy, lang=lang, theme=theme,
+                source_text=text, source_lang=source_code, target_lang=target_code,
+                result_mode="area",
+            )
+            if engine is not None:
+                dialog.set_window_engine(engine)
+                dialog._engine_override = True
+            if copy_failed:
+                dialog._set_status(dialog.text['copy_failed'])
+
+        area = getattr(self, '_result_area', None)
+        compact = False
+        if area and not copy_failed and config.get("area_result_compact") is True:
+            from area_result import show_card
+            compact = show_card(area, translated_text, config, open_dialog,
+                                functools.partial(run_screen_capture, "translate", repeat=area))
+        if not compact:
+            open_dialog(auto_copy)
         save_translation_history(text, translated_text, target_code)
         self.close()
         return True
@@ -6406,7 +6446,10 @@ def stop_screen_capture_modes():
     """Close every area-selection overlay without starting another mode."""
     _close_active_overlays()
 
-def get_or_show_overlay(mode="ocr"):
+def get_or_show_overlay(mode="ocr", *, repeat=None):
+    if getattr(QApplication.instance(), '_area_result_card', None) is not None:
+        from area_result import close_card
+        close_card()
     # Не допускаем одновременное существование панелей разных режимов
     _close_active_overlays(except_mode=mode)
 
@@ -6431,14 +6474,17 @@ def get_or_show_overlay(mode="ocr"):
     # a second hotkey can stop this exact instance, even mid-capture.
     _ACTIVE_OVERLAYS[mode] = ov
     try:
-        ov.show_overlay()
+        if repeat is not None:
+            ov.show_overlay(repeat=repeat)
+        else:
+            ov.show_overlay()
     except Exception:
         if _ACTIVE_OVERLAYS.get(mode) is ov:
             _ACTIVE_OVERLAYS[mode] = None
         raise
 
-def run_screen_capture(mode="ocr"):
-    if _queue_capture_outside_gui(functools.partial(run_screen_capture, mode)):
+def run_screen_capture(mode="ocr", *, repeat=False):
+    if _queue_capture_outside_gui(functools.partial(run_screen_capture, mode, repeat=repeat)):
         return
     from mode_coordinator import release_mode, request_mode
 
@@ -6467,6 +6513,14 @@ def run_screen_capture(mode="ocr"):
             logging.info("Запуск OCR приложения...")
             get_or_show_overlay(mode)
             app.exec_()
+        elif repeat and mode == "translate":
+            from capture_regions import memory_controls_enabled
+            config = get_cached_ocr_config()
+            region = repeat if isinstance(repeat, dict) else getattr(app, '_last_translation_region', None)
+            if (not region and memory_controls_enabled(config, mode)
+                    and config.get('remember_translate_area') is True):
+                region = config.get('last_translate_area')
+            get_or_show_overlay(mode, repeat=region)
         else:
             get_or_show_overlay(mode)
     except _CaptureRequestDeclined as exc:
@@ -7786,6 +7840,9 @@ def run_fullscreen_translate():
         release_mode("fullscreen")
         return
     try:
+        if getattr(app, '_area_result_card', None) is not None:
+            from area_result import close_card
+            close_card()
         overlay = FullScreenTranslateOverlay(lambda: stopped)
         if stopped:
             overlay.close()

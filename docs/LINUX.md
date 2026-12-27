@@ -55,6 +55,7 @@ So the app exposes commands instead:
 | `clickntranslate --ocr` | Capture a region and recognize the text |
 | `clickntranslate --copy` | Capture a region and copy the text |
 | `clickntranslate --translate` | Capture a region and translate it |
+| `clickntranslate --repeat-area` | Translate the last area again, or select an area if no matching region is available |
 | `clickntranslate --fullscreen` | Translate the whole screen |
 | `clickntranslate --selection` | Translate the current selection |
 | `clickntranslate --game` | Dynamically replace text over one or more selected areas (X11) |

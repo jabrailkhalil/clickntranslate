@@ -356,7 +356,9 @@ class SettingsEngineLayoutTest(unittest.TestCase):
 
         self.assertIsInstance(control, QComboBox)
         # The two explanatory rows are not additional delivery-mode switches.
-        self.assertEqual(control.count(), len(main.RESULT_WINDOW_MODES) + 2)
+        # Area results offer a compact view and the full window for the same action.
+        self.assertEqual(control.count(), len(main.RESULT_WINDOW_MODES) + 3)
+        self.assertFalse(control.itemDelegate().marked(control._item("area_card").index()))
         header = control.model().item(0)
         self.assertEqual(header.text(), settings_text("en", "result_window_modes_header"))
         self.assertFalse(header.isEnabled())

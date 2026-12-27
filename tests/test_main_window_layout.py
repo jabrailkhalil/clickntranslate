@@ -1371,7 +1371,7 @@ class WindowEdgeTest(unittest.TestCase):
 class HotkeyLegendCoverageTest(unittest.TestCase):
     """Every hotkey the app registers has to be visible on the main screen.
 
-    All seven shortcuts, including Gaming, live in the main-screen legend.
+    The repeat shortcut appears beside the heading only when assigned.
     """
 
     #: Every hotkey setting the app reads when it registers them.
@@ -1384,6 +1384,7 @@ class HotkeyLegendCoverageTest(unittest.TestCase):
         "game_translate_hotkey",
         "toggle_window_hotkey",
         "radial_menu_hotkey",
+        "repeat_area_hotkey",
     )
 
     def test_the_registration_list_is_what_this_test_thinks_it_is(self):
@@ -1420,8 +1421,10 @@ class HotkeyLegendCoverageTest(unittest.TestCase):
             "game_translate",
             "hotkey_toggle",
         )
-        self.assertEqual(len(captions) + 1, len(self.REGISTERED))
+        self.assertEqual(len(captions) + 2, len(self.REGISTERED))
         for language in LANGUAGES:
+            repeat = main.main_hotkey_compact_caption(language, 'repeat_area')
+            self.assertTrue(repeat and repeat != 'repeat_area')
             radial = main.main_hotkey_compact_caption(language, 'radial')
             self.assertTrue(radial and radial != 'radial')
             for key in captions:
