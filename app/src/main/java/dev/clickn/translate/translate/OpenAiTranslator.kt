@@ -1,6 +1,7 @@
 package dev.clickn.translate.translate
 
 import android.content.Context
+import dev.clickn.translate.data.AppLocalePrefs
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Languages
@@ -25,8 +26,9 @@ class OpenAiTranslator @Inject constructor(
     @ApplicationContext private val appContext: Context, private val client: OkHttpClient,
     private val json: Json, cache: TranslationCache, private val performanceDiagnostics: RuntimePerformanceDiagnostics,
 ) : Translator {
+    private val localizedStrings by lazy { AppLocalePrefs.live(appContext, updateDefault = false) }
     private val session = RemoteLlmSession(RemoteLlmFamily.OPENAI, json, cache, { Languages.nameOf(appContext, it) },
-        { if (it.apiKey.isBlank()) throw TranslationException(appContext.getString(R.string.err_openai_no_api_key)) }, ::exchange)
+        { if (it.apiKey.isBlank()) throw TranslationException(localizedStrings.getString(R.string.err_openai_no_api_key)) }, ::exchange)
 
     override val supportsStructuredContextBatch = true
     override fun handlesTranslationFailureRetry(settings: Settings) = session.shared(settings)
@@ -96,9 +98,9 @@ class OpenAiTranslator @Inject constructor(
         }
     }
 
-    private fun noText(): Nothing = throw TranslationException(appContext.getString(R.string.err_openai_no_choices))
+    private fun noText(): Nothing = throw TranslationException(localizedStrings.getString(R.string.err_openai_no_choices))
     private fun decode(body: String): ChatResponse = try { json.decodeFromString(ChatResponse.serializer(), body) }
-        catch (e: IllegalArgumentException) { throw TranslationException(appContext.getString(R.string.err_openai_parse_failed_format, body.take(200)), e) }
+        catch (e: IllegalArgumentException) { throw TranslationException(localizedStrings.getString(R.string.err_openai_parse_failed_format, body.take(200)), e) }
 
     private suspend fun readStream(response: Response, trace: RemoteExchange, emit: (suspend (String) -> Unit)?): String {
         val input = response.body?.source() ?: throw TranslationException("empty response body")
@@ -128,7 +130,7 @@ class OpenAiTranslator @Inject constructor(
         totalMs = trace.elapsedMs(), firstTokenMs = first, inputTokens = usage?.promptTokens, outputTokens = usage?.completionTokens)
 
     override suspend fun testConnection(settings: Settings): TestResult = withContext(Dispatchers.IO) {
-        if (settings.apiKey.isBlank()) return@withContext TestResult(false, appContext.getString(R.string.err_openai_no_api_key))
+        if (settings.apiKey.isBlank()) return@withContext TestResult(false, localizedStrings.getString(R.string.err_openai_no_api_key))
         val http = client.withApiTimeout(OpenAiRequestPolicy.remoteLlmTimeoutSeconds(settings.apiTimeoutSeconds))
         val models = remoteOptional {
             http.newCall(route(settings, "models", false).get().build()).executeForTranslation().use {
@@ -136,13 +138,13 @@ class OpenAiTranslator @Inject constructor(
                     .data.mapNotNull(ModelInfo::id).toSortedSet().toList()
             }
         }.orEmpty()
-        if (models.isNotEmpty()) return@withContext TestResult(true, appContext.getString(R.string.settings_test_ok_openai_models_format, models.size), models)
+        if (models.isNotEmpty()) return@withContext TestResult(true, localizedStrings.getString(R.string.settings_test_ok_openai_models_format, models.size), models)
         try {
             val start = System.nanoTime()
             val request = chat(settings, ChatRequest(settings.model, listOf(OpenAiRequestMessage("user", JsonPrimitive("ping"))),
                 temperature = 0.0, maxTokens = 1), null)
             http.newCall(request).executeForTranslation().use {
-                if (it.isSuccessful) TestResult(true, appContext.getString(R.string.settings_test_ok_openai_chat_format,
+                if (it.isSuccessful) TestResult(true, localizedStrings.getString(R.string.settings_test_ok_openai_chat_format,
                     settings.model, ((System.nanoTime() - start) / 1_000_000).toInt()))
                 else TestResult(false, "HTTP ${it.code}: ${it.body?.string().orEmpty().take(200)}")
             }

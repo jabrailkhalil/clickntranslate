@@ -358,12 +358,7 @@ class OverlayManager(
         val span: BackgroundColorSpan,
     )
 
-    private val overlayType: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    } else {
-        @Suppress("DEPRECATION")
-        WindowManager.LayoutParams.TYPE_PHONE
-    }
+    private val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     fun showLoadingHint(): Boolean {
         dismissLoading()
@@ -456,7 +451,8 @@ class OverlayManager(
             addView(hint, LinearLayout.LayoutParams(-2, -2).apply { topMargin = pixels(12) })
         }
         if (seconds > 0 && attachFeedback(stack, wrapWindow(Gravity.CENTER))) countdownView = stack
-        countdown.start(seconds, { counter.text = it.toString() }, {
+        val number = java.text.NumberFormat.getIntegerInstance(counter.resources.configuration.locales[0])
+        countdown.start(seconds, { counter.text = number.format(it) }, {
             discardFeedback(countdownView)
             countdownView = null
         }, onFinish)

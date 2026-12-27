@@ -66,10 +66,8 @@ object RomHelper {
     }
 
     fun batteryWhitelistIntents(context: Context): List<Intent> = buildList {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri(context)))
-            add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
+        add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri(context)))
+        add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         add(details(context))
     }
 
@@ -84,7 +82,6 @@ object RomHelper {
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         return context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
 }

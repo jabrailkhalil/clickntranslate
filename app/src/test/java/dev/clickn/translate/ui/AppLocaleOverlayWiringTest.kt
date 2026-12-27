@@ -31,6 +31,16 @@ class AppLocaleOverlayWiringTest {
         }
     }
 
+    @Test fun downloadsUseTheAppLanguageWithoutChangingTheProcessLocale() {
+        for (name in listOf("download/ModelDownloadWorker", "update/ApkUpdateWorker")) {
+            val worker = source(name)
+            assertTrue(name, worker.contains("AppLocalePrefs.live(applicationContext, updateDefault = false)"))
+            assertTrue(name, !worker.contains("applicationContext.getString("))
+        }
+        assertTrue(source("download/ModelDownloadWorker").contains("modelDownloadSpecDisplayName(localized, spec)"))
+        assertTrue(source("download/ModelDisplayName").contains("R.string.mlkit_model_pair"))
+    }
+
     @Test fun refreshPreservesTextAndDoesNotStopSpeech() {
         val card = source("overlay/TranslationCardOverlay")
         for (expected in listOf("val source = currentSource", "val translated = currentTranslation",

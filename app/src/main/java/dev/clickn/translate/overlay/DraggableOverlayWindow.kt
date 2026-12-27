@@ -10,6 +10,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import android.text.Selection
 import android.text.Spannable
 import android.text.TextUtils
@@ -91,12 +94,7 @@ class DraggableOverlayWindow(
     @Volatile var widthDp: Int = 320
     @Volatile var heightDp: Int = 180
 
-    private val overlayType: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    } else {
-        @Suppress("DEPRECATION")
-        WindowManager.LayoutParams.TYPE_PHONE
-    }
+    private val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     private val wm: WindowManager by lazy { createDisplayBoundWm() }
     private val sourceVisibility = sourceCaptureViewVisibility()
@@ -165,6 +163,16 @@ class DraggableOverlayWindow(
         layoutParams = params
         lastKnownScreenW = screen.first
         lastKnownScreenH = screen.second
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            root.doOnLayout {
+                if (rootView !== root || layoutParams !== params) return@doOnLayout
+                val top = statusBarHeightPx().coerceAtMost((screen.second - params.height).coerceAtLeast(0))
+                if (params.y < top) {
+                    params.y = top
+                    updateWindowLayout(params)
+                }
+            }
+        }
         applyLocked()
     }
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
@@ -531,8 +539,10 @@ class DraggableOverlayWindow(
             val types = android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
             wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(types).top
         }.getOrDefault(0)
-        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id == 0) dp(24) else context.resources.getDimensionPixelSize(id)
+        // Before Android 11 the real insets are available only after attachment.
+        val insets = rootView?.let { ViewCompat.getRootWindowInsets(it) }
+        val types = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+        return insets?.getInsetsIgnoringVisibility(types)?.top ?: dp(24)
     }
     @Suppress("DEPRECATION")
     private fun currentScreenSize(): Pair<Int, Int> {

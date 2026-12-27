@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
@@ -14,6 +15,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
 import dev.clickn.translate.data.PaddleModelVersion
 import dev.clickn.translate.llm.LlmModelInstaller
 import dev.clickn.translate.llm.LlmModelKind
@@ -50,6 +52,7 @@ class ModelDownloadWorker @AssistedInject constructor(
     private val mlKit: MlKitOnDeviceTranslator,
 ) : CoroutineWorker(appContext, workerParams) {
 
+    private val localized by lazy { AppLocalePrefs.live(applicationContext, updateDefault = false) }
     private var requiredSpecKeys = emptyArray<String>()
     private val progress = ModelTransferProgress()
     private var channelRegistered = false
@@ -72,34 +75,34 @@ class ModelDownloadWorker @AssistedInject constructor(
             val detail = modelFailureDetail(failure.message ?: failure.javaClass.simpleName)
             val retry = ModelDownloadWorkPolicy.shouldRetry(runAttemptCount, failure)
             val label = if (retry) R.string.model_download_retrying_format else R.string.model_download_failed_format
-            val status = applicationContext.getString(label, detail)
+            val status = localized.getString(label, detail)
             Timber.w(failure, "Model download attempt %d failed for %s", runAttemptCount, id)
             report(progress.current.copy(status = status, active = false), force = true)
             return if (retry) Result.retry() else Result.failure(terminalData(status, detail))
         }
-        val status = applicationContext.getString(R.string.model_download_complete)
+        val status = localized.getString(R.string.model_download_complete)
         report(progress.current.copy(status = status, active = false), force = true)
         return Result.success(terminalData(status))
     }
 
     private suspend fun transfer(spec: ModelDownloadSpec, position: Int, count: Int) {
-        val label = displayName(spec)
+        val label = modelDownloadSpecDisplayName(localized, spec)
         val component = ModelTransferFrame(spec = spec, file = label, index = position, count = count)
-        suspend fun phase(message: Int) = report(component.copy(status = applicationContext.getString(message, label, position, count)), force = true)
+        suspend fun phase(message: Int) = report(component.copy(status = localized.getString(message, label, position, count)), force = true)
         phase(R.string.model_download_preparing_format)
         modelReadinessChecker.refresh(listOf(spec))
         val initialReadiness = modelReadinessChecker.checkArtifact(spec)
-        check(initialReadiness.supported) { applicationContext.getString(R.string.err_llm_device_unsupported) }
+        check(initialReadiness.supported) { localized.getString(R.string.err_llm_device_unsupported) }
         if (initialReadiness.installed) return
 
         phase(R.string.model_download_starting_format)
         if (spec.type != ModelDownloadType.ML_KIT_TRANSLATION) networkTester.requireReachable(spec)
         suspend fun update(file: String, bytes: Long, total: Long, done: Boolean = false, error: String? = null) {
             val description = when {
-                error != null -> applicationContext.getString(R.string.model_download_failed_format, modelFailureDetail(error))
-                total > 0 -> applicationContext.getString(R.string.model_download_progress_batch_format,
+                error != null -> localized.getString(R.string.model_download_failed_format, modelFailureDetail(error))
+                total > 0 -> localized.getString(R.string.model_download_progress_batch_format,
                     label, downloadPercent(bytes, total), file, position, count)
-                else -> applicationContext.getString(R.string.model_download_progress_bytes_batch_format,
+                else -> localized.getString(R.string.model_download_progress_bytes_batch_format,
                     label, bytes.coerceAtLeast(0) / 1_048_576L, file, position, count)
             }
             report(component.copy(status = description, file = file, downloaded = bytes.coerceAtLeast(0),
@@ -160,7 +163,7 @@ class ModelDownloadWorker @AssistedInject constructor(
     private fun createForegroundInfo(frame: ModelTransferFrame): ForegroundInfo {
         if (!channelRegistered) {
             val notifications = applicationContext.getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(NOTIFICATION_CHANNEL_ID, applicationContext.getString(R.string.model_download_channel_name),
+            val channel = NotificationChannel(NOTIFICATION_CHANNEL_ID, localized.getString(R.string.model_download_channel_name),
                 NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(false); setShowBadge(false) }
             notifications.createNotificationChannel(channel)
             channelRegistered = true
@@ -168,24 +171,17 @@ class ModelDownloadWorker @AssistedInject constructor(
         val bounded = frame.total > 0
         val notice = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(applicationContext.getString(R.string.model_download_notification_title))
+            .setContentTitle(localized.getString(R.string.model_download_notification_title))
             .setContentText(frame.status).setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setOnlyAlertOnce(true).setOngoing(true).setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setProgress(if (bounded) 100 else 0, downloadPercent(frame.downloaded, frame.total), !bounded)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, applicationContext.getString(R.string.model_download_cancel),
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, localized.getString(R.string.model_download_cancel),
                 ModelDownloadCancelActivity.pendingIntent(applicationContext, id))
             .build()
-        return ForegroundInfo(NOTIFICATION_ID_BASE + ((id.hashCode() and Int.MAX_VALUE) % NOTIFICATION_ID_RANGE),
-            notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    }
-
-    private fun displayName(spec: ModelDownloadSpec): String = when (spec.type) {
-        ModelDownloadType.TESSERACT_ARABIC -> applicationContext.getString(R.string.settings_ocr_chip_tesseract_arabic)
-        ModelDownloadType.ML_KIT_TRANSLATION -> "Google ML Kit: ${spec.variant.replace(':', '→')}"
-        ModelDownloadType.LLM -> LlmModelKind.valueOf(spec.variant).displayName
-        ModelDownloadType.PADDLE -> applicationContext.getString(PaddleModelVersion.valueOf(spec.variant).displayNameRes)
-        ModelDownloadType.MANGA_OCR -> applicationContext.getString(R.string.settings_manga_ocr_model_name)
-        ModelDownloadType.ORIENTATION -> applicationContext.getString(R.string.settings_orientation_model_name)
+        val notificationId = NOTIFICATION_ID_BASE + ((id.hashCode() and Int.MAX_VALUE) % NOTIFICATION_ID_RANGE)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            ForegroundInfo(notificationId, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(notificationId, notice)
     }
 
     companion object {

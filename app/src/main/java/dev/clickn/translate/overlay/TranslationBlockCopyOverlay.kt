@@ -134,7 +134,7 @@ class TranslationBlockCopyOverlay(private val context: Context, private val onDi
         popup.setCancelable(false)
         popup.setCanceledOnTouchOutside(false)
         popup.setContentView(surface.backdrop)
-        window.setType(if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
+        window.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         window.setDimAmount(0f)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)

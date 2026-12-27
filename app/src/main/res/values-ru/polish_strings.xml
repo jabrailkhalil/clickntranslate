@@ -6,12 +6,8 @@
     <string name="polish_action_icon">Значок действия</string>
     <string name="polish_custom_picture">Моя картинка</string>
     <string name="polish_button_actions">Действия и положение кнопки</string>
-    <string name="polish_ready">Можно переводить экран</string>
-    <string name="polish_less">Свернуть</string>
-    <string name="polish_readiness_details">Разрешения и проверки</string>
     <string name="polish_more_services">Другие сервисы</string>
     <string name="polish_specialized_models">Специализированные модели</string>
-    <string name="polish_specialized_body">Эти модели работают с отдельными парами языков. Открывай их, если нужна именно эта пара.</string>
     <string name="companion_chester">Честер</string>
     <string name="companion_doc">Док</string>
     <string name="companion_pancake">Блинчик</string>

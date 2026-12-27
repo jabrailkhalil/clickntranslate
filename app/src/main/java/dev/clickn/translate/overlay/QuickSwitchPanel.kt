@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
@@ -88,7 +87,6 @@ internal class QuickSwitchPanel(private val context: Context) {
         try { windows.removeView(view) } catch (failure: RuntimeException) { Timber.i(failure, "Picker disappeared") }
     }
 
-    @Suppress("DEPRECATION")
     fun open(settings: Settings, content: LinearLayout, bordered: Boolean): View? {
         close()
         val surface = object : FrameLayout(context) {
@@ -114,9 +112,11 @@ internal class QuickSwitchPanel(private val context: Context) {
         backdrop.setBackgroundColor(0x55000000)
         backdrop.setOnClickListener { close() }
         backdrop.addView(surface, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         val params = WindowManager.LayoutParams(-1, -1, type, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
         params.gravity = Gravity.TOP or Gravity.START
+        // This is a soft-input WindowManager overlay, not an edge-to-edge Activity.
+        @Suppress("DEPRECATION")
         if (bordered) params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         params.allowOverlayInDisplayCutout()
         try { windows.addView(backdrop, params) } catch (failure: RuntimeException) {

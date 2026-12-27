@@ -6,7 +6,6 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.os.Build
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -192,7 +191,7 @@ class TranslationCorrectionOverlay(private val context: Context) {
         popup.setContentView(backdrop)
         popup.setOnDismissListener { if (current === popup) current = null }
         val window = requireNotNull(popup.window)
-        window.setType(if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE)
+        window.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.setBackgroundDrawableResource(android.R.color.transparent)

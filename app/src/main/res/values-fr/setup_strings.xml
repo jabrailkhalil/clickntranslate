@@ -1,14 +1,11 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
     <string name="setup_title">Configurons le traducteur</string>
-    <string name="setup_intro">Quelques étapes pour traduire du texte, des photos et le contenu des autres applications. Chaque réglage peut être modifié plus tard.</string>
     <string name="setup_next">Continuer</string>
     <string name="setup_previous">Retour</string>
     <string name="setup_finish">Terminer la configuration</string>
-    <string name="setup_text_only">Utiliser le texte et les photos pour le moment</string>
     <string name="setup_step">Étape %1$d sur %2$d</string>
     <string name="setup_translation">Langues et traduction</string>
-    <string name="setup_translation_body">Choisis les langues et un service de traduction. Google fonctionne sans clé. MyMemory et la traduction hors ligne demandent une langue source précise.</string>
     <string name="setup_overlay">Traduction par-dessus les applications</string>
     <string name="setup_overlay_body">Pour utiliser le bouton flottant de traduction, active « Affichage par-dessus les autres applis ». Si Android affiche une liste, choisis %1$s.</string>
     <string name="overlay_guide_open_overlay">Ouvrir l’autorisation</string>
@@ -23,25 +20,15 @@
     <string name="setup_notifications">Notifications</string>
     <string name="setup_notifications_body">Les notifications permettent de suivre le traducteur, d’arrêter la capture et de voir les téléchargements de modèles. La traduction fonctionne aussi sans cette autorisation.</string>
     <string name="setup_enabled">Activé</string>
-    <string name="setup_pending">À configurer</string>
-    <string name="setup_open">Ouvrir le réglage</string>
     <string name="setup_capture">Capture de l’écran</string>
-    <string name="setup_capture_body">Android demandera l’autorisation de partager l’écran au démarrage. Sur Android 14 ou plus récent, choisis l’écran entier pour traduire dans différentes applications. La capture peut être arrêtée à tout moment.</string>
     <string name="setup_accessibility">Accessibilité</string>
     <string name="setup_accessibility_body">Ce service facultatif peut lire le contenu de l’écran. Active-le pour traduire la saisie, utiliser les raccourcis de volume ou faire des captures sous Android 11 et versions ultérieures. Sélectionne %1$s dans la liste des services.</string>
-    <string name="setup_recognition">Reconnaissance du texte et modèles</string>
     <string name="setup_recognition_body">L’OCR intégré reconnaît les écritures latine, chinoise, japonaise et coréenne. Pour le cyrillique ou d’autres écritures, choisis un moteur adapté. Les modèles hors ligne doivent être téléchargés avant utilisation.</string>
     <string name="setup_ocr">Choisir l’OCR et télécharger les modèles</string>
     <string name="setup_models">Modèles de traduction et paramètres API</string>
-    <string name="setup_background">Garder le traducteur disponible</string>
     <string name="setup_background_body">Si le téléphone ferme le traducteur en arrière-plan, autorise son activité en arrière-plan ou retire les restrictions de batterie pour Click\'n\'Translate. Les noms des réglages varient selon le téléphone.</string>
     <string name="setup_battery">Paramètres de batterie</string>
-    <string name="setup_ready">Prêt à essayer</string>
-    <string name="setup_ready_body">Dans l’onglet Écran, appuie sur Démarrer et autorise le partage. Ouvre une autre application et utilise le bouton flottant avec le logo pour sélectionner le texte. Le texte et les photos peuvent être traduits sans capture d’écran.</string>
-    <string name="setup_shortcuts">Bouton flottant et raccourcis</string>
-    <string name="setup_reopen">Recommencer la configuration</string>
     <string name="setup_settings_unavailable">Ce réglage n’a pas pu être ouvert. Ouvre les paramètres Android et trouve Click\'n\'Translate manuellement.</string>
-    <string name="setup_restricted_settings">Informations de l’application : paramètres restreints</string>
     <string name="language_list_pinned">Langues épinglées</string>
     <string name="language_list_recent">Langues récentes</string>
     <string name="language_list_all">Toutes les langues</string>

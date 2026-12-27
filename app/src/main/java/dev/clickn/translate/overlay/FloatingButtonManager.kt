@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
+import timber.log.Timber
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
@@ -270,7 +271,7 @@ class FloatingButtonManager(
             val windowContext = context.createWindowContext(display, overlayType, null)
             windowContext.getSystemService(WindowManager::class.java) ?: defaultWm
         }.getOrElse {
-            android.util.Log.e("FBM", "createWindowContext failed", it)
+            Timber.tag("FBM").e(it, "createWindowContext failed")
             defaultWm
         }
     }
@@ -353,12 +354,7 @@ class FloatingButtonManager(
     private val dockSide: LiquidFloatingContainer.DockSide
         get() = liquidView?.side ?: LiquidFloatingContainer.DockSide.NONE
 
-    private val overlayType: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    } else {
-        @Suppress("DEPRECATION")
-        WindowManager.LayoutParams.TYPE_PHONE
-    }
+    private val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     fun isShown(): Boolean = view != null && !buttonDetached
 
@@ -434,7 +430,7 @@ class FloatingButtonManager(
         shell.setOnClickListener { if (isCurrentButton(shell, params)) handleTap() }
         shell.setOnLongClickListener { if (isCurrentButton(shell, params)) showArcMenu(); true }
         try { addSourceView(shell, params) } catch (failure: RuntimeException) {
-            android.util.Log.w(TAG_MENU, "Could not attach the floating button", failure)
+            Timber.tag(TAG_MENU).w(failure, "Could not attach the floating button")
             return
         }
         view = shell
@@ -1127,7 +1123,7 @@ class FloatingButtonManager(
         val params = floatingParams(-1, -1)
         try { addSourceView(root, params) }
         catch (failure: RuntimeException) {
-            android.util.Log.e(TAG_MENU, "Could not attach the floating menu", failure)
+            Timber.tag(TAG_MENU).e(failure, "Could not attach the floating menu")
             dismissArcMenu()
             return
         }

@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="library_modes_intro">Wählen Sie die gewünschten Funktionen. Jeder Modus lässt sich einzeln ausschalten. Ihre Einträge bleiben gespeichert.</string>
-    <string name="library_terms_mode">Eigene Begriffe</string>
     <string name="library_terms_body">Legen Sie die Übersetzung für Namen und Begriffe fest. So behält eine Spielfigur in jeder Szene denselben Namen.</string>
-    <string name="library_memory_mode">Korrigierte Übersetzungen</string>
     <string name="library_memory_body">Verwenden Sie Korrekturen aus der Ergebniskarte erneut, wenn derselbe Text wieder erscheint.</string>
-    <string name="library_preservation_mode">Text unverändert lassen</string>
     <string name="library_preservation_body">Legen Sie fest, welche Geräuschwörter, Beschriftungen oder Namen im Original bleiben sollen.</string>
     <string name="library_manage_count">Einträge verwalten (%1$d)</string>
     <string name="library_manga_pack">Japanische Manga-Geräusche</string>

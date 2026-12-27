@@ -11,7 +11,6 @@
     <string name="mobile_ready">Готов к переводу</string>
     <string name="mobile_running">Перевод экрана включён</string>
     <string name="mobile_running_next_step">Откройте приложение, которое хотите перевести. Управляйте переводом через плавающего героя; удержание открывает его меню.</string>
-    <string name="mobile_pair">Языки перевода</string>
     <string name="mobile_source">С какого</string>
     <string name="mobile_target">На какой</string>
     <string name="mobile_swap">Поменять языки местами</string>
@@ -21,12 +20,7 @@
     <string name="mobile_photo_body">Выбери фото или скриншот</string>
     <string name="mobile_text_action">Напиши или вставь текст</string>
     <string name="mobile_provider">Сервис перевода</string>
-    <string name="mobile_change">Изменить</string>
-    <string name="mobile_permission_title">Разреши плавающую кнопку</string>
-    <string name="mobile_permission_body">Одно разрешение позволит переводить в других приложениях. Захват экрана запросим при запуске.</string>
-    <string name="mobile_permission_done">Разрешение выдано</string>
     <string name="mobile_help">Как пользоваться</string>
-    <string name="mobile_text_title">Твои слова на любом языке.</string>
     <string name="mobile_text_hint">Напиши или вставь текст…</string>
     <string name="mobile_translate">Перевести</string>
     <string name="mobile_translating">Переводим…</string>
@@ -71,7 +65,6 @@
     <string name="mobile_about">Click\'n\'Translate</string>
     <string name="mobile_website">Сайт</string>
     <string name="mobile_community">Telegram</string>
-    <string name="mobile_version">Версия для тестирования</string>
     <string name="mobile_select_service">Выбери сервис</string>
     <string name="mobile_free_online">Онлайн без API-ключа</string>
     <string name="mobile_api_services">ИИ и API перевода</string>
@@ -84,7 +77,6 @@
     <string name="mobile_optional">Необязательно</string>
     <string name="mobile_save">Сохранить настройки</string>
     <string name="mobile_test">Проверить соединение</string>
-    <string name="mobile_testing">Проверяем…</string>
     <string name="mobile_test_ok">Соединение работает</string>
     <string name="mobile_no_key">API-ключ не нужен. Выбери языки и переводи.</string>
     <string name="mobile_explicit_target">Выбери язык перевода для этого сервиса.</string>
@@ -93,7 +85,6 @@
     <string name="mobile_manage_models">Управление моделями</string>
     <string name="mobile_show_key">Показать ключ</string>
     <string name="mobile_hide_key">Скрыть ключ</string>
-    <string name="mobile_back">Назад</string>
     <string name="mobile_welcome">Мир без языковых барьеров.</string>
     <string name="mobile_get_started">Начать</string>
     <string name="mobile_welcome_screen">Переводи то, что на экране</string>

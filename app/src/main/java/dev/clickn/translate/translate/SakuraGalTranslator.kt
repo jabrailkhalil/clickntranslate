@@ -1,7 +1,7 @@
 package dev.clickn.translate.translate
 
 import android.os.SystemClock
-import android.util.Log
+import timber.log.Timber
 import dev.clickn.translate.data.LogRepository
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.llm.LlamaEngineHolder
@@ -216,7 +216,7 @@ class SakuraGalTranslator @Inject constructor(
         }
         if (rejected.isNotEmpty()) {
             val indexes = rejected.keys.toList()
-            Log.d(TAG, "context lines preserved: " + (lines.size - rejected.size) + "/" + lines.size)
+            Timber.tag(TAG).d("context lines preserved: %d/%d", lines.size - rejected.size, lines.size)
             logRepository.warn(LogRepository.Category.TRANSLATE, SakuraFailureLogPolicy.lineFailures(
                 group.startIndex, lines.size, indexes, rejected, stage, settings.retryFailedTranslation,
             ))

@@ -559,7 +559,9 @@ class CaptureService : Service() {
             val foregroundType = when {
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> 0
                 backend == CaptureBackend.MEDIA_PROJECTION -> android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                else -> android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                else -> 0
             }
             startForegroundCompat(foregroundType) {
                 when (backend) {

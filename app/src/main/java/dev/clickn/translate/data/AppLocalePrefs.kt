@@ -22,10 +22,11 @@ object AppLocalePrefs {
         if (tag.isBlank()) (base.applicationContext ?: base).resources.configuration.locales
         else LocaleList.forLanguageTags(tag)
 
-    private fun withLocales(base: Context, configuration: Configuration, languages: LocaleList): Context {
+    private fun withLocales(base: Context, configuration: Configuration, languages: LocaleList,
+                            updateDefault: Boolean = true): Context {
         if (languages.isEmpty) return base
         val primary = languages[0]
-        if (Locale.getDefault() != primary) Locale.setDefault(primary)
+        if (updateDefault && Locale.getDefault() != primary) Locale.setDefault(primary)
         return base.createConfigurationContext(Configuration(configuration).also { it.setLocales(languages) })
     }
 
@@ -40,18 +41,20 @@ object AppLocalePrefs {
         override fun getTheme() = localized.theme
     }
 
-    fun live(base: Context): Context = object : ContextWrapper(base) {
+    // A worker can render progress in the user's language without changing
+    // process-wide formatting for other threads.
+    fun live(base: Context, updateDefault: Boolean = true): Context = object : ContextWrapper(base) {
         private var lastConfig: Configuration? = null
         private var lastTag: String? = null
         private var lastLanguages: LocaleList? = null
         private var localized: Resources = base.resources
 
-        override fun getResources(): Resources {
+        @Synchronized override fun getResources(): Resources {
             val tag = read(base)
             val config = base.resources.configuration
             val languages = languageList(base, tag)
             if (tag != lastTag || config != lastConfig || languages != lastLanguages) {
-                localized = withLocales(base, config, languages).resources
+                localized = withLocales(base, config, languages, updateDefault).resources
                 lastConfig = Configuration(config)
                 lastTag = tag
                 lastLanguages = languages

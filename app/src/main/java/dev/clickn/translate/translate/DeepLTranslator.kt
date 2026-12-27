@@ -1,6 +1,7 @@
 package dev.clickn.translate.translate
 
 import android.content.Context
+import dev.clickn.translate.data.AppLocalePrefs
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.DeeplProtocol
@@ -57,6 +58,7 @@ class DeepLTranslator @Inject constructor(
     private val json: Json,
     private val cache: TranslationCache,
 ) : Translator {
+    private val localizedStrings by lazy { AppLocalePrefs.live(appContext, updateDefault = false) }
     override val prefersBatch: Boolean get() = true
 
     private fun cacheScope(pair: DeepLLanguages, settings: Settings): String {
@@ -182,7 +184,7 @@ class DeepLTranslator @Inject constructor(
     }
 
     private fun requireOfficial(settings: Settings): String {
-        if (settings.deeplApiKey.isBlank()) throw TranslationException(appContext.getString(R.string.err_deepl_no_api_key))
+        if (settings.deeplApiKey.isBlank()) throw TranslationException(localizedStrings.getString(R.string.err_deepl_no_api_key))
         return "DeepL-Auth-Key " + settings.deeplApiKey
     }
 
@@ -233,7 +235,7 @@ class DeepLTranslator @Inject constructor(
         } else {
             translateOversize(text, pair, settings, authorization, fieldBudget)
         }
-        return value ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
+        return value ?: throw TranslationException(localizedStrings.getString(R.string.err_deepl_no_translation))
     }
 
     private suspend fun translateOversize(
@@ -292,7 +294,7 @@ class DeepLTranslator @Inject constructor(
                 val reason = reply["message"]?.jsonPrimitive?.contentOrNull ?: translated ?: reply.toString()
                 throw TranslationException("DeepLX code $code: $reason")
             }
-            translated?.trim() ?: throw TranslationException(appContext.getString(R.string.err_deepl_no_translation))
+            translated?.trim() ?: throw TranslationException(localizedStrings.getString(R.string.err_deepl_no_translation))
         }
     }
 
@@ -317,7 +319,7 @@ class DeepLTranslator @Inject constructor(
             } catch (failure: TranslationException) {
                 throw failure
             } catch (failure: IllegalArgumentException) {
-                throw TranslationException(appContext.getString(R.string.err_deepl_parse_failed_format, raw.take(200)), failure)
+                throw TranslationException(localizedStrings.getString(R.string.err_deepl_parse_failed_format, raw.take(200)), failure)
             }
         }
     }
@@ -330,19 +332,19 @@ class DeepLTranslator @Inject constructor(
                     val used = reply["character_count"]?.jsonPrimitive?.long ?: 0
                     val limit = reply["character_limit"]?.jsonPrimitive?.long ?: 0
                     val percent = if (limit > 0) ((limit - used).toDouble() * 100 / limit).toInt() else 0
-                    val format = NumberFormat.getIntegerInstance()
-                    appContext.getString(R.string.settings_test_ok_deepl_format, format.format(used), format.format(limit), percent)
+                    val format = NumberFormat.getIntegerInstance(localizedStrings.resources.configuration.locales[0])
+                    localizedStrings.getString(R.string.settings_test_ok_deepl_format, format.format(used), format.format(limit), percent)
                 }
             } else {
                 val sample = proxyTranslation("Hello", DeepLLanguages(settings), settings)
-                appContext.getString(R.string.settings_test_ok_deepl_custom_format, sample.take(100))
+                localizedStrings.getString(R.string.settings_test_ok_deepl_custom_format, sample.take(100))
             }
             TestResult(true, message)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: DeepLHttpError) {
             val suffix = if (official && failure.status == 403) {
-                " (" + appContext.getString(R.string.settings_test_deepl_403_hint) + ")"
+                " (" + localizedStrings.getString(R.string.settings_test_deepl_403_hint) + ")"
             } else ""
             TestResult(false, "HTTP " + failure.status + ": " + failure.detail + suffix)
         } catch (failure: Exception) {

@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="library_modes_intro">Choose what helps your translations. Each mode is independent; your entries stay saved when it is off.</string>
-    <string name="library_terms_mode">My terms</string>
     <string name="library_terms_body">Set preferred translations for names and recurring terms. Example: a game character always keeps the same name.</string>
-    <string name="library_memory_mode">Corrected translations</string>
     <string name="library_memory_body">Reuse translations you corrected in a result card. Repeated phrases stay consistent.</string>
-    <string name="library_preservation_mode">Leave text unchanged</string>
     <string name="library_preservation_body">Keep exact words on screen without translating them: sound effects, labels, or names you add yourself.</string>
     <string name="library_manage_count">Manage entries (%1$d)</string>
     <string name="library_manga_pack">Japanese manga sounds</string>

@@ -11,7 +11,6 @@
     <string name="mobile_ready">Bereit zum Übersetzen</string>
     <string name="mobile_running">Übersetzung läuft</string>
     <string name="mobile_running_next_step">Öffne die App, die du übersetzen möchtest. Steuere die Übersetzung über die schwebende Figur; halte sie gedrückt, um ihr Menü zu öffnen.</string>
-    <string name="mobile_pair">Sprachen</string>
     <string name="mobile_source">Von</string>
     <string name="mobile_target">Nach</string>
     <string name="mobile_swap">Sprachen tauschen</string>
@@ -21,12 +20,7 @@
     <string name="mobile_photo_body">Foto oder Screenshot wählen</string>
     <string name="mobile_text_action">Text schreiben oder einfügen</string>
     <string name="mobile_provider">Übersetzungsdienst</string>
-    <string name="mobile_change">Ändern</string>
-    <string name="mobile_permission_title">Schwebende Schaltfläche erlauben</string>
-    <string name="mobile_permission_body">Eine Berechtigung ermöglicht Übersetzungen in anderen Apps. Die Bildschirmaufnahme wird beim Start angefragt.</string>
-    <string name="mobile_permission_done">Berechtigung erteilt</string>
     <string name="mobile_help">So funktioniert es</string>
-    <string name="mobile_text_title">Deine Worte, übersetzt.</string>
     <string name="mobile_text_hint">Text hier eingeben oder einfügen…</string>
     <string name="mobile_translate">Übersetzen</string>
     <string name="mobile_translating">Wird übersetzt…</string>
@@ -71,7 +65,6 @@
     <string name="mobile_about">Click\'n\'Translate</string>
     <string name="mobile_website">Website</string>
     <string name="mobile_community">Telegram</string>
-    <string name="mobile_version">Entwicklungsversion</string>
     <string name="mobile_select_service">Dienst auswählen</string>
     <string name="mobile_free_online">Online ohne API-Schlüssel</string>
     <string name="mobile_api_services">KI und Übersetzungs-APIs</string>
@@ -84,7 +77,6 @@
     <string name="mobile_optional">Optional</string>
     <string name="mobile_save">Einstellungen speichern</string>
     <string name="mobile_test">Verbindung prüfen</string>
-    <string name="mobile_testing">Wird geprüft…</string>
     <string name="mobile_test_ok">Verbindung funktioniert</string>
     <string name="mobile_no_key">Kein API-Schlüssel nötig. Sprachen wählen und übersetzen.</string>
     <string name="mobile_explicit_target">Wähle für diesen Dienst eine Zielsprache.</string>
@@ -93,7 +85,6 @@
     <string name="mobile_manage_models">Modelle verwalten</string>
     <string name="mobile_show_key">Schlüssel anzeigen</string>
     <string name="mobile_hide_key">Schlüssel ausblenden</string>
-    <string name="mobile_back">Zurück</string>
     <string name="mobile_welcome">Eine Welt ohne Sprachbarrieren.</string>
     <string name="mobile_get_started">Loslegen</string>
     <string name="mobile_welcome_screen">Bildschirminhalte übersetzen</string>

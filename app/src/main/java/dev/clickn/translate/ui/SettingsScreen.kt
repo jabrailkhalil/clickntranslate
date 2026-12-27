@@ -225,6 +225,7 @@ import dev.clickn.translate.data.TencentOcrEndpoint
 import dev.clickn.translate.data.TencentOcrLanguage
 import dev.clickn.translate.data.PaddleModelVersion
 import dev.clickn.translate.download.ModelDownloadSpec
+import dev.clickn.translate.download.modelDownloadSpecDisplayName
 import dev.clickn.translate.download.ModelDownloadTerminalRecord
 import dev.clickn.translate.download.ModelDownloadType
 import dev.clickn.translate.download.ModelDownloadWorkPolicy
@@ -8052,23 +8053,6 @@ private fun ModelDownloadDetail(text: String, color: Color) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = color)
 }
 
-private fun modelDownloadSpecDisplayName(
-    context: Context,
-    spec: ModelDownloadSpec,
-): String = runCatching {
-    when (spec.type) {
-        ModelDownloadType.LLM -> LlmModelKind.valueOf(spec.variant).displayName
-        ModelDownloadType.PADDLE ->
-            context.getString(PaddleModelVersion.valueOf(spec.variant).displayNameRes)
-        ModelDownloadType.MANGA_OCR ->
-            context.getString(R.string.settings_manga_ocr_model_name)
-        ModelDownloadType.ORIENTATION ->
-            context.getString(R.string.settings_orientation_model_name)
-        ModelDownloadType.TESSERACT_ARABIC -> context.getString(R.string.settings_ocr_chip_tesseract_arabic)
-        ModelDownloadType.ML_KIT_TRANSLATION -> "Google ML Kit: ${spec.variant.replace(':', '→')}"
-    }
-}.getOrDefault(spec.encode())
-
 private fun modelDownloadByteSummary(
     context: Context,
     downloaded: Long,
@@ -8263,7 +8247,8 @@ private fun translationPresetModelIssueLabel(
     issue: TranslationPresetModelIssue
 ): String = when (issue.kind) {
     TranslationPresetModelIssueKind.TESSERACT_MISSING -> context.getString(R.string.settings_ocr_chip_tesseract_arabic)
-    TranslationPresetModelIssueKind.ML_KIT_MISSING -> "Google ML Kit: ${issue.sourceLanguage}→${issue.targetLanguage}"
+    TranslationPresetModelIssueKind.ML_KIT_MISSING -> context.getString(
+        R.string.mlkit_model_pair, issue.sourceLanguage.orEmpty(), issue.targetLanguage.orEmpty())
     TranslationPresetModelIssueKind.LOCAL_LLM_UNSUPPORTED ->
         context.getString(R.string.settings_translation_preset_local_llm_unsupported)
     TranslationPresetModelIssueKind.LOCAL_LLM_MISSING ->
@@ -8292,6 +8277,7 @@ private fun translationPresetDownloadModelLabel(
         mangaOcrModelLabel = context.getString(R.string.settings_manga_ocr_model_name),
         orientationModelLabel = context.getString(R.string.settings_orientation_model_name),
         tesseractModelLabel = context.getString(R.string.settings_ocr_chip_tesseract_arabic),
+        mlKitModelLabel = { from, to -> context.getString(R.string.mlkit_model_pair, from, to) },
     )
     return labels.joinToString(
         separator = context.getString(R.string.settings_translation_preset_download_model_separator)
@@ -9302,12 +9288,14 @@ internal fun translationPresetDownloadModelLabels(
     mangaOcrModelLabel: String,
     orientationModelLabel: String,
     tesseractModelLabel: String = "Tesseract: Arabic + English",
+    mlKitModelLabel: (String, String) -> String,
 ): List<String> = issues.asSequence()
     .filter { it.downloadable }
     .mapNotNull { issue ->
         when (issue.kind) {
             TranslationPresetModelIssueKind.TESSERACT_MISSING -> tesseractModelLabel
-            TranslationPresetModelIssueKind.ML_KIT_MISSING -> "Google ML Kit: ${issue.sourceLanguage}→${issue.targetLanguage}"
+            TranslationPresetModelIssueKind.ML_KIT_MISSING ->
+                mlKitModelLabel(issue.sourceLanguage.orEmpty(), issue.targetLanguage.orEmpty())
             TranslationPresetModelIssueKind.LOCAL_LLM_MISSING ->
                 issue.llmModelKind?.displayName
             TranslationPresetModelIssueKind.PADDLE_MISSING ->

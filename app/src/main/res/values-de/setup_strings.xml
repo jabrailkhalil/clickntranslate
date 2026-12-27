@@ -1,14 +1,11 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
     <string name="setup_title">Übersetzer einrichten</string>
-    <string name="setup_intro">In wenigen Schritten kannst du Text, Bilder und Inhalte anderer Apps übersetzen. Alle Einstellungen lassen sich später ändern.</string>
     <string name="setup_next">Weiter</string>
     <string name="setup_previous">Zurück</string>
     <string name="setup_finish">Einrichtung abschließen</string>
-    <string name="setup_text_only">Vorerst nur Text und Bilder verwenden</string>
     <string name="setup_step">Schritt %1$d von %2$d</string>
     <string name="setup_translation">Sprachen und Übersetzung</string>
-    <string name="setup_translation_body">Wähle die Sprachen und einen Übersetzungsdienst. Google benötigt keinen Schlüssel. Für MyMemory und Offline-Übersetzungen musst du eine konkrete Ausgangssprache wählen.</string>
     <string name="setup_overlay">Übersetzung über anderen Apps</string>
     <string name="setup_overlay_body">Aktiviere für die schwebende Übersetzungsschaltfläche „Über anderen Apps einblenden“. Wenn Android eine Liste anzeigt, wähle %1$s.</string>
     <string name="overlay_guide_open_overlay">Berechtigung öffnen</string>
@@ -23,25 +20,15 @@
     <string name="setup_notifications">Benachrichtigungen</string>
     <string name="setup_notifications_body">Mit Benachrichtigungen kannst du die Bildschirmaufnahme beenden und Modell-Downloads verfolgen. Die Übersetzung funktioniert auch ohne diese Berechtigung.</string>
     <string name="setup_enabled">Aktiviert</string>
-    <string name="setup_pending">Einrichtung nötig</string>
-    <string name="setup_open">Einstellung öffnen</string>
     <string name="setup_capture">Bildschirmaufnahme</string>
-    <string name="setup_capture_body">Android fragt beim Start nach der Erlaubnis zur Bildschirmfreigabe. Wähle unter Android 14 oder neuer den gesamten Bildschirm, um in verschiedenen Apps zu übersetzen. Du kannst die Aufnahme jederzeit beenden.</string>
     <string name="setup_accessibility">Bedienungshilfen</string>
     <string name="setup_accessibility_body">Dieser optionale Dienst kann den Bildschirminhalt lesen. Aktiviere ihn für Eingabeübersetzung, Lautstärketasten-Kurzbefehle oder Bildschirmfotos ab Android 11. Wähle %1$s in der Liste der Dienste.</string>
-    <string name="setup_recognition">Texterkennung und -modelle</string>
     <string name="setup_recognition_body">Die integrierte Texterkennung unterstützt lateinische, chinesische, japanische und koreanische Schrift. Wähle für kyrillische oder andere Schriften eine passende OCR-Engine. Offline-Modelle müssen zuerst heruntergeladen werden.</string>
     <string name="setup_ocr">OCR auswählen und Modelle herunterladen</string>
     <string name="setup_models">Übersetzungsmodelle und API-Einstellungen</string>
-    <string name="setup_background">Übersetzung im Hintergrund</string>
     <string name="setup_background_body">Falls dein Telefon den Übersetzer im Hintergrund beendet, erlaube die Hintergrundaktivität oder entferne die Akkubeschränkungen für Click\'n\'Translate. Die Bezeichnungen unterscheiden sich je nach Telefon.</string>
     <string name="setup_battery">Akkueinstellungen</string>
-    <string name="setup_ready">Bereit zum Übersetzen</string>
-    <string name="setup_ready_body">Tippe im Tab Bildschirm auf Starten und bestätige die Bildschirmfreigabe. Öffne eine andere App und wähle Text über die schwebende Schaltfläche mit dem Logo aus. Text und Bilder lassen sich ohne Bildschirmaufnahme übersetzen.</string>
-    <string name="setup_shortcuts">Schwebende Schaltfläche und Kurzbefehle</string>
-    <string name="setup_reopen">Einrichtung erneut starten</string>
     <string name="setup_settings_unavailable">Diese Einstellung konnte nicht geöffnet werden. Öffne die Android-Einstellungen und wähle Click\'n\'Translate manuell.</string>
-    <string name="setup_restricted_settings">App-Info: eingeschränkte Einstellungen</string>
     <string name="language_list_pinned">Angeheftete Sprachen</string>
     <string name="language_list_recent">Zuletzt verwendet</string>
     <string name="language_list_all">Alle Sprachen</string>

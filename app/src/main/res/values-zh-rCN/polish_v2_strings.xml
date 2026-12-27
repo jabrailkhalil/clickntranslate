@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="library_modes_intro">选择适合你的功能。每种模式独立工作，关闭后你的记录仍会保留。</string>
-    <string name="library_terms_mode">我的术语</string>
     <string name="library_terms_body">为人名和常用术语指定译法。例如，让游戏角色的名字保持一致。</string>
-    <string name="library_memory_mode">修正的翻译</string>
     <string name="library_memory_body">重复使用你在结果卡片中修正过的译文，让相同语句保持一致。</string>
-    <string name="library_preservation_mode">保留原文</string>
     <string name="library_preservation_body">不翻译你添加的指定文字，例如音效、标签或名字。</string>
     <string name="library_manage_count">查看记录（%1$d）</string>
     <string name="library_manga_pack">日语漫画音效</string>

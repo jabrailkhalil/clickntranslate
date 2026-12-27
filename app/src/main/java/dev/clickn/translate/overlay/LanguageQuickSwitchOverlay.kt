@@ -164,7 +164,7 @@ class LanguageQuickSwitchOverlay(context: Context) {
 
         fun updateChip(view: TextView, slot: LanguageSlot, label: Int, name: String) {
             val active = pair.editing == slot
-            view.text = locale.getString(label) + "\n" + name
+            view.text = locale.getString(R.string.language_quick_chip, locale.getString(label), name)
             view.isSelected = active
             val fill = panelAlpha(if (active) colors.accent else colors.background, if (active) 0x24 else 0x22)
             view.background = roundedOverlay(fill, panel.px(12).toFloat()).apply {

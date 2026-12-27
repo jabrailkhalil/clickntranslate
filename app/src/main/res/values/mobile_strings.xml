@@ -11,7 +11,6 @@
     <string name="mobile_ready">Ready to translate</string>
     <string name="mobile_running">Screen translation is on</string>
     <string name="mobile_running_next_step">Open the app you want to translate. Use the floating hero to control translation; press and hold to open its menu.</string>
-    <string name="mobile_pair">Languages</string>
     <string name="mobile_source">From</string>
     <string name="mobile_target">To</string>
     <string name="mobile_swap">Swap languages</string>
@@ -21,12 +20,7 @@
     <string name="mobile_photo_body">Choose a photo or screenshot</string>
     <string name="mobile_text_action">Write or paste text</string>
     <string name="mobile_provider">Translation service</string>
-    <string name="mobile_change">Change</string>
-    <string name="mobile_permission_title">Allow the floating button</string>
-    <string name="mobile_permission_body">One permission lets you translate inside other apps. Screen capture is requested when you start.</string>
-    <string name="mobile_permission_done">Permission granted</string>
     <string name="mobile_help">How it works</string>
-    <string name="mobile_text_title">Your words, translated.</string>
     <string name="mobile_text_hint">Type or paste your text here…</string>
     <string name="mobile_translate">Translate</string>
     <string name="mobile_translating">Translating…</string>
@@ -71,7 +65,6 @@
     <string name="mobile_about">Click\'n\'Translate</string>
     <string name="mobile_website">Website</string>
     <string name="mobile_community">Telegram</string>
-    <string name="mobile_version">Development version</string>
     <string name="mobile_select_service">Choose a service</string>
     <string name="mobile_free_online">Online without an API key</string>
     <string name="mobile_api_services">AI and translation APIs</string>
@@ -84,7 +77,6 @@
     <string name="mobile_optional">Optional</string>
     <string name="mobile_save">Save settings</string>
     <string name="mobile_test">Test connection</string>
-    <string name="mobile_testing">Testing…</string>
     <string name="mobile_test_ok">Connection works</string>
     <string name="mobile_no_key">No API key needed. Just choose your languages and translate.</string>
     <string name="mobile_explicit_target">Choose a target language for this service.</string>
@@ -93,7 +85,6 @@
     <string name="mobile_manage_models">Manage models</string>
     <string name="mobile_show_key">Show key</string>
     <string name="mobile_hide_key">Hide key</string>
-    <string name="mobile_back">Back</string>
     <string name="mobile_welcome">A world without language barriers.</string>
     <string name="mobile_get_started">Get started</string>
     <string name="mobile_welcome_screen">Translate what is on your screen</string>

@@ -2,11 +2,8 @@
 <!-- Arabic localization adapted for ClicknTranslate 1.8.4 from Reda6Dev (2026), GPL-3.0. -->
 <resources>
     <string name="library_modes_intro">اختر ما يساعدك في تحسين الترجمة. كل وضع يعمل بشكل مستقل؛ وتبقى مدخلاتك محفوظة عند إيقافه.</string>
-    <string name="library_terms_mode">مصطلحاتي</string>
     <string name="library_terms_body">حدّد ترجمات مفضلة للأسماء والمصطلحات المتكررة. مثال: احتفاظ شخصية لعبة بالاسم نفسه دائماً.</string>
-    <string name="library_memory_mode">الترجمات المصحّحة</string>
     <string name="library_memory_body">أعد استخدام الترجمات التي صحّحتها في بطاقة النتيجة لتبقى العبارات المتكررة متسقة.</string>
-    <string name="library_preservation_mode">إبقاء النص كما هو</string>
     <string name="library_preservation_body">أبقِ الكلمات كما تظهر على الشاشة دون ترجمة: مثل المؤثرات الصوتية أو التسميات أو الأسماء التي تضيفها بنفسك.</string>
     <string name="library_manage_count">إدارة المدخلات (%1$d)</string>
     <string name="library_manga_pack">المؤثرات الصوتية للمانجا اليابانية</string>

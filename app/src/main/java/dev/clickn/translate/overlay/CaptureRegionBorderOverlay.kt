@@ -18,6 +18,7 @@ import dev.clickn.translate.R
 import dev.clickn.translate.capture.*
 import dev.clickn.translate.data.Settings
 import dev.clickn.translate.util.physicalDisplaySize
+import dev.clickn.translate.util.TapGesture
 import timber.log.Timber
 import kotlin.math.roundToInt
 
@@ -40,8 +41,7 @@ private const val MAX_TOUCH_THROUGH_ALPHA: Float = 0.8f
 internal class CaptureRegionBorderOverlay(private val context: Context,
     private val onRegionAdjusted: (CaptureRegion, Int, Int) -> Unit = { _, _, _ -> }) {
     private val density = context.resources.displayMetrics.density
-    @Suppress("DEPRECATION")
-    private val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+    private val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     private val windows by lazy {
         val base = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         if (Build.VERSION.SDK_INT < 31) base else runCatching {
@@ -60,7 +60,8 @@ internal class CaptureRegionBorderOverlay(private val context: Context,
     private var editor = false
     private var wordPicker = false
     private var autoHideOnCapture = true
-    private data class Gesture(val kind: BorderControl, val original: CaptureRegion, val x: Float, val y: Float)
+    private data class Gesture(val kind: BorderControl, val original: CaptureRegion, val x: Float, val y: Float,
+                               val pointerId: Int)
     private var drag: Gesture? = null
 
     fun canObserveSource() = drag == null
@@ -86,6 +87,8 @@ internal class CaptureRegionBorderOverlay(private val context: Context,
         val saved = settings.captureRegion
         if (!shouldShowCaptureRegionBorder(settings.captureRegionBorderEnabled, saved) || saved == null) { hide(); return }
         val display = physicalDisplaySize(context)
+        // Never commit a preview from a previous screen or an obsolete selection.
+        if (width != display.width || height != display.height || drag?.original != saved) drag = null
         width = display.width
         height = display.height
         region = saved
@@ -106,7 +109,14 @@ internal class CaptureRegionBorderOverlay(private val context: Context,
                     val touch = View(context)
                     touch.isClickable = true
                     touch.contentDescription = context.getString(if (kind == BorderControl.CENTER) R.string.capture_region_move_handle else R.string.capture_region_resize_handle)
-                    touch.setOnTouchListener { _, event -> onTouch(kind, event) }
+                    val taps = TapGesture(context)
+                    touch.setOnTouchListener { view, event ->
+                        val tap = taps.isTap(event)
+                        val before = drag?.original
+                        val handled = onTouch(kind, event)
+                        if (handled && tap && region == before) view.performClick()
+                        handled
+                    }
                     if (attach(touch, hit)) handles[kind] = touch
                 }
             }
@@ -163,10 +173,20 @@ internal class CaptureRegionBorderOverlay(private val context: Context,
     private fun onTouch(kind: BorderControl, event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val original = region ?: return false
-            drag = Gesture(kind, original, event.rawX, event.rawY)
+            if (drag != null || event.pointerCount != 1) return false
+            drag = Gesture(kind, original, event.rawX, event.rawY, event.getPointerId(0))
             return true
         }
         val start = drag?.takeIf { it.kind == kind } ?: return false
+        // rawX/rawY refer to index 0. If another finger takes its place,
+        // restore the last committed region rather than jumping to that finger.
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.pointerCount != 1 ||
+            event.getPointerId(0) != start.pointerId) {
+            drag = null
+            preview(start.original)
+            syncHandlePositions(start.original)
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 val adjusted = start.kind.adjust(start.original, (event.rawX - start.x).roundToInt(), (event.rawY - start.y).roundToInt(),
@@ -180,7 +200,6 @@ internal class CaptureRegionBorderOverlay(private val context: Context,
                     }
                 }
             }
-            MotionEvent.ACTION_CANCEL -> { drag = null; preview(start.original); syncHandlePositions(start.original) }
         }
         return true
     }

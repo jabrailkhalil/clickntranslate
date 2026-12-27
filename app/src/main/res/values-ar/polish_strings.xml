@@ -7,12 +7,8 @@
     <string name="polish_action_icon">أيقونة الإجراء</string>
     <string name="polish_custom_picture">صورتي</string>
     <string name="polish_button_actions">إجراءات الزر وموقعه</string>
-    <string name="polish_ready">جاهز لترجمة الشاشة</string>
-    <string name="polish_less">عرض أقل</string>
-    <string name="polish_readiness_details">الأذونات والفحوصات</string>
     <string name="polish_more_services">خدمات إضافية</string>
     <string name="polish_specialized_models">نماذج متخصصة</string>
-    <string name="polish_specialized_body">هذه النماذج مخصّصة لأزواج لغات محددة. افتحها فقط إذا كنت تحتاج هذا الزوج.</string>
     <string name="companion_chester">Chester</string>
     <string name="companion_doc">Doc</string>
     <string name="companion_pancake">Pancake</string>

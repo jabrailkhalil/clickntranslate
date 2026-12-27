@@ -110,6 +110,17 @@ class CaptureRegionBorderWiringTest {
     }
 
     @Test
+    fun extraPointersCancelThePreviewWithoutCommittingIt() {
+        val overlay = sourceFile("src/main/java/dev/clickn/translate/overlay/CaptureRegionBorderOverlay.kt").readText()
+        val cancel = slice(overlay, "if (event.actionMasked == MotionEvent.ACTION_CANCEL", "when (event.actionMasked)")
+        for (marker in listOf("event.pointerCount != 1", "event.getPointerId(0) != start.pointerId",
+                "drag = null", "preview(start.original)", "syncHandlePositions(start.original)")) {
+            assertTrue(marker, marker in cancel)
+        }
+        assertFalse("a cancelled drag must not be persisted", "onRegionAdjusted(" in cancel)
+    }
+
+    @Test
     fun overlaySmoke_isTouchThroughWhenLockedAndRestrictsAdjustmentTouchesToHandles() {
         val overlay = sourceFile("src/main/java/dev/clickn/translate/overlay/CaptureRegionBorderOverlay.kt").readText()
         val picker = sourceFile("src/main/java/dev/clickn/translate/overlay/RegionPickerOverlay.kt").readText()

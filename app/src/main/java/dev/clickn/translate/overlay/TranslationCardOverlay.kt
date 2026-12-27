@@ -87,12 +87,7 @@ class TranslationCardOverlay(
         }
     }
 
-    private val overlayType: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    } else {
-        @Suppress("DEPRECATION")
-        WindowManager.LayoutParams.TYPE_PHONE
-    }
+    private val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     private var dialog: Dialog? = null
     private var rootView: View? = null

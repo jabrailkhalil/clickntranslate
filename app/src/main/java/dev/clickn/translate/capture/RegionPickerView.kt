@@ -198,7 +198,6 @@ class RegionPickerView(
     }
 
     private fun tap(time: Long, x: Float, y: Float) {
-        performClick()
         val dx = x - tapX
         val dy = y - tapY
         val repeated = tapTime >= 0 && time - tapTime in 0..ViewConfiguration.getDoubleTapTimeout().toLong() &&
@@ -215,7 +214,8 @@ class RegionPickerView(
         }
     }
 
-    private fun end(x: Float, y: Float, time: Long, isTap: Boolean) {
+    private fun end(x: Float, y: Float, time: Long, isTap: Boolean): Boolean {
+        var clicked = false
         drag(x, y)
         val rect = selected
         if (!isTap || activeHandle != null) tapTime = -1
@@ -229,14 +229,16 @@ class RegionPickerView(
                 }
             } else {
                 setSelection(null)
-                if (isTap) tap(time, x, y)
+                clicked = isTap
             }
         } else if (activeHandle == null && isTap) {
-            tap(time, x, y)
+            clicked = true
         }
         pointer = -1
         activeHandle = null
         anchor = null
+        if (clicked) tap(time, x, y)
+        return clicked
     }
 
     private fun cancelGesture() {
@@ -258,9 +260,8 @@ class RegionPickerView(
             }
             MotionEvent.ACTION_UP -> {
                 val index = event.actionIndex
-                if (event.getPointerId(index) == pointer)
-                    end(event.getX(index), event.getY(index), event.eventTime, isTap)
-                else cancelGesture()
+                if (event.getPointerId(index) != pointer) cancelGesture()
+                else if (end(event.getX(index), event.getY(index), event.eventTime, isTap)) performClick()
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> cancelGesture()
         }

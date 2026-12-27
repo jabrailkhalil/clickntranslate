@@ -1,6 +1,7 @@
 package dev.clickn.translate.translate
 
 import android.content.Context
+import dev.clickn.translate.data.AppLocalePrefs
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.clickn.translate.R
 import dev.clickn.translate.data.Languages
@@ -22,8 +23,9 @@ class AnthropicTranslator @Inject constructor(
     @ApplicationContext private val appContext: Context, private val client: OkHttpClient,
     private val json: Json, cache: TranslationCache, private val performanceDiagnostics: RuntimePerformanceDiagnostics,
 ) : Translator {
+    private val localizedStrings by lazy { AppLocalePrefs.live(appContext, updateDefault = false) }
     private val session = RemoteLlmSession(RemoteLlmFamily.ANTHROPIC, json, cache, { Languages.nameOf(appContext, it) },
-        { settings -> invalid(settings)?.let { throw TranslationException(appContext.getString(it)) } }, ::exchange)
+        { settings -> invalid(settings)?.let { throw TranslationException(localizedStrings.getString(it)) } }, ::exchange)
     override val supportsStructuredContextBatch = true
     override fun handlesTranslationFailureRetry(settings: Settings) = session.shared(settings)
     override fun batchPromptScope(settings: Settings) =
@@ -63,7 +65,7 @@ class AnthropicTranslator @Inject constructor(
                 metrics(trace, parsed.usage, null)
                 return@use parsed.text
             }
-            val wire = response.body?.source() ?: throw TranslationException(appContext.getString(R.string.err_anthropic_empty_body))
+            val wire = response.body?.source() ?: throw TranslationException(localizedStrings.getString(R.string.err_anthropic_empty_body))
             val text = StringBuilder()
             var usage: AnthropicUsage? = null
             var first: Long? = null
@@ -89,28 +91,28 @@ class AnthropicTranslator @Inject constructor(
         }
     }
 
-    private fun noText(): Nothing = throw TranslationException(appContext.getString(R.string.err_anthropic_no_text))
+    private fun noText(): Nothing = throw TranslationException(localizedStrings.getString(R.string.err_anthropic_no_text))
     private fun metrics(trace: RemoteExchange, usage: AnthropicUsage?, first: Long?) =
         performanceDiagnostics.recordLlmInference(firstTokenMs = first, totalMs = trace.elapsedMs(),
             inputTokens = usage?.inputTokens, outputTokens = usage?.outputTokens)
 
     override suspend fun testConnection(settings: Settings): TestResult = withContext(Dispatchers.IO) {
-        invalid(settings, modelRequired = false)?.let { return@withContext TestResult(false, appContext.getString(it)) }
+        invalid(settings, modelRequired = false)?.let { return@withContext TestResult(false, localizedStrings.getString(it)) }
         val http = client.withApiTimeout(settings.apiTimeoutSeconds)
         val models = remoteOptional {
             http.newCall(buildAnthropicModelsRequest(settings)).executeForTranslation().use { response ->
                 if (response.isSuccessful) parseAnthropicModelIds(response.body?.string().orEmpty(), json) else emptyList()
             }
         }.orEmpty()
-        if (models.isNotEmpty()) return@withContext TestResult(true, appContext.getString(R.string.settings_test_ok_anthropic_models_format, models.size), models)
-        invalid(settings)?.let { return@withContext TestResult(false, appContext.getString(it)) }
+        if (models.isNotEmpty()) return@withContext TestResult(true, localizedStrings.getString(R.string.settings_test_ok_anthropic_models_format, models.size), models)
+        invalid(settings)?.let { return@withContext TestResult(false, localizedStrings.getString(it)) }
         try {
             val start = System.nanoTime()
             val request = buildAnthropicMessageRequest(settings, "Connectivity check.", "Reply OK", 1, 0.0, false, json,
                 thinkingControl = RemoteThinkingPolicy.anthropic(settings.openAiRequestOptions.copy(thinkingModeEnabled = false)))
             http.newCall(request).executeForTranslation().use {
                 if (!it.isSuccessful) TestResult(false, error(it)) else TestResult(true,
-                    appContext.getString(R.string.settings_test_ok_anthropic_message_format, settings.anthropicModel,
+                    localizedStrings.getString(R.string.settings_test_ok_anthropic_message_format, settings.anthropicModel,
                         ((System.nanoTime() - start) / 1_000_000).toInt()))
             }
         } catch (cancelled: CancellationException) { throw cancelled }

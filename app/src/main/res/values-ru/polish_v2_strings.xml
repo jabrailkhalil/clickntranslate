@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="library_modes_intro">Каждый режим можно включать и выключать отдельно. При отключении режима все записи сохраняются.</string>
-    <string name="library_terms_mode">Свои термины</string>
     <string name="library_terms_body">Задайте перевод имён и повторяющихся слов, чтобы, например, имя героя игры всегда звучало одинаково.</string>
-    <string name="library_memory_mode">Исправленные переводы</string>
     <string name="library_memory_body">Исправьте перевод в карточке результата. Приложение запомнит его и использует при повторном появлении фразы.</string>
-    <string name="library_preservation_mode">Не переводить надписи</string>
     <string name="library_preservation_body">Добавьте имена, подписи и звуковые эффекты, которые нужно оставлять на экране без перевода.</string>
     <string name="library_manage_count">Открыть записи (%1$d)</string>
     <string name="library_manga_pack">Японские звукоподражания из манги</string>

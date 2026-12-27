@@ -1418,6 +1418,7 @@ class SettingsScreenModelStatusTest {
                     paddleModelLabel = { version -> requireNotNull(paddleLabels[version]) },
                     mangaOcrModelLabel = "manga-ocr 2025 (l0wgear)",
                     orientationModelLabel = "ONNX orientation models",
+                    mlKitModelLabel = { from, to -> "Google ML Kit ($from → $to)" },
                 )
             )
         }
@@ -1908,6 +1909,19 @@ class SettingsScreenModelStatusTest {
                 )
             )
         }
+    }
+
+    @Test
+    fun translationPresetDownloadUsesLocalizedLanguageDirection() {
+        val missing = TranslationPresetModelIssue(TranslationPresetModelIssueKind.ML_KIT_MISSING,
+            sourceLanguage = "en", targetLanguage = "ar")
+        val labels = translationPresetDownloadModelLabels(
+            issues = listOf(missing, missing, missing.copy(sourceLanguage = "ar", targetLanguage = "en")),
+            paddleModelLabel = { error("not a Paddle model") },
+            mangaOcrModelLabel = "Manga", orientationModelLabel = "Orientation",
+            mlKitModelLabel = { from, to -> "من $from إلى $to" },
+        )
+        assertEquals(listOf("من en إلى ar", "من ar إلى en"), labels)
     }
 
     @Test

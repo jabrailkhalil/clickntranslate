@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="library_modes_intro">Choisissez les fonctions utiles. Chaque mode est indépendant ; vos entrées restent enregistrées quand il est désactivé.</string>
-    <string name="library_terms_mode">Mes termes</string>
     <string name="library_terms_body">Définissez la traduction des noms et termes récurrents. Un personnage de jeu garde ainsi toujours le même nom.</string>
-    <string name="library_memory_mode">Traductions corrigées</string>
     <string name="library_memory_body">Réutilisez les traductions que vous avez corrigées dans une fiche de résultat.</string>
-    <string name="library_preservation_mode">Garder le texte original</string>
     <string name="library_preservation_body">Laissez tels quels les mots que vous ajoutez : bruitages, étiquettes ou noms.</string>
     <string name="library_manage_count">Gérer les entrées (%1$d)</string>
     <string name="library_manga_pack">Bruitages de mangas japonais</string>

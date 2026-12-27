@@ -390,7 +390,9 @@ class TranslationSettingsUiAuditTest {
             ResourceCase("Simplified Chinese", "src/main/res/values-zh-rCN/strings.xml"),
         ).forEach { case ->
             val xml = sourceFile(case.path).readText()
-            assertTrue("${case.locale}: OpenAI compatibility", xml.contains("OpenAI / Anthropic"))
+            val title = xml.substringAfter("<string name=\"settings_openai_request_options_title\">", "")
+                .substringBefore("</string>")
+            assertTrue("${case.locale}: OpenAI compatibility", title.contains("OpenAI / Anthropic"))
             assertFalse(
                 "${case.locale}: obsolete request-options description",
                 xml.contains("settings_openai_request_options_desc"),

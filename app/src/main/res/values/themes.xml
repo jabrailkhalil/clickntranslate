@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Modified for Click'n'Translate on October 3, 2026. -->
-<resources xmlns:tools="http://schemas.android.com/tools">
+<resources>
     <style name="Theme.ClickTranslate" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:statusBarColor" tools:targetApi="l">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar" tools:targetApi="m">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 
     <style name="Theme.ClickTranslate.Transparent" parent="Theme.ClickTranslate">

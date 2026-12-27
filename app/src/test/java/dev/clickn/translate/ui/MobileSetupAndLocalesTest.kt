@@ -64,7 +64,7 @@ class MobileSetupAndLocalesTest {
             "JA" to "ZH-CN", "EN" to strings.getValue("lang_ar")
         )) {
             val direction = "من $source إلى $target"
-            for (key in listOf("gallery_confirm_language", "language_quick_updated_format",
+            for (key in listOf("gallery_confirm_language", "mlkit_model_pair", "language_quick_updated_format",
                     "settings_mlkit_download_pair", "onboarding_mlkit_body", "mlkit_missing_models_dialog_message")) {
                 val text = strings.getValue(key).format(locale, source, target, "ML Kit")
                 assertTrue("$key — $text", direction in text)
@@ -76,6 +76,18 @@ class MobileSetupAndLocalesTest {
         }
         // The small preset card relies on one line per setting.
         assertEquals(4, strings.getValue("preset_quick_summary_format").split("\\n").size)
+    }
+
+    @Test fun arabicTestMessagesSeparateModelNameLatencyAndUnits() {
+        val strings = resources("values-ar")
+        val locale = java.util.Locale.ROOT
+        for (key in listOf("settings_test_ok_openai_chat_format", "settings_test_ok_anthropic_message_format")) {
+            val text = strings.getValue(key).format(locale, "example-model-4", 120)
+            assertTrue(text, "example-model-4 " in text && " 120 " in text)
+        }
+        val count = strings.getValue("settings_test_ok_anthropic_models_format").format(locale, 4)
+        assertTrue(count, "Anthropic " in count && " 4" in count)
+        assertTrue(strings.getValue("settings_tts_pitch_format").format(locale, 1.25f).endsWith("1.25×"))
     }
 
     @Test fun guidedLanguageSelectionRequiresASourceForServicesWithoutDetection() {

@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="library_modes_intro">Elija las funciones que necesite. Cada modo se puede desactivar por separado sin perder las entradas guardadas.</string>
-    <string name="library_terms_mode">Mis términos</string>
     <string name="library_terms_body">Defina una traducción para los nombres y términos recurrentes. Así, un personaje conservará el mismo nombre en todas las escenas.</string>
-    <string name="library_memory_mode">Traducciones corregidas</string>
     <string name="library_memory_body">Reutilice las traducciones que haya corregido en la tarjeta de resultado cuando el texto vuelva a aparecer.</string>
-    <string name="library_preservation_mode">Mantener el texto original</string>
     <string name="library_preservation_body">Indique qué onomatopeyas, rótulos o nombres deben permanecer sin traducir.</string>
     <string name="library_manage_count">Gestionar entradas (%1$d)</string>
     <string name="library_manga_pack">Onomatopeyas de manga japonés</string>

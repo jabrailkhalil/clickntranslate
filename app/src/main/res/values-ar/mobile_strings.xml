@@ -12,7 +12,6 @@
     <string name="mobile_ready">جاهز للترجمة</string>
     <string name="mobile_running">ترجمة الشاشة قيد التشغيل</string>
     <string name="mobile_running_next_step">افتح التطبيق الذي تريد ترجمته. اضغط على الرفيق العائم للتحكم في الترجمة أو اضغط مطوّلًا لفتح قائمته.</string>
-    <string name="mobile_pair">اللغات</string>
     <string name="mobile_source">من</string>
     <string name="mobile_target">إلى</string>
     <string name="mobile_swap">تبديل اللغتين</string>
@@ -22,12 +21,7 @@
     <string name="mobile_photo_body">اختر صورة أو لقطة شاشة</string>
     <string name="mobile_text_action">اكتب أو الصق نصاً</string>
     <string name="mobile_provider">خدمة الترجمة</string>
-    <string name="mobile_change">تغيير</string>
-    <string name="mobile_permission_title">السماح بالزر العائم</string>
-    <string name="mobile_permission_body">إذن واحد يتيح لك الترجمة داخل التطبيقات والألعاب. ويُطلب إذن التقاط الشاشة عند البدء.</string>
-    <string name="mobile_permission_done">تم منح الإذن</string>
     <string name="mobile_help">كيف يعمل</string>
-    <string name="mobile_text_title">كلماتك، مترجمةً فوراً.</string>
     <string name="mobile_text_hint">اكتب أو الصق النص هنا…</string>
     <string name="mobile_translate">ترجمة</string>
     <string name="mobile_translating">جارٍ الترجمة…</string>
@@ -72,7 +66,6 @@
     <string name="mobile_about">Click\'n\'Translate</string>
     <string name="mobile_website">الموقع الرسمي</string>
     <string name="mobile_community">تليغرام</string>
-    <string name="mobile_version">نسخة مطوّرة — مبنية على مشروع jabrailkhalil (GPLv3)</string>
     <string name="mobile_select_service">اختر خدمة</string>
     <string name="mobile_free_online">عبر الإنترنت دون مفتاح API</string>
     <string name="mobile_api_services">خدمات الذكاء الاصطناعي وAPI</string>
@@ -85,7 +78,6 @@
     <string name="mobile_optional">اختياري</string>
     <string name="mobile_save">حفظ الإعدادات</string>
     <string name="mobile_test">اختبار الاتصال</string>
-    <string name="mobile_testing">جارٍ الاختبار…</string>
     <string name="mobile_test_ok">الاتصال يعمل بنجاح</string>
     <string name="mobile_no_key">لا حاجة لمفتاح API. اختر لغاتك وابدأ الترجمة مباشرة.</string>
     <string name="mobile_explicit_target">اختر لغة الهدف لهذه الخدمة.</string>
@@ -94,7 +86,6 @@
     <string name="mobile_manage_models">إدارة النماذج</string>
     <string name="mobile_show_key">إظهار المفتاح</string>
     <string name="mobile_hide_key">إخفاء المفتاح</string>
-    <string name="mobile_back">رجوع</string>
     <string name="mobile_welcome">عالم بلا حواجز لغوية.</string>
     <string name="mobile_get_started">ابدأ الآن</string>
     <string name="mobile_welcome_screen">ترجم ما يظهر على شاشتك</string>

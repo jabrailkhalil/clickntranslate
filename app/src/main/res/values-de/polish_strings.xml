@@ -6,12 +6,8 @@
     <string name="polish_action_icon">Aktionssymbol</string>
     <string name="polish_custom_picture">Mein Bild</string>
     <string name="polish_button_actions">Aktionen und Position</string>
-    <string name="polish_ready">Bereit für die Bildschirmübersetzung</string>
-    <string name="polish_less">Weniger anzeigen</string>
-    <string name="polish_readiness_details">Berechtigungen und Prüfungen</string>
     <string name="polish_more_services">Weitere Dienste</string>
     <string name="polish_specialized_models">Spezialisierte Modelle</string>
-    <string name="polish_specialized_body">Diese Modelle unterstützen bestimmte Sprachpaare. Öffne sie bei Bedarf.</string>
     <string name="companion_chester">Chester</string>
     <string name="companion_doc">Doc</string>
     <string name="companion_pancake">Pfannkuchen</string>

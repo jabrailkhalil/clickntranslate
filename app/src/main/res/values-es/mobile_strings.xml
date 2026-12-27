@@ -11,7 +11,6 @@
     <string name="mobile_ready">Listo para traducir</string>
     <string name="mobile_running">Traducción de pantalla activa</string>
     <string name="mobile_running_next_step">Abre la aplicación que quieres traducir. Controla la traducción con el personaje flotante; mantenlo pulsado para abrir su menú.</string>
-    <string name="mobile_pair">Idiomas</string>
     <string name="mobile_source">De</string>
     <string name="mobile_target">A</string>
     <string name="mobile_swap">Intercambiar idiomas</string>
@@ -21,12 +20,7 @@
     <string name="mobile_photo_body">Elige una foto o captura</string>
     <string name="mobile_text_action">Escribe o pega texto</string>
     <string name="mobile_provider">Servicio de traducción</string>
-    <string name="mobile_change">Cambiar</string>
-    <string name="mobile_permission_title">Permitir botón flotante</string>
-    <string name="mobile_permission_body">Un permiso permite traducir dentro de otras apps. La captura se solicita al iniciar.</string>
-    <string name="mobile_permission_done">Permiso concedido</string>
     <string name="mobile_help">Cómo funciona</string>
-    <string name="mobile_text_title">Tus palabras, traducidas.</string>
     <string name="mobile_text_hint">Escribe o pega tu texto…</string>
     <string name="mobile_translate">Traducir</string>
     <string name="mobile_translating">Traduciendo…</string>
@@ -71,7 +65,6 @@
     <string name="mobile_about">Click\'n\'Translate</string>
     <string name="mobile_website">Sitio web</string>
     <string name="mobile_community">Telegram</string>
-    <string name="mobile_version">Versión de desarrollo</string>
     <string name="mobile_select_service">Elige un servicio</string>
     <string name="mobile_free_online">En línea sin clave API</string>
     <string name="mobile_api_services">IA y API de traducción</string>
@@ -84,7 +77,6 @@
     <string name="mobile_optional">Opcional</string>
     <string name="mobile_save">Guardar ajustes</string>
     <string name="mobile_test">Probar conexión</string>
-    <string name="mobile_testing">Probando…</string>
     <string name="mobile_test_ok">Conexión correcta</string>
     <string name="mobile_no_key">No necesitas clave API. Elige idiomas y traduce.</string>
     <string name="mobile_explicit_target">Elige el idioma de destino para este servicio.</string>
@@ -93,7 +85,6 @@
     <string name="mobile_manage_models">Gestionar modelos</string>
     <string name="mobile_show_key">Mostrar clave</string>
     <string name="mobile_hide_key">Ocultar clave</string>
-    <string name="mobile_back">Atrás</string>
     <string name="mobile_welcome">Un mundo sin barreras de idioma.</string>
     <string name="mobile_get_started">Empezar</string>
     <string name="mobile_welcome_screen">Traduce lo que ves en pantalla</string>

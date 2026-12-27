@@ -74,8 +74,13 @@ private fun checkedTensorElements(shape: LongArray): Int {
 }
 
 private inline fun <T> section(stage: MangaOcrTraceStage, index: Int? = null, action: () -> T): T {
-    Trace.beginSection(MangaOcrTracePolicy.sectionName(stage, index))
-    try { return action() } finally { Trace.endSection() }
+    val label = MangaOcrTracePolicy.sectionName(stage, index)
+    Trace.beginSection(label)
+    return try {
+        action()
+    } finally {
+        Trace.endSection()
+    }
 }
 
 private class Network(val session: OrtSession, val options: OrtSession.SessionOptions) : Closeable {

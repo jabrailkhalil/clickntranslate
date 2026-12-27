@@ -22,6 +22,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dev.clickn.translate.BuildConfig
 import dev.clickn.translate.R
+import dev.clickn.translate.data.AppLocalePrefs
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -177,8 +178,10 @@ class ApkUpdateWorker @AssistedInject constructor(
         super.onStopped()
     }
 
+    private val notificationContext by lazy { AppLocalePrefs.live(applicationContext, updateDefault = false) }
+
     private fun notification(apk: ReleaseApk, percent: Int): ForegroundInfo {
-        val context = applicationContext
+        val context = notificationContext
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.update_notification_channel), NotificationManager.IMPORTANCE_LOW))
         val notification = NotificationCompat.Builder(context, CHANNEL)
@@ -188,7 +191,9 @@ class ApkUpdateWorker @AssistedInject constructor(
             .setProgress(100, percent, false).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.model_download_cancel),
                 WorkManager.getInstance(context).createCancelPendingIntent(id)).build()
-        return ForegroundInfo(243183, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            ForegroundInfo(243183, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(243183, notification)
     }
 
     companion object {
