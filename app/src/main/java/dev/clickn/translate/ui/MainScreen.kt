@@ -664,11 +664,11 @@ internal fun ReleaseUpdateHost(updateVm: UpdateViewModel = hiltViewModel()) {
     LaunchedEffect(updateVm) { updateVm.autoCheckIfDue() }
     LaunchedEffect(permissionReturned, requestedPackage, state, transfer) {
         if (!permissionReturned) return@LaunchedEffect
-        val ready = (state as? UpdateViewModel.State.Ready ?: transfer as? UpdateViewModel.State.Ready) ?: return@LaunchedEffect
-        val sameFile = isRequestedInstall(requestedPackage, ready.apk)
+        if (context.packageManager.canRequestPackageInstalls() &&
+            !handleInstallPermissionReturn(requestedPackage, state, transfer, updateVm::check, ::install)
+        ) return@LaunchedEffect
         permissionReturned = false
         requestedPackage = null
-        if (sameFile && context.packageManager.canRequestPackageInstalls()) install(ready.apk)
     }
     UpdateResultDialog(state, onDismiss = updateVm::reset, onSkipVersion = updateVm::skipVersion,
         onDownload = updateVm::download, onCancel = updateVm::cancelDownload, onRetry = updateVm::retry,
@@ -690,6 +690,31 @@ internal fun ReleaseUpdateHost(updateVm: UpdateViewModel = hiltViewModel()) {
 }
 
 internal fun isRequestedInstall(hash: String?, apk: ReleaseApk) = !hash.isNullOrEmpty() && hash == apk.sha256
+
+/** A process restart can restore the WorkManager transfer before the dialog.
+ * Return false only while that same download is being restored. */
+internal fun handleInstallPermissionReturn(
+    hash: String?,
+    state: UpdateViewModel.State,
+    transfer: UpdateViewModel.State?,
+    showReady: () -> Unit,
+    install: (ReleaseApk) -> Unit,
+): Boolean {
+    val ready = when (state) {
+        is UpdateViewModel.State.Ready -> state
+        UpdateViewModel.State.Idle -> when (transfer) {
+            is UpdateViewModel.State.Downloading -> return !isRequestedInstall(hash, transfer.apk)
+            is UpdateViewModel.State.Ready -> transfer
+            else -> return true
+        }
+        else -> return true
+    }
+    if (isRequestedInstall(hash, ready.apk)) {
+        if (state == UpdateViewModel.State.Idle) showReady()
+        install(ready.apk)
+    }
+    return true
+}
 
 @Composable
 internal fun UpdateResultDialog(state: UpdateViewModel.State, onDismiss: () -> Unit, onOpenRelease: (String) -> Unit,

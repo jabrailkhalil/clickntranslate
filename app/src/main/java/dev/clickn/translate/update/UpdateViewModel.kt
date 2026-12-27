@@ -232,10 +232,16 @@ class UpdateViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val intent = withContext(Dispatchers.IO) { verifiedInstallerIntent(appContext, apk) }
-                if (dialogOpen && _state.value == State.Ready(apk)) { launchInstaller(intent); reset() }
+                if (record == pending && dialogOpen && _state.value == State.Ready(apk)) {
+                    launchInstaller(intent)
+                    reset()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                // The user can skip this version and start a different download
+                // while the previous archive is still being verified on IO.
+                if (record != pending) return@launch
                 if (error is InvalidApk) fail(pending, R.string.update_invalid_apk)
                 else if (dialogOpen) _state.value = State.Failed(appContext.getString(R.string.update_install_failed))
             } finally {
