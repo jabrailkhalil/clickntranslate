@@ -185,10 +185,10 @@ class TranslationResultUiTest(unittest.TestCase):
         self.assertEqual(dialog.result(), 0)
         dialog.close()
 
-    def test_wrapper_uses_new_dialog_and_preserves_auto_copy(self):
+    @mock.patch.object(main, "_translation_result_dialogs", new_callable=list)
+    def test_wrapper_uses_new_dialog_and_preserves_auto_copy(self, dialogs):
         dialog = mock.Mock()
         dialog.isVisible.return_value = True
-        main._translation_result_dialogs.clear()
         with mock.patch.object(platform_support, "copy_text") as copy, \
                 mock.patch.object(main, "save_copy_history") as history:
             with mock.patch.object(main, "TranslationResultDialog", return_value=dialog) as dialog_class:
@@ -218,6 +218,7 @@ class TranslationResultUiTest(unittest.TestCase):
         dialog.raise_.assert_called_once_with()
         dialog.activateWindow.assert_called_once_with()
         self.assertIs(result, dialog)
+        self.assertEqual(dialogs, [dialog])
 
     def test_skip_dialog_copies_without_opening_the_result_window(self):
         harness = _SelectionHarness({"result_window_hidden_modes": ["selection"]})
@@ -741,12 +742,13 @@ class TranslationResultUiTest(unittest.TestCase):
             )
             dialog.close()
 
-    def test_multiple_results_stay_open_and_are_cascaded_downward(self):
-        main._translation_result_dialogs.clear()
+    @mock.patch.object(main, "_translation_result_dialogs", new_callable=list)
+    def test_multiple_results_stay_open_and_are_cascaded_downward(self, dialogs):
         first = main.show_translation_dialog(None, "First", auto_copy=False, lang="en", theme="Темная")
         second = main.show_translation_dialog(None, "Second", auto_copy=False, lang="en", theme="Темная")
         self.app.processEvents()
 
+        self.assertEqual(dialogs, [first, second])
         self.assertTrue(first.isVisible())
         self.assertTrue(second.isVisible())
         self.assertGreater(second._stack_offset.y(), first._stack_offset.y())
