@@ -39,6 +39,99 @@ def model_uri(text, *, vision=False):
     return uri
 
 
+def is_builtin_vision(model):
+    return model.removeprefix('gpt://').partition('/')[2] == _VISION
+
+
+def chat_options(model, *, vision, regions, direct):
+    """Use only the capabilities verified on the built-in Qwen deployment."""
+    if not is_builtin_vision(model):
+        return {}
+    if not vision:
+        return {'temperature': 0, 'reasoning_effort': 'none'}
+
+    def object_schema(fields):
+        return {'type': 'object', 'properties': fields, 'required': list(fields),
+                'additionalProperties': False}
+
+    fields = {'source': {'type': 'string'}}
+    if regions:
+        fields['box'] = {'type': 'array', 'minItems': 4, 'maxItems': 4,
+                         'items': {'type': 'integer', 'minimum': 0, 'maximum': 1000}}
+    fields['translation'] = {'type': 'string' if direct else 'null'}
+    schema = object_schema(fields)
+    if regions:
+        schema = object_schema({'regions': {'type': 'array', 'items': schema}})
+    # Without a schema, Qwen sometimes returns a bare list with bbox_2d
+    # and text_content instead of translated, position-matched regions.
+    return {'temperature': 0, 'response_format': {'type': 'json_schema',
+            'json_schema': {'name': 'ocr', 'strict': True, 'schema': schema}}}
+
+
+def align_menu_rows(image, regions):
+    """Correct displaced Qwen boxes only on an unambiguous single-column menu."""
+    width, height = image.size
+    if not 2 <= len(regions) <= 32 or width * height > 2_500_000:
+        return
+    if any(len(row[4].splitlines()) != 1 for row in regions):
+        return
+    if any(a[1] + a[3] > b[1] for a, b in zip(regions, regions[1:])):
+        return  # Overlapping columns or a different reading order.
+    if max(row[0] for row in regions) >= min(row[0] + row[2] for row in regions):
+        return
+    # Require plain margins and a complete one-to-one match. Never move a
+    # single label independently of its neighbours or reorder translations.
+    grey = image.convert('L')
+    background = grey.getpixel((0, 0))
+    ink = grey.point(lambda value: 255 if abs(value - background) > 12 else 0)
+    columns, rows = ink.getprojection()
+    if rows[0] or rows[-1] or columns[0] or columns[-1]:
+        return
+    bands = []
+    for y, occupied in enumerate(rows):
+        if not occupied:
+            continue
+        if not bands or y - bands[-1][1] > 3:  # bridge detached dots and accents
+            bands.append([y, y + 1])
+            if len(bands) > len(regions):
+                return
+        bands[-1][1] = y + 1
+    if len(bands) != len(regions):
+        return
+    corrected = []
+    previous_shift = None
+    for (top, bottom), (x, y, w, h, text) in zip(bands, regions):
+        band = ink.crop((0, top, width, bottom))
+        left, _, right, _ = band.getbbox()
+        bw, bh = right - left, bottom - top
+        if not (8 <= bh <= height / 2 and 0.4 * w <= bw <= 2 * w and 0.4 * h <= bh <= 2.5 * h):
+            return
+        shift = y + h / 2 - (top + bottom) / 2
+        if abs(x + w / 2 - (left + right) / 2) > max(w, bw) / 2 or abs(shift) > 2 * bh:
+            return
+        # A discontinuous jump can indicate an icon or a missing text row.
+        if previous_shift is not None and abs(shift - previous_shift) > max(bh, corrected[-1][3]):
+            return
+        previous_shift = shift
+        # Separate columns and filled buttons are not lines of printed text.
+        if (b'\0' * (bh + 1) in bytes(band.getprojection()[0][left:right])
+                or band.histogram()[255] > bw * bh * 0.7):
+            return
+        corrected.append((left - 1, top - 1, bw + 2, bh + 2, text))
+    if max(row[0] for row in corrected) >= min(row[0] + row[2] for row in corrected):
+        return
+    # Descenders make equally sized labels measure differently. Restore a
+    # common line height only when both the model and free space agree.
+    line_height = max(r[3] for r in corrected)
+    if (min(r[3] for r in regions) >= 0.9 * max(r[3] for r in regions)
+            and min(r[3] for r in corrected) >= 0.75 * line_height):
+        uniform = [(x, y - (line_height - h) / 2, w, line_height, text) for x, y, w, h, text in corrected]
+        if (uniform[0][1] >= 0 and uniform[-1][1] + line_height <= height
+                and all(a[1] + line_height + 4 <= b[1] for a, b in zip(uniform, uniform[1:]))):
+            corrected = uniform
+    regions[:] = corrected
+
+
 def project_id(uri):
     return uri.removeprefix('gpt://').partition('/')[0]
 

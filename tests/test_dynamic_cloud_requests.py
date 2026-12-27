@@ -111,7 +111,9 @@ def test_yandex_real_qthread_tracks_entire_image_and_connection(live_overlays, a
 def test_stable_empty_region_requires_confirmation_then_waits_for_new_pixels(live_cloud):
     overlay, ticks, post, _ = live_cloud
     post.return_value = answer('')
-    ticks(frame(''), 50)
+    background = frame('')
+    background.setPixel(5, 5, 0xff556688)  # Nonuniform backdrop, empty model response.
+    ticks(background, 50)
     assert post.call_count == 2
     post.return_value = answer(NEW)
     ticks(frame(NEW, dark=True))

@@ -17,6 +17,7 @@ from test_desktop_ux import app, window
 def photo():
     image = QtGui.QImage(200, 100, QtGui.QImage.Format_RGB32)
     image.fill(QtCore.Qt.white)
+    image.setPixel(10, 10, 0xff000000)
     return image
 
 

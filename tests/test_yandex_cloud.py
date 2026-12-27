@@ -5,7 +5,7 @@ import sqlite3
 from unittest import mock
 
 import pytest
-from PIL import Image
+from vision_samples import sample_image
 
 import api_providers as api
 import languages
@@ -161,7 +161,7 @@ def test_image_input_modes(config, direct):
     answer = json.dumps(dict(source='Hello 123', translation='Привет 123' if direct else None))
     result = {'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]}
     with mock.patch.object(api, '_post', return_value=result) as post:
-        out = api.recognize(PROVIDER, Image.new('RGB', (32, 24)), 'en', 'ru', config)
+        out = api.recognize(PROVIDER, sample_image((32, 24)), 'en', 'ru', config)
     assert out.source == 'Hello 123'
     assert out.translation == ('Привет 123' if direct else None)
     post.assert_called_once()

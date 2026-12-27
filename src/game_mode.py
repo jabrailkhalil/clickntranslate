@@ -11,6 +11,7 @@ from theme_presets import SOFT_WHITE, chrome_tokens, is_dark_theme
 import ctypes
 import difflib
 from functools import partial
+from copy import deepcopy
 import logging
 import os
 import re
@@ -1313,7 +1314,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self.source_language = str(source_language)
         self.target_language = str(target_language)
         self.target_window = int(target_window or 0)
-        self.config = get_cached_ocr_config()
+        self.config = deepcopy(get_cached_ocr_config())
         self.language = str(self.config.get("interface_language", "en"))
         self.interval_ms = max(450, min(10000, int(self.config.get("game_capture_interval_ms", 850))))
         self.similarity = max(0.72, min(0.98, float(self.config.get("game_text_similarity", 0.90))))
@@ -1900,7 +1901,8 @@ class GameTranslationOverlay(QtWidgets.QWidget):
         self._translation_busy = True
         notify_current_activity('busy', f'live:{id(self)}')
         cancelled = self._translation_cancel = threading.Event()
-        engine = self.config.get('translator_engine', 'Google')
+        request_config = self.config
+        engine = request_config.get('translator_engine', 'Google')
         source, target = self.source_language, self.target_language
         owner_ref = weakref.ref(self)
         self._revision += 1
@@ -1918,7 +1920,7 @@ class GameTranslationOverlay(QtWidgets.QWidget):
                     source_text,
                     source,
                     target,
-                    engine=engine,
+                    engine=engine, request_config=request_config,
                     cancel_callback=cancelled.is_set,
                 )
                 _deliver_game_translation(owner_ref, revision, source_text, str(translated or ""), "")
@@ -2295,7 +2297,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         super().__init__()
         from ocr import get_cached_ocr_config
 
-        self.config = get_cached_ocr_config()
+        self.config = deepcopy(get_cached_ocr_config())
         self.engine = self.config.get('translator_engine', 'Google')
         self.paused = False
         self._target_suspended = False
@@ -2554,6 +2556,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         self._ocr_busy = True
         self._active_ocr_worker = worker
         self._workers.add(worker)
+        worker.request_config = self.config
         worker.translation_target_code = self.target_language
         _connect_game_worker_result(self, worker, worker.result_ready, '_on_position_ocr_result', 'ocr')
         worker.finished.connect(self._position_ocr_finished)
@@ -2655,6 +2658,7 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
         notify_current_activity('busy', f'live:{id(self)}')
         cancelled = self._translation_cancel = threading.Event()
         engine = self.engine
+        request_config = self.config
         source_language, target_language = self.source_language, self.target_language
         language = self.language
         owner_ref = weakref.ref(self)
@@ -2672,7 +2676,8 @@ class GameFullscreenOverlay(QtWidgets.QWidget):
 
                 ordered_texts = [normalize_game_ocr_text(item[4]) for item in lines]
                 translated_values = _translate_screen_with_engine(
-                    ordered_texts, source_language, target_language, engine, cancelled.is_set)
+                    ordered_texts, source_language, target_language, engine, cancelled.is_set,
+                    request_config=request_config)
                 if len(translated_values) != len(lines) or any(not str(value or '').strip() for value in translated_values):
                     raise ValueError('The selected provider returned an incomplete live translation')
                 blocks = []

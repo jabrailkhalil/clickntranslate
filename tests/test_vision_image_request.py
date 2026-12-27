@@ -21,6 +21,7 @@ def test_cancelling_before_or_while_encoding_does_not_submit_the_image(monkeypat
             chunks.append(i)
 
     image = Image.new('RGB', (40, 30))
+    image.putpixel((1, 1), (255, 255, 255))
     monkeypatch.setattr(Image.Image, 'save', encode)
     monkeypatch.setattr(api, 'validate', lambda *_: {'model': 'test', 'vision': True, 'direct': True,
                                                     'url': 'https://mock.invalid'})
@@ -42,7 +43,7 @@ def test_png_output_stops_at_the_existing_upload_limit(monkeypatch):
 
     monkeypatch.setattr(Image.Image, 'save', encode)
     with pytest.raises(api.ProviderError, match='too large'):
-        api._encode_image(Image.new('RGB', (40, 30)))
+        api._encode_image(Image.linear_gradient('L').resize((40, 30)))
     assert len(completed) == 8
 
 

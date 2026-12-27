@@ -2,7 +2,7 @@
 import json
 from unittest import mock
 import pytest
-from PIL import Image
+from vision_samples import sample_image
 import api_providers as api
 import provider_secrets as secrets
 
@@ -37,7 +37,7 @@ def test_text_translation_dispatches_only_to_selected_protocol(config, provider,
 
 def test_image_request_returns_source_and_translation_once(config):
     with mock.patch.object(api, '_text_response', return_value='{"source":"Hello","translation":"Привет"}') as call:
-        result = api.recognize('openai', Image.new('RGB',(60,30)), 'en', 'ru', config)
+        result = api.recognize('openai', sample_image((60,30)), 'en', 'ru', config)
     assert result == api.VisionResult('Hello','Привет')
     call.assert_called_once()
     assert call.call_args.args[5].startswith('iVBOR')
@@ -46,7 +46,7 @@ def test_image_request_returns_source_and_translation_once(config):
 def test_copy_only_does_not_request_translation(config):
     config['ocr_join_paragraphs'] = True
     with mock.patch.object(api, '_text_response', return_value='{"source":"Hello","translation":null}') as call:
-        result = api.recognize('openai', Image.new('RGB',(60,30)), 'en', None, config)
+        result = api.recognize('openai', sample_image((60,30)), 'en', None, config)
     assert result.translation is None
     assert 'do not translate' in call.call_args.args[3]
     assert 'Join visual line wraps' not in call.call_args.args[3]
@@ -55,7 +55,7 @@ def test_copy_only_does_not_request_translation(config):
 def test_paragraph_option_is_part_of_the_same_vision_request(config):
     config['ocr_join_paragraphs'] = True
     with mock.patch.object(api, '_text_response', return_value='{"source":"Hello there","translation":"مرحبا"}') as call:
-        api.recognize('openai', Image.new('RGB', (60, 30)), 'en', 'ar', config)
+        api.recognize('openai', sample_image((60, 30)), 'en', 'ar', config)
     call.assert_called_once()
     assert 'Join visual line wraps' in call.call_args.args[3]
 
@@ -63,7 +63,7 @@ def test_paragraph_option_is_part_of_the_same_vision_request(config):
 def test_positioned_one_request_result_preserves_mapping(config):
     raw = json.dumps({'regions':[{'source':'Hello','box':[100,100,900,300],'translation':'Привет'}]})
     with mock.patch.object(api, '_text_response', return_value=raw):
-        result = api.recognize_regions('openai', Image.new('RGB',(200,100)), 'en','ru',config)
+        result = api.recognize_regions('openai', sample_image((200,100)), 'en','ru',config)
     assert result == [(20,10,160,20,'Hello')]
     assert result.translations == ['Привет']
 
@@ -77,7 +77,7 @@ def test_positioned_vision_requests_the_configured_layout_in_one_call(config, ta
     config['api_providers']['openai']['direct'] = direct
     config['ocr_join_paragraphs'] = joined
     with mock.patch.object(api, '_text_response', return_value='{"regions":[]}') as request:
-        api.recognize_regions('openai', Image.new('RGB', (40, 20)), 'ar', target, config)
+        api.recognize_regions('openai', sample_image((40, 20)), 'ar', target, config)
     request.assert_called_once()
     instruction = request.call_args.args[3].lower()
     assert 'one region per ' + unit in instruction
@@ -90,7 +90,7 @@ def test_plain_vision_explicitly_preserves_visual_breaks_for_copy_and_unjoined_t
     source = 'هَذَا مَلَكٌ\nمِنَ السَّمَاءِ'
     with mock.patch.object(api, '_text_response', return_value=json.dumps({
             'source': source, 'translation': 'An angel\nfrom heaven' if target else None})) as request:
-        result = api.recognize('openai', Image.new('RGB', (40, 20)), 'ar', target, config)
+        result = api.recognize('openai', sample_image((40, 20)), 'ar', target, config)
     assert result.source == source
     assert 'preserve the visual line breaks' in request.call_args.args[3].lower()
 
@@ -105,7 +105,7 @@ def test_plain_vision_explicitly_preserves_visual_breaks_for_copy_and_unjoined_t
 ])
 def test_vision_respects_the_selected_source_language_for_copy(config, recognize, answer, source, expected_hint):
     with mock.patch.object(api, '_text_response', return_value=answer) as request:
-        recognize('openai', Image.new('RGB', (40, 20)), source, None, config)
+        recognize('openai', sample_image((40, 20)), source, None, config)
     assert expected_hint in request.call_args.args[3]
 
 
@@ -113,7 +113,7 @@ def test_vision_respects_the_selected_source_language_for_copy(config, recognize
 def test_invalid_model_boxes_are_rejected(config, box):
     with mock.patch.object(api, '_text_response', return_value=json.dumps({'regions':[{'source':'Hi','box':box,'translation':'Привет'}]})):
         with pytest.raises(api.ProviderError):
-            api.recognize_regions('openai', Image.new('RGB',(20,20)), 'en','ru',config)
+            api.recognize_regions('openai', sample_image((20,20)), 'en','ru',config)
 
 
 @pytest.mark.parametrize('url', ['http://remote.test/v1','https://user:pass@example.test/v1','https://test/v1?key=secret','file:///tmp/key'])
@@ -170,7 +170,7 @@ def test_http_failures_are_redacted_and_not_retried():
 def test_area_worker_skips_the_second_translator_only_for_direct_mode(config, direct):
     from api_ocr import ApiOCRWorker
     result = api.VisionResult('Hello', 'Привет' if direct else None)
-    worker = ApiOCRWorker('openai', Image.new('RGB',(40,20)), 'en','ru',config)
+    worker = ApiOCRWorker('openai', sample_image((40,20)), 'en','ru',config)
     delivered=[]
     worker.result_ready.connect(delivered.append)
     with mock.patch.object(api,'recognize',return_value=result), mock.patch('translater.translate_text',return_value='Привет') as translate:
@@ -189,7 +189,7 @@ def test_api_ocr_fallback_joins_wrapped_lines_before_the_text_translator(config,
     config['api_providers']['openai']['direct'] = False
     config['ocr_join_paragraphs'] = enabled
     config['translator_engine'] = 'Google'
-    worker = ApiOCRWorker('openai', Image.new('RGB', (40, 20)), 'en', 'ar', config)
+    worker = ApiOCRWorker('openai', sample_image((40, 20)), 'en', 'ar', config)
     delivered = []
     worker.result_ready.connect(delivered.append)
     response = json.dumps({'source': source, 'translation': None})
@@ -206,7 +206,7 @@ def test_api_copy_keeps_recognized_lines_with_paragraph_option_enabled(config):
     config['ocr_join_paragraphs'] = True
     with mock.patch.object(api, '_text_response', return_value=json.dumps({
             'source': source, 'translation': None})):
-        result = api.recognize('openai', Image.new('RGB', (40, 20)), 'en', None, config)
+        result = api.recognize('openai', sample_image((40, 20)), 'en', None, config)
     assert result == api.VisionResult(source, None)
 
 

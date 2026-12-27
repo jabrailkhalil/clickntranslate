@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 import requests
-from PIL import Image
+from vision_samples import sample_image
 
 import api_providers as api
 import cache_manager
@@ -96,7 +96,7 @@ def test_escaped_surrogates_in_nested_vision_json_never_reach_widgets(config, mo
     monkeypatch.setattr(api, '_text_response', mock.Mock(return_value=response))
     recognize = api.recognize_regions if regions else api.recognize
     with pytest.raises(api.ProviderError):
-        recognize('openai', Image.new('RGB', (40, 20)), 'en', 'fr', config)
+        recognize('openai', sample_image((40, 20)), 'en', 'fr', config)
 
 
 @pytest.mark.parametrize('invalid', ['x\ud800y', '\x00'])

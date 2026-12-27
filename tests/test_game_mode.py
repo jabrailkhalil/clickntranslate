@@ -433,7 +433,8 @@ class GameModeWidgetTest(unittest.TestCase):
                     if not overlay._translation_busy:
                         break
                     QTest.qWait(5)
-                translate.assert_called_once_with('New quest', 'en', 'ru', engine='DeepL', cancel_callback=mock.ANY)
+                translate.assert_called_once_with('New quest', 'en', 'ru', engine='DeepL',
+                                                  request_config=overlay.config, cancel_callback=mock.ANY)
                 self.assertEqual(len(overlay._blocks), 3)
                 self.assertEqual([item[5] for item in overlay._blocks], ['Настройки', 'Новое задание', 'Новое задание'])
         finally:

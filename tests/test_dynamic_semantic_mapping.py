@@ -4,11 +4,12 @@ import random
 from unittest import mock
 
 import pytest
-from PIL import Image
+from vision_samples import sample_image
 
 import api_providers
 from api_providers import VisionLayout, VisionResult
 import game_mode
+import ocr
 from live_translation import LiveTextState
 from test_desktop_ux import app
 from test_dynamic_session_boundaries import live_overlays, start_ocr
@@ -66,7 +67,7 @@ def test_direct_duplicate_sources_keep_each_regions_translation_when_reordered_o
         live_overlays, monkeypatch, frame_count):
     overlay = live_overlays(fullscreen=True, direct=True)
     overlay._start_block_translation = mock.Mock()
-    image = Image.new('RGB', (overlay.width(), overlay.height()), 'white')
+    image = sample_image((overlay.width(), overlay.height()))
     frames = [
         [('a', [10, 10, 40, 60], 'noise'),
          ('Open', [100, 100, 250, 160], 'Открыть'),
@@ -82,7 +83,7 @@ def test_direct_duplicate_sources_keep_each_regions_translation_when_reordered_o
     for frame in frames[:frame_count]:
         raw = json.dumps({'regions': [dict(source=source, box=box, translation=value)
                                       for source, box, value in frame]})
-        monkeypatch.setattr(api_providers, '_text_response', lambda *_args, value=raw: value)
+        monkeypatch.setattr(api_providers, '_text_response', lambda *_args, value=raw, **_options: value)
         latest = api_providers.recognize_regions('openai', image, 'en', 'ru', overlay.config)
         worker = start_ocr(overlay, True)
         worker.result_ready.emit(latest)
@@ -148,7 +149,9 @@ def test_a_new_dynamic_language_provider_session_starts_without_old_semantic_cac
     previous._live.observe([(10, 10, 100, 24, 'Open')], 0)
     previous._live.remember([('Open', 'PREVIOUS SESSION')])
     previous.close()
-    previous.config['translator_engine'] = provider
+    # A new selection belongs to application settings, not the closed overlay.
+    ocr.get_cached_ocr_config()['translator_engine'] = provider
+    assert previous.config['translator_engine'] == 'Google'
     current = live_overlays(fullscreen=True, source=source, target=target)
     current._live.observe([(10, 10, 100, 24, 'Open')], 0)
     assert not current._live.blocks()

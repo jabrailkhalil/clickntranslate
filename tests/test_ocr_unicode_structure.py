@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from vision_samples import sample_image
 
 import api_providers
 import ocr
@@ -22,8 +22,8 @@ def test_api_ocr_keeps_explicit_paragraphs_and_existing_soft_wraps(
     source = first + separator + second
     monkeypatch.setattr(api_providers, 'validate', lambda *_: {'vision': True, 'direct': False})
     monkeypatch.setattr(api_providers, 'credential', lambda *_: 'unused-fixture-key')
-    monkeypatch.setattr(api_providers, '_text_response', lambda *_: json.dumps({'source': source, 'translation': None}))
-    result = api_providers.recognize('openai', Image.new('RGB', (8, 8), 'white'), 'ar', 'en',
+    monkeypatch.setattr(api_providers, '_text_response', lambda *_, **_options: json.dumps({'source': source, 'translation': None}))
+    result = api_providers.recognize('openai', sample_image((8, 8)), 'ar', 'en',
                                      {'ocr_join_paragraphs': joined})
     assert result.source == (first + joined_separator + second if joined else source)
 
@@ -33,8 +33,8 @@ def test_copy_only_api_ocr_keeps_the_original_unicode_separators(monkeypatch, se
     source = 'First' + separator + 'Second'
     monkeypatch.setattr(api_providers, 'validate', lambda *_: {'vision': True, 'direct': False})
     monkeypatch.setattr(api_providers, 'credential', lambda *_: 'unused-fixture-key')
-    monkeypatch.setattr(api_providers, '_text_response', lambda *_: json.dumps({'source': source, 'translation': None}))
-    result = api_providers.recognize('openai', Image.new('RGB', (8, 8), 'white'), 'en', None,
+    monkeypatch.setattr(api_providers, '_text_response', lambda *_, **_options: json.dumps({'source': source, 'translation': None}))
+    result = api_providers.recognize('openai', sample_image((8, 8)), 'en', None,
                                      {'ocr_join_paragraphs': True})
     assert result.source == source
 
