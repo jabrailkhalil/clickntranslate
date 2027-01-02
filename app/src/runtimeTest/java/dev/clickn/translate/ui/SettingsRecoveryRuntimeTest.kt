@@ -25,6 +25,19 @@ import org.robolectric.annotation.LooperMode
 class SettingsRecoveryRuntimeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun awaitSetupAfterRecovery() {
+        val gate = compose.activity.settingsImportRecoveryGate
+        // The IO callback can set READY before the lifecycle collector has
+        // delivered that state to Compose. Require the visible transition too.
+        compose.waitUntil(10_000) {
+            gate.state.value == SettingsImportRecoveryState.READY &&
+                compose.onAllNodesWithTag("settings-recovery").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithTag("setup-next").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("settings-recovery").assertDoesNotExist()
+        compose.onNodeWithTag("setup-next").assertIsDisplayed()
+    }
+
     @Test fun failedRecoveryCoversAppAndItsRealRetryReopensTheNormalScreen() {
         val gate = compose.activity.settingsImportRecoveryGate
         compose.onNodeWithTag("setup-next").assertIsDisplayed()
@@ -34,10 +47,7 @@ class SettingsRecoveryRuntimeTest {
         compose.onNodeWithTag("setup-next").assertDoesNotExist()
         // The application's actual IO recovery callback runs; no terminal state is injected.
         compose.onNodeWithText(compose.activity.getString(R.string.settings_import_recovery_retry)).performClick()
-        compose.waitUntil(10_000) { gate.state.value == SettingsImportRecoveryState.READY }
-        compose.waitForIdle()
-        compose.onNodeWithTag("settings-recovery").assertDoesNotExist()
-        compose.onNodeWithTag("setup-next").assertIsDisplayed()
+        awaitSetupAfterRecovery()
     }
 
     @Test fun pendingRecoveryKeepsAppHiddenUntilTheRecoveryOperationReallyCompletes() {
@@ -56,10 +66,7 @@ class SettingsRecoveryRuntimeTest {
             compose.onNodeWithTag("setup-next").assertDoesNotExist()
             compose.onNodeWithText(compose.activity.getString(R.string.settings_import_recovery_retry)).assertDoesNotExist()
             compose.runOnIdle { release.complete(Unit) }
-            compose.waitUntil(10_000) { gate.state.value == SettingsImportRecoveryState.READY }
-            compose.waitForIdle()
-            compose.onNodeWithTag("settings-recovery").assertDoesNotExist()
-            compose.onNodeWithTag("setup-next").assertIsDisplayed()
+            awaitSetupAfterRecovery()
         } finally {
             release.complete(Unit)
             scope.cancel()
