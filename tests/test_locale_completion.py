@@ -41,6 +41,17 @@ def test_locale_audit_distinguishes_worker_samples_from_ui_messages(tmp_path, sa
     assert len(report['tables']) == 1
 
 
+def test_screen_reader_script_ranges_are_not_ui_translations(tmp_path):
+    src = tmp_path / 'src'
+    src.mkdir()
+    (src / 'main.py').write_text('', encoding='utf-8')
+    (src / 'screen_reader.py').write_text(
+        "_SCRIPTS = {k: re.compile(v) for k,v in {'en':'[a-z]', 'ru':'[а-я]'}.items()}\n"
+        "title = {'en':'Read text', 'ru':'Прочесть текст'}\n", encoding='utf-8')
+    issues = audit(tmp_path)['issues']
+    assert issues and {item['table'] for item in issues} == {'src/screen_reader.py:2'}
+
+
 def test_queued_package_probe_cannot_run_after_dialog_destruction(window,app):
     window.show_settings()
     with (mock.patch.object(settings_window.OcrLanguageManagerDialog,'_start_runtime_probe') as probe,

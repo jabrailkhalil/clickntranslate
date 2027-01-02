@@ -31,6 +31,18 @@ def test_bundled_script_font_has_redistribution_license():
     assert 'SIL OPEN FONT LICENSE' in text
 
 
+def test_only_display_strings_require_glyphs(tmp_path, monkeypatch):
+    from tools import build_chinese_ui_font as fonts
+    monkeypatch.setattr(fonts, 'ROOT', tmp_path)
+    src = tmp_path / 'src'
+    src.mkdir()
+    (src / 'screen_reader.py').write_text(
+        "def _eligible():\n    allowed = '々'\n    allowed += '「」'\n"
+        "    return re.fullmatch('[가-힣]', '界')\n"
+        "title = '中文'\n", encoding='utf-8')
+    assert fonts.interface_codepoints() == set(map(ord, '中文界'))
+
+
 def test_chinese_fallback_covers_the_interface_in_both_weights(app):
     from tools.build_chinese_ui_font import FAMILY, interface_codepoints
 

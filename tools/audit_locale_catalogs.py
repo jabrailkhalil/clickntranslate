@@ -68,6 +68,16 @@ def audit(root):
                 for target in parent.targets
             ):
                 continue
+            # screen_reader compiles input script ranges from a dictionary
+            # inside _SCRIPTS. Other dictionaries here still need full coverage.
+            if path.name == 'screen_reader.py' and isinstance(parent, ast.Attribute) and parent.attr == 'items':
+                ancestor = parent
+                while ancestor is not None and not isinstance(ancestor, ast.stmt):
+                    ancestor = parents.get(id(ancestor))
+                if isinstance(ancestor, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == '_SCRIPTS' for target in ancestor.targets
+                ):
+                    continue
             if path.name == 'languages.py' and isinstance(parents.get(id(node)), ast.Dict):
                 continue
             table=f'{path.relative_to(root).as_posix()}:{node.lineno}'

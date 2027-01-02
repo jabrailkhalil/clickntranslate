@@ -33,6 +33,23 @@ def interface_codepoints():
             elif (isinstance(expression, ast.Call) and isinstance(expression.func, ast.Name)
                   and expression.func.id == "_count_range"):
                 range_arguments.update(expression.args[1:])
+            elif (isinstance(expression, ast.Call) and isinstance(expression.func, ast.Attribute)
+                  and isinstance(expression.func.value, ast.Name) and expression.func.value.id == 're'
+                  and expression.func.attr in ('compile', 'fullmatch', 'match', 'search', 'findall')
+                  and expression.args):
+                # A regex can contain CJK ranges. Its other arguments may
+                # include user-visible text, so only exclude the pattern.
+                range_arguments.add(expression.args[0])
+            elif isinstance(expression, ast.FunctionDef) and (path.name, expression.name) in {
+                ('screen_reader.py', '_eligible'), ('ocr_line_mode.py', 'gaps')
+            }:
+                # These locals are an input character set and a regex.
+                name = 'allowed' if path.name == 'screen_reader.py' else 'pattern'
+                for part in ast.walk(expression):
+                    if isinstance(part, (ast.Assign, ast.AugAssign)):
+                        targets = part.targets if isinstance(part, ast.Assign) else [part.target]
+                        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
+                            range_arguments.update(ast.walk(part.value))
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in range_arguments:
                 result.update(ord(char) for char in set(node.value) if ord(char) >= 0x2E80)

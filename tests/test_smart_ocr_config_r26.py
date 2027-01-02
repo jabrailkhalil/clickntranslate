@@ -39,6 +39,12 @@ def test_preference_wins_over_standalone_switches(monkeypatch, legacy):
 def frozen(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'platform', 'win32')
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    # The mock models the Windows resident worker, including the platform
+    # switch cached at import time and the Win32 startup data absent on POSIX.
+    monkeypatch.setattr(ocr.platform_support, 'IS_WINDOWS', True)
+    if not hasattr(ocr.subprocess, 'STARTUPINFO'):
+        monkeypatch.setattr(ocr.subprocess, 'STARTUPINFO', lambda: Mock(dwFlags=0), raising=False)
+        monkeypatch.setattr(ocr.subprocess, 'STARTF_USESHOWWINDOW', 1, raising=False)
     monkeypatch.delenv('CLICKNTRANSLATE_RAPIDOCR_MODEL_DIR', raising=False)
     monkeypatch.setattr(ocr, '_native_ocr_worker_command', lambda: ['OcrWorker.exe'])
     monkeypatch.setattr(ocr, '_BAND_READER', False)
