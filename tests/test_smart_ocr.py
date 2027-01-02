@@ -206,9 +206,14 @@ def test_unreadable_counter_never_invents_a_digit(monkeypatch, word, returned, e
     (True, True, 'en', 300, True), (False, True, 'en', 300, False),
     (True, False, 'en', 300, False), (True, True, 'ar', 300, False),
     (True, True, 'en', 801, True), (True, True, 'en', 1201, False)])
-def test_live_entry_filters_before_copy(monkeypatch, manual, live, lang, width, want):
+@pytest.mark.parametrize('platform', ['win32', 'linux', 'darwin'])
+def test_live_entry_filters_before_copy(monkeypatch, manual, live, lang, width, want, platform):
     import game_mode
     from PyQt5.QtGui import QImage
+    # The live review is Windows-only. Exercise both eligibility and the
+    # unsupported-platform fallback on every host without patching global sys.
+    monkeypatch.setattr(game_mode, 'sys', SimpleNamespace(platform=platform))
+    want = want and platform == 'win32'
     monkeypatch.setattr(ocr, '_SMART_OCR', manual)
     monkeypatch.setenv('CLICKNTRANSLATE_SMART_LIVE_OCR', '1' if live else '0')
     monkeypatch.setattr(ocr, 'usable_ocr_engine', lambda value: value)
